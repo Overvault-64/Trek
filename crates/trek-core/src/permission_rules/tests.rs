@@ -1082,10 +1082,23 @@ fn a_one_word_expansion_is_ruled_out_by_its_ends() {
     denied("docker rm", "docker container $X app");
 }
 
-/// Lines built to make the matcher try every reading are still decided, and quickly.
+/// Lines built to make the matcher try every reading are still decided, and quickly: each in
+/// under 10 s, all in under 60 s. CI builds trek-core unoptimized (.github/ci-profile.toml) and
+/// runs it beside other tests, where the slowest line takes about 4 s; one that blows up takes
+/// minutes (20,000 here-documents waiting took 96 s before Trek capped them).
 #[test]
 fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
     let began = std::time::Instant::now();
+    let quickly = |line: &str, decide: fn(&str, &str)| {
+        let began = std::time::Instant::now();
+        decide("gh pr merge", line);
+        let took = began.elapsed();
+        let start: String = line.chars().take(60).collect();
+        assert!(
+            took < std::time::Duration::from_secs(10),
+            "took {took:?}: {start:?}…"
+        );
+    };
     for line in [
         format!("{}gh pr view 1", "ssh h ".repeat(3000)),
         format!("{}gh pr view 1", "watch ".repeat(2000)),
@@ -1103,6 +1116,15 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         // Arithmetic, each tried and read again as commands for its quote.
         format!("{}\"1\" {}", "(( ".repeat(20000), "))".repeat(20000)),
         format!("echo {}\"1\" {}", "$(( ".repeat(20000), "))".repeat(20000)),
+        // And each read again as arithmetic for its substitution, 2,000 deep: far past Trek's
+        // nesting limit.
+        format!(
+            "echo {}1{}",
+            "$(( \"1\" + $(true) + ".repeat(2000),
+            " ))".repeat(2000)
+        ),
+        // A comment in arithmetic read as commands, with 20,000 places the shells may end it.
+        format!("(( \"1\" #{}\n))", "))".repeat(20000)),
         format!("echo {}1 {}", "$[ ".repeat(20000), "]".repeat(20000)),
         // `${…}` in `${…}`, each read again for what it holds.
         format!("echo {}1{}", "${x:-".repeat(20000), "}".repeat(20000)),
@@ -1112,8 +1134,69 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             "$(( ${x:-".repeat(20000),
             "} ))".repeat(20000)
         ),
+        // Where zsh ends a command and bash doesn't, 20,000 times in one command: each part
+        // read again for zsh holds the next, past Trek's limit on readings.
+        format!("{{ echo {}", "a} ".repeat(20000)),
+        format!("[[ a {}]] && gh pr view 1", "]]} ".repeat(20000)),
+        // 20,000 here-documents waiting, then 20,000 places a comment in arithmetic may end:
+        // past Trek's limits on both.
+        format!(
+            "cat{}; (( \"1\" #{}\n))",
+            " <<E".repeat(20000),
+            "))".repeat(20000)
+        ),
+        // 20,000 arithmetics read as commands for a quote: past Trek's tries at arithmetic.
+        format!("echo {}", "$(( \"1\" + $(true) )) ".repeat(20000)),
+        "(( \"1\" + $(true) )); ".repeat(20000),
+        // 40 waiting outside a substitution and 40 in it: past the limit on all at once. The
+        // same in a backtick's text, in a here-document's text with 40 after it, and in zsh's
+        // reading on from a place in a substitution.
+        format!(
+            "cat{} $(cat{}\n{})\n{}",
+            " <<A".repeat(40),
+            " <<B".repeat(40),
+            "B\n".repeat(40),
+            "A\n".repeat(40)
+        ),
+        format!(
+            "cat{} `cat{}\n{}`\n{}",
+            " <<A".repeat(40),
+            " <<B".repeat(40),
+            "B\n".repeat(40),
+            "A\n".repeat(40)
+        ),
+        format!(
+            "cat <<C{}\n$(cat{}\n{})\nC\n{}",
+            " <<A".repeat(40),
+            " <<B".repeat(40),
+            "B\n".repeat(40),
+            "A\n".repeat(40)
+        ),
+        format!(
+            "cat{} $({{ cat <<E}}\nE\ncat{}\n{}E}}\n}})\n{}",
+            " <<A".repeat(40),
+            " <<B".repeat(40),
+            "B\n".repeat(40),
+            "A\n".repeat(40)
+        ),
+        // 63 here-documents whose delimiters end in zsh's brace, each with zsh's end and
+        // bash's; and 1,000 such commands, past Trek's limit on places to read again.
+        format!("{{ cat{}\n{}}}", " <<E}".repeat(63), "E\nE}\n".repeat(63)),
+        format!("{}true", "{ cat <<E}\nE\nE}\n}; ".repeat(1000)),
+        // 1,000 where bash's ends first, each searched on to the line's end for zsh's: past
+        // Trek's limit on searching.
+        format!("{}true", "{ cat <<E}\nE}\n}; ".repeat(1000)),
+        // Arithmetic that isn't, in backticks 8 deep, a carriage return in the last: each
+        // `$((` is tried, and read again as commands, and the line twice for its `\r`.
+        format!(
+            "echo {}",
+            (0..8).fold("a\r".to_string(), |inner, _| {
+                let quoted = inner.replace('\\', "\\\\").replace('`', "\\`");
+                format!("$(( $(( $(( $(( `{quoted}` ) ) ) ) ) ) ) )")
+            })
+        ),
     ] {
-        denied("gh pr merge", &line);
+        quickly(&line, denied);
     }
     for line in [
         format!("{}gh pr view 1", "nice ".repeat(5000)),
@@ -1126,11 +1209,67 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             "--pre a --pre b ".repeat(1500),
             "f ".repeat(3000)
         ),
+        // Short `if`s, each after the one before, and a test of 20,000 brackets.
+        format!("{}true", "if [[ a ]] ".repeat(20000)),
+        // Braces that end nothing in bash, 20,000 of them.
+        format!("eval {}", "} ".repeat(20000)),
+        // 20,000 tests zsh reads after a redirect, and bash as one program's words: read once
+        // more as zsh reads them, they run only gh's view.
+        format!("{}gh pr view 1", ">/dev/null [[ a ]] ".repeat(20000)),
+        // Such a place in each of 40 substitutions, one in another: a reading from one finds
+        // the ones in it already read, and doesn't read them again.
+        format!("{}true{}", "echo a} b $(".repeat(40), ")".repeat(40)),
+        format!(
+            "[[ {}a {}]] && gh pr view 1",
+            "( ".repeat(20000),
+            ") ".repeat(20000)
+        ),
+        // Four here-documents in braces with 20,000 lines where zsh's first ends: zsh runs `E`
+        // on each line after, which a deny doesn't name.
+        format!(
+            "{{ cat <<E}} <<E}} <<E}} <<E}}\n{}E}}\nE}}\nE}}\nE}}\n}}",
+            "E\n".repeat(20000)
+        ),
+        // A here-document's text of 20,000 lines, each ending in a backslash-newline after an
+        // escaped backslash: one line of 40,000 backslashes, joined as it is read.
+        format!("cat <<EOF\n{}\nEOF", "\\\\\\\n".repeat(20000)),
+        // 20,000 substitutions over two lines each, a here-document waiting past each.
+        format!("cat <<EOF; {}true\nEOF", "x=$(echo a\n); ".repeat(20000)),
+        // 10 here-documents waiting outside and 10 in, as in the four refused above: in all
+        // under the limit.
+        format!(
+            "cat{} $(cat{}\n{})\n{}",
+            " <<A".repeat(10),
+            " <<B".repeat(10),
+            "B\n".repeat(10),
+            "A\n".repeat(10)
+        ),
+        format!(
+            "cat{} `cat{}\n{}`\n{}",
+            " <<A".repeat(10),
+            " <<B".repeat(10),
+            "B\n".repeat(10),
+            "A\n".repeat(10)
+        ),
+        format!(
+            "cat <<C{}\n$(cat{}\n{})\nC\n{}",
+            " <<A".repeat(10),
+            " <<B".repeat(10),
+            "B\n".repeat(10),
+            "A\n".repeat(10)
+        ),
+        format!(
+            "cat{} $({{ cat <<E}}\nE\ncat{}\n{}E}}\n}})\n{}",
+            " <<A".repeat(10),
+            " <<B".repeat(10),
+            "B\n".repeat(10),
+            "A\n".repeat(10)
+        ),
     ] {
-        passes("gh pr merge", &line);
+        quickly(&line, passes);
     }
     assert!(
-        began.elapsed() < std::time::Duration::from_secs(20),
+        began.elapsed() < std::time::Duration::from_secs(60),
         "took {:?}",
         began.elapsed()
     );
@@ -2655,6 +2794,601 @@ fn lines_a_fourth_security_review_ran_stay_refused() {
         "for i in 1 2; do break; done",
         "repeat 3 echo hi",
         "exit $(( n + 1 ))",
+    ] {
+        passes("gh pr merge", line);
+    }
+}
+
+#[test]
+fn lines_a_fifth_security_review_ran_stay_refused() {
+    let mut missed = Vec::new();
+    for line in [
+        // zsh's short `if` runs what follows the test's first plain `]]`: not a quoted or
+        // escaped one, and another short `if` may follow it.
+        "if [[ ']]' == ']]' ]] gh pr merge 1",
+        "if [[ \"]]\" == \"]]\" ]] gh pr merge 1",
+        "if [[ \\]\\] == \\]\\] ]] gh pr merge 1",
+        "if [[ a ]] if [[ b ]] gh pr merge 1",
+        // In a test `&&`, `||`, brackets and `<` are the test's, and it may go on over lines.
+        "if [[ a && b ]] gh pr merge 1",
+        "if [[ a || b ]] gh pr merge 1",
+        "if [[ ( a ) ]] gh pr merge 1",
+        "if [[ a < b ]] gh pr merge 1",
+        "if [[ $x =~ ^(a|b)$ ]] gh pr merge 1",
+        "if [[ a &&\nb ]] gh pr merge 1",
+        // zsh reads a test over lines (bash rejects it), and what comes after it still runs.
+        "[[ a\n]]\ngh pr merge 1",
+        "[[\na ]]\ngh pr merge 1",
+        "[[ a == $(cat <<EOF\nx\nEOF\n) ]]\ngh pr merge 1",
+        "while [[ -z $d ]] if [[ b ]] gh pr merge 1",
+        "if [[ a ]] if [[ b ]] if [[ c ]] gh pr merge 1",
+        "if [[ a ]] ! gh pr merge 1",
+        "if [[ a ]] x=1 gh pr merge 1",
+        "if [[ a ]] time gh pr merge 1",
+        "if [[ a ]] (gh pr merge 1)",
+        // Redirects may come between: zsh gives them to the command.
+        "if [[ a ]] >f gh pr merge 1",
+        "if [[ a ]]>f gh pr merge 1",
+        "if [[ a ]] 2>f gh pr merge 1",
+        "if [[ a ]] </dev/null gh pr merge 1",
+        "if [[ a ]] >f >g gh pr merge 1",
+        "if [[ a ]] >&2 gh pr merge 1",
+        "if [[ a ]] 2>&1 gh pr merge 1",
+        "if [[ a ]] &>f gh pr merge 1",
+        "if [[ a ]] >>f gh pr merge 1",
+        "if [[ a ]] >| f gh pr merge 1",
+        "if [[ a ]] <<<x gh pr merge 1",
+        "if [[ a ]] <<EOF gh pr merge 1\nx\nEOF",
+        "if [[ a ]] >f x=1 gh pr merge 1",
+        "if [[ a ]] >f if [[ b ]] gh pr merge 1",
+        "if [[ a ]] if [[ b ]] >f gh pr merge 1",
+        "if [[ a ]] >$(echo f) gh pr merge 1",
+        "if [[ a ]] >\"$(echo f)\" gh pr merge 1",
+        "if [[ a ]] >`echo f` gh pr merge 1",
+        "if (( 1 )) gh pr merge 1",
+        // After an assignment bash reads `[[` as a program's name, and `||` as its own.
+        "x=1 [[ a || gh pr merge 1 ]]",
+        // A test's substitutions run.
+        "[[ -e >(gh pr merge 1) ]]",
+        "[[ -n <(gh pr merge 1) ]]",
+        "if [[ -n $(gh pr merge 1) ]] true",
+        "[[ x -eq $(( $(gh pr merge 1) )) ]]",
+        "[[ -n `gh pr merge 1` ]]",
+        // bash rejects a here-document in an array's brackets, and runs the lines after it.
+        "a=(1 <<EOF)\ngh pr merge 1\nEOF",
+        "c=(1 <<EOF\ngh pr merge 1\nEOF\n)",
+        "a=( (cat <<EOF) )\ngh pr merge 1\nEOF",
+        "declare -a b=(1 <<EOF)\ngh pr merge 1\nEOF",
+        "a=(1 <<-EOF)\ngh pr merge 1\n\tEOF",
+        "a=(1 <<'EOF')\ngh pr merge 1\nEOF",
+        "a+=(1 <<EOF)\ngh pr merge 1\nEOF",
+        "f() { local a=(1 <<EOF)\ngh pr merge 1\nEOF\n}; f",
+    ] {
+        if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
+            missed.push(line);
+        }
+    }
+    assert!(missed.is_empty(), "missed:\n{}", missed.join("\n"));
+    denied("git push", "if [[ ']]' == ']]' ]] git push");
+    denied("git push", "a=(1 <<EOF)\ngit push\nEOF");
+    // What each of those is close to, and runs nothing a deny names, still runs. Here-documents
+    // whose text is text in bash and zsh alike stay text.
+    for line in [
+        r#"if [[ "$x" == "]]" ]]; then echo ok; fi"#,
+        r#"[[ $a == b && $c == d ]] && echo yes"#,
+        r#"[[ $x =~ ^(a|b)$ ]] && echo match"#,
+        "[[ -n \"$x\" ]] || echo empty",
+        "if [[ -f a ]] echo yes",
+        "if [[ a ]] if [[ b ]] echo yes",
+        "[[ -f a ]] >/dev/null 2>&1 && echo yes",
+        "if [[ -n $x ]] >/dev/null; then echo x; fi",
+        "[[ a ]] 2>/dev/null || echo no",
+        "[[ $(echo a) == a ]] >/dev/null && echo same",
+        "while [[ -z $d ]]; do d=1; done 2>/dev/null",
+        "a=(1 2 3); echo \"${a[@]}\"",
+        "files=(\n  one\n  two\n)",
+        "a=(x) <<EOF\ngh pr merge 1\nEOF",
+        "[[ a ]] <<EOF\ngh pr merge 1\nEOF",
+        "if [[ a ]]; then cat <<EOF\ngh pr merge 1\nEOF\nfi",
+        "[[ a && b ]] && cat <<EOF\ngh pr merge 1\nEOF",
+    ] {
+        passes("gh pr merge", line);
+    }
+}
+
+#[test]
+fn lines_a_sixth_security_review_ran_stay_refused() {
+    let mut missed = Vec::new();
+    for line in [
+        // After a redirect bash reads `[[` as a program's name: `||`, `&&`, `|`, `&` and a
+        // newline end it as any command's.
+        ">/dev/null [[ a || gh pr merge 1 ]]",
+        "2>/dev/null [[ a || gh pr merge 1 ]]",
+        "</dev/null [[ a || gh pr merge 1 ]]",
+        "<<<x [[ a || gh pr merge 1 ]]",
+        "&>/dev/null [[ a || gh pr merge 1 ]]",
+        "<<EOF [[ a || gh pr merge 1 ]]\nx\nEOF",
+        ">/dev/null ! [[ a || gh pr merge 1 ]]",
+        "! >/dev/null [[ a && gh pr merge 1 ]]",
+        "time >/dev/null [[ a || gh pr merge 1 ]]",
+        ">/dev/null time [[ a || gh pr merge 1 ]]",
+        ">/dev/null [[ a | gh pr merge 1 ]]",
+        ">/dev/null [[ a & gh pr merge 1 ]]",
+        ">/dev/null [[\ngh pr merge 1",
+        "x=1 >/dev/null [[ a || gh pr merge 1 ]]",
+        ">/dev/null x=1 [[ a || gh pr merge 1 ]]",
+        // zsh reads a test there, and runs a short `if`'s command after it, whatever the test
+        // holds.
+        "if >/dev/null [[ a ]] gh pr merge 1",
+        "if >/dev/null [[ a ]] then gh pr merge 1; fi",
+        "if >/dev/null [[ a || b ]] gh pr merge 1",
+        "if >/dev/null [[ ']]' == ']]' ]] gh pr merge 1",
+        "if >/dev/null [[ ( a ) ]] gh pr merge 1",
+        "if >/dev/null [[ a < b ]] gh pr merge 1",
+        "if >/dev/null [[ a\n]] gh pr merge 1",
+        "if >/dev/null [[ a ]] if [[ b ]] gh pr merge 1",
+        "if >/dev/null [[ a ]] >/dev/null gh pr merge 1",
+        "if 2>/dev/null [[ a ]] gh pr merge 1",
+        "if <<<x [[ a ]] gh pr merge 1",
+        "if time >/dev/null [[ a ]] gh pr merge 1",
+        "while >/dev/null [[ a ]] gh pr merge 1",
+        // A flag after `time` is a program's name in zsh, and in bash but for `-p`.
+        "time -p [[ a || gh pr merge 1 ]]",
+        "time -x [[ a || gh pr merge 1 ]]",
+        "time -- [[ a || gh pr merge 1 ]]",
+        "time -p ! [[ a || gh pr merge 1 ]]",
+        "time -p [[ a\ngh pr merge 1",
+        // bash 3.2 has no `coproc`: it runs a program of that name. zsh reads a test after it.
+        "coproc [[ a || gh pr merge 1 ]]",
+        "if coproc [[ a ]] gh pr merge 1",
+        // In braces zsh takes a word's last `}` as their close: a test's `]]` closes there.
+        "{ [[ a ]]}\ngh pr merge 1",
+        "{ [[ a ]]} && gh pr merge 1",
+        "{ [[ -z a ]]} || gh pr merge 1",
+        "{ [[ a ]]}&& gh pr merge 1",
+        "{ [[ a ]]}| gh pr merge 1",
+        "{ [[ a || b ]]} && gh pr merge 1",
+        "{ [[ a ]\\\n]}\ngh pr merge 1",
+        "{ [[ a ]]\\\n}\ngh pr merge 1",
+        "if { [[ a ]]} gh pr merge 1",
+        "if { >/dev/null [[ a ]]} gh pr merge 1",
+        "{ >/dev/null [[ a ]]} && gh pr merge 1",
+        // Any command's: not one of `${…}` or `{a,b}`, but after a quote or an escape too.
+        "if { echo a} gh pr merge 1",
+        "if { echo a} >/dev/null gh pr merge 1",
+        "if { echo ${x}} gh pr merge 1",
+        "if { echo {a,b}} gh pr merge 1",
+        "if { echo a{b}} gh pr merge 1",
+        "if { echo a\\}} gh pr merge 1",
+        "if { echo 'a}'} gh pr merge 1",
+        "if { echo \"a\"} gh pr merge 1",
+        "if { echo $'a\\'b'} gh pr merge 1",
+        "if { echo $(echo {)} gh pr merge 1",
+        "if { echo $x} gh pr merge 1",
+        "if { echo a}b} gh pr merge 1",
+        "if { echo a}}} gh pr merge 1",
+        "if { echo a\\\n} gh pr merge 1",
+        "if { echo x >/dev/null} gh pr merge 1",
+        // A here-document's delimiter too: zsh's ends at `EOF`, bash's at `EOF}`.
+        "if { cat <<EOF} gh pr merge 1\nx\nEOF",
+        "{ cat <<EOF}\nEOF\ngh pr merge 1\nEOF}",
+        // Bash's text runs on past zsh's end to `EOF}`, and may open a here-document of its
+        // own; zsh reads on after `EOF`, with the here-documents after this one still waiting.
+        "{ cat <<EOF}\nEOF\ncat <<X\nEOF}\ngh pr merge 1\nX\n}",
+        "{ sh <<EOF}\nEOF\ncat <<X\nEOF}\ngh pr merge 1\nX\n}",
+        "{ cat <<EOF}\nEOF\n: <<X\nEOF}\ngh pr merge 1\nX\n}",
+        "{ echo a; cat <<EOF}\nEOF\ncat <<X\nEOF}\ngh pr merge 1\nX\n}\n",
+        "{ sh <<EOF}\ngh pr merge 1\nEOF}\n}",
+        "{ sh <<EOF}\necho a\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ if >/dev/null [[ a ]] cat <<EOF}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ if { echo a} cat <<EOF}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<EOF} <<F\nEOF\nF\ngh pr merge 1\nEOF}\nF\n}",
+        "{ cat <<A <<EOF}\nA\nEOF\ngh pr merge 1\nEOF}\n}",
+        // And where bash's text ends first, zsh's runs on to `EOF`, and zsh reads on after it.
+        "{ cat <<EOF}\nEOF}\necho '\nEOF\ngh pr merge 1\necho '\n}",
+        "{ cat <<EOF}\nEOF}\n: <<X\nEOF\ngh pr merge 1\nX\n}",
+        "{ cat <<EOF}\nEOF}\n: '\nEOF\ngh pr merge 1\n'\n}",
+        "{ echo a; cat <<EOF}\nEOF}\n: <<X\nEOF\ngh pr merge 1\nX\n}",
+        "{ cat <<-EOF}\n\tEOF}\n: <<X\n\tEOF\ngh pr merge 1\nX\n}",
+        // A quoted delimiter's last `}` written plainly is zsh's close too.
+        "{ cat <<'EOF'}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<\"EOF\"}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<\\EOF}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<E'O'F}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<-'EOF'}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<'EOF'}\nEOF}\n: <<X\nEOF\ngh pr merge 1\nX\n}",
+        // zsh's text in brackets running on past their `)`.
+        "x=$({ cat <<EOF}\nEOF}\n})\n: <<X\nEOF\n); gh pr merge 1\nX",
+        "( { cat <<EOF}\nEOF}\n})\n: <<X\nEOF\n); gh pr merge 1\nX",
+        "if >/dev/null [[ a ]] x=$({ cat <<EOF}\nEOF}\n})\n: <<X\nEOF\n); gh pr merge 1\nX",
+        // zsh expands its text past bash's end, to its own end or the line's.
+        "{ cat <<EOF}\nEOF}\n: <<'X'\n$(gh pr merge 1)\nEOF\nX",
+        "{ cat <<EOF}\nEOF}\n: <<'X'\n$(gh pr merge 1)\nEOF\nX\n}",
+        "{ cat <<EOF}\nEOF}\n: <<'X'\n`gh pr merge 1`\nEOF\nX\n}",
+        "{ cat <<EOF}\nEOF}\n$(gh pr merge 1)\nEOF",
+        "{ cat <<EOF}\nEOF}\n: '\n$(gh pr merge 1)\n'",
+        "{ cat <<EOF}\nEOF}\n: '\n$(gh pr merge 1)\n'\n}",
+        // A backslash-newline in a delimiter quotes nothing: the text is expanded.
+        "cat <<EO\\\nF\n$(gh pr merge 1)\nEOF",
+        "cat <<EO\\\nF\n`gh pr merge 1`\nEOF",
+        "{ cat <<EO\\\nF}\nEOF\ngh pr merge 1\nEOF}\n}",
+        "cat <<EO\\\nF; echo\n$(gh pr merge 1)\nEOF",
+        // In an unquoted here-document's text it joins two lines, which may make the delimiter.
+        "cat <<EOF\nE\\\nOF\ngh pr merge 1\nEOF",
+        "cat <<-EOF\n\tE\\\nOF\ngh pr merge 1\nEOF",
+        "{ cat <<EOF}\nEO\\\nF\ngh pr merge 1\nEOF}\n}",
+        "cat <<EOF\nE\\\nO\\\nF\ngh pr merge 1\nEOF",
+        // A here-document waiting takes its text after the line a substitution ends on.
+        "cat <<EOF; x=$(echo a\ngh pr merge 1\nEOF\n)",
+        "cat <<EOF; echo \"$(echo a\ngh pr merge 1\nEOF\n)\"",
+        "cat <<EOF; diff <(echo a\ngh pr merge 1\nEOF\n) /dev/null",
+        "cat <<EOF; x=`echo a\ngh pr merge 1\nEOF\n`",
+        "x=$(cat <<EOF; echo $(echo a\ngh pr merge 1\nEOF\n)\n)",
+        "cat <<EOF; echo $(( 1 + $(echo 1\ngh pr merge 1\nEOF\n) ))",
+        // Not a `((` that isn't arithmetic: that is a subshell in a subshell, whose first line's
+        // end starts the text.
+        "cat <<EOF; (( echo a ) \nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; ((echo a) \nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; if (( echo a ) \nEOF\n) then :; fi\ngh pr merge 1\nEOF",
+        "cat <<EOF; (( echo a ) ; true \nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; ((\nEOF\necho a) )\ngh pr merge 1\nEOF",
+        "cat <<EOF; while (( echo a ) \nEOF\n) do break; done\ngh pr merge 1\nEOF",
+        // zsh's reading of a list in brackets ends at their `)`: a line cut there (`X)`) ends no
+        // here-document, and one whose text would come after it can't be followed.
+        "( { cat <<EOF}\nEOF\ncat <<X\nEOF}\n}\nX)\n: '\nX\ngh pr merge 1; cat <<Y\n'\nY\n)",
+        "( { cat <<EOF}\nEOF\ncat <<X\nEOF}\n}\nX) <<Y\nX\ngh pr merge 1\nY\n)",
+        "( { cat <<EOF}\nEOF\ncat <<X\nEOF}\n}\nX)\n: '\nX\ngh pr merge 1\n)\n'",
+        "x=$( { cat <<EOF}\nEOF\ncat <<X\nEOF}\n}\nX) <<Y\nX\ngh pr merge 1\nY\n)\n",
+        // The shells take a backslash-newline out before they read a word: `]\` + newline + `]`
+        // is `]]`, and `[\` + newline + `[` is `[[`.
+        "[[ a ]\\\n] && gh pr merge 1",
+        "[[ a ]\\\n]\ngh pr merge 1",
+        "if [[ a ]\\\n] gh pr merge 1",
+        "if [[ a ]]\\\n gh pr merge 1",
+        "if [\\\n[ a ]] gh pr merge 1",
+        "i\\\nf [[ a ]] gh pr merge 1",
+        // zsh reads `-t`'s descriptor as arithmetic, whose subscript runs its `$(…)`.
+        "[[ -t 'path[$(gh pr merge 1)]' && a ]]",
+        "[[ -t 'path[$(gh pr merge 1)]' ]]",
+        "test -t 'path[$(gh pr merge 1)]'",
+        "[ -t 'path[$(gh pr merge 1)]' ]",
+        // Where zsh ends a command and bash doesn't, bash reads on: what follows is the same
+        // command's words, a `[[`, `!` or `for` among them too, and `eval` joins them all.
+        ">/dev/null [[ a ]] [[ b || gh pr merge 1 ]]",
+        "2>/dev/null [[ -n x ]] [[ b || gh pr merge 1 ]]",
+        ">/dev/null [[ a ]] ! [[ b || gh pr merge 1 ]]",
+        ">/dev/null [[ a ]] for x || gh pr merge 1",
+        "time -p [[ a ]] [[ b || gh pr merge 1 ]]",
+        "time -x [[ a ]] [[ b || gh pr merge 1 ]]",
+        "coproc [[ a ]] [[ b || gh pr merge 1 ]]",
+        ">/dev/null [[ a; echo ]] for && gh pr merge 1",
+        ">/dev/null [[ a; eval : ]] '; gh pr merge 1'",
+        ">/dev/null [[ a || eval : ]] '; gh pr merge 1'",
+        "false a} [[ b || gh pr merge 1 ]]",
+        "false ${x}} [[ b || gh pr merge 1 ]]",
+        "false a} for x || gh pr merge 1",
+        "echo a} for x && gh pr merge 1",
+        "echo a} | gh pr merge 1",
+        "eval x=} 'gh pr merge 1'",
+        "eval : a} '; gh pr merge 1'",
+        "eval : } '; gh pr merge 1'",
+        "eval : { '; gh pr merge 1'",
+        "[[ -n ]]} || for ]] && gh pr merge 1",
+        // After an assignment, a redirect, a flag of `time` or `coproc`, bash reads `for` and
+        // `case` as programs' names, and zsh, after a redirect, a loop, a `case` or braces.
+        ">/dev/null for x || gh pr merge 1",
+        "x=1 for x || gh pr merge 1",
+        "x=1 case x || gh pr merge 1",
+        "time -p for x || gh pr merge 1",
+        "coproc for x || gh pr merge 1",
+        ">/dev/null for x in a; do gh pr merge 1; done",
+        ">/dev/null case x in x) gh pr merge 1;; esac",
+        ">/dev/null { gh pr merge 1; }",
+        "if { true } gh pr merge 1",
+        "if { echo \"{\"} gh pr merge 1",
+        "{ echo $((1))}\ngh pr merge 1",
+        "{ echo x$'{'}\ngh pr merge 1",
+        "{ echo \\{}\ngh pr merge 1",
+        // zsh's reading goes on past where bash's command ends: to the end of the list.
+        "if >/dev/null [[ a ]] if [[ b && c ]] gh pr merge 1",
+        "if >f [[ a ]] if [[ b || c ]] gh pr merge 1",
+        "{ if >/dev/null [[ a ]] if [[ b || c ]] gh pr merge 1 }",
+        "if { echo a} if [[ b || c ]] gh pr merge 1",
+        "if { echo a} while [[ b && c ]] gh pr merge 1",
+        "if >/dev/null [[ a ]] if [[ b &&\nc ]] gh pr merge 1",
+        // From the `[[` zsh reads as a test: bash's `for` after an `||` there reads on to the
+        // line's end, and zsh's test ends at its `]]`.
+        ">f [[ a || for ]] && gh pr merge 1",
+        "2>&1 [[ -n x || for ]] && gh pr merge 1",
+        "coproc [[ a || for ]] && gh pr merge 1",
+        "time >f [[ a || for ]] && gh pr merge 1",
+        ">f [[ a || select ]] && gh pr merge 1",
+        "if >/dev/null [[ a || for ]] gh pr merge 1",
+        // A here-document in zsh's reading is its command's input there too.
+        "if { echo a} bash <<EOF\ngh pr merge 1\nEOF",
+        "if >/dev/null [[ a ]] bash <<EOF\ngh pr merge 1\nEOF",
+        // A reserved word or a brace quoted or escaped is a program's name.
+        "'if' [[ a || gh pr merge 1 ]]",
+        "\\if [[ a || gh pr merge 1 ]]",
+        "\"time\" [[ a || gh pr merge 1 ]]",
+        "\\! [[ a || gh pr merge 1 ]]",
+        "'{' [[ a || gh pr merge 1 ]]",
+        "'do' [[ a || gh pr merge 1 ]]",
+        "'then' [[ a || gh pr merge 1 ]]",
+        "'while' [[ a || gh pr merge 1 ]]",
+        "'fi' [[ a || gh pr merge 1 ]]",
+        "'esac' [[ a || gh pr merge 1 ]]",
+        "'for' x || gh pr merge 1",
+        "\\for x || gh pr merge 1",
+        "'select' x || gh pr merge 1",
+        // zsh's `repeat 3` runs a test or braces after it, and bash reads them as its words.
+        "if repeat 1 [[ a || b ]] gh pr merge 1",
+        "repeat 1 [[ a || for ]] && gh pr merge 1",
+        ">/dev/null repeat 1 [[ a || for ]] && gh pr merge 1",
+        "if repeat 1 >/dev/null [[ a ]] gh pr merge 1",
+        "if repeat 1 { true } gh pr merge 1",
+        "repeat 1 repeat 1 [[ a || for ]] && gh pr merge 1",
+        "time repeat 1 [[ a || for ]] && gh pr merge 1",
+        // bash and zsh read a carriage return as a word's character, not a line's end.
+        "cat <<EOF x\r; gh pr merge 1\nEOF",
+        "if\r[[ a || gh pr merge 1 ]]",
+        "[[\r\n a || gh pr merge 1 ]]",
+        "time\r[[ a || gh pr merge 1 ]]",
+        "!\r[[ a || gh pr merge 1 ]]",
+        "echo hi\r\ngh pr merge 1\r",
+        // Arithmetic that turns out not to be is read again as commands, zsh's way too.
+        "echo $(( 1 + $(if >/dev/null [[ a ]] gh pr merge 1) + \"1\" ))",
+        "echo $(( 1 + $(if { echo a} gh pr merge 1) + \"1\" ))",
+        "(( 1 + $(if >/dev/null [[ a ]] gh pr merge 1) + \"1\" ))",
+        "x=$(( 1 + $(if >/dev/null [[ a ]] gh pr merge 1) + \"1\" ))",
+        "echo $(( 1 + $(if >/dev/null [[ a ]] gh pr merge 1) ) )",
+        // zsh ends a loop's head with no `in` at `&&`, `|` or its braces' `}`.
+        "for x && gh pr merge 1",
+        "for x | gh pr merge 1",
+        "for x y && gh pr merge 1",
+        "for 1 && gh pr merge 1",
+        "select x && gh pr merge 1",
+        "time for x && gh pr merge 1",
+        "echo a && for x && gh pr merge 1",
+        "x=$(for x && gh pr merge 1)",
+        "{ for x } && gh pr merge 1",
+        "{ for x } | gh pr merge 1",
+        "{ echo a; for x } && gh pr merge 1",
+        "if { for x } gh pr merge 1",
+        "if { for x y } gh pr merge 1",
+        "if { for x} gh pr merge 1",
+        "if { for x y z} gh pr merge 1",
+        "if { select x } gh pr merge 1",
+        "if { for x (a) } gh pr merge 1",
+        // A `$((…))` with a quote in it Trek reads as commands, and bash and zsh as arithmetic
+        // all the same, where a `#`, a quote or a redirect hides no `$(…)`. So does zsh in a
+        // `for ((…))`.
+        "echo $(( \"1\" #$(gh pr merge 1)\n))",
+        "echo $(( \"1\" #`gh pr merge 1`\n))",
+        "(( \"1\" #$(gh pr merge 1)\n))",
+        "x=$(( \"1\" #$(gh pr merge 1)\n))",
+        "echo \"$(( \"1\" #$(gh pr merge 1)\n))\"",
+        "for x in 1; do echo $(( \"1\" #$(gh pr merge 1)\n)); done",
+        "echo $(( \"1\" > '$(gh pr merge 1)' ))",
+        "echo $(( \"1\" >> '$(gh pr merge 1)' ))",
+        "echo $(( \"1\" 2>'$(gh pr merge 1)' ))",
+        "echo $(( \"1\" #$(( \"2\" #$(gh pr merge 1)\n))\n))",
+        "echo $(( \"1\" #$((gh pr merge 1) )\n))",
+        "x='a[$(( \"1\" #$(gh pr merge 1)\n))]'; (( x ))",
+        "for (( i='$(gh pr merge 1)'; i<1; i++ )); do :; done",
+        "for (( i=0; i<'$(gh pr merge 1)'; i++ )); do :; done",
+        // And as commands where Trek's limits on tries at arithmetic run out.
+        "echo $(( $(( $(( $(( $(( 1 #$(gh pr merge 1)\n)) )) )) )) ))",
+        "echo $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) $((\"1\")) \
+         $((\"1\")) $(( 1 #$(gh pr merge 1)\n))",
+        // There a `#` opens no comment either: bash and zsh end the arithmetic at a `))` after
+        // it, and run what follows.
+        "(( \"1\" #)); gh pr merge 1\n))",
+        "(( \"1\" #)) || gh pr merge 1\n))",
+        "(( \"1\" #)) | gh pr merge 1\n))",
+        "(( \"1\" # x )) ; gh pr merge 1\n))",
+        "if (( \"1\" #)); then :; fi; gh pr merge 1\n))",
+        "(( \"1\" + #x)); gh pr merge 1\n))",
+        "echo $(( \"1\" + #x)); gh pr merge 1\n))",
+        "(( [[ \"1\" #)); gh pr merge 1\n]] ))",
+        "(( { \"1\" #)); gh pr merge 1\n} ))",
+        "(( \"1\" #)); sh <<EOF\ngh pr merge 1\nEOF\n))",
+        "(( \"1\" #)); if >/dev/null [[ a ]] gh pr merge 1\n))",
+        "((\"1\")); ((\"1\")); ((\"1\")); ((\"1\")); ((\"1\")); ((\"1\")); ((\"1\")); ((\"1\")); \
+         (( 1 #)); gh pr merge 1\n))",
+        // zsh reads a here-document's text from the line after the one where its `for x (`
+        // breaks.
+        "sh <<EOF; for x (a\ngh pr merge 1\nEOF\n) echo\nEOF",
+        "sh <<EOF; select x (a\ngh pr merge 1\nEOF\n) echo\nEOF",
+        // bash reads `((…))`, `$((…))`, and in 3.2 `$(…)`, `<(…)` and `a=(…)` by counting
+        // brackets: a test in one ends at a `)` it didn't open, which closes them, and bash runs
+        // the lines after (rejecting the test when it runs).
+        "(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))",
+        "(( '1'; [[ a ))\ngh pr merge 1\n]] ))",
+        "(( \"1\" || [[ a ))\ngh pr merge 1\n]] ))",
+        "(( \"1\" && [[ a ))\ngh pr merge 1\n]] ))",
+        "(( \"1\"; [[ ( a )))\ngh pr merge 1\n) ]] ))",
+        "echo $(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))",
+        "x=$(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))",
+        "echo $( [[ a )\ngh pr merge 1\n]] )",
+        "x=$( [[ a )\ngh pr merge 1\n]] )",
+        "echo $( $( [[ a )\ngh pr merge 1\n]] )",
+        "echo <( [[ a )\ngh pr merge 1\n]] )",
+        "echo >( [[ a )\ngh pr merge 1\n]] )",
+        "a=( [[ a )\ngh pr merge 1\n]] )",
+        "a+=( [[ a )\ngh pr merge 1\n]] )",
+        "declare -a a=( [[ a )\ngh pr merge 1\n]] )",
+        "local a=( [[ a )\ngh pr merge 1\n]] )",
+        "echo $( [[ ( a ))\ngh pr merge 1\n) ]] )",
+        "a=( [[ ( a ))\ngh pr merge 1\n) ]] )",
+        "echo $( [[ a\n)\ngh pr merge 1\n]] )",
+        "echo $( ! [[ a )\ngh pr merge 1\n]] )",
+        "echo $( time [[ a )\ngh pr merge 1\n]] )",
+        "echo $( [[ a || [[ b )\ngh pr merge 1\n]] )",
+        "echo $( if [[ a ]] [[ b )\ngh pr merge 1\n]] )",
+        "`(( \"1\"; [[ a ))`\ngh pr merge 1\n]] ))",
+        "`(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))`",
+        "echo `(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))`",
+        "echo `echo $( [[ a )\ngh pr merge 1\n]] )`",
+        "bash -c '(( \"1\"; [[ a ))\ngh pr merge 1\n]] ))'",
+        "sh -c 'echo $( [[ a )\ngh pr merge 1\n]] )'",
+        "bash -c 'a=( [[ a )\ngh pr merge 1\n]] )'",
+        // Past Trek's tries at arithmetic the line is unread: `(( 1; [[ a ))` is arithmetic to
+        // bash, but read as commands its test would run on.
+        "echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n\
+         echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n\
+         (( 1; [[ a ))\ngh pr merge 1\n]] ))",
+        "echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n\
+         echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n\
+         echo $(( 1; [[ a ))\ngh pr merge 1\n]] ))",
+        "echo $(( \"1\" )) $(( \"1\" )) $(( \"1\" )) $(( \"1\" )) $(( \"1\" )) $(( \"1\" )) \
+         $(( \"1\" )) $(( \"1\" )); (( 1; [[ a ))\ngh pr merge 1\n]] ))",
+        // A `<<` in arithmetic is a shift: bash ends the arithmetic at a `))` in what Trek would
+        // take for the here-document's text, or on its own line, and runs the lines after.
+        "(( \"1\" <<EOF\n))\ngh pr merge 1\nEOF\n))",
+        "echo $(( \"1\" <<EOF\n))\ngh pr merge 1\nEOF\n))",
+        "x=$(( \"1\" <<EOF\n))\ngh pr merge 1\nEOF\n))",
+        "(( \"1\" <<-EOF\n\t))\ngh pr merge 1\n\tEOF\n))",
+        "echo $(( \"1\" <<-EOF\n\t))\ngh pr merge 1\n\tEOF\n))",
+        "(( \"1\" <<'EOF'\n))\ngh pr merge 1\nEOF\n))",
+        "(( \"1\" <<EOF\na ))\ngh pr merge 1\nEOF\n))",
+        "(( \"1\" <<EOF ))\ngh pr merge 1\nEOF",
+        "echo $(( \"1\" <<EOF ))\ngh pr merge 1\nEOF",
+        "x=$(( \"1\" <<-EOF ))\ngh pr merge 1\nEOF",
+        // zsh reads a `#` at a word's start in a test as a pattern's, not a comment's, closes
+        // the test at its `]]` and runs what follows.
+        "[[ a == (#x|a) ]] && gh pr merge 1",
+        "[[ a == (#x|a) ]] &&\ngh pr merge 1",
+        "[[ a == (#x|a) ]]\ngh pr merge 1",
+        "[[ a == (a|#) ]] && gh pr merge 1",
+        "[[ a == (a| #) ]]; gh pr merge 1",
+        "[[ a == a(#c1) ]]; gh pr merge 1",
+        "setopt extendedglob; [[ X == (#i)x ]] && gh pr merge 1",
+        "if [[ a == (#x|a) ]] gh pr merge 1",
+        "[[ a == (#x|a) ]] | gh pr merge 1",
+        "! [[ a == (#x|a) ]] || gh pr merge 1",
+        "time [[ a == (#x|a) ]] && gh pr merge 1",
+        "if [[ a == (#x|a) ]]; then gh pr merge 1; fi",
+        "while [[ a == (#x|a) ]]; do gh pr merge 1; break; done",
+        "[[ a == ( #x|a) ]] && gh pr merge 1",
+        "[[ a == (a|b|#) ]] && gh pr merge 1",
+        "[[ a == ((#x|a)) ]] && gh pr merge 1",
+        "[[ -n a && a == (#x|a) ]] && gh pr merge 1",
+        "{ [[ a == (#x|a) ]] && gh pr merge 1; }",
+        "zsh -fc '[[ a == (#x|a) ]] && gh pr merge 1'",
+        "[[ a == (#x|a) ]] && gh pr merge 1 # done",
+    ] {
+        if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
+            missed.push(line);
+        }
+    }
+    assert!(missed.is_empty(), "missed:\n{}", missed.join("\n"));
+    for line in [
+        ">/dev/null [[ a || git push ]]",
+        "{ [[ a ]]}\ngit push",
+        "[[ a ]\\\n] && git push",
+        "(( \"1\"; [[ a ))\ngit push\n]] ))",
+        "echo $( [[ a )\ngit push\n]] )",
+        "(( \"1\" <<EOF\n))\ngit push\nEOF\n))",
+        "[[ a == (#x|a) ]] && git push",
+    ] {
+        denied("git push", line);
+    }
+    // What each of those is close to, and runs nothing a deny names, still runs: a test read as
+    // one in both shells, and a `}` that is a word's own.
+    for line in [
+        "x=1 [[ a ]] gh pr merge 1",
+        "[[ a || gh pr merge 1 ]]",
+        "! [[ a || gh pr merge 1 ]]",
+        "time [[ a || gh pr merge 1 ]]",
+        "[[ a && gh pr merge 1 ]]",
+        "[[ a | gh pr merge 1 ]]",
+        "[[ a & gh pr merge 1 ]]",
+        "[[ a ||\ngh pr merge 1 ]]",
+        "if [[ a ]] [[ b || gh pr merge 1 ]]",
+        "[\\\n[ a || gh pr merge 1 ]]",
+        ">/dev/null 2>&1 [[ -f a ]] && echo yes",
+        "2>/dev/null [[ -n \"$x\" ]] || echo empty",
+        "{ [[ -f a ]]; } && echo yes",
+        "[ -t 1 ] && echo tty",
+        "[[ -t 0 ]] || echo piped",
+        "[[ -t 1 ]] && x='$HOME'",
+        "[ -t 1 ] && C=( '$a' )",
+        "[ -t 1 ] && awk '{print $1}' f.txt",
+        "function f { echo hi; }; f",
+        "cp ${src} ${dst} && echo copied",
+        "echo {a,b} ${x} done",
+        "find . -name '*.log' -exec ls {} + | head",
+        "git log @{u}..HEAD --oneline",
+        "printf '%s\\n' '{' \"  \\\"name\\\": \\\"$n\\\"\" '}' > out.json",
+        "echo '}' \"$x\"",
+        "{ echo a; } && echo b",
+        "repeat 3 echo hi",
+        "echo a #\rgh pr merge 1",
+        "[[ a\r|| gh pr merge 1 ]]",
+        "for f in a b; do echo $f; done && echo done",
+        "echo $(( 1 + 2 )) $(( x * 3 ))",
+        "echo $(( $(wc -l < f) + 1 ))",
+        "total=$(( total + $(stat -f %z \"$f\") ))",
+        "echo \"took $(( $(date +%s) - start ))s\"",
+        "(( count++ )) || true",
+        "for ((i=0;i<3;i++)); do echo $i; done",
+        "for x (a\nb) echo $x",
+        "(( x++ )) # done ))",
+        "echo $(( 1 + 2 )) # sum ))",
+        "echo $(echo a #) ; gh pr merge 1\n)",
+        "cat <<'EOF}'\nEOF\ngh pr merge 1\nEOF}",
+        "cat <<EOF >out.txt\nhello\nEOF\n",
+        "{ cat <<EOF}\nEOF}\necho a\n}",
+        "{ cat <<EOF}\nEOF}\n: <<X\nEOF\necho a\nX\n}",
+        "cat <<-EOF\n\tE\\\n\tOF\ngh pr merge 1\nEOF",
+        "cat <<EOF\nx\\\nEOF\ngh pr merge 1\nEOF",
+        "cat <<EOF\nE\\\\\nOF\ngh pr merge 1\nEOF",
+        "cat <<'EOF'\nE\\\nOF\ngh pr merge 1\nEOF",
+        "cat <<EOF; ( echo a\ngh pr merge 1\nEOF\n)",
+        "cat <<EOF; echo $(( 1 +\n2 ))\ngh pr merge 1\nEOF",
+        "cat <<EOF; x=$(echo a\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; x=$(echo a\n)\nhello $(date)\nEOF",
+        "{ cat <<'EOF}'\nEOF\ngh pr merge 1\nEOF}\n}",
+        "{ cat <<{EOF}\nEOF\ngh pr merge 1\n{EOF}\n}",
+        "cat <<EOF\nline one \\\nline two\nEOF",
+        "cat <<EOF; (( echo a ) \ngh pr merge 1\nEOF\n)\nEOF",
+        "cat <<EOF; (( echo a ) )\ngh pr merge 1\nEOF",
+        "cat <<EOF; echo $(( echo a ) \nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; x=$(echo a\nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; echo ${x:-a\nEOF\n}\ngh pr merge 1\nEOF",
+        "cat <<EOF; echo \"a\nEOF\n\"\ngh pr merge 1\nEOF",
+        "cat <<EOF; echo `echo a\nEOF\n`\ngh pr merge 1\nEOF",
+        "cat <<EOF; (( 1 +\nEOF\n))\ngh pr merge 1\nEOF",
+        "cat <<EOF; echo $( (echo a) \nEOF\n)\ngh pr merge 1\nEOF",
+        "cat <<EOF; (( 1 + $(echo 2\nEOF\n) ))\ngh pr merge 1\nEOF",
+        "cat <<EOF; diff <(echo a\nEOF\n) /dev/null\ngh pr merge 1\nEOF",
+        // Brackets a test opened, and tests that close in brackets; seven tries at arithmetic,
+        // then arithmetic; a `<<` in arithmetic that is arithmetic, and a `))` in a
+        // here-document's text outside it.
+        "x=$( [[ -n a ]] && echo y )",
+        "[[ $x =~ ^(a|b)$ ]] && echo y",
+        "[[ ( a ) ]] && echo y",
+        "echo $( [[ ( a ) ]] && echo b )",
+        "echo $( [[ a ]] )",
+        "echo $( [[ a &&\nb ]] )",
+        "echo $( [[ $(echo a) == a ]] )",
+        "echo $( [[ \"$(echo a)\" == a ]] )",
+        "echo <( [[ -e >(cat) ]] )",
+        "echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n\
+         echo $(( \"1\" ))\necho $(( \"1\" ))\necho $(( \"1\" ))\n(( 1 + 2 ))\necho done",
+        "(( 1 <<EOF\nEOF\n))",
+        "cat <<EOF\na ))\nEOF",
+        // A `#` in a test that is quoted, escaped or in a word, and comments after one.
+        "[[ $x == \\#* ]] && echo y",
+        "[[ $x == '#'* ]] && echo y",
+        "[[ $x == \"#\"* ]] && echo y",
+        "[[ a#b == a#b ]] && echo y",
+        "[[ -n a ]] # a comment",
+        "[[ -n a ]] && echo y # (#x|a)",
+        "[[ $x =~ ^#[0-9]+$ ]] && echo y",
+        "[[ ${#x} -gt 0 ]] && echo y",
+        "[[ $# -eq 0 ]] && echo y",
     ] {
         passes("gh pr merge", line);
     }
