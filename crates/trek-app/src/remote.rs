@@ -1357,6 +1357,20 @@ impl Workspace {
             tr::HostRequest::NewThread { req, reply } => {
                 let _ = reply.send(self.remote_new_thread(req, cx));
             }
+            // Another computer's agent starts or messages a thread here (feature
+            // `agent_threads`, `workspace::lineage::from_machines`).
+            tr::HostRequest::AgentThread { req, reply } => {
+                let started = req
+                    .thread
+                    .access
+                    .map(|a| hand_holding(a, &self.settings))
+                    .transpose()
+                    .and_then(|access| self.agent_thread_from_machine(req, access, cx));
+                let _ = reply.send(started);
+            }
+            tr::HostRequest::AgentSend { req, reply } => {
+                let _ = reply.send(self.agent_send_from_machine(req, cx));
+            }
             tr::HostRequest::Answer { req, reply } => {
                 let _ = reply.send(self.remote_answer(req, cx));
             }

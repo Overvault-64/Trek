@@ -135,6 +135,25 @@ lines, every one wrapped; open, the whole message, wrapped. `type` a paragraph, 
 another, six times, `key enter`, then `click "user-more#0"`. (0.4.67: "Show less" over the same cut
 text, the paragraphs past the tenth line each one line running off the bubble; local threads too.)
 
+### Threads an agent starts there (0.4.83)
+
+An agent here starts a thread on B with `start_thread` and `machine` (B's name or id), and follows it as one it starts here: `list_threads` (its `machines`, each online one's `projects`), `thread_status`, `read_thread` with `wait`, `send_to_thread` (consulting-and-delegation.md, "On another computer"). The thread is in the sidebar under B's name, its first message from "<the agent's thread> on <this computer>"; its approvals are the user's, here or on B. B starts and messages it through routes of its own (`agent_thread`, `agent_send`, feature `agent_threads`): a B on an older Trek is named ("Update Trek on <B>: it needs Trek 0.4.83 or later…") and nothing is started; an offline B, or one without a copy of the project, likewise. Which threads an agent started there is kept in `machines.json` (`started`, by B's thread id); B's transcript is followed quietly, so B isn't told the user saw it until they open it here.
+
+```sh
+$T start
+$T project .
+$T control pair-self                           # B is this app: its projects are B's too
+$T control wait 3000
+$T send "mock:start-machine-thread mock:long 20s"   # list_threads, then start_thread with machine
+$T control wait 4000
+$T control elements                            # machine-head-<host>, live-line-machine:<host>:<thread id>
+$T screenshot machine-agent-thread
+$T send "mock:thread-status"                   # “Speed up the slow tests” on <B> is working: …
+$T send "mock:tell after_turn Skip the docs for now."   # agent_send; the result's note says it waits
+$T send "mock:start-machine-thread-wait mock:long 2s"   # read_thread with wait: its answer comes back
+$T control pair-self leave
+```
+
 ## Code
 
 `crates/trek-app/src/machines.rs` (registry, `machines.json`, the client per machine, mapping B's rows and items to `Thread`/`Item`/`PendingPermission`, the actions), `machines/clone.rs` (origin URL, ignored files, uploads), `machines/files.rs` (what goes with a message, why it can't, the message shaped for B, B's copies shown as the files here), `machines/sheets.rs` (Add a machine…, Add to another machine…), `machines/turns.rs` (rewind, undo, retry, edit, fork, snooze, delete: `turn_action`, `turn_preview`, `thread_action`), `machines/earlier.rs` (the start of a long thread, in pages), `machines/prefs.rs` (B's agents, models and Full access lock for the composer), `machines/sub_agents.rs` (steering B's sub-agents and background commands; the rows are `SubAgentRow::of_machine` in `thread_view.rs`, the list `Workspace::machine_sub_agents` in `workspace/sub_agents.rs`), `composer/machine_chip.rs`, `composer/machine_upload.rs` (the attachments on their way, progress, Cancel), the Machines group in `settings_view/mobile.rs`, the machine groups in `sidebar.rs`, the `machines::is_remote` guards in `workspace.rs`. Client: `crates/trek-remote/src/client.rs` (`Client::upload_file`); host side: `remote.rs`, `remote/machines.rs`, `remote/uploads.rs`. Design: `docs/MULTI-MACHINE.md`; wire: `docs/MOBILE.md` (`uploads`, `machine_files`). Tests: `crates/trek-app/tests/machines.rs` (`cargo test -p trek-app --test machines`), `machines/files.rs`'s own, `crates/trek-remote/tests/client.rs` (`a_file_goes_up_in_pieces_and_comes_out_whole`), `crates/trek-app/tests/remote.rs` (`another_machines_files_…`); B's sub-agents and background work: `tests/machines.rs` (`a_thread_on_another_machine_shows_its_agents_sub_agents_at_work_as_it_does_at_home`, `trek_s_own_sub_agent_on_another_machine_opens_here_with_its_own_and_stops_from_here`, `background_work_of_a_thread_on_another_machine_shows_reads_and_stops_from_here`) and `crates/trek-remote/tests/protocol.rs` (`a_sub_agent_link_carries_its_steps_and_where_it_went_and_older_links_still_read`).

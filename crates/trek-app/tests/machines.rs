@@ -626,6 +626,16 @@ fn machines_json_keeps_what_reconnecting_needs_and_survives_a_bad_entry() {
             last_seen: Some(5),
             projects: [("/Users/me/trek".to_string(), "p1".to_string())].into(),
             sent: vec![],
+            // The threads an agent here started there, which it still follows.
+            started: [(
+                format!("t-{id}"),
+                machines::StartedHere {
+                    by: "01J-caller".into(),
+                    notify: true,
+                    at: 7,
+                },
+            )]
+            .into(),
         };
         machines::save("this-mac", &[entry("a"), entry("b")]).unwrap();
         let (device, read) = machines::load();
@@ -3674,3 +3684,373 @@ fn an_edited_message_the_machine_then_doesnt_take_goes_back_into_the_composer() 
         );
     });
 }
+
+// ---------------------------------------------------------------------------------------------
+// Threads an agent here starts on machine B (`start_thread` with `machine`)
+// ---------------------------------------------------------------------------------------------
+
+/// One of the orchestrate tools, called by `thread`'s agent, as its MCP server calls it: the
+/// answer, once there is one (a wait on a thread is waited out).
+async fn agent_call(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    thread: &str,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let (reply, answer) = async_channel::unbounded();
+    trek.update(cx, |ws, cx| {
+        ws.handle_call(
+            trek_app::ipc::Call {
+                thread: thread.to_string(),
+                method: method.into(),
+                params,
+                reply,
+            },
+            cx,
+        )
+    });
+    let deadline = std::time::Instant::now() + REAL_TIME_LIMIT;
+    loop {
+        cx.run_until_parked();
+        match answer.try_recv() {
+            Ok(trek_app::ipc::Reply::Done(result)) => return result,
+            Ok(trek_app::ipc::Reply::WaitingOnThread(..) | trek_app::ipc::Reply::Waiting(..)) => {}
+            Ok(other) => panic!("{method}: {other:?}"),
+            Err(async_channel::TryRecvError::Closed) => panic!("{method}: no answer"),
+            Err(async_channel::TryRecvError::Empty) => {}
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {method}'s answer"
+        );
+        cx.background_executor.timer(Duration::from_millis(5)).await;
+    }
+}
+
+/// Wake-up blocks about threads it started in `id`'s transcript.
+fn wakes_in(ws: &trek_app::workspace::Workspace, id: &str) -> Vec<String> {
+    ws.live.get(id).map_or(vec![], |l| {
+        l.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::User { text, .. } if trek_core::orchestrate::is_thread_wake(text) => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn agent_threads_start_on_a_paired_machine_and_are_followed_from_here() {
+    run(async |cx| {
+        let trek = open(cx);
+        let link = serve_as_machine_b(&trek, cx);
+        pair(&trek, cx, link).await;
+        let caller = trek.quiet_thread(cx);
+
+        // list_threads names the machine, and its projects (B is this app: the same ones).
+        let listed = agent_call(&trek, cx, &caller, "list_threads", serde_json::json!({}))
+            .await
+            .unwrap();
+        let machine = &listed["machines"][0];
+        assert_eq!(
+            (
+                machine["name"].as_str(),
+                machine["online"].as_bool(),
+                machine["starts_threads"].as_bool()
+            ),
+            (Some("Machine B"), Some(true), Some(true)),
+            "{listed}"
+        );
+        assert!(
+            listed["projects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["machine"] == "Machine B"),
+            "{listed}"
+        );
+
+        // Started there, by its name in any case, in its copy of this thread's project.
+        let started = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "start_thread",
+            serde_json::json!({
+                "prompt": "mock:long 1s",
+                "title": "Windows build",
+                "machine": "machine b",
+            }),
+        )
+        .await
+        .unwrap();
+        let id = started["id"].as_str().unwrap().to_string();
+        assert!(is_remote(&id), "{started}");
+        assert_eq!(started["machine"], "Machine B", "{started}");
+        assert!(
+            started["note"].as_str().unwrap().contains("under Machine B"),
+            "{started}"
+        );
+        let (_, theirs) = machines::split_id(&id).unwrap();
+        let theirs = theirs.to_string();
+        // On B, a thread of the user's own (started by no thread of B's), kept from Muse, its
+        // first message the agent's.
+        let project = trek.project.clone();
+        trek.wait(cx, "B's thread", |ws| ws.thread(&theirs).is_some())
+            .await;
+        trek.read(cx, |ws, _| {
+            let t = ws.thread(&theirs).unwrap();
+            assert_eq!(t.title, "Windows build");
+            assert!(t.started_by.is_none() && t.kept_from_muse);
+            assert_eq!(t.cwd.as_deref(), Some(project.as_path()));
+            assert_eq!(
+                t.hand_holding,
+                ws.thread(&caller).unwrap().hand_holding,
+                "the caller's access, in the copy of its own project"
+            );
+            // One level down the caller's chain, there as here: its own starts count from that.
+            assert_eq!(ws.lineage_depth(&theirs), 1);
+        });
+        // Here, the caller's to follow: in its list, with a lineage row in its transcript.
+        trek.wait(cx, "the machine's row", |ws| {
+            ws.thread(&id)
+                .is_some_and(|t| t.started_by.as_deref() == Some(caller.as_str()))
+        })
+        .await;
+        assert!(trek.read(cx, |ws, _| ws.started_threads(&caller).iter().any(|t| t.id == id)));
+        let status = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "thread_status",
+            serde_json::json!({ "id": id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (status["machine"].as_str(), status["machine_online"].as_bool()),
+            (Some("Machine B"), Some(true)),
+            "{status}"
+        );
+        // read_thread with wait: its answer, from B's transcript.
+        let read = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "read_thread",
+            serde_json::json!({ "id": id, "wait": true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(read["status"], "finished", "{read}");
+        assert!(
+            read["answer"]
+                .as_str()
+                .is_some_and(|a| a.contains("The full suite passed")),
+            "{read}"
+        );
+        // The machine wasn't told the user saw it: they haven't.
+        assert!(trek.read(cx, |ws, _| ws.thread(&theirs).unwrap().is_unseen()));
+
+        // A message from the agent starts a turn there; its end wakes the agent (the wait
+        // above already had the first one).
+        let sent = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "send_to_thread",
+            serde_json::json!({ "id": id, "prompt": "mock:long 1s" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(sent["delivery"], "started_turn", "{sent}");
+        let who = caller.clone();
+        trek.wait(cx, "the wake-up from B's thread", move |ws| {
+            wakes_in(ws, &who).len() == 1
+        })
+        .await;
+        let wake = trek.read(cx, |ws, _| wakes_in(ws, &caller)).remove(0);
+        assert!(
+            wake.contains("“Windows build”") && wake.contains(&id) && wake.contains("finished"),
+            "{wake}"
+        );
+        let listed = agent_call(&trek, cx, &caller, "list_threads", serde_json::json!({}))
+            .await
+            .unwrap();
+        assert!(
+            listed["threads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["id"] == id.as_str() && t["machine"] == "Machine B"),
+            "{listed}"
+        );
+        // Kept, for following after a restart.
+        let (_, entries) = machines::load();
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.started.get(&theirs).is_some_and(|s| s.by == caller)),
+            "machines.json keeps it"
+        );
+    });
+}
+
+#[test]
+fn agent_threads_are_refused_plainly_when_the_machine_cant_take_them() {
+    run(async |cx| {
+        let trek = open(cx);
+        let link = serve_as_machine_b(&trek, cx);
+        pair(&trek, cx, link).await;
+        let caller = trek.quiet_thread(cx);
+        let start = |extra: serde_json::Value| {
+            let mut params = serde_json::json!({ "prompt": "hello", "machine": "Machine B" });
+            for (k, v) in extra.as_object().unwrap() {
+                params[k] = v.clone();
+            }
+            params
+        };
+        let count = |trek: &Trek, cx: &TestAppContext| trek.read(cx, |ws, _| ws.threads.len());
+        let before = count(&trek, cx);
+
+        let err = agent_call(&trek, cx, &caller, "start_thread", start(serde_json::json!({ "machine": "nowhere" })))
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("No computer “nowhere” is paired with Trek. These are: Machine B."), "{err}");
+        let err = agent_call(&trek, cx, &caller, "start_thread", start(serde_json::json!({ "project": "nope" })))
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("Machine B has no project “nope”."), "{err}");
+
+        // B on an older Trek: named, with the version it needs.
+        let features = trek.update(cx, |ws, _| {
+            let m = ws.machines.list.iter_mut().find(|m| m.id() == "machine-b").unwrap();
+            let all = m.entry.paired.features.clone();
+            m.entry.paired.features.retain(|f| f != tr::feature::AGENT_THREADS);
+            all
+        });
+        let err = agent_call(&trek, cx, &caller, "start_thread", start(serde_json::json!({})))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err,
+            "Update Trek on Machine B: it needs Trek 0.4.83 or later to start threads for agents here. Nothing was started."
+        );
+        let listed = agent_call(&trek, cx, &caller, "list_threads", serde_json::json!({}))
+            .await
+            .unwrap();
+        assert_eq!(listed["machines"][0]["starts_threads"], false, "{listed}");
+        trek.update(cx, |ws, _| {
+            let m = ws.machines.list.iter_mut().find(|m| m.id() == "machine-b").unwrap();
+            m.entry.paired.features = features;
+        });
+
+        // B out of reach: nothing is asked of it.
+        trek.update(cx, |ws, _| {
+            let m = ws.machines.list.iter_mut().find(|m| m.id() == "machine-b").unwrap();
+            m.reach = machines::Reach::Connecting;
+        });
+        let err = agent_call(&trek, cx, &caller, "start_thread", start(serde_json::json!({})))
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("Machine B is offline, so nothing was started there."), "{err}");
+        trek.update(cx, |ws, _| {
+            let m = ws.machines.list.iter_mut().find(|m| m.id() == "machine-b").unwrap();
+            m.reach = machines::Reach::Connected;
+        });
+        cx.run_until_parked();
+        assert_eq!(count(&trek, cx), before, "nothing started on B");
+
+        // A chain already as deep as Trek allows doesn't go on at B.
+        let deep = trek.update(cx, |ws, cx| {
+            ws.agent_thread_from_machine(
+                tr::AgentThreadRequest {
+                    thread: tr::NewThreadRequest {
+                        project_id: String::new(),
+                        agent: "claude-code".into(),
+                        model: None,
+                        text: "hello".into(),
+                        worktree: false,
+                        effort: None,
+                        access: None,
+                        plan: false,
+                        images: vec![],
+                        files: vec![],
+                        study: None,
+                    },
+                    title: None,
+                    from: tr::AgentFrom {
+                        depth: u32::try_from(trek_core::lineage::MAX_DEPTH).unwrap() + 1,
+                        ..Default::default()
+                    },
+                },
+                None,
+                cx,
+            )
+        });
+        assert_eq!(deep.unwrap_err().code, tr::ErrorCode::BadRequest);
+        assert_eq!(count(&trek, cx), before, "nothing started on B");
+
+        // One that asks the user: the agent can't answer it with a message, from here or at B.
+        let started = agent_call(&trek, cx, &caller, "start_thread", start(serde_json::json!({ "prompt": "permission", "title": "Asks first" })))
+            .await
+            .unwrap();
+        let id = started["id"].as_str().unwrap().to_string();
+        let (_, theirs) = machines::split_id(&id).unwrap();
+        let theirs = theirs.to_string();
+        let waiting = id.clone();
+        trek.wait(cx, "the approval, seen from here", move |ws| {
+            ws.thread_state(&waiting) == trek_app::workspace::ThreadState::NeedsApproval
+        })
+        .await;
+        let err = agent_call(&trek, cx, &caller, "send_to_thread", serde_json::json!({ "id": id, "prompt": "yes, go ahead" }))
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("It's waiting on the user"), "{err}");
+        let refused = trek.update(cx, |ws, cx| {
+            ws.agent_send_from_machine(
+                tr::AgentSendRequest {
+                    thread_id: theirs.clone(),
+                    text: "yes, go ahead".into(),
+                    from: tr::AgentFrom::default(),
+                    when: tr::AgentWhen::Now,
+                },
+                cx,
+            )
+        });
+        assert_eq!(
+            refused.unwrap_err().code,
+            tr::ErrorCode::Conflict,
+            "B refuses it too"
+        );
+        // The agent hears that it waits on the user; the user's No ends its turn, and the agent
+        // hears that too.
+        let who = caller.clone();
+        trek.wait(cx, "the wake-up: it waits on the user", move |ws| {
+            wakes_in(ws, &who).iter().any(|w| w.contains("is waiting for the user's approval"))
+        })
+        .await;
+        // Refused from here, on its card drawn from B's transcript.
+        let card = id.clone();
+        trek.wait(cx, "its card here", move |ws| {
+            ws.live.get(&card).is_some_and(|l| !l.permissions.is_empty())
+        })
+        .await;
+        let request = trek.read(cx, |ws, _| {
+            ws.live.get(&id).and_then(|l| l.permissions.first()).map(|p| p.request_id.clone())
+        });
+        trek.update(cx, |ws, cx| {
+            ws.respond(&id, &request.unwrap(), trek_agents::Decision::Deny, cx)
+        });
+        let who = caller.clone();
+        trek.wait(cx, "the wake-up: it finished", move |ws| {
+            wakes_in(ws, &who).iter().any(|w| w.contains("“Asks first”") && w.contains("finished"))
+        })
+        .await;
+    });
+}
+

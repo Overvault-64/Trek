@@ -283,6 +283,7 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `server_answer` | a row's `server` while a remote server asks the person something, and `answer` with a `server` response (0.4.82; see "What a server asks") |
 | `bots`, `connections` | the Mac's Bots and Connections (see "Bots and Connections" below) |
 | `phone_sign_in` | `phone_sign_in`: a connection's sign-in finished on the phone (see "Signing in to a connection on the phone"). Announced only over TLS, and not to the web remote |
+| `agent_threads` | `agent_thread` and `agent_send`: threads another Trek's agents start and message here (0.4.83; see "Threads another computer's agents start") |
 | `study` | `new_thread.study` (`learn`, `practice`, `quiz`, `solve`…): a study session started as the Mac's Study screen starts one, in the learner's study folder (`project_id`, `worktree`, `access` and `plan` don't apply). Its question cards arrive in answers as `trek-html` pages (`<meta name="trek-bare">`) whose `trek.send` posts the answer as the user's next message; the phone hands each the replies sent after it (`trek.replies`) so an answered card shows its answer again |
 
 `use_reset` to `icon`, and `card_actions` to `consult`, `uploads`, `side_chat` and `sub_agent_view`, are described under "Keeping up with the
@@ -1273,6 +1274,32 @@ doesn't list `machine_files` (it says which Trek is needed); pictures alone go t
 {"type":"upload_part","id":"31","upload_id":"4e0f…","name":"shot.png","total":48211,"offset":0,"data":"iVBORw0K…","from":"Sam's MacBook Pro","image":true}
   → {"type":"upload_progress","re":"31","upload_id":"4e0f…","received":48211,"total":48211,"done":true,"path":"…/uploads/Sam's MacBook Pro 2026-11-20 at 10.15.31 shot.png"}
 {"type":"new_thread","id":"32","project_id":"p","agent":"claude-code","text":"what happens in this clip? @\"/Users/t/Library/Application Support/dev.trek.Trek/uploads/Sam's MacBook Pro 2026-11-20 at 10.15.30 724640981761510973.mov\"","files":["4e0f…"]}   → ack
+```
+
+**Threads another computer's agents start** (feature `agent_threads`, Trek 0.4.83). An agent on
+another Trek paired as a machine starts a thread here with its `start_thread` tool, follows it as
+that Trek follows any thread here (its row, `subscribe`) and sends it more with `send_to_thread`.
+`agent_thread` is `new_thread`'s fields (its `images`, `files` and `study` don't apply), a `title`
+for the sidebar and `from`: the asking agent's thread there, its title, the computer's name and
+`depth`, how many levels down a chain of threads agents started the new one sits there (its chain
+goes on here under the same cap; past it, `bad_request`). The thread starts as one of this Mac's
+own agents starts one, its first message shown as sent by
+"<title> on <computer>", kept from Muse; answered with `ack` and its `thread_id`. Refused
+(`bad_request`) for Full access while it's locked here, a `worktree` in a project that isn't a git
+repository, and an agent another agent may not drive (Google's on a personal plan); `not_found` for
+an agent, model or project this Mac doesn't have. `agent_send` is a message from such an agent to a
+thread here, `when` as its `send_to_thread` says (`now`, `after_turn`, `stop_first`): unlike `send`,
+it never answers a card the person owes, so a thread waiting on an approval, a question, a plan or a
+secret refuses it (`conflict`). Answered with `agent_sent`: what became of it (`delivery`:
+`joined_turn`, `waits_for_turn_end`, `stopped_then_sent`, `started_turn`, `waits_for_user`,
+`waits_for_limit_reset` or `waits_until_ready`) and the same in words (`note`). A Trek that doesn't
+list `agent_threads` is sent neither: the agent is told which Trek is needed, and nothing goes.
+
+```json
+{"type":"agent_thread","id":"40","project_id":"p","agent":"claude-code","model":"claude-opus-5-5","text":"Build the Windows installer and say what fails.","worktree":false,"effort":"high","access":"auto","title":"Windows build","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro","depth":1}}
+  → {"type":"ack","re":"40","thread_id":"01JA…"}
+{"type":"agent_send","id":"41","thread_id":"01JA…","text":"Skip the docs for now.","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro"},"when":"after_turn"}
+  → {"type":"agent_sent","re":"41","thread_id":"01JA…","delivery":"waits_for_turn_end","note":"It's working: your message waits for its turn to end."}
 ```
 
 **`side_chat`**: the Mac's Side Chat from the phone, a quick question beside a thread in a session

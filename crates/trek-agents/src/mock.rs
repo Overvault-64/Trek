@@ -83,6 +83,10 @@
 //! |                              | ends its turn; `mock:start-worktree-thread` starts it in a    |
 //! |                              | new worktree, `mock:start-thread-wait` waits for its answer   |
 //! |                              | (`read_thread`)                                               |
+//! | `mock:start-machine-thread`  | the same on another computer paired with Trek (the first that |
+//! | [prompt]                     | `list_threads` says starts threads, else the first paired),   |
+//! |                              | in its copy of the project; `…-thread-wait` waits for it      |
+//! | `mock:thread-status`         | says how the thread it started last stands (`thread_status`)  |
 //! | `mock:tell` [how] [message]  | sends the thread it started last what follows (Trek's         |
 //! |                              | `send_to_thread`), and says what became of it: into its turn, |
 //! |                              | or `after_turn` or `stop_first` as the first word says        |
@@ -477,7 +481,11 @@ enum Script {
     StartThread {
         worktree: bool,
         wait: bool,
+        /// On another computer paired with Trek (`start_thread`'s `machine`).
+        machine: bool,
     },
+    /// Say how the thread it started last stands (`thread_status`).
+    ThreadStatus,
     /// Send the thread it started last a message through Trek (`send_to_thread`).
     Tell,
     /// Hand the work to a fresh thread through Trek (`handoff`).
@@ -688,15 +696,29 @@ impl Script {
                 "start-thread" if w.starts_with("mock:") => Script::StartThread {
                     worktree: false,
                     wait: false,
+                    machine: false,
                 },
                 "start-worktree-thread" if w.starts_with("mock:") => Script::StartThread {
                     worktree: true,
                     wait: false,
+                    machine: false,
                 },
                 "start-thread-wait" if w.starts_with("mock:") => Script::StartThread {
                     worktree: false,
                     wait: true,
+                    machine: false,
                 },
+                "start-machine-thread" if w.starts_with("mock:") => Script::StartThread {
+                    worktree: false,
+                    wait: false,
+                    machine: true,
+                },
+                "start-machine-thread-wait" if w.starts_with("mock:") => Script::StartThread {
+                    worktree: false,
+                    wait: true,
+                    machine: true,
+                },
+                "thread-status" if w.starts_with("mock:") => Script::ThreadStatus,
                 "tell" if w.starts_with("mock:") => Script::Tell,
                 "handoff" if w.starts_with("mock:") => Script::Handoff,
                 "task" if w.starts_with("mock:") => {
@@ -850,6 +872,7 @@ pub fn title(request: &str) -> String {
         Script::Delegate { .. } => "Get a second opinion",
         Script::Pair => "Get two opinions",
         Script::StartThread { .. } => "Split off the test work",
+        Script::ThreadStatus => "Check on the test work",
         Script::Tell => "Steer the test work",
         Script::Handoff => "Refactor the request parser",
         Script::Server(_) => "Start the dev server",
@@ -1657,9 +1680,12 @@ impl Session {
         match script {
             Script::Delegate { wait } => self.delegate(text, wait).await?,
             Script::Pair => self.pair(text).await?,
-            Script::StartThread { worktree, wait } => {
-                self.start_thread(text, worktree, wait).await?
-            }
+            Script::StartThread {
+                worktree,
+                wait,
+                machine,
+            } => self.start_thread(text, worktree, wait, machine).await?,
+            Script::ThreadStatus => self.thread_status().await?,
             Script::Tell => self.tell(text).await?,
             Script::Handoff => self.handoff(text).await?,
             Script::Background => self.background_use(text).await?,
@@ -3780,11 +3806,14 @@ impl Session {
     }
 
     /// `mock:start-thread`: a thread of the user's own for whatever follows the keyword, started
-    /// through Trek; with `wait`, its answer read back once it's done.
-    async fn start_thread(&mut self, text: &str, worktree: bool, wait: bool) -> Step {
+    /// through Trek; with `wait`, its answer read back once it's done. With `machine`, on another
+    /// computer paired with Trek, in its copy of this thread's project.
+    async fn start_thread(&mut self, text: &str, worktree: bool, wait: bool, machine: bool) -> Step {
         let task = after_keyword(
             text,
             &[
+                "mock:start-machine-thread-wait",
+                "mock:start-machine-thread",
                 "mock:start-thread-wait",
                 "mock:start-worktree-thread",
                 "mock:start-thread",
@@ -3795,16 +3824,37 @@ impl Session {
         self.say("That's separate work: I'll start a thread of its own for it.")
             .await?;
         let title = "Speed up the slow tests";
-        let params = serde_json::json!({ "title": title, "prompt": task, "agent": format!("direct:{PROVIDER}"), "model": "mock-swift", "worktree": worktree });
+        let mut params = serde_json::json!({ "title": title, "prompt": task, "agent": format!("direct:{PROVIDER}"), "model": "mock-swift", "worktree": worktree });
+        if machine {
+            let listed = match self.ipc("list_threads", serde_json::json!({})).await? {
+                Ok(v) => v,
+                Err(e) => return self.say(&format!("I couldn't list the computers: {e}")).await,
+            };
+            let machines = listed["machines"].as_array().cloned().unwrap_or_default();
+            let Some(pick) = machines
+                .iter()
+                .find(|m| m["starts_threads"].as_bool() == Some(true))
+                .or_else(|| machines.first())
+            else {
+                return self
+                    .say("No other computer is paired with Trek, so I'll leave it here.")
+                    .await;
+            };
+            params["machine"] = pick["name"].clone();
+        }
         let started = match self.orchestrate_call("start_thread", title, params).await? {
             Ok(v) => v,
             Err(e) => return self.say(&format!("I couldn't start the thread: {e}")).await,
         };
         let id = started["id"].as_str().unwrap_or_default().to_string();
+        let on = started["machine"]
+            .as_str()
+            .map(|m| format!(" on {m}"))
+            .unwrap_or_default();
         if !wait {
             return self
                 .say(&format!(
-                    "Started “{title}”: it's in your sidebar, and I'll keep an eye on it."
+                    "Started “{title}”{on}: it's in your sidebar, and I'll keep an eye on it."
                 ))
                 .await;
         }
@@ -3826,6 +3876,41 @@ impl Session {
                 .await
             }
             Err(e) => self.say(&format!("I couldn't read the thread: {e}")).await,
+        }
+    }
+
+    /// `mock:thread-status`: how the thread it started last stands, as Trek says.
+    async fn thread_status(&mut self) -> Step {
+        let threads = match self.ipc("list_threads", serde_json::json!({})).await? {
+            Ok(v) => v,
+            Err(e) => return self.say(&format!("I couldn't list my threads: {e}")).await,
+        };
+        let Some(last) = threads["threads"].as_array().and_then(|t| t.last()) else {
+            return self.say("I haven't started a thread to check on.").await;
+        };
+        let title = last["title"].as_str().unwrap_or("the thread").to_string();
+        let params = serde_json::json!({ "id": last["id"].clone() });
+        match self
+            .orchestrate_call("thread_status", &title, params)
+            .await?
+        {
+            Ok(v) => {
+                let on = v["machine"]
+                    .as_str()
+                    .map(|m| format!(" on {m}"))
+                    .unwrap_or_default();
+                let more = v["latest_step"]
+                    .as_str()
+                    .or(v["preview"].as_str())
+                    .map(|s| format!(": {}", trek_core::orchestrate::preview(s, 160)))
+                    .unwrap_or_default();
+                self.say(&format!(
+                    "“{title}”{on} is {}{more}",
+                    v["status"].as_str().unwrap_or("?")
+                ))
+                .await
+            }
+            Err(e) => self.say(&format!("I couldn't check on “{title}”: {e}")).await,
         }
     }
 

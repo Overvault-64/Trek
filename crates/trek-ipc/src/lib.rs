@@ -546,6 +546,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
                     "model": { "type": "string", "description": "Model id or name from list_models. Defaults to this thread's model (the agent's own default when it's another agent)." },
                     "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Reasoning effort; clamped to what the model supports. Defaults to this thread's effort." },
                     "project": { "type": "string", "description": "Another project Trek knows, by name or folder path (list_threads lists them). Defaults to this thread's project." },
+                    "machine": { "type": "string", "description": "Run it on another computer paired with Trek instead, by name or id (list_threads lists them); project, worktree, agent and model are then that computer's." },
                     "worktree": { "type": "boolean", "description": "Run it in a new git worktree of its own (on a new branch), so its changes stay apart from this checkout's. Default false: it works in the project's folder." },
                     "notify": { "type": "boolean", "description": "Wake you with a message when it finishes, fails or needs the user (true, the default), and again after each send_to_thread. false: follow it yourself with thread_status / read_thread." }
                 },
@@ -569,17 +570,17 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "list_threads",
-            "The threads you started (start_thread) or handed off to (handoff), with how each is doing, and the projects Trek knows (for start_thread's project).",
+            "The threads you started (start_thread) or handed off to (handoff), with how each is doing and where, and the projects and paired computers Trek knows (for start_thread's project and machine).",
             json!({ "type": "object", "properties": {} }),
         ),
         (
             "thread_status",
-            "How a thread you started is doing: working, waiting_for_approval (on the user), paused (at a usage limit), finished or failed; and a preview of its last answer.",
+            "How a thread you started is doing: working, waiting_for_approval (on the user), paused (at a usage limit), finished or failed; and a preview of its last answer. Here or on another computer.",
             json!({ "type": "object", "properties": { "id": { "type": "string", "description": "The thread's id, as start_thread or handoff returned it." } }, "required": ["id"] }),
         ),
         (
             "read_thread",
-            "A thread's last answer in full (very long answers are cut short), for a thread you started or handed off to. wait=true blocks until it has finished or needs the user (after timeout_seconds it returns its status \"working\" instead).",
+            "A thread's last answer in full (very long answers are cut short), for a thread you started or handed off to, here or on another computer. wait=true blocks until it has finished or needs the user (after timeout_seconds it returns its status \"working\" instead).",
             json!({
                 "type": "object",
                 "properties": {
@@ -592,7 +593,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "send_to_thread",
-            "Send a message to a thread you started. If it's working, its agent reads the message at its next step, in the running turn (some agents take none mid-turn: then it waits for the turn's end). The result says what happened. Only threads you started take one; not while it waits on the user's approval.",
+            "Send a message to a thread you started, here or on another computer. If it's working, its agent reads the message at its next step, in the running turn (some agents take none mid-turn: then it waits for the turn's end). The result says what happened. Only threads you started take one; not while it waits on the user's approval.",
             json!({
                 "type": "object",
                 "properties": {
@@ -825,6 +826,10 @@ mod tests {
             schema("start_thread")["properties"]
                 .get("project")
                 .is_some()
+        );
+        assert_eq!(
+            schema("start_thread")["properties"]["machine"]["type"],
+            "string"
         );
         assert_eq!(schema("handoff")["required"], json!(["brief"]));
         for name in ["thread_status", "read_thread"] {
