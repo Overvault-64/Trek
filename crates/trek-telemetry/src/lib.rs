@@ -20,9 +20,9 @@ pub use config::{Blocked, Config, Key};
 pub use event::{Event, Feature, Platform, Setup};
 pub use feedback::{Diagnostics, Feedback, Kind, NotSent};
 pub use global::{
-    Answer, Start, answered, changes, consent, count, feedback_destination, platform,
-    reset_install_id, send_feedback, set_consent, set_setup, set_shared, set_totals, should_ask,
-    should_ask_totals, start, status, stop, tokens,
+    Answer, Start, answered, changes, consent, count, feedback_destination, platform, quit,
+    quit_wait, reset_install_id, send_feedback, set_consent, set_setup, set_shared, set_totals,
+    should_ask, should_ask_totals, start, status, stop, tokens,
 };
 pub use queue::Outcome;
 pub use scrub::Scrubber;
@@ -48,6 +48,8 @@ pub struct Batch {
     pub items: Vec<Queued>,
     /// Revoked when the consent/identity under which this batch was taken changes.
     permission: Option<tokio::sync::watch::Receiver<u64>>,
+    /// Which of `Telemetry::out` it is, for a queued batch.
+    out: Option<u64>,
 }
 
 /// What Settings › Privacy shows.
@@ -83,6 +85,11 @@ pub struct Telemetry {
     /// The setup as the app last described it, for the day's `setup`.
     setup: Option<event::Setup>,
     permission: tokio::sync::watch::Sender<u64>,
+    /// Batches taken from the queue and not settled yet, by number: saved with the queue, so a
+    /// quit while one is out (or a save by another sender) loses none of it. Sent again, PostHog
+    /// drops the copy (each event's `uuid`).
+    out: Vec<(u64, Vec<Queued>)>,
+    next_out: u64,
 }
 
 impl Telemetry {
@@ -103,6 +110,8 @@ impl Telemetry {
             dirty: false,
             setup: None,
             permission: tokio::sync::watch::channel(0).0,
+            out: Vec::new(),
+            next_out: 0,
         }
     }
 
@@ -307,9 +316,24 @@ impl Telemetry {
 
     /// Once a day while Trek runs: the day's open, and what was counted on days gone by.
     pub fn daily(&mut self, now: DateTime<Local>) {
+        self.tell(now, false);
+    }
+
+    /// Trek is quitting: what `daily` says, and today's counts and totals so far, which would
+    /// otherwise wait for a launch that may never come. What's counted later the same day goes
+    /// the same way, as more events for that day.
+    pub fn quitting(&mut self, now: DateTime<Local>) {
+        self.tell(now, true);
+        self.save();
+    }
+
+    /// What's due: the day's open and setup, and the counts of days gone by (`today_too`: and
+    /// of today).
+    fn tell(&mut self, now: DateTime<Local>, today_too: bool) {
         let at = now.to_utc();
         self.tell_install(at);
         let today = now.format("%Y-%m-%d").to_string();
+        let due = |day: &String| *day < today || (today_too && *day == today);
         if self.state.opened_day.as_deref() != Some(today.as_str())
             && self.enqueue(&Event::Opened, at)
         {
@@ -319,7 +343,7 @@ impl Telemetry {
             .state
             .counts
             .keys()
-            .filter(|day| **day < today)
+            .filter(|d| due(d))
             .cloned()
             .collect();
         let totals = self.totals_on();
@@ -335,7 +359,7 @@ impl Telemetry {
             .state
             .tokens
             .keys()
-            .filter(|day| **day < today)
+            .filter(|d| due(d))
             .cloned()
             .collect();
         for day in past_tokens {
@@ -385,13 +409,13 @@ impl Telemetry {
     }
 
     /// One more use of `name` today. Only with a yes and a key; `name` is Trek's own word for
-    /// it, never anything the user typed.
-    pub fn count(&mut self, feature: Feature, name: &str, now: DateTime<Local>) {
+    /// it, never anything the user typed. Whether it was counted.
+    pub fn count(&mut self, feature: Feature, name: &str, now: DateTime<Local>) -> bool {
         if !self.sending() || !plain_name(name) {
-            return;
+            return false;
         }
         if feature == Feature::Action && !self.totals_on() {
-            return;
+            return false;
         }
         let day = self
             .state
@@ -400,11 +424,12 @@ impl Telemetry {
             .or_default();
         let key = format!("{}:{name}", feature.key());
         if day.len() >= MAX_NAMES_A_DAY && !day.contains_key(&key) {
-            return;
+            return false;
         }
         let n = day.entry(key).or_default();
         *n = n.saturating_add(1);
         self.dirty = true;
+        true
     }
 
     /// Save the counts, if they changed.
@@ -417,7 +442,20 @@ impl Telemetry {
     fn save(&mut self) {
         self.dirty = false;
         self.files.save_state(&self.state);
-        self.files.save_queue(&self.queue);
+        self.save_queue();
+    }
+
+    /// The queue on disk: what waits, and what's out being sent (`out`).
+    fn save_queue(&self) {
+        if self.out.is_empty() {
+            self.files.save_queue(&self.queue);
+            return;
+        }
+        let mut all = self.queue.clone();
+        for (_, items) in &self.out {
+            all.items.extend(items.iter().cloned());
+        }
+        self.files.save_queue(&all);
     }
 
     /// The next batch to send, if anything may go and is due.
@@ -431,11 +469,15 @@ impl Telemetry {
             return None;
         }
         let events = items.iter().map(|q| q.event.clone()).collect();
+        let out = self.next_out;
+        self.next_out += 1;
+        self.out.push((out, items.clone()));
         Some(Batch {
             url: format!("{}/batch/", key.host),
             body: event::batch_body(&key.key, events),
             items,
             permission: Some(self.permission.subscribe()),
+            out: Some(out),
         })
     }
 
@@ -445,13 +487,16 @@ impl Telemetry {
     }
 
     /// Cancel requests already taken from the queue, including across a quick no/yes toggle.
+    /// What they carried is never saved again.
     fn cancel_pending(&mut self) {
         self.permission
             .send_modify(|generation| *generation = generation.wrapping_add(1));
+        self.out.clear();
     }
 
     /// What became of `batch`.
     pub fn settle(&mut self, batch: Batch, outcome: &Outcome, now: i64) {
+        self.out.retain(|(n, _)| Some(*n) != batch.out);
         if batch
             .permission
             .as_ref()
@@ -478,7 +523,7 @@ impl Telemetry {
             self.queue
                 .drop_events(TOTALS_EVENTS, Some(("kind", "action")));
         }
-        self.files.save_queue(&self.queue);
+        self.save_queue();
     }
 
     /// Keep `batch` as what went out last.
@@ -518,6 +563,7 @@ impl Telemetry {
             body: event::batch_body(&key.key, vec![envelope]),
             items: vec![],
             permission: None,
+            out: None,
         })
     }
 
@@ -782,6 +828,112 @@ mod tests {
             ]
         );
         assert!(t.state.counts.is_empty());
+    }
+
+    #[test]
+    fn a_quit_sends_the_days_counts_so_far_and_the_rest_go_after() {
+        let dir = scratch("quit");
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.83"));
+        t.set_consent(true, Utc::now());
+        t.launched(false, &scrubber(), day(5, 9));
+        t.queue.clear();
+        t.count(Feature::Agent, "codex", day(5, 10));
+        t.count(Feature::Action, "turn-failed:not_signed_in", day(5, 10));
+        t.tokens("codex", "gpt-5.5", &used(10, 20, 30), true, day(5, 10));
+        // Someone who tries Trek once and quits: what they did goes now, not at a launch that
+        // may never come.
+        t.quitting(day(5, 11));
+        let counted = |t: &Telemetry| -> Vec<(String, u64, String)> {
+            events(t, "feature_used")
+                .iter()
+                .map(|e| {
+                    let p = &e["properties"];
+                    (
+                        p["name"].as_str().unwrap().to_string(),
+                        p["count"].as_u64().unwrap(),
+                        p["day"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            counted(&t),
+            [
+                ("turn-failed:not_signed_in".into(), 1, "2026-11-05".into()),
+                ("codex".into(), 1, "2026-11-05".into()),
+            ]
+        );
+        assert_eq!(events(&t, "tokens_used").len(), 1);
+        assert!(t.state.counts.is_empty() && t.state.tokens.is_empty());
+        // Kept on disk at once: a quit may end the process before the send.
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.83"));
+        assert_eq!(names(&t), ["tokens_used", "feature_used", "feature_used"]);
+        // Opened again the same day: only what's new is counted, never what went already.
+        t.queue.clear();
+        t.count(Feature::Agent, "codex", day(5, 15));
+        t.daily(day(5, 16));
+        assert!(t.queue.is_empty(), "the rest of the day still waits");
+        t.daily(day(6, 8));
+        assert_eq!(
+            counted(&t),
+            [("codex".into(), 1, "2026-11-05".into())],
+            "the day's second part"
+        );
+        // Counted with a yes, then quit with DO_NOT_TRACK set: nothing goes.
+        let dir = scratch("quit-blocked");
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.83"));
+        t.set_consent(true, Utc::now());
+        assert!(t.count(Feature::Agent, "codex", day(5, 10)));
+        t.save_if_changed();
+        let blocked = Config {
+            blocked: Some(Blocked::DoNotTrack),
+            ..keyed()
+        };
+        let mut t = Telemetry::open(&dir, blocked.clone(), platform("0.4.83"));
+        assert!(!t.state.counts.is_empty());
+        t.quitting(day(5, 11));
+        assert!(t.queue.is_empty());
+        assert!(
+            Telemetry::open(&dir, blocked, platform("0.4.83"))
+                .queue
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_batch_out_being_sent_stays_on_disk_until_it_has_gone() {
+        let dir = scratch("out");
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.83"));
+        t.set_consent(true, Utc::now());
+        t.launched(false, &scrubber(), day(5, 9));
+        t.count(Feature::Agent, "codex", day(5, 10));
+        let reopened = || Telemetry::open(&dir, keyed(), platform("0.4.83"));
+        // The loop has one out when Trek quits: the quit's save keeps it.
+        let first = t.take_batch(day(5, 10).timestamp()).unwrap();
+        assert!(t.queue.is_empty());
+        t.quitting(day(5, 11));
+        let second = t.take_batch(day(5, 11).timestamp()).unwrap();
+        let on_disk = first.items.len() + second.items.len();
+        assert_eq!(reopened().queue.len(), on_disk);
+        // One comes back sent: the other is still kept.
+        t.settle(first, &Outcome::Sent, day(5, 11).timestamp());
+        assert_eq!(reopened().queue.len(), second.items.len());
+        t.settle(second, &Outcome::Sent, day(5, 11).timestamp());
+        assert!(reopened().queue.is_empty());
+        // Out when the install id is reset: never saved again under the old one.
+        t.count(Feature::Agent, "codex", day(5, 12));
+        t.quitting(day(5, 12));
+        let out = t.take_batch(day(5, 12).timestamp()).unwrap();
+        t.reset_install_id();
+        t.count(Feature::Agent, "claude-code", day(5, 13));
+        t.save_if_changed();
+        assert!(reopened().queue.is_empty());
+        t.settle(
+            out,
+            &Outcome::Retry("offline".into()),
+            day(5, 13).timestamp(),
+        );
+        assert!(reopened().queue.is_empty());
     }
 
     #[test]

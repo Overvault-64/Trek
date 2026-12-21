@@ -446,10 +446,12 @@ pub fn run() {
         app_actions(cx);
         // Before anything else's quit hook: what they do on the way out (saving every thread,
         // installing an update) may hold the main thread, and that's no freeze.
-        cx.on_app_quit(|_| {
+        cx.on_app_quit(|cx| {
             logging::freeze::stop();
             // An orderly exit ends Sentry's session as one (a crash has ended it already).
             trek_telemetry::crashes::finish();
+            // Today's counts go while the rest of the quit is done.
+            privacy::quitting(cx);
             async {}
         })
         .detach();

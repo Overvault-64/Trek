@@ -628,7 +628,7 @@ impl Workspace {
         if let Err(e) = self.store.fail_last_stop(id, &text) {
             tracing::warn!("record failed turn of {id}: {e:#}");
         }
-        crate::privacy::count_action("turn-failed");
+        crate::privacy::count_failed_turn(Some(&pause.message));
         let mut back = pause.unheard.map_or_else(Vec::new, |u| self.lost(u.said));
         back.extend(pause.queued);
         self.hand_back(id, back, cx);

@@ -234,6 +234,7 @@ impl Workspace {
         let Some(setup) = trek_core::catalog::agent_setup(&agent.key()) else {
             return;
         };
+        crate::privacy::count_setup_step_of("start", &agent);
         let installed = self
             .agents
             .iter()
@@ -265,6 +266,11 @@ impl Workspace {
                     });
                     return;
                 }
+                let _ = this.update(cx, |ws, _| {
+                    if let Some(c) = &ws.connect {
+                        crate::privacy::count_setup_step_of("installed", &c.agent);
+                    }
+                });
                 match look_again(&this, &agent, cx).await {
                     Some(Availability::Ready) => {
                         let _ = this.update(cx, |ws, cx| ws.connected(false, cx));
@@ -322,6 +328,7 @@ impl Workspace {
         if self.connecting() {
             return;
         }
+        crate::privacy::count_setup_step_of("start", &crate::setup::free_agent());
         self.connect = Some(Connect {
             agent: crate::setup::free_agent(),
             stage: Stage::SigningIn,
@@ -425,6 +432,7 @@ impl Workspace {
             cx.notify();
             return;
         }
+        crate::privacy::count_setup_step_of("ready", &crate::setup::free_agent());
         self.connect = None;
         self.connect_task = None;
         let agent = crate::setup::free_agent();
@@ -452,6 +460,14 @@ impl Workspace {
     /// The connect panel's Cancel: the install or sign-in is stopped (its process ends with the
     /// task).
     pub fn cancel_connect(&mut self, cx: &mut Context<Self>) {
+        // One that failed counted already.
+        if let Some(c) = self
+            .connect
+            .as_ref()
+            .filter(|c| !matches!(c.stage, Stage::Failed(_)))
+        {
+            crate::privacy::count_setup_step_of("cancelled", &c.agent);
+        }
         self.connect_task = None;
         self.connect = None;
         cx.notify();
@@ -462,6 +478,7 @@ impl Workspace {
         let Some(setup) = trek_core::catalog::agent_setup(&agent.key()) else {
             return;
         };
+        crate::privacy::count_setup_step_of("terminal", agent);
         let installed = self
             .agents
             .iter()
@@ -481,6 +498,7 @@ impl Workspace {
 
     fn connect_failed(&mut self, why: String, cx: &mut Context<Self>) {
         if let Some(c) = self.connect.as_mut() {
+            crate::privacy::count_setup_step_of("failed", &c.agent);
             c.stage = Stage::Failed(why);
         }
         self.connect_task = None;
@@ -492,6 +510,7 @@ impl Workspace {
     /// best one that's ready) and the default is left as it was.
     fn connected(&mut self, rehearsed: bool, cx: &mut Context<Self>) {
         let Some(c) = self.connect.take() else { return };
+        crate::privacy::count_setup_step_of("ready", &c.agent);
         self.connect_task = None;
         #[cfg(feature = "shots")]
         {

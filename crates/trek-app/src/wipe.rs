@@ -253,6 +253,15 @@ fn request(ws: &Workspace, listed: Vec<String>) -> Request {
         ),
         keep(trek_core::study::root(), "Your study folder"),
     ];
+    // The mark that this is one of the maintainer's own installs (made by hand, never by Trek):
+    // a test install that starts over is still told apart from everyone else's.
+    let internal = trek_telemetry::config::internal_file(&paths::data_dir());
+    if internal.exists() {
+        kept.push(keep(
+            internal,
+            "The mark that this is one of Trek's maintainer's test installs",
+        ));
+    }
     let agents_home = paths::agents_home();
     if agents_home.starts_with(paths::data_dir()) {
         kept.push(keep(agents_home, "The agents' own setup, for this profile"));

@@ -10,7 +10,7 @@ use crate::state::Consent;
 use crate::{Batch, Config, Status, Telemetry};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The loop wakes at least this often.
 const TICK_SECS: i64 = 600;
@@ -34,6 +34,10 @@ struct Global {
     telemetry: Mutex<Telemetry>,
     wake: tokio::sync::Notify,
     changed: (async_channel::Sender<()>, async_channel::Receiver<()>),
+    /// The loop's client, whose connection a quit's send may still have open.
+    client: OnceLock<reqwest::Client>,
+    /// The send a quit started (`quit`): when the quit began, and a note once it's over.
+    quit: Mutex<Option<(Instant, std::sync::mpsc::Receiver<()>)>>,
 }
 
 static GLOBAL: OnceLock<Global> = OnceLock::new();
@@ -96,6 +100,8 @@ pub fn start(start: Start) {
         telemetry: Mutex::new(telemetry),
         wake: tokio::sync::Notify::new(),
         changed: async_channel::bounded(1),
+        client: OnceLock::new(),
+        quit: Mutex::new(None),
     };
     if GLOBAL.set(global).is_err() {
         return;
@@ -124,17 +130,14 @@ async fn run() {
     let Some(global) = GLOBAL.get() else {
         return;
     };
-    let client = match reqwest::Client::builder()
-        .timeout(TIMEOUT)
-        .user_agent(format!("Trek/{}", trek_core::VERSION))
-        .build()
-    {
+    let client = match client() {
         Ok(client) => client,
         Err(e) => {
             tracing::warn!("telemetry: no HTTP client ({e}); nothing is sent this run");
             return;
         }
     };
+    let _ = global.client.set(client.clone());
     loop {
         with(|t| {
             t.daily(chrono::Local::now());
@@ -158,6 +161,13 @@ async fn run() {
             _ = global.wake.notified() => {}
         }
     }
+}
+
+fn client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(TIMEOUT)
+        .user_agent(format!("Trek/{}", trek_core::VERSION))
+        .build()
 }
 
 /// Dropping the HTTP future cancels an in-flight request. Check revocation first even when
@@ -222,9 +232,60 @@ pub fn tokens(agent: &str, model: &str, used: &crate::state::Tokens, priced: boo
     with(|t| t.tokens(agent, model, used, priced, chrono::Local::now()));
 }
 
-/// The setup as it is now (`Telemetry::set_setup`).
+/// The setup as it is now (`Telemetry::set_setup`). The day's `setup` waits for the first, so
+/// it goes now if it hasn't today.
 pub fn set_setup(setup: crate::event::Setup) {
     with(|t| t.set_setup(setup));
+    wake();
+}
+
+/// Trek is quitting: today's counts go now (`Telemetry::quitting`), sent on the runtime while
+/// the rest of the quit goes on (`quit_wait` waits for them). What doesn't go in time stays
+/// queued for the next launch.
+pub fn quit() {
+    let began = Instant::now();
+    let sending = with(|t| {
+        t.quitting(chrono::Local::now());
+        t.sending()
+    });
+    let Some(global) = GLOBAL.get().filter(|_| sending == Some(true)) else {
+        return;
+    };
+    let (done, over) = std::sync::mpsc::channel();
+    let warm = global.client.get().cloned();
+    trek_core::runtime().spawn(async move {
+        if let Some(client) = warm.or_else(|| client().ok()) {
+            while let Some(batch) = with(|t| t.take_batch(now())).flatten() {
+                let Some(outcome) = post_usage(&batch, post(&client, &batch)).await else {
+                    break;
+                };
+                let sent = outcome == Outcome::Sent;
+                with(|t| t.settle(batch, &outcome, now()));
+                if !sent {
+                    break;
+                }
+            }
+        }
+        let _ = done.send(());
+    });
+    *global.quit.lock().unwrap_or_else(PoisonError::into_inner) = Some((began, over));
+}
+
+/// The end of a quit: wait for what `quit` sent, until `limit` after the quit began, and keep
+/// what was counted since.
+pub fn quit_wait(limit: Duration) {
+    let Some(global) = GLOBAL.get() else {
+        return;
+    };
+    let sending = global
+        .quit
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some((began, over)) = sending {
+        let _ = over.recv_timeout(limit.saturating_sub(began.elapsed()));
+    }
+    with(|t| t.save_if_changed());
 }
 
 pub fn reset_install_id() {
@@ -232,9 +293,10 @@ pub fn reset_install_id() {
     changed();
 }
 
-/// One more use of `name` (Trek's own word for an agent or a tool) today.
-pub fn count(feature: Feature, name: &str) {
-    with(|t| t.count(feature, name, chrono::Local::now()));
+/// One more use of `name` (Trek's own word for an agent or a tool) today. Whether it was
+/// counted: not without a yes.
+pub fn count(feature: Feature, name: &str) -> bool {
+    with(|t| t.count(feature, name, chrono::Local::now())).unwrap_or(false)
 }
 
 pub fn status() -> Option<Status> {
