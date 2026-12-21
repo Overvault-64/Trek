@@ -1145,6 +1145,14 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
             " <<E".repeat(20000),
             "))".repeat(20000)
         ),
+        // 40 waiting outside a substitution and 40 in it: past the limit on all at once.
+        format!(
+            "cat{} $(cat{}\n{})\n{}",
+            " <<A".repeat(40),
+            " <<B".repeat(40),
+            "B\n".repeat(40),
+            "A\n".repeat(40)
+        ),
         // 63 here-documents whose delimiters end in zsh's brace, each with zsh's end and
         // bash's; and 1,000 such commands, past Trek's limit on places to read again.
         format!("{{ cat{}\n{}}}", " <<E}".repeat(63), "E\nE}\n".repeat(63)),

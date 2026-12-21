@@ -1249,6 +1249,9 @@ struct Parser<'a> {
     /// Whether the text ends before the line does: a reading again of a list in brackets, which
     /// ends at their `)`. What runs on past that end isn't in it.
     cut: bool,
+    /// The here-documents waiting outside the substitutions being read, set aside until they
+    /// end (see [`Parser::bracketed`]): they count against [`MAX_PENDING`] too.
+    waiting_outside: usize,
 }
 
 /// What a `$…` stands for.
@@ -1302,6 +1305,7 @@ impl<'a> Parser<'a> {
             readings_done: std::collections::HashSet::new(),
             places_left: MAX_PLACES,
             cut: false,
+            waiting_outside: 0,
         }
     }
 
@@ -1374,7 +1378,9 @@ impl<'a> Parser<'a> {
         } else {
             vec![]
         };
+        self.waiting_outside += waiting.len();
         self.list(Some(')'));
+        self.waiting_outside -= waiting.len();
         self.arrays_here = arrays_here;
         let inside = |&(_, _, _, slot, _): &Pending| slot >= first;
         if self.pending.iter().any(inside) {
@@ -2127,7 +2133,7 @@ impl<'a> Parser<'a> {
             '\\' => written.get(i + 1) != Some(&'\n'),
             _ => false,
         });
-        if self.pending.len() >= MAX_PENDING {
+        if self.pending.len() + self.waiting_outside >= MAX_PENDING {
             self.fail("It opens too many here-documents at once to follow.");
             return;
         }
@@ -2156,7 +2162,7 @@ impl<'a> Parser<'a> {
             let mut zsh_end = None;
             let mut body = String::new();
             let mut closed = false;
-            while let Some((line, next)) = self.heredoc_line(self.pos, strip, !quoted) {
+            while let Some((line, next)) = self.heredoc_line(self.pos, strip, !quoted, usize::MAX) {
                 self.pos = next;
                 if line == *delim {
                     closed = true;
@@ -2203,13 +2209,21 @@ impl<'a> Parser<'a> {
     /// leading tabs go. With `joins` (an unquoted delimiter) a backslash-newline is taken out and
     /// the line runs on, the tabs after it kept: `E\` + newline + `OF` is `EOF`. In a text that
     /// ends before the line does (see `cut`), a last line with no newline after it goes on past
-    /// that end (`EOF)`), so it is None too.
-    fn heredoc_line(&self, mut at: usize, strip: bool, joins: bool) -> Option<(String, usize)> {
+    /// that end (`EOF)`), so it is None too. Past `limit` characters it stops, where the next
+    /// would start one past `limit`.
+    fn heredoc_line(
+        &self,
+        mut at: usize,
+        strip: bool,
+        joins: bool,
+        limit: usize,
+    ) -> Option<(String, usize)> {
+        let start = at;
         if at >= self.chars.len() {
             return None;
         }
         if strip {
-            while self.chars.get(at) == Some(&'\t') {
+            while self.chars.get(at) == Some(&'\t') && at - start <= limit {
                 at += 1;
             }
         }
@@ -2218,6 +2232,9 @@ impl<'a> Parser<'a> {
         let mut backslashes = 0usize;
         let mut ended = false;
         while let Some(&c) = self.chars.get(at) {
+            if at - start > limit {
+                break;
+            }
             at += 1;
             if c == '\n' {
                 if joins && backslashes % 2 == 1 {
@@ -2250,14 +2267,20 @@ impl<'a> Parser<'a> {
         let mut text = String::new();
         let mut at = self.pos;
         loop {
-            if SEARCH_LEFT.get() == 0 {
+            let left = SEARCH_LEFT.get();
+            if left == 0 {
                 self.fail(TOO_MANY_READINGS);
                 return (text, None);
             }
-            let Some((line, next)) = self.heredoc_line(at, strip, joins) else {
+            let Some((line, next)) = self.heredoc_line(at, strip, joins, left) else {
                 break;
             };
-            SEARCH_LEFT.set(SEARCH_LEFT.get().saturating_sub(next - at));
+            let Some(left) = left.checked_sub(next - at) else {
+                SEARCH_LEFT.set(0);
+                self.fail(TOO_MANY_READINGS);
+                return (text, None);
+            };
+            SEARCH_LEFT.set(left);
             if line == delim {
                 return (text, self.newline_before(next));
             }
