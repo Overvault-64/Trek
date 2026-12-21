@@ -356,6 +356,30 @@ fn the_setting_is_off_unless_turned_on() {
 }
 
 #[test]
+fn usage_tooltips_give_the_full_account_names() {
+    run(async |cx| {
+        let trek = open(cx);
+        let label = "Work account for client projects";
+        add(&trek, cx, &mock(), label);
+        trek.update(cx, |ws, _| {
+            ws.settings.usage.shown = Some(vec![mock().key()]);
+        });
+        trek.window(cx, |window, _| window.activate_a11y());
+        trek.click(cx, "usage");
+        trek.render(cx);
+        let tree = trek
+            .window(cx, |window, _| window.last_a11y_tree())
+            .unwrap();
+        for name in [DEFAULT_LABEL, label] {
+            assert!(
+                tree.nodes.iter().any(|(_, n)| n.tooltip() == Some(name)),
+                "{name}"
+            );
+        }
+    });
+}
+
+#[test]
 fn each_account_has_its_own_meters_and_they_outlast_a_restart() {
     run(async |cx| {
         let trek = open(cx);

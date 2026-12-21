@@ -2503,6 +2503,8 @@ impl Sidebar {
                             .when_some(label, |el, label| {
                                 el.child(
                                     div()
+                                        .id("usage-account-name")
+                                        .tip(label.clone())
                                         .min_w_0()
                                         .truncate()
                                         .text_size(to_rems(text::LABEL))
