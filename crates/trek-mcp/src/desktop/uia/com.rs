@@ -1279,8 +1279,24 @@ mod tests {
             "{}",
             out.text
         );
+        // Windows names the title bar's buttons in the system language.
+        let title_bar =
+            find(&read.roots, "title bar", "Trek elements test").expect("the title bar");
+        let mut listed = out
+            .text
+            .split_whitespace()
+            .filter(|word| word.starts_with("[ref="))
+            .filter_map(|word| refs.get(word).ok());
+        assert!(
+            listed.any(|seen| seen.role == "button"
+                && title_bar
+                    .children
+                    .iter()
+                    .any(|child| child.place == seen.place)),
+            "no ref to a title bar button: {}",
+            out.text
+        );
         for line in [
-            "- button \"Close\" [ref=",
             "- text \"Name:\" [frame=",
             "- checkbox \"Remember me\" [ref=",
             "[unchecked]",
