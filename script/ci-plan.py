@@ -47,7 +47,7 @@ FULL_PREFIX = ('vendor/', '.github/', '.cargo/', 'crates/test-fixtures/',
                # The scripts CI itself runs to build and split the tests.
                'script/ci-', 'script/linux/', 'script/bundle-linux.sh')
 # Files outside the crates that no Rust build or test reads, unless a crate names them (checked).
-UNREAD_PREFIX = ('docs/', 'site/', 'ios/', 'media/', 'evidence/', '.agents/', 'assets/brand/', 'bin/')
+UNREAD_PREFIX = ('docs/', 'site/', 'ios/', 'android/', 'media/', 'evidence/', '.agents/', 'assets/brand/', 'bin/')
 UNREAD_SUFFIX = ('.md',)
 UNREAD_EXACT = {'LICENSE', 'NOTICE', '.gitignore', '.gitattributes'}
 # Crates whose tests walk folders by building the path piece by piece, which no string in their

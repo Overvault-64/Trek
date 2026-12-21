@@ -1,0 +1,451 @@
+package dev.trek.mobile.net
+
+import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.HostInfo
+import dev.trek.mobile.proto.ServerMessage
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+
+/** What a connection is doing, in states the screens put into words. */
+sealed interface ConnectionState {
+    /** Looking: `detail` says where, or why nothing answered yet. */
+    data class Searching(val detail: String) : ConnectionState
+    data class Connected(val address: String) : ConnectionState
+    /** Stopped for good until the user acts: unpaired, a code that didn't work, versions apart. */
+    data class Unauthorized(val text: String) : ConnectionState
+    /** The computer answered with another certificate than the pinned one. Stopped; no retries. */
+    data class IdentityChanged(val paired: String, val presented: String) : ConnectionState
+    /** The computer has the device but its owner hasn't let it in yet (`host_error`). Retried. */
+    data class Refused(val text: String) : ConnectionState
+    data object Stopped : ConnectionState
+}
+
+/** Why one dial ended. */
+sealed interface LinkFailure {
+    /** TLS refused the certificate: not the pinned one. */
+    data class Mismatch(val presented: String) : LinkFailure
+    /** The TLS handshake failed without a certificate to judge (it speaks plain, or was cut off). */
+    data object NotTls : LinkFailure
+    data class Other(val text: String) : LinkFailure
+}
+
+/** How long things take. Tests shorten them. */
+data class Timings(
+    val dialTimeoutMs: Long = 8_000,
+    val pingEveryMs: Long = 10_000,
+    val silentAfterMs: Long = 25_000,
+    val probeMs: Long = 4_000,
+    val backoffMs: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 10_000),
+    val redialAfterDropMs: Long = 500,
+)
+
+/** The decisions a round of dials comes to, as plain values (tested apart from sockets). */
+object Reach {
+    sealed interface Verdict {
+        data object Retry : Verdict
+        data class IdentityChanged(val presented: String) : Verdict
+        data class StopPairing(val text: String) : Verdict
+    }
+
+    /**
+     * Every dial of a round failed. A certificate that doesn't match the pin is never trusted. It
+     * means "this computer's identity changed" when every address answered like that, or one that
+     * is surely the computer's did (its tailnet address); a wrong certificate at another local
+     * address is taken for another machine on this network. Pairing stops at a mismatch (nothing was
+     * sent) or a failed handshake (it doesn't speak TLS): it never downgrades by itself.
+     */
+    fun afterRound(failures: Map<String, LinkFailure>, transport: Transport, pairing: Boolean): Verdict {
+        val tls = transport as? Transport.Tls ?: return Verdict.Retry
+        val mismatches = failures.filterValues { it is LinkFailure.Mismatch }
+        if (pairing) {
+            mismatches.values.firstOrNull()?.let {
+                val presented = Fingerprint.short((it as LinkFailure.Mismatch).presented)
+                return Verdict.StopPairing("That computer's fingerprint is $presented, not ${tls.pin.short}. Nothing was sent to it.")
+            }
+            if (failures.values.any { it is LinkFailure.NotTls }) {
+                return Verdict.StopPairing("That computer didn't answer with an encrypted connection. Nothing was sent to it.")
+            }
+            return Verdict.Retry
+        }
+        if (mismatches.isEmpty()) return Verdict.Retry
+        val every = failures.isNotEmpty() && mismatches.size == failures.size
+        val own = mismatches.keys.any { Address.isTailnet(it) }
+        if (every || own) {
+            val presented = (mismatches.values.first() as LinkFailure.Mismatch).presented
+            return Verdict.IdentityChanged(Fingerprint.short(presented))
+        }
+        return Verdict.Retry
+    }
+}
+
+/** A request the computer didn't answer, or answered with an error. */
+class RequestFailed(message: String, val code: String? = null) : Exception(message)
+
+/**
+ * One paired computer (or one being paired): dials every address it knows at once over pinned TLS,
+ * and the first to open wins and alone sends `pair` or `hello`. Then it keeps the connection
+ * alive (a ping every 10 s; 25 s of silence drops it) and looks again when it drops. All state is
+ * touched on one serial dispatcher.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TrekConnection(
+    private val base: OkHttpClient,
+    parent: CoroutineScope,
+    @Volatile var auth: Auth,
+    @Volatile var transport: Transport,
+    private val candidates: () -> List<String>,
+    private val appVersion: String,
+    private val listener: Listener,
+    private val timings: Timings = Timings(),
+    private val name: () -> String = { "your computer" },
+) {
+    sealed interface Auth {
+        data class Pair(val code: String, val deviceId: String, val deviceName: String) : Auth
+        data class Hello(val deviceId: String, val token: String) : Auth
+    }
+
+    interface Listener {
+        fun onState(state: ConnectionState) {}
+        /** Pairing worked: keep `token`, pinned to `transport`, for `host`. */
+        fun onPaired(token: String, host: HostInfo, transport: Transport, address: String, routes: List<String>) {}
+        fun onWelcome(host: HostInfo, address: String, routes: List<String>, features: List<String>) {}
+        fun onMessage(message: ServerMessage) {}
+    }
+
+    private val serial = Dispatchers.IO.limitedParallelism(1)
+    private val scope = CoroutineScope(parent.coroutineContext + serial + Job(parent.coroutineContext[Job]))
+
+    private class Dial(val address: String, val socket: WebSocket, val trust: PinningTrustManager?) {
+        var failure: LinkFailure? = null
+        var open = false
+    }
+
+    private var dials = mutableMapOf<String, Dial>()
+    private var live: Dial? = null
+    private var authenticated = false
+    private var stopped = true
+    private var attempt = 0
+    private var lastHeard = 0L
+    private var retry: Job? = null
+    private var heartbeat: Job? = null
+    private var generation = 0
+    private val nextId = AtomicLong(1)
+    private val waiting = mutableMapOf<String, CompletableDeferred<ServerMessage>>()
+
+    @Volatile var state: ConnectionState = ConnectionState.Stopped
+        private set
+
+    val isConnected: Boolean get() = state is ConnectionState.Connected
+
+    fun start() = scope.launch {
+        stopped = false
+        attempt = 0
+        search()
+    }
+
+    fun stop() = scope.launch {
+        stopped = true
+        teardown()
+        setState(ConnectionState.Stopped)
+    }
+
+    /** Back in front, or the network changed: check a live connection at once, or look again now. */
+    fun wake() = scope.launch {
+        if (stopped) return@launch
+        val link = live
+        if (link != null && authenticated) {
+            probe(link)
+        } else if (state !is ConnectionState.IdentityChanged && state !is ConnectionState.Unauthorized) {
+            attempt = 0
+            search()
+        }
+    }
+
+    /** Sends without waiting for a reply. False when there's no connection. */
+    fun send(message: ClientMessage): Boolean {
+        val link = live ?: return false
+        if (!authenticated) return false
+        return link.socket.send(message.encode(null))
+    }
+
+    /**
+     * Sends with an `id` and waits for the reply that names it (`re`). Fails with the computer's
+     * own words on an `error`, or "<name> didn't answer." after `timeoutMs`. Never sent again by itself.
+     */
+    suspend fun request(message: ClientMessage, timeoutMs: Long = 60_000): ServerMessage {
+        val id = "a${nextId.getAndIncrement()}"
+        val reply = CompletableDeferred<ServerMessage>()
+        val sent = kotlinx.coroutines.withContext(serial) {
+            val link = live
+            if (link == null || !authenticated) return@withContext false
+            waiting[id] = reply
+            link.socket.send(message.encode(id))
+        }
+        if (!sent) {
+            kotlinx.coroutines.withContext(serial) { waiting.remove(id) }
+            throw RequestFailed("${name()} isn't connected.")
+        }
+        val got = withTimeoutOrNull(timeoutMs) { reply.await() }
+        kotlinx.coroutines.withContext(serial) { waiting.remove(id) }
+        return when (got) {
+            null -> throw RequestFailed("${name()} didn't answer. Check that it went through before trying again.")
+            is ServerMessage.Error -> throw RequestFailed(got.message.ifEmpty { "${name()} refused that (${got.code})." }, got.code)
+            else -> got
+        }
+    }
+
+    // Looking
+
+    private fun search() {
+        if (stopped) return
+        retry?.cancel()
+        teardown()
+        generation++
+        val gen = generation
+        val addresses = candidates().distinct()
+        if (state !is ConnectionState.Refused) setState(ConnectionState.Searching("Looking for ${name()}…"))
+        if (addresses.isEmpty()) {
+            setState(ConnectionState.Searching("No address to reach ${name()} at."))
+            return
+        }
+        for (address in addresses) dial(address, gen)
+    }
+
+    private fun dial(address: String, gen: Int) {
+        val url = Address.url(address, transport.isEncrypted) ?: run {
+            dials[address] = Dial(address, NoSocket, null).also { it.failure = LinkFailure.Other("Not an address") }
+            return
+        }
+        val (client, trust) = PinnedClient.build(base, transport, timings.dialTimeoutMs)
+        val request = Request.Builder().url(url).build()
+        lateinit var dial: Dial
+        val socket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                scope.launch { opened(dial, gen) }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                scope.launch { received(dial, text) }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+                scope.launch { ended(dial, gen, LinkFailure.Other(reason.ifEmpty { "Closed" })) }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val why = when {
+                    trust?.rejected != null -> LinkFailure.Mismatch(trust.rejected ?: "")
+                    transport.isEncrypted && t is SSLException -> LinkFailure.NotTls
+                    else -> LinkFailure.Other(t.message ?: t.javaClass.simpleName)
+                }
+                scope.launch { ended(dial, gen, why) }
+            }
+        })
+        dial = Dial(address, socket, trust)
+        dials[address] = dial
+    }
+
+    private fun opened(dial: Dial, gen: Int) {
+        if (gen != generation || stopped || live != null) {
+            dial.socket.close(1000, null)
+            return
+        }
+        // The dial's own trust manager must have judged this certificate and accepted it. Each dial
+        // has a fresh SSL context, so no session is resumed past it; if it never ran, nothing was
+        // accepted and the socket goes. (OkHttp's `handshake.peerCertificates` can't serve here:
+        // its chain cleaner finds no trusted root for a self-signed certificate and returns none.)
+        val pin = (transport as? Transport.Tls)?.pin
+        if (pin != null) {
+            val seen = dial.trust?.seen
+            if (seen == null || !pin.matches(seen)) {
+                dial.socket.cancel()
+                return
+            }
+        }
+        dial.open = true
+        live = dial
+        lastHeard = System.currentTimeMillis()
+        for (other in dials.values) if (other !== dial) other.socket.cancel()
+        dials = mutableMapOf(dial.address to dial)
+        val version = appVersion
+        val hello = when (val a = auth) {
+            is Auth.Pair -> ClientMessage.Pair(a.code, a.deviceId, a.deviceName, version)
+            is Auth.Hello -> ClientMessage.Hello(a.deviceId, a.token, version)
+        }
+        setState(ConnectionState.Searching("Found ${name()}, connecting…"))
+        dial.socket.send(hello.encode("hello"))
+    }
+
+    private fun received(dial: Dial, text: String) {
+        if (dial !== live) return
+        lastHeard = System.currentTimeMillis()
+        val message = ServerMessage.decode(text) ?: return
+        when (message) {
+            is ServerMessage.Paired -> {
+                val seen = dial.trust?.seen
+                // Typed pairing pinned 16 hex characters; from now on, the whole certificate.
+                if (transport is Transport.Tls && seen != null) transport = Transport.Tls(CertificatePin.Full(seen))
+                val deviceId = when (val a = auth) {
+                    is Auth.Pair -> a.deviceId
+                    is Auth.Hello -> a.deviceId
+                }
+                auth = Auth.Hello(deviceId, message.token)
+                welcomed()
+                listener.onPaired(message.token, message.host, transport, dial.address, message.routes)
+                listener.onWelcome(message.host, dial.address, message.routes, message.features)
+                setState(ConnectionState.Connected(dial.address))
+                return
+            }
+            is ServerMessage.Welcome -> {
+                welcomed()
+                listener.onWelcome(message.host, dial.address, message.routes, message.features)
+                setState(ConnectionState.Connected(dial.address))
+                return
+            }
+            is ServerMessage.Error -> if (!authenticated) {
+                when (message.code) {
+                    "unauthorized" -> halt(ConnectionState.Unauthorized("This phone isn't paired with ${name()} any more. Pair again."))
+                    "pairing_failed" -> halt(ConnectionState.Unauthorized(message.message.ifEmpty { "That code didn't work. Codes last 10 minutes." }))
+                    "unsupported_protocol" -> halt(ConnectionState.Unauthorized("Update Trek on your computer or this app: they speak different versions."))
+                    else -> if (message.message.isNotEmpty()) setState(ConnectionState.Refused(message.message))
+                }
+                return
+            }
+            else -> Unit
+        }
+        message.re?.let { re -> waiting.remove(re)?.let { it.complete(message); return } }
+        listener.onMessage(message)
+    }
+
+    private fun welcomed() {
+        authenticated = true
+        attempt = 0
+        startHeartbeat()
+    }
+
+    private fun ended(dial: Dial, gen: Int, why: LinkFailure) {
+        if (dial === live) {
+            dropped()
+            return
+        }
+        if (gen != generation || live != null || stopped) return
+        if (dial.failure == null) dial.failure = why
+        if (dials.values.any { it.failure == null }) return
+        roundLost()
+    }
+
+    private fun roundLost() {
+        val failures = dials.mapValues { it.value.failure!! }
+        val pairing = auth is Auth.Pair
+        when (val v = Reach.afterRound(failures, transport, pairing)) {
+            is Reach.Verdict.IdentityChanged -> {
+                val paired = (transport as Transport.Tls).pin.short
+                halt(ConnectionState.IdentityChanged(paired, v.presented))
+            }
+            is Reach.Verdict.StopPairing -> halt(ConnectionState.Unauthorized(v.text))
+            Reach.Verdict.Retry -> {
+                if (state !is ConnectionState.Refused) {
+                    setState(ConnectionState.Searching("${name()} isn't answering. Is it awake, with Trek open and on this network or Tailscale?"))
+                }
+                retryLater()
+            }
+        }
+    }
+
+    private fun retryLater() {
+        val wait = timings.backoffMs[minOf(attempt, timings.backoffMs.size - 1)]
+        attempt++
+        retry?.cancel()
+        retry = scope.launch {
+            delay(wait)
+            search()
+        }
+    }
+
+    private fun dropped() {
+        val wasAuthenticated = authenticated
+        teardown()
+        for (w in waiting.values) w.completeExceptionally(RequestFailed("Lost the connection to ${name()}."))
+        waiting.clear()
+        if (stopped || state is ConnectionState.Unauthorized || state is ConnectionState.IdentityChanged) return
+        setState(ConnectionState.Searching(if (wasAuthenticated) "Reconnecting to ${name()}…" else "Looking for ${name()}…"))
+        retry?.cancel()
+        retry = scope.launch {
+            delay(timings.redialAfterDropMs)
+            search()
+        }
+    }
+
+    private fun startHeartbeat() {
+        heartbeat?.cancel()
+        val link = live ?: return
+        heartbeat = scope.launch {
+            while (true) {
+                delay(timings.pingEveryMs)
+                if (live !== link) return@launch
+                if (System.currentTimeMillis() - lastHeard > timings.silentAfterMs) {
+                    link.socket.cancel()
+                    dropped()
+                    return@launch
+                }
+                link.socket.send(ClientMessage.Ping.encode("ping"))
+            }
+        }
+    }
+
+    private fun probe(link: Dial) {
+        val before = lastHeard
+        link.socket.send(ClientMessage.Ping.encode("ping"))
+        scope.launch {
+            delay(timings.probeMs)
+            if (live === link && lastHeard == before) {
+                link.socket.cancel()
+                dropped()
+            }
+        }
+    }
+
+    private fun halt(s: ConnectionState) {
+        stopped = true
+        teardown()
+        setState(s)
+    }
+
+    private fun teardown() {
+        heartbeat?.cancel()
+        heartbeat = null
+        authenticated = false
+        for (d in dials.values) d.socket.cancel()
+        dials = mutableMapOf()
+        live = null
+    }
+
+    private fun setState(s: ConnectionState) {
+        if (state == s) return
+        state = s
+        listener.onState(s)
+    }
+
+    private object NoSocket : WebSocket {
+        override fun cancel() {}
+        override fun close(code: Int, reason: String?) = true
+        override fun queueSize() = 0L
+        override fun request() = throw UnsupportedOperationException()
+        override fun send(text: String) = false
+        override fun send(bytes: okio.ByteString) = false
+    }
+}

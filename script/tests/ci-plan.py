@@ -164,7 +164,7 @@ class Plan(unittest.TestCase):
     # Files outside the crates
 
     def test_docs_alone_build_nothing(self):
-        out = self.plan(['docs/RELEASING.md', 'README.md', 'ios/Trek/App.swift', 'site/index.html', '.agents/x.md'])
+        out = self.plan(['docs/RELEASING.md', 'README.md', 'ios/Trek/App.swift', 'android/app/build.gradle.kts', 'site/index.html', '.agents/x.md'])
         self.assertEqual((out['rust'], out['packages'], out['scope']), ('false', '', 'partial'))
         self.assertEqual(self.platforms(out), set())
 

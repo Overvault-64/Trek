@@ -1,0 +1,207 @@
+package dev.trek.mobile.proto
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+
+const val PROTOCOL = 1
+
+/** The platform this app names when it pairs and says hello. */
+const val PLATFORM = "android"
+
+val wireJson = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    explicitNulls = false
+    isLenient = false
+}
+
+/** What the phone sends. Each encodes to one JSON text frame. */
+sealed interface ClientMessage {
+    fun encode(id: String?): String
+
+    data class Pair(val code: String, val deviceId: String, val deviceName: String, val appVersion: String) : ClientMessage {
+        override fun encode(id: String?) = obj("pair", id) {
+            put("protocol", PROTOCOL)
+            put("code", code)
+            put("device_id", deviceId)
+            put("device_name", deviceName)
+            put("app_version", appVersion)
+            put("platform", PLATFORM)
+        }
+    }
+
+    data class Hello(val deviceId: String, val token: String, val appVersion: String) : ClientMessage {
+        override fun encode(id: String?) = obj("hello", id) {
+            put("protocol", PROTOCOL)
+            put("device_id", deviceId)
+            put("token", token)
+            put("app_version", appVersion)
+            put("platform", PLATFORM)
+        }
+    }
+
+    data class Subscribe(val threadId: String, val afterSeq: Long? = null, val limit: Int? = null) : ClientMessage {
+        override fun encode(id: String?) = obj("subscribe", id) {
+            put("thread_id", threadId)
+            afterSeq?.let { put("after_seq", it) }
+            limit?.let { put("limit", it) }
+        }
+    }
+
+    data class Unsubscribe(val threadId: String) : ClientMessage {
+        override fun encode(id: String?) = obj("unsubscribe", id) { put("thread_id", threadId) }
+    }
+
+    data class TranscriptBefore(val threadId: String, val before: String, val limit: Int) : ClientMessage {
+        override fun encode(id: String?) = obj("transcript_before", id) {
+            put("thread_id", threadId)
+            put("before", before)
+            put("limit", limit)
+        }
+    }
+
+    /** `mode`: steer (into the running turn) or queue (after it); null takes the Mac's setting. */
+    data class Send(val threadId: String, val text: String, val mode: String?) : ClientMessage {
+        override fun encode(id: String?) = obj("send", id) {
+            put("thread_id", threadId)
+            put("text", text)
+            mode?.let { put("mode", it) }
+        }
+    }
+
+    data class NewThread(
+        val projectId: String,
+        val agent: String,
+        val model: String?,
+        val text: String,
+        val worktree: Boolean,
+    ) : ClientMessage {
+        override fun encode(id: String?) = obj("new_thread", id) {
+            put("project_id", projectId)
+            put("agent", agent)
+            if (model != null) put("model", model)
+            put("text", text)
+            put("worktree", worktree)
+        }
+    }
+
+    data class Answer(val threadId: String, val requestId: String, val response: AnswerResponse) : ClientMessage {
+        override fun encode(id: String?) = obj("answer", id) {
+            put("thread_id", threadId)
+            put("request_id", requestId)
+            put("response", when (val r = response) {
+                is AnswerResponse.Approval -> buildJsonObject {
+                    put("kind", "approval")
+                    put("decision", r.decision)
+                    if (r.read) put("read", true)
+                }
+                is AnswerResponse.Questions -> buildJsonObject {
+                    put("kind", "questions")
+                    put("answers", buildJsonArray {
+                        r.answers.forEach { qa -> add(buildJsonObject { put("question", qa.question); put("answer", qa.answer) }) }
+                    })
+                }
+                is AnswerResponse.Plan -> buildJsonObject {
+                    put("kind", "plan")
+                    put("approve", r.approve)
+                    r.feedback?.takeIf { it.isNotBlank() }?.let { put("feedback", it) }
+                }
+            })
+        }
+    }
+
+    data class Interrupt(val threadId: String) : ClientMessage {
+        override fun encode(id: String?) = obj("interrupt", id) { put("thread_id", threadId) }
+    }
+
+    data class MarkSeen(val threadId: String) : ClientMessage {
+        override fun encode(id: String?) = obj("mark_seen", null) { put("thread_id", threadId) }
+    }
+
+    data object Ping : ClientMessage {
+        override fun encode(id: String?) = obj("ping", id) {}
+    }
+}
+
+private inline fun obj(type: String, id: String?, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): String =
+    buildJsonObject {
+        put("type", type)
+        id?.let { put("id", it) }
+        body()
+    }.toString()
+
+/** What the Mac sends. Types this app doesn't know come back as [Unknown] and are ignored. */
+sealed interface ServerMessage {
+    val re: String? get() = null
+
+    data class Paired(override val re: String?, val token: String, val host: HostInfo, val routes: List<String>, val features: List<String>) : ServerMessage
+    data class Welcome(override val re: String?, val host: HostInfo, val routes: List<String>, val features: List<String>) : ServerMessage
+    data class Snapshot(
+        val threads: List<ThreadSummary>,
+        val projects: List<ProjectSummary>,
+        val agents: List<AgentOption>,
+        val unlisted: List<ThreadSummary>,
+    ) : ServerMessage
+    data class Thread(val thread: ThreadSummary) : ServerMessage
+    data class Unlisted(val thread: ThreadSummary) : ServerMessage
+    data class ThreadRemoved(val threadId: String) : ServerMessage
+    data class Transcript(override val re: String?, val threadId: String, val reset: Boolean, val seq: Long, val items: List<Item>, val more: Boolean) : ServerMessage
+    data class TranscriptPage(override val re: String?, val threadId: String, val items: List<Item>, val more: Boolean) : ServerMessage
+    data class ItemUpdate(val threadId: String, val item: Item) : ServerMessage
+    data class TranscriptReset(val threadId: String) : ServerMessage
+    data class Ack(override val re: String?, val threadId: String?, val text: String?, val raw: JsonObject) : ServerMessage
+    data class Error(override val re: String?, val code: String, val message: String) : ServerMessage
+    data class Pong(override val re: String?) : ServerMessage
+    data class Unknown(val type: String, override val re: String?) : ServerMessage
+
+    companion object {
+        /** Null when the frame isn't a JSON object with a `type`. */
+        fun decode(text: String): ServerMessage? {
+            val o = runCatching { wireJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
+            val type = o.str("type") ?: return null
+            val re = o.str("re")
+            return runCatching {
+                when (type) {
+                    "paired" -> Paired(re, o.str("token")!!, o.decode("host")!!, o.strings("routes"), o.strings("features"))
+                    "welcome" -> Welcome(re, o.decode("host")!!, o.strings("routes"), o.strings("features"))
+                    "snapshot" -> Snapshot(o.each("threads"), o.each("projects"), o.each("agents"), o.each("unlisted"))
+                    "thread" -> Thread(o.decode("thread")!!)
+                    "unlisted" -> Unlisted(o.decode("thread")!!)
+                    "thread_removed" -> ThreadRemoved(o.str("thread_id")!!)
+                    "transcript" -> Transcript(re, o.str("thread_id")!!, o.bool("reset") ?: true, o.long("seq") ?: 0, o.each("items"), o.bool("more") ?: false)
+                    "transcript_page" -> TranscriptPage(re, o.str("thread_id")!!, o.each("items"), o.bool("more") ?: false)
+                    "item" -> ItemUpdate(o.str("thread_id")!!, o.decode("item")!!)
+                    "transcript_reset" -> TranscriptReset(o.str("thread_id")!!)
+                    "ack" -> Ack(re, o.str("thread_id"), o.str("text"), o)
+                    "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
+                    "pong" -> Pong(re)
+                    else -> Unknown(type, re)
+                }
+            }.getOrElse { Unknown(type, re) }
+        }
+    }
+}
+
+private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
+private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
+private fun JsonObject.strings(key: String): List<String> =
+    (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
+
+private inline fun <reified T> JsonObject.decode(key: String): T? =
+    this[key]?.let { wireJson.decodeFromJsonElement<T>(it) }
+
+/** A list read element by element: one that doesn't decode is left out, not the whole message. */
+private inline fun <reified T> JsonObject.each(key: String): List<T> =
+    (this[key] as? JsonArray)?.mapNotNull { e: JsonElement -> runCatching { wireJson.decodeFromJsonElement<T>(e) }.getOrNull() }.orEmpty()

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The computer is reached by its LAN or tailnet address, which isn't known ahead, with TLS pinned in
+  the app (net/Pinning.kt). Plain ws:// is allowed here only so a computer that doesn't serve TLS can
+  be reached at all: the app uses it only after the user chose "Pair without encryption", as the
+  iPhone's NSAllowsLocalNetworking does. No user-added CA is trusted.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
