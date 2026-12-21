@@ -6,10 +6,12 @@ import dev.trek.mobile.proto.ServerMessage
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -126,7 +128,11 @@ class TrekConnection(
     }
 
     private val serial = Dispatchers.IO.limitedParallelism(1)
-    private val scope = CoroutineScope(parent.coroutineContext + serial + Job(parent.coroutineContext[Job]))
+    // A supervisor, so one failed step (a listener that throws) doesn't end every later one.
+    private val scope = CoroutineScope(
+        parent.coroutineContext + serial + SupervisorJob(parent.coroutineContext[Job]) +
+            CoroutineExceptionHandler { _, _ -> },
+    )
 
     private class Dial(val address: String, val socket: WebSocket, val trust: PinningTrustManager?) {
         var failure: LinkFailure? = null
@@ -222,6 +228,8 @@ class TrekConnection(
             return
         }
         for (address in addresses) dial(address, gen)
+        // No address could even be dialled: nothing will call back, so count the round as lost now.
+        if (dials.values.all { it.failure != null }) roundLost()
     }
 
     private fun dial(address: String, gen: Int) {
@@ -286,7 +294,7 @@ class TrekConnection(
             is Auth.Pair -> ClientMessage.Pair(a.code, a.deviceId, a.deviceName, version)
             is Auth.Hello -> ClientMessage.Hello(a.deviceId, a.token, version)
         }
-        setState(ConnectionState.Searching("Found ${name()}, connecting…"))
+        if (state !is ConnectionState.Refused) setState(ConnectionState.Searching("Found ${name()}, connecting…"))
         dial.socket.send(hello.encode("hello"))
     }
 
@@ -321,7 +329,11 @@ class TrekConnection(
                     "unauthorized" -> halt(ConnectionState.Unauthorized("This phone isn't paired with ${name()} any more. Pair again."))
                     "pairing_failed" -> halt(ConnectionState.Unauthorized(message.message.ifEmpty { "That code didn't work. Codes last 10 minutes." }))
                     "unsupported_protocol" -> halt(ConnectionState.Unauthorized("Update Trek on your computer or this app: they speak different versions."))
-                    else -> if (message.message.isNotEmpty()) setState(ConnectionState.Refused(message.message))
+                    else -> when {
+                        // A pairing the computer turned down is over: the code isn't sent again.
+                        auth is Auth.Pair -> halt(ConnectionState.Refused(message.message.ifEmpty { "${name()} couldn't pair with this phone." }))
+                        message.message.isNotEmpty() -> setState(ConnectionState.Refused(message.message))
+                    }
                 }
                 return
             }
@@ -382,7 +394,13 @@ class TrekConnection(
         for (w in waiting.values) w.completeExceptionally(RequestFailed("Lost the connection to ${name()}."))
         waiting.clear()
         if (stopped || state is ConnectionState.Unauthorized || state is ConnectionState.IdentityChanged) return
-        setState(ConnectionState.Searching(if (wasAuthenticated) "Reconnecting to ${name()}…" else "Looking for ${name()}…"))
+        if (!wasAuthenticated) {
+            // Closed before welcome (the computer held or refused this phone): back off, and keep its reason on screen.
+            if (state !is ConnectionState.Refused) setState(ConnectionState.Searching("Looking for ${name()}…"))
+            retryLater()
+            return
+        }
+        setState(ConnectionState.Searching("Reconnecting to ${name()}…"))
         retry?.cancel()
         retry = scope.launch {
             delay(timings.redialAfterDropMs)

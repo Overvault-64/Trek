@@ -3,6 +3,7 @@ package dev.trek.mobile.store
 import dev.trek.mobile.net.Transport
 import dev.trek.mobile.proto.wireJson
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -51,19 +52,33 @@ class PairingStore(private val file: File, private val sealer: Sealer) {
     @Synchronized
     private fun load(): Stored {
         cached?.let { return it }
-        val read = runCatching {
-            if (!file.exists()) null else wireJson.decodeFromString<Stored>(sealer.open(file.readBytes()).decodeToString())
-        }.getOrNull()
-        val s = read ?: Stored(deviceId = UUID.randomUUID().toString().uppercase())
-        if (read == null) write(s)
-        cached = s
-        return s
+        if (!file.exists()) return Stored(deviceId = UUID.randomUUID().toString().uppercase()).also { write(it) }
+        // A Keystore hiccup mustn't cost every pairing: try again before giving up on the file.
+        var read: Stored? = null
+        for (attempt in 0 until 3) {
+            read = runCatching {
+                wireJson.decodeFromString<Stored>(sealer.open(file.readBytes()).decodeToString())
+            }.getOrNull()
+            if (read != null) break
+            Thread.sleep(50L * (attempt + 1))
+        }
+        if (read == null) {
+            // Still unreadable (its key is gone): set it aside rather than write over it, and start afresh.
+            file.renameTo(File(file.parentFile, file.name + ".unreadable"))
+            read = Stored(deviceId = UUID.randomUUID().toString().uppercase())
+            write(read)
+        }
+        cached = read
+        return read
     }
 
     @Synchronized
     private fun write(s: Stored) {
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeBytes(sealer.seal(wireJson.encodeToString(s).encodeToByteArray()))
+        FileOutputStream(tmp).use { out ->
+            out.write(sealer.seal(wireJson.encodeToString(s).encodeToByteArray()))
+            out.fd.sync()
+        }
         if (!tmp.renameTo(file)) {
             file.delete()
             tmp.renameTo(file)

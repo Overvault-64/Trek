@@ -97,7 +97,10 @@ class AppModel(
     private fun connect(p: Pairing) {
         connections.remove(p.hostId)?.stop()
         val hostId = p.hostId
-        val conn = TrekConnection(
+        lateinit var conn: TrekConnection
+        // A connection that was replaced or unpaired may still deliver what it had queued: drop that.
+        fun current() = connections[hostId] === conn
+        conn = TrekConnection(
             base = http,
             parent = scope,
             auth = TrekConnection.Auth.Hello(store.deviceId, p.token),
@@ -106,12 +109,18 @@ class AppModel(
             appVersion = appVersion,
             name = { _ui.value.hosts.firstOrNull { it.hostId == hostId }?.name ?: p.name },
             listener = object : TrekConnection.Listener {
-                override fun onState(state: ConnectionState) = setHost(hostId) { it.copy(state = state) }
+                override fun onState(state: ConnectionState) {
+                    if (current()) setHost(hostId) { it.copy(state = state) }
+                }
                 override fun onWelcome(host: HostInfo, address: String, routes: List<String>, features: List<String>) {
-                    store.update(hostId) { it.answeredAt(address, routes).copy(name = host.name) }
+                    if (!current()) return
+                    // Remembering the address that answered is a nicety: a failed write mustn't stop the connection.
+                    runCatching { store.update(hostId) { it.answeredAt(address, routes).copy(name = host.name) } }
                     setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
                 }
-                override fun onMessage(message: ServerMessage) = received(hostId, message)
+                override fun onMessage(message: ServerMessage) {
+                    if (current()) received(hostId, message)
+                }
             },
         )
         connections[hostId] = conn
@@ -185,7 +194,10 @@ class AppModel(
         val label = link.name ?: link.address
         _ui.update { it.copy(pairing = PairingUi.Working(label, "Connecting to $label…")) }
         val addresses = listOf(link.address) + link.alternates
-        val conn = TrekConnection(
+        lateinit var conn: TrekConnection
+        // Cancelled, dismissed or replaced: whatever this attempt still had queued no longer counts.
+        fun current() = pairingConnection === conn
+        conn = TrekConnection(
             base = http,
             parent = scope,
             auth = TrekConnection.Auth.Pair(link.code, store.deviceId, deviceName()),
@@ -196,7 +208,7 @@ class AppModel(
             listener = object : TrekConnection.Listener {
                 override fun onState(state: ConnectionState) {
                     val now = _ui.value.pairing
-                    if (now !is PairingUi.Working) return
+                    if (!current() || now !is PairingUi.Working) return
                     when (state) {
                         is ConnectionState.Searching -> _ui.update { it.copy(pairing = PairingUi.Working(label, state.detail)) }
                         is ConnectionState.Unauthorized -> _ui.update { it.copy(pairing = PairingUi.Failed(state.text)) }
@@ -206,6 +218,7 @@ class AppModel(
                 }
 
                 override fun onPaired(token: String, host: HostInfo, transport: Transport, address: String, routes: List<String>) {
+                    if (!current()) return
                     val pairing = Pairing(
                         hostId = host.id,
                         name = host.name,
@@ -214,7 +227,13 @@ class AppModel(
                         transport = transport,
                         token = token,
                     )
-                    store.save(pairing)
+                    val saved = runCatching { store.save(pairing) }.isSuccess
+                    if (!saved) {
+                        pairingConnection?.stop()
+                        pairingConnection = null
+                        _ui.update { it.copy(pairing = PairingUi.Failed("This phone couldn't save the pairing. Try again.")) }
+                        return
+                    }
                     _ui.update { s ->
                         s.copy(
                             hosts = s.hosts.filter { it.hostId != host.id } + pairing.toUi(ConnectionState.Searching("Connecting…")),
@@ -233,6 +252,8 @@ class AppModel(
     }
 
     fun dismissPairing() {
+        pairingConnection?.stop()
+        pairingConnection = null
         _ui.update { it.copy(pairing = null) }
     }
 

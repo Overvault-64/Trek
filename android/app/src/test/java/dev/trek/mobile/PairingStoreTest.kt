@@ -50,6 +50,28 @@ class PairingStoreTest {
         val s = PairingStore(file, Flip)
         assertEquals(emptyList<Pairing>(), s.all())
         assertNotEquals("", s.deviceId)
+        // Set aside, never written over.
+        assertEquals("garbage", File(dir, "pairings.bin.unreadable").readText())
+    }
+
+    @Test fun aKeystoreHiccupDoesNotCostThePairings() {
+        val dir = Files.createTempDirectory("trek").toFile()
+        val file = File(dir, "pairings.bin")
+        val first = PairingStore(file, Flip)
+        first.save(pairing("h1"))
+        val id = first.deviceId
+        // Fails its first open, as a busy Keystore can.
+        val flaky = object : Sealer {
+            var fails = 1
+            override fun seal(plain: ByteArray) = Flip.seal(plain)
+            override fun open(sealed: ByteArray): ByteArray {
+                if (fails-- > 0) throw IllegalStateException("keystore busy")
+                return Flip.open(sealed)
+            }
+        }
+        val again = PairingStore(file, flaky)
+        assertEquals(listOf("h1"), again.all().map { it.hostId })
+        assertEquals(id, again.deviceId)
     }
 
     @Test fun whereItAnsweredIsDialledFirstAndTheOldOneRemembered() {

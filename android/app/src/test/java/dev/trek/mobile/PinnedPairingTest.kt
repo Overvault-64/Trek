@@ -55,7 +55,7 @@ class PinnedPairingTest {
         server.shutdown()
     }
 
-    private fun serve(cert: HeldCertificate, reply: (String) -> String?) {
+    private fun serve(cert: HeldCertificate, closeAfterReply: Boolean = false, reply: (String) -> String?) {
         val certs = HandshakeCertificates.Builder().heldCertificate(cert).build()
         server.useHttps(certs.sslSocketFactory(), false)
         repeat(8) {
@@ -63,6 +63,7 @@ class PinnedPairingTest {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     heard.add(text)
                     reply(text)?.let { webSocket.send(it) }
+                    if (closeAfterReply) webSocket.close(1000, null)
                 }
                 override fun onOpen(webSocket: WebSocket, response: Response) {}
             }))
@@ -160,6 +161,51 @@ class PinnedPairingTest {
         run { val ok = seen.waitFor { it is ConnectionState.Connected } != null; assertTrue("states: ${seen.states}", ok) }
         val first = heard.poll(2, TimeUnit.SECONDS)!!
         assertTrue(first.contains("\"type\":\"hello\""))
+    }
+
+    @Test fun aPairingTheComputerTurnsDownStopsAndSendsTheCodeOnce() {
+        serve(macCert) { """{"type":"error","re":"hello","code":"host_error","message":"Couldn't save the paired device."}""" }
+        val seen = Seen()
+        pairing(CertificatePin.Full(macFp), seen).start()
+        val s = seen.waitFor { it is ConnectionState.Refused } as ConnectionState.Refused?
+        assertEquals("Couldn't save the paired device.", s?.text)
+        Thread.sleep(800)
+        assertEquals(1, heard.size)
+        assertTrue(seen.states.last() is ConnectionState.Refused)
+    }
+
+    @Test fun aHeldPhoneBacksOffAndKeepsTheComputersReason() {
+        serve(macCert, closeAfterReply = true) {
+            """{"type":"error","re":"hello","code":"host_error","message":"Trek isn't sure this device is yours."}"""
+        }
+        val seen = Seen()
+        TrekConnection(
+            base = http, parent = scope,
+            auth = TrekConnection.Auth.Hello("DEV1", "tok"),
+            transport = Transport.Tls(CertificatePin.Full(macFp)),
+            candidates = { listOf(address) },
+            appVersion = "0.1.0", listener = seen,
+            timings = fast.copy(backoffMs = listOf(200, 400, 800, 1600), redialAfterDropMs = 50),
+        ).start()
+        run { val ok = seen.waitFor { it is ConnectionState.Refused } != null; assertTrue("states: ${seen.states}", ok) }
+        Thread.sleep(1_500)
+        // 200, 400 and 800 ms apart: four tries at most, where a fixed redial would make dozens.
+        assertTrue("hellos: ${heard.size}", heard.size in 2..4)
+        val after = seen.states.dropWhile { it !is ConnectionState.Refused }
+        assertTrue("states: ${seen.states}", after.none { it is ConnectionState.Searching })
+    }
+
+    @Test fun aRoundWithNoAddressItCanDialTriesAgainLater() {
+        val seen = Seen()
+        TrekConnection(
+            base = http, parent = scope,
+            auth = TrekConnection.Auth.Hello("DEV1", "tok"),
+            transport = Transport.Tls(CertificatePin.Full(macFp)),
+            candidates = { listOf("fe80::1%en0") },
+            appVersion = "0.1.0", listener = seen, timings = fast,
+        ).start()
+        val s = seen.waitFor { it is ConnectionState.Searching && it.detail.contains("isn't answering") }
+        assertTrue("states: ${seen.states}", s != null)
     }
 
     @Test fun aRevokedDeviceStopsAndSaysPairAgain() {
