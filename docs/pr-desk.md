@@ -1,8 +1,9 @@
 # PR desk: a bot that keeps its owner's professional presence
 
-Phase 4 of `docs/bot-staff-plan.md`. A bot keeps a CV and drafts from it, reads mail and leaves
-drafts, opens a pull request on the owner's GitHub profile, looks for jobs, and says once a week
-what's out of date. The owner posts, sends and applies. Same shape as `docs/ground-worker.md`:
+A role on the bot staff (`.agents/skills/verify-trek/references/features/bots.md`, "Staff"). A bot
+keeps a CV and drafts from it, reads mail and leaves drafts, opens a pull request on the owner's
+GitHub profile, looks for jobs, and says once a week what's out of date. The owner posts, sends and
+applies. Same shape as `docs/ground-worker.md`:
 `trek_core::desk` has no app in it, `workspace::desk` does the work, `bots::desk` shows it.
 
 ## What a bot can be given
@@ -83,10 +84,10 @@ What's left:
   Its sending still asks, as any connection's does.
 - A bot that was given a mailbox and a chat app answers about mail there unasked, as before.
 
-## For the phases after this one
+## For work that starts on an event
 
-Work that starts on an event (phase 6: a recruiter's email) needs to know that a letter came, with no
-agent running. This is all there is to call, in `workspace::desk`:
+Work that starts on an event (a recruiter's email, docs/product-digest-and-events.md) needs to
+know that a letter came, with no agent running. This is all there is to call, in `workspace::desk`:
 
 | Call | Answers |
 | --- | --- |

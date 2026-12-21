@@ -6,9 +6,8 @@
 //     introductory offer);
 //   - non-consumable dev.trek.plus.lifetime ($79.99), no offer.
 // Family Sharing off for all three. Prices in the other storefronts are Apple's equalized ones.
-// Available where the app itself is sold: its App Availability (no China) less the EU's 27
-// storefronts, which the DSA "not a trader" declaration keeps the app out of although App
-// Availability still lists them (pass --eu once Trek is a trader); new storefronts as the app has it.
+// Available where the app itself is sold: its App Availability (no China), less the EU's 27
+// storefronts unless --eu is passed; new storefronts as the app has it.
 // Safe to run again: what's there is kept, only what's missing is made. Nothing is submitted for
 // review. With --check it only reads and says what's missing.
 //   node ios/scripts/asc-plus-products.mjs [--check] [--eu] [--screenshot ios/docs/plus-paywall.png]

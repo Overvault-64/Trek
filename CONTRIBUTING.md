@@ -98,6 +98,19 @@ For UI changes, check the change in the running app (the verify driver above) an
 before/after screenshot to the pull request. README and docs images come from
 `script/capture.sh` (see [media/README.md](media/README.md)).
 
+## What goes in a pull request
+
+Trek is public, and so is your pull request: its title, its description, its comments and every
+commit stay visible, in forks too.
+
+- Describe what changes for someone using Trek, in plain, neutral words. Leave out prices,
+  plans, and anything personal about you or anyone else.
+- Keep secrets and personal data out of code, tests, logs and screenshots. Use made-up values
+  (example.com, 555 numbers); build token-shaped test values at run time.
+- **Found a security problem? Don't open an issue or a pull request.** Report it privately
+  (SECURITY.md). If you're fixing one, keep the description general ("tighten how X reads Y") and
+  put the details in the advisory, where the maintainers see them.
+
 ## Style
 
 - Format with `rustfmt`; match the code around you.

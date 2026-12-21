@@ -1,8 +1,9 @@
-//! Bots that start work by themselves (docs/product-digest-and-events.md, "Phase 6"), end to end
-//! through the workspace, with stand-ins for Sentry, a mailbox, this Mac's calendar and a school
-//! feed. What happened starts one piece of work, ever: over sleep, a restart, a flood and no
-//! network. The attacks are here too: a title that gives orders, a limit reached or a pause in
-//! the middle, a grant taken away while it's read, and a bot that was never given any of it.
+//! Bots that start work by themselves (docs/product-digest-and-events.md, "Events that start
+//! work"), end to end through the workspace, with stand-ins for Sentry, a mailbox, this Mac's
+//! calendar and a school feed. What happened starts one piece of work, ever: over sleep, a restart,
+//! a flood and no network. The attacks are here too: a title that gives orders, a limit reached or
+//! a pause in the middle, a grant taken away while it's read, and a bot that was never given any of
+//! it.
 
 mod common;
 

@@ -298,7 +298,8 @@ mod tests {
 
     #[test]
     fn an_icloud_path_with_spaces_is_found_whole() {
-        let path = "/Users/tobias/Library/Mobile Documents/com~apple~CloudDocs/Trek bot characters/A wood (shipped).png";
+        let path =
+            "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Drawings/A wood (shipped).png";
         assert_eq!(
             link_targets(&format!("![Wooden toys]({path}) and ![x](/a/b%20c.png)")),
             [path, "/a/b%20c.png"]

@@ -1,10 +1,10 @@
 # The product digest, and events that start work
 
-Phases 5 and 6 of [the bot staff](bot-staff-plan.md). Two ways work reaches the staff without the
-owner typing it: a digest of how their product is doing, on a schedule, and an event a bot was
-told to watch for. Everything here is off until the owner turns it on.
+Two ways work reaches the bot staff (`.agents/skills/verify-trek/references/features/bots.md`,
+"Staff") without the owner typing it: a digest of how their product is doing, on a schedule, and an
+event a bot was told to watch for. Everything here is off until the owner turns it on.
 
-## Phase 5: the product digest
+## The product digest
 
 A routine of Trek's own, not a bot. On its schedule (or with **Make one now**) it reads the sources
 that are on, writes a short digest and hands it to whoever on the staff has the role
@@ -91,14 +91,14 @@ of its answer and puts them at the top of Staff as drafts that need the owner: t
   Trek rebuilds that address from its parts and drops anything that isn't a post on that place.
 - A draft is shown as plain text. Twenty wait at most, five from one answer.
 
-### The chief of staff's tasks to the marketing lead (decision D13)
+### The chief of staff's tasks to the marketing lead
 
-Phase 2 already carries them: the chief hands the task to Trek, Trek checks it, the owner allows it,
+The staff already carries them: the chief hands the task to Trek, Trek checks it, the owner allows it,
 and the routine gets it as `kind: task` with a signed way back. What was missing was the way back
 for a post, which is drafts. The old webhook the two used directly can be turned off; that's done at
 grok.com by its owner.
 
-## Phase 6: events that start work
+## Events that start work
 
 A bot can start by itself when something happens. Each is a switch in the bot's settings, under
 **Starts by itself**, off until it's turned on, and reads as a sentence: *An error in **kite** has

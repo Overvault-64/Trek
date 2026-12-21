@@ -10,7 +10,7 @@ its sections are listed in the sidebar, and it ends on the closing band with the
 has its description, canonical link, Open Graph tags and BlogPosting JSON-LD; site/blog/index.html
 lists them all. No inline styles or scripts: the site's CSP forbids them (JSON-LD is data, not
 script). script/site/ask/build.py also writes these pages, and its pages.py adds each post to
-site/sitemap.xml, site/llms.txt and site/llms-full.txt. See site/blog/CADENCE.md.
+site/sitemap.xml, site/llms.txt and site/llms-full.txt.
 """
 import sys
 from pathlib import Path

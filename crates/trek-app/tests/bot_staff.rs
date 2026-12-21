@@ -1,8 +1,8 @@
-//! The owner's bots working together (docs/bot-staff-plan.md, Phase 2), end to end on the mock
-//! agent: a request goes to the lead, its tasks to three bots (one a Grok Bot routine, in
-//! memory), each answer back to the lead alone, and the lead's report to the owner. A bot that
-//! tries to hand work on is refused, a day's limit stops who reached it, Pause staff stops
-//! everyone in the middle and Resume picks the work up, and the lead has nothing but reading.
+//! The owner's bots working together, end to end on the mock agent: a request goes to the lead, its
+//! tasks to three bots (one a Grok Bot routine, in memory), each answer back to the lead alone, and
+//! the lead's report to the owner. A bot that tries to hand work on is refused, a day's limit stops
+//! who reached it, Pause staff stops everyone in the middle and Resume picks the work up, and the
+//! lead has nothing but reading.
 
 mod common;
 

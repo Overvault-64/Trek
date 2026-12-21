@@ -58,8 +58,3 @@
   Permissions-Policy: accelerometer=(), camera=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(self), payment=(), usb=()
   Cache-Control: no-cache
   X-Robots-Tag: noindex
-
-# The blog's working notes (how a post is made, the next topics) are for whoever writes it, not for
-# search.
-/blog/CADENCE.md
-  X-Robots-Tag: noindex

@@ -51,7 +51,7 @@ const NO_SESSION_PREFIX: &str = "trek-browser-ask-each-time-no-session-";
 pub(super) const BOT_PREFIX: &str = "trek-browser-ask-each-time-no-session-bot-";
 
 /// A bot's call to send something in the owner's name: answered on the Mac or the phone only,
-/// never from a chat app's buttons (docs/bot-staff-plan.md, decision D4).
+/// never from a chat app's buttons.
 pub(super) const BOT_SEND_PREFIX: &str = "trek-browser-ask-each-time-no-session-bot-send-";
 
 /// What Muse asks to have done in Trek (`super::muse_control`): as a bot's sending, with words

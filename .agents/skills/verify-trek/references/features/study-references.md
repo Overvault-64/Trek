@@ -1,6 +1,6 @@
 # Study: what LearnHarness and DeepTutor do, against Trek
 
-Toby asked (2026-12-04) to make Study better by comparing it with two projects and taking their techniques:
+The owner asked (2026-12-04) to make Study better by comparing it with two projects and taking their techniques:
 
 - **LearnHarness** (github.com/amosblomqvist/learnharness, the "learning harness" in the r/BestGitHubRepos post `1y3dphp`), AGPL-3.0. Ideas only: no code or prompt text was copied.
 - **DeepTutor** (github.com/HKUDS/DeepTutor, v1.7.5), Apache-2.0, © 2025 Data Intelligence Lab, The University of Hong Kong. Ideas taken; Trek's code is its own.
@@ -84,4 +84,4 @@ Trek's rule for this work: the agents Trek already runs are the tutor; Trek adds
 
 ## Left out
 
-On 2026-12-04 Toby chose to build all four big extras (read aloud, books, video lessons, partners / accounts / calendar) and agreed to leave out these, which are platform rather than learning and which Trek covers its own way: DeepTutor's vector RAG engines (LlamaIndex, LightRAG, GraphRAG; Trek's agents read files themselves), provider and model management, multi-user server deployment, the skills marketplace, MarginNote / Kiwix / Obsidian connectors; LearnHarness's plugin API and editable prompt fragments.
+On 2026-12-04 the owner chose to build all four big extras (read aloud, books, video lessons, partners / accounts / calendar) and agreed to leave out these, which are platform rather than learning and which Trek covers its own way: DeepTutor's vector RAG engines (LlamaIndex, LightRAG, GraphRAG; Trek's agents read files themselves), provider and model management, multi-user server deployment, the skills marketplace, MarginNote / Kiwix / Obsidian connectors; LearnHarness's plugin API and editable prompt fragments.

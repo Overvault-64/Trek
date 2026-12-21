@@ -1,8 +1,7 @@
-//! Which hosts a command reaches, for a grant that names the hosts its secret may go to (the
-//! owner's decision 3). Read through the same shell parse as permission rules, and failing
-//! closed: a line Trek can't follow, code in a string (`python -c '…'`), or a word only known
-//! when it runs (other than the secrets' own variables) can't be read, and then the card asks
-//! even under a grant.
+//! Which hosts a command reaches, for a grant that names the hosts its secret may go to. Read
+//! through the same shell parse as permission rules, and failing closed: a line Trek can't follow,
+//! code in a string (`python -c '…'`), or a word only known when it runs (other than the secrets'
+//! own variables) can't be read, and then the card asks even under a grant.
 //!
 //! A host is what a URL names (`https://api.github.com/…`, `git@github.com:o/r`), a plain
 //! host-shaped word given to a program that connects to it (`ssh deploy.example.com`, `curl

@@ -1187,10 +1187,8 @@ mod tests {
     fn files_in_a_first_message_title_by_name() {
         // Attached before the words, as a drop or the phone does: the words are the title.
         assert_eq!(
-            title_from(
-                "@\"/Users/tobias/Library/Mobile Documents/com~apple~CloudDocs/Resume 2026.pdf\" apply to these jobs for me"
-            ),
-            "apply to these jobs for me"
+            title_from("@\"~/Documents/My CV.pdf\" summarise this for me"),
+            "summarise this for me"
         );
         assert_eq!(
             title_from(
@@ -1209,7 +1207,7 @@ mod tests {
             "cv.pdf notes.md"
         );
         // Not a path: left as typed.
-        assert_eq!(title_from("ask @tobias about it"), "ask @tobias about it");
+        assert_eq!(title_from("ask @alice about it"), "ask @alice about it");
     }
 
     #[test]

@@ -76,7 +76,7 @@ Bots is a screen under Study: a message page for bots, Trek's own and other plat
 
 **Browser profile** (a Trek bot's header, `bot-browser`): each of Trek's bots browses in a profile of its own, with its own sign-ins and cookies. The Browser button brings Trek's Browser forward on the bot's newest tab, or a new one, for the user to sign in for the bot or watch it work. **Stop** in the Browser's agent strip takes over, and **Hand back** returns it. Its tabs show its character. Its agent's browser tools stay in its profile, whatever thread of the bot's calls them. Removing the bot removes its profile. Details in browser.md, "Bots' profiles".
 
-**Access** (a Trek bot's settings, `bot-level`, `bot-connections`, `bot-rules`): what the bot may do, its own and not the composer's (docs/bot-staff-plan.md, Phase 1).
+**Access** (a Trek bot's settings, `bot-level`, `bot-connections`, `bot-rules`): what the bot may do, its own and not the composer's.
 
 - **Level** (`bot-level`, buttons `bot-level#<n>`): Supervised, Ask before edits or Auto. Full access isn't offered; a bot's thread runs at the bot's level, and the composer's level picker on it is refused ("This is <name>'s thread …").
 - **Connections** (`bot-connections`, rows `bot-connection-row#<n>`, switches `bot-connection#<n>`): Trek's own tools that are on (Browser, Computer use, iPhone, Simulator, Video, App Store Connect) and the owner's connections (Settings › Connections). A new bot has none. Each account is its own connection (a second Gmail is its own sign-in in Settings › Connections). Where the owner has two or more of one kind (Gmail, Google Calendar, Outlook …), or the bot was given the kind, a row **Every <Kind> account** (`bot-kind-row#<n>`, switch `bot-kind#<n>`, counted from 0 among these rows) heads the kind's accounts: on, it gives every account of that kind, including ones added later, and the accounts below it show checked and locked. Link (paying) is never offered to a bot, and a bot's call to it is refused. A bot's thread never gets the agent's own connectors (Claude Code starts with `--strict-mcp-config` and `ENABLE_CLAUDEAI_MCP_SERVERS=false`; Codex with its own servers, apps and plugins off) nor sub-agents or other threads (`trek-orchestrate` reads its transcript only).
@@ -214,12 +214,12 @@ The evidence for each verdict is in `docs/bots-research.md`.
 ./.agents/skills/verify-trek/scripts/trek-dev screenshot bots-chat              # Quill: steps, answer, "Publish the notes to the site · Needs you"
 ./.agents/skills/verify-trek/scripts/trek-dev control bots pick 1      # Juniper (demo order: Maple, Juniper, Quill, Cairn, Wren, Trek Helper, Cue, Relay, Lead, OpenClaw)
 ./.agents/skills/verify-trek/scripts/trek-dev control click bot-composer // type Draft the replies // key enter
-./.agents/skills/verify-trek/scripts/trek-dev control bots pick 5      # the Telegram one: Quill answers it, Toby is paired, Ana wrote without pairing
-./.agents/skills/verify-trek/scripts/trek-dev control bots tg say 'mock:say It was the **signing** step.'   # Toby writes from his phone; Quill answers in the chat
+./.agents/skills/verify-trek/scripts/trek-dev control bots pick 5      # the Telegram one: Quill answers it, the owner is paired, Ana wrote without pairing
+./.agents/skills/verify-trek/scripts/trek-dev control bots tg say 'mock:say It was the **signing** step.'   # the owner writes from their phone; Quill answers in the chat
 ./.agents/skills/verify-trek/scripts/trek-dev control bots tg say mock:permission // wait 1500   # the approval reaches the chat with buttons
 ./.agents/skills/verify-trek/scripts/trek-dev control bots tg press Allow
 ./.agents/skills/verify-trek/scripts/trek-dev control bots tg file /path/to/a.png "What's in this?"   # a photo in
-./.agents/skills/verify-trek/scripts/trek-dev control bots tg dump /tmp/chat.txt   # what Toby's chat shows, as text
+./.agents/skills/verify-trek/scripts/trek-dev control bots tg dump /tmp/chat.txt   # what the owner's chat shows, as text
 ./.agents/skills/verify-trek/scripts/trek-dev control bots tg stranger hello   # someone unpaired: one private notice, and Pair over their chat
 ./.agents/skills/verify-trek/scripts/trek-dev control bots tg down // wait 7000   # no network: retries, then the Try now line; `bots tg up`
 ./.agents/skills/verify-trek/scripts/trek-dev control bots tg fresh    # nobody paired, nothing said: the pairing card
@@ -282,7 +282,7 @@ The demo also makes the group chat **Launch notes**: Maple (marked lead), Quill,
 
 The others are Trek Helper (Telegram), Cue (Manus, working), Relay (OpenAI), "Lead: morning brief" (Grok Bot) and OpenClaw main (Custom, paused). With no credential, nothing reaches a platform; a message to a Trek bot goes to the mock agent.
 
-Trek Helper lives on a Telegram kept in memory (`trek_core::bots::fake::Telegram`), with a token that was never a real one: Quill answers it, Toby is paired, and Ana Lima wrote without pairing. `bots tg …` is the people on that Telegram: `say <text>` and `press <label>` are Toby, `file <path> [caption]` sends his file, `stranger <text>` is someone unpaired, `pair <name>` is someone opening the pairing link, `fresh` empties it back to the pairing card, `down` / `up` take the network away and back, `other` is another program reading the bot (`other off` stops it), and `dump <path>` writes what Toby's chat shows. What Toby writes goes the whole way round: Trek reads it, Quill's thread runs on the mock agent, and the answer is sent back.
+Trek Helper lives on a Telegram kept in memory (`trek_core::bots::fake::Telegram`), with a token that was never a real one: Quill answers it, the owner is paired, and Ana Lima wrote without pairing. `bots tg …` is the people on that Telegram: `say <text>` and `press <label>` are the owner, `file <path> [caption]` sends their file, `stranger <text>` is someone unpaired, `pair <name>` is someone opening the pairing link, `fresh` empties it back to the pairing card, `down` / `up` take the network away and back, `other` is another program reading the bot (`other off` stops it), and `dump <path>` writes what the owner's chat shows. What the owner writes goes the whole way round: Trek reads it, Quill's thread runs on the mock agent, and the answer is sent back.
 
 Lead (the Grok Bot routine) runs on a Grok Bot and relay kept in memory (`trek_core::bots::fake::GrokBot`), with replies on through a made-up Worker address that's never reached. `bots grok …` is that routine: `answer <text>` answers its newest run as the docs say, `forge <text>` posts an unsigned answer to the topic, `down` / `up` take the relay away and back, and `dump <path>` writes the events it was sent and the relay's messages.
 
@@ -337,8 +337,8 @@ Then in the isolated app: `control click hire-connect // click add-platform-maus
 - At 720 wide with the Browser docked (`control resize 720 900`, `control tools browser`), every page has all of Bots' room and nothing runs out of it: a bot, its settings, a group, New bot, Connect, Staff, its Trail and Muse. **Bots** shows the list, and a pick in it brings the page back. `cargo test -p trek-app --test bot_narrow` covers this.
 - Sending to a Trek bot stays on the page: the answer arrives in the bot's chat, not in a thread view.
 - A Telegram bot's chat:
-  - Its people are chats above the messages. Toby's says "Quill answers Toby here." with **Open thread** once he has written (`bot-chat-answered`); Ana's says "Pair Ana Lima to let Quill answer them." with **Pair** (`bot-chat-pair`).
-  - `bots tg say 'mock:say …'` shows Toby's message and then the bot's answer in his chat, and `bots tg dump` shows the same answer on the Telegram side.
+  - Its people are chats above the messages. The owner's says Quill answers them there, with **Open thread** once they have written (`bot-chat-answered`); Ana's says "Pair Ana Lima to let Quill answer them." with **Pair** (`bot-chat-pair`).
+  - `bots tg say 'mock:say …'` shows the owner's message and then the bot's answer in their chat, and `bots tg dump` shows the same answer on the Telegram side.
   - `bots tg say mock:permission` puts "Quill needs your OK" with Allow and Deny in the dump; `bots tg press Allow` turns it into "Allowed: …" and the thread goes on. Answering in Trek instead turns it into "Answered in Trek: …".
   - `bots tg fresh` shows the pairing card (QR, code, Open Telegram, Copy link) and no composer; `bots tg pair Ada` pairs her and the card gives way to her chat.
   - `bots tg down` shows "Can't reach Telegram … Trying again in N s" in settings and, after the second miss, the Try now line over the chat; `bots tg up` and Try now clear it.

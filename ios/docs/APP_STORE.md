@@ -1,6 +1,6 @@
 # Trek on the App Store (iPhone and iPad)
 
-What the store build needs, what App Review reads, and the steps only the account holder can take.
+What the store build needs and what App Review reads.
 The build itself: `ios/scripts/testflight.sh` (README, "For the App Store").
 
 ## Readiness, checked 2026-12-08
@@ -138,8 +138,7 @@ or keywords (guideline 2.3.7); the description names the agents it works with, a
 - **Release**: manual, so an approved version waits for the account holder to release it.
 - **Price**: free. **Availability**: every country or region except China mainland, which needs an ICP
   filing and a generative-AI licence. Not on Apple silicon Macs or Apple Vision Pro (a Mac has the real
-  Trek). The 27 EU countries also need the Digital Services Act trader declaration (Business ›
-  Compliance), an account holder's step.
+  Trek).
 - **Content rights**: doesn't use third-party content.
 - **Screenshots**: `ios/screenshots/appstore/iphone-6.9/` (1320 x 2868) and `ios/screenshots/appstore/ipad-13/`
   (2064 x 2752): captures of the demo from `ios/scripts/appstore-screenshots.sh`, captioned by
@@ -169,15 +168,6 @@ controls, age assurance, health topics, gambling, loot boxes, social media and u
 access: No (the app shows pages the user's own agents make and opens links in Safari; it isn't a
 browser). Result: 4+.
 
-## One-time steps for the account holder
-
-Done (2026-12-07/08): agreements, bundle ids, the app record, API key, signing, TestFlight, and
-everything on the version page above through the API and the web. Left for the account holder:
-
-1. **Digital Services Act** (App Store Connect › Business, or the app's App Compliance page):
-   declare trader or non-trader status, or the app stays off the EU storefronts.
-2. **Submit**: the version page › Add for Review, then Submit for Review. Release is manual.
-
 ## Trek Plus (in-app purchases)
 
 The app's code is `Trek/Plus/` (`Entitlements.swift` is the free/Plus split, `PlusStore.swift`
@@ -188,93 +178,12 @@ Lifetime, read from `Transaction.currentEntitlements` and `Transaction.updates`;
 revocation takes it away. Users whose verified `AppTransaction.originalAppVersion` (in production)
 is build 202612081712 (0.4.80 on the store) or earlier have it free.
 
-The Paid Apps Agreement, the W-9 and the bank account are active (2026-12-09). The products, in
-this order (App Store Connect's web pages, or its API with the key `testflight.sh` uses):
-
-1. **Business › Agreements**: the Paid Apps Agreement, bank account and tax forms are active. Done.
-2. **Trek › Monetization › Subscriptions › Subscription Groups › +**: reference name `Trek Plus`.
-   Group localization (English (U.S.)): display name `Trek Plus`; app name `Trek` (use App Name).
-3. In the group, **Create** a subscription:
-   - Reference name `Trek Plus Monthly`, product id `dev.trek.plus.monthly`.
-   - Duration 1 month. Level 2 (Yearly ranks first).
-   - Price: United States $4.99; let it set the other storefronts.
-   - Family Sharing: **off** (it can't be turned off again once on).
-   - Localization (English (U.S.)): display name `Trek Plus Monthly`, description
-     `Everything in Trek Plus, billed monthly.`
-   - Review information: a screenshot of the paywall (`ios/docs/plus-paywall.png`) and the note
-     below.
-   - Introductory offer: **Free trial**, 1 week, every storefront, starting now, no end date. No
-     app-side trial: the free week is only Apple's.
-   - Availability: the storefronts the app is sold in: App Availability less the 27 EU ones while
-     Trek is "not a trader" under the DSA (App Availability still lists them); new storefronts on.
-4. Again: reference name `Trek Plus Annual`, product id `dev.trek.plus.annual`, duration 1 year,
-   level 1 (first), United States $29.99, Family Sharing off, display name `Trek Plus Yearly`, description
-   `Everything in Trek Plus, billed yearly.`, the same screenshot and note, introductory offer Free
-   trial 1 week. (Yearly is level 1 and Monthly level 2: Monthly to Yearly is an upgrade, at once;
-   Yearly to Monthly a downgrade, at the next renewal. Apple allows one
-   introductory offer per Apple Account per group, so the free week is had once, whichever plan.)
-5. **Trek › Monetization › In-App Purchases › +**: type **Non-Consumable**, reference name
-   `Trek Plus Lifetime`, product id `dev.trek.plus.lifetime`. Price United States $79.99. Family
-   Sharing off. Display name `Trek Plus Lifetime`, description `Everything in Trek Plus, bought
-   once.` The same screenshot and note. The same availability. No offer.
-6. Add all three and the group to the same review submission as a new version (a first purchase
-   must go with one). The API refuses it (`FIRST_SUBSCRIPTION_MUST_BE_SUBMITTED_ON_VERSION`) and
-   the version page no longer has an In-App Purchases section: put the version in a draft review
-   submission (`POST /v1/reviewSubmissions`, then a `reviewSubmissionItems` for the version), then
-   on the web each product's page, and the group's (Subscriptions › Trek Plus), **Add for Review ›
-   Draft iOS Submission**, then submit the draft. Done for 0.4.81 on 2026-12-10.
-7. **App Privacy**: no change. Purchases go to Apple; the app sends nothing about them, so "Purchases"
-   isn't collected by the developer.
-8. **App Information › License Agreement**: leave Apple's standard EULA (the paywall's Terms of Use
-   link is it). The App Store description should end with the same links: Terms of Use (Apple's
-   standard EULA) and the privacy policy.
-9. The site’s terms and privacy pages describe optional Trek Plus purchases through Apple. Keep
-   those pages aligned with the app when the paid features change.
-
-`node ios/scripts/asc-plus-products.mjs` makes steps 2 to 5 through the API (`--check` only reads);
-it was run on 2026-12-10, so the products exist. Step 6 went with 0.4.81, submitted for review on
-2026-12-10. A subscription stays in Missing Metadata until every storefront has a price,
-even those its availability leaves out, so the script prices all 175 and sells in 147.
-
-Review note for the products: "Trek Plus unlocks more than one paired computer, a row for each
-working thread in the Live Activity, starting threads and voice from the phone, models other than
-Apple Intelligence and the user's ChatGPT plan on the phone itself, opening links in threads on the
-phone, and themes.
-Settings › Trek Plus opens the paywall; so does Add a machine… with one computer paired. Explore
-the demo has every feature without a purchase."
-
-The App Review notes above explain Plus from 0.4.81 on (its own section, and threads on the device
-marked as Plus). The description ends with the Terms of Use (Apple's standard EULA) and privacy
-policy links, which auto-renewable subscriptions need in the metadata.
-
-### Offer codes
+The products themselves are set up in App Store Connect by the account holder
+(`ios/scripts/asc-plus-products.mjs`).
 
 The paywall (under Restore Purchases) and Settings › Trek Plus have **Redeem Code**, which opens
 Apple's own sheet (`offerCodeRedemption`); a redeemed code arrives as a transaction like a purchase,
-so Plus comes on through `Transaction.updates`. Codes can also be redeemed in the App Store
-(one-time codes) or from a redemption URL. In-app redemption needs iOS 16.3 or later (Trek needs 26).
-
-- **Where**: a subscription's offers are on the subscription (Subscriptions › Trek Plus › Monthly
-  or Annual › Subscription Prices › + › Create Offer Codes); Lifetime's on the In-App Purchase
-  (In-App Purchases › Trek Plus Lifetime › Offer Codes › Create Offer). Lifetime supports offer
-  codes too: a Free Offer gives it for nothing, a Paid Offer at a lower price.
-- **The offer** (made once, never edited): a reference name; who may redeem (subscriptions: new,
-  existing or expired subscribers of the group; Lifetime: never bought in the app, bought in the
-  last 30 days, or earlier; all of them for everyone); countries; and for a subscription Free, Pay
-  as you go or Pay up front, with its duration (and whether it renews at the full price after;
-  "don't renew" allows only Free), and whether the free week comes first.
-- **One-time codes**: random codes, each redeemed once. 500 to 25,000 a batch, more batches as
-  needed; an expiry is required, at most 6 months. Download them as a CSV to hand out.
-- **Custom codes**: a name of your own (`TREKFRIENDS`, up to 64 letters and digits), redeemed by
-  many people up to a limit you set (up to 25,000 a batch; add a batch with the same code for
-  more). Expiry optional, at most 6 months if set, or No End Date; it can't be edited later.
-  Redeemed in the app or by URL, not typed in the App Store.
-- **Limits**: 10 active offers per app, 1 million codes per app per quarter across all products,
-  one redemption per customer per offer. Codes can take an hour to work. Deactivate ends unredeemed
-  codes at once; those who redeemed keep what they got.
-- **Before release**: one-time and custom codes need the app Ready for Distribution and the product
-  approved. **Sandbox codes** (10 to 10,000, any app status) test it now: redeem them in Redeem Code
-  with a sandbox account (Settings › Developer › Sandbox Apple Account on the phone).
+so Plus comes on through `Transaction.updates`.
 
 To try them: run the Trek scheme from Xcode (it uses `TrekPlus.storekit`; Debug › StoreKit ›
 Manage Transactions refunds or expires one), or a Debug build with `-TrekPlus free|annual|lifetime|grandfathered`
@@ -285,10 +194,8 @@ for the paywall's states without buying.
 App Manager keys can't use Apple's cloud-managed distribution certificates, which Xcode's automatic
 export asks for, so the export signs by hand:
 
-- **Certificate:** "Apple Distribution: TOBY JUSTICE DOKYI (JARVVQ2RK3)", made through the API on
-  2026-12-07 and valid until 2027-12-07. Its private key is in the login keychain and in
-  `~/.trek-signing/appstore-dist.p12` (password beside it, both mode 600), ready to be a CI secret.
-  A second Mac or CI imports that `.p12`; it doesn't make another certificate.
+- **Certificate:** the team's Apple Distribution certificate, its private key in the keychain of
+  the Mac that exports. A second Mac or CI imports that key; it doesn't make another certificate.
 - **Profiles:** `scripts/asc-profiles.mjs` makes or reuses "Trek App Store <bundle id>" for the app,
   its Live Activity and its notification extension, and installs them (replacing one a capability
   change invalidated). `testflight.sh` runs it before every export.

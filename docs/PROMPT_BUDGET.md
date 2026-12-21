@@ -405,7 +405,7 @@ opens an app, uses a menu, types in a field or fills a form makes 1, 2, 2 and 6 
 
 ## 2026-12-10: secrets by reference
 
-Password managers (docs/connections-secrets-payments.md, Phase 1) give trek-orchestrate three
+Password managers (docs/SECRETS.md) give trek-orchestrate three
 tools that are offered in every session, transcript-only ones included, as `request_secret` is:
 `list_secrets`, `run_with_secrets` and `use_secret`. Their descriptions were cut to what an agent
 needs to pick them (the card, the hosts and the grants are Trek's to explain, not the model's):

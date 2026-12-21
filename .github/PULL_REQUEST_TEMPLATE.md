@@ -1,6 +1,7 @@
 ## What this changes
 
 <!-- What someone using Trek will notice. Link the issue: "Fixes #123". -->
+<!-- Public: no prices, plans, personal details, or how to get round a security check that isn't fixed yet. -->
 
 ## Release notes
 

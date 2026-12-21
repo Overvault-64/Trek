@@ -1,12 +1,12 @@
 # Bots: what each platform lets Trek do (research, 2026-11-29)
 
-The Bots section (sidebar › Bots, under Study) holds bots from other platforms and Trek's own. This page records what was found for each platform the owner named, before any code was written, and the verdict that decided what Trek builds.
+The Bots section (sidebar › Bots, under Study) holds bots from other platforms and Trek's own. This page records what was found for each platform the maintainer named, before any code was written, and the verdict that decided what Trek builds.
 
 Each platform has one of three verdicts:
 
 - **Real API.** Trek has an adapter for it.
 - **Partial.** Trek does what the API allows and leaves the rest out.
-- **No API.** Trek leaves the platform out. (Until December 2026 the page listed these as unavailable, with the reason; the owner asked for it to show only what works, so the reasons live here.)
+- **No API.** Trek leaves the platform out. (Until December 2026 the page listed these as unavailable, with the reason; the maintainer asked for it to show only what works, so the reasons live here.)
 
 Screen-scraping and browser automation don't count as an API, and Trek uses neither.
 
@@ -32,14 +32,14 @@ Almost none of them has an API to message the agent. Each offers at most one way
 
 | Dictated | Most likely | Maker | Verdict | What Trek does |
 |---|---|---|---|---|
-| Grokbot | Grok Bot (the owner's Lead, Writer, Analyst, Scout, Designer) | xAI | **Partial** | Run now starts a routine by its webhook; what's typed in the chat starts a run with it as a note. Open in Grok Bot opens the bot's chat there. No API lists bots, reads replies or pauses. |
+| Grokbot | Grok Bot | xAI | **Partial** | Run now starts a routine by its webhook; what's typed in the chat starts a run with it as a note. Open in Grok Bot opens the bot's chat there. No API lists bots, reads replies or pauses. |
 | (Grok, general) | xAI API (Responses) | xAI | **Real** | A bot Trek defines: model and instructions on the user's key; xAI keeps the conversation. |
 | openai dots | OpenAI dots | OpenAI | **Partial, not built** | MCP Events needs a public HTTPS MCP server Trek doesn't run. Left out. |
 | (OpenAI, general) | Responses API | OpenAI | **Real** | Same adapter as xAI. The Assistants API shut down on 2026-08-26. |
 | muse version | Meta Muse (the agent, [muse.ai](https://muse.ai)) | Meta | **No API** to message it | Its own chat page, shown in Bots and signed in to by the person, who types there themselves. Its Muse Spark models are on Meta's Model API, which Trek reaches through Custom. |
 | openbot | OpenClaw gateway | open source | **Real** | OpenClaw's OpenAI-compatible gateway works through Custom, which lists its agents as models. |
 | open dot | OpenDots templates, or OpenClaw | open source | Depends on the deployment | Through Custom when it serves the OpenAI-compatible shape. |
-| mause | MausBot (OpenMausBot), confirmed by the owner | Supamaus Software, open source | **Real** | MausBot adapter: finds MausBot on this computer, signs in chat only once the person allows it there, lists bots, sends messages, shows replies, stops runs. |
+| mause | MausBot (OpenMausBot), confirmed by the maintainer | Supamaus Software, open source | **Real** | MausBot adapter: finds MausBot on this computer, signs in chat only once the person allows it there, lists bots, sends messages, shows replies, stops runs. |
 | (Cue) | Manus | Manus | **Real** | Manus adapter: lists agents, sends messages, reads replies, stops runs. |
 | hark | Hark Pro | Hark | **No API** | Left out. No developer docs were found. |
 | telegram configured bot | Telegram Bot API | Telegram | **Real** | Telegram adapter: a way in to one of Trek's bots (pair, write, it answers in the chat; approvals and files too), or read and answer chats as the bot by hand; name, descriptions and commands. |
@@ -52,7 +52,7 @@ Grok Bot is xAI's team of always-on agents. Each Bot has a persistent cloud comp
 
 - The beta opened on 2026-08-11; version 1.0 followed in November ([x.ai/news/introducing-grok-bot](https://x.ai/news/introducing-grok-bot), [grok-bot-1-0](https://x.ai/news/grok-bot-1-0)).
 - It comes with X Premium, Super and Ultra ([FAQ](https://docs.x.ai/grok-bot/faq.md)).
-- The owner's @trekdesktop team (Lead, Writer, Analyst, Scout, Designer) are Bots in this product.
+- The project's own @trekdesktop team are Bots in this product.
 
 ### What Grok Bot exposes
 
@@ -177,7 +177,7 @@ Intel's OpenBot is a smartphone robot.
 
 ## MausBot — "mause"
 
-"mause" is **MausBot** ([mausbot.com](https://mausbot.com)): "Open Source Grok Bot — MausBot, your team of AI bots". The owner confirmed it on 2026-12-03 with a screenshot of mausbot.com.
+"mause" is **MausBot** ([mausbot.com](https://mausbot.com)): "Open Source Grok Bot — MausBot, your team of AI bots". The maintainer confirmed it on 2026-12-03 with a screenshot of mausbot.com.
 
 It's open source as **OpenMausBot**, formerly OpenGrokBot ([GitHub](https://github.com/milind-soni/OpenMausBot)), under Apache-2.0 apart from its `enterprise/` folder. It's made by Supamaus Software (Milind Soni and Omkar Satpute).
 
@@ -238,11 +238,11 @@ A `client` session can chat and stop runs, but can't change a bot or a setting (
 - **When MausBot doesn't answer**, Trek says whether it isn't running or isn't installed (its app, or its data folder, [data-dir.ts:55](https://github.com/milind-soni/OpenMausBot/blob/8cb875b29d769a1f7b1af1f0b974ad07cfe046d3/server/data-dir.ts#L55)).
 - **Left out:** changing a bot (a chat-only session can't), files, answering a bot's approvals from Trek, its other conversations, and routines.
 
-Tried end to end on 2026-12-03: the server built from source and run with `openmausbot serve`, a bot made on the owner's `claude` login, and Trek's isolated app connected through the Allow card (the code matched). "Reply with the word pong" was sent from Trek and its "pong" showed within seconds, Working meanwhile. Pause stopped a long answer (MausBot logged "You stopped this" and wrote nothing more), connecting again kept the bots and their chats, and with the server stopped Trek said MausBot isn't on this computer. The stills are in iCloud, `Trek/bots-mausbot-2026-12-04/`.
+Tried end to end on 2026-12-03: the server built from source and run with `openmausbot serve`, a bot made on the maintainer's `claude` login, and Trek's isolated app connected through the Allow card (the code matched). "Reply with the word pong" was sent from Trek and its "pong" showed within seconds, Working meanwhile. Pause stopped a long answer (MausBot logged "You stopped this" and wrote nothing more), connecting again kept the bots and their chats, and with the server stopped Trek said MausBot isn't on this computer.
 
 ## Manus (Cue)
 
-Manus was the first reading of "mause". The owner has since confirmed MausBot (above), and the Manus adapter stays: it works. Manus's Cue personal agent launched on 2026-09-28 with Manus 2.0 ([blog](https://manus.im/en/blog/introducing-manus-2-0)).
+Manus was the first reading of "mause". The maintainer has since confirmed MausBot (above), and the Manus adapter stays: it works. Manus's Cue personal agent launched on 2026-09-28 with Manus 2.0 ([blog](https://manus.im/en/blog/introducing-manus-2-0)).
 
 ### The Manus API v2
 
