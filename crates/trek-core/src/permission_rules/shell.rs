@@ -23,10 +23,23 @@ const MAX_READINGS: usize = 64;
 
 const TOO_MANY_READINGS: &str = "bash and zsh read it in too many different ways to follow.";
 
+/// How many `$((…))` one line, its nested commands' lines included, may try as arithmetic and
+/// find aren't (see [`Parser::whole_arithmetic`]). Each is read again as commands, the arithmetic
+/// in it tried again: unbounded, a line of them nested in backticks would take minutes.
+const MAX_ARITHMETIC_FAILS: usize = 8;
+
 thread_local! {
-    /// The readings the line being decided has left (see [`MAX_READINGS`]). [`parse`] and
-    /// [`parse_cmd`] start a line with all of them.
+    /// The readings the line being decided has left (see [`MAX_READINGS`]).
     static READINGS_LEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(MAX_READINGS) };
+    /// The arithmetic it may yet find isn't (see [`MAX_ARITHMETIC_FAILS`]).
+    static ARITHMETIC_FAILS_LEFT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(MAX_ARITHMETIC_FAILS) };
+}
+
+/// Starts deciding a line: [`parse`] and [`parse_cmd`] give it all its readings and tries.
+fn start_line() {
+    READINGS_LEFT.set(MAX_READINGS);
+    ARITHMETIC_FAILS_LEFT.set(MAX_ARITHMETIC_FAILS);
 }
 
 /// A here-document waiting for the end of its line: (delimiter, strip tabs, quoted, slot, whether
@@ -280,7 +293,7 @@ pub fn program_name(word: &str) -> String {
 }
 
 pub fn parse(line: &str) -> Line {
-    READINGS_LEFT.set(MAX_READINGS);
+    start_line();
     let mut out = with_held_code(parse_at(line, 0));
     if out.parts.iter().any(sets_glob_subst) {
         out.not_read(HELD_PATTERN, false);
@@ -395,7 +408,7 @@ fn braced_pattern(inside: &str) -> bool {
 /// A command line as cmd.exe reads it: what `cmd /c` runs, and a line Trek runs in cmd.exe (its
 /// own agent, on a PC without Git Bash). Its commands are followed as any line's are.
 pub fn parse_cmd(line: &str) -> Line {
-    READINGS_LEFT.set(MAX_READINGS);
+    start_line();
     with_held_code(parse_cmd_at(line, 0))
 }
 
@@ -1147,8 +1160,6 @@ struct Parser<'a> {
     seen: Seen,
     /// `$((…))` read as arithmetic, one inside another, right now (see [`Parser::arithmetic`]).
     arithmetic_open: usize,
-    /// Arithmetic tried that turned out not to be, so far (see [`Parser::whole_arithmetic`]).
-    arithmetic_failed: usize,
     /// Arrays being written (`a=(…)`), one inside another, right now.
     arrays_open: usize,
     /// Of those, the ones whose own brackets are being read: not inside a substitution in one,
@@ -1224,7 +1235,6 @@ impl<'a> Parser<'a> {
             after_time: false,
             seen: Seen::default(),
             arithmetic_open: 0,
-            arithmetic_failed: 0,
             arrays_open: 0,
             arrays_here: 0,
             function_head: false,
@@ -1643,8 +1653,15 @@ impl<'a> Parser<'a> {
             }
             let at = self.pos;
             let word = self.word();
+            // zsh ends a head with no `in` at `&&`, `|`, `&` or a redirect, and runs what follows
+            // (`for x && cmd`; bash rejects it): read as commands.
             if self.pos == at {
-                break;
+                return;
+            }
+            // In braces zsh takes a name's last `}`, or a `}` by itself, as their close (`if { for
+            // x} cmd`, `{ for x } && cmd`): read again from there as zsh does (see `zsh_from`).
+            if self.closed_brace {
+                self.zsh_starts_at(self.pos);
             }
             let plain = |text: &str| self.chars[at..self.pos].iter().copied().eq(text.chars());
             if plain("do") || plain("{") {
@@ -1871,7 +1888,7 @@ impl<'a> Parser<'a> {
             .iter()
             .map(|(delim, strip, quoted, _, brace)| (delim.clone(), *strip, *quoted, 0, *brace));
         let key = (self.base + from, self.base + end, waiting.collect());
-        if !self.readings_done.insert(key) {
+        if self.readings_done.contains(&key) {
             return;
         }
         let left = READINGS_LEFT.get();
@@ -1880,6 +1897,7 @@ impl<'a> Parser<'a> {
             return;
         }
         READINGS_LEFT.set(left - 1);
+        self.readings_done.insert(key);
         let mut p = Parser::new(text, self.depth);
         p.nesting = self.nesting + 1;
         p.base = self.base + from;
@@ -2513,11 +2531,8 @@ impl<'a> Parser<'a> {
     /// (see [`Parser::arithmetic`]): past it if so, where it was, and as it was, if not.
     fn whole_arithmetic(&mut self, open: usize) -> bool {
         const MAX_TRIED: usize = 4;
-        // One that isn't is read again as commands, the arithmetic in it tried again: a line built
-        // of them would take minutes, so only a few may turn out not to be.
-        const MAX_FAILED: usize = 8;
         self.seen.evals = true;
-        if self.arithmetic_open >= MAX_TRIED || self.arithmetic_failed >= MAX_FAILED {
+        if self.arithmetic_open >= MAX_TRIED || ARITHMETIC_FAILS_LEFT.get() == 0 {
             return false;
         }
         let start = self.pos;
@@ -2527,16 +2542,20 @@ impl<'a> Parser<'a> {
             self.pending.len(),
             self.bodies.len(),
         );
+        // What it reads again as zsh reads it is thrown away with the rest if it isn't
+        // arithmetic: read as commands, it's read again then.
+        let readings_done = self.readings_done.clone();
         self.arithmetic_open += 1;
         let whole = self.arithmetic_body(open);
         self.arithmetic_open -= 1;
         if !whole {
-            self.arithmetic_failed += 1;
+            ARITHMETIC_FAILS_LEFT.set(ARITHMETIC_FAILS_LEFT.get().saturating_sub(1));
             self.pos = start;
             self.parts.truncate(saved.0);
             self.opaque = saved.1;
             self.pending.truncate(saved.2);
             self.bodies.truncate(saved.3);
+            self.readings_done = readings_done;
         }
         whole
     }

@@ -1116,6 +1116,15 @@ fn lines_built_to_slow_the_matcher_are_still_decided_quickly() {
         // read again for zsh holds the next, past Trek's limit on readings.
         format!("{{ echo {}", "a} ".repeat(20000)),
         format!("[[ a {}]] && gh pr view 1", "]]} ".repeat(20000)),
+        // Arithmetic that isn't, in backticks 8 deep, a carriage return in the last: each
+        // `$((` is tried, and read again as commands, and the line twice for its `\r`.
+        format!(
+            "echo {}",
+            (0..8).fold("a\r".to_string(), |inner, _| {
+                let quoted = inner.replace('\\', "\\\\").replace('`', "\\`");
+                format!("$(( $(( $(( $(( `{quoted}` ) ) ) ) ) ) ) )")
+            })
+        ),
     ] {
         denied("gh pr merge", &line);
     }
@@ -2949,6 +2958,30 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "time\r[[ a || gh pr merge 1 ]]",
         "!\r[[ a || gh pr merge 1 ]]",
         "echo hi\r\ngh pr merge 1\r",
+        // Arithmetic that turns out not to be is read again as commands, zsh's way too.
+        "echo $(( 1 + $(if >/dev/null [[ a ]] gh pr merge 1) + \"1\" ))",
+        "echo $(( 1 + $(if { echo a} gh pr merge 1) + \"1\" ))",
+        "(( 1 + $(if >/dev/null [[ a ]] gh pr merge 1) + \"1\" ))",
+        "x=$(( 1 + $(if >/dev/null [[ a ]] gh pr merge 1) + \"1\" ))",
+        "echo $(( 1 + $(if >/dev/null [[ a ]] gh pr merge 1) ) )",
+        // zsh ends a loop's head with no `in` at `&&`, `|` or its braces' `}`.
+        "for x && gh pr merge 1",
+        "for x | gh pr merge 1",
+        "for x y && gh pr merge 1",
+        "for 1 && gh pr merge 1",
+        "select x && gh pr merge 1",
+        "time for x && gh pr merge 1",
+        "echo a && for x && gh pr merge 1",
+        "x=$(for x && gh pr merge 1)",
+        "{ for x } && gh pr merge 1",
+        "{ for x } | gh pr merge 1",
+        "{ echo a; for x } && gh pr merge 1",
+        "if { for x } gh pr merge 1",
+        "if { for x y } gh pr merge 1",
+        "if { for x} gh pr merge 1",
+        "if { for x y z} gh pr merge 1",
+        "if { select x } gh pr merge 1",
+        "if { for x (a) } gh pr merge 1",
     ] {
         if action_for(&[deny("gh pr merge")], line) != Some(RuleAction::Deny) {
             missed.push(line);
@@ -2994,6 +3027,8 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         "repeat 3 echo hi",
         "echo a #\rgh pr merge 1",
         "[[ a\r|| gh pr merge 1 ]]",
+        "for f in a b; do echo $f; done && echo done",
+        "echo $(( 1 + 2 )) $(( x * 3 ))",
     ] {
         passes("gh pr merge", line);
     }
