@@ -10,12 +10,20 @@ import dev.trek.mobile.net.Transport
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.ProjectSummary
+import dev.trek.mobile.proto.RunState
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.store.Pairing
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.answeredAt
+import dev.trek.mobile.net.RequestFailed
+import dev.trek.mobile.proto.AnswerResponse
+import dev.trek.mobile.proto.ClientMessage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +44,8 @@ data class HostUi(
     val address: String,
     val version: String? = null,
     val features: List<String> = emptyList(),
+    /** The computer lets a phone allow a request for the rest of a session (null: not heard yet). */
+    val sessionApprovals: Boolean? = null,
 ) {
     val encrypted: Boolean get() = transport.isEncrypted
     val fingerprintShort: String? get() = (transport as? Transport.Tls)?.pin?.short
@@ -55,6 +65,12 @@ sealed interface PairingUi {
     data class Replace(val pairing: Pairing, val before: String, val now: String) : PairingUi
 }
 
+/** One open thread: its transcript, and why it couldn't load, if it couldn't. */
+data class ThreadUi(
+    val store: ThreadStore = ThreadStore(),
+    val error: String? = null,
+)
+
 data class UiState(
     val hosts: List<HostUi> = emptyList(),
     val threads: List<HostThread> = emptyList(),
@@ -62,6 +78,8 @@ data class UiState(
     val agents: Map<String, List<AgentOption>> = emptyMap(),
     val pairing: PairingUi? = null,
     val loaded: Boolean = false,
+    /** Rows the list leaves out, by key: sub-agents' threads, threads opened from elsewhere. */
+    val unlisted: Map<String, HostThread> = emptyMap(),
 )
 
 /**
@@ -82,7 +100,116 @@ class AppModel(
     private var pairingConnection: TrekConnection? = null
 
     /** Hooks other parts of the app (notifications, the thread screen) listen on. */
-    val messageListeners = mutableListOf<(hostId: String, ServerMessage) -> Unit>()
+    val messageListeners = java.util.concurrent.CopyOnWriteArrayList<(hostId: String, ServerMessage) -> Unit>()
+
+    /** Short messages for the screen in front ("Not sent", the computer's refusal). */
+    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val notices: SharedFlow<String> = _notices
+
+    private val open = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<ThreadUi>>()
+
+    /** The thread a qualified key names, on whichever computer has it. */
+    fun row(key: String): HostThread? = _ui.value.threads.firstOrNull { it.key == key } ?: _ui.value.unlisted[key]
+
+    /** A thread's transcript as a flow; [openThread] fills it. */
+    fun thread(key: String): StateFlow<ThreadUi> = open.getOrPut(key) { MutableStateFlow(ThreadUi()) }
+
+    /** The thread's screen came up: subscribe to its transcript (the last 200 items). */
+    fun openThread(key: String) {
+        val flow = open.getOrPut(key) { MutableStateFlow(ThreadUi()) }
+        subscribe(key, flow, afterSeq = null)
+    }
+
+    /** The thread's screen went: the computer can stop sending it. */
+    fun closeThread(key: String) {
+        val (hostId, threadId) = split(key) ?: return
+        open.remove(key)
+        connections[hostId]?.send(ClientMessage.Unsubscribe(threadId))
+    }
+
+    fun markSeen(key: String) {
+        val (hostId, threadId) = split(key) ?: return
+        connections[hostId]?.send(ClientMessage.MarkSeen(threadId))
+    }
+
+    private val seen = SeenPolicy()
+    @Volatile private var showing: String? = null
+    @Volatile private var active = true
+
+    /** The thread whose screen is in view (null: none), for telling the computer it's being read. */
+    fun showing(key: String?) {
+        val was = showing
+        showing = key
+        if (was != null && was != key) seen.forget(was)
+        key?.let(::noteSeen)
+    }
+
+    /** The app came to the front or went away. */
+    fun active(front: Boolean) {
+        active = front
+        if (front) showing?.let(::noteSeen)
+    }
+
+    /** Something happened in `key` that the computer may count as unread: see [SeenPolicy]. */
+    private fun noteSeen(key: String) {
+        val now = System.currentTimeMillis()
+        when (val v = seen.note(key, showing == key, active, now)) {
+            SeenPolicy.Verdict.Send -> markSeen(key)
+            is SeenPolicy.Verdict.Wait -> scope.launch {
+                delay(v.ms)
+                if (seen.due(key, showing == key, active, System.currentTimeMillis()) == SeenPolicy.Verdict.Send) markSeen(key)
+            }
+            SeenPolicy.Verdict.No -> Unit
+        }
+    }
+
+    private fun subscribe(key: String, flow: MutableStateFlow<ThreadUi>, afterSeq: Long?) {
+        val (hostId, threadId) = split(key) ?: return
+        val conn = connections[hostId] ?: return
+        scope.launch {
+            try {
+                val reply = conn.request(ClientMessage.Subscribe(threadId, afterSeq = afterSeq, limit = 200), timeoutMs = 20_000)
+                if (reply is ServerMessage.Transcript) {
+                    flow.update { it.copy(store = it.store.transcript(reply.reset, reply.items, reply.seq, reply.more), error = null) }
+                }
+            } catch (e: RequestFailed) {
+                if (!flow.value.store.loaded) flow.update { it.copy(error = e.message) }
+            }
+        }
+    }
+
+    /**
+     * Answers an approval, question or plan. Null when the computer took it, else its words. The
+     * card stays until the computer says the request is resolved: Trek never answers by itself.
+     */
+    suspend fun answer(key: String, requestId: String, response: AnswerResponse): String? {
+        val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
+        val conn = connections[hostId] ?: return "That computer isn't paired any more."
+        return try {
+            conn.request(ClientMessage.Answer(threadId, requestId, response), timeoutMs = 60_000)
+            null
+        } catch (e: RequestFailed) {
+            if (e.code == "conflict") "It was already answered." else e.message
+        }
+    }
+
+    fun notice(text: String) {
+        _notices.tryEmit(text)
+    }
+
+    private fun split(key: String): Pair<String, String>? {
+        val i = key.indexOf(':')
+        return if (i > 0) key.substring(0, i) to key.substring(i + 1) else null
+    }
+
+    /** After a reconnect, every open thread of that computer picks up where it was. */
+    private fun resubscribe(hostId: String) {
+        for ((key, flow) in open) {
+            if (!key.startsWith("$hostId:")) continue
+            val seq = flow.value.store.seq.takeIf { flow.value.store.loaded }
+            subscribe(key, flow, seq)
+        }
+    }
 
     fun start() {
         val pairings = store.all()
@@ -120,6 +247,8 @@ class AppModel(
                     // Remembering the address that answered is a nicety: a failed write mustn't stop the connection.
                     runCatching { store.update(hostId) { it.answeredAt(address, dialable(routes, it.transport)).copy(name = host.name) } }
                     setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
+                    resubscribe(hostId)
+                    loadSettings(hostId)
                 }
                 override fun onMessage(message: ServerMessage) {
                     if (current()) received(hostId, message)
@@ -128,6 +257,17 @@ class AppModel(
         )
         connections[hostId] = conn
         conn.start()
+    }
+
+    /** The computer's settings a phone needs to know: for now, whether it may allow for a session. */
+    private fun loadSettings(hostId: String) {
+        val conn = connections[hostId] ?: return
+        scope.launch {
+            val reply = runCatching { conn.request(ClientMessage.Settings, 20_000) }.getOrNull()
+            if (reply is ServerMessage.Settings && connections[hostId] === conn) {
+                setHost(hostId) { it.copy(sessionApprovals = reply.sessionApprovals) }
+            }
+        }
     }
 
     private fun setHost(hostId: String, change: (HostUi) -> HostUi) {
@@ -141,15 +281,39 @@ class AppModel(
                     threads = s.threads.filter { it.hostId != hostId } + rows(hostId, m.threads),
                     projects = s.projects + (hostId to m.projects),
                     agents = s.agents + (hostId to m.agents),
+                    unlisted = s.unlisted.filterKeys { !it.startsWith("$hostId:") } +
+                        m.unlisted.map { HostThread(hostId, it) }.associateBy { it.key },
                 )
             }
-            is ServerMessage.Thread -> _ui.update { s ->
+            is ServerMessage.Thread -> {
                 val row = HostThread(hostId, m.thread)
-                val i = s.threads.indexOfFirst { it.key == row.key }
-                s.copy(threads = if (i >= 0) s.threads.toMutableList().also { it[i] = row } else s.threads + row)
+                val before = _ui.value.threads.firstOrNull { it.key == row.key }?.thread
+                _ui.update { s ->
+                    val i = s.threads.indexOfFirst { it.key == row.key }
+                    s.copy(threads = if (i >= 0) s.threads.toMutableList().also { it[i] = row } else s.threads + row)
+                }
+                val turnEnded = before?.runState == RunState.WORKING && m.thread.runState != RunState.WORKING
+                if (m.thread.unseen || turnEnded) noteSeen(row.key)
             }
             is ServerMessage.ThreadRemoved -> _ui.update { s ->
                 s.copy(threads = s.threads.filterNot { it.hostId == hostId && it.thread.id == m.threadId })
+            }
+            // A row the list leaves out (a sub-agent's, a thread opened from elsewhere): kept apart.
+            is ServerMessage.Unlisted -> _ui.update { s ->
+                val row = HostThread(hostId, m.thread)
+                s.copy(unlisted = s.unlisted + (row.key to row))
+            }
+            is ServerMessage.ItemUpdate -> {
+                val key = "$hostId:${m.threadId}"
+                open[key]?.update { it.copy(store = it.store.upsert(m.item)) }
+                // Outside a running turn, an item is news the computer may count as unread.
+                if (row(key)?.thread?.runState != RunState.WORKING) noteSeen(key)
+            }
+            // Rewound, or this phone fell behind: subscribe afresh, whole.
+            is ServerMessage.TranscriptReset -> open["$hostId:${m.threadId}"]?.let { subscribe("$hostId:${m.threadId}", it, afterSeq = null) }
+            // A reply nobody waited for any more (it came late): still the newest transcript.
+            is ServerMessage.Transcript -> open["$hostId:${m.threadId}"]?.update {
+                it.copy(store = it.store.transcript(m.reset, m.items, m.seq, m.more), error = null)
             }
             else -> Unit
         }

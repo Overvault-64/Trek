@@ -183,6 +183,9 @@ data class Item(
     val answers: List<QA>? = null,
     val markdown: String? = null,
     val session_label: String? = null,
+    /** An approval asked about every time: by a rule of the user's ("…"), or by Trek itself. */
+    val asked_by: String? = null,
+    val asked_by_trek: Boolean? = null,
     // turn_end, limit, handoff
     val took_secs: Int? = null,
     val resets_at: Long? = null,

@@ -132,6 +132,11 @@ sealed interface ClientMessage {
     data object Ping : ClientMessage {
         override fun encode(id: String?) = obj("ping", id) {}
     }
+
+    /** The computer's settings a phone may see (`settings`). */
+    data object Settings : ClientMessage {
+        override fun encode(id: String?) = obj("settings", id) {}
+    }
 }
 
 private inline fun obj(type: String, id: String?, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): String =
@@ -163,6 +168,8 @@ sealed interface ServerMessage {
     data class Ack(override val re: String?, val threadId: String?, val text: String?, val raw: JsonObject) : ServerMessage
     data class Error(override val re: String?, val code: String, val message: String) : ServerMessage
     data class Pong(override val re: String?) : ServerMessage
+    /** The reply to `settings`; only what this app reads of it. */
+    data class Settings(override val re: String?, val sessionApprovals: Boolean?) : ServerMessage
     data class Unknown(val type: String, override val re: String?) : ServerMessage
 
     companion object {
@@ -186,6 +193,7 @@ sealed interface ServerMessage {
                     "ack" -> Ack(re, o.str("thread_id"), o.str("text"), o)
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
+                    "settings" -> Settings(re, o.bool("session_approvals"))
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }

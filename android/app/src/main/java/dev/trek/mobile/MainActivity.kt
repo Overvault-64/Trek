@@ -38,7 +38,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        model.active(true)
         model.wake()
+    }
+
+    override fun onPause() {
+        model.active(false)
+        super.onPause()
     }
 
     /** A `trek://pair` link only opens the confirmation: links don't act. */

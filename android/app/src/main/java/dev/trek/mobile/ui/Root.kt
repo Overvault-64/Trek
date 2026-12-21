@@ -15,6 +15,7 @@ sealed interface Screen {
     data object Scan : Screen
     data object EnterCode : Screen
     data object Settings : Screen
+    data class Thread(val key: String) : Screen
 }
 
 @Composable
@@ -27,11 +28,12 @@ fun TrekRoot(model: AppModel) {
 
     BackHandler(enabled = stack.size > 1) { pop() }
 
-    when (stack.last()) {
+    when (val top = stack.last()) {
+        is Screen.Thread -> ThreadScreen(model, top.key, onBack = ::pop)
         Screen.Home -> if (ui.loaded && ui.hosts.isEmpty()) {
             WelcomeScreen(onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) })
         } else {
-            HomeScreen(ui, onSettings = { push(Screen.Settings) })
+            HomeScreen(ui, onSettings = { push(Screen.Settings) }, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake)
         }
         Screen.Scan -> ScanScreen(
             onLink = { model.offer(it); pop() },
@@ -50,7 +52,7 @@ fun TrekRoot(model: AppModel) {
 }
 
 private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Screen>, List<String>>(
-    save = { list -> list.map { it.javaClass.simpleName } },
+    save = { list -> list.map { if (it is Screen.Thread) "Thread:" + it.key else it.javaClass.simpleName } },
     restore = { names ->
         names.mapNotNull {
             when (it) {
@@ -58,7 +60,7 @@ private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scre
                 "Scan" -> Screen.Scan
                 "EnterCode" -> Screen.EnterCode
                 "Settings" -> Screen.Settings
-                else -> null
+                else -> if (it.startsWith("Thread:")) Screen.Thread(it.removePrefix("Thread:")) else null
             }
         }.ifEmpty { listOf(Screen.Home) }
     },
