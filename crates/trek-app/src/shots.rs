@@ -5757,8 +5757,31 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             // stages and runs nothing.
             ("setup-demo", mode) => {
                 ws.no_agent_demo = mode != "off";
+                // `signed-out`: Claude Code found but signed out, as a real one that says so.
+                if mode == "signed-out" {
+                    ws.agents
+                        .retain(|a| a.agent != trek_core::AgentId::ClaudeCode);
+                    ws.agents.push(trek_core::detect::DetectedAgent {
+                        agent: trek_core::AgentId::ClaudeCode,
+                        name: "Claude Code".into(),
+                        path: None,
+                        version: None,
+                        availability: trek_core::detect::Availability::NeedsLogin,
+                        models: vec![],
+                        install_hint: None,
+                    });
+                }
+                // `others`: with the other ways to start shown.
+                ws.connect_others = mode == "others";
                 ws.connect = match mode {
-                    "no-agent" | "off" => None,
+                    "no-agent" | "signed-out" | "others" | "off" => None,
+                    // "Start free" waiting on the browser.
+                    "free" => Some(crate::setup::Connect {
+                        agent: crate::setup::free_agent(),
+                        stage: crate::setup::Stage::SigningIn,
+                        line: String::new(),
+                        url: Some("https://openrouter.ai/auth".into()),
+                    }),
                     "failed" => Some(crate::setup::Connect {
                         agent: trek_core::AgentId::ClaudeCode,
                         stage: crate::setup::Stage::Failed(
@@ -5767,7 +5790,9 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                         line: String::new(),
                         url: None,
                     }),
-                    other => anyhow::bail!("setup-demo {other}: no-agent|failed|off"),
+                    other => anyhow::bail!(
+                        "setup-demo {other}: no-agent|signed-out|others|free|failed|off"
+                    ),
                 };
                 if mode != "off" {
                     ws.new_thread(cx);

@@ -8,6 +8,7 @@ mod acp;
 mod claude;
 mod codex;
 mod direct;
+pub mod free_start;
 pub mod limits;
 pub mod mcp_check;
 pub mod mcp_device;
