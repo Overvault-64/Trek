@@ -141,16 +141,22 @@ fun InkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
 fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color? = null, icon: Int? = null) =
     Capsule(text, onClick, modifier, true, null, color ?: Trek.colors.text, FontWeight.Normal, icon)
 
+/**
+ * An iPhone symbol's size here: its points times its drawing's factor, from the icon table (1.2
+ * for most; the wide drawings fill their square side to side, so theirs is larger).
+ */
+fun sym(points: Float, factor: Float = 1.2f): Dp = (points * factor).dp
+
 /** A round glass button for a bar: back, a menu, an action. 44dp, the icon in the ink. */
 @Composable
-fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null) {
+fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f) {
     val source = remember { MutableInteractionSource() }
     Box(
         modifier.size(44.dp).pressable(source, small = true).glass()
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.size(22.dp)) }
+    ) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.size(sym(17f, factor))) }
 }
 
 /** A grouped card, as Settings draws its sections. */
@@ -275,8 +281,8 @@ fun StatusDot(kind: StatusKind, modifier: Modifier = Modifier) {
         StatusKind.DoneUnseen -> Box(m.clip(CircleShape).background(c.done))
         StatusKind.Background -> Box(m.clip(CircleShape).background(c.working))
         StatusKind.Paused -> Box(m.clip(CircleShape).background(c.text))
-        StatusKind.Pinned -> Icon(painterResource(R.drawable.lucide_pin_fill), kind.label, modifier.size(11.dp), tint = c.muted.copy(alpha = 0.8f))
-        StatusKind.Snoozed -> Icon(painterResource(R.drawable.lucide_moon), kind.label, modifier.size(11.dp), tint = c.muted)
+        StatusKind.Pinned -> Icon(painterResource(R.drawable.ic_pin_fill), kind.label, modifier.size(sym(10f)), tint = c.muted.copy(alpha = 0.8f))
+        StatusKind.Snoozed -> Icon(painterResource(R.drawable.ic_moon_zzz), kind.label, modifier.size(sym(11f)), tint = c.muted)
         StatusKind.Idle -> Box(m)
     }
 }
@@ -321,7 +327,7 @@ fun Banner(text: String, modifier: Modifier = Modifier) {
         modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Trek.colors.surface).padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(painterResource(R.drawable.lucide_wifi_off), null, tint = Trek.colors.text, modifier = Modifier.size(16.dp))
+        Icon(painterResource(R.drawable.ic_wifi_exclamationmark), null, tint = Trek.colors.text, modifier = Modifier.size(sym(15f)))
         Text(text, style = TrekType.subheadline, color = Trek.colors.text)
     }
 }
@@ -381,7 +387,7 @@ fun TrekField(
                 Modifier.clip(RoundedCornerShape(8.dp)).background(ground ?: c.window.copy(alpha = 0.7f)).padding(padding),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                leading?.let { Icon(painterResource(it), null, tint = c.muted, modifier = Modifier.size(15.dp)) }
+                leading?.let { Icon(painterResource(it), null, tint = c.muted, modifier = Modifier.size(sym(13f))) }
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) Text(placeholder, style = style, color = c.muted, maxLines = 1)
                     inner()
@@ -441,7 +447,7 @@ fun IconRow(
             subtitle?.let { Text(it, style = TrekType.footnote, color = c.muted) }
         }
         trailing?.invoke()
-        if (onClick != null) Icon(painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted.copy(alpha = 0.6f), modifier = Modifier.size(15.dp))
+        if (onClick != null) Icon(painterResource(R.drawable.ic_chevron_right), null, tint = c.muted.copy(alpha = 0.6f), modifier = Modifier.size(sym(13f)))
     }
 }
 

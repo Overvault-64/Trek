@@ -26,6 +26,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private val lock = Any()
     private var data = DemoData(System.currentTimeMillis())
     private var reads = DemoReads(data)
+    private var subAgents = DemoSubAgents(data.now)
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
     private var made = 0
@@ -113,6 +114,13 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         is ClientMessage.Answer -> answerRequest(m)
         is ClientMessage.Usage -> reads.usage()
         is ClientMessage.Search -> reads.search(m.query)
+        is ClientMessage.SubAgent ->
+            reads.reply("sub_agent", subAgents.log(m.threadId, m.callId) ?: throw RequestFailed("No such sub-agent", "not_found"))
+        is ClientMessage.SubAgentAction -> {
+            val log = subAgents.act(m.threadId, m.callId, m.action, m.text)
+            if (m.action == "stop") subAgentStopped(m.threadId, m.callId, log.link)
+            reads.reply("sub_agent", log)
+        }
         is ClientMessage.Basecamp -> reads.basecamp(m.range)
         is ClientMessage.Notes -> reads.notes()
         is ClientMessage.GetNote -> reads.note(m.noteId)
@@ -141,6 +149,14 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             ack(t.id)
         }
         else -> throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+    }
+
+    /** One of an agent's own sub-agents was stopped: its row and its parent's at-work card say so. */
+    private fun subAgentStopped(tid: String, call: String, link: dev.trek.mobile.proto.SubAgentLink) {
+        data.items[tid]?.firstOrNull { it.kind == "tool" && it.call_id == call }?.let {
+            replace(tid, it.copy(status = "failed", sub_agent = link, output = "Stopped by the user."))
+        }
+        update(tid) { t -> t.copy(sub_agents = t.sub_agents?.map { if (it.call_id == call) it.copy(state = "stopped") else it }) }
     }
 
     private fun ack(threadId: String?) = ServerMessage.Ack(null, threadId, null, JsonObject(emptyMap()))
@@ -302,6 +318,6 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents")
+        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "sub_agent_view")
     }
 }
