@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.IconStore
+import dev.trek.mobile.model.AgentIcons
+import dev.trek.mobile.phone.CustomServers
 import dev.trek.mobile.proto.IconReply
 import dev.trek.mobile.proto.IntegrationIcon
 import dev.trek.mobile.proto.ProjectRef
@@ -312,24 +314,62 @@ private fun projectIcon(hash: String, project: String, hostId: String?): IconSto
 @Composable
 fun trekMark(): Int = if (Trek.colors.dark) R.drawable.trek_mark_dark else R.drawable.trek_mark
 
+/** Agents added on a computer that have an icon of their own, by key: its hash ([AgentIcons]). */
+val LocalAgentIcons = compositionLocalOf<Map<String, String>> { emptyMap() }
+
 /**
- * An agent's own logo, in a rounded square; an agent with none shows the person mark. Dark, the
- * logo's dark version (a black mark drawn white), as Trek is set rather than as the phone is.
+ * An agent's own logo, in a rounded square (the iPhone's `AgentGlyph`). A server of the user's
+ * own that Trek has no logo for shows a server; an agent added on a computer, the icon it has
+ * there; any other, the person mark (a model reached by key, the box). Dark, the logo's dark
+ * version (a black mark drawn white), as Trek is set rather than as the phone is.
  */
 @Composable
 fun AgentLogo(key: String, size: Dp = 18.dp, modifier: Modifier = Modifier, label: String? = null) {
     val res = AgentLogos.of(key, Trek.colors.dark)
-    if (res != null) {
-        Image(
+    val hash = LocalAgentIcons.current[key]
+    when {
+        res != null -> Image(
             painterResource(res), label,
             modifier.size(size).clip(RoundedCornerShape(size * 0.22f)),
         )
-    } else {
-        Icon(
+        key.startsWith("direct:" + CustomServers.PREFIX) -> Icon(
+            painterResource(R.drawable.ic_server_rack), label, modifier.size(size).padding(size * 0.1f), tint = Trek.colors.text,
+        )
+        hash != null -> AddedAgentIcon(key, hash, size, modifier, label)
+        else -> Icon(
             painterResource(if (key.startsWith("direct:")) R.drawable.lucide_box else R.drawable.lucide_circle_user_round), label,
             modifier.size(size).padding(size * 0.06f), tint = Trek.colors.muted,
         )
     }
+}
+
+/** An agent added on a computer: the icon it has there, a shape in the ink or a picture that fills it. Nothing until it has come. */
+@Composable
+private fun AddedAgentIcon(key: String, hash: String, size: Dp, modifier: Modifier, label: String?) {
+    val icon = agentIcon(key, hash)
+    Box(modifier.size(size).then(if (label != null) Modifier.clearAndSetSemantics { contentDescription = label } else Modifier)) {
+        if (icon != null) Image(
+            icon.image.asImageBitmap(), null, Modifier.fillMaxSize().padding(if (icon.template) size * 0.06f else 0.dp),
+            contentScale = if (icon.template) ContentScale.Fit else ContentScale.Crop,
+            colorFilter = if (icon.template) ColorFilter.tint(Trek.colors.text) else null, filterQuality = FilterQuality.High,
+        )
+    }
+}
+
+@Composable
+private fun agentIcon(key: String, hash: String): IconStore.Icon? {
+    val model = LocalIcons.current ?: return null
+    var loaded by remember(hash) { mutableStateOf(model.icons.cached(hash)) }
+    // Asked of a computer that has the agent, once it answers.
+    val host by remember(model, key, hash) {
+        model.ui.map { s -> AgentIcons.host(s, key, hash)?.takeIf { id -> s.hosts.any { it.hostId == id && it.connected } } }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(null)
+    LaunchedEffect(hash, host) {
+        // None to ask: only what's here.
+        if (loaded == null) loaded = host?.let { id -> model.icons.icon(hash) { model.ask(id, IntegrationIcon(agent = key)).read<IconReply>() } }
+            ?: model.icons.kept(hash)
+    }
+    return loaded
 }
 
 /** Which bundled logo an agent key draws (Trek on iPhone's `AgentLogo`). */

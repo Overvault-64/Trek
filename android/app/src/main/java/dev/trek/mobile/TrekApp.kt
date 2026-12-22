@@ -8,6 +8,7 @@ import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.Clock
 import dev.trek.mobile.model.IconStore
+import dev.trek.mobile.model.DraftStore
 import dev.trek.mobile.model.LookStore
 import dev.trek.mobile.model.Prefs
 import dev.trek.mobile.model.Sharing
@@ -51,6 +52,7 @@ class TrekApp : Application() {
             ),
             sharing = Sharing(phonePrefs),
             prefs = phonePrefs,
+            draftStore = DraftStore(AppPrefs(getSharedPreferences("drafts", MODE_PRIVATE)), scope),
         )
         model.start()
     }
