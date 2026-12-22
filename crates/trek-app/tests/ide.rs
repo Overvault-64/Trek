@@ -850,11 +850,15 @@ fn sending_from_the_chat_during_a_turn_keeps_the_place() {
             _ = window.dispatch_event(gpui_kit::InputEvent::to_platform_input(wheel), cx)
         });
         trek.render(cx);
-        let first = trek.bounds(cx, ("ai-answer", 0)).expect("the first answer");
+        let first = trek
+            .bounds(cx, ("ai-answer", 0usize))
+            .expect("the first answer");
         assert!(first.top() >= panel.top(), "scrolled to the top");
         ai_send(&trek, cx, "and then?", "enter");
         trek.render(cx);
-        let still = trek.bounds(cx, ("ai-answer", 0)).expect("still on screen");
+        let still = trek
+            .bounds(cx, ("ai-answer", 0usize))
+            .expect("still on screen");
         assert_eq!(still.top(), first.top(), "the place is kept");
     });
 }
