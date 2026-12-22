@@ -347,6 +347,20 @@ struct BotChatsTests {
         #expect(runs("fridays at 17:00", next: 60, on: false) == "Fridays at 17:00 · not while paused")
     }
 
+    @Test func aScheduleIsSentInTheWordsTheComputersFieldTakes() {
+        // "daily 09:00", "weekdays 08:30", "mondays 09:00", "every 4h": what its schedule field reads.
+        #expect(BotRuns().text == "" && BotRuns().said == "When you ask")
+        #expect(BotRuns(kind: .daily).text == "daily 09:00")
+        #expect(BotRuns(kind: .weekdays, hour: 8, minute: 30).text == "weekdays 08:30")
+        #expect(BotRuns(kind: .weekly, hour: 17, minute: 5, day: 4).text == "fridays 17:05")
+        #expect(BotRuns(kind: .weekly, day: 4).said == "Fridays at 09:00")
+        #expect(BotRuns(kind: .hours).text == "every 4h" && BotRuns(kind: .hours, every: 1).said == "Every hour")
+        // Never a time or a gap the computer would refuse.
+        #expect(BotRuns(kind: .hours, every: 40).text == "every 24h" && BotRuns(kind: .hours, every: 0).text == "every 1h")
+        #expect(BotRuns(kind: .daily, hour: 30, minute: 75).text == "daily 23:59")
+        #expect(BotRuns(kind: .weekly, day: 9).text == "sundays 09:00")
+    }
+
     @Test func aRowSaysWhenInAsLittleRoomAsItHas() {
         func when(_ minutes: Double) -> String { BotLine.when(ago(minutes), now: tuesday, calendar: utc) }
         #expect(when(0.5) == "now")

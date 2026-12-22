@@ -57,9 +57,14 @@ extension MockHost {
             }
             deliver(.bots(re: id, D.botsList), after: 0.4)
         case .botHire(let hire):
-            D.bots.insert(BotRow(id: "bot-\(D.nextId())", name: hire.name, platform: "trek",
+            // Newest last, as a Mac lists them, with the character its picture number means.
+            let cast = ["kitten", "bunny", "axolotl", "yeti", "frog", "bear", "dragon", "fox"]
+            let pal = max(hire.pal ?? 1, 1)
+            D.bots.append(BotRow(id: "bot-\(D.nextId())", name: hire.name, platform: "trek",
                                  detail: hire.role.isEmpty ? nil : hire.role, state: .connected,
-                                 words: hire.schedule.isEmpty ? "Ready" : "Next run: \(hire.schedule)", on: true, canPause: true), at: 0)
+                                 words: hire.schedule.isEmpty ? "Ready" : "Next run: \(hire.schedule)", on: true, canPause: true,
+                                 look: BotLook(character: cast[(pal - 1) % cast.count], dressed: pal <= cast.count, mood: .idle),
+                                 schedule: hire.schedule.isEmpty ? nil : hire.schedule))
             deliver(.bots(re: id, D.botsList), after: 0.5)
         case .connections:
             D.settle()

@@ -349,6 +349,65 @@ nonisolated struct BotLine: Hashable {
     }
 }
 
+/// When a bot made here runs by itself, as it's picked: the computer takes it in the words of its
+/// own schedule field, and runs it by its own clock.
+nonisolated struct BotRuns: Hashable {
+    enum Kind: String, CaseIterable, Identifiable, Sendable {
+        case asked, daily, weekdays, weekly, hours
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .asked: "When I ask"
+            case .daily: "Every day"
+            case .weekdays: "On weekdays"
+            case .weekly: "Once a week"
+            case .hours: "Every few hours"
+            }
+        }
+
+        /// It runs at a time of day.
+        var timed: Bool { self == .daily || self == .weekdays || self == .weekly }
+    }
+
+    var kind: Kind = .asked
+    var hour = 9
+    var minute = 0
+    /// 0 is Monday.
+    var day = 0
+    /// 1 to 24.
+    var every = 4
+
+    static let days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+    private var time: String { String(format: "%02d:%02d", min(max(hour, 0), 23), min(max(minute, 0), 59)) }
+    private var weekday: String { Self.days[min(max(day, 0), 6)] }
+    private var gap: Int { min(max(every, 1), 24) }
+
+    /// What `bot_hire` takes as `schedule`: "daily 09:00", "weekdays 08:30", "mondays 09:00",
+    /// "every 4h". Empty: it works when it's asked.
+    var text: String {
+        switch kind {
+        case .asked: ""
+        case .daily: "daily \(time)"
+        case .weekdays: "weekdays \(time)"
+        case .weekly: "\(weekday)s \(time)"
+        case .hours: "every \(gap)h"
+        }
+    }
+
+    /// In a sentence: "Every day at 09:00", "Mondays at 09:00", "Every 4 hours".
+    var said: String {
+        switch kind {
+        case .asked: "When you ask"
+        case .daily: "Every day at \(time)"
+        case .weekdays: "On weekdays at \(time)"
+        case .weekly: "\(weekday.prefix(1).uppercased() + weekday.dropFirst())s at \(time)"
+        case .hours: gap == 1 ? "Every hour" : "Every \(gap) hours"
+        }
+    }
+}
+
 /// The bots as the list shows them: the computer sends them oldest first.
 nonisolated struct BotsOrder: Hashable {
     /// Who stands at the top: the first the computer lists with `lead`, else the first of `sorted`.

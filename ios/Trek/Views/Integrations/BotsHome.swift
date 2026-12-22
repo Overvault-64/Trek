@@ -10,12 +10,18 @@ struct BotsHome: View {
     @State private var open: Opened?
     /// The bot whose page is up, from a row's menu.
     @State private var paging: Opened?
-    @State private var adding = false
+    @State private var adding: Adding?
     @State private var museOpen = false
     @State private var removing: BotRow?
 
     struct Opened: Hashable, Identifiable {
         var id: String
+    }
+
+    /// Making a bot of Trek's own, or adding one that lives elsewhere already.
+    enum Adding: Hashable, Identifiable {
+        case new, elsewhere
+        var id: Self { self }
     }
 
     init(link: HostLink) {
@@ -29,8 +35,13 @@ struct BotsHome: View {
             .asksAgainOnConnect(link) { feed.ask(model) }
             .navigationDestination(item: $open) { BotChatScreen(link: link, feed: feed, botId: $0.id) }
             .sheet(item: $paging) { BotPageSheet(link: link, feed: feed, botId: $0.id) }
-            .navigationDestination(isPresented: $adding) {
-                if let list = feed.list { AddBotView(link: link, list: list) { feed.take($0) } }
+            .navigationDestination(item: $adding) { adding in
+                if let list = feed.list {
+                    switch adding {
+                    case .new: NewBotView(link: link, list: list) { made($0, $1) }
+                    case .elsewhere: AddBotView(link: link, list: list, own: false) { feed.take($0) }
+                    }
+                }
             }
             .navigationDestination(isPresented: $museOpen) {
                 MuseView(link: link, list: Binding(get: { feed.list }, set: { if let list = $0 { feed.take(list) } }))
@@ -54,10 +65,10 @@ struct BotsHome: View {
         if let list = feed.list {
             let order = feed.order
             if order.sorted.isEmpty, list.muse == nil {
-                BotsEmpty(link: link) { adding = true }
+                BotsEmpty(link: link, new: { adding = .new }, elsewhere: { adding = .elsewhere })
             } else if order.sorted.count == 1, list.muse == nil, let only = order.sorted.first {
                 // One bot: its chat is the screen, and "New bot" is in its bar and its page.
-                BotChatScreen(link: link, feed: feed, botId: only.id, add: { adding = true })
+                BotChatScreen(link: link, feed: feed, botId: only.id, add: { adding = .new })
             } else {
                 many(list, order)
             }
@@ -99,7 +110,7 @@ struct BotsHome: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { adding = true } label: {
+                Button { adding = .new } label: {
                     Label("New bot", systemImage: "plus").labelStyle(.titleAndIcon)
                 }
             }
@@ -130,6 +141,18 @@ struct BotsHome: View {
             Button("Remove", systemImage: "trash", role: .destructive) { removing = bot }
         }
         .accessibilityHint("Opens its chat")
+    }
+
+    /// A bot was made: its chat is where to go next. With one bot the screen already is that chat.
+    private func made(_ list: BotsList, _ id: String?) {
+        feed.take(list)
+        adding = nil
+        guard let id, list.bots.count > 1 || list.muse != nil else { return }
+        Task {
+            // Once the page that made it has closed.
+            try? await Task.sleep(for: .milliseconds(550))
+            open = Opened(id: id)
+        }
     }
 
     private func pause(_ bot: BotRow) {
@@ -301,7 +324,10 @@ struct BotGround: View {
 /// way to make one.
 struct BotsEmpty: View {
     var link: HostLink
-    var add: () -> Void
+    /// Makes one of Trek's own.
+    var new: () -> Void
+    /// Adds one that lives elsewhere already.
+    var elsewhere: () -> Void
 
     private static let back: [(String, CGFloat)] = [("yeti", 66), ("kitten", 70), ("dragon", 70), ("bunny", 66)]
     private static let front: [(String, CGFloat)] = [("frog", 84), ("bear", 96), ("fox", 92), ("axolotl", 82)]
@@ -324,14 +350,14 @@ struct BotsEmpty: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 10)
                     .padding(.horizontal, 34)
-                Button(action: add) {
+                Button(action: new) {
                     Label("New bot", systemImage: "plus").frame(minWidth: 170)
                 }
                 .buttonStyle(.contentProminent)
                 .controlSize(.large)
                 .tint(Trek.ember)
                 .padding(.top, 28)
-                Button("Add one you already have", action: add)
+                Button("Add one you already have", action: elsewhere)
                     .font(.ui(.subheadline).weight(.medium))
                     .buttonStyle(.plain)
                     .foregroundStyle(Trek.foreground)
