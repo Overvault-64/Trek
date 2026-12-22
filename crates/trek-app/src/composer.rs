@@ -782,7 +782,7 @@ impl Composer {
         self.note_unsent(cx);
         if sent {
             self.workspace
-                .update(cx, |ws, _| ws.note_prompt_sent(&scope));
+                .update(cx, |ws, cx| ws.note_prompt_sent(&scope, cx));
         }
         if consulting && sent && !self.consult_pinned {
             self.consult.consultants.clear();

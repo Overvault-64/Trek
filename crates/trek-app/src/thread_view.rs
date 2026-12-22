@@ -835,6 +835,9 @@ impl ThreadView {
                     {
                         this.card_changed_in(item, cx)
                     }
+                    WorkspaceEvent::PromptSent(scope) if *scope == this.scope => {
+                        this.scroller.update(cx, |s, cx| s.scroll_to_end(cx))
+                    }
                     _ => {}
                 },
             ),

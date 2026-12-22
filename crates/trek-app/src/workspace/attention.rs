@@ -361,9 +361,11 @@ impl Workspace {
         Ok(list[at].clone())
     }
 
-    /// The user sent a prompt from `scope`'s composer: the key back to it goes there. A side chat
-    /// answers beside its thread, which is what's on screen anyway.
-    pub fn note_prompt_sent(&mut self, scope: &Scope) {
+    /// The user sent a prompt from `scope`'s composer: its transcript goes to its end, and the key
+    /// back to it goes there. A side chat answers beside its thread, which is what's on screen
+    /// anyway.
+    pub fn note_prompt_sent(&mut self, scope: &Scope, cx: &mut gpui_kit::Context<Self>) {
+        cx.emit(super::WorkspaceEvent::PromptSent(scope.clone()));
         if matches!(scope, Scope::Side) {
             return;
         }
