@@ -68,6 +68,29 @@ pub(crate) struct Gaze {
     pub cheek: f32,
 }
 
+impl Gaze {
+    /// How many steps each part has to its whole: finer than can be seen.
+    const FINE: [f32; 5] = [64., 64., 128., 128., 32.];
+
+    /// The gaze in those steps. Eyes that have all but stopped keep their steps, and cost nothing.
+    pub(crate) fn steps(&self) -> [i32; 5] {
+        let parts = [self.x, self.y, self.lid, self.lower, self.cheek];
+        std::array::from_fn(|i| (parts[i] * Self::FINE[i]).round() as i32)
+    }
+
+    /// The gaze those steps are.
+    pub(crate) fn of(steps: [i32; 5]) -> Self {
+        let [x, y, lid, lower, cheek] = std::array::from_fn(|i| steps[i] as f32 / Self::FINE[i]);
+        Gaze {
+            x,
+            y,
+            lid,
+            lower,
+            cheek,
+        }
+    }
+}
+
 impl Eyes {
     pub fn none() -> Self {
         Self::default()

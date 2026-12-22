@@ -159,8 +159,16 @@ impl Character {
             .clone()
     }
 
+    /// Its eyes as `script/bots/` bakes them from its open picture, for a puppet to move
+    /// (`trek_puppet::Eyes`). None: it has none yet.
+    pub(super) fn eyes(self) -> Option<std::borrow::Cow<'static, [u8]>> {
+        let outfit = if self.dressed { "dressed" } else { "plain" };
+        let file = format!("bots/{}-{outfit}.eyes", self.who().key);
+        crate::assets::Assets.load(&file).ok().flatten()
+    }
+
     /// The picture itself. The three that only move the eyes are a patch laid over `Open`.
-    fn picture(self, pose: Pose) -> Option<RgbaImage> {
+    pub(super) fn picture(self, pose: Pose) -> Option<RgbaImage> {
         let read = |pose| {
             let image = image::load_from_memory(&self.bytes(pose)?).ok()?.to_rgba8();
             (image.dimensions() == (SIDE, SIDE)).then_some(image)

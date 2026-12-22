@@ -32,6 +32,7 @@ mod muse_deploy;
 mod muse_settings;
 mod now;
 mod portrait;
+mod scene;
 pub(crate) mod staff;
 pub(crate) use cast::Character;
 use portrait::{Mood, portrait};
@@ -4318,17 +4319,7 @@ impl BotsView {
         // All eight stand in a row on one floor, the two in the middle the biggest and the rest
         // stepping down to the sides, each on a soft shadow of its own. Their places are shares
         // of the row, so a narrow window makes the whole row smaller instead of cutting it off.
-        let row: [(u8, f32); 8] = [
-            (2, 62.),
-            (7, 72.),
-            (8, 82.),
-            (1, 102.),
-            (3, 102.),
-            (4, 82.),
-            (6, 72.),
-            (5, 62.),
-        ];
-        let across = row.iter().map(|(_, size)| size).sum::<f32>() + 8. * (row.len() - 1) as f32;
+        let (row, across) = (scene::ROW, scene::across());
         let floor = black().opacity(if theme.mode.is_dark() { 0.55 } else { 0.16 });
         let lineup = h_flex()
             .id("bots-lineup")
@@ -4419,6 +4410,12 @@ impl BotsView {
                         }
                     }))
             }));
+        // The row as soft puppets, where it is on (`scene`).
+        let lineup = if scene::on() {
+            scene::Lineup.into_any_element()
+        } else {
+            lineup.into_any_element()
+        };
         v_flex()
             .id("bots-empty")
             .test_support()

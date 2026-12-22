@@ -264,6 +264,8 @@ pub struct Actor {
     pub temper: Temper,
     pub place: Place,
     pub hold: Hold,
+    /// How much its head and weight wander while it stands: 1 as designed, 0 not at all.
+    pub drift: f32,
     skin: Arc<Skin>,
     /// Where each late part is fastened: ears, accessory, arms, hips.
     anchors: [Node; 6],
@@ -325,6 +327,7 @@ impl Actor {
                 size: UNITS,
             },
             hold: Hold::default(),
+            drift: 1.,
             skin,
             anchors,
             late: None,
@@ -396,17 +399,23 @@ impl Actor {
         self.pose
     }
 
-    /// Whether anything but breath and drift is going on: a page that only breathes can draw
-    /// less often.
-    pub fn busy(&self) -> bool {
-        let quiet = |s: &Spring, to: f32, by: f32| (s.x - to).abs() < by && s.v.abs() < by * 4.;
+    /// Whether its head or body is doing something of its own: a hop, a turn, following
+    /// something. One that isn't only breathes and drifts, and can be drawn less often.
+    pub fn acting(&self) -> bool {
         self.hop.is_some()
             || !self.bobs.is_empty()
-            || !self.blinks.is_empty()
             || self.attention != Attention::Toward(0., 0.)
+            || long(self.head.at()) > 0.16
+    }
+
+    /// Whether anything but breath and drift is going on, its eyes and lids included: a page
+    /// where nobody is busy can look again less often.
+    pub fn busy(&self) -> bool {
+        let quiet = |s: &Spring, to: f32, by: f32| (s.x - to).abs() < by && s.v.abs() < by * 4.;
+        self.acting()
+            || !self.blinks.is_empty()
             || !quiet(&self.eyes.x, self.flick.0, 0.01)
             || !quiet(&self.eyes.y, self.flick.1, 0.01)
-            || long(self.head.at()) > 0.16
             || self.lids.x.x > 0.01
             || self.lids.y.x > 0.01
     }
@@ -542,11 +551,12 @@ impl Actor {
         self.bobs.retain(|(at, _)| t - at < 0.7);
         // The head drifts a hair, slower than a breath.
         let seed = self.seed.wrapping_mul(4);
+        let wander = awake * self.drift;
         let want = (
-            late.0 * amount + 0.075 * awake * drift(t * 0.23, seed),
-            late.1 * amount + 0.055 * awake * drift(t * 0.19, seed + 1),
+            late.0 * amount + 0.075 * wander * drift(t * 0.23, seed),
+            late.1 * amount + 0.055 * wander * drift(t * 0.19, seed + 1),
         );
-        let drift_roll = 0.010 * awake * drift(t * 0.17, seed + 2);
+        let drift_roll = 0.010 * wander * drift(t * 0.17, seed + 2);
         // It comes home at about half the speed it left with.
         let homing = if long(want) < long(self.head.at()) - 0.05 {
             1.
@@ -577,7 +587,7 @@ impl Actor {
             dt,
         );
         let sway = self.sway.step(
-            self.hold.sway + 3. * head.0 + 2.2 * awake * drift(t * 0.13, seed + 3),
+            self.hold.sway + 3. * head.0 + 2.2 * wander * drift(t * 0.13, seed + 3),
             4.2,
             0.72,
             dt,

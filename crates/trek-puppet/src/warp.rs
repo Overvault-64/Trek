@@ -55,6 +55,11 @@ pub struct Pose {
 }
 
 impl Pose {
+    /// The eyes as they are drawn: two poses with the same eyes show the same eyes.
+    pub fn eyes(&self) -> [i32; 5] {
+        self.gaze().steps()
+    }
+
     pub(crate) fn gaze(&self) -> Gaze {
         Gaze {
             x: self.gx,
@@ -655,15 +660,7 @@ impl Puppet {
 
     /// The eyes as `gaze` has them, into the face.
     fn look(&mut self, gaze: Gaze) {
-        // Steps too small to see: eyes that have all but stopped cost nothing.
-        let fine = |v: f32, steps: f32| (v * steps).round() / steps;
-        let gaze = Gaze {
-            x: fine(gaze.x, 64.),
-            y: fine(gaze.y, 64.),
-            lid: fine(gaze.lid, 128.),
-            lower: fine(gaze.lower, 128.),
-            cheek: fine(gaze.cheek, 32.),
-        };
+        let gaze = Gaze::of(gaze.steps());
         if gaze == self.gaze {
             return;
         }

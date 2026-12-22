@@ -10626,6 +10626,7 @@ dependencies = [
  "trek-phone",
  "trek-predict",
  "trek-private",
+ "trek-puppet",
  "trek-remote",
  "trek-screenclip",
  "trek-script",
