@@ -64,7 +64,8 @@ class NoteScreenTest {
     private fun write(): StateRestorationTester {
         val turning = StateRestorationTester(compose)
         turning.setContent { TrekTheme { if (shown) NoteScreen(model, DemoHost.ID, NOTE, onBack = {}) } }
-        compose.waitUntil(10_000) { shows("note-edit") }
+        // Read, and so ready to be written in.
+        compose.waitUntil(10_000) { shows("note-read") }
         compose.onNodeWithTag("note-edit").performClick()
         compose.waitUntil(10_000) { shows("note-body") }
         return turning
