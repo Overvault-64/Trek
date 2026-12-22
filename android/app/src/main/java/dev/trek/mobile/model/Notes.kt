@@ -131,10 +131,10 @@ class Notes(
     /** What a note had as it closed: saved now, after a save still out, or once the computer is back. */
     fun leave(hostId: String, id: String, body: String) {
         val key = key(hostId, id)
-        if (key in deleted) return
+        if (deleted.containsKey(key)) return
         left[key] = body
         later {
-            while (reached(hostId) && left[key] == body && key !in deleted) {
+            while (reached(hostId) && left[key] == body && !deleted.containsKey(key)) {
                 try {
                     save(hostId, id, body)
                     load(hostId)
