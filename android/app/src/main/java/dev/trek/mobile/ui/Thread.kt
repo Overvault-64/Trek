@@ -117,13 +117,15 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     // one of the agent's own in a sheet over this one (the iPhone's `open(subAgent:)`).
     var sheet by remember(key) { mutableStateOf<SubAgentTarget?>(null) }
     fun serves(f: String) = host?.features?.contains(f) == true
-    fun opener(link: SubAgentLink?, kid: String?, call: String?): (() -> Unit)? {
+    fun opener(link: SubAgentLink?, kid: String?, call: String?, orSheet: Boolean = false): (() -> Unit)? {
         val r = row ?: return null
         val thread = kid ?: link?.thread_id
+        val inSheet = if (call != null && serves("sub_agent_view")) { { sheet = SubAgentTarget(key, call, link) } } else null
         return when {
-            thread != null -> if (serves("sub_agents")) { { onOpen("${r.hostId}:$thread") } } else null
-            call != null && serves("sub_agent_view") -> { { sheet = SubAgentTarget(key, call, link) } }
-            else -> null
+            thread != null && serves("sub_agents") -> { { onOpen("${r.hostId}:$thread") } }
+            // A transcript row with a thread opens only that; the card falls back to the sheet.
+            thread != null -> if (orSheet) inSheet else null
+            else -> inSheet
         }
     }
     val kidFlow = remember(kidKey) { kidKey?.let(model::thread) ?: MutableStateFlow(ThreadUi()) }
@@ -273,8 +275,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                 val opens = serves("sub_agents")
                                 WorkingFooter(
                                     t, working,
-                                    onOpen = { s -> opener(s.asLink(), s.thread_id, s.call_id)?.invoke() },
-                                    opens = { s -> opener(s.asLink(), s.thread_id, s.call_id) != null },
+                                    onOpen = { s -> opener(s.asLink(), s.thread_id, s.call_id, orSheet = true)?.invoke() },
+                                    opens = { s -> opener(s.asLink(), s.thread_id, s.call_id, orSheet = true) != null },
                                     onStop = if (opens) { s ->
                                         s.thread_id?.let { kid -> scope.launch { model.interrupt("${r.hostId}:$kid")?.let(model::notice) } }
                                     } else null,

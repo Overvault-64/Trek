@@ -90,14 +90,20 @@ fun SubAgentSheet(model: AppModel, target: SubAgentTarget, onDismiss: () -> Unit
     var round by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(target, round) {
+        // Until a first answer comes, it keeps asking too, as the iPhone does: a computer that's
+        // reconnecting answers in a moment.
         while (true) {
             try {
-                log = model.subAgent(target.key, target.callId)
-                failure = null
+                val answer = model.subAgent(target.key, target.callId)
+                // A read sent before a stop or a message mustn't undo what that brought back.
+                if (!sending) {
+                    log = answer
+                    failure = null
+                }
             } catch (e: RequestFailed) {
                 if (log == null) failure = e.message
             }
-            if (log?.keepsChanging != true) break
+            if (log?.keepsChanging == false) break
             delay(EVERY_MS)
         }
     }

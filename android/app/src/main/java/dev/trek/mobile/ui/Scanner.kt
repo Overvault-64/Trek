@@ -112,7 +112,7 @@ fun ScanScreen(onLink: (PairingLink) -> Unit, onBack: () -> Unit, onType: () -> 
                     .background(Color.Black.copy(alpha = 0.45f)).border(0.5.dp, Color.White.copy(alpha = 0.2f), CircleShape)
                     .clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = "Back" }.testTag("back"),
                 contentAlignment = Alignment.Center,
-            ) { Icon(painterResource(R.drawable.ic_chevron_left), null, tint = Color.White, modifier = Modifier.size(sym(17f))) }
+            ) { Icon(painterResource(R.drawable.ic_chevron_left), null, tint = Color.White, modifier = Modifier.size(sym(BarSymbol))) }
             Text(
                 "Scan pairing code", style = TrekType.headline, color = Color.White,
                 modifier = Modifier.align(Alignment.Center).semantics { heading() },

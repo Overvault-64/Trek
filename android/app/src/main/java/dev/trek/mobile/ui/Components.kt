@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -147,6 +148,9 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
  */
 fun sym(points: Float, factor: Float = 1.2f): Dp = (points * factor).dp
 
+/** A bar button's symbol: 17 points at iOS's large image scale, as its toolbars draw them. */
+const val BarSymbol = 17f * 1.27f
+
 /** A round glass button for a bar: back, a menu, an action. 44dp, the icon in the ink. */
 @Composable
 fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f) {
@@ -156,7 +160,7 @@ fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifie
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.size(sym(17f, factor))) }
+    ) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.requiredSize(sym(BarSymbol, factor))) }
 }
 
 /** A grouped card, as Settings draws its sections. */
