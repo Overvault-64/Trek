@@ -57,7 +57,8 @@ class ReachTest {
             "studio.local:7420", "studio.tail1234.ts.net:7420", "studio-mac:7420", "[fe80::1]:7420", "[fd12::3]:7420")) {
             assertTrue(a, dev.trek.mobile.net.Address.isLocal(a))
         }
-        for (a in listOf("8.8.8.8:7420", "172.32.0.1:7420", "100.128.0.1:7420", "example.com:7420", "[2001:db8::1]:7420")) {
+        for (a in listOf("8.8.8.8:7420", "172.32.0.1:7420", "100.128.0.1:7420", "example.com:7420", "[2001:db8::1]:7420",
+            "134744072:7420")) {
             assertFalse(a, dev.trek.mobile.net.Address.isLocal(a))
             assertNull(a, dev.trek.mobile.net.Address.url(a, encrypted = false))
         }

@@ -393,6 +393,9 @@ class TrekConnection(
             return
         }
         if (gen != generation || live != null || stopped) return
+        // A dial from a round already torn down (a drop cleared it) reports its cancelled socket
+        // late: that round was counted when it ended.
+        if (dials[dial.address] !== dial) return
         // Counted once: a dial given up on reports again when its socket is cancelled.
         if (dial.failure != null) return
         dial.failure = why

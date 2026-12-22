@@ -710,9 +710,6 @@ jobs:
           cache-hit: ${{ steps.setup.outputs.cache-hit }}
           save: ${{ needs.plan.outputs.save }}
 
-  # The one check that sums up the run: it fails when any job failed or was cancelled, and passes
-  # when every job passed or was skipped for this change. Branch protection (and an agent about to
-  # merge) needs only this one.
   # The Android app (android/): its unit tests and a debug build, when android/ or this workflow
   # changes, and on a full run. No secrets and no signing: a debug build only.
   android:
@@ -743,6 +740,9 @@ jobs:
       - name: Debug build
         run: ./gradlew --no-daemon --console=plain assembleDebug
 
+  # The one check that sums up the run: it fails when any job failed or was cancelled, and passes
+  # when every job passed or was skipped for this change. Branch protection (and an agent about to
+  # merge) needs only this one.
   result:
     name: CI result
     if: always()

@@ -115,7 +115,9 @@ object Address {
             return host == "::1" || (first and 0xffc0) == 0xfe80 || (first and 0xfe00) == 0xfc00
         }
         // A bare name ("studio-mac"): resolved on this network, not on the internet.
-        return !host.contains('.') && host.all { it.isLetterOrDigit() || it == '-' }
+        // A bare name on this network ("studio"): letters in it, as a number alone ("134744072")
+        // can be an internet address written as one.
+        return !host.contains('.') && host.any { it.isLetter() } && host.all { it.isLetterOrDigit() || it == '-' }
     }
 
     fun host(address: String): String {

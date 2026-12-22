@@ -20,7 +20,9 @@ class MainActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
         // A link opens the confirmation once: not again when the activity is recreated (rotation,
         // a theme change) with the same intent.
-        if (savedInstanceState == null) handle(intent)
+        // Nor when Recents reopens a task a link first started: that link was offered then.
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromRecents) handle(intent)
         setContent {
             TrekTheme {
                 TrekRoot(model)
