@@ -2224,19 +2224,19 @@ fn a_machines_thread_at_work_stays_on_its_machine_with_its_clock_and_sub_agents(
             "{project:?}, then {machine:?}, then {row:?}"
         );
         assert!(!trek.visible(cx, "section-active"), "no Active section");
-        // A machine's count ends on the same right-hand column as a project's (it used to sit
-        // further right, past the room a project's header kept for its hover buttons).
+        // A machine's count ends on the same right-hand column as every row's (it used to sit
+        // further right, past the room a project's header kept for its hover buttons). An open
+        // project shows its + there rather than its count.
         let right = |trek: &Trek, cx: &mut TestAppContext, id: String| {
             trek.bounds(cx, id).expect("drawn").right().as_f32()
         };
-        let (project_count, machine_count, clock) = (
-            right(&trek, cx, format!("live-proj-count-{pid}")),
+        let (machine_count, clock) = (
             right(&trek, cx, "machine-count-machine-c".to_string()),
             right(&trek, cx, format!("live-line-working-{id}")),
         );
         assert!(
-            (project_count - machine_count).abs() < 0.5 && (clock - machine_count).abs() < 0.5,
-            "{project_count} {machine_count} {clock}"
+            (clock - machine_count).abs() < 0.5,
+            "{machine_count} {clock}"
         );
         let place = trek.read(cx, |ws, _| ws.machines.place(&id));
         assert_eq!(place.as_deref(), Some("trek on Machine C"));

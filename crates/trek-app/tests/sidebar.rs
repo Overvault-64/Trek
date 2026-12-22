@@ -7,8 +7,8 @@
 mod common;
 
 use common::{Trek, mock, open, open_with, run};
-use gpui_kit::TestAppContext;
-use trek_app::workspace::Route;
+use gpui_kit::{AppContext as _, TestAppContext};
+use trek_app::workspace::{Route, Scope};
 use trek_core::store::now_ms;
 use trek_core::{Effort, HandHolding, RunState};
 
@@ -277,6 +277,461 @@ fn new_thread_here_leaves_its_project_open() {
             Route::Draft { project: Some(_) }
         ));
         assert!(trek.visible(cx, format!("live-line-{id}")));
+    });
+}
+
+/// `id`'s composer is left holding `text`, as if typed there and put away.
+fn leave_unsent(trek: &Trek, cx: &mut TestAppContext, id: &str, text: &str) {
+    let key = format!("thread:{id}");
+    trek.update(cx, |ws, cx| {
+        let now = std::time::Instant::now();
+        ws.note_unsent(&Scope::Main, &key, text, vec![], now, cx)
+    });
+}
+
+/// What `id` says to a screen reader (its accessible value).
+fn spoken(trek: &Trek, cx: &mut TestAppContext, id: String) -> Option<String> {
+    cx.run_until_parked();
+    trek.window(cx, |window, _| {
+        window
+            .try_find(id)
+            .and_then(|e| e.value().map(str::to_string))
+    })
+}
+
+/// A message typed in a thread and left there unsent: a pencil right after the thread's title,
+/// once the user has moved away; none on the thread on screen, none once it's sent.
+#[test]
+fn a_pencil_follows_the_title_of_a_thread_left_with_a_message() {
+    run(async |cx| {
+        let trek = open(cx);
+        let left = quiet(&trek, cx, "Fix the login", 0);
+        let other = quiet(&trek, cx, "Other", 1_000);
+        let pencil = format!("live-line-unsent-{left}");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(left.clone()), cx));
+        trek.render(cx);
+        trek.type_text(cx, "half a thought");
+        trek.render(cx);
+        assert!(!trek.visible(cx, pencil.clone()), "not on the open thread");
+
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(other.clone()), cx));
+        trek.render(cx);
+        assert!(trek.visible(cx, pencil.clone()), "left with a message");
+        assert_eq!(
+            spoken(&trek, cx, pencil.clone()).as_deref(),
+            Some("Not sent")
+        );
+        assert!(!trek.visible(cx, format!("live-line-unsent-{other}")));
+        // After the title, before the right-hand column; the state column stays empty.
+        let row = trek.bounds(cx, format!("live-line-{left}")).unwrap();
+        let mark = trek.bounds(cx, pencil.clone()).unwrap();
+        let time = trek.bounds(cx, format!("live-line-time-{left}")).unwrap();
+        assert!(
+            mark.left() > row.left() + gpui_kit::px(40.),
+            "{mark:?} {row:?}"
+        );
+        assert!(
+            mark.right() < row.left() + row.size.width / 2.,
+            "right after a short title: {mark:?} {row:?}"
+        );
+        assert!(mark.right() < time.left());
+        for state in ["unseen", "pinned", "snoozed", "at-work"] {
+            assert!(
+                !trek.visible(cx, format!("live-line-{state}-{left}")),
+                "{state}"
+            );
+        }
+
+        // Back on it: the message is in its composer, and no pencil.
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(left.clone()), cx));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "half a thought");
+        assert!(!trek.visible(cx, pencil.clone()));
+        // Sent, there's nothing left behind.
+        trek.press(cx, "enter");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(other.clone()), cx));
+        trek.render(cx);
+        assert!(!trek.visible(cx, pencil.clone()), "gone once sent");
+        assert!(!trek.read(cx, |ws, _| ws.holds_unsent(&left)));
+    });
+}
+
+/// Cleared rather than sent, the pencil goes too; spaces alone are no message.
+#[test]
+fn a_message_cleared_takes_its_pencil_with_it() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = quiet(&trek, cx, "Quiet", 0);
+        let other = quiet(&trek, cx, "Other", 1_000);
+        let pencil = format!("live-line-unsent-{id}");
+        let go = |trek: &Trek, cx: &mut TestAppContext, to: &str| {
+            trek.update(cx, |ws, cx| ws.navigate(Route::Thread(to.to_string()), cx));
+            trek.render(cx);
+        };
+        go(&trek, cx, &id);
+        trek.type_text(cx, "something");
+        go(&trek, cx, &other);
+        assert!(trek.visible(cx, pencil.clone()));
+        // Back, every word taken out again.
+        go(&trek, cx, &id);
+        trek.press(cx, "secondary-a");
+        trek.press(cx, "backspace");
+        assert_eq!(trek.composer_text(cx), "");
+        go(&trek, cx, &other);
+        assert!(!trek.visible(cx, pencil.clone()), "cleared");
+        // Spaces alone.
+        go(&trek, cx, &id);
+        trek.type_text(cx, "   ");
+        go(&trek, cx, &other);
+        assert!(!trek.visible(cx, pencil.clone()), "spaces alone");
+        // An image alone is a message: the pencil comes, and goes with the image.
+        go(&trek, cx, &id);
+        let image = trek.project.join("shot.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([90, 140, 200, 255]))
+            .save(&image)
+            .unwrap();
+        let composer = cx.read(|cx| trek.root.read(cx).composer.clone());
+        trek.window(cx, |window, cx| {
+            composer.update(cx, |c, cx| c.set_text("", window, cx))
+        });
+        composer.update(cx, |c, cx| c.attach_image(image.clone(), cx));
+        trek.render(cx);
+        go(&trek, cx, &other);
+        assert!(trek.visible(cx, pencil.clone()), "an image alone");
+        go(&trek, cx, &id);
+        composer.update(cx, |c, cx| c.remove_attachment(&image, cx));
+        trek.render(cx);
+        go(&trek, cx, &other);
+        assert!(!trek.visible(cx, pencil.clone()), "its image taken off");
+    });
+}
+
+/// A thread on screen anywhere has no pencil: in either pane of a split, or in a window of its
+/// own. What was typed in that window and left there comes to the main window with the thread
+/// once the window closes, and the pencil says so meanwhile.
+#[test]
+fn a_thread_on_screen_anywhere_has_no_pencil() {
+    run(async |cx| {
+        let trek = open(cx);
+        let a = quiet(&trek, cx, "Left", 0);
+        let b = quiet(&trek, cx, "Right", 1_000);
+        let c = quiet(&trek, cx, "Elsewhere", 2_000);
+        leave_unsent(&trek, cx, &a, "for the left");
+        leave_unsent(&trek, cx, &b, "for the right");
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Thread(a.clone()), cx);
+            ws.open_beside(&b, cx);
+        });
+        trek.render(cx);
+        trek.render(cx);
+        assert!(trek.read(cx, |ws, _| ws.split_live().is_some()), "a split");
+        assert!(
+            !trek.visible(cx, format!("live-line-unsent-{a}")),
+            "the left pane's"
+        );
+        assert!(
+            !trek.visible(cx, format!("live-line-unsent-{b}")),
+            "the right pane's"
+        );
+        trek.update(cx, |ws, cx| {
+            ws.close_pane(trek_app::workspace::split::Pane::Right, cx);
+            ws.navigate(Route::Thread(c.clone()), cx);
+        });
+        trek.render(cx);
+        assert!(trek.visible(cx, format!("live-line-unsent-{a}")));
+
+        // In a window of its own: typed there, no pencil while the window is open.
+        let own = trek.open_thread_window(cx, &c);
+        let window_composer = cx
+            .update_window(own, |root, _, cx| {
+                let view = root
+                    .downcast::<gpui_kit::component::Root>()
+                    .expect("root")
+                    .read(cx)
+                    .view()
+                    .clone();
+                view.downcast::<trek_app::thread_window::ThreadWindow>()
+                    .expect("a thread window")
+                    .read(cx)
+                    .composer()
+                    .clone()
+            })
+            .expect("window");
+        cx.update_window(own, |_, window, cx| {
+            window_composer.update(cx, |c, cx| c.focus(window, cx));
+            window.input("typed in its window", cx);
+        })
+        .expect("window");
+        cx.run_until_parked();
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(a.clone()), cx));
+        trek.render(cx);
+        assert!(trek.read(cx, |ws, _| ws.holds_unsent(&c)));
+        assert!(
+            !trek.visible(cx, format!("live-line-unsent-{c}")),
+            "its window is open"
+        );
+        // Closed, the pencil; opened in the main window, the words are there.
+        cx.update_window(own, |_, window, _| window.remove_window())
+            .expect("window");
+        cx.run_until_parked();
+        trek.render(cx);
+        assert!(
+            trek.visible(cx, format!("live-line-unsent-{c}")),
+            "left in a closed window"
+        );
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(c.clone()), cx));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "typed in its window");
+        assert!(!trek.visible(cx, format!("live-line-unsent-{c}")));
+        // Cleared here, it's gone.
+        trek.press(cx, "secondary-a");
+        trek.press(cx, "backspace");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(a.clone()), cx));
+        trek.render(cx);
+        assert!(!trek.visible(cx, format!("live-line-unsent-{c}")));
+        assert!(!trek.read(cx, |ws, _| ws.holds_unsent(&c)));
+    });
+}
+
+/// The pencil sits beside whatever the state column says: it never takes the place of the
+/// agent's state, in a project or in the Inbox.
+#[test]
+fn the_pencil_sits_beside_every_state() {
+    run(async |cx| {
+        let trek = open(cx);
+        let working = quiet(&trek, cx, "Working", 0);
+        let asking = quiet(&trek, cx, "Asking", 1_000);
+        let failed = quiet(&trek, cx, "Failed", 2_000);
+        let offline = quiet(&trek, cx, "Offline", 3_000);
+        let unread = quiet(&trek, cx, "Unread", 4_000);
+        let pinned = quiet(&trek, cx, "Pinned", 5_000);
+        let plain = quiet(&trek, cx, "Plain", 6_000);
+        trek.update(cx, |ws, cx| {
+            let set = |id: &str, f: &dyn Fn(&mut trek_core::store::Thread)| {
+                ws.store.update_thread(id, f).unwrap();
+            };
+            set(&working, &|t| t.run_state = RunState::Working);
+            set(&asking, &|t| t.run_state = RunState::NeedsYou);
+            set(&failed, &|t| t.run_state = RunState::Failed);
+            set(&offline, &|t| {
+                let mut p = trek_core::limit::Pause::new(
+                    "No connection".into(),
+                    None,
+                    Default::default(),
+                    now_ms(),
+                    true,
+                );
+                p.offline = true;
+                t.paused = Some(p);
+            });
+            set(&unread, &|t| t.last_seen_at = t.updated_at - 1);
+            set(&pinned, &|t| t.pinned_at = Some(now_ms()));
+            ws.reload(cx);
+        });
+        let all = [
+            &working, &asking, &failed, &offline, &unread, &pinned, &plain,
+        ];
+        for id in all {
+            leave_unsent(&trek, cx, id, "left here");
+        }
+        trek.render(cx);
+        // Each state as it was, and the pencil after the title.
+        // (thread, what says its state, its row's ids, what ends its first line)
+        let cases = [
+            (
+                &working,
+                format!("live-line-working-{working}"),
+                "live-line",
+                "working",
+            ),
+            (&asking, format!("inbox-needs-{asking}"), "inbox", "time"),
+            (&failed, format!("inbox-failed-{failed}"), "inbox", "time"),
+            (
+                &offline,
+                format!("live-line-offline-{offline}"),
+                "live-line",
+                "offline",
+            ),
+            (&unread, format!("inbox-finished-{unread}"), "inbox", "time"),
+            (
+                &pinned,
+                format!("live-line-pinned-{pinned}"),
+                "live-line",
+                "time",
+            ),
+        ];
+        for (id, state, row, end) in cases {
+            assert!(trek.visible(cx, state.clone()), "{state}");
+            let pencil = format!("{row}-unsent-{id}");
+            assert!(trek.visible(cx, pencil.clone()), "{pencil}");
+            let whole = trek.bounds(cx, format!("{row}-{id}")).unwrap();
+            let at = trek.bounds(cx, pencil.clone()).unwrap();
+            let end = trek.bounds(cx, format!("{row}-{end}-{id}")).unwrap();
+            // Past the state column and a short title, well before what ends the line.
+            assert!(
+                at.left() > whole.left() + gpui_kit::px(40.),
+                "{pencil} after the title"
+            );
+            assert!(
+                at.right() < whole.left() + whole.size.width / 2.,
+                "{pencil} right after a short title: {at:?} {whole:?}"
+            );
+            assert!(
+                at.right() < end.left(),
+                "{pencil} before the right-hand column"
+            );
+            // On the title's line, not under it.
+            assert!(
+                at.top() < whole.top() + gpui_kit::px(24.),
+                "{pencil} on the first line"
+            );
+        }
+        assert_eq!(
+            spoken(&trek, cx, format!("live-line-pinned-{pinned}")).as_deref(),
+            Some("Pinned"),
+            "the state column keeps its word"
+        );
+        assert!(trek.visible(cx, format!("live-line-unsent-{plain}")));
+
+        // None on the thread on screen, whatever its state.
+        for id in all {
+            trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+            trek.render(cx);
+            for row in ["live-line", "inbox"] {
+                assert!(
+                    !trek.visible(cx, format!("{row}-unsent-{id}")),
+                    "{row} {id}"
+                );
+            }
+        }
+    });
+}
+
+/// A settled thread shows its pencil in history too.
+#[test]
+fn a_settled_thread_shows_its_pencil() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = quiet(&trek, cx, "Settled", 0);
+        trek.update(cx, |ws, cx| {
+            ws.settle(&id, cx);
+            ws.settled_open = true;
+            cx.notify();
+        });
+        leave_unsent(&trek, cx, &id, "left here");
+        trek.render(cx);
+        assert!(trek.visible(cx, format!("line-{id}")));
+        assert!(trek.visible(cx, format!("line-unsent-{id}")));
+    });
+}
+
+/// An open project shows its + all the time, where its count would be; a folded one shows its
+/// count, with the + over it on hover.
+#[test]
+fn an_open_project_shows_its_plus_and_a_folded_one_its_count() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = quiet(&trek, cx, "Quiet", 0);
+        let pid = project_of(&trek, cx, &id);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        // The pointer off the sidebar.
+        move_pointer(&trek, cx, point(px(900.), px(400.)));
+        trek.render(cx);
+        assert!(
+            trek.visible(cx, format!("live-proj-new-{pid}")),
+            "open: the +"
+        );
+        assert!(!trek.visible(cx, format!("live-proj-count-{pid}")));
+        // In the right-hand column, where the count would be.
+        let head = trek.bounds(cx, format!("live-proj-head-{pid}")).unwrap();
+        let plus = trek.bounds(cx, format!("live-proj-new-{pid}")).unwrap();
+        let time = trek.bounds(cx, format!("live-line-time-{id}")).unwrap();
+        assert!(plus.right() <= head.right() && plus.left() > time.left() - px(20.));
+
+        trek.click(cx, format!("live-fold-{pid}"));
+        move_pointer(&trek, cx, point(px(900.), px(400.)));
+        trek.render(cx);
+        assert!(
+            trek.visible(cx, format!("live-proj-count-{pid}")),
+            "folded: the count"
+        );
+        assert!(!trek.visible(cx, format!("live-proj-new-{pid}")));
+        // (Folded, the header may have moved: measured again.)
+        let head = trek.bounds(cx, format!("live-proj-head-{pid}")).unwrap();
+        move_pointer(&trek, cx, head.center());
+        trek.render(cx);
+        assert!(
+            trek.visible(cx, format!("live-proj-new-{pid}")),
+            "over it on hover"
+        );
+        assert!(!trek.visible(cx, format!("live-proj-count-{pid}")));
+
+        // Open again, its + starts a draft in the project.
+        trek.click(cx, format!("live-fold-{pid}"));
+        trek.render(cx);
+        trek.click(cx, format!("live-proj-new-{pid}"));
+        assert!(matches!(
+            trek.read(cx, |ws, _| ws.route.clone()),
+            Route::Draft { project: Some(_) }
+        ));
+    });
+}
+
+/// A half-written new thread has no row and no mark: its project's + brings its words back,
+/// across a restart too.
+#[test]
+fn a_new_threads_words_come_back_with_its_projects_plus() {
+    run(async |cx| {
+        let db = common::new_project("draft-db").join("trek.sqlite");
+        let project = common::new_project("project");
+        let start = |cx: &mut TestAppContext| {
+            let store = trek_core::store::Store::open(&db).expect("store");
+            store.ensure_project(&project).expect("project");
+            let mut settings = common::settings();
+            settings.user_projects.push(project.display().to_string());
+            let (ws, root, window) = common::launch(cx, store, settings);
+            let trek = Trek {
+                ws,
+                root,
+                window,
+                project: project.clone(),
+            };
+            trek.render(cx);
+            trek
+        };
+        let trek = start(cx);
+        let id = quiet(&trek, cx, "Quiet", 0);
+        let pid = project_of(&trek, cx, &id);
+        let to_draft = |trek: &Trek, cx: &mut TestAppContext| {
+            let project = Some(trek.project.clone());
+            trek.update(cx, |ws, cx| ws.navigate(Route::Draft { project }, cx));
+            trek.render(cx);
+        };
+        to_draft(&trek, cx);
+        trek.window(cx, |window, cx| {
+            let composer = trek.root.read(cx).composer.clone();
+            composer.update(cx, |c, cx| c.focus(window, cx))
+        });
+        trek.type_text(cx, "a new idea");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "");
+        trek.click(cx, format!("live-proj-new-{pid}"));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "a new idea", "back with the +");
+
+        // Across a restart.
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        trek.update(cx, |ws, _| ws.save_unsent());
+        trek.window(cx, |window, _| window.remove_window());
+        let again = start(cx);
+        again.click(cx, format!("live-proj-new-{pid}"));
+        again.render(cx);
+        assert_eq!(
+            again.composer_text(cx),
+            "a new idea",
+            "back after a restart"
+        );
     });
 }
 
@@ -1337,8 +1792,8 @@ fn counts_times_and_devices_end_on_one_right_hand_column() {
         });
         trek.render(cx);
         let pid = project_of(&trek, cx, &read);
+        // An open project shows its + where its count would be, not the count (below).
         let column: Vec<(String, f32)> = [
-            format!("live-proj-count-{pid}"),
             format!("live-line-time-{read}"),
             format!("live-line-working-{working}"),
             format!("inbox-time-{asking}"),
@@ -1365,7 +1820,7 @@ fn counts_times_and_devices_end_on_one_right_hand_column() {
                 "{id} ends at {right}, the column at {edge}: {column:?}"
             );
         }
-        // On a project's header, "New thread here" lies over the count: nothing moves for it.
+        // On a project's header, "New thread here" is there: nothing moves for the pointer.
         let head = trek.bounds(cx, format!("live-proj-head-{pid}")).unwrap();
         move_pointer(&trek, cx, head.center());
         trek.render(cx);
@@ -1376,6 +1831,21 @@ fn counts_times_and_devices_end_on_one_right_hand_column() {
             .right()
             .as_f32();
         assert!((right - edge).abs() < 0.5);
+        // Folded, the project's count ends on the column too, and the + lies over it on hover.
+        trek.click(cx, format!("live-fold-{pid}"));
+        move_pointer(&trek, cx, point(px(900.), px(400.)));
+        trek.render(cx);
+        let count = trek
+            .bounds(cx, format!("live-proj-count-{pid}"))
+            .expect("a folded project's count")
+            .right()
+            .as_f32();
+        assert!((count - edge).abs() < 0.5, "{count} against {edge}");
+        let head = trek.bounds(cx, format!("live-proj-head-{pid}")).unwrap();
+        move_pointer(&trek, cx, head.center());
+        trek.render(cx);
+        assert!(trek.visible(cx, format!("live-proj-new-{pid}")));
+        assert!(!trek.visible(cx, format!("live-proj-count-{pid}")));
     });
 }
 
