@@ -32,7 +32,6 @@ struct Limited {
     since: i64,
     until: i64,
     scope: LimitScope,
-    model: Option<String>,
 }
 
 /// What accounts have said, by account id. The user's normal login has `agent_status` for this.
@@ -593,7 +592,6 @@ impl Workspace {
             since,
             until: resets_at.unwrap_or(since + LIMITED_FOR_MS),
             scope: scope.clone(),
-            model: t.model.clone(),
         };
         let key = login_key(&t.agent, t.account.as_deref());
         self.accounts.limited.insert(key, limited);
@@ -611,8 +609,7 @@ impl Workspace {
         let key = login_key(agent, account);
         let reset = self.accounts.limited.get(&key).is_some_and(|l| {
             let below = trek_core::limit::RESET_BELOW;
-            asked > l.since
-                && trek_agents::limits::shows_room(said, &l.scope, l.model.as_deref(), below)
+            asked > l.since && trek_agents::limits::shows_room(said, &l.scope, below)
         });
         if reset {
             self.accounts.limited.remove(&key);

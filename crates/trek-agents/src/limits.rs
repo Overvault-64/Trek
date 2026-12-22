@@ -537,16 +537,11 @@ pub fn window_behind(
         .filter(|s| *s != LimitScope::Other)
 }
 
-/// Whether usage windows read after a limit in `scope` stopped a thread on `model` show that limit
+/// Whether usage windows read after a limit in `scope` stopped a thread show that limit
 /// gone: the windows it's about are among them, all less than `below` percent used. Windows that
 /// don't include it say nothing of it, nor do any of a limit with no named window: that may be a
 /// rate limit they don't measure (`window_behind` names the window where one can be told).
-pub fn shows_room(
-    limits: &[UsageLimit],
-    scope: &LimitScope,
-    model: Option<&str>,
-    below: f32,
-) -> bool {
+pub fn shows_room(limits: &[UsageLimit], scope: &LimitScope, below: f32) -> bool {
     let mut about = limits
         .iter()
         .filter(|l| match scope {
@@ -923,16 +918,15 @@ mod tests {
             window("Weekly limit", "7d", 100., 9),
             window("Weekly · Fable", "7d", 0., 9),
         ];
-        let room = |scope: LimitScope, model| shows_room(&read, &scope, Some(model), 90.);
-        assert!(room(LimitScope::Session, "claude-opus-5-5"));
-        assert!(!room(LimitScope::Weekly, "claude-opus-5-5"));
-        assert!(room(LimitScope::Model("Fable".into()), "claude-fable-5-2"));
+        let room = |scope: LimitScope| shows_room(&read, &scope, 90.);
+        assert!(room(LimitScope::Session));
+        assert!(!room(LimitScope::Weekly));
+        assert!(room(LimitScope::Model("Fable".into())));
         // Not in the reading: nothing is known of it.
-        assert!(!room(LimitScope::Model("Opus".into()), "claude-opus-5-5"));
-        // No window named: every one that applies to the model has to have room.
+        assert!(!room(LimitScope::Model("Opus".into())));
         // No window named: it may be a rate limit none of them measures.
-        assert!(!room(LimitScope::Other, "claude-fable-5-2"));
-        assert!(!shows_room(&[], &LimitScope::Other, None, 90.));
+        assert!(!room(LimitScope::Other));
+        assert!(!shows_room(&[], &LimitScope::Session, 90.));
     }
 
     #[test]

@@ -618,7 +618,7 @@ impl Workspace {
             || asked.is_some_and(|at| p.outdated_by(*at))
                 && self
                     .status_on(&t.agent, account)
-                    .is_some_and(|s| shows_room(&s.limits, &p.scope, t.model.as_deref(), below))
+                    .is_some_and(|s| shows_room(&s.limits, &p.scope, below))
     }
 
     /// `said`, windows of `account` of `agent` as they stood at `asked`, may show limits that
@@ -662,7 +662,7 @@ impl Workspace {
                         && applies(l, &p.scope, model)
                         && l.resets_at.is_none_or(|r| r > now)
                 });
-                (!held && p.outdated_by(asked) && shows_room(said, &p.scope, model, RESET_BELOW))
+                (!held && p.outdated_by(asked) && shows_room(said, &p.scope, RESET_BELOW))
                     .then(|| (t.id.clone(), at, p.resume))
             })
             .collect();
