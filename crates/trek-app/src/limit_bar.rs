@@ -56,14 +56,42 @@ pub fn provider_header(
         })
 }
 
+/// What the mark of an even pace says when hovered.
+pub const PACE_TIP: &str = "Even pace: where you'd be if you used this limit steadily";
+
+/// The mark's colours over a bar: a line of the text's colour inside a halo of the page's, so it
+/// shows over the track and over a fill of any colour, light or dark (the warning fill's own colour
+/// hid it before).
+pub fn pace_mark_colors(cx: &App) -> (Hsla, Hsla) {
+    let theme = cx.theme();
+    (theme.foreground, theme.background)
+}
+
 /// Where an even pace would have a limit's window by now (`trek_agents::limits::pace`), as a
-/// share of its bar: a fill past it is running ahead. For a bar positioned `relative`.
-pub fn pace_mark(pace: f32, cx: &App) -> Div {
+/// share of its bar: a fill past it is running ahead. For a bar positioned `relative`. A wider
+/// place than the line to hover, with a tip.
+pub fn pace_mark(pace: f32, cx: &App) -> impl IntoElement {
+    let (line, halo) = pace_mark_colors(cx);
     div()
+        .id("pace-mark")
+        .test_support()
         .absolute()
-        .top(px(-2.))
-        .bottom(px(-2.))
-        .left(relative(pace))
-        .w(px(1.5))
-        .bg(cx.theme().foreground.opacity(0.55))
+        .top(px(-3.))
+        .bottom(px(-3.))
+        .left(relative(pace.clamp(0., 1.)))
+        .ml(px(-4.))
+        .w(px(8.))
+        .flex()
+        .justify_center()
+        .tip(PACE_TIP)
+        .child(
+            div()
+                .h_full()
+                .w(px(3.5))
+                .rounded_full()
+                .bg(halo.opacity(0.9))
+                .flex()
+                .justify_center()
+                .child(div().h_full().w(px(1.5)).rounded_full().bg(line)),
+        )
 }
