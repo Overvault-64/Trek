@@ -3427,3 +3427,22 @@ fn a_line_cut_off_after_a_backslash_or_in_a_bracket_is_not_allowed() {
         assert_eq!(in_cmd(allow("git")), None, "{line}");
     }
 }
+
+/// A command its agent only described: no allow covers it, and a deny or an ask that may be about
+/// it has a person look.
+#[test]
+fn a_described_command_is_never_allowed_by_what_was_said_of_it() {
+    let call = Call {
+        described: true,
+        ..Call::command("bash", "git status")
+    };
+    let on = |rules: &[PermissionRule]| decide(rules, &call, None).map(|v| v.action);
+    let tool = rule(RuleKind::Tool, "bash", RuleAction::Allow);
+    assert_eq!(on(&[allow("git status"), allow("*"), tool]), None);
+    assert_eq!(on(&[deny("git status")]), Some(RuleAction::Deny));
+    assert_eq!(on(&[deny("rm")]), Some(RuleAction::Ask));
+    let ask = rule(RuleKind::Command, "rm", RuleAction::Ask);
+    assert_eq!(on(&[ask, allow("git status")]), Some(RuleAction::Ask));
+    assert_eq!(on(&with_built_in(&[])), None);
+    assert_eq!(allow_draft(&call, None), None);
+}

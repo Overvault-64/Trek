@@ -368,23 +368,16 @@ fn unwrap_shell(cmd: &str) -> String {
     if let Some(script) = unwrap_windows_shell(cmd) {
         return script;
     }
-    for flag in [" -lc ", " -c "] {
-        let Some(i) = cmd.find(flag) else { continue };
-        if !matches!(cmd[..i].rsplit('/').next(), Some("sh" | "bash" | "zsh")) {
-            continue;
+    // Codex quotes the script as one word, in whatever mix of quotes it needs.
+    match trek_core::mcp::split_posix_words(cmd).as_deref() {
+        Ok([shell, flag, script])
+            if matches!(shell.rsplit('/').next(), Some("sh" | "bash" | "zsh"))
+                && matches!(flag.as_str(), "-lc" | "-c") =>
+        {
+            script.clone()
         }
-        let rest = cmd[i + flag.len()..].trim();
-        if rest.len() >= 2 && rest.starts_with('\'') && rest.ends_with('\'') {
-            return rest[1..rest.len() - 1]
-                .replace("'\\''", "'")
-                .replace("'\"'\"'", "'");
-        }
-        if rest.len() >= 2 && rest.starts_with('"') && rest.ends_with('"') {
-            return rest[1..rest.len() - 1].replace("\\\"", "\"");
-        }
-        return rest.to_string();
+        _ => cmd.to_string(),
     }
-    cmd.to_string()
 }
 
 /// What Codex puts ahead of a PowerShell script so its output comes back as UTF-8: not part of the
@@ -3379,6 +3372,15 @@ mod tests {
     fn shell_wrappers_are_unwrapped() {
         assert_eq!(unwrap_shell("/bin/zsh -lc 'touch a.txt'"), "touch a.txt");
         assert_eq!(unwrap_shell("/bin/zsh -lc ls"), "ls");
+        // Quoted piece by piece, as Codex does a script with both a `'` and a `$`.
+        assert_eq!(
+            unwrap_shell(r#"/bin/zsh -lc 'echo $A '"it's"' $B; git push'"#),
+            "echo $A it's $B; git push"
+        );
+        assert_eq!(
+            unwrap_shell(r#"/bin/zsh -lc 'git push $A '"it's""#),
+            "git push $A it's"
+        );
         assert_eq!(unwrap_shell("bash -c \"echo \\\"hi\\\"\""), "echo \"hi\"");
         assert_eq!(unwrap_shell("/bin/zsh -lc 'echo '\\''x'\\'''"), "echo 'x'");
         assert_eq!(unwrap_shell("ls -c foo"), "ls -c foo");

@@ -1499,6 +1499,7 @@ impl AiTranscript {
                     &agent,
                     &p.title,
                     &p.detail,
+                    crate::workspace::permission_requests::about_line(&agent, &p),
                     asked_by,
                     seen,
                     cx,

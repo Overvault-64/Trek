@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::{AsyncWriteExt, BufReader};
-use trek_core::permission_rules::PermissionRule;
+use trek_core::permission_rules::{PermissionRule, RuleKind};
 use trek_core::{Effort, TokenUsage, UsageCost, detect};
 
 fn tool_title(name: &str, input: &Value) -> (String, String) {
@@ -2895,7 +2895,12 @@ fn translate(
             };
             // For a command, the command itself: the description is the model's own account of
             // it, and a card that's there to be checked has to show what would really run.
-            let shows_command = matches!(tool, "Bash" | "PowerShell") && !detail.is_empty();
+            let call = prompt
+                .is_none()
+                .then(|| crate::rules::claude_call(tool, &r["input"]));
+            let command = (call.as_ref())
+                .filter(|c| c.kind == RuleKind::Command && !c.target.trim().is_empty())
+                .map(|c| c.target.clone());
             // For a search, what for and where, whole: its description leaves out the folder and
             // cuts a long pattern.
             let search = matches!(tool, "Grep" | "Glob").then(|| {
@@ -2904,16 +2909,12 @@ fn translate(
                     None => detail.clone(),
                 }
             });
-            let call = prompt
-                .is_none()
-                .then(|| crate::rules::claude_call(tool, &r["input"]));
             out.push(AgentEvent::PermissionRequest {
                 request_id,
                 title: r["title"].as_str().map(String::from).unwrap_or(title),
-                detail: search.unwrap_or_else(|| {
+                detail: command.or(search).unwrap_or_else(|| {
                     r["description"]
                         .as_str()
-                        .filter(|_| !shows_command)
                         .map(String::from)
                         .unwrap_or(detail)
                 }),
@@ -3370,6 +3371,23 @@ mod tests {
         assert!(!rule_asks(&v, &[], cwd));
         let list = [PermissionRule::new(Tool, "mcp__trek-orchestrate__*", Ask)];
         assert!(rule_asks(&v, &list, cwd));
+    }
+
+    #[test]
+    fn every_tool_that_runs_a_command_shows_it_whole() {
+        let command = "tail -f log";
+        for tool in ["Bash", "PowerShell", "Monitor"] {
+            let v = json!({ "type": "control_request", "request_id": "r1", "request": {
+                "subtype": "can_use_tool", "tool_name": tool,
+                "input": { "command": command, "description": "Watch the log" },
+                "description": "Watch the log",
+            }});
+            let events = Turns::default().step(&v, &mut HashMap::new(), &mut false);
+            let AgentEvent::PermissionRequest { detail, .. } = &events[0] else {
+                panic!("{events:?}");
+            };
+            assert_eq!(*detail, command, "{tool}");
+        }
     }
 
     #[test]

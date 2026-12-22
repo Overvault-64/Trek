@@ -5113,6 +5113,7 @@ impl ThreadView {
                 });
             }
             let hint = move |key: crate::keys::Id, cx: &App| keyed.then(|| key_cap(key, cx));
+            let about = crate::workspace::permission_requests::about_line(&agent, &p);
             // A purchase's card: Deny, or approve with the user's presence; never for the session.
             let purchase_card = crate::workspace::purchase::is_card(&p.request_id);
             // A checkout to open: Deny or open it; the paying is on the shop's page.
@@ -5215,6 +5216,16 @@ impl ThreadView {
                                                 }),
                                         )
                                     },
+                                )
+                            })
+                            .when_some(about, |el, about| {
+                                el.child(
+                                    div()
+                                        .id("permission-about")
+                                        .test_support()
+                                        .text_size(to_rems(text::META))
+                                        .text_color(theme.muted_foreground)
+                                        .child(about),
                                 )
                             })
                             .when_some(asked_by.clone(), |el, why| {

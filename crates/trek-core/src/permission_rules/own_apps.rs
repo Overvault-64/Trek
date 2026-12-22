@@ -489,6 +489,7 @@ mod tests {
                 tool: "Write".into(),
                 in_cmd: false,
                 described: false,
+                about: None,
                 target: dir.join(path).display().to_string(),
             };
             decide(&files(), &call, None)
