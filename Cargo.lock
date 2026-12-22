@@ -11020,6 +11020,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "trek-puppet"
+version = "0.4.82"
+
+[[package]]
 name = "trek-remote"
 version = "0.4.83"
 dependencies = [
