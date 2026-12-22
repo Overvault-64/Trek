@@ -722,7 +722,6 @@ fn removing_the_answering_bot_hands_its_chats_back_to_the_user() {
 /// writes arrives as plain lettered text.
 #[test]
 fn a_study_partner_tutors_from_the_phone_in_the_study_folder() {
-    use gpui_kit::test::TestWindowExt as _;
     use trek_app::workspace::Route;
     use trek_core::{skills, study};
     run(async |cx| {
@@ -731,17 +730,12 @@ fn a_study_partner_tutors_from_the_phone_in_the_study_folder() {
         trek.render(cx);
         trek.click(cx, "bots-empty-add");
         trek.click(cx, "hire-role-study");
-        // The form is under the roles.
-        trek.window(cx, |window, cx| {
-            window.scroll(
-                "bots-hire",
-                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
-                    gpui_kit::px(0.),
-                    gpui_kit::px(-3000.),
-                )),
-                cx,
-            )
-        });
+        // All of the form, however tall this system's text makes it: a wheel over one of its text
+        // boxes can scroll that instead.
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2400.)),
+        );
         trek.render(cx);
         assert!(trek.visible(cx, "hire-folder"), "it says where it works");
         trek.click(cx, "hire-go");

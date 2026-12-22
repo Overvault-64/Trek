@@ -490,7 +490,9 @@ impl BotsView {
     pub(super) fn notice_the_end(&mut self, now: Option<&Now>, cx: &mut Context<Self>) {
         let offer = now.and_then(Now::offers);
         if self.offered.as_ref().map(|(o, _)| o) != offer.as_ref() {
-            self.offered = offer.map(|o| (o, std::time::Instant::now()));
+            // The app's clock, which a test holds still.
+            let now = cx.background_executor().now();
+            self.offered = offer.map(|o| (o, now));
         }
         let Some(now) = now else {
             self.at_work = None;
@@ -669,10 +671,12 @@ impl BotsView {
 
     /// `press` is for `offer`: it was there long enough to be read, and this isn't the second half
     /// of a double click, whose first half was for something else.
-    fn was_read(&self, offer: Option<&Offer>, press: &ClickEvent) -> bool {
+    fn was_read(&self, offer: Option<&Offer>, press: &ClickEvent, cx: &App) -> bool {
+        let now = cx.background_executor().now();
         press.click_count() < 2
-            && (self.offered.as_ref())
-                .is_some_and(|(o, at)| Some(o) == offer && at.elapsed() >= KEY_GUARD)
+            && (self.offered.as_ref()).is_some_and(|(o, at)| {
+                Some(o) == offer && now.saturating_duration_since(*at) >= KEY_GUARD
+            })
     }
 
     /// What can be done about it: Review, Stop, Try again, or its thread.
@@ -700,7 +704,8 @@ impl BotsView {
                 Button::new(id).small().label(label).on_click(cx.listener(
                     move |this, press: &ClickEvent, window, cx| {
                         // A press meant for what was there a moment ago never allows.
-                        if decision == Decision::Allow && !this.was_read(offer.as_ref(), press) {
+                        if decision == Decision::Allow && !this.was_read(offer.as_ref(), press, cx)
+                        {
                             crate::toast::push(
                                 window,
                                 "It has only just asked. Read it, then press Allow again.",
@@ -751,7 +756,7 @@ impl BotsView {
                 row.child(button.label("Try again").on_click(cx.listener(
                     move |this, press: &ClickEvent, window, cx| {
                         // Stop was here: a press meant for it sends nothing again.
-                        if !this.was_read(offer.as_ref(), press) {
+                        if !this.was_read(offer.as_ref(), press, cx) {
                             crate::toast::push(
                                 window,
                                 "It has only just ended. Press Try again to send it again.",

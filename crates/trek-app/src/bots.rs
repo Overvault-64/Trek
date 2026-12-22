@@ -2051,9 +2051,10 @@ impl BotsView {
         let told = now.as_ref().and_then(|n| n.thread.clone());
         let messages = self.messages(bot, told.as_deref(), false, cx);
         let empty = messages.is_empty();
+        // Steps closing up into their line, begun only where motion is on (`folded_steps`).
         let clock = crate::motion::now(cx);
-        if (self.folding.borrow().as_ref()).is_some_and(|(.., spring)| spring.moving(clock)) {
-            window.request_animation_frame();
+        if let Some((.., spring)) = &*self.folding.borrow() {
+            spring.frame(clock, window);
         }
         // Opened, another chat picked or a message came in: to the newest, as a chat does. An
         // answer that grows as it's written keeps the newest in view when it was there.
