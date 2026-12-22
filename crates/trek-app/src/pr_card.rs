@@ -2694,7 +2694,12 @@ fn pr_from_view(card: &Card, view: PrView, run_cancelled: cancelled::RunCancelle
         .collect();
     card.added = Some(view.additions as u32);
     card.removed = Some(view.deletions as u32);
-    card.checks = cancelled::checks(&view.checks, run_cancelled)
+    // GitHub's own word for where it is, before what a command printed.
+    let at = [view.url.as_str(), card.url.as_deref().unwrap_or_default()]
+        .into_iter()
+        .find(|u| !u.is_empty())
+        .unwrap_or_default();
+    card.checks = cancelled::checks(at, &view.checks, run_cancelled)
         .into_iter()
         .map(|(check, _)| check)
         .collect();

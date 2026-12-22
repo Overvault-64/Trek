@@ -17,10 +17,20 @@ use std::sync::{LazyLock, Mutex};
 /// this it's more likely a job someone ran again by itself, whose failure is its own.
 const SUMS_UP_WITHIN_MS: i64 = 5 * 60_000;
 
+/// The repository a link goes into, `<host>/<owner>/<repo>` in lower case.
+fn repo_of(link: &str) -> Option<String> {
+    let mut parts = link.strip_prefix("https://")?.split(['/', '?', '#']);
+    let of = [parts.next()?, parts.next()?, parts.next()?];
+    (!of.contains(&"")).then(|| of.join("/").to_lowercase())
+}
+
 impl CheckJson {
-    /// The GitHub Actions run it belongs to, by its link.
-    fn run(&self) -> Option<u64> {
-        let (_, rest) = self.url()?.split_once("/actions/runs/")?;
+    /// The GitHub Actions run of `repo` it belongs to, by its link. Any app can post a check with a
+    /// link of its own, so one that goes to another host or repository counts for nothing: GitHub
+    /// is never asked about it, let alone a stranger's server.
+    fn run(&self, repo: &str) -> Option<u64> {
+        let link = self.url().filter(|l| repo_of(l).as_deref() == Some(repo))?;
+        let (_, rest) = link.split_once("/actions/runs/")?;
         rest.split(['/', '?', '#']).next()?.parse().ok()
     }
 
@@ -103,14 +113,14 @@ pub(crate) fn ask_gh<'a>(
 }
 
 /// `j` failed only because it sums up a run that was cancelled.
-fn sums_up(list: &[CheckJson], j: &CheckJson, run_cancelled: RunCancelled) -> bool {
-    let Some(run) = j.run().filter(|_| j.failed()) else {
+fn sums_up(repo: &str, list: &[CheckJson], j: &CheckJson, run_cancelled: RunCancelled) -> bool {
+    let Some(run) = j.run(repo).filter(|_| j.failed()) else {
         return false;
     };
     let times = |o: &CheckJson| (unix_ms(&o.started), unix_ms(&o.completed));
     let jobs = || {
         list.iter()
-            .filter(move |o| !o.is_status() && o.run() == Some(run))
+            .filter(move |o| !o.is_status() && o.run(repo) == Some(run))
     };
     let mut stopped: Vec<&CheckJson> = jobs().filter(|o| o.cancelled()).collect();
     let ends = stopped.iter().map(|o| times(o).1);
@@ -148,8 +158,8 @@ fn sums_up(list: &[CheckJson], j: &CheckJson, run_cancelled: RunCancelled) -> bo
 
 /// A newer run of the same workflow has this check again, so a cancelled one says nothing any more
 /// (a push or a label that started the workflow over).
-fn superseded(list: &[CheckJson], j: &CheckJson) -> bool {
-    let Some(run) = j.run().filter(|_| !j.is_status()) else {
+fn superseded(repo: &str, list: &[CheckJson], j: &CheckJson) -> bool {
+    let Some(run) = j.run(repo).filter(|_| !j.is_status()) else {
         return false;
     };
     list.iter().any(|o| {
@@ -157,24 +167,26 @@ fn superseded(list: &[CheckJson], j: &CheckJson) -> bool {
             && o.name == j.name
             && o.workflow == j.workflow
             && o.conclusion != "SKIPPED"
-            && o.run().is_some_and(|newer| newer > run)
+            && o.run(repo).is_some_and(|newer| newer > run)
     })
 }
 
-/// The checks of `list`, each with what it was read from: what was cancelled marked so, and left
+/// The checks of `list`, those of the pull request at `pr`, each with what it was read from: what was cancelled marked so, and left
 /// out where a newer run took its place.
 pub(crate) fn checks<'a>(
+    pr: &str,
     list: &'a [CheckJson],
     run_cancelled: RunCancelled,
 ) -> Vec<(Check, &'a CheckJson)> {
+    let repo = repo_of(pr).unwrap_or_default();
     list.iter()
         .filter_map(|j| {
             let mut c = check(j)?;
-            if sums_up(list, j, run_cancelled) {
+            if sums_up(&repo, list, j, run_cancelled) {
                 c.state = CheckState::Skipped;
                 c.cancelled = true;
             }
-            (!c.cancelled || !superseded(list, j)).then_some((c, j))
+            (!c.cancelled || !superseded(&repo, list, j)).then_some((c, j))
         })
         .collect()
 }
@@ -184,6 +196,7 @@ mod tests {
     use super::super::{Card, CheckState, Kind, Phase, PrView, failing, pr_from_view};
     use super::*;
 
+    const PR: &str = "https://github.com/acme/web/pull/9";
     const DAY: &str = "2026-12-22T";
 
     /// A check run as `gh pr view --json statusCheckRollup` gives it; times as `HH:MM:SS`.
@@ -214,7 +227,7 @@ mod tests {
 
     fn read_when(checks: &[String], run_cancelled: bool) -> Card {
         let view: PrView = serde_json::from_str(&format!(
-            r#"{{"number": 9, "state": "OPEN", "mergeable": "MERGEABLE", "headRefName": "feat",
+            r#"{{"number": 9, "url": "https://github.com/Acme/web/pull/9", "state": "OPEN", "mergeable": "MERGEABLE", "headRefName": "feat",
                 "baseRefName": "main", "statusCheckRollup": [{}]}}"#,
             checks.join(",")
         ))
@@ -470,7 +483,7 @@ mod tests {
         let asked = std::cell::RefCell::new(vec![]);
         let read = |answers: &dyn Fn(&str) -> Option<bool>| {
             asked.borrow_mut().clear();
-            checks(&list, &|l| {
+            checks(PR, &list, &|l| {
                 asked.borrow_mut().push(l.to_string());
                 answers(l)
             })
@@ -489,7 +502,7 @@ mod tests {
 
         // An ordinary failure asks nothing.
         let plain = parse(&[("t", "FAILURE", "05:00:00", "05:01:00")]);
-        checks(&plain, &|_| panic!("nothing was cancelled"));
+        checks(PR, &plain, &|_| panic!("nothing was cancelled"));
         let args = notes_args("https://github.com/acme/web/actions/runs/7/job/42?pr=9").unwrap();
         assert_eq!(args[1], "repos/acme/web/check-runs/42/annotations");
         assert_eq!(args[3], "github.com");
@@ -501,6 +514,26 @@ mod tests {
     }
 
     #[test]
+    fn a_link_to_another_host_or_repository_is_never_asked_about() {
+        for (from, to) in [
+            ("https://github.com/", "https://github.com.example.net/"),
+            ("https://github.com/", "https://github.com@example.net/"),
+            ("/acme/", "/someone/"),
+            ("/web/", "/other/"),
+        ] {
+            let mut list = parse(&[
+                ("test", "CANCELLED", "05:00:00", "05:09:30"),
+                ("sum", "FAILURE", "05:09:40", "05:09:42"),
+            ]);
+            for j in &mut list {
+                j.details_url = j.details_url.replace(from, to);
+            }
+            let read = checks(PR, &list, &|l| panic!("asked about {l}"));
+            assert_eq!(read[1].0.state, CheckState::Fail, "{to}");
+        }
+    }
+
+    #[test]
     fn a_job_cancelled_by_itself_in_a_run_that_goes_on_hides_no_failure() {
         let mut list = parse(&[
             ("preview", "CANCELLED", "05:00:00", "05:09:30"),
@@ -508,7 +541,7 @@ mod tests {
             ("lint", "FAILURE", "05:11:00", "05:12:00"),
         ]);
         let fails = |list: &[CheckJson]| {
-            checks(list, &|_| Some(true))
+            checks(PR, list, &|_| Some(true))
                 .iter()
                 .any(|(c, _)| c.state == CheckState::Fail)
         };

@@ -580,7 +580,7 @@ pub fn failure_report(card: &Card, gh_path: Option<&Path>) -> Option<Vec<FailedC
     let view: View = serde_json::from_slice(&out.stdout).ok()?;
     let mut failed = vec![];
     let run_cancelled = pr_card::cancelled::ask_gh(gh_path, &dir);
-    let checks = pr_card::cancelled::checks(&view.checks, &run_cancelled);
+    let checks = pr_card::cancelled::checks(&pr, &view.checks, &run_cancelled);
     for (check, j) in checks {
         if check.state != CheckState::Fail {
             continue;
