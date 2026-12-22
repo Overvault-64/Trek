@@ -84,6 +84,7 @@ import dev.trek.mobile.R
 import dev.trek.mobile.model.ComposerRules
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
+import dev.trek.mobile.ui.form.placeholder
 
 /**
  * The floating glass composer under a thread, as Trek on iPhone draws it. + attaches photos (and,
@@ -190,7 +191,8 @@ fun Composer(
                     )
                     DictationWave(voice.levels, Modifier.padding(top = 4.dp).fillMaxWidth().height(22.dp))
                 } else Box(contentAlignment = Alignment.CenterStart) {
-                    if (text.isEmpty()) Text(placeholder, color = c.muted, style = TrekType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // The system's placeholder grey, as the iPhone's field draws it, in every look.
+                    if (text.isEmpty()) Text(placeholder, color = c.placeholder, style = TrekType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     BasicTextField(
                         shown, { field = it; if (it.text != text) onText(it.text) },
                         // Named by the placeholder while empty; once typed, TalkBack reads the words.

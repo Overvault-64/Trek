@@ -145,6 +145,9 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("sharing", Tab.Threads, thread("t-wrap")),
             Triple("sharing-phone", Tab.Threads, emptyList()),
             Triple("look-console", Tab.Threads, emptyList()),
+            // A thread in Console's look and at the largest text, under the iPhone's names (appearance/).
+            Triple("look-console-thread", Tab.Threads, thread("t-flaky")),
+            Triple("text-xxLarge-thread", Tab.Threads, thread("t-flaky")),
             Triple("look-journal", Tab.Threads, thread("t-markdown")),
             Triple("look-alpenglow", Tab.Threads, emptyList()),
             Triple("look-alpenglow-thread", Tab.Threads, thread("t-markdown")),
@@ -199,6 +202,8 @@ class ScreenShots(private val name: String, private val mode: String) {
         private val settings: Map<String, Map<String, String>> = mapOf(
             "appearance-own" to mapOf(AppearanceKey.BACKGROUND to "builtin:dawn", AppearanceKey.TEXT_SIZE to "xLarge"),
             "look-console" to mapOf(AppearanceKey.TREK_THEME to "console"),
+            "look-console-thread" to mapOf(AppearanceKey.TREK_THEME to "console"),
+            "text-xxLarge-thread" to mapOf(AppearanceKey.TEXT_SIZE to "xxLarge"),
             "look-journal" to mapOf(AppearanceKey.TREK_THEME to "journal"),
             "look-alpenglow" to mapOf(AppearanceKey.TREK_THEME to "alpenglow", AppearanceKey.BACKGROUND to "builtin:paintings/matterhorn"),
             "look-alpenglow-thread" to mapOf(AppearanceKey.TREK_THEME to "alpenglow", AppearanceKey.BACKGROUND to "builtin:paintings/matterhorn"),

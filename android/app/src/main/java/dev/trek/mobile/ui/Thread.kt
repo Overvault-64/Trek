@@ -636,27 +636,19 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 if (side != null) GlassCircle(R.drawable.ic_xmark, "Done", side.close, Modifier.testTag("side-close"))
                 else GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back"))
             },
-            middle = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
-                    Text(
-                        t?.title?.ifEmpty { "New thread" } ?: "Thread", style = TrekType.headline, color = c.text,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                    )
-                    val sub = when {
-                        side != null -> listOfNotNull("Side chat", t?.model_label).joinToString(" · ")
-                        t?.parent_id != null -> listOfNotNull("Sub-agent", t.model_label).joinToString(" · ")
-                        else -> listOfNotNull(t?.project?.takeIf { !it.isNone }?.name?.ifEmpty { null }, t?.branch).joinToString(" · ")
-                    }
-                    if (sub.isNotEmpty()) Text(
-                        sub, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                    )
-                }
-            },
+            middleTitle = t?.title?.ifEmpty { "New thread" } ?: "Thread",
+            middleSubtitle = when {
+                side != null -> listOfNotNull("Side chat", t?.model_label).joinToString(" · ")
+                t?.parent_id != null -> listOfNotNull("Sub-agent", t.model_label).joinToString(" · ")
+                else -> listOfNotNull(t?.project?.takeIf { !it.isNone }?.name?.ifEmpty { null }, t?.branch).joinToString(" · ")
+            }.ifEmpty { null },
             trailing = {
                 // In its sheet: another side chat started. Beside a thread: Git, and its menu.
                 if (side != null) GlassCircle(R.drawable.ic_square_and_pencil, "New side chat", side.startNew, Modifier.testTag("side-new"))
                 else {
                     if (gitThread != null) GitButton(gitThread.git?.changed ?: 0, onClick = { gitOpen = true })
+                    // Apart, as the iPhone's fixed spacer keeps them: 12 between.
+                    if (gitThread != null && offersSide) Spacer(Modifier.width(4.dp))
                     if (offersSide) ThreadMenuButton(onSideChat = { sideAsk = "" })
                 }
             },

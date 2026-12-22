@@ -85,6 +85,9 @@ val TrekColors.disclosure: Color get() = if (dark) Color(0xFF5A5A5E) else Color(
 /** A section's name: the system's secondary label. */
 val TrekColors.sectionName: Color get() = if (dark) Color(0xFF91939E) else Color(0xFF85858B)
 
+/** Words under a title: the system's secondary label (a thread's project and branch under its name). */
+val TrekColors.secondaryLabel: Color get() = if (dark) Color(0x99EBEBF5) else Color(0x993C3C43)
+
 /** What removes something: the system's red. */
 val TrekColors.destructive: Color get() = if (dark) Color(0xFFFF4245) else Color(0xFFFF383C)
 

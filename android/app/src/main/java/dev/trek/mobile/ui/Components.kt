@@ -183,6 +183,12 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
  */
 fun sym(points: Float, factor: Float = 1.2f): Dp = (points * factor).dp
 
+/**
+ * A Lucide icon's box at an iPhone point size: the iPhone's custom symbols (`TrekSymbol`) draw a
+ * Lucide unit at 4.5% of the size, so the 24-unit drawable is 1.08 times the size across.
+ */
+fun lucide(points: Float): Dp = (points * 1.08f).dp
+
 /** A bar button's symbol: 17 points at iOS's large image scale, as its toolbars draw them. */
 const val BarSymbol = 17f * 1.27f
 
