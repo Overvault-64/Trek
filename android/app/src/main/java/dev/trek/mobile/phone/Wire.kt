@@ -53,7 +53,7 @@ internal fun JsonObject.objects(key: String): List<JsonObject>? = (this[key] as?
 internal fun JsonObject.texts(key: String): List<String>? = (this[key] as? JsonArray)?.mapNotNull { it.text() }
 
 /** A provider's failure, in words for the transcript. */
-class PhoneProviderError(message: String) : Exception(message) {
+open class PhoneProviderError(message: String) : Exception(message) {
     override val message: String get() = super.message!!
 }
 
