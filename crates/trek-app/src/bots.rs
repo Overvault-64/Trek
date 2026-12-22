@@ -4322,15 +4322,24 @@ impl BotsView {
         let lineup = scene::Lineup {
             about: self.card_pal,
         };
-        v_flex()
+        let side = if self.narrow() {
+            self.form_margin()
+        } else {
+            px(40.)
+        };
+        // In the middle while there's room. Taller than its room (a short window, the cards in
+        // one column, a large zoom) it scrolls from the row down to the buttons, rather than
+        // lose both past its edges.
+        let page = v_flex()
             .id("bots-empty")
             .test_support()
-            .flex_1()
-            .min_w_0()
+            .w_full()
+            .min_h_full()
             .items_center()
             .justify_center()
             .gap(px(12.))
-            .px(px(40.))
+            .px(side)
+            .py(px(16.))
             .child(lineup)
             .child(
                 div()
@@ -4369,7 +4378,16 @@ impl BotsView {
                                 this.start_connecting(window, cx)
                             })),
                     ),
-            )
+            );
+        div()
+            .id("bots-empty-page")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(page)
             .into_any_element()
     }
 }
