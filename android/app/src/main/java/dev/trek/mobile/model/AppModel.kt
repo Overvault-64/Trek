@@ -341,7 +341,7 @@ class AppModel(
     suspend fun ask(hostId: String, message: ClientMessage, timeoutMs: Long = 30_000): ServerMessage.Reply {
         val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
         return conn.request(message, timeoutMs) as? ServerMessage.Reply
-            ?: throw RequestFailed("The computer answered something else. Update Trek on it.")
+            ?: throw RequestFailed("The computer answered something else. Update Trek on it.", RequestFailed.UNREADABLE)
     }
 
     /**
@@ -384,7 +384,7 @@ class AppModel(
 
     /** A computer's Bots and Connections, shared by the pages about them. */
     fun integrations(hostId: String): Integrations = integrations.getOrPut(hostId) {
-        Integrations(hostId, { message, timeout -> ask(hostId, message, timeout) }, { takesSecrets(hostId) }, scope)
+        Integrations(hostId, { message, timeout -> ask(hostId, message, timeout) }, { takesSecrets(hostId) }, scope, { Dispatchers.Main.immediate })
     }
 
     /** A key typed here may go to this computer: over an encrypted link, or to the demo, on this phone. */

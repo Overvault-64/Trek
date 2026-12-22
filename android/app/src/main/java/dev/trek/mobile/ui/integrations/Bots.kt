@@ -156,7 +156,7 @@ fun BotPage(model: AppModel, nav: Nav, hostId: String, botId: String) {
     val asked by state.bots.collectAsStateWithLifecycle()
     val doing by state.doing.collectAsStateWithLifecycle()
     var key by remember { mutableStateOf("") }
-    val busy = doing["bot-$botId"]?.busy == true
+    val busy = doing["bot-$botId"]?.busy == true || doing["remove-$botId"]?.busy == true
     var removing by remember { mutableStateOf(false) }
     val list = asked.value
     val bot = list?.bots?.firstOrNull { it.id == botId }
@@ -165,13 +165,14 @@ fun BotPage(model: AppModel, nav: Nav, hostId: String, botId: String) {
     // Answers keep arriving while the page is open.
     WhileShown(hostId) {
         while (true) {
-            if (state.doing.value["bot-$botId"]?.busy != true) state.loadBots()
+            if (state.doing.value["bot-$botId"]?.busy != true && state.doing.value["remove-$botId"]?.busy != true) state.loadBots()
             delay(5_000)
         }
     }
     DisposableEffect(Unit) { onDispose { key = "" } }
 
-    fun act(action: BotAction, then: () -> Unit = {}) = state.startOrSay(model, "bot-$botId") {
+    /** `name`: Remove has its own, so one confirmed while another is under way still goes. */
+    fun act(action: BotAction, name: String = "bot-$botId", then: () -> Unit = {}) = state.startOrSay(model, name) {
         state.act(action)
         then()
     }
@@ -227,7 +228,7 @@ fun BotPage(model: AppModel, nav: Nav, hostId: String, botId: String) {
         }
         section(key = "remove") { action("Remove bot", destructive = true, tag = "remove-bot") { removing = true } }
     }
-    if (removing && bot != null) Confirm("Remove ${bot.name}?", null, "Remove", { removing = false }) { act(BotAction.Remove(bot.id)) { nav.close(place(Places.BOT, hostId, botId)) } }
+    if (removing && bot != null) Confirm("Remove ${bot.name}?", null, "Remove", { removing = false }) { act(BotAction.Remove(bot.id), "remove-$botId") { nav.close(place(Places.BOT, hostId, botId)) } }
 }
 
 private const val TURN_OFF = "turn-off-muse"

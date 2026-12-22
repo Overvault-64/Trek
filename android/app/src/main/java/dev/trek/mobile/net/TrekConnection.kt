@@ -105,6 +105,8 @@ class RequestFailed(message: String, val code: String? = null) : Exception(messa
     companion object {
         /** The request went out but no reply came: the computer may have acted on it. */
         const val UNSURE = "unsure"
+        /** An answer came that this app can't read: asking again gets the same. */
+        const val UNREADABLE = "unreadable"
     }
 }
 
