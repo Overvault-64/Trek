@@ -140,7 +140,10 @@ class ScreenShots(private val name: String, private val mode: String) {
             "feedback-report" to { onNodeWithTag("feedback-summary").performClick(); end() },
             "connections-list-end" to { end() },
             "connections-account-end" to { end() },
-            "connections-code" to { onNodeWithTag("sign-in").performClick() },
+            "connections-code" to {
+                onNodeWithTag("sign-in").performClick()
+                waitUntil(5_000) { onAllNodesWithTag("sign-in-code").fetchSemanticsNodes().isNotEmpty() }
+            },
             "bots-remove" to { onNodeWithTag("remove-bot").performClick() },
             "bots-muse-end" to { end() },
             "bots-hire" to { onNodeWithTag("role-lead").performClick() },

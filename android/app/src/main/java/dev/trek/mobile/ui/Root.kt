@@ -14,6 +14,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.LaunchedEffect
 import dev.trek.mobile.model.ArtStyle
 import dev.trek.mobile.model.ArtSurface
+import dev.trek.mobile.ui.theme.Trek
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -164,7 +165,11 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                 }
                 // Art edge to edge goes on under the bar, as on the iPhone.
                 val ground = when (tab) { Tab.Threads -> ArtSurface.THREAD_LIST; Tab.Basecamp, Tab.Notes -> ArtSurface.PANE; else -> null }
-                if (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL) BottomFade(TabBarRoom + NewThreadRoom)
+                if (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL) {
+                    // Settings, and the pages opened over a tab, stand on the lists' own ground.
+                    val listed = tab == Tab.Settings || pages.getValue(tab).stack.isNotEmpty()
+                    BottomFade(TabBarRoom + NewThreadRoom, if (listed) Trek.colors.sidebar else Trek.colors.window)
+                }
                 TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
                 NewThreadPill(working, waiting, onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
             }

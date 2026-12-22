@@ -37,6 +37,7 @@ import dev.trek.mobile.proto.wireJson
 import dev.trek.mobile.ui.integrations.added
 import dev.trek.mobile.ui.integrations.line
 import dev.trek.mobile.ui.integrations.spoken
+import java.net.BindException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -50,6 +51,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
@@ -216,10 +218,14 @@ class ConnectionSignInTest {
         val went = mac.it.signInHere(ConnectionAction.SignIn("notion"), Browser { awaitCancellation() }, limitMs = 300)
         assertTrue(went.why!!.contains("five minutes"))
         assertEquals(PhoneSignInStep.Cancel(7), mac.steps.last())
-        // And its port is let go.
-        val next = LoopbackListener("/callback") { true }
-        assertEquals(port, next.start(port))
-        next.stop()
+        // And its port is let go: once the thread that listened there has returned, a moment later.
+        val again = withTimeoutOrNull(1_000) {
+            while (true) {
+                val next = LoopbackListener("/callback") { true }
+                try { return@withTimeoutOrNull next.start(port).also { next.stop() } } catch (_: BindException) { delay(20) }
+            }
+        }
+        assertEquals(port, again)
     }
 
     @Test fun aPageThatCantBeShownSaysWhy() = runBlocking {

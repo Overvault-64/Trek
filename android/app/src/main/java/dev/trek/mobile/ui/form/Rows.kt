@@ -30,8 +30,10 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
@@ -96,6 +98,17 @@ import kotlinx.coroutines.launch
 /** Where a row's words start after its 30dp tile. */
 val AfterTile = 16.dp + 30.dp + 12.dp
 
+/** Where the words start after a plain symbol (`Label` in a list on the iPhone). */
+val AfterSymbol = 16.dp + 24.dp + 16.dp
+
+/** That symbol, with the room before the words. */
+@Composable
+fun LabelSymbol(icon: Int, tint: Color) {
+    Box(Modifier.padding(end = 16.dp).width(24.dp), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), null, tint = tint, modifier = Modifier.requiredSize(25.dp))
+    }
+}
+
 /** A row's symbol on a neutral tile: colour is kept for status, never for decoration. */
 @Composable
 fun SettingsTile(icon: Int, tint: Color? = null) {
@@ -147,7 +160,7 @@ fun RowsScope.words(text: String, key: Any? = null, color: @Composable () -> Col
 fun RowsScope.action(
     title: String, destructive: Boolean = false, enabled: Boolean = true, busy: Boolean = false, opens: Boolean = false,
     key: Any? = null, tag: String? = null, icon: Int? = null, label: String? = null, onClick: () -> Unit,
-) = row(key, if (icon != null) AfterTile else 16.dp, onClick, enabled && !busy, tag, closesAtText = icon != null) {
+) = row(key, if (icon != null) AfterSymbol else 16.dp, onClick, enabled && !busy, tag, closesAtText = icon != null) {
     val c = Trek.colors
     val ink = when {
         !enabled || busy -> c.placeholder
@@ -155,8 +168,7 @@ fun RowsScope.action(
         else -> c.text
     }
     icon?.let {
-        Icon(painterResource(it), null, tint = ink, modifier = Modifier.padding(horizontal = 5.dp).size(20.dp))
-        Spacer(Modifier.width(12.dp))
+        LabelSymbol(it, ink)
     }
     Text(title, style = TrekType.body, color = ink, modifier = Modifier.weight(1f).then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier))
     if (busy) Spinner() else if (opens) Chevron()
@@ -304,9 +316,9 @@ fun RowsScope.mainButton(title: String, busy: Boolean = false, enabled: Boolean 
         val source = remember { MutableInteractionSource() }
         Box(
             Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()
-                .clip(CircleShape).background(if (enabled) c.text else c.text.copy(alpha = 0.12f))
+                .clip(CircleShape).background(if (enabled) c.text else c.text.copy(alpha = 0.4f))
                 .clickable(source, null, enabled && !busy, role = Role.Button, onClick = onClick)
-                .then(if (tag != null) Modifier.testTag(tag) else Modifier).padding(horizontal = 20.dp, vertical = 15.dp),
+                .then(if (tag != null) Modifier.testTag(tag) else Modifier).heightIn(min = 52.dp).padding(horizontal = 20.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(title, style = TrekType.headline, color = if (enabled) c.window else c.muted, modifier = Modifier.alpha(if (busy) 0f else 1f))
