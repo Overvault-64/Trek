@@ -25,6 +25,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.ui.integrations.AddBotPage
+import dev.trek.mobile.ui.integrations.BotPage
+import dev.trek.mobile.ui.integrations.BotsPage
+import dev.trek.mobile.ui.integrations.ConnectBotPage
+import dev.trek.mobile.ui.integrations.HireBotPage
+import dev.trek.mobile.ui.integrations.IntegrationKind
+import dev.trek.mobile.ui.integrations.IntegrationPlace
+import dev.trek.mobile.ui.integrations.MusePage
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 
@@ -36,6 +44,14 @@ import dev.trek.mobile.ui.theme.TrekType
 object Places {
     /** The computer's bots (`IntegrationPlace(kind: .bots)`). */
     const val BOTS = "bots"
+    /** One bot's page, about a computer and the bot. */
+    const val BOT = "bot"
+    /** Muse's page, about a computer. */
+    const val MUSE = "muse"
+    /** Adding a bot to a computer: which kind, then one of Trek's own or one from a platform. */
+    const val ADD_BOT = "add-bot"
+    const val HIRE_BOT = "hire-bot"
+    const val CONNECT_BOT = "connect-bot"
     /** Study mode (`StudyPlace`). */
     const val STUDY = "study"
     /** The computer's connections (`IntegrationPlace` from Settings). */
@@ -45,8 +61,15 @@ object Places {
 /** Draws a [Screen.Place]. A name nobody draws yet shows its bare screen, so nothing crashes. */
 @Composable
 fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
+    val host = place.arg(0)
     when (place.route) {
-        Places.BOTS -> BotsScreen(model, nav)
+        // Not about a computer yet: the one that has bots, or a list to pick from.
+        Places.BOTS -> if (host == null) IntegrationPlace(model, nav, IntegrationKind.Bots) else BotsPage(model, nav, host)
+        Places.BOT -> BotPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
+        Places.MUSE -> MusePage(model, nav, host.orEmpty())
+        Places.ADD_BOT -> AddBotPage(model, nav, host.orEmpty())
+        Places.HIRE_BOT -> HireBotPage(model, nav, host.orEmpty())
+        Places.CONNECT_BOT -> ConnectBotPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
         Places.STUDY -> StudyScreen(model, nav)
         Places.CONNECTIONS -> ConnectionsScreen(model, nav)
         else -> PushedScreen(place.route, onBack = nav::pop) {}
@@ -55,7 +78,7 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
 
 /** What a place is, in a line, and its symbol (the iPhone's `IntegrationKind` and `StudySessions`). */
 enum class PlaceKind(val route: String, val title: String, val icon: Int, val summary: String) {
-    Bots(Places.BOTS, "Bots", R.drawable.lucide_bot, "Telegram, MausBot, Manus and Trek's own"),
+    Bots(Places.BOTS, "Bots", R.drawable.trek_bots, "Telegram, MausBot, Manus and Trek's own"),
     Study(Places.STUDY, "Study", R.drawable.lucide_graduation_cap, "Learn, practise, take a quiz or solve a problem, with a tutor"),
     Connections(Places.CONNECTIONS, "Connections", R.drawable.lucide_waypoints, "Google Workspace, Microsoft 365, GitHub and more"),
 }

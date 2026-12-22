@@ -52,7 +52,7 @@ class HomeShots(private val name: String, private val mode: String) {
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-{1}")
         fun cases() = states.keys.flatMap { listOf(arrayOf<Any>(it, "light"), arrayOf<Any>(it, "dark")) }
 
-        private const val ROW = "row-t-ratelimit"
+        private const val ROW = "row-t-flaky"
         private fun ComposeContentTestRule.menu() = onNodeWithTag(ROW).performTouchInput { longClick() }
 
         /** Name, and the touches that lead there. A name with "status" opens the list by status. */
@@ -62,6 +62,8 @@ class HomeShots(private val name: String, private val mode: String) {
             "list-status-end" to { repeat(3) { onNodeWithTag("thread-list").performTouchInput { swipeUp() } } },
             "list-settled" to {
                 onNodeWithTag("thread-list").performScrollToNode(hasTestTag("section-Settled"))
+                // Up from behind the New thread pill, which would take the tap.
+                onNodeWithTag("thread-list").performTouchInput { swipeUp() }
                 onNodeWithTag("section-Settled").performClick()
                 waitForIdle()
                 onNodeWithTag("thread-list").performTouchInput { swipeUp() }

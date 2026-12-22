@@ -31,9 +31,13 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private val lock = Any()
     private var data = DemoData(System.currentTimeMillis())
     private var reads = DemoReads(data)
+    private var subAgents = DemoSubAgents(data.now)
+    private val study = DemoStudy(data)
+    private val integrations = DemoIntegrations(System.currentTimeMillis())
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
     private var made = 0
+    private var vizRunning = false
 
     override fun start() {
         synchronized(lock) {
@@ -45,7 +49,11 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             delay(150)
             listener.onState(ConnectionState.Connected(ADDRESS))
             listener.onWelcome(HostInfo(ID, data.host, "0.4.82"), ADDRESS, emptyList(), FEATURES)
-            synchronized(lock) { deliver(ServerMessage.Snapshot(data.threads.toList(), data.projects, data.agents, emptyList())) }
+            synchronized(lock) {
+                // Sub-agents' threads aren't listed: they come as unlisted rows, as a computer sends them.
+                val (unlisted, listed) = data.threads.partition { it.parent_id != null }
+                deliver(ServerMessage.Snapshot(listed, data.projects, data.agents, unlisted))
+            }
         }
     }
 
@@ -90,6 +98,12 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
                 ServerMessage.Transcript(null, m.threadId, true, seqOf(m.threadId), all, false)
             }
             deliver(reply)
+            // The chart still being written goes on once someone looks.
+            val viz = data.vizStream?.first
+            if (viz != null && !vizRunning && data.items[m.threadId].orEmpty().any { it.id == viz }) {
+                vizRunning = true
+                later(m.threadId, 800) { streamViz(m.threadId) }
+            }
             reply
         }
         is ClientMessage.TranscriptBefore -> ServerMessage.TranscriptPage(null, m.threadId, emptyList(), false)
@@ -110,6 +124,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         }
         is ClientMessage.Interrupt -> {
             turns.remove(m.threadId)?.forEach { it.cancel() }
+            vizRunning = false
             append(m.threadId, data.notice("Interrupted"))
             update(m.threadId) { it.copy(run_state = "idle", activity = null, working_since = null) }
             ack(m.threadId)
@@ -118,6 +133,13 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         is ClientMessage.Answer -> answerRequest(m)
         is ClientMessage.Usage -> reads.usage()
         is ClientMessage.Search -> reads.search(m.query)
+        is ClientMessage.SubAgent ->
+            reads.reply("sub_agent", subAgents.log(m.threadId, m.callId) ?: throw RequestFailed("No such sub-agent", "not_found"))
+        is ClientMessage.SubAgentAction -> {
+            val log = subAgents.act(m.threadId, m.callId, m.action, m.text)
+            if (m.action == "stop") subAgentStopped(m.threadId, m.callId, log.link)
+            reads.reply("sub_agent", log)
+        }
         is ClientMessage.Basecamp -> reads.basecamp(m.range)
         is ClientMessage.Notes -> reads.notes()
         is ClientMessage.GetNote -> reads.note(m.noteId)
@@ -146,7 +168,15 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             ack(t.id)
         }
         is HomeMessage.Act -> act(m.threadId, m.action)
-        else -> throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+        else -> integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+    }
+
+    /** One of an agent's own sub-agents was stopped: its row and its parent's at-work card say so. */
+    private fun subAgentStopped(tid: String, call: String, link: dev.trek.mobile.proto.SubAgentLink) {
+        data.items[tid]?.firstOrNull { it.kind == "tool" && it.call_id == call }?.let {
+            replace(tid, it.copy(status = "failed", sub_agent = link, output = "Stopped by the user."))
+        }
+        update(tid) { t -> t.copy(sub_agents = t.sub_agents?.map { if (it.call_id == call) it.copy(state = "stopped") else it }) }
     }
 
     private fun act(tid: String, action: ThreadAction): ServerMessage {
@@ -199,6 +229,14 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private fun ack(threadId: String?) = ServerMessage.Ack(null, threadId, null, JsonObject(emptyMap()))
 
     private fun newThread(m: ClientMessage.NewThread): ServerMessage {
+        if (m.study != null) {
+            val t = study.start("t-study-${++made}", m, System.currentTimeMillis())
+            data.threads.add(0, t)
+            deliver(ServerMessage.Thread(t))
+            append(t.id, data.user(m.text, t.updated_at))
+            respond(t.id, m.text)
+            return ack(t.id)
+        }
         val id = "t-new-${++made}"
         val agent = data.agents.firstOrNull { it.key == m.agent } ?: data.agents[0]
         val model = m.model ?: agent.default_model
@@ -273,8 +311,27 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         return ack(tid)
     }
 
+    /** The visualizations thread's last answer arrives a few characters at a time, its chart drawing in as it comes. */
+    private fun streamViz(tid: String) {
+        val (iid, rest) = data.vizStream ?: return
+        val item = data.items[tid]?.firstOrNull { it.id == iid } ?: return
+        if (rest.isEmpty()) return
+        val text = item.text.orEmpty() + rest.removeAt(0)
+        val done = rest.isEmpty()
+        replace(tid, item.copy(text = text, streaming = !done))
+        if (done) {
+            data.vizStream = null
+            append(tid, data.turnEnd(9, System.currentTimeMillis()))
+            turns.remove(tid)
+            update(tid) { it.copy(run_state = "idle", activity = null, working_since = null) }
+        } else {
+            later(tid, 90) { streamViz(tid) }
+        }
+    }
+
     /** A short turn: a thought, a look around, then an answer. */
     private fun respond(tid: String, text: String, after: String? = null) {
+        study.reply(tid)?.let { tutor -> return later(tid, 1_600) { finish(tid, tutor, 3) } }
         later(tid, 1_000) {
             append(tid, data.reasoning("The user wants: ${text.take(80)}. Let me look at the relevant code first."))
             update(tid) { it.copy(activity = "Reading files") }
@@ -346,7 +403,9 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         val i = data.threads.indexOfFirst { it.id == tid }
         if (i < 0) return
         data.threads[i] = change(data.threads[i])
-        deliver(ServerMessage.Thread(data.threads[i]))
+        // A sub-agent's row is no list's: it goes as an unlisted row.
+        val t = data.threads[i]
+        deliver(if (t.parent_id == null) ServerMessage.Thread(t) else ServerMessage.Unlisted(t))
     }
 
     private fun deliver(m: ServerMessage) = listener.onMessage(m)
@@ -355,7 +414,9 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "snooze", "mark_unread", "delete", "regenerate_title")
+        val FEATURES = listOf(
+            "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
+        )
 
         private val BETTER_TITLES = mapOf(
             "t-flaky" to "Add streak days to users", "t-ratelimit" to "Rate-limit logins per IP and account",

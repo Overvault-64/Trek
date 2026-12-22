@@ -1,16 +1,23 @@
 package dev.trek.mobile.shots
 
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
-import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.Sealer
+import dev.trek.mobile.ui.Places
 import dev.trek.mobile.ui.Screen
 import dev.trek.mobile.ui.Tab
 import dev.trek.mobile.ui.TrekRoot
+import dev.trek.mobile.ui.place
 import dev.trek.mobile.ui.theme.TrekTheme
 import java.io.File
 import java.nio.file.Files
@@ -36,6 +43,7 @@ import org.robolectric.annotation.GraphicsMode
  * A screen of yours: add one line to [screens]. It opens in the app as it is, tab bar included.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
+@OptIn(ExperimentalRoborazziApi::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class ScreenShots(private val name: String, private val mode: String) {
@@ -63,7 +71,46 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("markdown", Tab.Threads, thread("t-markdown")),
             Triple("changes", Tab.Threads, thread("t-wrap")),
             Triple("failed", Tab.Threads, thread("t-vite")),
+            bots("bots-list"),
+            bots("bots-list-end"),
+            bots("bots-detail", bot("bot-lead")),
+            bots("bots-detail-paused", bot("bot-scout")),
+            bots("bots-detail-key", bot("bot-manus")),
+            bots("bots-detail-answer", bot("bot-routine")),
+            bots("bots-remove", bot("bot-lead")),
+            bots("bots-muse", place(Places.MUSE, DemoHost.ID)),
+            bots("bots-muse-end", place(Places.MUSE, DemoHost.ID)),
+            bots("bots-add", addBot),
+            bots("bots-hire", addBot, place(Places.HIRE_BOT, DemoHost.ID)),
+            bots("bots-hire-end", addBot, place(Places.HIRE_BOT, DemoHost.ID)),
+            bots("bots-connect", addBot, place(Places.CONNECT_BOT, DemoHost.ID, "telegram")),
+            bots("bots-connect-code", addBot, place(Places.CONNECT_BOT, DemoHost.ID, "mausbot")),
+            Triple("study-start", Tab.Basecamp, listOf(place(Places.STUDY))),
+            Triple("study-start-end", Tab.Basecamp, listOf(place(Places.STUDY))),
+            Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn", DemoHost.ID))),
+            Triple("study-session", Tab.Basecamp, listOf(place(Places.STUDY)) + thread("t-study-ratios")),
         )
+
+        private val addBot get() = place(Places.ADD_BOT, DemoHost.ID)
+        private fun bot(id: String) = place(Places.BOT, DemoHost.ID, id)
+        private fun bots(name: String, vararg pages: Screen.Place) =
+            Triple(name, Tab.Basecamp, listOf(place(Places.BOTS)) + pages)
+
+        /** What's done on a screen once it's up, before its picture: by name, for those that need it. */
+        private val acts: Map<String, ComposeContentTestRule.() -> Unit> = mapOf(
+            "bots-list-end" to { end() },
+            "study-start-end" to { end() },
+            "bots-remove" to { onNodeWithTag("remove-bot").performClick() },
+            "bots-muse-end" to { end() },
+            "bots-hire" to { onNodeWithTag("role-lead").performClick() },
+            "bots-hire-end" to { onNodeWithTag("role-lead").performClick(); end() },
+            "bots-connect-code" to { onNodeWithTag("check").performClick() },
+        )
+
+        private fun ComposeContentTestRule.end() {
+            waitForIdle()
+            repeat(4) { onNodeWithTag("form-list").performTouchInput { swipeUp() } }
+        }
     }
 
     @get:Rule val compose = createComposeRule()
@@ -90,11 +137,17 @@ class ScreenShots(private val name: String, private val mode: String) {
         compose.setContent { TrekTheme { TrekRoot(model, startTab = tab, start = start) } }
         // The demo answers after a moment, as a computer would; then the screen asks for its own.
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
-        repeat(8) {
+        settle(8)
+        acts[name]?.let { act -> compose.act(); settle(4) }
+        // The whole screen, so a dialog over the app is in it too.
+        captureScreenRoboImage("build/outputs/roborazzi/$name-$mode.png")
+    }
+
+    private fun settle(times: Int) {
+        repeat(times) {
             Thread.sleep(150)
             compose.mainClock.advanceTimeBy(250)
         }
         compose.waitForIdle()
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name-$mode.png")
     }
 }

@@ -101,6 +101,9 @@ data class ThreadUi(
     val loadingEarlier: Boolean = false,
 )
 
+/** A short message over the screen in front. */
+data class Shown(val text: String, val error: Boolean)
+
 data class UiState(
     val hosts: List<HostUi> = emptyList(),
     val threads: List<HostThread> = emptyList(),
@@ -128,6 +131,8 @@ class AppModel(
     private val deviceName: () -> String,
     /** Whether the demo was left on when the app last ran. */
     private val demoFlag: DemoFlag = DemoFlag.InMemory(),
+    /** Services' logos and bots' pictures, as the computers draw them. */
+    val icons: IconStore = IconStore(null),
 ) {
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -340,7 +345,7 @@ class AppModel(
     suspend fun ask(hostId: String, message: ClientMessage, timeoutMs: Long = 30_000): ServerMessage.Reply {
         val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
         return conn.request(message, timeoutMs) as? ServerMessage.Reply
-            ?: throw RequestFailed("The computer answered something else. Update Trek on it.")
+            ?: throw RequestFailed("The computer answered something else. Update Trek on it.", RequestFailed.UNREADABLE)
     }
 
     /**
@@ -379,6 +384,25 @@ class AppModel(
         }
     }
 
+    private val integrations = java.util.concurrent.ConcurrentHashMap<String, Integrations>()
+
+    /** A computer's Bots and Connections, shared by the pages about them. */
+    fun integrations(hostId: String): Integrations = integrations.getOrPut(hostId) {
+        Integrations(hostId, { message, timeout -> ask(hostId, message, timeout) }, { takesSecrets(hostId) }, scope, { Dispatchers.Main.immediate })
+    }
+
+    /** A key typed here may go to this computer: over an encrypted link, or to the demo, on this phone. */
+    fun takesSecrets(hostId: String): Boolean =
+        hostId == DemoHost.ID || _ui.value.hosts.firstOrNull { it.hostId == hostId }?.encrypted == true
+
+    // Said over whatever is in front: something done, or (error) something that went wrong.
+    private val _shown = Channel<Shown>(8, BufferOverflow.DROP_OLDEST)
+    val shown: Flow<Shown> = _shown.receiveAsFlow()
+
+    fun show(text: String, error: Boolean = false) {
+        _shown.trySend(Shown(text, error))
+    }
+
     /** A note's words left unsaved as its screen went: saved from the app's own scope. */
     fun saveNoteLater(hostId: String, noteId: String, body: String) {
         scope.launch {
@@ -400,6 +424,18 @@ class AppModel(
         if (_ui.value.threads.none { it.key == row.key }) _ui.update { it.copy(unlisted = it.unlisted + (row.key to row)) }
     }
 
+    /** What the agent's own sub-agent started by [callId] in thread [key] has done so far. */
+    suspend fun subAgent(key: String, callId: String): dev.trek.mobile.proto.SubAgentView {
+        val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return ask(hostId, ClientMessage.SubAgent(threadId, callId)).read()
+    }
+
+    /** Stops it (`stop`) or sends it [text] (`message`): where it stands after, or the computer's words. */
+    suspend fun steerSubAgent(key: String, callId: String, action: String, text: String? = null): dev.trek.mobile.proto.SubAgentView {
+        val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return ask(hostId, ClientMessage.SubAgentAction(threadId, callId, action, text)).read()
+    }
+
     /** Stops the thread's running turn. Null when the computer took it, else its words. */
     suspend fun interrupt(key: String): String? {
         val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
@@ -417,11 +453,11 @@ class AppModel(
      * even if its screen went meanwhile (so it can't be started twice). `done` gets the key or why not.
      */
     fun newThreadLater(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean,
+        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
         done: (Result<String>) -> Unit,
     ) {
         scope.launch {
-            val result = newThread(hostId, projectId, agent, model, text, worktree)
+            val result = newThread(hostId, projectId, agent, model, text, worktree, study)
             withContext(Dispatchers.Main) {
                 result.onSuccess { keepDraft(NEW_THREAD_DRAFT, "") }
                     .onFailure { notice(it.message ?: "Couldn't start the thread.") }
@@ -435,11 +471,11 @@ class AppModel(
      * default. The new thread's key, or the computer's words.
      */
     suspend fun newThread(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean,
+        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
     ): Result<String> {
         val conn = connections[hostId] ?: return Result.failure(RequestFailed("That computer isn't paired any more."))
         return try {
-            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree), timeoutMs = 180_000)
+            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree, study?.key), timeoutMs = 180_000)
             val id = (reply as? ServerMessage.Ack)?.threadId
                 ?: return Result.failure(RequestFailed("The computer started it but didn't say where. Look for it in the list."))
             Result.success("$hostId:$id")
@@ -823,6 +859,7 @@ class AppModel(
     }
 
     private fun forget(hostId: String) {
+        integrations.remove(hostId)
         connections.remove(hostId)?.stop()
         store.remove(hostId)
         _ui.update { s ->

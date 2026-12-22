@@ -59,10 +59,11 @@ data class TrekColors(
     /** Ember's wash behind what needs you (the Needs you block). */
     val emberWash: Color get() = ember.copy(alpha = 0.08f)
     /** A glass surface's fill: buttons, chips, the bar and the composer float on it. */
-    val glass: Color get() = if (dark) Color(0xFF28303F).copy(alpha = 0.96f) else raised.copy(alpha = 0.94f)
+    // In light, the ground's own grey-white, as the iPhone's glass takes it, not a white disc.
+    val glass: Color get() = if (dark) Color(0xFF28303F).copy(alpha = 0.96f) else sidebar.copy(alpha = 0.94f)
     /** Glass for a button on a card: lets the card's colour through, as the iPhone's material does. */
     val glassOnCard: Color get() = if (dark) text.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.65f)
-    val glassRim: Color get() = text.copy(alpha = 0.10f)
+    val glassRim: Color get() = text.copy(alpha = if (dark) 0.10f else 0.13f)
 
     /** A project's badge (desktop `trek_palette::project_rgb`). */
     fun project(hue: Int): Color {

@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,7 +93,7 @@ fun Modifier.pressable(source: MutableInteractionSource, small: Boolean = false)
 }
 
 /** Trek's glass: a light surface with a faint rim and a soft shadow, for what floats over content. */
-fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false): Modifier = composed {
+fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false, solid: Boolean = false): Modifier = composed {
     val c = Trek.colors
     if (onCard) {
         // A button on a card: the card's colour shows through, with a light shadow.
@@ -99,7 +101,7 @@ fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false): Modifie
             .clip(shape).background(c.glassOnCard).border(0.5.dp, c.glassRim, shape)
     } else {
         this.shadow(if (c.dark) 10.dp else 8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = if (c.dark) 0.35f else 0.12f))
-            .clip(shape).background(c.glass).border(0.5.dp, c.glassRim, shape)
+            .clip(shape).background(if (solid) c.glass.copy(alpha = 1f) else c.glass).border(0.5.dp, c.glassRim, shape)
     }
 }
 
@@ -129,8 +131,8 @@ private fun Capsule(
 
 /** Ember: the action on what needs you, and Send. Dark text on it in both modes. */
 @Composable
-fun EmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
-    Capsule(text, onClick, modifier, enabled, Trek.colors.ember, Trek.colors.onEmber, FontWeight.SemiBold)
+fun EmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: Int? = null) =
+    Capsule(text, onClick, modifier, enabled, Trek.colors.ember, Trek.colors.onEmber, FontWeight.SemiBold, icon)
 
 /** The screen's main button when nothing needs the user: the ink, filled. */
 @Composable
@@ -142,10 +144,19 @@ fun InkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
 fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color? = null, icon: Int? = null) =
     Capsule(text, onClick, modifier, true, null, color ?: Trek.colors.text, FontWeight.Normal, icon)
 
+/**
+ * An iPhone symbol's size here: its points times its drawing's factor, from the icon table (1.2
+ * for most; the wide drawings fill their square side to side, so theirs is larger).
+ */
+fun sym(points: Float, factor: Float = 1.2f): Dp = (points * factor).dp
+
+/** A bar button's symbol: 17 points at iOS's large image scale, as its toolbars draw them. */
+const val BarSymbol = 17f * 1.27f
+
 /** A round glass button for a bar: back, a menu, an action. 44dp, the icon in the ink. */
 @Composable
-fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null) =
-    GlassCircle(label, onClick, modifier) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.size(22.dp)) }
+fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f) =
+    GlassCircle(label, onClick, modifier) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.requiredSize(sym(BarSymbol, factor))) }
 
 /** The same, around a mark of its own. */
 @Composable
@@ -203,10 +214,17 @@ fun ProjectBadge(hue: Int, monogram: String, size: Dp = 18.dp, label: String? = 
     }
 }
 
-/** An agent's own logo, in a rounded square; an agent with none shows the person mark. */
+/** Trek's mark, as drawn on this screen's ground (light or dark, as Trek is set, not only the phone). */
+@Composable
+fun trekMark(): Int = if (Trek.colors.dark) R.drawable.trek_mark_dark else R.drawable.trek_mark
+
+/**
+ * An agent's own logo, in a rounded square; an agent with none shows the person mark. Dark, the
+ * logo's dark version (a black mark drawn white), as Trek is set rather than as the phone is.
+ */
 @Composable
 fun AgentLogo(key: String, size: Dp = 18.dp, modifier: Modifier = Modifier, label: String? = null) {
-    val res = AgentLogos.of(key)
+    val res = AgentLogos.of(key, Trek.colors.dark)
     if (res != null) {
         Image(
             painterResource(res), label,
@@ -243,7 +261,19 @@ object AgentLogos {
         return aliases[key] ?: aliases[id] ?: id
     }
 
-    fun of(key: String): Int? = known[name(key)]
+    private val dark = mapOf(
+        "amp" to R.drawable.logo_amp_dark, "anthropic" to R.drawable.logo_anthropic_dark, "claude-code" to R.drawable.logo_claude_code_dark,
+        "codex" to R.drawable.logo_codex_dark, "cursor" to R.drawable.logo_cursor_dark, "deepseek" to R.drawable.logo_deepseek_dark,
+        "devin" to R.drawable.logo_devin_dark, "droid" to R.drawable.logo_droid_dark, "figma" to R.drawable.logo_figma_dark,
+        "gemini" to R.drawable.logo_gemini_dark, "github-copilot" to R.drawable.logo_github_copilot_dark, "google" to R.drawable.logo_google_dark,
+        "goose" to R.drawable.logo_goose_dark, "grok" to R.drawable.logo_grok_dark, "groq" to R.drawable.logo_groq_dark,
+        "kimi" to R.drawable.logo_kimi_dark, "lmstudio" to R.drawable.logo_lmstudio_dark,
+        "mistral" to R.drawable.logo_mistral_dark, "ollama" to R.drawable.logo_ollama_dark, "openai" to R.drawable.logo_openai_dark,
+        "opencode" to R.drawable.logo_opencode_dark, "openrouter" to R.drawable.logo_openrouter_dark, "pi" to R.drawable.logo_pi_dark,
+        "qwen-code" to R.drawable.logo_qwen_code_dark, "xai" to R.drawable.logo_xai_dark,
+    )
+
+    fun of(key: String, isDark: Boolean = false): Int? = name(key).let { if (isDark) dark[it] ?: known[it] else known[it] }
 }
 
 /**
@@ -262,8 +292,8 @@ fun StatusDot(kind: StatusKind, modifier: Modifier = Modifier) {
         StatusKind.DoneUnseen -> Box(m.clip(CircleShape).background(c.done))
         StatusKind.Background -> Box(m.clip(CircleShape).background(c.working))
         StatusKind.Paused -> Box(m.clip(CircleShape).background(c.text))
-        StatusKind.Pinned -> Icon(painterResource(R.drawable.lucide_pin_fill), kind.label, modifier.size(11.dp), tint = c.muted.copy(alpha = 0.8f))
-        StatusKind.Snoozed -> Icon(painterResource(R.drawable.moon_zzz), kind.label, modifier.size(11.dp), tint = c.muted)
+        StatusKind.Pinned -> Icon(painterResource(R.drawable.ic_pin_fill), kind.label, modifier.size(sym(10f)), tint = c.muted.copy(alpha = 0.8f))
+        StatusKind.Snoozed -> Icon(painterResource(R.drawable.ic_moon_zzz), kind.label, modifier.size(sym(11f)), tint = c.muted)
         StatusKind.Idle -> Box(m)
     }
 }
@@ -314,7 +344,7 @@ fun Banner(text: String, modifier: Modifier = Modifier) {
         modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Trek.colors.surface).padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(painterResource(R.drawable.lucide_wifi_off), null, tint = Trek.colors.text, modifier = Modifier.size(16.dp))
+        Icon(painterResource(R.drawable.ic_wifi_exclamationmark), null, tint = Trek.colors.text, modifier = Modifier.size(sym(15f)))
         Text(text, style = TrekType.subheadline, color = Trek.colors.text)
     }
 }
@@ -374,7 +404,7 @@ fun TrekField(
                 Modifier.clip(RoundedCornerShape(8.dp)).background(ground ?: c.window.copy(alpha = 0.7f)).padding(padding),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                leading?.let { Icon(painterResource(it), null, tint = c.muted, modifier = Modifier.size(15.dp)) }
+                leading?.let { Icon(painterResource(it), null, tint = c.muted, modifier = Modifier.size(sym(13f))) }
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) Text(placeholder, style = style, color = c.muted, maxLines = 1)
                     inner()
@@ -434,7 +464,7 @@ fun IconRow(
             subtitle?.let { Text(it, style = TrekType.footnote, color = c.muted) }
         }
         trailing?.invoke()
-        if (onClick != null) Icon(painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted.copy(alpha = 0.6f), modifier = Modifier.size(15.dp))
+        if (onClick != null) Icon(painterResource(R.drawable.ic_chevron_right), null, tint = c.muted.copy(alpha = 0.6f), modifier = Modifier.size(sym(13f)))
     }
 }
 

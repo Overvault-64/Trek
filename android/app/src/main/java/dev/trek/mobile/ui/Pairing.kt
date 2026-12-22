@@ -83,7 +83,7 @@ fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit, onDemo: () -> Unit) {
                             Brush.radialGradient(listOf(Color(0xFFFF7A3D).copy(alpha = 0.5f), Color(0xFFFF7A3D).copy(alpha = 0f))),
                         ),
                     )
-                    Image(painterResource(R.drawable.trek_mark), null, Modifier.size(72.dp))
+                    Image(painterResource(trekMark()), null, Modifier.size(72.dp))
                 }
                 Text("Trek", style = TrekType.inter(40f, FontWeight.Bold).copy(letterSpacing = (-0.8).sp), color = c.text, modifier = Modifier.semantics { heading() })
                 Text(
@@ -100,7 +100,7 @@ fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit, onDemo: () -> Unit) {
                 Step(3, "Approve, steer and start work", "Agents keep running on your computer")
             }
             Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                InkButton("Scan pairing code", onScan, Modifier.fillMaxWidth().testTag("scan"), icon = R.drawable.lucide_scan_qr_code)
+                InkButton("Scan pairing code", onScan, Modifier.fillMaxWidth().testTag("scan"), icon = R.drawable.ic_qrcode_viewfinder)
                 QuietButton("Enter address and code", onType, Modifier.fillMaxWidth().testTag("type-code"))
                 Text(
                     "Explore the demo", style = TrekType.inter(15f, FontWeight.Medium), color = c.muted,
@@ -151,19 +151,19 @@ fun EnterCodeScreen(model: AppModel, onBack: () -> Unit) {
                 val pad = PaddingValues(horizontal = 16.dp, vertical = 15.dp)
                 TrekField(
                     address, { address = it; error = null }, "Address, e.g. 192.168.1.20:7420", Modifier.testTag("address"),
-                    style = TrekType.body, leading = R.drawable.lucide_laptop, ground = Color.Transparent, padding = pad,
+                    style = TrekType.body, leading = R.drawable.ic_laptopcomputer, ground = Color.Transparent, padding = pad,
                     keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 )
                 HorizontalDivider(Modifier.padding(start = 39.dp), thickness = 0.5.dp, color = c.border)
                 TrekField(
                     code, { code = it; error = null }, "Pairing code, e.g. K7Q2-9XMV", Modifier.testTag("code"),
-                    style = if (code.isEmpty()) TrekType.body else mono, leading = R.drawable.lucide_qr_code, ground = Color.Transparent, padding = pad,
+                    style = if (code.isEmpty()) TrekType.body else mono, leading = R.drawable.ic_qrcode_viewfinder, ground = Color.Transparent, padding = pad,
                     keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii),
                 )
                 HorizontalDivider(Modifier.padding(start = 39.dp), thickness = 0.5.dp, color = c.border)
                 TrekField(
                     fingerprint, { fingerprint = it; error = null }, "Fingerprint", Modifier.testTag("fingerprint"),
-                    style = if (fingerprint.isEmpty()) TrekType.body else mono, leading = R.drawable.lucide_lock, ground = Color.Transparent, padding = pad,
+                    style = if (fingerprint.isEmpty()) TrekType.body else mono, leading = R.drawable.ic_lock_fill, ground = Color.Transparent, padding = pad,
                     keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii),
                 )
             }
@@ -173,7 +173,7 @@ fun EnterCodeScreen(model: AppModel, onBack: () -> Unit) {
             )
             error?.let {
                 Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(painterResource(R.drawable.lucide_circle_alert), null, tint = c.failed, modifier = Modifier.padding(top = 1.dp).size(14.dp))
+                    Icon(painterResource(R.drawable.ic_exclamationmark_circle_fill), null, tint = c.failed, modifier = Modifier.padding(top = 1.dp).size(sym(13f)))
                     Text(it, color = c.failed, style = TrekType.footnote, modifier = Modifier.testTag("pair-error"))
                 }
             }
@@ -182,7 +182,7 @@ fun EnterCodeScreen(model: AppModel, onBack: () -> Unit) {
             }, Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("continue"))
         }
         TopGround(under = scroll.value > 0, title = "Pair by address", showTitle = scroll.value > 120, leading = {
-            GlassCircle(R.drawable.lucide_chevron_left, "Back", onBack, Modifier.testTag("back"))
+            GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back"))
         })
     }
 }
@@ -199,7 +199,7 @@ fun PairingDialogs(model: AppModel, pairing: PairingUi?, onPaired: () -> Unit) {
         is PairingUi.Confirm -> if (pairing.encrypted) {
             AlertDialog(
                 onDismissRequest = model::cancelPairing,
-                icon = { Icon(painterResource(R.drawable.lucide_lock), null, Modifier.size(22.dp)) },
+                icon = { Icon(painterResource(R.drawable.ic_lock_fill), null, Modifier.size(sym(20f))) },
                 title = { Text("Pair with ${pairing.link.name ?: "this computer"}?") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -225,7 +225,7 @@ fun PairingDialogs(model: AppModel, pairing: PairingUi?, onPaired: () -> Unit) {
         } else {
             AlertDialog(
                 onDismissRequest = model::cancelPairing,
-                icon = { Icon(painterResource(R.drawable.lucide_lock_open), null, Modifier.size(22.dp), tint = Trek.colors.failed) },
+                icon = { Icon(painterResource(R.drawable.ic_lock_open_fill), null, Modifier.size(sym(20f)), tint = Trek.colors.failed) },
                 title = { Text("Unencrypted connection") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
