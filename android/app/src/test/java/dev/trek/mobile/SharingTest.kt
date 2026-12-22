@@ -213,7 +213,7 @@ class SharingTest {
         r.model.ui.first { ui -> ui.agents[PhoneHost.HOST_ID].orEmpty().isNotEmpty() }
         val before = r.web.requestCount
         suspend fun start(allow: Boolean): Result<String> {
-            val going = async { r.model.newThread(PhoneHost.HOST_ID, "", r.server.agentKey, null, "Start here", false) }
+            val going = async { r.model.newThread(PhoneHost.HOST_ID, ClientMessage.NewThread("", r.server.agentKey, null, "Start here", false)) }
             val waiting = r.model.sharing.waiting.filterNotNull().first()
             assertEquals(r.server.place, waiting.ask.recipient.server)
             assertEquals("nothing leaves before a yes", before, r.web.requestCount)

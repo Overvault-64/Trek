@@ -3,7 +3,7 @@ package dev.trek.mobile.phone
 import dev.trek.mobile.model.MapPrefs
 import dev.trek.mobile.proto.ModelOption
 import dev.trek.mobile.ui.AgentLogos
-import dev.trek.mobile.ui.matching
+import dev.trek.mobile.model.ModelNaming
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -336,9 +336,9 @@ class PhoneModelsTest {
 
     @Test fun modelsAreFoundByEveryWordInAnyOrder() {
         val models = listOf(ModelOption("anthropic/claude-opus-5-5", "Claude Opus 5.5"), ModelOption("openai/gpt-5", "GPT-5"))
-        assertEquals(listOf("anthropic/claude-opus-5-5"), matching(models, "opus claude").map { it.id })
-        assertEquals(listOf("openai/gpt-5"), matching(models, "OPENAI").map { it.id })
-        assertEquals(models, matching(models, "  "))
-        assertEquals(emptyList<ModelOption>(), matching(models, "opus gpt"))
+        assertEquals(listOf("anthropic/claude-opus-5-5"), ModelNaming.filter(models, "opus claude").map { it.id })
+        assertEquals(listOf("openai/gpt-5"), ModelNaming.filter(models, "OPENAI").map { it.id })
+        assertEquals(models, ModelNaming.filter(models, "  "))
+        assertEquals(emptyList<ModelOption>(), ModelNaming.filter(models, "opus gpt"))
     }
 }

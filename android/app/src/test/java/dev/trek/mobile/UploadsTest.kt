@@ -40,6 +40,20 @@ class UploadsTest {
         assertEquals("0f8fad5b-d9cb-469f-a165-70867728950e", o["files"]!!.jsonArray.single().jsonPrimitive.content)
     }
 
+    @Test fun aNewThreadTakesPhotosAndFilesToo() {
+        val o = obj(
+            ClientMessage.NewThread(
+                "p", "codex", null, "Look at this.", true, images = listOf(ImageUpload("image/jpeg", "AAEC")), files = listOf("id-1"),
+            ).encode("4"),
+        )
+        assertEquals("AAEC", o["images"]!!.jsonArray.single().jsonObject["data"]!!.jsonPrimitive.content)
+        assertEquals("id-1", o["files"]!!.jsonArray.single().jsonPrimitive.content)
+        // Nothing picked: neither is named, for a computer that doesn't know them.
+        val plain = obj(ClientMessage.NewThread("p", "codex", null, "Hello", true).encode("5"))
+        assertEquals(null, plain["images"])
+        assertEquals(null, plain["files"])
+    }
+
     @Test fun aPieceOfAFileSaysWhereItStartsAndHowBigTheWholeIs() {
         val o = obj(ClientMessage.UploadPart("id-1", "clip.mov", 10_000_000, 4_194_304, "AAAA").encode("3"))
         assertEquals("upload_part", o["type"]!!.jsonPrimitive.content)

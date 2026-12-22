@@ -158,6 +158,13 @@ sealed interface ClientMessage {
         val worktree: Boolean,
         /** A study session of this kind instead of an ordinary thread. */
         val study: String? = null,
+        val effort: String? = null,
+        /** How freely it acts (`Access.wire`); null is the computer's own default. */
+        val access: String? = null,
+        val plan: Boolean = false,
+        val images: List<ImageUpload> = emptyList(),
+        /** Videos and files the computer already has, by upload id. */
+        val files: List<String> = emptyList(),
     ) : ClientMessage {
         override fun encode(id: String?) = obj("new_thread", id) {
             put("project_id", projectId)
@@ -165,7 +172,12 @@ sealed interface ClientMessage {
             if (model != null) put("model", model)
             put("text", text)
             put("worktree", worktree)
+            if (effort != null) put("effort", effort)
+            if (access != null) put("access", access)
+            if (plan) put("plan", true)
             if (study != null) put("study", study)
+            if (images.isNotEmpty()) put("images", buildJsonArray { images.forEach { add(it.json()) } })
+            if (files.isNotEmpty()) put("files", buildJsonArray { files.forEach { add(JsonPrimitive(it)) } })
         }
     }
 
@@ -413,6 +425,7 @@ sealed interface ServerMessage {
         /** What new threads start with on the computer, and what a message to a working thread does. */
         val defaultAgent: String? = null,
         val defaultModel: String? = null,
+        val defaultEffort: String? = null,
         val followUp: String? = null,
         /** The computer lets this phone write permission rules (only the computer changes that). */
         val phoneRules: Boolean? = null,
@@ -420,7 +433,7 @@ sealed interface ServerMessage {
         val all: ComputerSettings? = null,
     ) : ServerMessage {
         companion object {
-            fun of(re: String?, s: ComputerSettings) = Settings(re, s.session_approvals, s.default_agent, s.default_model, s.follow_up.name, s.phone_rules, s)
+            fun of(re: String?, s: ComputerSettings) = Settings(re, s.session_approvals, s.default_agent, s.default_model, s.default_effort, s.follow_up.name, s.phone_rules, s)
         }
     }
     /** The reply to `upload_part`: how much of the file the computer has; `done` once it's all in. */
@@ -461,13 +474,17 @@ sealed interface ServerMessage {
                     "ack" -> Ack(re, o.str("thread_id"), o.str("text"), o)
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
-                    "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"), o.bool("phone_rules"), runCatching { wireJson.decodeFromJsonElement<ComputerSettings>(o) }.getOrNull())
+                    "settings" -> Settings(
+                        re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("default_effort"), o.str("follow_up"),
+                        o.bool("phone_rules"), runCatching { wireJson.decodeFromJsonElement<ComputerSettings>(o) }.getOrNull(),
+                    )
                     "upload_progress" -> UploadProgress(re, o.str("upload_id").orEmpty(), o.long("received") ?: 0, o.long("total") ?: 0, o.bool("done") ?: false)
                     "attachment" -> AttachmentImage(re, o.str("thread_id").orEmpty(), o.str("item_id").orEmpty(), o.long("index")?.toInt() ?: 0, o.str("data").orEmpty(), o.bool("cut") ?: false)
-                    "usage", "search_results", "basecamp", "notes", "note", "sub_agent",
+                    "usage", "search_results", "basecamp", "notes", "note", "machine_info", "sub_agent",
                     "bots", "bot_check", "connections", "connection_catalog", "phone_sign_in", "icon",
                     "rules", "rule_test", "git_status", "git_diff", "git_branches",
-                    "commands", "side_chat", "switch_preview", "turn_preview", "background_output", "media" -> Reply(type, re, o)
+                    "commands", "side_chat", "switch_preview", "turn_preview", "background_output", "media",
+                    "note_asset", "note_image", "note_file_chunk" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }
@@ -475,7 +492,7 @@ sealed interface ServerMessage {
     }
 }
 
-private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
 private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
 private fun JsonObject.strings(key: String): List<String> =
@@ -485,9 +502,9 @@ private fun JsonObject.strings(key: String): List<String> =
 private fun JsonObject.look(): dev.trek.mobile.model.MacLook? =
     runCatching { decode<dev.trek.mobile.model.MacLook>("look") }.getOrNull()
 
-private inline fun <reified T> JsonObject.decode(key: String): T? =
+internal inline fun <reified T> JsonObject.decode(key: String): T? =
     this[key]?.let { wireJson.decodeFromJsonElement<T>(it) }
 
 /** A list read element by element: one that doesn't decode is left out, not the whole message. */
-private inline fun <reified T> JsonObject.each(key: String): List<T> =
+internal inline fun <reified T> JsonObject.each(key: String): List<T> =
     (this[key] as? JsonArray)?.mapNotNull { e: JsonElement -> runCatching { wireJson.decodeFromJsonElement<T>(e) }.getOrNull() }.orEmpty()

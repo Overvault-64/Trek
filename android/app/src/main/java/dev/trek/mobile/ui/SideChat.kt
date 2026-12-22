@@ -262,29 +262,3 @@ private fun SideChatDraft(
         )
     }
 }
-
-/**
- * The thread's menu in its bar, as the iPhone's: here, the side chat beside it (`/side` too). The
- * rest of the iPhone's thread menu joins it from the thread list's menus.
- */
-@Composable
-fun ThreadMenuButton(onSideChat: () -> Unit) {
-    val c = Trek.colors
-    var open by remember { mutableStateOf(false) }
-    Box {
-        GlassCircle(R.drawable.ic_ellipsis, "Thread actions", { open = true }, Modifier.testTag("thread-menu"))
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
-            DropdownMenuItem(
-                text = { Text("Side chat", style = TrekType.body, color = c.text) },
-                leadingIcon = {
-                    Icon(painterResource(R.drawable.ic_bubble_left_and_bubble_right), null, tint = c.text, modifier = Modifier.requiredSize(sym(17f, 1.45f)))
-                },
-                onClick = {
-                    open = false
-                    onSideChat()
-                },
-                modifier = Modifier.testTag("side-chat"),
-            )
-        }
-    }
-}

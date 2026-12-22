@@ -113,8 +113,8 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("retry-models-menu", "t-release") { said("Retry with another model") }
             shot("queued-message-menu", "t-inbox") { first("queued-menu") }
             shot("actions-menu", "t-inbox") { said("Thread actions") }
-            shot("snooze-sheet", "t-tailscale") { said("Thread actions"); words("Snooze") }
-            shot("delete-confirm", "t-worktree") { said("Thread actions"); words("Delete") }
+            shot("snooze-sheet", "t-tailscale") { said("Thread actions"); settle(); words("Snooze"); settle(); words("Pick a time") }
+            shot("delete-confirm", "t-worktree") { said("Thread actions"); settle(); words("Delete") }
             shot("background-strip", "t-background")
             shot("background-output", "t-background") { tap("background-task") }
             // One task: the strip as it is (a tap on it would open the task's output).

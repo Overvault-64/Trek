@@ -98,7 +98,7 @@ class AsksTest {
     @Test fun theNoticesGiveWayToTheCards() {
         fun notice(text: String, seq: Long) = Item("n$seq", seq, kind = "notice", text = text)
         val items = listOf(
-            notice("Needs OLD_KEY. Enter it on this Mac.", 1),
+            // A request's own notice changes its words once it's over, so there's one of it, as in the iPhone's test.
             notice("Asked for OLD_KEY on this Mac.", 2),
             notice("OLD_KEY saved for this session. The agent has its file's path, not the value.", 3),
             notice("Asked for NO_KEY on this Mac.", 4),

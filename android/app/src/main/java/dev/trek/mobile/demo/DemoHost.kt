@@ -6,11 +6,15 @@ import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.net.TrekConnection
+import dev.trek.mobile.proto.AddNoteImage
+import dev.trek.mobile.proto.NoteAssetRequest
+import dev.trek.mobile.proto.NoteFileRequest
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.BackgroundOutput
 import dev.trek.mobile.proto.PreviewFile
 import dev.trek.mobile.proto.TurnPreview
 import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.HomeMessage
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.AskSwitchPreview
 import dev.trek.mobile.proto.CommandsReply
@@ -21,24 +25,55 @@ import dev.trek.mobile.proto.SideChatReply
 import dev.trek.mobile.proto.StayOnAgent
 import dev.trek.mobile.proto.Queued
 import dev.trek.mobile.proto.ServerMessage
+import dev.trek.mobile.proto.SnoozePreset
+import dev.trek.mobile.proto.ThreadAction
 import dev.trek.mobile.proto.ThreadSummary
+import dev.trek.mobile.proto.effortLabel
+import java.time.LocalTime
+import java.time.ZonedDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
+/** What the demo's computer has on it: its threads as they are, all of them settled, or none (`-TrekDemoEmpty` on the iPhone). */
+enum class DemoStage {
+    BUSY, QUIET, EMPTY;
+
+    internal fun set(data: DemoData) = when (this) {
+        BUSY -> Unit
+        QUIET -> data.threads.replaceAll {
+            it.copy(
+                section = "settled", run_state = "idle", needs = null, needs_thread = null, unseen = false, pinned = false, activity = null,
+                working_since = null, sub_agents = null, background = null, background_tasks = null, busy_in_background = false,
+            )
+        }
+        EMPTY -> data.threads.clear()
+    }
+}
+
 /**
  * The demo's pretend computer, answering as Trek on a computer does: its threads, transcripts and
  * requests, a turn that runs when a message is sent, and answers that carry a thread on. Nothing
  * leaves the phone.
  */
-class DemoHost(private val scope: CoroutineScope, private val listener: TrekConnection.Listener) : HostLink {
+class DemoHost(
+    private val scope: CoroutineScope,
+    private val listener: TrekConnection.Listener,
+    private val id: String = ID,
+    private val name: String = NAME,
+    stage: DemoStage = DemoStage.BUSY,
+) : HostLink {
     private val lock = Any()
     private var data = DemoData(System.currentTimeMillis())
     private var reads = DemoReads(data)
     private var subAgents = DemoSubAgents(data.now)
     private val study = DemoStudy(data)
+
+    // Once every thread is there, study's too.
+    init { stage.set(data) }
+
     private val integrations = DemoIntegrations(System.currentTimeMillis())
     private val git = DemoGit(data, ::update, ::append)
     private val settings = DemoSettings()
@@ -61,7 +96,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             listener.onState(ConnectionState.Searching("Connecting…"))
             delay(150)
             listener.onState(ConnectionState.Connected(ADDRESS))
-            listener.onWelcome(HostInfo(ID, data.host, "0.4.82"), ADDRESS, emptyList(), FEATURES)
+            listener.onWelcome(HostInfo(id, name, "0.4.82"), ADDRESS, emptyList(), FEATURES)
             synchronized(lock) {
                 // Sub-agents' threads aren't listed: they come as unlisted rows, as a computer sends them.
                 // Side chats are in neither: their thread's sheet finds them.
@@ -100,7 +135,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         // A computer takes a moment: so does this one. A piece of a file takes longer, as over Wi-Fi.
         delay((if (message is ClientMessage.UploadPart) 370 else 120) + git.extraDelay(message))
         return synchronized(lock) {
-            if (!started) throw RequestFailed("$NAME isn't connected.")
+            if (!started) throw RequestFailed("$name isn't connected.")
             answer(message)
         }
     }
@@ -202,7 +237,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         }
         is ClientMessage.SetPrefs -> {
             val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
-            if (m.access == "full-access") throw RequestFailed("Full access is locked on $NAME.", "bad_request")
+            if (m.access == "full-access") throw RequestFailed("Full access is locked on $name.", "bad_request")
             val agent = data.agents.firstOrNull { it.key == (m.agent ?: t.agent.key) }
             val model = agent?.models?.firstOrNull { it.id == m.model }
             update(t.id) {
@@ -218,6 +253,14 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             }
             ack(t.id)
         }
+        is HomeMessage.Act -> act(m.threadId, m.action)
+        is HomeMessage.UseReset -> {
+            reads.useReset(m.creditId)
+            ack(null)
+        }
+        is NoteAssetRequest -> reads.noteAsset(m)
+        is AddNoteImage -> reads.addNoteImage(m)
+        is NoteFileRequest -> throw RequestFailed("That file isn't on the computer any more", "not_found")
         is ClientMessage.TurnAction -> turnAction(m)
         is ClientMessage.TurnPreview -> {
             if (m.action == "fork") throw RequestFailed("A fork asks nothing first.", "bad_request")
@@ -386,15 +429,64 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         update(tid) { t -> t.copy(sub_agents = t.sub_agents?.map { if (it.call_id == call) it.copy(state = "stopped") else it }) }
     }
 
+    private fun act(tid: String, action: ThreadAction): ServerMessage {
+        val t = thread(tid) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+        when (action) {
+            is ThreadAction.Rename -> update(tid) { it.copy(title = action.title) }
+            is ThreadAction.Snooze -> {
+                val now = ZonedDateTime.now()
+                fun morning(days: Long) = now.plusDays(days).with(LocalTime.of(9, 0)).toInstant().toEpochMilli()
+                val at = when (action.preset) {
+                    SnoozePreset.HOUR -> now.plusHours(1).toInstant().toEpochMilli()
+                    SnoozePreset.THREE_HOURS -> now.plusHours(3).toInstant().toEpochMilli()
+                    SnoozePreset.TOMORROW -> morning(1)
+                    SnoozePreset.NEXT_WEEK -> morning(7)
+                    null -> action.until ?: 0
+                }
+                if (at <= System.currentTimeMillis()) throw RequestFailed("That time has passed", "bad_request")
+                update(tid) { it.copy(snoozed_until = at, section = "snoozed", pinned = false) }
+            }
+            is ThreadAction.Delete -> {
+                val kids = data.threads.filter { it.parent_id == tid }
+                if (!action.confirmed) throw RequestFailed(deleteWords(t, kids.size), "conflict")
+                for (gone in listOf(tid) + kids.map { it.id }) {
+                    turns.remove(gone)?.forEach { it.cancel() }
+                    data.threads.removeAll { it.id == gone }
+                    data.items.remove(gone)
+                    deliver(ServerMessage.ThreadRemoved(gone))
+                }
+            }
+            ThreadAction.Pin -> update(tid) { it.copy(pinned = true, section = "pinned") }
+            ThreadAction.Unpin, ThreadAction.Unsettle -> update(tid) { it.copy(pinned = false, section = "inbox") }
+            ThreadAction.Settle, ThreadAction.Archive -> update(tid) { it.copy(pinned = false, section = "settled") }
+            ThreadAction.Wake -> update(tid) { it.copy(snoozed_until = null, section = if (it.section == "snoozed") "inbox" else it.section) }
+            ThreadAction.MarkUnread -> update(tid) { it.copy(unseen = true) }
+            ThreadAction.RegenerateTitle -> BETTER_TITLES[tid]?.let { title -> later(tid, 1_200) { update(tid) { it.copy(title = title) } } }
+            else -> Unit
+        }
+        return ack(tid)
+    }
+
+    /** What a computer says goes with a thread, before it's deleted. */
+    private fun deleteWords(t: ThreadSummary, kids: Int): String = listOfNotNull(
+        if (t.worktree) "The thread and its transcript are deleted from Trek, and its worktree with them. This can't be undone."
+        else "The thread and its transcript are deleted from Trek. This can't be undone.",
+        when (kids) { 0 -> null; 1 -> "Its sub-agent is deleted with it."; else -> "Its $kids sub-agents are deleted with it." },
+        if (t.worktree) "2 uncommitted changes in the worktree would be lost." else null,
+        if (t.worktree) "${t.branch ?: "Its branch"} keeps its 2 commits that main doesn't have." else null,
+    ).joinToString(" ")
+
     private fun ack(threadId: String?) = ServerMessage.Ack(null, threadId, null, JsonObject(emptyMap()))
 
     private fun newThread(m: ClientMessage.NewThread): ServerMessage {
+        val text = uploads.mentioning(m.text, m.files)
+        fun said(at: Long) = data.user(text, at, images = m.images.size).also { uploads.keep(it.id, m.images) }
         if (m.study != null) {
             val t = study.start("t-study-${++made}", m, System.currentTimeMillis())
             data.threads.add(0, t)
             deliver(ServerMessage.Thread(t))
-            append(t.id, data.user(m.text, t.updated_at))
-            respond(t.id, m.text)
+            append(t.id, said(t.updated_at))
+            respond(t.id, text)
             return ack(t.id)
         }
         val id = "t-new-${++made}"
@@ -406,13 +498,13 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             id = id, title = title, project = data.ref(m.projectId), agent = data.agentRef(agent.key), model = model,
             model_label = data.modelLabel(agent.key, model), run_state = "working", section = "working",
             branch = data.projects.firstOrNull { it.id == m.projectId }?.branch, worktree = m.worktree,
-            activity = "Thinking", working_since = now, updated_at = now, effort = "high", effort_label = "High",
-            access = "auto-accept-edits",
+            activity = "Thinking", working_since = now, updated_at = now, effort = m.effort ?: "high", effort_label = effortLabel(m.effort ?: "high"),
+            access = m.access ?: "auto-accept-edits", plan = m.plan,
         )
         data.threads.add(0, t)
         deliver(ServerMessage.Thread(t))
-        append(id, data.user(m.text, now))
-        respond(id, m.text)
+        append(id, said(now))
+        respond(id, text)
         return ack(id)
     }
 
@@ -642,10 +734,20 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
+
+        /** A second demo computer, on Windows, with the same threads (`-TrekDemoPC` on the iPhone). */
+        const val PC = "demo-pc"
+        const val PC_NAME = "Studio PC"
         val FEATURES = listOf(
-            "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "card_actions", "uploads", "attachment",
+            "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
+            "card_actions", "uploads", "attachment", "basecamp_v2", "use_reset", "media", "note_images", "note_files",
             "diff_viewed", "secret_answer", "server_answer", "connections", "rules", "side_chat", "switch_preview",
-            "queue_send", "turn_preview", "background", "media",
+            "queue_send", "turn_preview", "background",
+        )
+
+        private val BETTER_TITLES = mapOf(
+            "t-flaky" to "Add streak days to users", "t-ratelimit" to "Rate-limit logins per IP and account",
+            "t-worktree" to "What the worktree cleanup deletes", "t-glass" to "Liquid Glass tab bar over the map",
         )
     }
 }

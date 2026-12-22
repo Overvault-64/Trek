@@ -10,6 +10,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import dev.trek.mobile.math.MathDetect
 
@@ -657,8 +658,14 @@ object MarkdownParser {
                 val end = text.indexOf("**", i + 2)
                 if (end > i + 2) { withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inline(text.substring(i + 2, end), code, link, ink)) }; i = end + 2; continue }
             }
-            if ((c == '*' || c == '_') && i + 1 < text.length && !text[i + 1].isWhitespace()) {
-                val end = text.indexOf(c, i + 1)
+            if (text.startsWith("~~", i)) {
+                val end = text.indexOf("~~", i + 2)
+                if (end > i + 2) { withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(inline(text.substring(i + 2, end), code, link, ink)) }; i = end + 2; continue }
+            }
+            // An underscore inside a word is part of it (a file's name), not emphasis.
+            if ((c == '*' || (c == '_' && text.getOrNull(i - 1)?.isLetterOrDigit() != true)) && i + 1 < text.length && !text[i + 1].isWhitespace()) {
+                var end = text.indexOf(c, i + 1)
+                while (c == '_' && end >= 0 && text.getOrNull(end + 1)?.isLetterOrDigit() == true) end = text.indexOf(c, end + 1)
                 if (end > i + 1 && !text[end - 1].isWhitespace()) { withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(text.substring(i + 1, end)) }; i = end + 1; continue }
             }
             if (c == '[') {

@@ -1,11 +1,18 @@
 package dev.trek.mobile.shots
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -13,8 +20,10 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.trek.mobile.demo.DemoCards
 import dev.trek.mobile.demo.DemoHost
+import dev.trek.mobile.demo.DemoStage
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppearanceKey
+import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.model.MapPrefs
 import dev.trek.mobile.model.SharingRecipient
 import dev.trek.mobile.phone.PhoneModels
@@ -35,6 +44,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Rule
@@ -68,11 +78,38 @@ class ScreenShots(private val name: String, private val mode: String) {
         val screens: List<Triple<String, Tab, List<Screen>>> = listOf(
             Triple("list", Tab.Threads, emptyList()),
             Triple("basecamp", Tab.Basecamp, emptyList()),
+            Triple("basecamp-no-threads", Tab.Basecamp, emptyList()),
+            Triple("basecamp-end", Tab.Basecamp, emptyList()),
+            Triple("basecamp-bar", Tab.Basecamp, emptyList()),
+            Triple("basecamp-week", Tab.Basecamp, emptyList()),
+            Triple("basecamp-week-end", Tab.Basecamp, emptyList()),
+            Triple("basecamp-all", Tab.Basecamp, emptyList()),
+            Triple("basecamp-all-end", Tab.Basecamp, emptyList()),
             Triple("notes", Tab.Notes, emptyList()),
+            Triple("notes-empty", Tab.Notes, emptyList()),
+            Triple("notes-menu", Tab.Notes, emptyList()),
+            Triple("notes-none", Tab.Notes, emptyList()),
+            Triple("usage", Tab.Basecamp, listOf(Screen.Place(Places.USAGE))),
+            Triple("usage-end", Tab.Basecamp, listOf(Screen.Place(Places.USAGE))),
+            Triple("usage-confirm", Tab.Basecamp, listOf(Screen.Place(Places.USAGE))),
+            Triple("usage-sheet", Tab.Threads, emptyList()),
             Triple("settings", Tab.Settings, emptyList()),
             Triple("search", Tab.Search, emptyList()),
+            Triple("search-two-machines", Tab.Search, emptyList()),
+            Triple("search-hits", Tab.Search, emptyList()),
+            Triple("search-scrolled", Tab.Search, emptyList()),
+            Triple("search-sub-agent", Tab.Search, emptyList()),
+            Triple("search-none", Tab.Search, emptyList()),
             Triple("newthread", Tab.Threads, listOf(Screen.NewThread)),
-            Triple("note", Tab.Notes, listOf(Screen.Note(DemoHost.ID, "n-1"))),
+            Triple("newthread-two-machines", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-model", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-access", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-project-menu", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-study-menu", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-study", Tab.Threads, listOf(Screen.NewStudy("learn", DemoHost.ID))),
+            note("note"), note("note-edit"), note("note-colours"), note("note-menu"), note("note-delete"), note("note-conflict"),
+            note("note-images", "n-sketch"),
+            Triple("note-new", Tab.Notes, emptyList()),
             Triple("approval", Tab.Threads, thread("t-flaky")),
             Triple("question", Tab.Threads, thread("t-ratelimit")),
             Triple("plan", Tab.Threads, thread("t-settings")),
@@ -153,6 +190,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("look-alpenglow-thread", Tab.Threads, thread("t-markdown")),
         )
 
+        private fun note(name: String, id: String = "n-release") = Triple(name, Tab.Notes, listOf(place(Places.NOTE, DemoHost.ID, id)))
         private fun connections(name: String, vararg pages: Screen.Place) =
             Triple(name, Tab.Settings, listOf(place(Places.CONNECTIONS)) + pages)
         private fun computer(name: String, vararg pages: Screen.Place) =
@@ -167,6 +205,41 @@ class ScreenShots(private val name: String, private val mode: String) {
 
         /** What's done on a screen once it's up, before its picture: by name, for those that need it. */
         private val acts: Map<String, ComposeContentTestRule.() -> Unit> = mapOf(
+            "newthread-model" to { onNodeWithTag("pick-agent").performScrollTo().performClick(); waitForIdle(); onNodeWithTag("model-sheet").assertIsDisplayed() },
+            "newthread-access" to { onNodeWithTag("pick-access").performScrollTo().performClick() },
+            "newthread-project-menu" to { onNodeWithTag("pick-project").performClick() },
+            "newthread-study-menu" to { onNodeWithTag("pick-study").performClick() },
+            "search-hits" to { onNodeWithTag("search-field").performTextInput("rate") },
+            "search-scrolled" to { onNodeWithTag("search-field").performTextInput("rate")
+                // The computer's finds come after the typing pauses, and make the list long enough to scroll.
+                waitUntil(5_000) { mainClock.advanceTimeBy(100); onAllNodesWithText("sitivity", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithTag("search-list").performTouchInput { swipeUp() } },
+            "search-sub-agent" to { onNodeWithTag("search-field").performTextInput("scroll") },
+            "search-none" to { onNodeWithTag("search-field").performTextInput("zzqqx") },
+            "notes-menu" to { onNodeWithTag("note-n-ideas").performTouchInput { longClick() } },
+            "notes-none" to { onNodeWithTag("note-search").performTextInput("zzqqx") },
+            "note-edit" to { onNodeWithTag("note-edit").performClick() },
+            "note-colours" to { onNodeWithTag("note-edit").performClick(); waitForIdle(); onNodeWithTag("tool-Colour and highlight").performScrollTo().performClick() },
+            "note-menu" to { onNodeWithTag("note-more").performClick() },
+            "note-delete" to { onNodeWithTag("note-more").performClick(); waitForIdle(); onNodeWithTag("delete-note").performClick() },
+            "note-new" to { onNodeWithTag("new-note").performClick() },
+            "note-conflict" to {
+                onNodeWithTag("note-edit").performClick()
+                waitForIdle()
+                onNodeWithTag("note-body").performTextInput(" Mine.")
+                repeat(20) { Thread.sleep(50); mainClock.advanceTimeBy(250) }
+                onNodeWithTag("note-conflict").assertExists()
+            },
+            "basecamp-end" to { foot() },
+            // The hour read: 9 to 10 in the morning.
+            "basecamp-bar" to { onNodeWithTag("turns-chart").performScrollTo().performTouchInput { click(Offset(width * 9.5f / 24, height * 0.4f)) } },
+            "basecamp-week" to { range("week") },
+            "basecamp-week-end" to { range("week"); foot() },
+            "basecamp-all" to { range("all") },
+            "basecamp-all-end" to { range("all"); foot() },
+            "usage-end" to { onNodeWithTag("usage-list").performTouchInput { swipeUp() } },
+            "usage-confirm" to { onNodeWithTag("use-reset").performScrollTo().performClick() },
+            "usage-sheet" to { onNodeWithTag("usage").performClick() },
             "bots-list-end" to { end() },
             "appearance-2" to { onNodeWithTag("form-list").performScrollToKey("icon-top") },
             "appearance-3" to { onNodeWithTag("form-list").performScrollToKey("art-classic-top") },
@@ -198,6 +271,12 @@ class ScreenShots(private val name: String, private val mode: String) {
             "background-output" to { onNodeWithTag("background-task").performClick() },
         )
 
+        /** What happens on the computer while a screen is up, before what's done on it. */
+        private val meanwhile: Map<String, suspend (AppModel) -> Unit> = mapOf(
+            "notes-empty" to { m -> m.notes.held.value[DemoHost.ID]?.list.orEmpty().forEach { m.notes.delete(DemoHost.ID, it.id) } },
+            "note-conflict" to { m -> m.ask(DemoHost.ID, ClientMessage.SaveNote("n-release", "# 0.3.5 release\n\n- [x] Phone: usage and Basecamp\n- [x] Changelog\n- [ ] Tag and publish", null)) },
+        )
+
         /** What Settings › Appearance has, for the screens that show it. */
         private val settings: Map<String, Map<String, String>> = mapOf(
             "appearance-own" to mapOf(AppearanceKey.BACKGROUND to "builtin:dawn", AppearanceKey.TEXT_SIZE to "xLarge"),
@@ -208,6 +287,18 @@ class ScreenShots(private val name: String, private val mode: String) {
             "look-alpenglow" to mapOf(AppearanceKey.TREK_THEME to "alpenglow", AppearanceKey.BACKGROUND to "builtin:paintings/matterhorn"),
             "look-alpenglow-thread" to mapOf(AppearanceKey.TREK_THEME to "alpenglow", AppearanceKey.BACKGROUND to "builtin:paintings/matterhorn"),
         )
+
+        /** Basecamp over another range, once the computer has answered. */
+        private fun ComposeContentTestRule.range(wire: String) {
+            onNodeWithTag("range-$wire").performClick()
+            repeat(6) { Thread.sleep(100); mainClock.advanceTimeBy(250) }
+            waitUntil(10_000) { onAllNodesWithText("Reading the trail", substring = true).fetchSemanticsNodes().isEmpty() }
+        }
+
+        private fun ComposeContentTestRule.foot() {
+            waitForIdle()
+            repeat(4) { onNodeWithTag("basecamp").performTouchInput { swipeUp() } }
+        }
 
         private fun ComposeContentTestRule.end() {
             waitForIdle()
@@ -231,7 +322,8 @@ class ScreenShots(private val name: String, private val mode: String) {
         val http = OkHttpClient()
         val phone = if (!name.startsWith("phone-")) null
         else PhoneModels(MapPrefs(), SealedBox(File(dir, "phone.bin"), Plain), http, scope, PhoneStore(File(dir, "PhoneThreads")))
-        return AppModel(PairingStore(File(dir, "p.bin"), Plain), http, scope, "shots", { "Phone" }, phone = phone).also { it.startDemo() }
+        return AppModel(PairingStore(File(dir, "p.bin"), Plain), http, scope, "shots", { "Phone" }, phone = phone)
+            .also { it.startDemo(if (name.endsWith("-no-threads")) DemoStage.EMPTY else DemoStage.BUSY, second = name.endsWith("-two-machines")) }
     }
 
     /** Who a sheet asks about, for the pictures of it: the demo itself is never asked. */
@@ -250,8 +342,9 @@ class ScreenShots(private val name: String, private val mode: String) {
         if (name.endsWith("-large")) RuntimeEnvironment.setFontScale(1.5f)
         compose.setContent { TrekTheme(model.looks) { TrekRoot(model, startTab = tab, start = start) } }
         // The demo answers after a moment, as a computer would; then the screen asks for its own.
-        compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
+        compose.waitUntil(10_000) { model.ui.value.run { hosts.all { h -> h.connected && (name.endsWith("-no-threads") || threads.any { it.hostId == h.hostId }) } } }
         settle(8)
+        meanwhile[name]?.let { runBlocking { it(model) }; settle(2) }
         asked[name]?.let { (who, machine) -> model.sharing.ask(who, machine) {}; settle(4) }
         acts[name]?.let { act -> compose.act(); settle(4) }
         // The whole screen, so a dialog over the app is in it too.

@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.R
 import dev.trek.mobile.model.BackgroundWords
 import dev.trek.mobile.model.QueueRows
@@ -279,7 +280,7 @@ private fun BackgroundRow(
                     val muted = TrekType.caption.copy(color = c.muted)
                     Text(if (stopping) "Stopping…" else "Running", style = muted, maxLines = 1)
                     if (task.since != null && !stopping) {
-                        Text(duration(((now - task.since) / 1000).coerceAtLeast(0)), style = muted.copy(fontFeatureSettings = TrekType.tabular), maxLines = 1)
+                        Text(Clock.duration(((now - task.since) / 1000).coerceAtLeast(0)), style = muted.copy(fontFeatureSettings = TrekType.tabular), maxLines = 1)
                     }
                     val line = task.line?.trim().orEmpty()
                     if (line.isNotEmpty()) {
@@ -357,7 +358,7 @@ private fun BackgroundOutputSheet(task: BackgroundTask?, agentName: String, onDi
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(painterResource(kindIcon(task.kind)), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
                         Text(
-                            listOfNotNull(BackgroundWords.kind(task.kind), task.since?.let { duration(((now - it) / 1000).coerceAtLeast(0)) }).joinToString(" · "),
+                            listOfNotNull(BackgroundWords.kind(task.kind), task.since?.let { Clock.duration(((now - it) / 1000).coerceAtLeast(0)) }).joinToString(" · "),
                             style = TrekType.footnote.copy(fontFeatureSettings = TrekType.tabular), color = c.muted,
                         )
                     }

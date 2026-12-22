@@ -174,7 +174,7 @@ private fun ChangedFiles(model: AppModel, key: String, files: List<ChangedFile>,
                         val viewed = marks && status?.isViewed(f.path) == true
                         val canMark = marks && status?.files?.any { it.path == f.path } == true
                         LeadingSwipe(
-                            if (canMark) SwipeAction(if (viewed) "Not viewed" else "Viewed", if (viewed) c.muted else c.done) {
+                            if (canMark) ViewedSwipe(if (viewed) "Not viewed" else "Viewed", if (viewed) c.muted else c.done) {
                                 model.git.setViewed(key, f.path, !viewed)
                             } else null,
                         ) {
@@ -203,7 +203,7 @@ private fun ChangedFiles(model: AppModel, key: String, files: List<ChangedFile>,
 
 /** A row that offers one action when swiped to the right, as the iPhone's leading swipe does. */
 @Composable
-private fun LeadingSwipe(action: SwipeAction?, content: @Composable () -> Unit) {
+private fun LeadingSwipe(action: ViewedSwipe?, content: @Composable () -> Unit) {
     if (action == null) return content()
     val scope = rememberCoroutineScope()
     val x = remember { Animatable(0f) }
@@ -236,7 +236,7 @@ private fun LeadingSwipe(action: SwipeAction?, content: @Composable () -> Unit) 
 }
 
 /** What a swipe on a row offers. */
-private class SwipeAction(val title: String, val color: Color, val onClick: () -> Unit)
+private class ViewedSwipe(val title: String, val color: Color, val onClick: () -> Unit)
 
 /**
  * One file's diff, as git has it in the folder now, pushed over the list in the sheet: ticked

@@ -2,6 +2,7 @@ package dev.trek.mobile.demo
 
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
+import dev.trek.mobile.proto.BackgroundTask
 import dev.trek.mobile.proto.ChangedFile
 import dev.trek.mobile.proto.ContextUse
 import dev.trek.mobile.proto.Cost
@@ -12,7 +13,6 @@ import dev.trek.mobile.proto.ProjectRef
 import dev.trek.mobile.proto.ProjectSummary
 import dev.trek.mobile.proto.Question
 import dev.trek.mobile.proto.QuestionOption
-import dev.trek.mobile.proto.BackgroundTask
 import dev.trek.mobile.proto.Queued
 import dev.trek.mobile.proto.RuleDraft
 import dev.trek.mobile.proto.SecretAsk
@@ -27,8 +27,6 @@ import java.time.ZoneId
  * shows (ios/Trek/Demo/MockHost.swift, its seeding), all invented. Times are relative to `now`.
  */
 internal class DemoData(val now: Long) {
-    val host = "Sam’s MacBook Pro"
-
     val projects = listOf(
         project("p-trek", "trek", 272, "main"),
         project("p-api", "trek-api", 175, "main"),
@@ -257,7 +255,7 @@ internal class DemoData(val now: Long) {
                 branch = "main", ago = 1),
             // A thread in no project: its chat folder has no git.
             t("t-chat", "What's a good name for the cat?", "", "claude-code", "claude-opus-5-5", "idle", section = "inbox",
-                branch = null, ago = 5),
+                branch = null, ago = 5).copy(project = ProjectRef("", "No project", 272, "··")),
             // An agent asking several things at once: taller than the screen, it scrolls.
             t("t-quiz", "Set up the release pipeline", "p-api", "claude-code", "claude-opus-5-5", "needs-you",
                 needs = Needs("question", "Which CI should run the release?"), section = "inbox", unseen = true,
@@ -276,8 +274,7 @@ internal class DemoData(val now: Long) {
                 section = "inbox", branch = "main", ago = 60, add = 24, del = 2).copy(
                 context = ContextUse(48_000, 200_000, 24), cost = plan, background = listOf(DEV_COMMAND),
                 background_tasks = listOf(
-                    BackgroundTask("bg-dev", "shell", DEV_COMMAND, "GET /api/health 200 in 4ms", now - 61 * 60_000 + 38_000,
-                        readable = true, stoppable = true),
+                    BackgroundTask("bg-dev", "shell", DEV_COMMAND, "GET /api/health 200 in 4ms", now - 61 * m + 38_000, readable = true, stoppable = true),
                 ),
             ),
             // What the computer's transcript draws besides plain messages and answers.

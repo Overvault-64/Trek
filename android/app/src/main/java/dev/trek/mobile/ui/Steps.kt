@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.R
 import dev.trek.mobile.model.Block
 import dev.trek.mobile.model.StepWords
@@ -227,8 +228,8 @@ fun SubAgentRow(item: Item, onOpen: (() -> Unit)? = null) {
     val live = link.state == "running" || link.state == "needs_you"
     val now = if (live && link.since != null) rememberNow() else 0L
     val time = when {
-        live && link.since != null -> duration(((now - link.since) / 1000).coerceAtLeast(0))
-        else -> link.took_secs?.let { duration(it.toLong()) }
+        live && link.since != null -> Clock.duration(((now - link.since) / 1000).coerceAtLeast(0))
+        else -> link.took_secs?.let { Clock.duration(it.toLong()) }
     }
     val detail = link.detail?.trim()?.ifEmpty { null } ?: subAgentLabel(link.state)
     val label = link.label.ifEmpty { "Sub-agent" }
@@ -407,9 +408,13 @@ private fun HeaderButton(title: String, icon: Int, factor: Float, labelled: Bool
 /** `wide` when it fits in the width there is, else `narrow` (SwiftUI's `ViewThatFits`). */
 @Composable
 private fun WideOrNarrow(wide: @Composable () -> Unit, narrow: @Composable () -> Unit) {
-    Layout(contents = listOf(wide, narrow)) { (w, n), constraints ->
+    // Both are laid out, but a screen reader must only find the one that shows.
+    var wideShows by remember { mutableStateOf(true) }
+    val silent = Modifier.clearAndSetSemantics {}
+    Layout(contents = listOf({ Box(if (wideShows) Modifier else silent) { wide() } }, { Box(if (wideShows) silent else Modifier) { narrow() } })) { (w, n), constraints ->
         val loose = constraints.copy(minWidth = 0)
         val fits = w.first().maxIntrinsicWidth(androidx.compose.ui.unit.Constraints.Infinity) <= constraints.maxWidth
+        wideShows = fits
         val p = (if (fits) w else n).first().measure(loose)
         layout(p.width, p.height) { p.place(0, 0) }
     }

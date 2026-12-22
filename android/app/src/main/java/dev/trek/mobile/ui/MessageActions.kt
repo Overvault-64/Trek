@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.R
 import dev.trek.mobile.model.Confirmation
 import dev.trek.mobile.model.RowAction
@@ -125,11 +126,11 @@ fun TurnActions(
     val c = Trek.colors
     val finished: @Composable (Modifier) -> Unit = { m ->
         if (at != null || secs != null) {
-            val words = listOfNotNull(at?.let { TurnRows.clock(it) }, secs?.let { duration(it.toLong()) }).joinToString(" · ")
+            val words = listOfNotNull(at?.let { TurnRows.clock(it) }, secs?.let { Clock.duration(it.toLong()) }).joinToString(" · ")
             Text(
                 words, style = RowTime, color = c.muted.copy(alpha = 0.85f), maxLines = 1, softWrap = false,
                 modifier = m.semantics {
-                    contentDescription = "Finished" + (at?.let { " at ${TurnRows.clock(it)}" } ?: "") + (secs?.let { ", worked for ${duration(it.toLong())}" } ?: "")
+                    contentDescription = "Finished" + (at?.let { " at ${TurnRows.clock(it)}" } ?: "") + (secs?.let { ", worked for ${Clock.duration(it.toLong())}" } ?: "")
                 },
             )
         }

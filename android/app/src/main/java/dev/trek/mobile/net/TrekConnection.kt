@@ -1,5 +1,6 @@
 package dev.trek.mobile.net
 
+import dev.trek.mobile.model.MachineNames
 import dev.trek.mobile.proto.onlyReads
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.HostInfo
@@ -25,8 +26,11 @@ import okhttp3.WebSocketListener
 
 /** What a connection is doing, in states the screens put into words. */
 sealed interface ConnectionState {
-    /** Looking: `detail` says where, or why nothing answered yet. */
-    data class Searching(val detail: String) : ConnectionState
+    /**
+     * Looking: `detail` says where, or why nothing answered yet. `waiting`: nothing did, and it
+     * looks again in a while (or when the user says so).
+     */
+    data class Searching(val detail: String, val waiting: Boolean = false) : ConnectionState
     data class Connected(val address: String) : ConnectionState
     /** Stopped for good until the user acts: unpaired, a code that didn't work, versions apart. */
     data class Unauthorized(val text: String) : ConnectionState
@@ -253,7 +257,9 @@ class TrekConnection(
                 if (message.onlyReads) "${name()} didn't answer." else "${name()} didn't answer. Check that it went through before trying again.",
                 RequestFailed.UNSURE,
             )
-            is ServerMessage.Error -> throw RequestFailed(got.message.ifEmpty { "${name()} refused that (${got.code})." }, got.code)
+            is ServerMessage.Error -> throw RequestFailed(
+                MachineNames.naming(name(), got.message).ifEmpty { "${name()} refused that (${got.code})." }, got.code,
+            )
             else -> got
         }
     }
@@ -457,7 +463,7 @@ class TrekConnection(
             is Reach.Verdict.StopPairing -> halt(ConnectionState.Unauthorized(v.text))
             Reach.Verdict.Retry -> {
                 if (state !is ConnectionState.Refused) {
-                    setState(ConnectionState.Searching("${name()} isn't answering. Is it awake, with Trek open and on this network or Tailscale?"))
+                    setState(ConnectionState.Searching("${name()} isn't answering. Is it awake, with Trek open and on this network or Tailscale?", waiting = true))
                 }
                 retryLater()
             }

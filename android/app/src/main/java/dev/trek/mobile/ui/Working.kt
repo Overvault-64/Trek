@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.R
 import dev.trek.mobile.proto.SubAgent
 import dev.trek.mobile.proto.SubAgentLink
@@ -104,7 +105,7 @@ fun WorkingLine(
     val c = Trek.colors
     val now = rememberNow()
     val word = TrailWord.line(threadId, since, now)
-    val took = since?.let { duration(((now - it) / 1000).coerceAtLeast(0)) }
+    val took = since?.let { Clock.duration(((now - it) / 1000).coerceAtLeast(0)) }
     val spoken = listOfNotNull(
         model, if (total > 0) "$running of $total sub-agents working" else null, word.removeSuffix("…"), took, activity,
     ).joinToString(", ")
@@ -201,7 +202,7 @@ fun SubAgentsCard(
                 }
             }
             if (since != null) Text(
-                duration(((now - since) / 1000).coerceAtLeast(0)),
+                Clock.duration(((now - since) / 1000).coerceAtLeast(0)),
                 style = TrekType.footnote.copy(fontFeatureSettings = TrekType.tabular), color = c.muted,
             )
             Icon(
@@ -257,7 +258,7 @@ private fun SubAgentLine(s: SubAgent, now: Long, onOpen: ((SubAgent) -> Unit)?, 
                     Text(subAgentLabel(s.state), style = TrekType.footnote.copy(fontWeight = FontWeight.Medium), color = tint, maxLines = 1)
                     val since = s.since
                     if (since != null && (s.state == "running" || s.state == "needs_you")) Text(
-                        duration(((now - since) / 1000).coerceAtLeast(0)),
+                        Clock.duration(((now - since) / 1000).coerceAtLeast(0)),
                         style = TrekType.footnote.copy(fontFeatureSettings = TrekType.tabular), color = c.muted, maxLines = 1,
                     )
                 }

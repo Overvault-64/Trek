@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.shadow
@@ -126,7 +127,9 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
             model.closeThread(key)
         }
     }
-    LaunchedEffect(Unit) { model.notices.collect { snack.showSnackbar(it) } }
+    var usageOpen by rememberSaveable(key) { mutableStateOf(false) }
+    // Said in the sheet while it's up.
+    if (!usageOpen) CollectToasts(model.notices, snack)
     val agent = row?.thread?.agent?.name?.ifEmpty { null } ?: "The agent"
     // A sub-agent's request is read from its own transcript and answered here, as on the computer.
     val host = ui.hosts.firstOrNull { it.hostId == row?.hostId }
@@ -250,6 +253,15 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
             list.scrollBy((now - at).toFloat())
         }
     }
+
+    // This thread's computer may not be the one the list's bar reads.
+    val plans by model.usages.held.collectAsStateWithLifecycle()
+    LaunchedEffect(host?.hostId, host?.connected) {
+        if (host?.connected == true && plans[host.hostId]?.reply == null) model.usages.load(host.hostId, quiet = true)
+    }
+    // Deleted from here: back to the list, unless the reader has left already.
+    val here = remember(key) { booleanArrayOf(true) }
+    DisposableEffect(key) { onDispose { here[0] = false } }
 
     // The composer.
     val working = row?.thread?.runState == RunState.WORKING
@@ -649,8 +661,14 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 else {
                     if (gitThread != null) GitButton(gitThread.git?.changed ?: 0, onClick = { gitOpen = true })
                     // Apart, as the iPhone's fixed spacer keeps them: 12 between.
-                    if (gitThread != null && offersSide) Spacer(Modifier.width(4.dp))
-                    if (offersSide) ThreadMenuButton(onSideChat = { sideAsk = "" })
+                    if (gitThread != null && row != null) Spacer(Modifier.width(4.dp))
+                    row?.let {
+                        val plan = plans[it.hostId]?.reply?.providers?.firstOrNull { p -> p.agent.key == it.thread.agent.key }
+                        ThreadMenuButton(
+                            it, model.actions, plan, onUsage = { usageOpen = true }, onSide = if (offersSide) ({ sideAsk = "" }) else null,
+                            onGone = { if (here[0]) onBack() },
+                        )
+                    }
                 }
             },
         )
@@ -662,6 +680,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 .padding(top = statusTop + BarHeight + 6.dp)
                 .padding(horizontal = 14.dp),
         )
+        if (usageOpen) UsageSheet(model, row?.hostId) { usageOpen = false }
         if (costOpen) ContextSheet(t?.context, t?.cost, onDismiss = { costOpen = false })
         if (workOpen && t != null) AtWorkSheet(
             t, earlier,

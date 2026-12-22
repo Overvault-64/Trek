@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.SubAgent
 import dev.trek.mobile.proto.ThreadSummary
@@ -239,7 +240,7 @@ private fun AtWorkRow(s: SubAgent, now: Long, onOpen: (() -> Unit)?, onStop: (()
             val since = s.since
             val line = listOfNotNull(
                 s.model?.let { "$name · $it" } ?: name,
-                if (since != null && (s.state == "running" || s.state == "needs_you")) duration(((now - since) / 1000).coerceAtLeast(0)) else null,
+                if (since != null && (s.state == "running" || s.state == "needs_you")) Clock.duration(((now - since) / 1000).coerceAtLeast(0)) else null,
             ).joinToString(" · ")
             Text(line, style = TrekType.footnote.copy(fontFeatureSettings = TrekType.tabular), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

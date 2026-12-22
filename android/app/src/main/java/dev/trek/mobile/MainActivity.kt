@@ -3,6 +3,8 @@ package dev.trek.mobile
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateFormat
+import dev.trek.mobile.model.Clock
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -51,6 +53,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Clock.hours24 = DateFormat.is24HourFormat(this)
         SignInTab.over(this)
         leaving = false
         opened = false

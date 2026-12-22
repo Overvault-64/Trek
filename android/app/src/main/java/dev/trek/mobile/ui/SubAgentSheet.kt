@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.net.RequestFailed
@@ -211,8 +212,8 @@ private fun Header(link: SubAgentLink?) {
     val now = if (link?.live() == true && link.since != null) rememberNow() else 0L
     val time = when {
         link == null -> null
-        link.live() && link.since != null -> duration(((now - link.since) / 1000).coerceAtLeast(0))
-        else -> link.took_secs?.let { duration(it.toLong()) }
+        link.live() && link.since != null -> Clock.duration(((now - link.since) / 1000).coerceAtLeast(0))
+        else -> link.took_secs?.let { Clock.duration(it.toLong()) }
     }
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box {

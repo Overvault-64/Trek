@@ -294,7 +294,7 @@ private fun WebVideoCard(link: MediaLink, url: String, onPlay: () -> Unit) {
 }
 
 @Composable
-private fun LocalVideoCard(link: MediaLink, onPlay: (File) -> Unit) {
+internal fun LocalVideoCard(link: MediaLink, onPlay: (File) -> Unit) {
     val c = Trek.colors
     val media = LocalThreadMedia.current
     val cache = LocalContext.current.cacheDir
@@ -400,11 +400,11 @@ private fun LocalVideoCard(link: MediaLink, onPlay: (File) -> Unit) {
 }
 
 @Composable
-private fun bytes(n: Long): String = Formatter.formatShortFileSize(LocalContext.current, n)
+internal fun bytes(n: Long): String = Formatter.formatShortFileSize(LocalContext.current, n)
 
 /** How much of a file is here: a ring filling clockwise. */
 @Composable
-private fun DownloadRing(fraction: Float, size: Dp, on: Color) {
+internal fun DownloadRing(fraction: Float, size: Dp, on: Color) {
     Canvas(
         Modifier.size(size).semantics {
             contentDescription = "Downloading"
@@ -421,7 +421,7 @@ private fun DownloadRing(fraction: Float, size: Dp, on: Color) {
 
 /** A video full screen, on black, playing with the system's controls; × closes it. */
 @Composable
-private fun VideoPlayer(uri: Uri, label: String, onClose: () -> Unit) {
+internal fun VideoPlayer(uri: Uri, label: String, onClose: () -> Unit) {
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("video-player"), contentAlignment = Alignment.Center) {
             AndroidView(
