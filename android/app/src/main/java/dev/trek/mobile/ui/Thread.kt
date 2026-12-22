@@ -80,6 +80,8 @@ import dev.trek.mobile.model.ThreadUi
 import dev.trek.mobile.proto.Consult
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.cards.CardChipRow
+import dev.trek.mobile.ui.cards.TranscriptCard
 
 /**
  * A thread: its transcript, what it asks of you pinned under it (approval, question, plan) until
@@ -248,6 +250,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                 is Block.One -> when {
                                     b.item.sub_agent != null -> SubAgentRow(b.item)
                                     b.item.kind == "changes" -> ChangesCard(b.item.files.orEmpty(), row?.thread?.project?.takeIf { !it.isNone }?.name)
+                                    b.item.kind == "card" && b.item.card != null -> TranscriptCard(model, key, b.item.card)
                                     else -> TranscriptItem(b.item)
                                 }
                             }
@@ -307,6 +310,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         }
                     }
                 }
+                // The newest card's chip, as the computer's composer has it; it waits while a request is pinned here.
+                if (pending.isEmpty()) CardChipRow(model, key, state.store.items)
                 QueuedStrip(row?.thread?.queued.orEmpty())
                 val agents = ui.agents[row?.hostId].orEmpty()
                 val canConsult = host?.features?.contains("consult") == true

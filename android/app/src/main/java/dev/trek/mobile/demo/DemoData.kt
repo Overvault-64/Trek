@@ -107,6 +107,7 @@ internal class DemoData(val now: Long) {
 
     init {
         seed()
+        DemoCards.seed(this)
     }
 
     private fun seed() {

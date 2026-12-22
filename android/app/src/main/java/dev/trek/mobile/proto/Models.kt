@@ -1,7 +1,6 @@
 package dev.trek.mobile.proto
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 
 // The shapes of protocol v1 (docs/MOBILE.md, "Wire protocol"). Enumerations stay strings, so a value
 // this app doesn't know reads as "other" where it's shown rather than failing the message.
@@ -198,6 +197,8 @@ data class Item(
     val text: String? = null,
     val images: Int? = null,
     val streaming: Boolean? = null,
+    /** A user item that isn't a prompt (a command Trek answered, a typed answer). */
+    val aside: Boolean? = null,
     // tool
     val call_id: String? = null,
     val tool: String? = null,
@@ -227,8 +228,8 @@ data class Item(
     val thread_id: String? = null,
     // changes
     val files: List<ChangedFile>? = null,
-    // card
-    val card: JsonObject? = null,
+    // card: a pull request, workflow run or release the agent follows
+    @Serializable(with = RemoteCardSerializer::class) val card: RemoteCard? = null,
     /** A tool call that sent out a sub-agent: shown as a row of its own, never folded with steps. */
     val sub_agent: SubAgentLink? = null,
 ) {

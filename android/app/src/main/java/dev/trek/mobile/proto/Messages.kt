@@ -201,6 +201,18 @@ sealed interface ClientMessage {
         override fun encode(id: String?) = obj("delete_note", id) { put("note_id", noteId) }
     }
 
+    /**
+     * Presses one of a card's buttons (feature `card_actions`). `key` is the card's; a card that no
+     * longer offers `action` is refused with `conflict`. The card's next update shows how it goes.
+     */
+    data class CardActionRequest(val threadId: String, val key: String, val action: CardAction) : ClientMessage {
+        override fun encode(id: String?) = obj("card_action", id) {
+            put("thread_id", threadId)
+            put("key", key)
+            put("action", action.wire)
+        }
+    }
+
     data object Ping : ClientMessage {
         override fun encode(id: String?) = obj("ping", id) {}
     }
