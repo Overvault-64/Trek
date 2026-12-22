@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -47,7 +46,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
@@ -114,7 +112,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
                         .clip(RoundedCornerShape(12.dp)).background(c.text.copy(alpha = 0.07f)).padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(painterResource(R.drawable.lucide_search), null, tint = c.muted, modifier = Modifier.size(16.dp))
+                    Symbol(R.drawable.ic_magnifyingglass, 17f, c.muted)
                     Box(Modifier.weight(1f)) {
                         if (query.isEmpty()) Text("Search", style = TrekType.body, color = c.muted)
                         BasicTextField(
@@ -141,7 +139,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
                         Modifier.fillMaxWidth().padding(top = 80.dp, start = 32.dp, end = 32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(painterResource(R.drawable.lucide_notebook_text), null, tint = c.muted, modifier = Modifier.size(32.dp))
+                        Symbol(R.drawable.ic_note_text, 44f, c.muted)
                         Text("No notes", style = TrekType.title3, color = c.text)
                         Text("Jot something down here or in Notes on $name.", style = TrekType.subheadline, color = c.muted)
                     }
@@ -163,7 +161,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
             }
         }
         TopGround(under = list.canScrollBackward, title = "Notes", showTitle = list.firstVisibleItemIndex > 0, art = ArtSurface.PANE, trailing = {
-            if (hostId != null) GlassCircle(R.drawable.lucide_square_pen, "New note", onClick = {
+            if (hostId != null) GlassCircle(R.drawable.ic_square_and_pencil, "New note", onClick = {
                 scope.launch {
                     try {
                         val note = model.ask(hostId, ClientMessage.CreateNote("")).read<NoteReply>().note
@@ -190,7 +188,7 @@ private fun NoteRow(n: NoteSummary, onClick: () -> Unit, onDelete: () -> Unit) {
         swipe, enableDismissFromStartToEnd = false,
         backgroundContent = {
             Box(Modifier.fillMaxSize().background(c.failed).padding(end = 24.dp), contentAlignment = Alignment.CenterEnd) {
-                Icon(painterResource(R.drawable.lucide_trash_2), "Delete", tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(20.dp))
+                Symbol(R.drawable.ic_trash, 17f, androidx.compose.ui.graphics.Color.White, label = "Delete")
             }
         },
     ) {
@@ -328,7 +326,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
             }
         }
         TopGround(under = true, title = note?.title?.ifBlank { null } ?: "Note", showTitle = true, leading = {
-            GlassCircle(R.drawable.lucide_chevron_left, "Back", onBack, Modifier.testTag("back"))
+            GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back"))
         }, trailing = {
             when {
                 saving -> Text("Saving…", style = TrekType.footnote, color = c.muted)

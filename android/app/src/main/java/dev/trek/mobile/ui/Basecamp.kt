@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -161,7 +160,7 @@ private fun Sections(r: BasecampReply, onOpen: (String) -> Unit, onNewThread: ()
             )
             r.invitation?.let { Text(it, style = TrekType.subheadline, color = c.muted) }
             Spacer(Modifier.height(4.dp))
-            InkButton("New thread", onNewThread, icon = R.drawable.lucide_square_pen)
+            InkButton("New thread", onNewThread, icon = R.drawable.ic_plus)
         }
         return
     }
@@ -236,14 +235,14 @@ private fun ReviewLine(row: ReviewRow, onClick: () -> Unit) {
     val c = Trek.colors
     val (icon, tint) = when {
         row.needs_you || row.status == "needs_you" -> when (row.label) {
-            "Question" -> R.drawable.lucide_message_circle_question
-            "Plan to review" -> R.drawable.lucide_clipboard_list
-            "Approval", "Sub-agent needs you" -> R.drawable.lucide_shield_check
-            else -> R.drawable.lucide_circle_alert
+            "Question" -> R.drawable.ic_questionmark_bubble
+            "Plan to review" -> R.drawable.ic_list_bullet_clipboard
+            "Approval", "Sub-agent needs you" -> R.drawable.ic_checkmark_shield
+            else -> R.drawable.ic_exclamationmark_circle
         } to c.ember
-        row.status == "failed" -> R.drawable.lucide_circle_x to c.failed
-        row.status == "paused" -> R.drawable.lucide_clock to c.caution
-        else -> R.drawable.lucide_circle_check to c.done
+        row.status == "failed" -> R.drawable.ic_xmark_circle to c.failed
+        row.status == "paused" -> R.drawable.ic_clock to c.caution
+        else -> R.drawable.ic_checkmark_circle to c.done
     }
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 9.dp).testTag("review-${row.thread_id}"),
@@ -364,7 +363,7 @@ private fun UseTable(title: String, rows: List<UseRow>) {
                         when {
                             row.agent != null -> AgentLogo(row.agent.logo ?: row.agent.key, 18.dp)
                             row.project != null && !row.project.isNone -> ProjectBadge(row.project.hue, row.project.monogram.ifEmpty { row.project.name }, 18.dp)
-                            else -> Icon(painterResource(R.drawable.lucide_inbox), null, tint = c.muted, modifier = Modifier.size(15.dp))
+                            else -> Symbol(R.drawable.ic_tray, 13f, c.muted)
                         }
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

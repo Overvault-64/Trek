@@ -2,7 +2,6 @@ package dev.trek.mobile.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -10,35 +9,16 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -51,43 +31,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
-import dev.trek.mobile.model.Clock
 import dev.trek.mobile.model.HostThread
 import dev.trek.mobile.model.ThreadActions
 import dev.trek.mobile.proto.Feature
 import dev.trek.mobile.proto.RunState
 import dev.trek.mobile.proto.Section
 import dev.trek.mobile.proto.SnoozePreset
+import dev.trek.mobile.ui.form.Choices
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.ZonedDateTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -98,21 +71,21 @@ class SwipeAction(val label: String, val icon: Int, val color: Color, val run: (
 /** The swipes' colours that aren't a state: the iPhone's `Trek.sky`, `Trek.teal` and indigo. */
 @Composable private fun sky() = if (Trek.colors.dark) Color(0xFF5AA9FF) else Color(0xFF2B6CC4)
 @Composable private fun teal() = if (Trek.colors.dark) Color(0xFF2DD4BF) else Color(0xFF0F766E)
-@Composable private fun indigo() = if (Trek.colors.dark) Color(0xFF5E5CE6) else Color(0xFF5856D6)
+@Composable private fun indigo() = if (Trek.colors.dark) Color(0xFF6D7CFF) else Color(0xFF6155F5)
 
 /** A row's swipes: read or unread from the leading edge; snooze or wake from the trailing one. */
 @Composable
 fun rowSwipes(row: HostThread, actions: ThreadActions, onSnooze: () -> Unit): Pair<SwipeAction?, SwipeAction?> {
     val t = row.thread
     val leading = when {
-        t.unseen -> SwipeAction("Read", R.drawable.lucide_check, Trek.colors.done) { actions.markRead(row) }
-        actions.serves(row, Feature.MARK_UNREAD) -> SwipeAction("Unread", R.drawable.lucide_circle_dot, sky()) { actions.markUnread(row) }
+        t.unseen -> SwipeAction("Read", R.drawable.ic_checkmark, Trek.colors.done) { actions.markRead(row) }
+        actions.serves(row, Feature.MARK_UNREAD) -> SwipeAction("Unread", R.drawable.ic_circlebadge_fill, sky()) { actions.markUnread(row) }
         else -> null
     }
     val trailing = when {
         !actions.serves(row, Feature.SNOOZE) -> null
-        t.sectionKind == Section.SNOOZED -> SwipeAction("Wake", R.drawable.lucide_sun, teal()) { actions.wake(row) }
-        else -> SwipeAction("Snooze", R.drawable.moon_zzz, indigo(), onSnooze)
+        t.sectionKind == Section.SNOOZED -> SwipeAction("Wake", R.drawable.ic_sun_max_fill, teal()) { actions.wake(row) }
+        else -> SwipeAction("Snooze", R.drawable.ic_moon_zzz_fill, indigo(), onSnooze)
     }
     return leading to trailing
 }
@@ -129,7 +102,10 @@ fun SwipeRow(key: String, open: MutableState<String?>, leading: SwipeAction?, tr
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val density = LocalDensity.current
-    val rest = with(density) { 76.dp.toPx() }
+    // Room for the button whole: its symbol, its words, and what's around them.
+    val measurer = rememberTextMeasurer()
+    fun rest(a: SwipeAction?) = if (a == null) 0f else with(density) { measurer.measure(a.label, SwipeWords).size.width + symbolSize(a.icon, 13f).toPx() + (4 + 2 * 15 + 2 * 10).dp.toPx() }
+    val (out, back) = remember(leading?.label, trailing?.label, density) { rest(leading) to rest(trailing) }
     val offset = remember(key) { Animatable(0f) }
     var width by remember { mutableIntStateOf(1) }
     var armed by remember { mutableStateOf(false) }
@@ -169,7 +145,7 @@ fun SwipeRow(key: String, open: MutableState<String?>, leading: SwipeAction?, tr
                     armed = false
                     when {
                         action != null && abs(x) > width * FULL -> run(action)
-                        action != null && (abs(x) > rest / 2 || abs(speed) > 900 && speed * x > 0) -> settle(if (x > 0) rest else -rest, speed)
+                        action != null && (abs(x) > (if (x > 0) out else back) / 2 || abs(speed) > 900 && speed * x > 0) -> settle(if (x > 0) out else -back, speed)
                         else -> {
                             open.value = null
                             settle(0f, speed)
@@ -192,6 +168,9 @@ fun Modifier.swipesByName(leading: SwipeAction?, trailing: SwipeAction?): Modifi
     return if (named.isEmpty()) this else semantics { customActions = named }
 }
 
+/** A swipe button's words. */
+private val SwipeWords = TrekType.inter(13f)
+
 /** How far across a row the finger goes for the action to run by itself. */
 private const val FULL = 0.55f
 
@@ -201,192 +180,75 @@ private fun androidx.compose.foundation.layout.BoxScope.Uncovered(a: SwipeAction
         Modifier.matchParentSize().clearAndSetSemantics {},
         contentAlignment = if (side == Side.LEADING) Alignment.CenterStart else Alignment.CenterEnd,
     ) {
-        Box(
-            Modifier.width(room).padding(horizontal = 8.dp).fillMaxHeight().padding(vertical = 3.dp).clip(CircleShape).background(a.color)
-                .clickable(role = Role.Button, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) { if (room > 44.dp) Icon(painterResource(a.icon), null, tint = Color.White, modifier = Modifier.size(20.dp)) }
+        Row(
+            Modifier.width(room).padding(horizontal = 10.dp, vertical = 4.dp).fillMaxHeight().clip(CircleShape).background(a.color)
+                .clickable(role = Role.Button, onClick = onClick).wrapContentWidth(unbounded = true),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Symbol(a.icon, 13f, Color.White)
+            Text(a.label, style = SwipeWords, color = Color.White, maxLines = 1)
+        }
     }
 }
 
-/** A row of a menu: its words, then its symbol, red for what stops or deletes. */
-@Composable
-internal fun MenuRow(text: String, icon: Int? = null, danger: Boolean = false, onClick: () -> Unit) {
-    val c = Trek.colors
-    val ink = if (danger) c.failed else c.text
-    DropdownMenuItem(
-        text = { Text(text, style = TrekType.body, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = {
-            if (icon != null) Icon(painterResource(icon), null, tint = ink, modifier = Modifier.size(19.dp))
-        },
-        onClick = onClick,
-    )
-}
-
-/** Trek's menus: a raised card with round corners. */
-@Composable
-internal fun TrekMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    DropdownMenu(open, onDismiss, shape = RoundedCornerShape(18.dp), containerColor = Trek.colors.raised, border = BorderStroke(0.75.dp, Trek.colors.border), content = content)
-}
-
-/** A row of the list's menu: a tick's place, a symbol if it has one, its words. [on] null: it isn't a choice. */
-@Composable
-internal fun CheckRow(text: String, on: Boolean?, icon: Int? = null, onClick: () -> Unit) {
-    val c = Trek.colors
-    DropdownMenuItem(
-        text = { Text(text, style = TrekType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(17.dp)) { if (on == true) Icon(painterResource(R.drawable.lucide_check), null, tint = c.text) }
-                if (icon != null) Icon(painterResource(icon), null, tint = c.text, modifier = Modifier.size(20.dp))
-            }
-        },
-        onClick = onClick,
-        modifier = if (on != null) Modifier.semantics { selected = on } else Modifier,
-    )
-}
-
-/** A thread's long-press menu: what its computer serves of Trek's own thread menu. */
+/** A thread's long-press menu: what its computer serves of Trek's own thread menu. [bounds] and [preview]: the row it lifts. */
 @Composable
 fun RowMenu(
     row: HostThread, open: Boolean, actions: ThreadActions, onDismiss: () -> Unit,
-    onPickTime: () -> Unit, onDelete: () -> Unit,
+    onPickTime: () -> Unit, onDelete: () -> Unit, bounds: () -> Rect?, preview: @Composable () -> Unit,
 ) {
     val t = row.thread
     val clipboard = LocalClipboardManager.current
     var snoozing by remember { mutableStateOf(false) }
-    // Back to the first page as it opens, not as it closes: it would show for the fade out.
+    val from = remember { intArrayOf(0) }
+    // Back to the first menu as it opens, not as it closes: it would show for the fade out.
     LaunchedEffect(open) { if (open) snoozing = false }
     fun pick(run: () -> Unit) {
         onDismiss()
         run()
     }
     val snoozed = t.sectionKind == Section.SNOOZED
-    TrekMenu(open, onDismiss) {
-        if (snoozing) {
-            // The iPhone's submenu, in the menu's own place: Android's menus don't nest.
-            MenuRow(if (snoozed) "Snoozed" else "Snooze", R.drawable.lucide_chevron_left) { snoozing = false }
-            HorizontalDivider(color = Trek.colors.border)
+    val snooze = if (snoozed) "Snoozed" else "Snooze"
+    LiftedMenu(open, bounds, onDismiss, preview) {
+        NestedMenu(snoozing, { from[0] }, onBack = { snoozing = false }, sub = {
+            MenuHeading(snooze, R.drawable.ic_moon_zzz) { snoozing = false }
             for (p in SnoozePreset.entries) MenuRow(p.label) { pick { actions.snooze(row, p) } }
-            MenuRow("Pick a time…", R.drawable.lucide_calendar) { pick(onPickTime) }
+            MenuRow("Pick a time…", R.drawable.ic_calendar) { pick(onPickTime) }
             if (snoozed) {
-                HorizontalDivider(color = Trek.colors.border)
-                MenuRow("Wake now", R.drawable.lucide_sun) { pick { actions.wake(row) } }
+                MenuDivider()
+                MenuRow("Wake now", R.drawable.ic_sun_max) { pick { actions.wake(row) } }
             }
-            return@TrekMenu
-        }
-        MenuRow("Copy title", R.drawable.lucide_copy) { pick { clipboard.setText(AnnotatedString(t.title)) } }
-        if (t.runState == RunState.WORKING) MenuRow("Stop", R.drawable.lucide_square_fill, danger = true) { pick { actions.stop(row) } }
-        if (t.sectionKind == Section.SETTLED) MenuRow("Back to the inbox", R.drawable.lucide_inbox) { pick { actions.unsettle(row) } }
-        else if (t.sectionKind != Section.PINNED) MenuRow("Settle", R.drawable.lucide_circle_check) { pick { actions.settle(row) } }
-        if (actions.serves(row, Feature.SNOOZE)) MenuRow(if (snoozed) "Snoozed" else "Snooze", R.drawable.moon_zzz) { snoozing = true }
-        if (t.unseen) MenuRow("Mark read", R.drawable.lucide_circle_check) { pick { actions.markRead(row) } }
-        else if (actions.serves(row, Feature.MARK_UNREAD)) MenuRow("Mark unread", R.drawable.lucide_circle) { pick { actions.markUnread(row) } }
-        if (actions.serves(row, Feature.REGENERATE_TITLE)) MenuRow("Regenerate title", R.drawable.lucide_sparkles) { pick { actions.regenerateTitle(row) } }
-        if (actions.serves(row, Feature.DELETE)) {
-            HorizontalDivider(color = Trek.colors.border)
-            MenuRow("Delete…", R.drawable.lucide_trash_2, danger = true) { pick(onDelete) }
+        }) {
+            MenuRow("Copy title", R.drawable.ic_doc_on_doc) { pick { clipboard.setText(AnnotatedString(t.title)) } }
+            if (t.runState == RunState.WORKING) MenuRow("Stop", R.drawable.ic_stop_fill, danger = true) { pick { actions.stop(row) } }
+            if (t.sectionKind == Section.SETTLED) MenuRow("Back to the inbox", R.drawable.ic_tray_and_arrow_down) { pick { actions.unsettle(row) } }
+            else if (t.sectionKind != Section.PINNED) MenuRow("Settle", R.drawable.ic_checkmark_circle) { pick { actions.settle(row) } }
+            if (actions.serves(row, Feature.SNOOZE)) MenuRow(
+                snooze, R.drawable.ic_moon_zzz, ahead = true,
+                modifier = Modifier.onPlaced { from[0] = it.positionInParent().y.roundToInt() },
+            ) { snoozing = true }
+            if (t.unseen) MenuRow("Mark read", R.drawable.ic_checkmark_circle) { pick { actions.markRead(row) } }
+            else if (actions.serves(row, Feature.MARK_UNREAD)) MenuRow("Mark unread", R.drawable.ic_circlebadge) { pick { actions.markUnread(row) } }
+            if (actions.serves(row, Feature.REGENERATE_TITLE)) MenuRow("Regenerate title", R.drawable.ic_text_badge_star) { pick { actions.regenerateTitle(row) } }
+            if (actions.serves(row, Feature.DELETE)) {
+                MenuDivider()
+                MenuRow("Delete…", R.drawable.ic_trash, danger = true) { pick(onDelete) }
+            }
         }
     }
 }
 
 /** The snooze choices a swipe asks for: the computer's presets, or a time of one's own. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SnoozeChoice(row: HostThread, actions: ThreadActions, onPickTime: () -> Unit, onDismiss: () -> Unit) {
-    val c = Trek.colors
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.raised) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 20.dp).testTag("snooze-choice"), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Snooze", style = TrekType.headline, color = c.text, modifier = Modifier.semantics { heading() })
-            Text(row.thread.title, style = TrekType.footnote, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
-            for (p in SnoozePreset.entries) Choice(p.label) { onDismiss(); actions.snooze(row, p) }
-            Choice("Pick a time…") { onDismiss(); onPickTime() }
-        }
-    }
-}
-
-@Composable
-private fun Choice(text: String, onClick: () -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(text, style = TrekType.body, color = Trek.colors.text) }
-}
-
-/** Snooze until a time of the user's choosing: tomorrow at 9:00 to start with. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SnoozePicker(row: HostThread, actions: ThreadActions, onDismiss: () -> Unit) {
-    val c = Trek.colors
-    val zone = ZoneId.systemDefault()
-    val start = remember { Clock.tomorrowMorning() }
-    val today = remember { LocalDate.now() }
-    // The calendar counts days in UTC, whatever the phone's time zone.
-    val days = rememberDatePickerState(
-        initialSelectedDateMillis = start.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        yearRange = today.year..today.year + 5,
-        selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long) = !day(utcTimeMillis).isBefore(today)
-            override fun isSelectableYear(year: Int) = year >= today.year
-        },
-    )
-    val time = rememberTimePickerState(start.hour, start.minute, Clock.hours24)
-    var pickingTime by remember { mutableStateOf(false) }
-    val at: ZonedDateTime? = days.selectedDateMillis?.let { day(it).atTime(LocalTime.of(time.hour, time.minute)).atZone(zone) }
-    val ready = at != null && at.isAfter(ZonedDateTime.now().plusMinutes(1))
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.raised) {
-        Column(Modifier.fillMaxWidth().testTag("snooze-picker").verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Cancel", style = TrekType.body, color = c.text, modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onDismiss).padding(8.dp))
-                Text("Snooze", style = TrekType.headline, color = c.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f).semantics { heading() })
-                Text(
-                    "Snooze", style = TrekType.headline, color = if (ready) c.text else c.muted.copy(alpha = 0.6f),
-                    modifier = Modifier.clip(CircleShape).clickable(enabled = ready, role = Role.Button) {
-                        at?.let { actions.snooze(row, it.toInstant().toEpochMilli()) }
-                        onDismiss()
-                    }.padding(8.dp).testTag("snooze-confirm"),
-                )
-            }
-            Text(row.thread.title, style = TrekType.subheadline, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            DatePicker(
-                days, title = null, headline = null, showModeToggle = false,
-                colors = DatePickerDefaults.colors(
-                    containerColor = Color.Transparent, selectedDayContainerColor = c.text, selectedDayContentColor = c.window,
-                    todayDateBorderColor = c.muted, todayContentColor = c.text, dayContentColor = c.text, weekdayContentColor = c.muted,
-                ),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Until", style = TrekType.body, color = c.text, modifier = Modifier.weight(1f))
-                Text(
-                    Clock.time(start.with(LocalTime.of(time.hour, time.minute))), style = TrekType.body, color = c.text,
-                    modifier = Modifier.clip(CircleShape).background(c.text.copy(alpha = 0.08f)).clickable(role = Role.Button) { pickingTime = true }
-                        .padding(horizontal = 14.dp, vertical = 8.dp).testTag("snooze-time"),
-                )
-            }
-            Text("It comes back to the inbox then, or sooner if it needs you.", style = TrekType.footnote, color = c.muted)
-        }
-    }
-    if (pickingTime) AlertDialog(
-        onDismissRequest = { pickingTime = false }, containerColor = c.raised,
-        confirmButton = { TextButton({ pickingTime = false }) { Text("Done", style = TrekType.headline, color = c.text) } },
-        text = { TimePicker(time) },
-    )
-}
-
-private fun day(utc: Long): LocalDate = Instant.ofEpochMilli(utc).atZone(ZoneOffset.UTC).toLocalDate()
+fun SnoozeChoice(row: HostThread, actions: ThreadActions, onPickTime: () -> Unit, onDismiss: () -> Unit) = Choices(
+    "Snooze", row.thread.title, SnoozePreset.entries.map { p -> p.label to { actions.snooze(row, p) } } + ("Pick a time…" to onPickTime),
+    onDismiss, tag = "snooze-choice",
+)
 
 /** The computer's words before a thread is deleted, waiting for the user. */
 data class DeleteAsk(val row: HostThread, val message: String)
 
 @Composable
-fun DeleteConfirmation(ask: DeleteAsk, onDelete: () -> Unit, onDismiss: () -> Unit) {
-    val c = Trek.colors
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = c.raised,
-        title = { Text("Delete “${ask.row.thread.title}”?", style = TrekType.headline, color = c.text) },
-        text = { Text(ask.message, style = TrekType.subheadline, color = c.text) },
-        confirmButton = { TextButton({ onDismiss(); onDelete() }, Modifier.testTag("delete-confirm")) { Text("Delete", style = TrekType.headline, color = c.failed) } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel", style = TrekType.body, color = c.text) } },
-        modifier = Modifier.testTag("delete-ask"),
-    )
-}
+fun DeleteConfirmation(ask: DeleteAsk, onDelete: () -> Unit, onDismiss: () -> Unit) = TrekAlert(
+    "Delete “${ask.row.thread.title}”?", ask.message, "Delete", onDelete, onDismiss, Modifier.testTag("delete-ask"), destructive = true,
+)

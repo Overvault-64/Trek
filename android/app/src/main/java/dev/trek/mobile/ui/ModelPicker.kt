@@ -33,7 +33,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -52,7 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -126,7 +124,7 @@ fun ModelPickerSheet(
                         .clickable(source, indication = null, role = Role.Button) { scope.launch { sheet.hide(); onDismiss() } }
                         .semantics { contentDescription = "Done" }.testTag("sheet-done"),
                     contentAlignment = Alignment.Center,
-                ) { Icon(painterResource(R.drawable.lucide_check), null, tint = c.text, modifier = Modifier.size(18.dp)) }
+                ) { Symbol(R.drawable.ic_checkmark, 15f, c.text) }
             }
             Row(Modifier.fillMaxWidth().weight(1f)) {
                 Rail(agents, shown?.key, agentKey) { rail = it }
@@ -147,7 +145,7 @@ fun ModelPickerSheet(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Effort", style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
                         Text("Faster", style = TrekType.inter(12f), color = c.muted, maxLines = 1)
-                        Icon(painterResource(R.drawable.lucide_arrow_left_right), null, tint = c.muted, modifier = Modifier.size(10.dp))
+                        Symbol(R.drawable.ic_arrow_left_and_right, 9f, c.muted)
                         Text("Smarter", style = TrekType.inter(12f), color = c.muted, maxLines = 1)
                     }
                     EffortPicker(efforts, effort) {
@@ -188,9 +186,9 @@ private fun Rail(agents: List<AgentOption>, browsing: String?, own: String, onPi
                 ) { AgentLogo(a.logo ?: a.key, 26.dp) }
                 // The thread's own agent, wherever the rail is.
                 if (a.key == own) Box(
-                    Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(15.dp).clip(CircleShape).background(c.text),
+                    Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(15.dp).clip(CircleShape).background(c.window),
                     contentAlignment = Alignment.Center,
-                ) { Icon(painterResource(R.drawable.lucide_check), null, tint = c.window, modifier = Modifier.size(10.dp)) }
+                ) { Symbol(R.drawable.ic_checkmark_circle_fill, 13f, c.text) }
             }
         }
     }
@@ -232,7 +230,7 @@ private fun Models(agent: AgentOption, chosen: ModelOption?, onPick: (ModelOptio
                 )
                 if (on) {
                     Spacer(Modifier.weight(1f))
-                    Icon(painterResource(R.drawable.lucide_check), null, tint = c.text, modifier = Modifier.size(16.dp))
+                    Symbol(R.drawable.ic_checkmark, 15f, c.text)
                 }
             }
         }
@@ -247,7 +245,7 @@ private fun SearchModels(query: String, placeholder: String, onQuery: (String) -
             .background(c.text.copy(alpha = 0.06f)).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(painterResource(R.drawable.lucide_search), null, tint = c.muted, modifier = Modifier.size(16.dp))
+        Symbol(R.drawable.ic_magnifyingglass, 17f, c.muted)
         Box(Modifier.weight(1f)) {
             if (query.isEmpty()) Text(placeholder, style = TrekType.subheadline, color = c.muted, maxLines = 1)
             BasicTextField(

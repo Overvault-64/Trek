@@ -41,11 +41,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -64,11 +61,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -166,21 +165,28 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
         val (leading, trailing) = rowSwipes(row, model.actions) { snoozing = row }
         // The computer's name on a row only when the list shows several.
         val host = if (ui.hosts.size > 1 && machine == null) hosts[row.hostId] else null
-        Box(Modifier.animateItem().needsWash(wash)) {
+        val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
+        Box(Modifier.animateItem().onPlaced { place[0] = it }) {
+            // The wash slides with its row, off the edge of the page.
             SwipeRow(row.key, swiped, leading, trailing) {
-                @OptIn(ExperimentalFoundationApi::class)
-                ThreadRow(
-                    row, showsProject = showsProject, machine = host?.name, kind = host?.kind ?: MachineKind.UNKNOWN,
-                    modifier = Modifier.combinedClickable(
-                        onLongClickLabel = "Thread actions",
-                        onLongClick = { menu = row.key },
-                    ) { if (swiped.value != null) swiped.value = null else onOpen(row.key) }.swipesByName(leading, trailing),
-                )
+                Box(Modifier.needsWash(wash)) {
+                    @OptIn(ExperimentalFoundationApi::class)
+                    ThreadRow(
+                        row, showsProject = showsProject, machine = host?.name, kind = host?.kind ?: MachineKind.UNKNOWN,
+                        modifier = Modifier.combinedClickable(
+                            onLongClickLabel = "Thread actions",
+                            onLongClick = { menu = row.key },
+                        ) { if (swiped.value != null) swiped.value = null else onOpen(row.key) }.swipesByName(leading, trailing),
+                    )
+                }
             }
             RowMenu(
                 row, menu == row.key, model.actions, onDismiss = { menu = null }, onPickTime = { pickingTime = row },
                 onDelete = { model.actions.delete(row, confirm = { deleting = DeleteAsk(row, it) }) },
-            )
+                bounds = { place[0]?.takeIf { it.isAttached }?.boundsInWindow() },
+            ) {
+                Box(Modifier.needsWash(wash)) { ThreadRow(row, showsProject = showsProject, machine = host?.name, kind = host?.kind ?: MachineKind.UNKNOWN) }
+            }
         }
     }
 
@@ -282,7 +288,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
                         if (groups.isEmpty() && active.isEmpty() && sections.pinned.isEmpty() && needs.isEmpty() && all.isNotEmpty() &&
                             shown.isNotEmpty() && ui.hosts.any { it.connected }
                         ) item(key = "zero") {
-                            Empty(R.drawable.lucide_circle_check, "Inbox zero", "Running agents and anything that needs you will show up here.")
+                            Empty(R.drawable.ic_checkmark_circle, "Inbox zero", "Running agents and anything that needs you will show up here.")
                         }
                         section("Snoozed", sections.snoozed)
                         settled(ThreadGroups.settledGroups(shown))
@@ -297,12 +303,12 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
                 }
                 // The filter, not the inbox, is why nothing shows.
                 if (filtering && shown.isEmpty() && all.isNotEmpty()) item(key = "filtered") {
-                    Empty(R.drawable.lucide_list_filter, "No threads here", "Nothing matches the project or machine you picked.") {
+                    Empty(R.drawable.ic_line_3_horizontal_decrease, "No threads here", "Nothing matches the project or machine you picked.") {
                         QuietButton("Show every thread", { projectFilter = null; pickedMachine = null }, Modifier.testTag("show-every"))
                     }
                 }
                 if (all.isEmpty() && ui.hosts.any { it.connected }) item(key = "none") {
-                    Empty(R.drawable.lucide_messages_square, "No threads yet", "Start one here or on your computer.")
+                    Empty(R.drawable.ic_bubble_left_and_text_bubble_right, "No threads yet", "Start one here or on your computer.")
                 }
             }
         }
@@ -340,7 +346,7 @@ private fun Modifier.needsWash(part: Wash?): Modifier {
     if (part == null) return this
     val top = if (part == Wash.TOP) 18.dp else 0.dp
     val foot = if (part == Wash.BOTTOM) 18.dp else 0.dp
-    return padding(horizontal = 12.dp).padding(top = if (part == Wash.TOP) 6.dp else 0.dp)
+    return padding(horizontal = 12.dp).padding(top = if (part == Wash.TOP) 12.dp else 0.dp)
         .clip(RoundedCornerShape(top, top, foot, foot)).background(Trek.colors.emberWash)
         .layoutOutset()
 }
@@ -394,10 +400,7 @@ private fun LazyItemScope.MoreRow(hidden: Int, wash: Wash? = null, onClick: () -
 @Composable
 private fun Chevron(folded: Boolean) {
     val turn by animateFloatAsState(if (folded) -90f else 0f, label = "fold")
-    Icon(
-        painterResource(R.drawable.lucide_chevron_down), null, tint = Trek.colors.muted.copy(alpha = 0.8f),
-        modifier = Modifier.size(19.dp).graphicsLayer { rotationZ = turn },
-    )
+    Symbol(R.drawable.ic_chevron_down, 12f, Trek.colors.muted.copy(alpha = 0.8f), Modifier.graphicsLayer { rotationZ = turn })
 }
 
 /** A section's title, how many it holds, and its fold chevron. */
@@ -439,7 +442,7 @@ private fun ProjectHeader(g: ProjectGroup, folded: Boolean, onFold: () -> Unit) 
     Row(
         Modifier.fillMaxWidth()
             .clickable(onClickLabel = if (folded) "Shows its threads" else "Folds its threads away", onClick = onFold)
-            .padding(start = 20.dp, end = 17.dp, top = 25.dp, bottom = 11.dp)
+            .padding(start = 20.dp, end = 17.dp, top = 29.dp, bottom = 11.dp)
             .semantics(mergeDescendants = true) { heading() }.testTag("project-${g.name}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -447,7 +450,7 @@ private fun ProjectHeader(g: ProjectGroup, folded: Boolean, onFold: () -> Unit) 
         if (p != null) ProjectBadge(p.hue, p.monogram, 18.dp)
         else Box(
             Modifier.size(22.dp, 18.dp).clip(RoundedCornerShape(4.5.dp)).background(c.text.copy(alpha = 0.08f)), contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(R.drawable.lucide_message_circle), null, tint = c.muted, modifier = Modifier.size(11.dp)) }
+        ) { Symbol(R.drawable.ic_bubble_left, 11f, c.muted) }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 g.name, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text.copy(alpha = 0.88f), maxLines = 1,
@@ -482,7 +485,7 @@ private fun Empty(icon: Int, title: String, text: String, action: @Composable ()
         Modifier.fillMaxWidth().padding(top = 72.dp, bottom = 24.dp, start = 32.dp, end = 32.dp).testTag("empty"),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(painterResource(icon), null, tint = c.muted, modifier = Modifier.size(44.dp).padding(bottom = 4.dp))
+        Symbol(icon, 44f, c.muted, Modifier.padding(bottom = 4.dp))
         Text(title, style = TrekType.title3, color = c.text, textAlign = TextAlign.Center)
         Text(text, style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center)
         action()
@@ -531,7 +534,7 @@ internal fun ConnectionBanner(h: HostUi, onRetry: () -> Unit, onPairAgain: () ->
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (searching != null && !searching.waiting) CircularProgressIndicator(Modifier.size(18.dp), color = c.muted, strokeWidth = 2.dp)
-        else Icon(painterResource(if (h.notLetIn) R.drawable.lucide_message_circle_question else R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(18.dp))
+        else Symbol(if (h.notLetIn) R.drawable.ic_exclamationmark_bubble else R.drawable.ic_wifi_exclamationmark, 15f, c.caution)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(h.name, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
             Text(h.stateWords(), style = TrekType.caption, color = c.muted)
@@ -563,7 +566,7 @@ internal fun IdentityChangedCard(name: String, state: ConnectionState.IdentityCh
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(painterResource(R.drawable.lucide_shield_alert), null, tint = c.failed, modifier = Modifier.size(20.dp))
+            Symbol(R.drawable.ic_exclamationmark_shield_fill, 15f, c.failed)
             Text("This computer's identity changed", style = TrekType.headline, color = c.text)
         }
         Text(
@@ -598,27 +601,27 @@ private fun ListMenu(
     }
     Box {
         GlassCircle(
-            if (filtering) R.drawable.lucide_list_filter else R.drawable.lucide_ellipsis,
+            if (filtering) R.drawable.ic_line_3_horizontal_decrease else R.drawable.ic_ellipsis,
             if (filtering) "Group and filter, filtered" else "Group and filter", { open = true }, Modifier.testTag("list-menu"),
         )
         TrekMenu(open, { open = false }) {
             for (g in ThreadGrouping.entries) {
-                CheckRow(g.label, g == grouping, if (g == ThreadGrouping.PROJECT) R.drawable.lucide_folder else R.drawable.two_circles) { pick { onGrouping(g) } }
+                CheckRow(g.label, g == grouping, if (g == ThreadGrouping.PROJECT) R.drawable.ic_folder else R.drawable.ic_circle_grid_2x1) { pick { onGrouping(g) } }
             }
-            HorizontalDivider(color = c.border)
+            MenuDivider()
             if (ui.hosts.size > 1) {
                 CheckRow("All machines", machine == null) { pick { onMachine(null) } }
                 for (h in ui.hosts) CheckRow(h.name, machine == h.hostId) { pick { onMachine(h.hostId) } }
-                HorizontalDivider(color = c.border)
+                MenuDivider()
             }
             CheckRow("All projects", project == null) { pick { onProject(null) } }
             for (h in ui.hosts) for (p in ui.projects[h.hostId].orEmpty()) {
                 val id = "${h.hostId}:${p.id}"
                 CheckRow(if (ui.hosts.size > 1) "${p.name} · ${h.name}" else p.name, project == id) { pick { onProject(id) } }
             }
-            HorizontalDivider(color = c.border)
-            CheckRow("Mark all read", null, R.drawable.lucide_circle_check) { pick(onAllRead) }
-            CheckRow("New thread", null, R.drawable.lucide_plus) { pick(onNewThread) }
+            MenuDivider()
+            CheckRow("Mark all read", null, R.drawable.ic_checkmark_circle) { pick(onAllRead) }
+            CheckRow("New thread", null, R.drawable.ic_plus) { pick(onNewThread) }
         }
     }
 }

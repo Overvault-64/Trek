@@ -143,7 +143,7 @@ fun SearchScreen(model: AppModel, onOpen: (String) -> Unit) {
                         .clip(RoundedCornerShape(14.dp)).background(c.text.copy(alpha = 0.07f)).padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(painterResource(R.drawable.lucide_search), null, tint = c.muted, modifier = Modifier.size(17.dp))
+                    Symbol(R.drawable.ic_magnifyingglass, 17f, c.muted)
                     val prompt = if (hostId != null) "Threads and messages" else "Threads, projects, agents, branches"
                     Box(Modifier.weight(1f)) {
                         if (typed.isEmpty()) Text(prompt, style = TrekType.body, color = c.muted, maxLines = 1)
@@ -154,7 +154,7 @@ fun SearchScreen(model: AppModel, onOpen: (String) -> Unit) {
                         )
                     }
                     if (typed.isNotEmpty()) Icon(
-                        painterResource(R.drawable.lucide_x), "Clear", tint = c.muted,
+                        painterResource(R.drawable.ic_xmark), "Clear", tint = c.muted,
                         modifier = Modifier.size(28.dp).clip(RoundedCornerShape(14.dp))
                             .clickable(role = Role.Button) { typed = "" }.padding(6.dp),
                     )
@@ -178,7 +178,7 @@ fun SearchScreen(model: AppModel, onOpen: (String) -> Unit) {
             }
             if (rows.isEmpty() && typed.isNotBlank() && !asking) item(key = "none") {
                 Column(Modifier.fillMaxWidth().padding(top = 80.dp, start = 32.dp, end = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(painterResource(R.drawable.lucide_search), null, tint = c.muted, modifier = Modifier.size(30.dp))
+                    Symbol(R.drawable.ic_magnifyingglass, 44f, c.muted)
                     Text("No results for “${typed.trim()}”", style = TrekType.title3, color = c.text)
                     Text("Check the spelling or try a new search.", style = TrekType.subheadline, color = c.muted)
                 }
@@ -195,7 +195,7 @@ private fun HitLine(row: HostThread, hit: SearchHit?, all: List<HostThread>) {
     if (parent == null && hit?.snippet == null) return
     Column(Modifier.padding(start = 50.dp, end = 18.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (parent != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Icon(painterResource(R.drawable.lucide_users), null, tint = c.muted, modifier = Modifier.size(12.dp))
+            Symbol(R.drawable.ic_person_2, 12f, c.muted)
             val of = all.firstOrNull { it.hostId == row.hostId && it.thread.id == parent }?.thread?.title
             Text(if (of != null) "Sub-agent of $of" else "Sub-agent", style = TrekType.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

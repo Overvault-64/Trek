@@ -12,31 +12,23 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -123,21 +115,12 @@ fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) ->
         snapshotFlow { sheet.currentValue }.first { it == SheetValue.Expanded }
         if (runCatching { focus.requestFocus() }.isSuccess) keyboard?.show()
     }
-    val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val high = maxHeight - statusBar - 8.dp
-        ModalBottomSheet(
-            onDismissRequest = onClosed, sheetState = sheet, containerColor = c.window, dragHandle = null, contentWindowInsets = { WindowInsets(0) },
-            shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp), scrimColor = Color.Black.copy(alpha = if (c.dark) 0.48f else 0.2f),
-        ) {
-            Box(Modifier.fillMaxWidth().height(high).consumeWindowInsets(WindowInsets.statusBars).testTag("new-thread-sheet")) {
-                NewThreadBody(
-                    model, focus, activity, startStudy,
-                    onClose = { scope.launch { sheet.hide(); onClosed() } },
-                    onStarted = { scope.launch { sheet.hide(); onStarted(it) } },
-                )
-            }
-        }
+    FullSheet(sheet, onClosed, c.window, Modifier.testTag("new-thread-sheet")) {
+        NewThreadBody(
+            model, focus, activity, startStudy,
+            onClose = { scope.launch { sheet.hide(); onClosed() } },
+            onStarted = { scope.launch { sheet.hide(); onStarted(it) } },
+        )
     }
 }
 
@@ -262,7 +245,7 @@ private fun NewThreadBody(
             )
             blocker?.let {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(if (noStudyHere) R.drawable.lucide_download else R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(14.dp))
+                    Symbol(if (noStudyHere) R.drawable.ic_arrow_down_circle else R.drawable.ic_wifi_exclamationmark, 13f, c.caution)
                     Text(it, style = TrekType.footnote, color = c.caution, textAlign = TextAlign.Center, modifier = Modifier.testTag("cant-start"))
                 }
             }
@@ -306,7 +289,7 @@ private fun NewThreadBody(
                             ChipText(study?.label ?: "Study")
                         },
                     ) { close ->
-                        CheckRow("Off", study == null, R.drawable.lucide_hammer) { studyKey = null; close() }
+                        CheckRow("Off", study == null, R.drawable.ic_hammer) { studyKey = null; close() }
                         for (k in StudyKind.entries) CheckRow(k.label, study == k, R.drawable.lucide_graduation_cap) { studyKey = k.key; close() }
                     }
                     // A session works in the learner's study folder: no project, access, plan or
@@ -318,19 +301,19 @@ private fun NewThreadBody(
                                 ProjectBadge(project.hue, project.monogram.ifEmpty { project.name }, 18.dp)
                                 ChipText(project.name)
                             } else {
-                                ChipIcon(R.drawable.lucide_inbox, c.text)
+                                ChipIcon(R.drawable.ic_tray, c.text)
                                 ChipText("No project")
                             }
                         },
                     ) { close ->
                         for (p in projects) CheckRow(p.name, p.id == project?.id) { projectId = p.id; close() }
-                        CheckRow("No project", project == null, R.drawable.lucide_inbox) { projectId = ""; close() }
+                        CheckRow("No project", project == null, R.drawable.ic_tray) { projectId = ""; close() }
                     }
                     Chip("Model: $modelLabel", "pick-agent", onClick = { if (agent != null) choosingModel = true }) {
                         if (agent != null) AgentLogo(agent.logo ?: agent.key, 17.dp)
                         ChipText(modelLabel)
                         now.effort?.let { ChipText(effortLabel(it), c.muted) }
-                        Icon(painterResource(R.drawable.lucide_chevron_down), null, tint = c.muted, modifier = Modifier.size(11.dp))
+                        Symbol(R.drawable.ic_chevron_down, 9f, c.muted)
                     }
                     if (study == null) {
                         MenuChip(
@@ -355,11 +338,11 @@ private fun NewThreadBody(
                             }
                         }
                         Chip(if (plan) "Plan first: on" else "Plan first: off", "plan", selected = plan, onClick = { plan = !plan }) {
-                            ChipIcon(R.drawable.lucide_list_checks, if (plan) c.plan else c.muted)
+                            ChipIcon(R.drawable.ic_checklist, if (plan) c.plan else c.muted)
                             ChipText("Plan")
                         }
                         if (project?.is_repo == true) Chip(if (worktree) "New worktree" else "Local", "worktree", onClick = { worktree = !worktree }) {
-                            ChipIcon(if (worktree) R.drawable.lucide_git_branch else R.drawable.lucide_laptop, c.text)
+                            ChipIcon(if (worktree) R.drawable.ic_arrow_triangle_branch else R.drawable.ic_laptopcomputer, c.text)
                             ChipText(if (worktree) "New worktree" else "Local")
                         }
                     }
@@ -372,13 +355,13 @@ private fun NewThreadBody(
                         .semantics { contentDescription = "Start thread" }
                         .testTag("start"),
                     contentAlignment = Alignment.Center,
-                ) { Icon(painterResource(R.drawable.lucide_arrow_up), null, tint = c.onEmber, modifier = Modifier.size(20.dp)) }
+                ) { Symbol(R.drawable.ic_arrow_up, 16f, c.onEmber) }
             }
         }
     }
     Box(Modifier.fillMaxSize().padding(top = 10.dp)) {
         TopGround(under = false, title = if (study == null) "New thread" else "Study", showTitle = true, leading = {
-            GlassCircle(R.drawable.lucide_x, "Close", onClose, Modifier.testTag("back"))
+            GlassCircle(R.drawable.ic_xmark, "Close", onClose, Modifier.testTag("back"))
         })
         Toasts(snack)
     }
@@ -418,7 +401,7 @@ private fun ChipText(text: String, color: Color = Trek.colors.text) =
     Text(text, style = TrekType.inter(15f, FontWeight.Medium), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
-private fun ChipIcon(icon: Int, tint: Color) = Icon(painterResource(icon), null, tint = tint, modifier = Modifier.size(16.dp))
+private fun ChipIcon(icon: Int, tint: Color) = Symbol(icon, 13f, tint)
 
 /** A chip that opens a menu of choices. */
 @Composable
