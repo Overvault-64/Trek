@@ -19,11 +19,8 @@ final class PhoneHost: Backend {
     private var notes: [Note] = []
     /// Each thread's turn under way: at most one a thread.
     private var running: [String: Task<Void, Never>] = [:]
-    /// Messages waiting for a thread's turn to end, in order (queued, or steering one that's
-    /// stopping), each with the agent the thread had when it was sent: the one the user agreed
-    /// to send it to.
-    private var pending: [String: [Pending]] = [:]
-    private struct Pending { var text: String; var images: [ImageUpload]; var recipient: String }
+    /// Told when a thread has messages for its composer (`takeUnsent`).
+    var hasUnsent: ((_ thread: String) -> Void)?
     /// Who an agent of this phone's sends to, as a yes names them: a server of the user's own is its
     /// address, which can change while the agent stays (tests give their own).
     var recipient: (_ agent: String) -> String = { SharingRecipient.onPhone(key: $0, name: nil).id }
@@ -80,6 +77,8 @@ final class PhoneHost: Backend {
             appendItem(tid, .error("Stopped when Trek closed."))
             edit(tid, push: false) { $0.summary.runState = .idle; $0.summary.activity = nil; $0.summary.workingSince = nil; $0.summary.section = Self.resting($0.summary) }
         }
+        // What waited then never goes by itself: it's for the user to send.
+        for tid in threads.keys { giveBack(tid, push: false) }
         if keysObserver == nil {
             keysObserver = NotificationCenter.default.addObserver(forName: PhoneKeys.changed, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -121,7 +120,6 @@ final class PhoneHost: Backend {
     }
     func stop() {
         retired = true
-        pending = [:]
         for task in running.values { task.cancel() }
         if let keysObserver { NotificationCenter.default.removeObserver(keysObserver) }
         keysObserver = nil
@@ -189,29 +187,31 @@ final class PhoneHost: Backend {
             guard let turn = running[tid] else { return begin(tid, text: text, images: images) }
             // Sent while it answers: it waits for the answer to end. Steering stops the answer where
             // it is, so the message is answered next with it in view (no tools to steer between).
-            pending[tid, default: []].append(Pending(text: text, images: images, recipient: recipient(threads[tid]?.summary.agent.key ?? "")))
-            if mode == .queue { pushRow(tid) } else { turn.cancel() }
+            hold(tid, text: text, images: images, push: mode == .queue)
+            if mode != .queue { turn.cancel() }
         case .queueAction(let tid, let index, let reset, let text, let edit):
             guard !reset, isWaiting(tid, index, text) else { return refuse(id, .conflict, Self.notWaiting) }
             if let edit {
-                pending[tid]?[index].text = edit
-                ack(id)
-            } else {
-                pending[tid]?.remove(at: index)
-                deliver(.ack(re: id, threadId: nil, text: text))
+                self.edit(tid) { $0.waiting[index].text = edit }
+                return ack(id)
             }
-            pushRow(tid)
+            // Its words go back in the answer, as a computer's do; its pictures beside them.
+            guard let words = threads[tid]?.waiting[index].words else { return }
+            self.edit(tid) { t in
+                let message = t.waiting.remove(at: index)
+                Self.keepPictures(of: message, in: &t)
+            }
+            deliver(.ack(re: id, threadId: nil, text: words.isEmpty ? nil : words))
+            hasUnsent?(tid)
         case .queueSend(let tid, let index, let text, let read):
-            guard !read, isWaiting(tid, index, text), let message = pending[tid]?.remove(at: index) else {
-                return refuse(id, .conflict, Self.notWaiting)
-            }
+            guard !read, isWaiting(tid, index, text) else { return refuse(id, .conflict, Self.notWaiting) }
             // As steering does: the answer stops where it is, and this one goes before the rest.
-            pending[tid]?.insert(message, at: 0)
+            edit(tid, push: false) { $0.waiting.insert($0.waiting.remove(at: index), at: 0) }
             ack(id)
             running[tid]?.cancel()
         case .interrupt(let tid):
             ack(id)
-            pending[tid] = nil
+            giveBack(tid)
             running[tid]?.cancel()
         case .setPrefs(let tid, let agentKey, let model, let effort, _, _):
             ack(id)
@@ -276,7 +276,6 @@ final class PhoneHost: Backend {
             }
             running[tid]?.cancel()
             running[tid] = nil
-            pending[tid] = nil
             threads[tid] = nil
             subscribed.remove(tid)
             store.delete(tid)
@@ -374,6 +373,8 @@ final class PhoneHost: Backend {
             copy.summary.activity = nil
             copy.summary.workingSince = nil
             Self.unpause(&copy.summary)
+            copy.waiting = []
+            copy.unsent = []
             // Its pictures go with it, copied into its own folder.
             copy.pictures = [:]
             for item in copy.items {
@@ -472,8 +473,7 @@ final class PhoneHost: Backend {
     private func begin(_ tid: String, text: String, images: [ImageUpload] = [], keeping kept: [String] = []) {
         // One turn a thread: anything sent meanwhile waits its turn.
         if running[tid] != nil {
-            pending[tid, default: []].append(Pending(text: text, images: images, recipient: recipient(threads[tid]?.summary.agent.key ?? "")))
-            return
+            return hold(tid, text: text, images: images, keeping: kept)
         }
         put(tid, text: text, images: images, keeping: kept)
         work(tid)
@@ -481,12 +481,54 @@ final class PhoneHost: Backend {
 
     /// The user's message in the thread, its pictures kept.
     private func put(_ tid: String, text: String, images: [ImageUpload], keeping kept: [String] = []) {
-        var names = kept
-        for image in images {
-            if let data = Data(base64Encoded: image.data), let name = store.keepPicture(data, mime: image.mime, in: tid) { names.append(name) }
-        }
+        let names = kept + keep(images, in: tid)
         let userItem = appendItem(tid, .user(text: text, images: names.count))
         if !names.isEmpty { edit(tid, push: false) { $0.pictures[userItem] = names } }
+    }
+
+    /// Keeps `images` in the thread's folder: their file names.
+    private func keep(_ images: [ImageUpload], in tid: String) -> [String] {
+        images.compactMap { image in
+            Data(base64Encoded: image.data).flatMap { store.keepPicture($0, mime: image.mime, in: tid) }
+        }
+    }
+
+    // MARK: Waiting messages
+
+    /// The message waits for the turn to end, saved with the thread.
+    private func hold(_ tid: String, text: String, images: [ImageUpload], keeping kept: [String] = [], push: Bool = true) {
+        let message = WaitingMessage(text: text, pictures: kept + keep(images, in: tid), recipient: recipient(threads[tid]?.summary.agent.key ?? ""))
+        edit(tid, push: push) { $0.waiting.append(message) }
+    }
+
+    /// What waits in `tid` won't go by itself any more: it's for the composer.
+    private func giveBack(_ tid: String, push: Bool = true) {
+        guard let t = threads[tid], !t.waiting.isEmpty || !t.unsent.isEmpty else { return }
+        if !t.waiting.isEmpty {
+            edit(tid, push: push) { t in
+                t.unsent += t.waiting
+                t.waiting = []
+            }
+        }
+        hasUnsent?(tid)
+    }
+
+    /// The pictures of a message whose words went elsewhere, for the composer.
+    private static func keepPictures(of message: WaitingMessage, in t: inout PhoneThread) {
+        guard !message.pictures.isEmpty else { return }
+        t.unsent.append(WaitingMessage(text: "", pictures: message.pictures, recipient: message.recipient))
+    }
+
+    /// Hands `place` the thread's unsent messages, in order, as one: it's done with them once it
+    /// returns, and they're gone from here only then.
+    func takeUnsent(_ tid: String, _ place: (_ text: String, _ pictures: [Data]) -> Void) {
+        guard let unsent = threads[tid]?.unsent, !unsent.isEmpty else { return }
+        let pictures = unsent.flatMap(\.pictures)
+        place(unsent.map(\.words).filter { !$0.isEmpty }.joined(separator: "\n\n"), pictures.compactMap { store.picture($0, in: tid) })
+        edit(tid, push: false) { $0.unsent = [] }
+        // One that got into the thread too, as Trek was ended, is still shown there.
+        let shown = Set(threads[tid]?.pictures.values.flatMap { $0 } ?? [])
+        for name in pictures where !shown.contains(name) { store.deletePicture(name, in: tid) }
     }
 
     /// Answers the thread as it stands.
@@ -724,24 +766,30 @@ final class PhoneHost: Backend {
         guard limit != nil, !moved else { return next(tid) }
         // At a limit what waits is put in the thread, not sent: it would only stop there too. It's
         // answered with the rest once the user carries on.
-        for m in pending.removeValue(forKey: tid) ?? [] { put(tid, text: m.text, images: m.images) }
-        pushRow(tid)
+        let waiting = threads[tid]?.waiting ?? []
+        for m in waiting { put(tid, text: m.text, images: [], keeping: m.pictures) }
+        if !waiting.isEmpty { edit(tid) { $0.waiting = [] } }
     }
 
     /// What was sent while the thread answered, next. One written for another recipient than the
     /// thread has now goes only if the user agreed to send there too; else it's handed back.
     private func next(_ tid: String) {
-        guard running[tid] == nil, !retired, var waiting = pending[tid], !waiting.isEmpty else { return }
-        let message = waiting.removeFirst()
-        pending[tid] = waiting.isEmpty ? nil : waiting
+        guard running[tid] == nil, !retired, let message = threads[tid]?.waiting.first else { return }
         let now = threads[tid]?.summary.agent
         if let now, recipient(now.key) != message.recipient, !mayShare(now.key) {
             let words = message.text.isEmpty ? "" : "\n\n\(message.text)"
             appendItem(tid, .error("Not sent: this thread changed to \(now.name) after you wrote this, and you haven't agreed to send messages there. Send it again to be asked.\(words)"))
-            pushRow(tid)
+            edit(tid) { t in
+                t.waiting.removeFirst()
+                Self.keepPictures(of: message, in: &t)
+            }
+            hasUnsent?(tid)
             return next(tid)
         }
-        begin(tid, text: message.text, images: message.images)
+        // In the thread before it's off the list: wherever Trek is ended, it's in one of them.
+        put(tid, text: message.text, images: [], keeping: message.pictures)
+        edit(tid, push: false) { $0.waiting.removeFirst() }
+        work(tid)
     }
 
     /// The rounds of tools a turn takes (each one a provider answer that called tools); then
@@ -934,25 +982,21 @@ final class PhoneHost: Backend {
         change(&t)
         threads[tid] = t
         save(tid)
-        if push { pushRow(tid) }
+        if push { deliver(.thread(Self.row(t))) }
     }
 
-    /// The thread's row, with what waits for its turn to end (never saved: it's held only while
-    /// Trek runs).
-    private func row(_ summary: ThreadSummary) -> ThreadSummary {
-        guard let waiting = pending[summary.id], !waiting.isEmpty else { return summary }
-        var row = summary
-        row.queued = waiting.map { QueuedMessage(text: $0.text, images: $0.images.isEmpty ? nil : $0.images.count) }
+    /// The thread's row, with what waits for its turn to end.
+    private static func row(_ t: PhoneThread) -> ThreadSummary {
+        var row = t.summary
+        if !t.waiting.isEmpty {
+            row.queued = t.waiting.map { QueuedMessage(text: $0.text, images: $0.pictures.isEmpty ? nil : $0.pictures.count) }
+        }
         return row
-    }
-
-    private func pushRow(_ tid: String) {
-        if let t = threads[tid] { deliver(.thread(row(t.summary))) }
     }
 
     /// Whether the message at `index` is still the one the user saw there.
     private func isWaiting(_ tid: String, _ index: Int, _ text: String) -> Bool {
-        guard let waiting = pending[tid], waiting.indices.contains(index) else { return false }
+        guard let waiting = threads[tid]?.waiting, waiting.indices.contains(index) else { return false }
         return waiting[index].text == text
     }
 
@@ -970,7 +1014,7 @@ final class PhoneHost: Backend {
             let other = other(than: t.summary.agent.key, among: agents)
             if pause.otherAccount != other { edit(tid, push: false) { $0.summary.pause?.otherAccount = other } }
         }
-        let rows = threads.values.map { row($0.summary) }.sorted { $0.updatedAt > $1.updatedAt }
+        let rows = threads.values.map(Self.row).sorted { $0.updatedAt > $1.updatedAt }
         deliver(.snapshot(Snapshot(threads: rows, projects: [], agents: agents, fullAccess: false)))
     }
 

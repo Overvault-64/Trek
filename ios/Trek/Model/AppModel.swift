@@ -338,11 +338,18 @@ final class AppModel {
 
     /// This iPhone's own machine (`PhoneHost`): always there outside the demo, so the app opens
     /// on threads, not on pairing.
-    func attachPhone() {
+    /// `phone`: tests give their own.
+    func attachPhone(_ make: () -> PhoneHost = { PhoneHost() }) {
         guard link(id: PhoneHost.hostId) == nil else { return }
-        let phone = PhoneHost()
+        let phone = make()
         // Read as each turn starts: Plus bought mid-thread counts from the next message.
         phone.tools = { [weak self] in self?.phoneTools ?? [] }
+        phone.hasUnsent = { [weak self, weak phone] bare in
+            guard let self, let phone else { return }
+            // A thread with no composer yet takes them as it's opened (`composer`).
+            let tid = "\(PhoneHost.hostId):\(bare)"
+            if let c = composers[tid] { takeUnsent(tid, bare, from: phone, into: c) }
+        }
         attach(HostLink(paired: .phone, backend: phone))
         if Launch.demoComputer { attach(HostLink(paired: .demo, backend: MockHost())) }
         mode = .live
