@@ -1,0 +1,306 @@
+import Foundation
+import Observation
+
+// Nothing is pushed for bots, so a Bots screen asks again while it's open: the list every 5 s,
+// an open conversation every 3 s (every second while the bot is at it), and once after each send.
+// One ask of a kind is on its way at a time: a slow answer is waited for, never piled on.
+
+nonisolated enum BotPace {
+    static let list: Duration = .seconds(5)
+    /// `working`: the bot is at it, or words of the user's are still on their way.
+    static func chat(working: Bool) -> Duration { .seconds(working ? 1 : 3) }
+}
+
+// MARK: A conversation, as held
+
+/// The user's own copy of words on their way: drawn greyed until the computer has them, in
+/// `messages` or in `unsent`.
+nonisolated struct BotPending: Hashable, Identifiable {
+    var id = UUID()
+    var text: String
+    var at: Int64
+    /// The newest message held when it was sent: only what comes after can be this one.
+    var after: String?
+}
+
+/// A conversation with a bot on another platform, put together from the pages the computer
+/// sends: the newest again and again, and earlier ones as the user scrolls up.
+nonisolated struct BotTranscript: Hashable {
+    /// The computer's key for it: handed back as it is, never shown.
+    var conversation: String?
+    /// Oldest first.
+    var messages: [BotMessage] = []
+    /// There are earlier ones than the oldest held.
+    var more = false
+    var working = false
+    var conversations: [BotConversation] = []
+    var unsent: [BotUnsent] = []
+    var cantSend: String?
+    var pending: [BotPending] = []
+    /// The messages and unsent entries that own copies were let go for, so the same words sent
+    /// twice wait for two of them.
+    private var claimed: Set<String> = []
+
+    init(conversation: String? = nil, conversations: [BotConversation] = []) {
+        (self.conversation, self.conversations) = (conversation, conversations)
+    }
+
+    /// The newest page. It stands from its first message on (a message can change or go); what's
+    /// held from before that stays. A page that doesn't join what's held replaces it.
+    mutating func take(_ page: BotChat) {
+        if let first = page.messages.first, let i = messages.firstIndex(where: { $0.id == first.id }) {
+            messages.replaceSubrange(i..., with: page.messages)
+            if i == 0 { more = page.more }
+        } else {
+            messages = page.messages
+            more = page.more
+        }
+        (conversation, working, cantSend) = (page.conversation, page.working, page.cantSend)
+        (conversations, unsent) = (page.conversations, page.unsent)
+        settle()
+    }
+
+    /// The page before `before`, when that's still the oldest held.
+    mutating func take(earlier page: BotChat, before: String) {
+        guard messages.first?.id == before else { return }
+        let held = Set(messages.map(\.id))
+        messages.insert(contentsOf: page.messages.filter { !held.contains($0.id) }, at: 0)
+        more = page.more
+    }
+
+    /// The user's own copy of `text`, as it goes.
+    @discardableResult
+    mutating func sending(_ text: String, at: Int64) -> BotPending.ID {
+        let copy = BotPending(text: text, at: at, after: messages.last?.id)
+        pending.append(copy)
+        return copy.id
+    }
+
+    /// It didn't go: the words are back in the box.
+    mutating func drop(_ id: BotPending.ID) {
+        pending.removeAll { $0.id == id }
+    }
+
+    /// Lets go of each own copy the computer now has: as one of the user's messages after the
+    /// one that was newest when it went, or as an unsent entry.
+    private mutating func settle() {
+        var claimed = self.claimed.intersection(messages.map(\.id) + unsent.map(\.id))
+        var waiting: [BotPending] = []
+        for copy in pending {
+            let from = copy.after.flatMap { after in messages.firstIndex { $0.id == after } }.map { $0 + 1 } ?? 0
+            if let m = messages[from...].first(where: { $0.from == .you && !claimed.contains($0.id) && Self.same($0, copy.text) }) {
+                claimed.insert(m.id)
+            } else if let u = unsent.first(where: { !claimed.contains($0.id) && Self.words($0.text) == Self.words(copy.text) }) {
+                claimed.insert(u.id)
+            } else {
+                waiting.append(copy)
+            }
+        }
+        (self.claimed, pending) = (claimed, waiting)
+    }
+
+    private static func words(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// A long message comes back cut, so its start is compared.
+    private static func same(_ message: BotMessage, _ text: String) -> Bool {
+        let (theirs, mine) = (words(message.text), words(text))
+        return message.cut == true ? theirs.prefix(256) == mine.prefix(256) : theirs == mine
+    }
+}
+
+// MARK: The list
+
+/// A computer's bots while the list is on screen.
+@Observable
+final class BotsFeed {
+    let link: HostLink
+    private(set) var list: BotsList?
+    var order: BotsOrder { BotsOrder(list?.bots ?? []) }
+
+    @ObservationIgnored private var asking = false
+    @ObservationIgnored private var again = false
+    /// Counts what's known: an answer asked for before an action's is older than it, and dropped.
+    @ObservationIgnored private var known = 0
+
+    init(link: HostLink) { self.link = link }
+
+    /// Asks now and every 5 s, until the screen's task ends. A first ask that failed waits for
+    /// Try again or the connection (`link.unanswered`), rather than failing over and over.
+    func run(_ model: AppModel) async {
+        while !Task.isCancelled {
+            if list != nil || link.unanswered[.bots] == nil { ask(model) }
+            try? await Task.sleep(for: BotPace.list)
+        }
+    }
+
+    /// `after`: something changed, so an ask already on its way is followed by another.
+    func ask(_ model: AppModel, after change: Bool = false) {
+        guard !asking else {
+            if change { again = true }
+            return
+        }
+        asking = true
+        let asked = known
+        model.request(.bots, on: link) { [weak self] reply in
+            guard let self else { return }
+            asking = false
+            if case .bots(_, let list) = reply, asked == known { self.list = list }
+            if again {
+                again = false
+                ask(model)
+            }
+        }
+    }
+
+    /// What an action answered with (a pause, a removal, a new bot).
+    func take(_ list: BotsList) {
+        known += 1
+        self.list = list
+    }
+}
+
+// MARK: An open conversation
+
+/// A conversation with a bot on another platform while it's on screen. One of Trek's own bots
+/// talks in a thread, which is live by itself.
+@Observable
+final class BotChatFeed {
+    let link: HostLink
+    let botId: String
+    private(set) var chat = BotTranscript()
+    /// The first page came.
+    private(set) var loaded = false
+    /// Why the last ask failed. Gone with the next answer.
+    private(set) var failure: String?
+    /// The computer doesn't have this bot any more.
+    private(set) var gone = false
+    private(set) var fetchingEarlier = false
+    /// The unsent entries dealt with here: named to the computer until it lets them go.
+    private(set) var taken: Set<String> = []
+
+    /// What didn't go and still wants the user.
+    var unsent: [BotUnsent] { chat.unsent.filter { !taken.contains($0.id) } }
+    var pace: Duration { BotPace.chat(working: chat.working || !chat.pending.isEmpty) }
+
+    @ObservationIgnored private var asking = false
+    @ObservationIgnored private var again = false
+    /// Counts the conversations opened: an answer for an earlier one is dropped.
+    @ObservationIgnored private var opened = 0
+    @ObservationIgnored private var inFront = false
+    /// The newest message the computer was told is seen.
+    @ObservationIgnored private var seenUpTo: String?
+
+    init(link: HostLink, botId: String) {
+        self.link = link
+        self.botId = botId
+    }
+
+    /// Asks now and at the chat's pace, until the screen's task ends or the bot is gone.
+    func run(_ model: AppModel) async {
+        while !Task.isCancelled, !gone {
+            ask(model)
+            try? await Task.sleep(for: pace)
+        }
+    }
+
+    /// `after`: something changed (words went), so an ask already on its way is followed by another.
+    func ask(_ model: AppModel, after change: Bool = false) {
+        guard !gone else { return }
+        guard !asking else {
+            if change { again = true }
+            return
+        }
+        asking = true
+        let asked = opened
+        let conversation = chat.conversation
+        model.botChat(botId, conversation: conversation, on: link) { [weak self] result in
+            guard let self else { return }
+            asking = false
+            if asked == opened { heard(result, of: conversation, model) }
+            if again, !gone {
+                again = false
+                ask(model)
+            }
+        }
+    }
+
+    private func heard(_ result: Result<BotChat, BotRefusal>, of conversation: String?, _ model: AppModel) {
+        switch result {
+        case .success(let page):
+            chat.take(page)
+            (loaded, failure) = (true, nil)
+            taken.formIntersection(page.unsent.map(\.id))
+            seen(model)
+        case .failure(let no) where no.code == .notFound && conversation != nil:
+            // The computer's key for a chat is good until Trek quits there: its standing one again.
+            chat.conversation = nil
+            again = true
+        case .failure(let no) where no.code == .notFound:
+            (gone, failure) = (true, no.message)
+        case .failure(let no):
+            failure = no.message
+        }
+    }
+
+    /// The page before the oldest message held, as the user scrolls up.
+    func earlier(_ model: AppModel) {
+        guard chat.more, !fetchingEarlier, let oldest = chat.messages.first?.id else { return }
+        fetchingEarlier = true
+        let asked = opened
+        model.botChat(botId, conversation: chat.conversation, before: oldest, on: link) { [weak self] result in
+            guard let self, asked == opened else { return }
+            fetchingEarlier = false
+            if case .success(let page) = result { chat.take(earlier: page, before: oldest) }
+        }
+    }
+
+    /// Another of the bot's conversations, by its key from `chat.conversations`.
+    func open(_ conversation: String, _ model: AppModel) {
+        guard conversation != chat.conversation else { return }
+        opened += 1
+        chat = BotTranscript(conversation: conversation, conversations: chat.conversations)
+        (loaded, failure, fetchingEarlier, seenUpTo) = (false, nil, false, nil)
+        ask(model, after: true)
+    }
+
+    /// Sends `text` to the conversation on screen, with the user's own copy shown until the
+    /// computer has it. `refused`: it isn't known to have gone, so the words go back in the box
+    /// with why.
+    func send(_ text: String, name: String, _ model: AppModel, refused: @escaping (String) -> Void) {
+        let copy = chat.sending(text, at: RemoteCard.nowMs())
+        let asked = opened
+        model.sendToBot(botId, name: name, conversation: chat.conversation, text: text, on: link) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                if asked == opened { ask(model, after: true) }
+            case .failure(let no):
+                chat.drop(copy)
+                refused(no.message)
+                // It may have gone all the same: the chat says so before it's sent twice.
+                if no.code.unsure, asked == opened { ask(model, after: true) }
+            }
+        }
+    }
+
+    /// The chat came to the front, or left it. In front, what arrives is seen.
+    func front(_ inFront: Bool, _ model: AppModel) {
+        self.inFront = inFront
+        seen(model)
+    }
+
+    /// An unsent entry is dealt with (its words are back in the box, or went again): the computer
+    /// lets it go once it's told.
+    func take(_ entry: BotUnsent, _ model: AppModel) {
+        taken.insert(entry.id)
+        model.botSeen(botId, conversation: chat.conversation, taken: taken.sorted(), on: link)
+    }
+
+    private func seen(_ model: AppModel) {
+        guard inFront, loaded else { return }
+        let newest = chat.messages.last?.id
+        guard newest != seenUpTo || !taken.isEmpty else { return }
+        seenUpTo = newest
+        model.botSeen(botId, conversation: chat.conversation, taken: taken.sorted(), on: link)
+    }
+}

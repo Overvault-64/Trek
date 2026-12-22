@@ -98,7 +98,7 @@ struct IntegrationPlace: View {
     @ViewBuilder
     private func page(_ link: HostLink) -> some View {
         switch kind {
-        case .bots: BotsView(link: link)
+        case .bots: BotsPlace(link: link)
         case .connections: ConnectionsView(link: link)
         }
     }

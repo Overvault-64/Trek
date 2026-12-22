@@ -173,15 +173,21 @@ enum DemoIntegrations {
 
     static var bots: [BotRow] = [
         BotRow(id: "bot-routine", name: "Morning brief", platform: "grok-bot", state: .connected,
-               words: "Finished", on: true, answer: "Three things today. **This is plain text**, including <script> and https://example.com."),
+               words: "Finished", on: true, answer: "Three things today. **This is plain text**, including <script> and https://example.com.",
+               last: BotLast(text: "Three things today.", at: RemoteCard.nowMs() - 2 * 3_600_000), unread: 1),
         BotRow(id: "bot-lead", name: "Lead", platform: "trek", detail: "Plans the week", state: .connected,
-               words: "Next run: weekdays 08:30", on: true, canPause: true),
+               words: "Next run: weekdays 08:30", on: true, canPause: true,
+               look: BotLook(character: "bear", dressed: true, wears: "Glasses", mood: .idle), lead: true,
+               schedule: "weekdays at 08:30", nextRun: RemoteCard.nowMs() + 14 * 3_600_000),
         BotRow(id: "bot-tg", name: "Trek on Telegram", platform: "telegram", detail: "@trek_home_bot", state: .needsYou,
-               words: "A message waits for you", on: true, canPause: true),
+               words: "A message waits for you", on: true, canPause: true,
+               last: BotLast(text: "Is the invoice out yet?", at: RemoteCard.nowMs() - 6 * 60_000), unread: 1,
+               doing: "Ana waits for a reply", since: RemoteCard.nowMs() - 6 * 60_000),
         BotRow(id: "bot-manus", name: "Research", platform: "manus", state: .needsKey,
                words: "Needs its key again", on: true, canPause: true),
         BotRow(id: "bot-scout", name: "Scout", platform: "trek", detail: "Watches the issue tracker", state: .paused,
-               words: "Paused", on: false, canPause: true),
+               words: "Paused", on: false, canPause: true,
+               look: BotLook(character: "fox", mood: .resting)),
     ]
 
     static var botsList: BotsList {

@@ -1,0 +1,397 @@
+import Foundation
+import Testing
+@testable import Trek
+
+/// Bots as chats over the link (feature `bot_chats`): the Mac's answers decode (from the fixture
+/// its own test writes, and from the lines of crates/trek-remote/tests/protocol.rs), requests
+/// encode as it reads them, a Mac from before it is asked for none of it, the list's order, how a
+/// conversation is put together from pages, and the asking again while a screen is open.
+@MainActor
+struct BotChatsTests {
+    // MARK: What the Mac sends
+
+    private func decode(_ json: String) throws -> ServerMessage { try ServerMessage.decode(Data(json.utf8)) }
+
+    /// The first line of the Mac's fixture: `bots`, with one bot that has everything and one from
+    /// a platform that says none of it.
+    private func fixtureBots() throws -> BotsList {
+        let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/integrations-wire.jsonl")
+        let line = try #require(try String(contentsOf: url, encoding: .utf8).split(separator: "\n").first)
+        guard case .bots(_, let list) = try ServerMessage.decode(Data(line.utf8)) else { throw AppError("not bots") }
+        return list
+    }
+
+    @Test func eachBotSaysWhatItSaidLastAndIsDoing() throws {
+        let list = try fixtureBots()
+        let lead = try #require(list.bots.first { $0.id == "b1" })
+        #expect(lead.last == BotLast(text: "Two things need you today.", at: 1_766_400_000_000))
+        #expect(lead.unread == 1)
+        #expect(lead.threadId == "t1" && lead.aboutThreadId == "t2")
+        #expect(lead.look == BotLook(character: "fox", dressed: true, wears: "Beanie", mood: .working))
+        #expect(lead.lead)
+        #expect(lead.schedule == "every day at 08:30" && lead.nextRun == 1_766_478_600_000)
+        #expect(lead.doing == "Read notes.md" && lead.since == 1_766_399_760_000)
+        // What it had before is still there.
+        #expect(lead.state == .working && lead.canPause == true && lead.avatar == "a1b2")
+
+        // A bot with none of it: not known, never an error.
+        let other = try #require(list.bots.first { $0.id == "b2" })
+        #expect(other.last == nil && other.unread == 0 && other.threadId == nil && other.aboutThreadId == nil)
+        #expect(other.look == nil && !other.lead && other.schedule == nil && other.nextRun == nil)
+        #expect(other.doing == nil && other.since == nil)
+        #expect(other.state == .needsKey && other.canTakeOver == true)
+    }
+
+    /// A newer Mac's field in a shape this app doesn't know reads as missing; the bot stays.
+    @Test func aFieldInAnotherShapeDoesntLoseTheBot() throws {
+        let json = #"{"type":"bots","bots":[{"id":"x","name":"X","platform":"trek","state":"working","words":"Working","on":true,"last":"soon","unread":"many","look":{"character":"owl","mood":"dreaming"},"lead":1,"next_run":"tomorrow","since":{}}]}"#
+        guard case .bots(_, let list) = try decode(json) else { Issue.record("not bots"); return }
+        let bot = try #require(list.bots.first)
+        #expect(bot.name == "X" && bot.state == .working)
+        #expect(bot.last == nil && bot.unread == 0 && !bot.lead && bot.nextRun == nil && bot.since == nil)
+        // A character or a mood it doesn't know: the name as sent, and the mood at rest.
+        #expect(bot.look == BotLook(character: "owl", mood: .idle))
+    }
+
+    @Test func aConversationsPageDecodes() throws {
+        let full = #"{"type":"bot_chat","re":"11","bot_id":"b7","conversation":"5f1c","messages":[{"id":"1766400000000-0","from":"you","text":"What changed?","at":1766400000000},{"id":"1766400004000-0","from":"person","name":"Ana","text":"Three things","cut":true,"at":1766400004000,"files":["notes.pdf"]}],"more":true,"working":true,"conversations":[{"id":"5f1c","title":"Ana","at":1766400004000,"waits":true}],"unsent":[{"id":"u1","text":"And yesterday?","why":"It took too long to answer","at":1766400020000}],"cant_send":"This bot is paused: resume it to send."}"#
+        guard case .botChat(let re, let chat) = try decode(full) else { Issue.record("not bot_chat"); return }
+        #expect(re == "11" && chat.botId == "b7" && chat.conversation == "5f1c")
+        #expect(chat.messages == [
+            BotMessage(id: "1766400000000-0", from: .you, text: "What changed?", at: 1_766_400_000_000),
+            BotMessage(id: "1766400004000-0", from: .person, name: "Ana", text: "Three things", cut: true, at: 1_766_400_004_000,
+                       files: ["notes.pdf"]),
+        ])
+        #expect(chat.more && chat.working)
+        #expect(chat.conversations == [BotConversation(id: "5f1c", title: "Ana", at: 1_766_400_004_000, waits: true)])
+        #expect(chat.unsent == [BotUnsent(id: "u1", text: "And yesterday?", why: "It took too long to answer", at: 1_766_400_020_000)])
+        #expect(chat.cantSend == "This bot is paused: resume it to send.")
+
+        guard case .botChat(_, let empty) = try decode(#"{"type":"bot_chat","re":"11","bot_id":"b7","messages":[]}"#) else {
+            Issue.record("not bot_chat"); return
+        }
+        #expect(empty == BotChat(botId: "b7"))
+
+        // A writer this app doesn't know is drawn as the bot, and a message it can't read is left out.
+        let newer = #"{"type":"bot_chat","bot_id":"b7","messages":[{"id":"1","from":"moderator","text":"Hello","at":1},{"id":"2"}]}"#
+        guard case .botChat(_, let page) = try decode(newer) else { Issue.record("not bot_chat"); return }
+        #expect(page.messages == [BotMessage(id: "1", from: .bot, text: "Hello", at: 1)])
+    }
+
+    @Test func aBotsPageDecodes() throws {
+        let full = #"{"type":"bot_page","re":"14","bot_id":"b1","instructions":"List what needs me","threads":[{"thread_id":"t1","title":"Today","at":1766400000000}],"did":[{"at":1766400000000,"text":"Ran its routine"},{"at":1766390000000,"text":"It took too long to answer","failed":true}],"schedule":"every day at 08:30","next_run":1766478600000,"last_run":1766392200000,"routine":"List what needs me today","may":{"level":"Supervised","words":"Asks before every edit and command.","uses":["Browser"],"starts":["An error happens too often"]},"memory":[{"text":"Prefers short lists","at":1766300000000,"pinned":true}]}"#
+        guard case .botPage(let re, let page) = try decode(full) else { Issue.record("not bot_page"); return }
+        #expect(re == "14" && page.botId == "b1" && page.instructions == "List what needs me")
+        #expect(page.threads == [BotThread(threadId: "t1", title: "Today", at: 1_766_400_000_000)])
+        #expect(page.did.map(\.text) == ["Ran its routine", "It took too long to answer"])
+        #expect(page.did.map(\.failed) == [nil, true])
+        #expect(page.schedule == "every day at 08:30" && page.nextRun == 1_766_478_600_000 && page.lastRun == 1_766_392_200_000)
+        #expect(page.routine == "List what needs me today")
+        #expect(page.may == BotMay(level: "Supervised", words: "Asks before every edit and command.", uses: ["Browser"],
+                                   starts: ["An error happens too often"]))
+        #expect(page.memory == [BotNote(text: "Prefers short lists", at: 1_766_300_000_000, pinned: true)])
+
+        // A bot elsewhere: its id and nothing else.
+        guard case .botPage(_, let bare) = try decode(#"{"type":"bot_page","re":"14","bot_id":"b7"}"#) else {
+            Issue.record("not bot_page"); return
+        }
+        #expect(bare == BotPage(botId: "b7"))
+    }
+
+    // MARK: What the phone sends
+
+    private func same(_ message: ClientMessage, id: String, as line: String) throws -> Bool {
+        let theirs = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? NSDictionary)
+        return (message.json(id: id) as NSDictionary).isEqual(theirs)
+    }
+
+    /// Each as the line of the Mac's own test reads.
+    @Test func requestsEncodeAsTheMacReadsThem() throws {
+        #expect(try same(.botChat(botId: "b7", conversation: "5f1c", before: "1766400000000-0", limit: 50), id: "11",
+                         as: #"{"type":"bot_chat","id":"11","bot_id":"b7","conversation":"5f1c","before":"1766400000000-0","limit":50}"#))
+        #expect(try same(.botSend(botId: "b7", conversation: "5f1c", text: "And yesterday?"), id: "12",
+                         as: #"{"type":"bot_send","id":"12","bot_id":"b7","conversation":"5f1c","text":"And yesterday?"}"#))
+        #expect(try same(.botSeen(botId: "b7", conversation: "5f1c", taken: ["u1"]), id: "13",
+                         as: #"{"type":"bot_seen","id":"13","bot_id":"b7","conversation":"5f1c","taken":["u1"]}"#))
+        #expect(try same(.botPage(botId: "b1"), id: "14", as: #"{"type":"bot_page","id":"14","bot_id":"b1"}"#))
+        // What isn't named isn't sent.
+        #expect(try same(.botChat(botId: "b7"), id: "2", as: #"{"type":"bot_chat","id":"2","bot_id":"b7"}"#))
+        #expect(try same(.botSend(botId: "b1", conversation: nil, text: "What needs me today?"), id: "5",
+                         as: #"{"type":"bot_send","id":"5","bot_id":"b1","text":"What needs me today?"}"#))
+        #expect(try same(.botSeen(botId: "b7", conversation: nil), id: "6", as: #"{"type":"bot_seen","id":"6","bot_id":"b7"}"#))
+    }
+
+    /// Words to a bot are the user's own: they don't wait for a connection to come back, and they
+    /// go only after a yes. Reading a chat waits and asks nobody.
+    @Test func wordsToABotAreTheUsersOwn() {
+        let send = ClientMessage.botSend(botId: "b7", conversation: "5f1c", text: "And yesterday?")
+        #expect(!HostLink.waits(send))
+        #expect(send.sharedWith == .bot("b7"))
+        #expect(!send.carriesSecret)
+        for read in [ClientMessage.botChat(botId: "b7"), .botPage(botId: "b7"), .botSeen(botId: "b7", conversation: nil)] {
+            #expect(HostLink.waits(read) && read.sharedWith == nil && !read.carriesSecret)
+        }
+        #expect(ReplyTimeout.seconds(for: .botChat(botId: "b7")) == ReplyTimeout.read)
+        #expect(ReplyTimeout.seconds(for: .botPage(botId: "b7")) == ReplyTimeout.read)
+        #expect(ReplyTimeout.seconds(for: send) == ReplyTimeout.action)
+    }
+
+    // MARK: A Mac with it, and one from before
+
+    private func paired(botChats: Bool = true, asked: Bool = true) -> (AppModel, HostLink, RecordingBackend) {
+        let backend = RecordingBackend()
+        let link = HostLink(paired: PairedMac(address: "10.0.0.2:7420", token: "t", hostName: "Studio", hostId: "studio",
+                                              transport: .tls(.full(String(repeating: "ab", count: 32)))), backend: backend)
+        link.connection = .connected
+        link.features = botChats ? [MacFeature.bots.rawValue, MacFeature.botChats.rawValue] : [MacFeature.bots.rawValue]
+        link.after = { _, _ in }
+        let model = asked ? AppModel(drafts: DraftStore(url: nil)) : AppModel.neverAsked()
+        if asked { model.allowSharing() }
+        model.links = [link]
+        return (model, link, backend)
+    }
+
+    /// The Mac's answer to the last thing sent.
+    private func answer(_ link: HostLink, _ backend: RecordingBackend, _ json: String) throws {
+        let id = try #require(backend.sent.last?.id)
+        link.reply(id, try decode(json))
+    }
+
+    @Test func aMacFromBeforeIsAskedForNoneOfIt() {
+        let (model, link, backend) = paired(botChats: false)
+        #expect(!link.botChats)
+        var refusals = 0
+        model.botChat("b7", on: link) { if case .failure = $0 { refusals += 1 } }
+        model.botPage("b7", on: link) { if case .failure = $0 { refusals += 1 } }
+        model.sendToBot("b7", name: "Research", text: "Hello", on: link) { if case .failure = $0 { refusals += 1 } }
+        model.botSeen("b7", on: link)
+        #expect(refusals == 3)
+        #expect(backend.sent.isEmpty)
+        #expect(MacFeature(rawValue: "bot_chats") == .botChats)
+
+        let (_, newer, _) = paired()
+        #expect(newer.botChats)
+    }
+
+    @Test func theFirstWordsToABotAskFirstAndThenGo() throws {
+        let (model, link, backend) = paired(asked: false)
+        var thread: String??
+        model.sendToBot("b1", name: "Lead", text: "What needs me today?", on: link) { if case .success(let tid) = $0 { thread = tid } }
+        #expect(backend.sent.isEmpty, "nothing leaves before a yes")
+        let ask = try #require(model.sharingAsk)
+        #expect(ask.recipient == SharingRecipient(agent: "Lead"))
+        model.answerSharing(ask, allow: true)
+        #expect(backend.kinds == ["bot_send"])
+        // One of Trek's own: the ack names its new thread, as this app knows it.
+        try answer(link, backend, #"{"type":"ack","re":"x","thread_id":"t9"}"#)
+        #expect(thread == .some("studio:t9"))
+    }
+
+    @Test func aNoKeepsTheWords() throws {
+        let (model, link, backend) = paired(asked: false)
+        var why: String?
+        model.sendToBot("b7", name: "Research", text: "Hello", on: link) { if case .failure(let no) = $0 { why = no.message } }
+        model.answerSharing(try #require(model.sharingAsk), allow: false)
+        #expect(backend.sent.isEmpty)
+        #expect(why == SharingConsent.notSent)
+    }
+
+    @Test func theDemoMacServesIt() throws {
+        #expect(MockHost.features.contains(MacFeature.botChats.rawValue))
+        #expect(DemoIntegrations.bots.contains { $0.look != nil } && DemoIntegrations.bots.contains { $0.last != nil })
+        let page = DemoBotChats.page(of: try #require(DemoIntegrations.bots.first { $0.platform == "trek" }))
+        #expect(page.may != nil && !page.memory.isEmpty)
+    }
+
+    // MARK: The list's order
+
+    private func bot(_ id: String, _ state: BotState = .connected, last: Int64? = nil, lead: Bool = false) -> BotRow {
+        BotRow(id: id, name: id, platform: "trek", state: state, words: "", on: true,
+               last: last.map { BotLast(text: "…", at: $0) }, lead: lead)
+    }
+
+    @Test func thoseThatNeedYouComeFirstThenThoseAtWork() {
+        let order = BotsOrder([
+            bot("quiet-old", last: 10), bot("at-work", .working, last: 5), bot("silent"), bot("key", .needsKey, last: 1),
+            bot("quiet-new", last: 30), bot("asks", .needsYou, last: 20), bot("paused", .paused, last: 40), bot("silent-2"),
+        ])
+        #expect(order.sorted.map(\.id) == ["asks", "key", "at-work", "paused", "quiet-new", "quiet-old", "silent", "silent-2"])
+        // Nobody leads: the first of them stands at the top, and isn't listed twice.
+        #expect(order.lead?.id == "asks")
+        #expect(order.rest.map(\.id) == ["key", "at-work", "paused", "quiet-new", "quiet-old", "silent", "silent-2"])
+    }
+
+    @Test func theFirstLeadTheMacListsStandsAtTheTop() {
+        let order = BotsOrder([bot("a", last: 9), bot("lead-1", lead: true), bot("asks", .needsYou), bot("lead-2", lead: true, last: 99)])
+        #expect(order.lead?.id == "lead-1")
+        #expect(order.rest.map(\.id) == ["asks", "lead-2", "a"])
+        #expect(BotsOrder([]).lead == nil && BotsOrder([]).sorted.isEmpty)
+    }
+
+    // MARK: A conversation, from pages
+
+    private func said(_ n: Int, _ from: BotWriter = .bot, _ text: String? = nil) -> BotMessage {
+        BotMessage(id: "\(n)-0", from: from, text: text ?? "message \(n)", at: Int64(n))
+    }
+
+    private func page(_ messages: [BotMessage], more: Bool = false, working: Bool = false, unsent: [BotUnsent] = []) -> BotChat {
+        BotChat(botId: "b7", conversation: "5f1c", messages: messages, more: more, working: working, unsent: unsent)
+    }
+
+    @Test func theNewestPageJoinsWhatIsHeld() {
+        var chat = BotTranscript()
+        chat.take(page([said(3), said(4)], more: true))
+        #expect(chat.messages.map(\.id) == ["3-0", "4-0"] && chat.more && chat.conversation == "5f1c")
+
+        // Earlier ones as the user scrolls up, without doubling the one both pages have.
+        chat.take(earlier: page([said(1), said(2), said(3)]), before: "3-0")
+        #expect(chat.messages.map(\.id) == ["1-0", "2-0", "3-0", "4-0"] && !chat.more)
+
+        // The newest again: one changed, one new. What's held from before it stays.
+        chat.take(page([said(3), said(4, .bot, "message 4, finished"), said(5)], more: true, working: true))
+        #expect(chat.messages.map(\.id) == ["1-0", "2-0", "3-0", "4-0", "5-0"])
+        #expect(chat.messages[3].text == "message 4, finished")
+        #expect(!chat.more && chat.working, "`more` is about what's before the oldest held")
+
+        // A page for earlier ones that comes after the list was replaced is dropped.
+        chat.take(page([said(8), said(9)], more: true))
+        #expect(chat.messages.map(\.id) == ["8-0", "9-0"] && chat.more)
+        chat.take(earlier: page([said(0)]), before: "1-0")
+        #expect(chat.messages.map(\.id) == ["8-0", "9-0"])
+    }
+
+    @Test func anOwnCopyStaysUntilTheMacHasTheWords() {
+        var chat = BotTranscript()
+        chat.take(page([said(1, .you, "Hello"), said(2)]))
+        chat.sending("Hello", at: 3)
+        chat.sending("Hello", at: 4)
+        #expect(chat.pending.count == 2)
+
+        // The same words from before it was sent aren't it.
+        chat.take(page([said(1, .you, "Hello"), said(2)], working: true))
+        #expect(chat.pending.count == 2)
+
+        // One arrives: one copy goes, and the other still waits for its own.
+        chat.take(page([said(1, .you, "Hello"), said(2), said(5, .you, "Hello")], working: true))
+        #expect(chat.pending.count == 1)
+        chat.take(page([said(1, .you, "Hello"), said(2), said(5, .you, "Hello")], working: true))
+        #expect(chat.pending.count == 1)
+
+        // The other didn't go: the Mac says why, and its entry stands for the copy.
+        let unsent = BotUnsent(id: "u1", text: "Hello", why: "It took too long to answer", at: 6)
+        chat.take(page([said(1, .you, "Hello"), said(2), said(5, .you, "Hello")], unsent: [unsent]))
+        #expect(chat.pending.isEmpty && chat.unsent == [unsent])
+
+        // Refused outright: the copy is dropped, and the words go back in the box.
+        let copy = chat.sending("Again", at: 7)
+        chat.drop(copy)
+        #expect(chat.pending.isEmpty)
+    }
+
+    // MARK: Asking again
+
+    @Test func theChatIsAskedFasterWhileTheBotIsAtIt() {
+        #expect(BotPace.list == .seconds(5))
+        #expect(BotPace.chat(working: false) == .seconds(3))
+        #expect(BotPace.chat(working: true) == .seconds(1))
+    }
+
+    @Test func oneAskOfTheListIsOnItsWayAtATime() throws {
+        let (model, link, backend) = paired()
+        let feed = BotsFeed(link: link)
+        feed.ask(model)
+        feed.ask(model)
+        #expect(backend.kinds == ["bots"], "a slow answer is waited for")
+        try answer(link, backend, #"{"type":"bots","bots":[{"id":"b1","name":"Lead","platform":"trek","state":"working","words":"Working","on":true}]}"#)
+        #expect(feed.list?.bots.map(\.id) == ["b1"])
+        #expect(feed.order.lead?.id == "b1")
+
+        // An action's answer is newer than an ask that left before it.
+        feed.ask(model)
+        feed.take(BotsList(bots: []))
+        try answer(link, backend, #"{"type":"bots","bots":[{"id":"b1","name":"Lead","platform":"trek","state":"working","words":"Working","on":true}]}"#)
+        #expect(feed.list?.bots.isEmpty == true)
+        feed.ask(model)
+        #expect(backend.kinds == ["bots", "bots", "bots"])
+    }
+
+    @Test func anOpenChatFillsSendsAndSaysWhatWasSeen() throws {
+        let (model, link, backend) = paired()
+        let feed = BotChatFeed(link: link, botId: "b7")
+        feed.front(true, model)
+        feed.ask(model)
+        #expect(backend.kinds == ["bot_chat"], "nothing is seen before it's shown")
+        try answer(link, backend, #"{"type":"bot_chat","bot_id":"b7","conversation":"5f1c","messages":[{"id":"1-0","from":"person","name":"Ana","text":"Is the invoice out yet?","at":1}]}"#)
+        #expect(feed.loaded && feed.chat.messages.count == 1 && feed.pace == .seconds(3))
+        // In front with something new: seen, once.
+        #expect(backend.kinds == ["bot_chat", "bot_seen"])
+        #expect(try same(backend.sent[1].message, id: "0", as: #"{"type":"bot_seen","id":"0","bot_id":"b7","conversation":"5f1c"}"#))
+
+        // Words go to the conversation on screen, with an own copy until the Mac has them.
+        var back: String?
+        feed.send("It went out at nine.", name: "Trek on Telegram", model) { back = $0 }
+        #expect(feed.chat.pending.map(\.text) == ["It went out at nine."] && feed.pace == .seconds(1))
+        #expect(try same(try #require(backend.sent.last).message, id: "0",
+                         as: #"{"type":"bot_send","id":"0","bot_id":"b7","conversation":"5f1c","text":"It went out at nine."}"#))
+        try answer(link, backend, #"{"type":"ack","re":"x"}"#)
+        // Asked once more after the send, by its conversation.
+        #expect(backend.kinds == ["bot_chat", "bot_seen", "bot_send", "bot_chat"])
+        try answer(link, backend, #"{"type":"bot_chat","bot_id":"b7","conversation":"5f1c","messages":[{"id":"1-0","from":"person","name":"Ana","text":"Is the invoice out yet?","at":1},{"id":"2-0","from":"you","text":"It went out at nine.","at":2}]}"#)
+        #expect(feed.chat.pending.isEmpty && feed.chat.messages.count == 2 && back == nil)
+        #expect(backend.kinds.last == "bot_seen")
+    }
+
+    @Test func refusedWordsGoBackInTheBox() throws {
+        let (model, link, backend) = paired()
+        let feed = BotChatFeed(link: link, botId: "b7")
+        var back: String?
+        feed.send("Hello", name: "Research", model) { back = $0 }
+        try answer(link, backend, #"{"type":"error","re":"x","code":"conflict","message":"This bot is paused: resume it to send."}"#)
+        #expect(back == "This bot is paused: resume it to send.")
+        #expect(feed.chat.pending.isEmpty)
+        #expect(backend.kinds == ["bot_send"], "refused: nothing went, so nothing is asked again")
+    }
+
+    /// The Mac's key for a chat is good until Trek quits there.
+    @Test func aChatTheMacForgotIsAskedForAgainWithoutItsKey() throws {
+        let (model, link, backend) = paired()
+        let feed = BotChatFeed(link: link, botId: "b7")
+        feed.ask(model)
+        try answer(link, backend, #"{"type":"bot_chat","bot_id":"b7","conversation":"old","messages":[{"id":"1-0","from":"bot","text":"Hello","at":1}]}"#)
+        feed.ask(model)
+        try answer(link, backend, #"{"type":"error","re":"x","code":"not_found","message":"That chat isn't open any more"}"#)
+        #expect(!feed.gone)
+        #expect(try same(try #require(backend.sent.last).message, id: "0", as: #"{"type":"bot_chat","id":"0","bot_id":"b7"}"#))
+        try answer(link, backend, #"{"type":"bot_chat","bot_id":"b7","conversation":"new","messages":[{"id":"1-0","from":"bot","text":"Hello","at":1}]}"#)
+        #expect(feed.chat.conversation == "new" && feed.chat.messages.count == 1)
+
+        // Without a key, `not_found` is the bot itself: it's gone, and isn't asked for again.
+        feed.open("other", model)
+        try answer(link, backend, #"{"type":"error","re":"x","code":"not_found","message":"No such chat"}"#)
+        try answer(link, backend, #"{"type":"error","re":"x","code":"not_found","message":"That bot isn't here any more"}"#)
+        #expect(feed.gone)
+        let asked = backend.sent.count
+        feed.ask(model)
+        #expect(backend.sent.count == asked)
+    }
+
+    @Test func anUnsentEntryIsNamedUntilTheMacLetsItGo() throws {
+        let (model, link, backend) = paired()
+        let feed = BotChatFeed(link: link, botId: "b7")
+        feed.ask(model)
+        let withUnsent = #"{"type":"bot_chat","bot_id":"b7","conversation":"5f1c","messages":[],"unsent":[{"id":"u1","text":"And yesterday?","why":"It took too long to answer","at":5}]}"#
+        try answer(link, backend, withUnsent)
+        let entry = try #require(feed.unsent.first)
+        feed.take(entry, model)
+        #expect(feed.unsent.isEmpty, "dealt with here, whatever the Mac still lists")
+        #expect(try same(try #require(backend.sent.last).message, id: "0",
+                         as: #"{"type":"bot_seen","id":"0","bot_id":"b7","conversation":"5f1c","taken":["u1"]}"#))
+        // Still listed by an answer that left before: not shown again.
+        feed.ask(model)
+        try answer(link, backend, withUnsent)
+        #expect(feed.unsent.isEmpty && feed.taken == ["u1"])
+        feed.ask(model)
+        try answer(link, backend, #"{"type":"bot_chat","bot_id":"b7","conversation":"5f1c","messages":[]}"#)
+        #expect(feed.taken.isEmpty)
+    }
+}

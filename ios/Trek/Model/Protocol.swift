@@ -843,7 +843,8 @@ nonisolated enum ReplyTimeout {
             return nil
         case .subscribe, .transcriptBefore, .ping, .machineInfo, .usage, .basecamp, .notes, .note, .gitStatus, .gitDiff,
              .gitBranches, .commands, .settings, .backgroundOutput, .icon, .contextCard, .turnPreview, .subAgent,
-             .switchPreview, .rules, .ruleTest, .bots, .connections, .connectionCatalog, .integrationIcon:
+             .switchPreview, .rules, .ruleTest, .bots, .connections, .connectionCatalog, .integrationIcon,
+             .botChat, .botPage:
             return read
         case .botCheck(let platform, _, _, _):
             // Asking how a check stands only reads; checking a credential asks its platform.
@@ -931,6 +932,10 @@ nonisolated enum ServerMessage {
     case bots(re: String?, BotsList)
     /// A bot's credential checked (`bot_check`).
     case botCheck(re: String?, BotCheckReply)
+    /// A page of a conversation with a bot on another platform (`bot_chat`).
+    case botChat(re: String?, BotChat)
+    /// A bot's page, to read (`bot_page`).
+    case botPage(re: String?, BotPage)
     /// The Mac's MCP servers (`connections`, `connection_action`).
     case connections(re: String?, ConnectionsList)
     /// Every listed server (`connection_catalog`).
@@ -1040,6 +1045,8 @@ nonisolated enum ServerMessage {
         case "rule_test": return .ruleTest(re: r.re, try decoder.decode(RuleTest.self, from: data))
         case "bots": return .bots(re: r.re, try decoder.decode(BotsList.self, from: data))
         case "bot_check": return .botCheck(re: r.re, try decoder.decode(BotCheckReply.self, from: data))
+        case "bot_chat": return .botChat(re: r.re, try decoder.decode(BotChat.self, from: data))
+        case "bot_page": return .botPage(re: r.re, try decoder.decode(BotPage.self, from: data))
         case "connections": return .connections(re: r.re, try decoder.decode(ConnectionsList.self, from: data))
         case "phone_sign_in": return .phoneSignIn(re: r.re, try decoder.decode(PhoneSignInReply.self, from: data))
         case "connection_catalog": return .connectionCatalog(re: r.re, try decoder.decode(ConnectionCatalog.self, from: data))
@@ -1213,6 +1220,15 @@ nonisolated enum ClientMessage {
     /// Add the bots a check found, or one made by hand.
     case botAdd(checkId: String, remoteIds: [String], name: String, model: String?, remoteId: String?)
     case botHire(BotHire)
+    // Bots as chats (BotChatsProtocol.swift; feature `bot_chats`).
+    /// A page of a conversation with a bot on another platform. `conversation` none: its standing
+    /// one, else its newest. `before`: the id of the oldest message held.
+    case botChat(botId: String, conversation: String? = nil, before: String? = nil, limit: Int? = nil)
+    /// Words to a bot. One of Trek's own with a thread takes `send` to that thread instead.
+    case botSend(botId: String, conversation: String?, text: String)
+    /// Its chat is open and in front. `taken`: the unsent entries this phone has dealt with.
+    case botSeen(botId: String, conversation: String?, taken: [String] = [])
+    case botPage(botId: String)
     /// The Mac's MCP servers.
     case connections
     /// Every listed server to add.
@@ -1354,6 +1370,8 @@ nonisolated enum ClientMessage {
         case .bots, .botAction, .botCheck, .botAdd, .botHire, .connections, .connectionCatalog, .connectionAction,
              .phoneSignIn, .integrationIcon:
             o = integrationsJSON
+        case .botChat, .botSend, .botSeen, .botPage:
+            o = botChatsJSON
         }
         if let id { o["id"] = id }
         return o

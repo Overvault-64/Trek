@@ -9,6 +9,9 @@ final class MockHost: Backend {
     var onState: ((ConnectionState) -> Void)?
 
     private var threads: [ThreadSummary] = []
+    /// The thread New thread made last: one of the demo's own bots takes it as its chat with its
+    /// first message (MockHostBotChats.swift).
+    var newestThread: String?
     private var items: [String: [TItem]] = [:]
     private var seq: [String: Int64] = [:]
     private var subscribed: Set<String> = []
@@ -378,6 +381,7 @@ final class MockHost: Backend {
                                   additions: 0, deletions: 0)
             threads.insert(t, at: 0)
             items[tid] = []
+            newestThread = tid
             deliver(.ack(re: id, threadId: tid))
             deliver(.thread(t))
             append(tid, .user(text: text, images: images.count))
@@ -492,6 +496,8 @@ final class MockHost: Backend {
             }
         case .bots, .botAction, .botCheck, .botAdd, .botHire, .connections, .connectionCatalog, .connectionAction, .phoneSignIn, .integrationIcon:
             takeIntegrations(message, id: id)
+        case .botChat, .botSend, .botSeen, .botPage:
+            takeBotChats(message, id: id)
         }
     }
 

@@ -258,6 +258,8 @@ extension ClientMessage {
     enum SharedWith: Equatable {
         case thread(String)
         case agent(key: String, project: String)
+        /// A bot, by its id on the computer.
+        case bot(String)
     }
 
     var sharedWith: SharedWith? {
@@ -268,6 +270,8 @@ extension ClientMessage {
             return .agent(key: agent, project: pid)
         case .sideChat(let tid, let text, let images):
             return text != nil || !images.isEmpty ? .thread(tid) : nil
+        case .botSend(let bot, _, _):
+            return .bot(bot)
         case .answer(let tid, _, let response):
             switch response {
             case .approval: return nil
@@ -311,6 +315,11 @@ extension AppModel {
             let name = link?.agents.first { $0.key == key }?.name
             if link?.isPhone == true { return .onPhone(key: key, name: name) }
             return SharingRecipient.of(key: key, name: name)
+        case .bot?:
+            // Which agent or platform a bot answers with is set up on the computer, and the phone
+            // can't place it: the general words, as for any agent it can't (`AppModel.sendToBot`
+            // asks by the bot's name first).
+            return SharingRecipient()
         case nil:
             return nil
         }
