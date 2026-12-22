@@ -338,8 +338,9 @@ fun TrekField(
 ) {
     val c = Trek.colors
     BasicTextField(
-        // The placeholder goes once there's text: it stays as the field's name for TalkBack.
-        value, onValue, modifier.fillMaxWidth().semantics { contentDescription = placeholder },
+        // Named by the placeholder while empty; once typed, TalkBack reads the words (a name
+        // would be read in their place).
+        value, onValue, modifier.fillMaxWidth().semantics { if (value.isEmpty()) contentDescription = placeholder },
         textStyle = style.copy(color = c.text),
         cursorBrush = SolidColor(c.text),
         singleLine = maxLines == 1, maxLines = maxLines,

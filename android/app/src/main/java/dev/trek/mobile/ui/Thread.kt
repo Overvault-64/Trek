@@ -8,6 +8,22 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.foundation.layout.BoxWithConstraints
 import android.view.WindowManager
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import dev.trek.mobile.model.ComposerRules
+import dev.trek.mobile.proto.RunState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Spacer
@@ -64,8 +80,9 @@ import dev.trek.mobile.proto.Item
 import dev.trek.mobile.ui.theme.Trek
 
 /**
- * A thread: its transcript, and what it asks of you pinned at the bottom (approval, question,
- * plan) until the computer says it's answered, from here or from the computer.
+ * A thread: its transcript, what it asks of you pinned under it (approval, question, plan) until
+ * the computer says it's answered, and the composer. The transcript follows its end while you're
+ * at the bottom, and loads earlier pages when you reach the top.
  */
 @Composable
 fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
@@ -109,17 +126,74 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
         }
     }
     val armKey = pending.map { (p, owner, _) -> owner to p.id }
+    val items = state.store.items.filter { !it.isPendingRequest }
     val list = rememberLazyListState()
-    LaunchedEffect(state.store.items.size) {
-        if (state.store.items.isNotEmpty()) list.scrollToItem(state.store.items.size - 1)
+    val scope = rememberCoroutineScope()
+    // Following the end: true until the reader scrolls away from the bottom, again once they're back.
+    var following by remember(key) { mutableStateOf(true) }
+    var ready by remember(key) { mutableStateOf(false) }
+    // The item that was first before an earlier page came in, and how far down the screen it
+    // stood: it stays there once the page is in.
+    var anchor by remember(key) { mutableStateOf<Pair<String, Int>?>(null) }
+    suspend fun toEnd() {
+        // The store's count too: the list may not have laid the newest items out yet.
+        val now = model.thread(key).value.store
+        val n = maxOf(list.layoutInfo.totalItemsCount, now.items.count { !it.isPendingRequest } + if (now.more) 1 else 0)
+        if (n > 0) list.scrollToItem(n - 1, 1_000_000)
     }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && ready) following = !list.canScrollForward
+        }
+    }
+    LaunchedEffect(state.store.loaded) {
+        if (state.store.loaded) {
+            toEnd()
+            ready = true
+        }
+    }
+    // A turn streaming: new items, or the last one growing, keep the end in view while following.
+    LaunchedEffect(items.size, items.lastOrNull()?.id, items.lastOrNull()?.text?.length, pending.size) {
+        if (ready && following && !list.isScrollInProgress) toEnd()
+    }
+    // The top reached: the page before, kept in place under the reader.
+    LaunchedEffect(list, key) {
+        snapshotFlow { ready && list.firstVisibleItemIndex == 0 && list.layoutInfo.totalItemsCount > 0 }
+            .collect { top ->
+                val now = model.thread(key).value
+                if (top && now.store.more && !now.loadingEarlier) {
+                    val first = now.store.items.firstOrNull { !it.isPendingRequest }?.id ?: return@collect
+                    val at = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == first }?.offset ?: 0
+                    if (model.loadEarlier(key)) anchor = first to at
+                }
+            }
+    }
+    // The page is in, dropped or refused: the anchor goes back where it stood, then goes.
+    LaunchedEffect(items.firstOrNull()?.id, state.loadingEarlier) {
+        val (id, at) = anchor ?: return@LaunchedEffect
+        if (state.loadingEarlier) return@LaunchedEffect
+        anchor = null
+        val i = items.indexOfFirst { it.id == id }
+        if (i <= 0) return@LaunchedEffect
+        val index = i + if (state.store.more) 1 else 0
+        list.scrollToItem(index)
+        val now = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.offset ?: return@LaunchedEffect
+        list.scrollBy((now - at).toFloat())
+    }
+
+    // The composer.
+    val working = row?.thread?.runState == RunState.WORKING
+    var text by remember(key) { mutableStateOf(model.draft(key)) }
+    var picked by remember(key) { mutableStateOf<String?>(null) }
+    var busy by remember(key) { mutableStateOf(false) }
+    val mode = ComposerRules.mode(working, picked, host?.followUp)
 
     val c = Trek.colors
     val under by remember { derivedStateOf { list.canScrollBackward } }
     BoxWithConstraints(Modifier.fillMaxSize().background(c.window).imePadding()) {
         // The requests may take all the room under the bar but a strip of transcript, as on the
         // iPhone; past that they scroll.
-        val cardsMax = (maxHeight - WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - BarHeight - 64.dp)
+        val cardsMax = (maxHeight - WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - BarHeight - 64.dp - ComposerRoom)
             .coerceAtLeast(140.dp)
         val cardsScroll = rememberScrollState()
         Column(Modifier.fillMaxSize()) {
@@ -138,37 +212,98 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
                         ),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
-                        items(state.store.items.filter { !it.isPendingRequest }, key = { it.id }) { TranscriptItem(it) }
+                        if (state.store.more) item(key = "earlier") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("earlier"),
+                                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (state.loadingEarlier) {
+                                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp, color = c.muted)
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text(
+                                    if (state.loadingEarlier) "Loading earlier messages…" else "Earlier messages",
+                                    style = TrekType.footnote, color = c.muted,
+                                )
+                            }
+                        }
+                        items(items, key = { it.id }) { TranscriptItem(it) }
                     }
                 }
+                if (ready && !following && list.canScrollForward) {
+                    LatestButton(
+                        Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 12.dp),
+                        onClick = { scope.launch { following = true; toEnd() } },
+                    )
+                }
             }
-            if (pending.isNotEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = cardsMax)
-                        .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.06f to c.window))
-                        // The inset sits outside the scroll: a tall card scrolls above the gesture
-                        // bar, never under it.
-                        .navigationBarsPadding()
-                        // A cut edge fades while there's more that way, so it reads as "scroll".
-                        .fadeEdges(cardsScroll.canScrollBackward, cardsScroll.canScrollForward)
-                        .verticalScroll(cardsScroll)
-                        .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    for ((p, owner, who) in pending) {
-                        // Keyed by request: a card's state (busy, a tap under way) never passes to the next one.
-                        key(owner, p.id) {
-                            RequestCard(
-                                p, who, host?.sessionApprovals,
-                                answer = { r, done -> model.answerLater(owner, p.request_id.orEmpty(), r, done) },
-                                onNotice = model::notice,
-                                arm = armKey,
-                            )
+            // The foot: the requests, what's queued, the composer. The transcript fades out under it;
+            // the gesture bar's inset sits outside the requests' scroll, so a tall card scrolls above
+            // it, never under it.
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.06f to c.window))
+                    .navigationBarsPadding()
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (pending.isNotEmpty()) {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = cardsMax)
+                            // A cut edge fades while there's more that way, so it reads as "scroll".
+                            .fadeEdges(cardsScroll.canScrollBackward, cardsScroll.canScrollForward)
+                            .verticalScroll(cardsScroll)
+                            .padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        for ((p, owner, who) in pending) {
+                            // Keyed by request: a card's state (busy, a tap under way) never passes to the next one.
+                            key(owner, p.id) {
+                                RequestCard(
+                                    p, who, host?.sessionApprovals,
+                                    answer = { r, done -> model.answerLater(owner, p.request_id.orEmpty(), r, done) },
+                                    onNotice = model::notice,
+                                    arm = armKey,
+                                )
+                            }
                         }
                     }
                 }
-            } else {
-                Spacer(Modifier.navigationBarsPadding())
+                QueuedStrip(row?.thread?.queued.orEmpty())
+                Composer(
+                    text = text,
+                    onText = { text = it; model.keepDraft(key, it) },
+                    placeholder = "Message ${row?.thread?.agent?.name?.ifEmpty { null } ?: "the agent"}",
+                    working = working,
+                    mode = mode ?: "steer",
+                    onMode = { picked = it },
+                    busy = busy || row == null,
+                    onSend = {
+                        val words = text.trim()
+                        text = ""
+                        model.keepDraft(key, "")
+                        busy = true
+                        following = true
+                        // Sent from the app's own scope: a message that doesn't go comes back in
+                        // the draft, ahead of anything typed since, even if this screen went.
+                        model.sendLater(key, words, mode) { failed ->
+                            if (failed != null) text = model.draft(key)
+                            scope.launch {
+                                // The button turns to Stop as the turn runs: a quick second tap
+                                // on Send mustn't stop it.
+                                if (failed == null) delay(500)
+                                busy = false
+                            }
+                        }
+                    },
+                    onStop = {
+                        busy = true
+                        scope.launch {
+                            model.interrupt(key)?.let(model::notice)
+                            busy = false
+                        }
+                    },
+                )
             }
         }
         val t = row?.thread
@@ -184,6 +319,27 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
             }
         })
         Toasts(snack)
+    }
+}
+
+/** The composer's height and the space over it, which the requests leave room for. */
+private val ComposerRoom = 44.dp + 24.dp
+
+/** Back to the newest message, once the reader has scrolled up: a small round button, as on the iPhone. */
+@Composable
+private fun LatestButton(modifier: Modifier, onClick: () -> Unit) {
+    val c = Trek.colors
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier.size(38.dp).pressable(source, small = true)
+            .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f))
+            .clip(CircleShape).background(c.surface).border(0.75.dp, c.border, CircleShape)
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Jump to the latest" }
+            .testTag("latest"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painterResource(R.drawable.lucide_arrow_down), null, tint = c.text.copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
     }
 }
 

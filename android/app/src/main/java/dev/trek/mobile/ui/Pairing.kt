@@ -65,15 +65,7 @@ fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit) {
     val c = Trek.colors
     Box(Modifier.fillMaxSize().background(c.window)) {
         // The trail picture across the top, fading into the ground.
-        Image(
-            painterResource(R.drawable.backdrop), null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().height(560.dp)
-                .graphicsLayer { alpha = 0.9f; compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    drawRect(Brush.verticalGradient(0f to Color.Black, 0.55f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
-                },
-        )
+        Backdrop(560.dp)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().padding(bottom = 40.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

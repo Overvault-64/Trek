@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,7 +44,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
@@ -123,6 +128,20 @@ fun LargeTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** The trail picture across the top of a screen, fading into the ground (Welcome, New thread). */
+@Composable
+fun Backdrop(height: Dp, modifier: Modifier = Modifier) {
+    Image(
+        painterResource(R.drawable.backdrop), null, contentScale = ContentScale.Crop,
+        modifier = modifier.fillMaxWidth().height(height)
+            .graphicsLayer { alpha = 0.9f; compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(Brush.verticalGradient(0f to Color.Black, 0.55f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+            },
+    )
+}
+
 /** Rows fade out above the floating tab bar rather than run under it. */
 @Composable
 fun BoxScope.BottomFade(height: Dp) {
@@ -191,6 +210,44 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
                     Spacer(Modifier.height(2.dp))
                     Text(t.label, style = TrekType.inter(10f, FontWeight.Medium), color = c.text, modifier = Modifier.clearAndSetSemantics {})
                 }
+            }
+        }
+    }
+}
+
+/** The room the "New thread" pill takes above the tab bar. */
+val NewThreadRoom = 50.dp + 10.dp
+
+/**
+ * The glass pill over the tab bar on the Threads tab, as on the iPhone: start a new thread, and
+ * how many agents are at work.
+ */
+@Composable
+fun BoxScope.NewThreadPill(working: Int, onClick: () -> Unit) {
+    val c = Trek.colors
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier.align(Alignment.BottomCenter)
+            .padding(WindowInsets.navigationBars.asPaddingValues())
+            .padding(start = 20.dp, end = 20.dp, bottom = TabBarRoom + 10.dp)
+            .fillMaxWidth().height(50.dp)
+            .pressable(source)
+            .glass(CircleShape)
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "New thread" }
+            .padding(horizontal = 18.dp)
+            .testTag("new-thread"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(painterResource(R.drawable.lucide_plus), null, tint = c.text, modifier = Modifier.size(18.dp))
+        Text("New thread", style = TrekType.inter(17f, FontWeight.Medium), color = c.text, modifier = Modifier.weight(1f))
+        if (working > 0) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.semantics { contentDescription = "$working working" },
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(c.working))
+                Text("$working working", style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, modifier = Modifier.clearAndSetSemantics {})
             }
         }
     }

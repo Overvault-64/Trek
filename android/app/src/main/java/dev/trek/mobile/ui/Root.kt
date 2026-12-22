@@ -30,6 +30,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.ThreadSections
+import dev.trek.mobile.proto.RunState
 
 /**
  * The app's screens. A plain stack over two tabs, Threads and Settings: a phone remote doesn't
@@ -39,6 +40,7 @@ sealed interface Screen {
     data object Home : Screen
     data object Scan : Screen
     data object EnterCode : Screen
+    data object NewThread : Screen
     data class Thread(val key: String) : Screen
 }
 
@@ -46,10 +48,20 @@ sealed interface Screen {
 fun TrekRoot(model: AppModel) {
     val ui by model.ui.collectAsStateWithLifecycle()
     var stack by rememberSaveable(stateSaver = ScreenStackSaver) { mutableStateOf(listOf<Screen>(Screen.Home)) }
+    // Each screen and tab keeps its own state (folded sections, scroll) while another is up.
+    val screenStates = rememberSaveableStateHolder()
+    val tabStates = rememberSaveableStateHolder()
+    // A screen that leaves the stack leaves its state too: opened again, it starts afresh.
+    fun leave(gone: List<Screen>) = gone.filter { it !in stack }.forEach { screenStates.removeState(screenKey(it)) }
+    fun go(next: List<Screen>) {
+        val before = stack
+        stack = next
+        leave(before)
+    }
     // A second tap on the way out mustn't open the same screen twice.
     fun push(s: Screen) { if (stack.last() != s) stack = stack + s }
-    fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
-    fun home() { stack = listOf(Screen.Home) }
+    fun pop() { if (stack.size > 1) go(stack.dropLast(1)) }
+    fun home() { go(listOf(Screen.Home)) }
 
     var tab by rememberSaveable { mutableStateOf(Tab.Threads) }
 
@@ -73,10 +85,6 @@ fun TrekRoot(model: AppModel) {
     val welcome = ui.loaded && ui.hosts.isEmpty()
     BackHandler(enabled = stack.size == 1 && tab != Tab.Threads && !welcome) { tab = Tab.Threads }
 
-    // Each screen and tab keeps its own state (folded sections, scroll) while another is up.
-    val screenStates = rememberSaveableStateHolder()
-    val tabStates = rememberSaveableStateHolder()
-
     @Composable
     fun ScreenBody(screen: Screen) = when (screen) {
         is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::pop)
@@ -84,15 +92,19 @@ fun TrekRoot(model: AppModel) {
             WelcomeScreen(onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) })
         } else {
             val needsYou = remember(ui.threads) { ThreadSections.of(ui.threads).needsYou.size }
+            val working = remember(ui.threads) { ui.threads.count { it.thread.runState == RunState.WORKING } }
             Box(Modifier.fillMaxSize()) {
                 tabStates.SaveableStateProvider(tab.name) {
                     when (tab) {
-                        Tab.Threads -> HomeScreen(ui, model.notices, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake)
+                        Tab.Threads -> HomeScreen(
+                            ui, model.notices, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake,
+                        )
                         Tab.Settings -> SettingsScreen(ui, model, onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) })
                     }
                 }
-                BottomFade(TabBarRoom)
+                BottomFade(if (tab == Tab.Threads) TabBarRoom + NewThreadRoom else TabBarRoom)
                 TabBar(tab, needsYou, onTab = { tab = it })
+                if (tab == Tab.Threads) NewThreadPill(working, onClick = { push(Screen.NewThread) })
             }
         }
         Screen.Scan -> ScanScreen(
@@ -101,6 +113,9 @@ fun TrekRoot(model: AppModel) {
             onType = { pop(); push(Screen.EnterCode) },
         )
         Screen.EnterCode -> EnterCodeScreen(model, onBack = ::pop)
+        // Started: the thread takes the new-thread screen's place, if that's still on top (closed
+        // meanwhile, the thread is just in the list).
+        Screen.NewThread -> NewThreadScreen(model, onBack = ::pop, onStarted = { if (stack.last() == Screen.NewThread) go(stack.dropLast(1) + Screen.Thread(it)) })
     }
 
     val still = reduceMotion()
@@ -144,6 +159,7 @@ private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scre
                 "Home" -> Screen.Home
                 "Scan" -> Screen.Scan
                 "EnterCode" -> Screen.EnterCode
+                "NewThread" -> Screen.NewThread
                 else -> if (it.startsWith("Thread:")) Screen.Thread(it.removePrefix("Thread:")) else null
             }
         }.ifEmpty { listOf(Screen.Home) }

@@ -65,6 +65,8 @@ data class ThreadSummary(
     val parent_id: String? = null,
     val effort: String? = null,
     val effort_label: String? = null,
+    /** Follow-ups held for after the running turn, in order (feature `queue_action`). */
+    val queued: List<Queued> = emptyList(),
 ) {
     val runState: RunState get() = RunState.of(run_state)
     val sectionKind: Section get() = Section.of(section)
@@ -109,6 +111,10 @@ enum class Section {
         }
     }
 }
+
+/** A follow-up the computer holds for after the running turn. */
+@Serializable
+data class Queued(val text: String = "", val images: Int = 0, val from: String? = null, val reset: Boolean = false)
 
 @Serializable
 data class ProjectSummary(

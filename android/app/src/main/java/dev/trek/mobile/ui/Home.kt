@@ -124,7 +124,7 @@ fun HomeScreen(ui: UiState, notices: Flow<String>, onOpen: (String) -> Unit, onR
             LazyColumn(
                 Modifier.fillMaxSize().testTag("thread-list"),
                 state = list,
-                contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + 42.dp),
+                contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 42.dp),
             ) {
                 item(key = "title") { LargeTitle("Threads") }
                 val notConnected = ui.hosts.filter { it.state !is ConnectionState.Connected }
@@ -159,7 +159,7 @@ private fun Empty() {
     ) {
         Icon(painterResource(R.drawable.lucide_message_circle), null, tint = Trek.colors.muted, modifier = Modifier.size(34.dp))
         Text("No threads yet", style = TrekType.title3, color = Trek.colors.text)
-        Text("Start one on your computer and it shows here.", style = TrekType.subheadline, color = Trek.colors.muted)
+        Text("Start one with New thread below, or on your computer.", style = TrekType.subheadline, color = Trek.colors.muted)
     }
 }
 

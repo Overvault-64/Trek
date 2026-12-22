@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +50,10 @@ data class HostUi(
     val features: List<String> = emptyList(),
     /** The computer lets a phone allow a request for the rest of a session (null: not heard yet). */
     val sessionApprovals: Boolean? = null,
+    /** The computer's "New thread" defaults and its follow-up setting (steer or queue), once heard. */
+    val defaultAgent: String? = null,
+    val defaultModel: String? = null,
+    val followUp: String? = null,
 ) {
     val encrypted: Boolean get() = transport.isEncrypted
     val fingerprintShort: String? get() = (transport as? Transport.Tls)?.pin?.short
@@ -71,6 +77,8 @@ sealed interface PairingUi {
 data class ThreadUi(
     val store: ThreadStore = ThreadStore(),
     val error: String? = null,
+    /** A page of earlier items is on its way. */
+    val loadingEarlier: Boolean = false,
 )
 
 data class UiState(
@@ -185,6 +193,127 @@ class AppModel(
     }
 
     /**
+     * The page of items before the first one held, when the computer has more: asked for when the
+     * reader reaches the top. A page for a transcript rewritten meanwhile is dropped. True when a
+     * page was asked for: `loadingEarlier` then goes back to false once it's in, dropped or refused.
+     */
+    fun loadEarlier(key: String): Boolean {
+        val flow = open[key] ?: return false
+        val now = flow.value
+        val before = now.store.pageBefore
+        if (!now.store.more || now.loadingEarlier || before == null) return false
+        val (hostId, threadId) = split(key) ?: return false
+        val conn = connections[hostId] ?: return false
+        flow.update { it.copy(loadingEarlier = true) }
+        val generation = now.store.generation
+        scope.launch {
+            try {
+                val reply = conn.request(ClientMessage.TranscriptBefore(threadId, before, limit = 200), timeoutMs = 20_000)
+                if (reply is ServerMessage.TranscriptPage) flow.update {
+                    if (it.store.generation != generation) it.copy(loadingEarlier = false)
+                    else it.copy(store = it.store.page(reply.items, reply.more), loadingEarlier = false)
+                } else flow.update { it.copy(loadingEarlier = false) }
+            } catch (e: RequestFailed) {
+                flow.update { it.copy(loadingEarlier = false) }
+                // Rewound meanwhile: the next scroll to the top asks afresh.
+                if (e.code != "not_found") notice(e.message ?: "Couldn't load earlier messages.")
+            }
+        }
+        return true
+    }
+
+    /** What was typed in a thread's composer and not sent: kept while the app runs. */
+
+    private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun draft(key: String): String = drafts[key].orEmpty()
+    fun keepDraft(key: String, text: String) {
+        if (text.isEmpty()) drafts.remove(key) else drafts[key] = text
+    }
+
+    /**
+     * Sends a message to a thread: `mode` steer (into the running turn) or queue (after it), null
+     * on an idle thread. Null when the computer took it, else its words.
+     */
+    suspend fun send(key: String, text: String, mode: String?): String? {
+        val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
+        val conn = connections[hostId] ?: return "That computer isn't paired any more."
+        return try {
+            conn.request(ClientMessage.Send(threadId, text, mode), timeoutMs = 60_000)
+            null
+        } catch (e: RequestFailed) {
+            "${e.message} What you typed stays here."
+        }
+    }
+
+    /**
+     * Sends in the app's own scope, so a message that doesn't go is never lost with its screen: its
+     * words go back in the draft, ahead of anything typed since (as on the iPhone), and the notice
+     * says why. `done` gets the refusal, or null.
+     */
+    fun sendLater(key: String, text: String, mode: String?, done: (String?) -> Unit) {
+        scope.launch {
+            val failed = send(key, text, mode)
+            // On the main thread, in step with the typing it merges with.
+            withContext(Dispatchers.Main) {
+                if (failed != null) {
+                    val typed = draft(key)
+                    keepDraft(key, if (typed.isBlank()) text else text + "\n" + typed)
+                    notice(failed)
+                }
+                done(failed)
+            }
+        }
+    }
+
+    /** Stops the thread's running turn. Null when the computer took it, else its words. */
+    suspend fun interrupt(key: String): String? {
+        val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
+        val conn = connections[hostId] ?: return "That computer isn't paired any more."
+        return try {
+            conn.request(ClientMessage.Interrupt(threadId), timeoutMs = 60_000)
+            null
+        } catch (e: RequestFailed) {
+            e.message
+        }
+    }
+
+    /**
+     * Starts a thread in the app's own scope: once the computer has it, the new-thread draft goes,
+     * even if its screen went meanwhile (so it can't be started twice). `done` gets the key or why not.
+     */
+    fun newThreadLater(
+        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean,
+        done: (Result<String>) -> Unit,
+    ) {
+        scope.launch {
+            val result = newThread(hostId, projectId, agent, model, text, worktree)
+            withContext(Dispatchers.Main) {
+                result.onSuccess { keepDraft(NEW_THREAD_DRAFT, "") }
+                    .onFailure { notice(it.message ?: "Couldn't start the thread.") }
+                done(result)
+            }
+        }
+    }
+
+    /**
+     * Starts a thread on a computer. `projectId` "" is no project; `model` null is the agent's
+     * default. The new thread's key, or the computer's words.
+     */
+    suspend fun newThread(
+        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean,
+    ): Result<String> {
+        val conn = connections[hostId] ?: return Result.failure(RequestFailed("That computer isn't paired any more."))
+        return try {
+            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree), timeoutMs = 180_000)
+            val id = (reply as? ServerMessage.Ack)?.threadId
+                ?: return Result.failure(RequestFailed("The computer started it but didn't say where. Look for it in the list."))
+            Result.success("$hostId:$id")
+        } catch (e: RequestFailed) {
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Answers an approval, question or plan. Null when the computer took it, else its words. The
      * card stays until the computer says the request is resolved: Trek never answers by itself.
      */
@@ -283,7 +412,14 @@ class AppModel(
         scope.launch {
             val reply = runCatching { conn.request(ClientMessage.Settings, 20_000) }.getOrNull()
             if (reply is ServerMessage.Settings && connections[hostId] === conn) {
-                setHost(hostId) { it.copy(sessionApprovals = reply.sessionApprovals) }
+                setHost(hostId) {
+                    it.copy(
+                        sessionApprovals = reply.sessionApprovals,
+                        defaultAgent = reply.defaultAgent,
+                        defaultModel = reply.defaultModel?.ifEmpty { null },
+                        followUp = reply.followUp,
+                    )
+                }
             }
         }
     }
@@ -488,8 +624,10 @@ class AppModel(
 
     private fun Pairing.toUi(state: ConnectionState) = HostUi(hostId, name, state, transport, address)
 
-    private companion object {
-        const val PLAIN_FAR = "Without the fingerprint, this phone pairs only with a computer on this network or your tailnet. " +
+    companion object {
+        /** The new-thread screen's draft, beside the threads' own. */
+        const val NEW_THREAD_DRAFT = "new-thread"
+        private const val PLAIN_FAR = "Without the fingerprint, this phone pairs only with a computer on this network or your tailnet. " +
             "Enter the fingerprint your computer shows beside the code."
     }
 }
