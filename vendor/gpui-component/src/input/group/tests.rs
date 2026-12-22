@@ -304,12 +304,15 @@ mod interaction {
             Nothing,
             TypedOn,
             Left,
+            OtherDraft,
         }
         use Meanwhile::*;
         for (item, meanwhile, taken, text) in [
             (&picture, Nothing, 1, ""),
             (&picture, TypedOn, 1, "typed"),
             (&picture, Left, 0, ""),
+            (&picture, OtherDraft, 0, ""),
+            (&words, OtherDraft, 0, ""),
             (&words, Nothing, 0, "text"),
             (&words, TypedOn, 0, "typed"),
             (&words, Left, 0, ""),
@@ -337,6 +340,7 @@ mod interaction {
             cx.update(|window, cx| match meanwhile {
                 Nothing => {}
                 TypedOn => textarea.update(cx, |s, cx| s.insert("typed", window, cx)),
+                OtherDraft => textarea.update(cx, |s, cx| s.set_value("", window, cx)),
                 Left => probe.read(cx).other.clone().focus(window, cx),
             });
             draw(&mut cx);

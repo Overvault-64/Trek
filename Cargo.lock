@@ -3471,6 +3471,7 @@ dependencies = [
  "strum",
  "taffy",
  "thiserror 2.0.21",
+ "trek-caught",
  "ttf-parser",
  "url",
  "usvg 0.46.0",

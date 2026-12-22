@@ -6,7 +6,7 @@
 //! (`resume_unwind`), and in tests.
 
 use std::any::Any;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, PanicHookInfo, catch_unwind};
 use std::sync::{Mutex, PoisonError};
 
@@ -15,6 +15,10 @@ thread_local! {
     static INSIDE: Cell<usize> = const { Cell::new(0) };
     /// The hook is at work on a panic that [`quiet_repeats`] let through.
     static LET_THROUGH: Cell<bool> = const { Cell::new(false) };
+    /// The last panic on this thread, if it was to be caught ([`take_last`]).
+    static LAST: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// A panic here couldn't be unwound: Trek is ending, whoever meant to catch it.
+    static ENDING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Run `f` and catch a panic in it, which leaves no crash note. It's logged and reported the
@@ -35,7 +39,28 @@ pub fn caught<T>(f: impl FnOnce() -> T) -> Result<T, Box<dyn Any + Send>> {
 
 /// Whether a panic on this thread, now, is one [`caught`] catches. For the panic hook.
 pub fn on_purpose() -> bool {
-    INSIDE.get() > 0
+    INSIDE.get() > 0 && !ENDING.get()
+}
+
+/// Whether a panic's message is only the runtime's word that the one before it couldn't be unwound
+/// (it reached a callback the system called, a window procedure say) and Trek is ending.
+pub fn follows_a_panic(message: &str) -> bool {
+    message.starts_with("panic in a function that cannot unwind")
+        || message.starts_with("panic in a destructor during cleanup")
+}
+
+/// The panic that was to be caught and ends Trek after all: where and what. For the hook, on one
+/// that [`follows_a_panic`]. None if the first wasn't to be caught, and so left its own note.
+pub fn take_last() -> Option<String> {
+    LAST.take()
+}
+
+/// What a panic said.
+pub fn message(info: &PanicHookInfo<'_>) -> String {
+    let said = info.payload();
+    (said.downcast_ref::<&str>().map(|s| s.to_string()))
+        .or_else(|| said.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "(no message)".into())
 }
 
 /// Put a hook around the panic hook that's there: it keeps to itself a panic caught on purpose
@@ -47,6 +72,16 @@ pub fn quiet_repeats() {
     std::panic::set_hook(Box::new(move |info| {
         if LET_THROUGH.get() {
             return hook(info);
+        }
+        let message = message(info);
+        if follows_a_panic(&message) {
+            ENDING.set(true);
+        } else {
+            let at = info.location();
+            LAST.set(on_purpose().then(|| match at {
+                Some(at) => format!("{}:{}: {message}", at.file(), at.line()),
+                None => message,
+            }));
         }
         if on_purpose() && !first_from(info) {
             return;
@@ -105,6 +140,7 @@ mod tests {
             assert!(caught(|| panic!("one place")).is_err());
         }
         let repeated = HEARD.get();
+        let last = take_last().unwrap();
         assert!(caught(|| panic!("another place")).is_err());
         let other = HEARD.get();
         for _ in 0..2 {
@@ -113,5 +149,17 @@ mod tests {
         let plain = HEARD.get();
         std::panic::set_hook(before);
         assert_eq!((repeated, other, plain), (1, 2, 4));
+        assert!(
+            last.contains("lib.rs:") && last.ends_with(": one place"),
+            "{last}"
+        );
+        assert_eq!(take_last(), None, "the last wasn't on purpose");
+    }
+
+    #[test]
+    fn the_runtimes_word_that_trek_is_ending_is_known() {
+        assert!(follows_a_panic("panic in a function that cannot unwind"));
+        assert!(follows_a_panic("panic in a destructor during cleanup"));
+        assert!(!follows_a_panic("Cannot push to non-parent"));
     }
 }

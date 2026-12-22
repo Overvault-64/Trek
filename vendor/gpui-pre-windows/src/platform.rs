@@ -915,7 +915,8 @@ impl Platform for WindowsPlatform {
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        write_to_clipboard(item);
+        // Trek: a read under way has the clipboard open, and no write gets in then.
+        self.clipboard_reads.after(move || write_to_clipboard(item));
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {

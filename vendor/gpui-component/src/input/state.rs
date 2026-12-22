@@ -84,8 +84,9 @@ impl TextInputState {
     }
 
     /// Trek: the paste asked for at `target`, now that the clipboard has answered. Nothing if the
-    /// user left the input. Files and pictures go to `handler`, which keeps them beside the text;
-    /// text goes in only where it was asked for, so not once they've typed on.
+    /// user left the input, or it holds another text now (another thread's draft). Files and
+    /// pictures go to `handler`, which keeps them beside the text; text goes in only where it was
+    /// asked for, so not once they've typed on.
     pub(crate) fn paste_late(
         &self,
         clipboard: gpui::ClipboardItem,
@@ -97,7 +98,11 @@ impl TextInputState {
         if !dispatch!(self, |state| state.read(cx).takes_late_paste(window)) {
             return;
         }
-        let in_place = self.paste_target(cx) == *target;
+        let now = self.paste_target(cx);
+        if !now.same_document(target) {
+            return;
+        }
+        let in_place = now == *target;
         let beside = clipboard
             .entries()
             .iter()

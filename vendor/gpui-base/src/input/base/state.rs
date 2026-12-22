@@ -330,8 +330,18 @@ impl ColumnarPoint {
 /// whether it still applies. See [`InputBaseState::paste_target`].
 #[derive(Debug, PartialEq)]
 pub struct PasteTarget {
+    /// Trek: how many times the input was given another text altogether.
+    document: u64,
     document_revision: u64,
     selections: Vec<CursorSelection>,
+}
+
+impl PasteTarget {
+    /// Trek: whether both are in the same text, edited since or not: not another thread's draft,
+    /// or the next message, in an input that's shared.
+    pub fn same_document(&self, other: &Self) -> bool {
+        self.document == other.document
+    }
 }
 
 /// Undo and redo history for a particular version of an input's text.
@@ -363,6 +373,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) replaying_history: bool,
     pub(super) validated_token_edit: bool,
     pub(super) document_revision: u64,
+    /// Trek: goes up with each `set_value` (`PasteTarget::same_document`).
+    pub(super) document: u64,
     pub(super) token_presentation: super::InlineTokenPresentation,
     pub(super) token_layout_cache: Option<Box<super::token_presentation::TokenLayoutCache>>,
     /// The start offset of a pressed token, with the document revision and
@@ -725,6 +737,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             replaying_history: false,
             validated_token_edit: false,
             document_revision: 0,
+            document: 0,
             token_presentation: Default::default(),
             token_layout_cache: None,
             pressed_token: None,
@@ -943,6 +956,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         let content = value.into();
+        self.document = self.document.wrapping_add(1);
         self.inline_tokens = None;
         self.undo_manager.set_ignoring(true);
         self.emit_events = false;
@@ -2735,6 +2749,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// for one still applies to the other.
     pub fn paste_target(&self) -> PasteTarget {
         PasteTarget {
+            document: self.document,
             document_revision: self.document_revision,
             selections: self.selections.iter().copied().collect(),
         }
