@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,12 +66,12 @@ internal fun peakUsed(reply: UsageReply): Double? = reply.providers.flatMap { it
 
 /** The Threads screen's Usage button: a gauge, tinted as the tightest limit nears its end. */
 @Composable
-fun UsageButton(model: AppModel) {
+fun UsageButton(model: AppModel, opened: MutableState<Boolean> = remember { mutableStateOf(false) }, onGlass: Boolean = false) {
     val c = Trek.colors
     val hostId = model.mainHost() ?: return
     var state by remember(hostId) { mutableStateOf<UsageState>(UsageState.Asking) }
     var asked by remember(hostId) { mutableIntStateOf(0) }
-    var open by remember { mutableStateOf(false) }
+    var open by opened
     // Read when the list comes up (quietly) and again each time the sheet opens.
     var again by remember(hostId) { mutableIntStateOf(0) }
     LaunchedEffect(hostId, asked, again) {
@@ -92,10 +93,12 @@ fun UsageButton(model: AppModel) {
         peak >= 80 -> c.caution
         else -> c.text
     }
+    // Asked again each time the sheet opens, from the button or from a page's own tile.
+    LaunchedEffect(open) { if (open) asked++ }
     GlassCircle(
         if (peak != null) "Usage, ${(100 - peak).toInt()} percent left on the tightest limit" else "Usage",
-        onClick = { open = true; asked++ },
-        Modifier.testTag("usage"),
+        onClick = { open = true },
+        Modifier.testTag("usage"), onGlass = onGlass,
     ) { Gauge(peak ?: 0.0, tint) }
     if (open) UsageSheet(state, model.ui.value.hosts.firstOrNull { it.hostId == hostId }?.name ?: "your computer", onRetry = { asked++ }) { open = false }
 }

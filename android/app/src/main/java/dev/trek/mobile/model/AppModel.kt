@@ -551,6 +551,9 @@ class AppModel(
         _notices.trySend(Toast(text, isError))
     }
 
+    /** Each computer's Basecamp, as last told. */
+    val basecamps = Basecamps({ id, range -> ask(id, ClientMessage.Basecamp(range)).read() }, ::later, ::notice)
+
     /** What the thread list's rows can do. */
     val actions = ThreadActions(this)
 

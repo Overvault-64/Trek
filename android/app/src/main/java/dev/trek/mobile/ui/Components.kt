@@ -155,12 +155,12 @@ const val BarSymbol = 17f * 1.27f
 fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f) =
     GlassCircle(label, onClick, modifier) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.requiredSize(sym(BarSymbol, factor))) }
 
-/** The same, around a mark of its own. */
+/** The same, around a mark of its own; [onGlass]: one of several on a piece of glass they share. */
 @Composable
-fun GlassCircle(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, mark: @Composable () -> Unit) {
+fun GlassCircle(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, onGlass: Boolean = false, mark: @Composable () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(44.dp).pressable(source, small = true).glass()
+        modifier.size(44.dp).pressable(source, small = true).then(if (onGlass) Modifier else Modifier.glass())
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,

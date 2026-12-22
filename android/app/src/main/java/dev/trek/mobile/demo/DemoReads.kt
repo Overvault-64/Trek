@@ -10,8 +10,10 @@ import dev.trek.mobile.proto.Note
 import dev.trek.mobile.proto.NoteReply
 import dev.trek.mobile.proto.NoteSummary
 import dev.trek.mobile.proto.NotesReply
+import dev.trek.mobile.proto.ProjectRef
 import dev.trek.mobile.proto.Provider
 import dev.trek.mobile.proto.ReviewRow
+import dev.trek.mobile.proto.RunState
 import dev.trek.mobile.proto.SearchHit
 import dev.trek.mobile.proto.SearchReply
 import dev.trek.mobile.proto.ServerMessage
@@ -20,6 +22,13 @@ import dev.trek.mobile.proto.Totals
 import dev.trek.mobile.proto.UsageReply
 import dev.trek.mobile.proto.UseRow
 import dev.trek.mobile.proto.wireJson
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
@@ -81,54 +90,91 @@ internal class DemoReads(private val data: DemoData) {
         return reply("search_results", SearchReply(q, (titled.map { SearchHit(it) } + said).take(50)))
     }
 
+    /** The range in numbers, and what waits: as the iPhone's demo tells it. */
     fun basecamp(range: String): ServerMessage.Reply {
-        val scale = when (range) { "week" -> 5; "all" -> 31; else -> 1 }
-        val review = data.threads.filter { it.parent_id == null && (it.needs != null || it.unseen) }.map { t ->
-            val label = when (t.needs?.kind) {
-                "approval" -> "Approval"
-                "question" -> "Question"
-                "plan" -> "Plan to review"
-                "failed" -> "Failed"
-                null -> null
-                else -> "Needs you"
+        val review = data.threads.filter { it.parent_id == null && (it.needs != null || it.unseen || it.runState == RunState.FAILED) }.map { t ->
+            val kind = t.needs?.kind
+            val (status, words) = when {
+                kind == "limit" -> "paused" to "Paused at its limit"
+                t.runState == RunState.FAILED -> "failed" to "Failed"
+                kind == "failed" -> "failed" to t.needs.text
+                kind == "question" -> "needs_you" to "Question"
+                kind == "plan" -> "needs_you" to "Plan to review"
+                kind == "approval" -> "needs_you" to "Approval"
+                else -> "done" to null
             }
             ReviewRow(
-                t.id, t.title, if (t.needs?.kind == "failed") "failed" else if (t.needs != null) "needs_you" else "done", label,
-                t.agent, t.project, t.additions, t.deletions, t.updated_at, t.unseen, needs_you = t.needs != null,
+                t.id, t.title, status, words, t.agent, t.project, t.additions, t.deletions, t.updated_at, t.unseen,
+                // As a real computer's: a failure settled is history, and raises no hand.
+                needs_you = status == "needs_you" || (status == "failed" && t.section != "settled"),
             )
         }
-        val bars = when (range) {
-            "week" -> listOf("Mon" to 14, "Tue" to 22, "Wed" to 9, "Thu" to 31, "Fri" to 18, "Sat" to 3, "Sun" to 7).map { (l, n) -> Bar(l, n, "$l · $n turns") }
-            "all" -> (1..12).map { w -> Bar("Week $w", 20 + (w * 37 % 60), "Week $w") }
-            else -> (0 until 24).map { h -> val n = listOf(0, 0, 0, 0, 0, 0, 0, 1, 3, 5, 4, 2, 1, 4, 6, 3, 2, 1, 0, 2, 3, 0, 0, 0)[h]; Bar("$h:00", n, "$h:00 · $n turns") }
+        val today = LocalDate.now()
+        val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
+        fun day(d: LocalDate) = d.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))
+        fun weekday(d: LocalDate) = d.format(DateTimeFormatter.ofPattern("EEE", Locale.US))
+        fun bar(label: String, turns: Int) =
+            Bar(label, turns, "$label · $turns ${if (turns == 1) "turn" else "turns"}" + if (turns > 0) " · ${tokensLabel(turns * 41_300L)} tokens" else "")
+        val step: String
+        val bars: List<Bar>
+        val ticks: List<Tick>
+        when (range) {
+            "week" -> {
+                step = "day"
+                bars = listOf(34, 52, 41, 63, 47, 12, 8).mapIndexed { i, n ->
+                    val d = monday.plusDays(i.toLong())
+                    bar("${weekday(d)}, ${day(d)}", if (d > today) 0 else n)
+                }
+                ticks = (0 until 7).map { Tick(it, weekday(monday.plusDays(it.toLong()))) }
+            }
+            "all" -> {
+                step = "week"
+                val weeks = 19
+                fun week(i: Int) = monday.minusDays(7L * (weeks - 1 - i))
+                bars = (0 until weeks).map { bar("Week of ${day(week(it))}", (110 + 90 * sin(it * 0.55) + it * 9).toInt()) }
+                ticks = (0 until 6).map { (it * (weeks - 1) + 2) / 5 }.map { Tick(it, day(week(it))) }
+            }
+            else -> {
+                step = "hour"
+                fun hour(h: Int) = "${if (h % 12 == 0) 12 else h % 12} ${if (h % 24 < 12) "AM" else "PM"}"
+                bars = listOf(0, 0, 0, 0, 0, 0, 0, 1, 3, 7, 9, 6, 2, 5, 11, 8, 6, 9, 4, 2, 3, 1, 0, 0).mapIndexed { h, n -> bar("${hour(h)}–${hour(h + 1)}", n) }
+                ticks = listOf(Tick(0, "12 AM"), Tick(6, "6 AM"), Tick(12, "Noon"), Tick(18, "6 PM"))
+            }
         }
-        val ticks = when (range) {
-            "week" -> bars.indices.map { Tick(it, bars[it].label) }
-            "all" -> listOf(Tick(0, "Oct"), Tick(4, "Nov"), Tick(8, "Dec"))
-            else -> listOf(Tick(0, "12 AM"), Tick(6, "6 AM"), Tick(12, "Noon"), Tick(18, "6 PM"))
-        }
-        val step = when (range) { "week" -> "day"; "all" -> "week"; else -> "hour" }
         val turns = bars.sumOf { it.turns }
-        fun p(id: String) = data.ref(id)
+        val tokens = turns * 41_300L
+        val (threads, failed) = when (range) { "week" -> 17 to 3; "all" -> 142 to 21; else -> 6 to 1 }
+        val secs = turns * 74
+        fun cost(t: Long) = String.format(Locale.US, "$%.2f", t / 1e6 * 4.6)
+        // Each row's share of the range: threads, turns, tokens and failures alike.
+        fun row(label: String, share: Double, project: ProjectRef? = null, agent: AgentRef? = null, f: Int = 0, priced: Boolean = true): UseRow {
+            val t = (tokens * share).toLong()
+            return UseRow(label, project, agent, max(1, (threads * share).roundToInt()), (turns * share).toInt(), tokensLabel(t), if (priced) cost(t) else "—", min(f, failed))
+        }
+        val named = data.projects.take(3).mapNotNull { data.ref(it.id) }
         val claude = AgentRef("claude-code", "Claude Code", "claude-code")
-        val codex = AgentRef("codex", "Codex", "codex")
         return reply(
             "basecamp",
             BasecampReply(
-                range = range, greeting = "Good evening", title = "Today's trek", review = review,
-                totals = Totals(6 * scale, turns, "${182 * scale}K", "$${"%.2f".format(1.28 * scale)}", 1, if (scale == 1) "1h 2m" else "${scale}h 40m"),
-                chart = Chart(step, bars, ticks, "$turns turns"),
-                projects = listOf(
-                    UseRow("trek", p("p-trek"), null, 3 * scale, 16 * scale, "${150 * scale}K", "$${"%.2f".format(1.02 * scale)}", 1),
-                    UseRow("trek-api", p("p-api"), null, 2 * scale, 7 * scale, "${24 * scale}K", "$${"%.2f".format(0.18 * scale)}", 0),
-                    UseRow("No project", null, null, 1 * scale, 4 * scale, "${8 * scale}K", "—", 0),
-                ),
+                range = range, greeting = if (range == "all") "Good evening — on the trail since 3 June" else "Good evening, Monday 5 October",
+                title = when (range) { "week" -> "This week's trek"; "all" -> "Your trek so far"; else -> "Today's trek" },
+                updated_at = System.currentTimeMillis(), review = review,
+                totals = Totals(threads, turns, tokensLabel(tokens), cost(tokens), failed, if (secs < 3600) "${secs / 60}m" else "${secs / 3600}h ${secs % 3600 / 60}m"),
+                chart = Chart(step, bars, ticks, "$turns ${if (turns == 1) "turn" else "turns"}"),
+                projects = named.zip(listOf(0.48, 0.27, 0.17)).mapIndexed { i, (p, share) -> row(p.name, share, p, f = if (i == 0) failed else 0) } + row("No project", 0.08),
                 models = listOf(
-                    UseRow("Opus 5.5", null, claude, 4 * scale, 20 * scale, "${140 * scale}K", "$${"%.2f".format(1.0 * scale)}", 1),
-                    UseRow("GPT-6 Astra", null, codex, 2 * scale, 7 * scale, "${42 * scale}K", "$${"%.2f".format(0.28 * scale)}", 0),
+                    row("Claude Opus 5.5", 0.55, agent = claude, f = 1), row("GPT-6 Astra", 0.28, agent = AgentRef("codex", "Codex", "codex"), f = failed - 1),
+                    row("Claude Sonnet 5.5", 0.11, agent = claude), row("Kimi K3", 0.06, agent = AgentRef("opencode", "OpenCode", "opencode"), priced = false),
                 ),
             ),
         )
+    }
+
+    /** "12K", "1.4M", as the computer words tokens. */
+    private fun tokensLabel(n: Long): String = when {
+        n < 1_000 -> "$n"
+        n < 1_000_000 -> "${(n / 1e3).roundToInt()}K"
+        else -> (n / 1e6).let { if (it % 1 < 0.05) "${it.toInt()}M" else String.format(Locale.US, "%.1fM", it) }
     }
 
     fun notes(): ServerMessage.Reply =

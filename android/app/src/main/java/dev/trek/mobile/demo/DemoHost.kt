@@ -418,7 +418,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
         val FEATURES = listOf(
-            "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
+            "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study", "basecamp_v2",
         )
 
         private val BETTER_TITLES = mapOf(
