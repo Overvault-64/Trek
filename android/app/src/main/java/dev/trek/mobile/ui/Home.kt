@@ -179,7 +179,7 @@ private fun NeedsYou(rows: List<HostThread>, all: Boolean, onMore: () -> Unit, m
     val c = Trek.colors
     Column(
         Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp)).background(c.emberWash).testTag("section-Needs you"),
+            .clip(RoundedCornerShape(Trek.corner(18f))).background(c.emberWash).testTag("section-Needs you"),
     ) {
         Row(
             Modifier.padding(start = 8.dp, end = 6.dp, top = 16.dp, bottom = 2.dp).semantics(mergeDescendants = true) { heading() },
@@ -376,7 +376,7 @@ private fun SubAgents(t: ThreadSummary) {
     ) {
         running.take(3).forEachIndexed { i, a ->
             Box(
-                Modifier.offset(x = (-4.5).dp * i).clip(RoundedCornerShape(4.5.dp)).background(c.window).padding(1.dp),
+                Modifier.offset(x = (-4.5).dp * i).clip(RoundedCornerShape(Trek.corner(4.5f))).background(c.window).padding(1.dp),
             ) { AgentLogo(a.agent?.logo ?: a.agent?.key.orEmpty(), 15.dp) }
         }
         Text(

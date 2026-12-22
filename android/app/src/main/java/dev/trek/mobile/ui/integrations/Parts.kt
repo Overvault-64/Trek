@@ -218,14 +218,14 @@ fun RowsScope.machineAsk(host: HostUi, asking: String, failure: String?, retry: 
 
 /** A small glass button with a word on it. */
 @Composable
-fun GlassWord(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, on: Boolean = false,
+fun GlassWord(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, on: Boolean = false, enabled: Boolean = true,
     style: TextStyle = TrekType.inter(15f, if (on) FontWeight.SemiBold else FontWeight.Medium),
 ) {
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
     Box(
         modifier.pressable(source).glass(CircleShape, onCard = true)
-            .clickable(source, null, role = Role.Button, onClick = onClick).semantics { if (on) selected = true }.padding(horizontal = 14.dp, vertical = 8.dp),
+            .clickable(source, null, enabled, role = Role.Button, onClick = onClick).semantics { if (on) selected = true }.padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, style = style, color = c.text, maxLines = 1) }
 }

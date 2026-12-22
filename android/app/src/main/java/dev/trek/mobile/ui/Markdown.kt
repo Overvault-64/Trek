@@ -256,7 +256,7 @@ fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.co
             is MdBlock.Code -> CodeBlock(b.lang, b.text, size)
             is MdBlock.Table -> MdTable(b, size, color, code, link)
             is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(c.border))
+                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(Trek.corner(1f))).background(c.border))
                 CodeChipText(MarkdownParser.inline(b.text, code, link), style = body.copy(color = c.muted), modifier = Modifier.padding(start = 10.dp))
             }
             MdBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(c.border))
@@ -319,7 +319,7 @@ private fun CodeBlock(lang: String, text: String, size: Float) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(1600); copied = false } }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(Trek.corner(12f))
     Column(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.border, shape)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 30.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -361,7 +361,7 @@ private class Grid {
 private fun MdTable(t: MdBlock.Table, size: Float, color: Color, code: SpanStyle, link: SpanStyle) {
     val c = Trek.colors
     val grid = remember(t) { Grid() }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(Trek.corner(12f))
     val cols = t.header.size
     val all = listOf(t.header) + t.rows
     Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {

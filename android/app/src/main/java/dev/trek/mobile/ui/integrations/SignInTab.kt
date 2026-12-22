@@ -3,6 +3,7 @@ package dev.trek.mobile.ui.integrations
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -40,6 +41,7 @@ class SignInTab(private val app: Context, private val front: StateFlow<Boolean>)
         front.first { it }
         val from = over.get() ?: throw RequestFailed("The sign-in page didn't open. Try again.")
         // Kept awake: the computer's link and the port the page comes back to are Trek's.
+        isOpen = true
         SignInService.start(app)
         try {
             try {
@@ -51,6 +53,7 @@ class SignInTab(private val app: Context, private val front: StateFlow<Boolean>)
             front.first { it }
             Unit
         } finally {
+            isOpen = false
             SignInService.stop(app)
         }
     }
@@ -75,6 +78,9 @@ class SignInTab(private val app: Context, private val front: StateFlow<Boolean>)
 
     companion object {
         private const val OPENS_MS = 6_000L
+        /** A sign-in's page is over Trek, or about to be. */
+        @Volatile var isOpen = false
+            private set
         private var over = WeakReference<Activity>(null)
 
         /** The activity a page opens over: the one in front now, which a turn of the phone makes anew. */
@@ -99,7 +105,10 @@ class SignInService : Service() {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "Signing in", NotificationManager.IMPORTANCE_LOW))
         val line = NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.trek_mark).setContentTitle("Signing in")
-            .setContentText("Finish in the browser, then come back to Trek.").setSilent(true).build()
+            .setContentText("Finish in the browser, then come back to Trek.").setSilent(true)
+            // As Trek's icon does it: to Trek with the page still over it.
+            .setContentIntent(packageManager.getLaunchIntentForPackage(packageName)?.let { PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE) })
+            .build()
         // Without it the sign-in still works; it may only need the tab closed by hand.
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) startForeground(ID, line, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
