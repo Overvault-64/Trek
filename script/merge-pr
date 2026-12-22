@@ -122,7 +122,11 @@ def verdict(n, gh, root=ROOT, tries=6, delay=5):
     if pr.get('state') != 'open' or pr.get('merged'):
         return False, [f'#{n} is {pr.get("state")}, not open']
     if pr.get('draft'):
-        return False, [f'#{n} is a draft: mark it ready first (gh pr ready {n})']
+        lines = [f'#{n} is a draft: mark it ready first (gh pr ready {n})']
+        if LABEL_LINUX in [(lab or {}).get('name') for lab in pr.get('labels') or []]:
+            lines.append(f'#{n} is labelled {LABEL_LINUX}: its CI run tests Linux only, which is never proof for a merge. '
+                         f'gh pr edit {n} --remove-label {LABEL_LINUX}')
+        return False, lines
     files = gh.files(n)
     # What CI must have run on (tests included), and what Live must have (tests left out, when the
     # head's own files can show which are only tests).

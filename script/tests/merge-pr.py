@@ -314,6 +314,13 @@ class MergePr(unittest.TestCase):
         ok, why = merge.verdict(7, gh, ROOT, delay=0)
         self.assertFalse(ok)
         self.assertTrue(any('Linux only' in line and 'never proof' in line for line in why), why)
+        # A draft with the label hears both reasons (so a dry run on a draft names the label).
+        gh = self.passed()
+        gh.pr_data['labels'] = [{'name': 'ci:linux'}]
+        gh.pr_data['draft'] = True
+        ok, why = merge.verdict(7, gh, ROOT, delay=0)
+        self.assertFalse(ok)
+        self.assertTrue(any('draft' in line for line in why) and any('ci:linux' in line for line in why), why)
         # Another label alone changes nothing.
         gh = self.passed()
         gh.pr_data['labels'] = [{'name': 'live'}]
