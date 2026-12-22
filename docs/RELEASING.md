@@ -206,7 +206,8 @@ none, but it says how many there were: "0 installs ran it, so this proves nothin
 which must not stop Trek or hold its window. CI runs those tests for seconds with texts that never
 change; `odd-texts.yml` runs them for 12 minutes with new ones, on one Linux runner (about half an
 hour with the build), once a day on `main` and on each beta. Its log has the test and the seed of a
-failure and never the text; `TREK_ODD_SEED=<seed>` makes the text again. A new kind of text that
+failure and never the text; `TREK_ODD_SEED=<seed>` makes the text again, and so does the workflow's
+`seed` setting, whose runs can't pass a beta. A new kind of text that
 Trek learns to read or draw belongs in that test.
 
 **Why CI and Live are enough for `verify`.** `trek-dev check --all` parses the shell scripts, runs

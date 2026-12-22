@@ -356,6 +356,11 @@ class OddTexts(unittest.TestCase):
         self.assertIsNone(self.ask(('completed', [('Build', 'failure', 9), ('Try texts', 'skipped', 0)])))
         self.assertIsNone(self.ask(('completed', [('Try texts', 'cancelled', 5)])))
 
+    def test_a_chosen_seed_proves_nothing_unless_it_fails(self):
+        self.assertIsNone(self.ask(('completed', [('Try texts again', 'success', 30)])))
+        self.assertEqual(self.ask(('completed', [('Try texts', 'success', 12)]), ('completed', [('Try texts again', 'failure', 1)])),
+                         ('failed', 1, 1))
+
     def test_a_failure_stands_whatever_ran_since(self):
         self.assertEqual(self.ask(('completed', [('Try texts', 'success', 12)]), ('completed', [('Try texts', 'failure', 3)])),
                          ('failed', 1, 3))

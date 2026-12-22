@@ -8,6 +8,7 @@ name: Odd texts
 #
 #   gh workflow run odd-texts.yml --ref v0.4.76-beta.1
 #   gh workflow run odd-texts.yml --ref <branch> -f seconds=1800
+#   gh workflow run odd-texts.yml --ref <branch> -f seconds=60 -f seed=<the seed it failed at>
 #
 # The log says which test failed and at which seed, not the text: a text that stops the Trek people
 # have is not for everyone to read. The seed makes the text again (the test file says how). One
@@ -22,6 +23,11 @@ on:
         required: false
         type: string
         default: '720'
+      seed:
+        description: 'The seed to begin at, to try the texts of an earlier run again (new ones without it)'
+        required: false
+        type: string
+        default: ''
   # A branch under soak/ runs it for half an hour, before the branch it was made from is merged.
   push:
     branches: ['soak/**']
@@ -59,11 +65,12 @@ jobs:
           cargo test --config .github/ci-profile.toml --locked -p trek-agents --lib --no-run
 
       # The gate reads how this step ended, by its name (script/release-flow.py): a failure here is
-      # a text that stopped Trek, or a hang; one anywhere else is the runner's.
-      - name: Try texts
+      # a text that stopped Trek, or a hang; one anywhere else is the runner's. Texts tried before
+      # are no proof for a release, so with a chosen seed only a failure counts.
+      - name: Try texts${{ inputs.seed && ' again' }}
         timeout-minutes: 45
         env:
           SECONDS_ASKED: ${{ inputs.seconds || (github.event_name == 'push' && '1800') || '720' }}
           # New texts each run and each attempt; a run tries far fewer than the gap to the next.
-          SEED: ${{ github.run_id }}${{ github.run_attempt }}
-        run: python3 script/odd-texts.py --seconds "$SECONDS_ASKED" --seed "${SEED}000000"
+          SEED: ${{ inputs.seed || format('{0}{1}000000', github.run_id, github.run_attempt) }}
+        run: python3 script/odd-texts.py --seconds "$SECONDS_ASKED" --seed "$SEED"
