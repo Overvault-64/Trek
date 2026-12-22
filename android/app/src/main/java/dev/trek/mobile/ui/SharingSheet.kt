@@ -21,6 +21,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,7 +65,9 @@ fun SharingSheet(model: AppModel) {
         val scope = rememberCoroutineScope()
         val r = waiting.ask.recipient
         val words = SharingWords.of(r, waiting.ask.machine)
-        // The sheet slides away, then what waited goes; the answer counts even if this screen went first.
+        // The screen that asked is being made anew (the phone turned): nothing went, and its words are in its draft.
+        DisposableEffect(waiting) { onDispose { model.sharing.answer(waiting, false) } }
+        // The sheet slides away, then what waited goes.
         fun answer(allow: Boolean) { scope.launch { try { sheet.hide() } finally { model.sharing.answer(waiting, allow) } } }
         ModalBottomSheet({ model.sharing.answer(waiting, false) }, sheetState = sheet, containerColor = c.window) {
             Column(

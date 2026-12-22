@@ -3,6 +3,8 @@ package dev.trek.mobile.phone
 import dev.trek.mobile.model.MapPrefs
 import dev.trek.mobile.model.SharingRecipient
 import dev.trek.mobile.model.SharingWords
+import dev.trek.mobile.store.Sealer
+import java.io.File
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import kotlinx.coroutines.CoroutineScope
@@ -164,5 +166,42 @@ class OwnModelsTest {
         assertEquals("c", a.code("${a.redirect}?code=c&state=${a.state}".toHttpUrl()))
         fails<PhoneProviderError> { a.code("${a.redirect}?code=c&state=other".toHttpUrl()) }
         fails<PhoneProviderError> { a.code("${a.redirect}?error=access_denied&state=${a.state}".toHttpUrl()) }
+    }
+
+    // A key that can't be one
+
+    @Test fun aKeyCutShortIsRefusedInWordsAndNeverSent() = timed {
+        val phone = PhoneModels(MapPrefs(), box(), OkHttpClient(), scope, PhoneStore(folder()))
+        val groq = PhoneCatalog.provider("groq")!!
+        for (bad in listOf(made("key") + "\u2026", made("a") + "\n" + made("b"), "\u201c" + made("key") + "\u201d", "two words")) {
+            assertFalse(phone.keys.save(bad, groq.id))
+            assertFalse(phone.keys.has(groq.id))
+            // One kept some other way is said to be bad, and isn't in the words.
+            for (p in listOf(groq, PhoneCatalog.provider("anthropic")!!)) {
+                val said = PhoneKeyCheck.run(p, bad, http, phone.lists) as PhoneKeyCheck.Refused
+                assertFalse(said.why.contains(bad))
+            }
+            Web { says("{}") }.use { web ->
+                assertFalse(words(CustomServerCheck.run("${web.base}/v1", bad, http)).contains(bad))
+                assertTrue(web.asked.isEmpty())
+            }
+        }
+        assertTrue("a pasted key's own spaces go", phone.keys.save(" ${made("key")}\n", groq.id))
+    }
+
+    @Test fun aFileThatCantBeOpenedIsntTriedAtEveryRead() {
+        var tries = 0
+        var clock = 0L
+        val broken = object : Sealer {
+            override fun seal(plain: ByteArray) = plain
+            override fun open(sealed: ByteArray): ByteArray { tries++; error("not now") }
+        }
+        val file = File(folder(), "box").apply { writeText("sealed") }
+        val box = SealedBox(file, broken) { clock }
+        repeat(5) { assertNull(box.read("key:groq")) }
+        assertEquals(3, tries)
+        clock = 6_000
+        assertNull(box.read("key:groq"))
+        assertEquals("a while later it is", 6, tries)
     }
 }
