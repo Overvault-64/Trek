@@ -148,7 +148,11 @@ one page), `-TrekSheet sharing` (the question asked before the first message goe
 the paired Mac), `-TrekLink '<trek://pair… link>'` (open the pairing confirmation for it).
 `ios/scripts/chatgpt-standin.py` stands in for OpenAI's sign-in and Responses API, and for a model
 server of the user's own, so ChatGPT and "Add your own server" can be driven with no account and
-nobody's usage (its header has the three commands; debug builds take `-TrekChatGPTServer`). Build
+nobody's usage (its header has the three commands; debug builds take `-TrekChatGPTServer`).
+`ios/scripts/providers-standin.py` does the same for the other services signed in to or used with a
+plan's key (`-TrekProviderServer`), limits and usage included. `-TrekTab subscriptions` opens Add a
+subscription; with `-TrekDemoComputer YES` a pretend computer is paired beside the phone, and
+`-TrekDemoWithout agent_sign_in` makes it an older Trek. Build
 signed (the default), or the Simulator's Keychain refuses the sign-in.
 
 `ios/scripts/screenshots.sh` rebuilds and captures the demo set in `ios/screenshots/`;

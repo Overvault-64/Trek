@@ -105,7 +105,7 @@ nonisolated struct ChatGPTVault: Sendable {
     @discardableResult func save(_ a: ChatGPTAccount) -> Bool { box.write(a, Self.prefix + a.id) }
     @discardableResult func forget(_ id: String) -> Bool { box.remove(Self.prefix + id) }
 
-    /// The account turns run on: the one last signed in to or chosen, while it can. When it
+    /// The account turns run on: the first signed in to or the one chosen, while it can. When it
     /// can't, none: another account's plan is never spent without the user saying so.
     func active() -> ChatGPTAccount? {
         let able = accounts().filter(\.ready)
@@ -119,7 +119,13 @@ nonisolated struct ChatGPTVault: Sendable {
         return all.first { $0.id == chosen } ?? all.first
     }
 
+    /// The id of the account chosen, whether or not it can run now; before any was, the one there is.
+    func chosen() -> String? { UserDefaults.standard.string(forKey: activeKey) ?? active()?.id ?? last()?.id }
+
     func setActive(_ id: String) { UserDefaults.standard.set(id, forKey: activeKey) }
+
+    /// `id` was signed in to: new threads use it only when nothing else can take them.
+    func settle(_ id: String) { if active() == nil { setActive(id) } }
 
     /// This device's `ext_agent_host_id`: made once, before the first sign-in, then the same for
     /// every account and sign-in. It says nothing about the user. Nil when it couldn't be kept:
@@ -304,8 +310,7 @@ actor ChatGPTService {
                                      expires: tokens.expires, refreshAfter: tokens.refreshAfter, scopes: tokens.scopes ?? [])
         guard vault.save(account) else { throw PhoneProviderError(message: "The Keychain didn't take the sign-in. Try again.") }
         vault.pending = nil
-        // One with plan use off doesn't take the place of one that works.
-        if account.ready || vault.active() == nil { vault.setActive(account.id) }
+        vault.settle(account.id)
         return account
     }
 

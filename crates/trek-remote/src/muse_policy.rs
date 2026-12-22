@@ -595,6 +595,8 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
             }
             | PhoneSignInRequest::Cancel { attempt: _ } => Never,
         }),
+        // Whose account the computer's agents run on is the person's to say.
+        HostRequest::AgentSignIn { agent: _, reply: _ } => trek(Never),
     }
 }
 

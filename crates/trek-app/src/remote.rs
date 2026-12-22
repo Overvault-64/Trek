@@ -34,6 +34,7 @@ use trek_core::store::{Item, Section, Thread, ToolStatus, now_ms};
 use trek_core::{AgentId, RunState};
 use trek_remote as tr;
 
+mod agent_sign_in;
 mod attachments;
 mod background;
 mod bars;
@@ -1557,6 +1558,9 @@ impl Workspace {
             }
             tr::HostRequest::PhoneSignIn { req, reply } => {
                 self.remote_phone_sign_in(req, reply, cx)
+            }
+            tr::HostRequest::AgentSignIn { agent, reply } => {
+                let _ = reply.send(self.remote_agent_sign_in(&agent, cx));
             }
         }
     }

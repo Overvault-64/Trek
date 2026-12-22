@@ -1,63 +1,44 @@
 import AuthenticationServices
 import SwiftUI
 
-/// Settings › This iPhone › ChatGPT: the user's ChatGPT plan in Trek (OpenAI's UI guidelines for
-/// plan usage: what the button says, the first-time card, where usage is managed). Sign in, see
-/// which account is in use, switch, sign out. Free in Trek.
+/// Settings › This iPhone › ChatGPT: the user's ChatGPT plans in Trek (OpenAI's UI guidelines for
+/// plan usage: what the button says, the first-time card, where usage is managed). Each account
+/// with how it stands, and the same things to do with it as any other service's. Free in Trek.
 struct ChatGPTView: View {
     @Environment(\.webAuthenticationSession) private var web
     private var accounts: ChatGPTAccounts { .shared }
+    @State private var renaming: AccountRename.Asked?
+    @State private var removing: ChatGPTAccount?
 
-    /// Accounts with a session, then those kept to sign in to again.
-    private var signedIn: [ChatGPTAccount] { accounts.all.filter(\.signedIn) }
-    private var signedOut: [ChatGPTAccount] { accounts.all.filter { !$0.signedIn } }
-    /// With nobody signed in, Continue with ChatGPT is the last one's way back.
-    private var others: [ChatGPTAccount] { signedIn.isEmpty ? signedOut.filter { $0.id != accounts.last?.id } : signedOut }
+    /// The one new threads use, then the others signed in, then those kept to sign in to again.
+    private var listed: [ChatGPTAccount] {
+        let active = accounts.active?.id
+        let signedIn = accounts.all.filter(\.signedIn)
+        return signedIn.filter { $0.id == active } + signedIn.filter { $0.id != active } + accounts.all.filter { !$0.signedIn }
+    }
 
     var body: some View {
         List {
             ChatGPTSection()
 
-            if !signedIn.isEmpty {
-                Section {
-                    ForEach(signedIn) { row($0) }
-                } header: {
-                    Text(signedIn.count > 1 ? "Accounts" : "Account")
-                }
-
-                Section {
-                    if accounts.active != nil { ChatGPTPlanRow() }
-                    if accounts.readingModels {
-                        HStack {
-                            Text("Reading its models…").foregroundStyle(Trek.muted)
-                            Spacer()
-                            ProgressView()
-                        }
-                    } else if let a = accounts.active {
-                        let n = PhoneModelLists.cached(ChatGPTAccounts.list(a.id)).count
-                        Button(n > 0 ? "\(n) model\(n == 1 ? "" : "s") · Check again" : "Read its models") {
-                            accounts.note = nil
-                            Task { await accounts.readModels(a) }
-                        }
-                    }
+            ForEach(listed) { a in
+                Section { card(a) } header: {
+                    if a == listed.first { Text(listed.count > 1 ? "Accounts" : "Account") }
                 }
             }
 
-            if !accounts.all.isEmpty {
+            if accounts.all.contains(where: \.signedIn) {
                 Section {
-                    ForEach(others) { a in
-                        Button("Sign in to \(accounts.label(a))") { signIn(a) }
-                            .swipeActions { Button("Forget", role: .destructive) { accounts.forget(a) } }
-                            .contextMenu { Button("Forget This Account", systemImage: "trash", role: .destructive) { accounts.forget(a) } }
-                    }
-                    Button("Use a different account") { signIn(nil) }
+                    Button("Add another account") { signIn(nil) }
+                        .disabled(accounts.signingIn)
                         .accessibilityIdentifier("chatgpt-another")
-                    if signedIn.isEmpty, let last = accounts.last {
-                        Button("Forget \(accounts.label(last))", role: .destructive) { accounts.forget(last) }
-                            .accessibilityIdentifier("chatgpt-forget")
-                    }
                 }
-                .disabled(accounts.signingIn)
+            } else if !accounts.all.isEmpty {
+                Section {
+                    Button("Use a different account") { signIn(nil) }
+                        .disabled(accounts.signingIn)
+                        .accessibilityIdentifier("chatgpt-another")
+                }
             }
         }
         .scrollContentBackground(.hidden)
@@ -65,6 +46,19 @@ struct ChatGPTView: View {
         .background(Trek.grouped)
         .navigationTitle("ChatGPT")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(AccountRename(asked: $renaming) { id, label in
+            if let a = accounts.all.first(where: { $0.id == id }) { accounts.rename(a, label) }
+        })
+        .confirmationDialog(removing.map { "Remove “\(accounts.label($0))”?" } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { a in
+            Button(a.signedIn ? "Sign Out" : "Remove", role: .destructive) {
+                if a.signedIn { Task { await accounts.signOut(a) } } else { accounts.forget(a) }
+            }
+            .accessibilityIdentifier("chatgpt-sign-out-confirm")
+        } message: { a in
+            Text(a.signedIn ? "Its threads stay on this \(ThisDevice.noun). Sign in to it again, or pick another model in them, to carry on."
+                 : "It leaves this list. Its threads stay on this \(ThisDevice.noun).")
+        }
         .onAppear { accounts.reload() }
         .onDisappear { accounts.note = nil }
         .welcomesToChatGPT()
@@ -75,43 +69,38 @@ struct ChatGPTView: View {
         Task { await accounts.signIn(a, consent: consent, web: web) }
     }
 
-    @ViewBuilder private func row(_ a: ChatGPTAccount) -> some View {
-        let inUse = a.id == accounts.active?.id
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(accounts.label(a)).font(.ui(.headline)).lineLimit(2)
-                    Text(!a.usesPlan ? "Signed in. Plan use is off." : inUse ? "In use" : "Ready")
-                        .font(.ui(.subheadline)).foregroundStyle(Trek.muted)
+    private func card(_ a: ChatGPTAccount) -> some View {
+        let agent = PhoneAgents.chatGPT(a.id)
+        let active = a.id == accounts.active?.id
+        return AccountCard(title: accounts.label(a), state: state(a), isDefault: active && accounts.all.filter(\.ready).count > 1,
+                           week: PhoneTally.week(agent).words, page: a.ready ? ChatGPTEndpoints.usage : nil, pageWords: "Manage usage",
+                           fix: !a.signedIn ? "Sign in again" : !a.usesPlan ? "Turn on plan use" : nil, fixing: accounts.signingIn,
+                           runFix: { signIn(a, consent: a.signedIn) }) {
+            Button("Rename…", systemImage: "pencil") {
+                renaming = .init(id: a.id, now: AccountLabels.label(ChatGPTAccounts.list(a.id)) ?? "")
+            }
+            if a.ready, !active { Button("Use for New Threads", systemImage: "square.and.pencil") { accounts.use(a) } }
+            if a.ready {
+                Button("Check Its Models", systemImage: "arrow.clockwise") {
+                    accounts.note = nil
+                    Task { await accounts.readModels(a) }
                 }
-                Spacer(minLength: 6)
-                if inUse {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Trek.done).accessibilityHidden(true)
-                }
+                Button("Sign In Again", systemImage: "person.crop.circle") { signIn(a) }
             }
-            .accessibilityElement(children: .combine)
-            if !a.usesPlan {
-                Text("To run threads on it, let Trek use your ChatGPT plan.")
-                    .font(.ui(.footnote)).foregroundStyle(Trek.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Divider()
+            Button(a.signedIn ? "Sign Out…" : "Remove…", systemImage: a.signedIn ? "rectangle.portrait.and.arrow.right" : "trash", role: .destructive) { removing = a }
+                .accessibilityIdentifier("chatgpt-sign-out")
         }
-        .padding(.vertical, 2)
-        if !a.usesPlan {
-            Button("Turn on plan use") { signIn(a, consent: true) }.disabled(accounts.signingIn)
-        } else if !inUse {
-            Button("Use this account") { accounts.use(a) }
-        }
-        Button(role: .destructive) {
-            Task { await accounts.signOut(a) }
-        } label: {
-            HStack {
-                Text(signedIn.count > 1 ? "Sign out of \(accounts.label(a))" : "Sign out")
-                if accounts.leaving.contains(a.id) { Spacer(); ProgressView() }
-            }
-        }
-        .disabled(accounts.leaving.contains(a.id))
-        .accessibilityIdentifier("chatgpt-sign-out")
+    }
+
+    private func state(_ a: ChatGPTAccount) -> AccountState {
+        if accounts.leaving.contains(a.id) { return .busy("Signing out…") }
+        if !a.signedIn { return .off("Not signed in") }
+        if !a.usesPlan { return .off("Signed in. Plan use is off") }
+        if PhoneAccountBook.shared.out.contains(PhoneAgents.chatGPT(a.id)) { return .limit(resets: nil) }
+        if accounts.reading.contains(a.id) { return .busy("Reading its models…") }
+        let n = PhoneModelLists.cached(ChatGPTAccounts.list(a.id)).count
+        return n > 0 ? .ready("Using your plan · \(n) model\(n == 1 ? "" : "s")") : .unknown("Its models haven't been read yet")
     }
 }
 
@@ -132,7 +121,7 @@ struct ChatGPTSection: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
-                Text("Run threads on this \(ThisDevice.noun) with the usage included in your ChatGPT plan or credits. There's no key to copy.")
+                Text("Run threads on this \(ThisDevice.noun) with the usage included in your ChatGPT plan or credits.\(signedIn ? "" : " There's no key to copy.")")
                     .font(.ui(.subheadline)).foregroundStyle(Trek.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 if !signedIn {
@@ -199,15 +188,32 @@ struct ContinueWithChatGPT: View {
 struct ChatGPTPlanRow: View {
     /// Over the composer: smaller, on its own plate only at the limit.
     var compact = false
-    private var limited: Bool { ChatGPTAccounts.shared.limited }
+    /// The account it's about (its agent's key); nil: the one new threads use.
+    var agent: String?
+    /// Says which account, where there are several.
+    var naming = true
+
+    private var account: ChatGPTAccount? {
+        let accounts = ChatGPTAccounts.shared
+        return agent.flatMap(accounts.account(of:)) ?? accounts.active
+    }
+    private var limited: Bool { account.map { PhoneAccountBook.shared.out.contains(PhoneAgents.chatGPT($0.id)) } ?? false }
+    private var words: String {
+        if limited { return "Usage limit reached" }
+        let accounts = ChatGPTAccounts.shared
+        guard naming, let account, accounts.all.filter(\.signedIn).count > 1 else { return "Using ChatGPT plan" }
+        return "Using ChatGPT plan · \(accounts.label(account))"
+    }
 
     var body: some View {
         BesideOrOver(spacing: 8) {
             HStack(spacing: 7) {
                 Image("glyph-openai").renderingMode(.template).resizable().scaledToFit()
                     .frame(width: 15, height: 15).accessibilityHidden(true)
-                Text(limited ? "Usage limit reached" : "Using ChatGPT plan")
+                Text(words)
                     .fontWeight(limited ? .semibold : .medium)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
             }
             if !compact || limited { Spacer(minLength: 4) }
             Link("Manage usage", destination: ChatGPTEndpoints.usage)

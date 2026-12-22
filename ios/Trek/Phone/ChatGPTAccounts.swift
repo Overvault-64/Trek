@@ -14,11 +14,10 @@ final class ChatGPTAccounts {
     private(set) var signingIn = false
     /// Account ids whose sign-out is under way.
     private(set) var leaving: Set<String> = []
-    private(set) var readingModels = false
+    /// Account ids whose models are being read.
+    private(set) var reading: Set<String> = []
     /// What went wrong last, or what the user should know (a sign-out OpenAI didn't confirm).
     var note: String?
-    /// OpenAI said the plan's limit was reached; gone with the next answer, or another account.
-    private(set) var limited = false
     /// The first sign-in with plan use on: said once, ever.
     var welcoming = false
 
@@ -46,11 +45,12 @@ final class ChatGPTAccounts {
         }
     }
 
-    func label(_ a: ChatGPTAccount) -> String { a.label(among: all) }
+    func label(_ a: ChatGPTAccount) -> String { AccountLabels.label(Self.list(a.id)) ?? a.label(among: all) }
 
     // MARK: Signing in
 
     /// Signs in to `account` again, or (nil) adds one. `consent`: the user is turning plan use on.
+    /// Another one is signed in to in a browser with nobody in it, so it isn't the same one again.
     func signIn(_ account: ChatGPTAccount? = nil, consent: Bool = false, web: WebAuthenticationSession) async {
         guard !signingIn else { return }
         signingIn = true
@@ -65,13 +65,13 @@ final class ChatGPTAccounts {
             guard let host = vault.hostID() else { throw PhoneProviderError(message: "The Keychain didn't take the sign-in. Try again.") }
             var attempt = try ChatGPTSignIn(account: account, pending: vault.pending, hostID: host, consent: consent)
             let endpoints = service.endpoints
-            let callback = try await LoopbackSignIn.run(web: web, path: ChatGPTSignIn.callbackPath, state: attempt.state) { port in
+            let callback = try await LoopbackSignIn.run(web: web, fresh: account == nil && !all.isEmpty, path: ChatGPTSignIn.callbackPath, state: attempt.state) { port in
                 attempt.redirect = ChatGPTSignIn.redirect(port: port)
                 return attempt.url(endpoints)
             }
             let done = try await service.finish(attempt, callback: callback)
             signedIn = true
-            limited = false
+            PhoneLimits.clear(PhoneAgents.chatGPT(done.id))
             reload()
             await readModels(done)
             Self.announce()
@@ -88,11 +88,10 @@ final class ChatGPTAccounts {
         }
     }
 
-    /// Turns run on this account from now on.
+    /// New threads start on this account from now on. A thread that's there stays on its own.
     func use(_ a: ChatGPTAccount) {
         guard a.ready else { return }
         vault.setActive(a.id)
-        limited = false
         reload()
         Self.announce()
         Task { await readModels(a) }
@@ -104,7 +103,7 @@ final class ChatGPTAccounts {
         note = nil
         let confirmed = await service.signOut(a.id)
         PhoneModelLists.forget(Self.list(a.id))
-        limited = false
+        PhoneLimits.clear(PhoneAgents.chatGPT(a.id))
         reload()
         Self.announce()
         if !confirmed {
@@ -116,11 +115,23 @@ final class ChatGPTAccounts {
     func forget(_ a: ChatGPTAccount) {
         guard !a.signedIn else { return }
         vault.forget(a.id)
+        AccountLabels.set(nil, for: Self.list(a.id))
+        PhoneTally.forget(PhoneAgents.chatGPT(a.id))
         reload()
+        Self.announce()
     }
 
-    func reached(limit: Bool) {
-        if limited != limit { limited = limit }
+    /// The user's own name for it; nil or empty is its email again.
+    func rename(_ a: ChatGPTAccount, _ label: String?) {
+        AccountLabels.set(label, for: Self.list(a.id))
+        reload()
+        Self.announce()
+    }
+
+    /// The account `agent` runs on: the one in its key, else the one in use.
+    func account(of agent: String) -> ChatGPTAccount? {
+        guard PhoneAgents.isChatGPT(agent) else { return nil }
+        return AccountKey.slot(agent).map { id in all.first { $0.id == id } } ?? active
     }
 
     // MARK: Models
@@ -129,9 +140,8 @@ final class ChatGPTAccounts {
     nonisolated static func list(_ id: String) -> String { "chatgpt:\(id)" }
 
     func readModels(_ a: ChatGPTAccount) async {
-        guard a.ready else { return }
-        readingModels = true
-        defer { readingModels = false }
+        guard a.ready, reading.insert(a.id).inserted else { return }
+        defer { reading.remove(a.id) }
         do {
             let models = try await service.models(for: a.id)
             if models.isEmpty {
@@ -148,13 +158,15 @@ final class ChatGPTAccounts {
         }
     }
 
-    /// The active account's models, read again when they were never read or are hours old: true
-    /// when they changed.
+    /// Each account's models, read again when they were never read or are hours old: true when
+    /// any changed.
     nonisolated static func refreshModels(_ service: ChatGPTService = .shared) async -> Bool {
-        guard let a = service.vault.active(), PhoneModelLists.stale(list(a.id)) else { return false }
-        guard let models = try? await service.models(for: a.id), !models.isEmpty else { return false }
-        let changed = models != PhoneModelLists.cached(list(a.id))
-        PhoneModelLists.store(models, for: list(a.id))
+        var changed = false
+        for a in service.vault.accounts() where a.ready && PhoneModelLists.stale(list(a.id)) {
+            guard let models = try? await service.models(for: a.id), !models.isEmpty else { continue }
+            if models != PhoneModelLists.cached(list(a.id)) { changed = true }
+            PhoneModelLists.store(models, for: list(a.id))
+        }
         return changed
     }
 }
@@ -162,19 +174,36 @@ final class ChatGPTAccounts {
 extension PhoneAgents {
     /// Turns on the user's ChatGPT plan (`ResponsesProvider`). Not `direct:openai`, which is the
     /// API with a key: another wire, another bill, another consent. Free in Trek.
+    ///
+    /// A thread's key says whose plan too (`phone:chatgpt#<client id>`). On its own, as threads
+    /// from before there could be several have it, it's the account in use (`pinned`).
     nonisolated static let chatGPT = "phone:chatgpt"
+    nonisolated static func chatGPT(_ account: String) -> String { "\(chatGPT)\(AccountKey.mark)\(account)" }
 
-    nonisolated static func chatGPTAgent(_ vault: ChatGPTVault = ChatGPTVault()) -> AgentOption? {
-        guard let a = vault.active() else { return nil }
-        let models = PhoneModelLists.cached(ChatGPTAccounts.list(a.id))
-        guard !models.isEmpty else { return nil }
-        return AgentOption(key: chatGPT, name: "ChatGPT", defaultModel: models.first?.id, models: models, logo: "openai")
+    /// `agent` with its account said, where it isn't: a thread doesn't change plans because
+    /// another account was chosen for new ones, nor because the one it's on has to be signed in
+    /// to again.
+    nonisolated static func pinned(_ agent: String, _ vault: ChatGPTVault = ChatGPTVault()) -> String {
+        agent == chatGPT ? vault.chosen().map(chatGPT) ?? agent : agent
     }
 
-    nonisolated static func chatGPTProvider(_ service: ChatGPTService = .shared) -> PhoneProvider? {
-        guard let a = service.vault.active() else { return nil }
-        return ResponsesProvider(account: a.id, endpoint: service.endpoints.api.appending(path: "responses"),
-                                 token: { try await service.token(for: a.id, refused: $0) },
-                                 limited: { hit in Task { @MainActor in ChatGPTAccounts.shared.reached(limit: hit) } })
+    /// An agent for each account that can run, the one in use first.
+    nonisolated static func chatGPTAgents(_ vault: ChatGPTVault = ChatGPTVault()) -> [AgentOption] {
+        let all = vault.accounts(), able = all.filter(\.ready), active = vault.active()?.id
+        return (able.filter { $0.id == active } + able.filter { $0.id != active }).compactMap { a in
+            let models = PhoneModelLists.cached(ChatGPTAccounts.list(a.id))
+            guard !models.isEmpty else { return nil }
+            var agent = AgentOption(key: chatGPT(a.id), name: "ChatGPT", defaultModel: models.first?.id, models: models, logo: "openai")
+            agent.unchosen = active == nil
+            if all.count > 1 { agent.account = AccountLabels.label(ChatGPTAccounts.list(a.id)) ?? a.label(among: all) }
+            return agent
+        }
+    }
+
+    nonisolated static func chatGPTProvider(_ agent: String, _ service: ChatGPTService = .shared) -> PhoneProvider? {
+        let id = AccountKey.slot(agent) ?? service.vault.active()?.id
+        guard let id, service.vault.account(id)?.ready == true else { return nil }
+        return ResponsesProvider(account: id, endpoint: service.endpoints.api.appending(path: "responses"),
+                                 token: { try await service.token(for: id, refused: $0) })
     }
 }

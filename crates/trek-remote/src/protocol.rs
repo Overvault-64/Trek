@@ -316,6 +316,12 @@ pub enum ClientMessage {
     /// Sign in to a connection on this phone (answered with `phone_sign_in`; feature
     /// `phone_sign_in`).
     PhoneSignIn(PhoneSignInRequest),
+    /// Start an agent's own sign-in on this computer, where its page or terminal opens and where
+    /// what it gives stays (answered with `ack`; feature `agent_sign_in`).
+    AgentSignIn {
+        /// The agent's key (`claude-code`, `acp:cursor`…).
+        agent: String,
+    },
 }
 
 /// `web_push`. Neither field: only what's set now.
@@ -415,6 +421,7 @@ impl ClientMessage {
             Self::ConnectionCatalog => "connection_catalog",
             Self::ConnectionAction(_) => "connection_action",
             Self::PhoneSignIn(_) => "phone_sign_in",
+            Self::AgentSignIn { .. } => "agent_sign_in",
         }
     }
 }
@@ -820,6 +827,9 @@ pub mod feature {
     /// `attachment`, `note_asset` and `media` take `long`: the part of a long picture to send
     /// ([`super::LongPicture`]).
     pub const LONG_PICTURES: &str = "long_pictures";
+    /// `agent_sign_in`: an agent's sign-in started on the computer from the phone, for the person
+    /// to finish there. Nothing of it but "started" comes back.
+    pub const AGENT_SIGN_IN: &str = "agent_sign_in";
 
     /// Every feature above, for a Mac that serves them all.
     pub const ALL: &[&str] = &[
@@ -864,6 +874,7 @@ pub mod feature {
         SERVER_ANSWER,
         QUEUE_SEND,
         LONG_PICTURES,
+        AGENT_SIGN_IN,
     ];
 }
 

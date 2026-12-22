@@ -2141,6 +2141,19 @@ code = ["crates/trek-remote/src/protocol/phone_sign_in.rs", "crates/trek-app/src
 tests = ["crates/trek-app/tests/google_accounts.rs", "crates/trek-agents/src/mcp_oauth.rs", "crates/trek-remote/tests/tls.rs", "crates/trek-remote/src/muse_policy/tests.rs", "ios/TrekTests/ConnectionSignInTests.swift"]
 
 [[feature]]
+id = "agent-sign-in-from-phone"
+area = "Agents"
+what = "Starting an agent's own sign-in (Claude Code, Antigravity, Grok, GitHub Copilot, Cursor) from the iPhone or iPad: the page or terminal opens on this computer, the person finishes it here, and the phone sees the agent once it's signed in"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route settings:agents", "wait 300", "reveal check-agent-updates", "count check-agent-updates 1"]
+how = { macos = "What Settings › Agents › Sign in does, asked for from a phone. The live check only opens the page it matches: asking needs a phone (docs/MOBILE.md).", windows = "The same code; not tried with a phone and a PC.", linux = "The same code; not tried with a phone and a Linux computer." }
+note = "New feature `agent_sign_in`: with an older Trek the phone says where to sign in on the computer. No code, address or token is sent to the phone, and Muse can't ask for it."
+code = ["crates/trek-app/src/remote/agent_sign_in.rs", "crates/trek-remote/src/protocol.rs", "ios/Trek/Phone/ComputerPlans.swift"]
+tests = ["crates/trek-app/src/remote/agent_sign_in.rs", "crates/trek-remote/src/muse_policy/tests.rs", "crates/trek-remote/tests/protocol.rs", "ios/TrekTests/PhoneAccountsTests.swift"]
+
+[[feature]]
 id = "paper"
 area = "Agents"
 what = "Paper: agents design on Paper Desktop's canvas through its own MCP server, with where it stands in Settings › Connections and a card of the frames a turn drew"

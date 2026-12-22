@@ -89,6 +89,9 @@ nonisolated enum MacFeature: String, CaseIterable {
     /// A connection's sign-in finished on this device, in the system's browser sheet
     /// (ConnectionSignIn.swift). Only over an encrypted link.
     case phoneSignIn = "phone_sign_in"
+    /// `agent_sign_in`: an agent's own sign-in opened on the computer, asked for from here
+    /// (`Phone/ComputerPlans.swift`).
+    case agentSignIn = "agent_sign_in"
     /// `new_thread.study`: a study session started from the composer, as the Mac's Study screen
     /// starts one; its question cards answer in the thread.
     case study

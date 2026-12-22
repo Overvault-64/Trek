@@ -1,7 +1,8 @@
 import Foundation
 import Security
 
-/// The user's API keys for the providers this phone calls itself, one Keychain item each. By
+/// The user's API keys for the providers this phone calls itself, one Keychain item each, under the
+/// provider's id, or `<id>#<slot>` for a further account of it (`AccountKey`). By
 /// default a key stays on this device: not synced to iCloud Keychain, not in backups. The user may
 /// choose, per key, to sync it with iCloud Keychain to their other Apple devices (end-to-end
 /// encrypted by Apple); it's never sent to a paired computer, to Trek, or into logs.
@@ -23,6 +24,31 @@ nonisolated enum PhoneKeys {
     }
 
     static func has(_ provider: String) -> Bool { key(provider) != nil }
+
+    /// The names with a key saved, this device's own and synced ones.
+    static func names() -> Set<String> {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return [] }
+        return Set(items.compactMap { $0[kSecAttrAccount as String] as? String })
+    }
+
+    /// Puts a renewed token in the place of the one saved under `name`, telling nobody: it's the
+    /// same account. What's there stays until the new one is in.
+    @discardableResult
+    static func renew(_ key: String, for name: String) -> Bool {
+        var query = base(name)
+        query[kSecAttrSynchronizable as String] = false
+        let updated = SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data(key.utf8)] as CFDictionary)
+        // The one saved was a synced one: a sign-in's token is this device's alone.
+        return updated == errSecSuccess || (updated == errSecItemNotFound && has(name) && save(key, for: name))
+    }
 
     /// Whether `provider`'s key syncs with iCloud Keychain.
     static func isSynced(_ provider: String) -> Bool {

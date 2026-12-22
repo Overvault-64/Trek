@@ -850,6 +850,15 @@ fn a_sign_in_on_the_phone_is_never_muses() {
     }
 }
 
+/// Nor may it start an agent's sign-in on the computer.
+#[test]
+fn an_agents_sign_in_is_never_muses() {
+    let ask = ask!(AgentSignIn {
+        agent: "claude-code".into()
+    });
+    assert_eq!(class(ask, HELD), Class::Never);
+}
+
 #[test]
 fn the_staff_is_paused_freely_and_let_do_more_by_the_person() {
     use StaffActionRequest as S;

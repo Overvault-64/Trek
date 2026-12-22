@@ -201,15 +201,16 @@ struct ChatGPTTests {
         v.save(work)
         v.save(own)
         v.setActive(work.id)
-        #expect(v.active()?.id == work.id)
+        v.settle(own.id)
+        #expect(v.active()?.id == work.id, "one more account doesn't take new threads over")
         var ended = work
         ended.clearTokens()
         v.save(ended)
         #expect(v.active() == nil && v.last()?.id == work.id, "not the other one, and it's the one to sign in to again")
         v.forget(work.id)
         #expect(v.active() == nil)
-        v.setActive(own.id)
-        #expect(v.active()?.id == own.id)
+        v.settle(own.id)
+        #expect(v.active()?.id == own.id, "signing in to it when none can run is choosing it")
         v.forget(own.id)
     }
 

@@ -63,6 +63,8 @@ struct ModelChipLabel: View {
     /// The agent's logo, when the Mac names one (`AgentRef.logo`).
     var agentLogo: String? = nil
     var model: String
+    /// Which account, where this phone has several of the same service.
+    var account: String? = nil
     var effort: String?
     var logo: CGFloat = 15
 
@@ -70,6 +72,9 @@ struct ModelChipLabel: View {
         HStack(spacing: 5) {
             AgentGlyph(key: agentLogo ?? agentKey, size: logo)
             Text(model).lineLimit(1)
+            if let account {
+                Text(AccountLabels.short(account)).foregroundStyle(Trek.muted).lineLimit(1)
+            }
             if let effort {
                 Text(Effort.label(effort)).foregroundStyle(Trek.muted).lineLimit(1)
             }
@@ -108,17 +113,21 @@ struct ModelPickerSheet: View {
     private var agent: AgentOption? { agents.first { $0.key == agentKey } }
     private var current: ModelOption? { ModelNaming.current(modelID, agent: agent) }
     private var shown: AgentOption? { agents.first { $0.key == (rail ?? agentKey) } ?? agent }
+    private var groups: [AgentGroup] { AgentGroup.of(agents) }
+    /// The other accounts of what's shown, itself among them.
+    private var accounts: [AgentOption] { shown.map { s in groups.first { $0.agents.contains(s) }?.agents ?? [] } ?? [] }
     private var currentEfforts: [String] { efforts(agentKey, current?.id) }
 
     /// Tall enough for every provider on the rail and the longest model list, up to most of the
     /// screen (it scrolls, or drags up to full height, past that).
     private var fitHeight: CGFloat {
-        let rail = CGFloat(agents.count) * 56 + 8
+        let rail = CGFloat(groups.count) * 56 + 8
         let list = CGFloat(agents.map(\.models.count).max() ?? 0) * 52 + 40
         let effort: CGFloat = currentEfforts.isEmpty ? 16 : 128
-        let plan: CGFloat = agents.contains { $0.key == PhoneAgents.chatGPT } ? 44 : 0
+        let plan: CGFloat = agents.contains { PhoneAgents.isChatGPT($0.key) } ? 44 : 0
+        let several: CGFloat = groups.contains { $0.agents.count > 1 } ? 56 : 0
         let more: CGFloat = offers.isEmpty ? 0 : CGFloat(offers.count) * 62 + 40
-        return min(96 + max(rail, list + plan + more) + effort, 640)
+        return min(96 + max(rail, list + plan + several + more) + effort, 640)
     }
 
     var body: some View {
@@ -146,7 +155,7 @@ struct ModelPickerSheet: View {
                 Text("Model").font(.ui(.title3).weight(.semibold))
                 HStack(spacing: 5) {
                     AgentGlyph(key: agent?.logo ?? agentKey, size: 13)
-                    Text([agent?.name, current?.label, effort.map(Effort.label)].compactMap { $0 }.joined(separator: " · "))
+                    Text([agent?.name, agent?.account, current?.label, effort.map(Effort.label)].compactMap { $0 }.joined(separator: " · "))
                         .lineLimit(1)
                 }
                 .font(.ui(.footnote))
@@ -172,8 +181,10 @@ struct ModelPickerSheet: View {
     private var railColumn: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 6) {
-                ForEach(agents) { a in
-                    let browsing = a.key == (rail ?? agentKey)
+                ForEach(groups) { group in
+                    // The thread's own account where it's of this service, else the first.
+                    let a = group.agents.first { $0.key == agentKey } ?? group.agents[0]
+                    let browsing = group.agents.contains { $0.key == (rail ?? agentKey) }
                     Button {
                         withAnimation(.snappy(duration: 0.2)) { rail = a.key }
                     } label: {
@@ -227,8 +238,13 @@ struct ModelPickerSheet: View {
                     }
                         .padding(.horizontal, 12)
                         .padding(.bottom, 6)
-                    if shown.key == PhoneAgents.chatGPT {
-                        ChatGPTPlanRow(compact: true)
+                    if accounts.count > 1 {
+                        accountMenu(shown)
+                            .padding(.horizontal, 2)
+                            .padding(.bottom, 8)
+                    }
+                    if PhoneAgents.isChatGPT(shown.key) {
+                        ChatGPTPlanRow(compact: true, agent: shown.key, naming: false)
                             .padding(.horizontal, 12)
                             .padding(.bottom, 8)
                     }
@@ -264,6 +280,44 @@ struct ModelPickerSheet: View {
         .transition(.opacity)
         // Another provider's list (picked in the rail, or the thread's agent changed): its own search.
         .onChange(of: shown?.key) { query = "" }
+    }
+
+    /// Which account of the service: a thread on it moves to the one picked, on the same model.
+    private func accountMenu(_ shown: AgentOption) -> some View {
+        let out = PhoneAccountBook.shared.out
+        return Menu {
+            Picker("Account", selection: Binding(get: { shown.key }, set: { pick(account: $0) })) {
+                ForEach(accounts) { a in
+                    Text(out.contains(a.key) ? "\(a.account ?? a.name) · Limit reached" : a.account ?? a.name).tag(a.key)
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "person.crop.circle").foregroundStyle(Trek.muted)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(shown.account ?? shown.name).lineLimit(1).truncationMode(.middle)
+                    if out.contains(shown.key) { Text("Limit reached").font(.ui(.caption)).foregroundStyle(Trek.caution) }
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Trek.muted)
+            }
+            .font(.ui(.subheadline).weight(.medium))
+            .foregroundStyle(Trek.foreground)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background(Trek.foreground.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Account: \(shown.account ?? shown.name)\(out.contains(shown.key) ? ", limit reached" : "")")
+        .accessibilityIdentifier("model-account")
+    }
+
+    private func pick(account key: String) {
+        let onIt = accounts.contains { $0.key == agentKey }
+        rail = key
+        guard onIt, key != agentKey, plusFor(key) == nil, let a = agents.first(where: { $0.key == key }),
+              let m = a.models.first(where: { $0.id == current?.id }) ?? ModelNaming.defaultModel(a) else { return }
+        pickModel(key, m.id)
     }
 
     /// What Plus adds here, each opening the paywall at it.
@@ -378,6 +432,22 @@ struct ModelPickerSheet: View {
     }
 }
 
+/// A service in the picker's rail: one logo, whichever of its accounts are on this phone. A
+/// computer names no accounts, so there each agent is its own.
+struct AgentGroup: Identifiable {
+    var id: String
+    var agents: [AgentOption]
+
+    static func of(_ agents: [AgentOption]) -> [AgentGroup] {
+        var out: [AgentGroup] = []
+        for a in agents {
+            let id = a.account == nil ? a.key : AccountKey.base(a.key)
+            if let i = out.firstIndex(where: { $0.id == id }) { out[i].agents.append(a) } else { out.append(AgentGroup(id: id, agents: [a])) }
+        }
+        return out
+    }
+}
+
 /// Something Plus adds to what a thread can run on, shown where that's chosen.
 struct PlusOffer: Identifiable {
     var id: String
@@ -396,7 +466,7 @@ extension AppModel {
         guard link?.isPhone == true else { return [] }
         var offers: [PlusOffer] = []
         if !allows(.deviceModels) {
-            offers.append(PlusOffer(id: "providers", name: "Claude, GPT, Gemini and more", words: "With your own API key",
+            offers.append(PlusOffer(id: "providers", name: "Claude, GPT, Gemini and more", words: "With your own plan or API key",
                                     symbol: "key", feature: .deviceModels))
             offers.append(PlusOffer(id: "local", name: "Models from Hugging Face", words: "They run on this \(ThisDevice.noun), offline",
                                     symbol: "arrow.down.circle", feature: .deviceModels))

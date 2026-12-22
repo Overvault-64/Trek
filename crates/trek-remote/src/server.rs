@@ -2094,6 +2094,7 @@ async fn call<H: RemoteHost>(
             .phone_sign_in(req)
             .await
             .map(ServerMessage::PhoneSignIn),
+        ClientMessage::AgentSignIn { agent } => host.agent_sign_in(agent).await.map(|()| ack(None)),
         other => Err(HostError::bad_request(format!(
             "Unexpected \"{}\"",
             other.kind()

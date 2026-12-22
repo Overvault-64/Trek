@@ -6939,3 +6939,48 @@ fn files_marked_viewed_from_the_phone_are_the_panels_and_come_back_when_they_cha
         assert_eq!(refused.code, tr::ErrorCode::NotFound);
     });
 }
+
+/// A subscription's sign-in asked for from the phone: the agent's own login, in a terminal here.
+#[test]
+fn a_phone_opens_an_agents_own_sign_in_on_this_computer() {
+    use trek_core::AgentId;
+    use trek_core::detect::{Availability, DetectedAgent};
+    run(async |cx| {
+        let trek = open(cx);
+        let opened = common::runs(&trek, cx);
+        let sign_in = |agent: &str| {
+            let agent = agent.to_string();
+            move |reply| tr::HostRequest::AgentSignIn { agent, reply }
+        };
+        let found = |availability| DetectedAgent {
+            agent: AgentId::ClaudeCode,
+            name: "Claude Code".into(),
+            path: None,
+            version: None,
+            availability,
+            models: vec![],
+            install_hint: None,
+        };
+        trek.update(cx, |ws, _| {
+            ws.agents = vec![found(Availability::NotInstalled)]
+        });
+        assert!(ask(&trek, cx, sign_in("claude-code")).is_err());
+        assert!(opened.borrow().is_empty(), "nothing to sign in with");
+
+        trek.update(cx, |ws, _| {
+            ws.agents = vec![found(Availability::NeedsLogin)]
+        });
+        ask(&trek, cx, sign_in("claude-code")).unwrap();
+        let login = trek_core::catalog::agent_setup("claude-code")
+            .unwrap()
+            .login;
+        assert_eq!(*opened.borrow(), [(login.to_string(), None)]);
+        assert!(ask(&trek, cx, sign_in("rm -rf ~")).is_err());
+
+        trek.update(cx, |ws, _| {
+            ws.settings.disabled_agents.push("claude-code".into());
+        });
+        assert!(ask(&trek, cx, sign_in("claude-code")).is_err());
+        assert_eq!(opened.borrow().len(), 1, "off here is off from the phone");
+    });
+}

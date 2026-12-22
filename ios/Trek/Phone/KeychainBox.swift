@@ -16,7 +16,10 @@ nonisolated struct KeychainBox: Sendable {
     }
 
     /// Every record whose name starts with `prefix`.
-    func all<T: Decodable>(_ prefix: String, as type: T.Type = T.self) -> [T] {
+    func all<T: Decodable>(_ prefix: String, as type: T.Type = T.self) -> [T] { names(prefix).compactMap { read($0) } }
+
+    /// The records' own names, those that start with `prefix`, in order.
+    func names(_ prefix: String = "") -> [String] {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -25,7 +28,7 @@ nonisolated struct KeychainBox: Sendable {
         ]
         var out: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return [] }
-        return items.compactMap { $0[kSecAttrAccount as String] as? String }.filter { $0.hasPrefix(prefix) }.sorted().compactMap { read($0) }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }.filter { $0.hasPrefix(prefix) }.sorted()
     }
 
     /// Writes the record whole, in place: what's there stays until the new one is in. False when

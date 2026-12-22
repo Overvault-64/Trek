@@ -128,7 +128,7 @@ nonisolated struct ResponsesProvider: PhoneProvider {
                     continuation.finish(throwing: PhoneProviderError(message: "ChatGPT couldn't be reached: \(e.localizedDescription)"))
                 } catch let e as Limit {
                     limited(true)
-                    continuation.finish(throwing: PhoneProviderError(message: e.words))
+                    continuation.finish(throwing: PhoneLimitReached(words: e.words))
                 } catch {
                     continuation.finish(throwing: error)
                 }

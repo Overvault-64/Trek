@@ -283,6 +283,7 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `server_answer` | a row's `server` while a remote server asks the person something, and `answer` with a `server` response (0.4.82; see "What a server asks") |
 | `bots`, `connections` | the Mac's Bots and Connections (see "Bots and Connections" below) |
 | `phone_sign_in` | `phone_sign_in`: a connection's sign-in finished on the phone (see "Signing in to a connection on the phone"). Announced only over TLS, and not to the web remote |
+| `agent_sign_in` | `agent_sign_in`: an agent's own sign-in opened on this computer, asked for from a phone (see "Signing in to an agent from the phone") |
 | `study` | `new_thread.study` (`learn`, `practice`, `quiz`, `solve`…): a study session started as the Mac's Study screen starts one, in the learner's study folder (`project_id`, `worktree`, `access` and `plan` don't apply). Its question cards arrive in answers as `trek-html` pages (`<meta name="trek-bare">`) whose `trek.send` posts the answer as the user's next message; the phone hands each the replies sent after it (`trek.replies`) so an answered card shows its answer again |
 
 `use_reset` to `icon`, and `card_actions` to `consult`, `uploads`, `side_chat` and `sub_agent_view`, are described under "Keeping up with the
@@ -1524,6 +1525,19 @@ attempt that's over is refused.
 {"type":"phone_sign_in","id":"8","step":"another_port","attempt":12}   → as begin
 {"type":"phone_sign_in","id":"9","step":"cancel","attempt":12}         → connections, no page
 ```
+
+**Signing in to an agent from the phone** (`agent_sign_in`). Some subscriptions work only in their
+maker's own app, which runs here. The phone's Settings › This iPhone › Add a subscription lists them
+and asks this computer to open that app's sign-in, as Settings › Agents › Sign in does: the agent's
+own page in the browser, or its command in Trek's terminal. The person finishes it here.
+
+```json
+{"type":"agent_sign_in","id":"10","agent":"claude-code"}   → ack: it's open, or it's signed in already
+```
+
+`bad_request` when the agent isn't installed here, `conflict` when it's turned off, both in words to
+show. Nothing about the sign-in is sent to the phone: once it's done the agent joins the snapshot's
+`agents`. Never by Muse.
 
 Secrets the user types (`bot_check`, `set_key`, `add`, `set_values`, `set_client`) are sent only
 over an encrypted link, are never held to send later, and are stored on the Mac alone: the phone
