@@ -932,8 +932,8 @@ html:not(.js) :is(.first-steps, .first-do) { display: none; }
   .tabstage:has([value="2"]:checked) [data-for="2"] { display: block; }
   .tabstage .viewport { padding: 14px; border: 1px solid var(--bd); border-radius: 20px; background: var(--surface); box-shadow: none; }
   .tabstage .screen { aspect-ratio: auto; display: grid; }
-  .tabstage .screen picture { position: static; grid-area: 1 / 1; align-self: start; justify-self: center; }
-  .tabstage .screen img { width: auto; max-width: 100%; border-radius: 12px; box-shadow: 0 0 0 1px var(--bd-2), 0 14px 30px -12px rgb(var(--shade)/.26); }
+  .tabstage .screen picture { position: static; grid-area: 1 / 1; align-self: start; }
+  .tabstage .screen img { display: block; width: 100%; max-width: 544px; height: auto; margin-inline: auto; border-radius: 12px; box-shadow: 0 0 0 1px var(--bd-2), 0 14px 30px -12px rgb(var(--shade)/.26); }
 }
 /* A browser without :has() shows the first part and no tabs. After the phone rules, so it wins there too. */
 @supports not selector(:has(*)) {

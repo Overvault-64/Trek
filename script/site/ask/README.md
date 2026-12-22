@@ -55,9 +55,11 @@ The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated te
   shows the sidebar first, then the chat at 576×1000, where it is 359 points wide. The ringed
   controls (`SPOTS`) are in points from each picture's top left.
 - The middle of the home page (`PARTS` in `tour.py`) is one window with a tab for each part; a
-  phone shows a crop of each. A sentence in `LATER` shows only once the latest release, which
-  `build.py` reads when it builds the site, is the version named there or a newer one. An empty
-  version there keeps the sentence off the page.
+  phone shows a crop of each. `LATER` holds what a part gains with a later release: a sentence
+  and the picture that shows it (`job-far`, from `scene.sh far`). They show only once the latest
+  release, which `build.py` reads when it builds the site, is the version in `since` or a newer
+  one. An empty `since` keeps them off the page: set it when the release that carries the change
+  is out.
 - `worktree-paper.webp`, `worktree-night.webp` (and `@1x`): the "New thread runs in" menu, from the
   isolated app (`trek-dev start`, a demo Git project with three changed files, `control type x`,
   `control key "backspace shift-enter shift-enter shift-enter shift-enter shift-enter"` so the empty

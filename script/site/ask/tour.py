@@ -165,10 +165,15 @@ PARTS = [
          alt="Two threads from two projects wait in the Inbox at the top of the sidebar. The open one is Codex asking whether to keep iOS 16.",
          links=[("How the inbox works", "/features/inbox/")]),
 ]
-# A sentence a part gains with a later version of Trek: (version, sentence). The version stays
-# empty until the release that carries the change is known; nothing shows before it.
+# What a part gains with a later version of Trek: a sentence, and the picture that shows it. `since`
+# is the first release that carries the change. It stays empty until that release is out, and
+# nothing of this shows before then.
 LATER = {
-    "machines": ("", "An agent can start threads there too, once that computer allows it, and is told when they finish."),
+    "machines": dict(
+        since="",
+        more="An agent can start threads there too, once that computer allows it, and is told when they finish.",
+        wide="job-far", crop=("job-far", 359, 220),
+        alt="Claude Code, on this computer, has started a load test on a paired Mac mini and reports its result in a table. The sidebar lists the Mac mini and that thread under Devices."),
 }
 MIDDLE_TITLE = "Agents and computers, working together"
 
@@ -183,10 +188,12 @@ def reached(version, since):
     return have is not None and need is not None and have >= need
 
 
-def words(part, version):
-    """A part's sentences, with the one that waits for a later version once that version is out."""
-    since, more = LATER.get(part["slug"], ("", ""))
-    return part["text"] + (" " + more if since and reached(version, since) else "")
+def released(part, version):
+    """The part as `version` has it: with what `LATER` adds once that release is out."""
+    later = LATER.get(part["slug"])
+    if not later or not reached(version, later["since"]):
+        return part
+    return {**part, **later, "text": f'{part["text"]} {later["more"]}'}
 
 
 def shot(part, extra=""):
@@ -207,9 +214,9 @@ def links(part):
 def stage(version):
     """One window with a tab for each part. The tabs are radio buttons, so they work without script."""
     tabs, shots, says, more = [], [], [], []
-    for n, part in enumerate(PARTS):
+    for n, part in enumerate(released(part, version) for part in PARTS):
         tabs.append(f'<label><input type="radio" name="stage" value="{n}"{" checked" if n == 0 else ""}><span>{part["tab"]}</span></label>')
-        says.append(f'<p data-for="{n}">{words(part, version)}</p>')
+        says.append(f'<p data-for="{n}">{part["text"]}</p>')
         if part["links"]:
             more.append(f'<p data-for="{n}">{links(part)}</p>')
         shots.append(shot(part, f' data-for="{n}"'))

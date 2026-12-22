@@ -6,6 +6,8 @@
 #                           thread and give each its Claude Code or Codex identity
 #   scene.sh scene          the same in a test app that is already running
 #   scene.sh shots          play the scene through and take every picture: $S/NAME-<theme>.png (2x)
+#   scene.sh far            on a fresh scene (after `stage`): the same, and an agent starts
+#                           the thread on the second computer (job-far, n-far)
 #   scene.sh web            turn the pictures into the site's WebP files in $S/web (windows also
 #                           at 1x, crops lossless); copy them to site/assets/img/ask/
 #   scene.sh cue NAME       let a scene go on past its `hold` (ship, check, old, ask, ios)
@@ -18,8 +20,8 @@
 # "Add passkey sign-in" (Claude Code) hands parts to three other agents, waits at `check` before it
 # tries the page in the Browser and at `ask` before its question; its third helper works until
 # `old`. In atlas-ios, Codex waits at `ios` before its question. Last, the app pairs with itself
-# as a second computer and a thread runs there. Everything is on the invisible Trek Test Display;
-# nothing takes the keyboard or comes to the front.
+# as a second computer and a thread runs there; in `far`, an agent here starts that thread.
+# Everything is on the invisible Trek Test Display; nothing takes the keyboard or comes to the front.
 HERE=${0:A:h}
 S=${TREK_SITE_SCRATCH:?set TREK_SITE_SCRATCH to a folder for the scene and its pictures}
 W=${TREK_REPO:-${HERE:h:h}}
@@ -85,6 +87,7 @@ scene() { # in a freshly started test app
 }
 
 shot() { # NAME
+  [[ -n ${QUIET:-} ]] && return
   for theme in paper night; do
     q $T control theme $theme
     q $T control wait 700
@@ -94,6 +97,7 @@ shot() { # NAME
 }
 
 narrow() { # NAME
+  [[ -n ${QUIET:-} ]] && return
   raw "resize 576 1000" "wait 600" >/dev/null
   shot $1
   raw "resize 1360 850" "wait 600" >/dev/null
@@ -107,7 +111,7 @@ answer() {
   [[ -n ${3:-} ]] && { q $T control click q-send; q $T control wait 2500; }
 }
 
-shots() { # after stage or scene
+play() { # after stage or scene: every thread to its end, with a picture at each step
   # A finished fix is open; three threads work; nothing waits.
   q $T open "title:Fix the checkout"
   calm; shot job-work
@@ -134,9 +138,12 @@ shots() { # after stage or scene
   calm; shot job-inbox
   answer "Port settings" 0 send
   answer "Add passkey" 0 send
-  # A second computer: the app paired with itself, and a thread started there. Every thread here
-  # is that computer's too, so this computer's projects are folded. The card at the right says
-  # where the thread runs.
+}
+
+# A second computer: the app paired with itself, and a thread started there. Every thread here is
+# that computer's too, so this computer's projects are folded. The card at the right says where
+# the thread runs.
+machines() {
   q $T control pair-self; q $T control wait 7000
   q $T project $D/atlas
   q $T control machine-draft
@@ -149,7 +156,27 @@ shots() { # after stage or scene
   calm 1500
   q $T control click hub; q $T control hover title-text; q $T control wait 600
   shot job-machines
-  echo shot
+}
+
+# The same computer, and an agent here starts the thread there. That computer lets agents start
+# threads on it (Settings, Phone & Machines). Run it on a fresh scene: `stage`, then `far`.
+far() {
+  QUIET=1 play
+  q $T control pair-self; q $T control wait 7000
+  q $T open settings:phone
+  q $T control reveal agent-threads-here
+  q $T control click agent-threads-here; q $T control wait 800
+  thread atlas "site:claude=claude-opus-5-5:Check sign-in under load" \
+    "Check that the new sign-in holds up under load mock:scene $S/scenes/far.scene"
+  q $T control wait idle 40000
+  # That thread is this app's own too: named as Codex's, then its tab here is closed.
+  q $T open "title:Sign-in load test"
+  q $T control title "site:codex:Sign-in load test"
+  q $T control models-demo site
+  q $T control key cmd-w; q $T control wait 400
+  for fold in $(els "live-fold-[0-9a-f-]+"); do q $T control click $fold; done
+  q $T open "title:Check sign-in under load"
+  calm 1500; shot job-far; narrow n-far
 }
 
 # crop NAME FROM X Y W H: a crop in points of a 2x picture, lossless, in both themes.
@@ -174,16 +201,18 @@ web() {
   crop detail-job-machines job-machines 0 290 272 332
   crop detail-job-handed n-job 209 190 359 286
   crop detail-job-inbox job-inbox 0 196 272 366
+  [[ -f $S/n-far-paper.png ]] && crop detail-job-far n-far 209 186 359 220
 }
 
 case ${1:-} in
   stage) stage ;;
   scene) scene ;;
-  shots) shots ;;
+  shots) play; machines; echo shot ;;
+  far) far; echo shot ;;
   cue) cue $2 ;;
   shot) shot $2 ;;
   narrow) narrow $2 ;;
   web) web ;;
   stop) q $T stop; [[ -f $S/server.pid ]] && kill $(cat $S/server.pid) 2>/dev/null; rm -f $S/server.pid ;;
-  *) sed -n '2,14p' $0 ;;
+  *) sed -n '2,16p' $0 ;;
 esac

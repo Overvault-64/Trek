@@ -2610,14 +2610,19 @@ impl Session {
     /// edit src/app.ts +18 -6
     /// delegate Review the server side | mock:say Nothing to change.
     /// dispatch Run the slow tests | mock:long 10m
+    /// start Run the load test | mock:long 10m
+    /// follow Run the load test
     /// hold /tmp/scene/go
     /// ask Ship | Which one ships? | The fast one :: 0.6 s, a stale first view | The small one
     /// say Shipping: {answer}.
     /// ```
     ///
     /// `delegate` asks a mock sub-agent through Trek and waits for its answer, `dispatch` leaves
-    /// one working, `hold` waits until the file exists (a scene's cue), and `ask` asks one
-    /// question and puts the answer in every later `{answer}`. Lines starting with `#` are notes.
+    /// one working, `start` starts a thread of the user's own (on another computer paired with
+    /// Trek when there is one, as `mock:start-machine-thread` picks it) and `follow` waits for
+    /// the thread started last, `hold` waits until the file exists (a scene's cue), and `ask`
+    /// asks one question and puts the answer in every later `{answer}`. Lines starting with `#`
+    /// are notes.
     async fn scene(&mut self, file: &str) -> Step {
         let script = match std::fs::read_to_string(file) {
             Ok(script) => script,
@@ -2628,6 +2633,7 @@ impl Session {
             }
         };
         let (mut answer, mut added, mut removed) = (String::new(), 0i64, 0i64);
+        let mut started = String::new();
         for line in script.lines() {
             let Some((verb, rest)) = line.trim().split_once(' ') else {
                 continue;
@@ -2684,6 +2690,32 @@ impl Session {
                     };
                     self.emit(AgentEvent::ToolFinished { id, output, ok })
                         .await?;
+                }
+                "start" => {
+                    let mut params = serde_json::json!({ "title": part(0), "prompt": part(1), "agent": format!("direct:{PROVIDER}"), "model": "mock-swift", "worktree": false });
+                    if let Ok(listed) = self.ipc("list_threads", serde_json::json!({})).await? {
+                        let machines = listed["machines"].as_array().cloned().unwrap_or_default();
+                        let pick = machines
+                            .iter()
+                            .find(|m| m["starts_threads"].as_bool() == Some(true))
+                            .or_else(|| machines.first());
+                        if let Some(pick) = pick {
+                            params["machine"] = pick["name"].clone();
+                        }
+                    }
+                    if let Ok(thread) = self
+                        .orchestrate_call("start_thread", part(0), params)
+                        .await?
+                    {
+                        started = thread["id"].as_str().unwrap_or_default().to_string();
+                    }
+                }
+                "follow" => {
+                    let params = serde_json::json!({ "id": started, "wait": true });
+                    if let Err(e) = self.orchestrate_call("read_thread", step, params).await? {
+                        self.say(&format!("I couldn't read the thread: {e}"))
+                            .await?;
+                    }
                 }
                 "hold" => {
                     while !std::path::Path::new(step).exists() {
