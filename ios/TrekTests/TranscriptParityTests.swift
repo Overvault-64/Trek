@@ -217,7 +217,7 @@ struct AnswerMediaTests {
 
     /// 0.4.73: an iCloud Drive picture (spaces, `com~apple~CloudDocs`, `(shipped)`) was text.
     @Test func aPathWithSpacesIsReadWhole() {
-        let icloud = "/Users/tobias/Library/Mobile Documents/com~apple~CloudDocs/Trek bot characters/A wood (shipped).png"
+        let icloud = "/Users/sam/Library/Mobile Documents/com~apple~CloudDocs/Trip photos/A wood (shipped).png"
         #expect(MediaLink.images("![Wooden toys](\(icloud))")?.map(\.path) == [icloud])
         #expect(MediaLink.images("![Wooden toys](\(icloud) \"Toys\")")?.map(\.path) == [icloud])
         #expect(MediaLink.images("![a](</a/b c.png>)")?.map(\.path) == ["/a/b c.png"])

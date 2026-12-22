@@ -295,7 +295,7 @@ final class AppModel {
         if forceDemo {
             forgetDemoTranscripts()
             attach(HostLink(paired: .demo, backend: MockHost()))
-            if Launch.demoPC { attach(HostLink(paired: .demoPC, backend: MockHost(name: "T-Book", id: "demo-pc", platform: "windows"))) }
+            if Launch.demoPC { attach(HostLink(paired: .demoPC, backend: MockHost(name: "Studio PC", id: "demo-pc", platform: "windows"))) }
             mode = .demo
         } else if UserDefaults.standard.bool(forKey: "demoMode") {
             startDemo()
@@ -1783,7 +1783,7 @@ struct PairedMac: Codable {
     }
     /// The demo's Windows machine (`-TrekDemoPC`).
     static var demoPC: PairedMac {
-        var p = PairedMac(address: "", token: "", hostName: "T-Book", hostId: "demo-pc", transport: .plain)
+        var p = PairedMac(address: "", token: "", hostName: "Studio PC", hostId: "demo-pc", transport: .plain)
         p.platform = "windows"
         return p
     }
