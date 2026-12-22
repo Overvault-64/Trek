@@ -5734,7 +5734,9 @@ async fn anthropic_turn(
                         answering = v["message"]["model"].as_str().map(String::from);
                     }
                     Some("content_block_start") => {
-                        let block = v["content_block"].clone();
+                        // One that isn't an object still takes its place: deltas name it by number.
+                        let block = Some(&v["content_block"]).filter(|b| b.is_object());
+                        let block = block.cloned().unwrap_or_else(|| json!({}));
                         if block["type"] == "fallback" {
                             let to = block["to"]["model"].as_str().unwrap_or_default();
                             let from = block["from"]["model"].as_str().unwrap_or(model);
@@ -6374,11 +6376,14 @@ fn openai_post(req: &TurnRequest<'_>, body: &Value) -> reqwest::RequestBuilder {
     post
 }
 
+/// The most tool calls one answer can hold.
+const MAX_CALLS_IN_ANSWER: usize = 1024;
+
 /// OpenRouter's reasoning deltas put back together: a part arrives in pieces carrying its `index`,
 /// and the whole is what must be echoed, unchanged in type and order.
 fn merge_reasoning_details(parts: Vec<Value>) -> Vec<Value> {
     let mut merged: Vec<Value> = Vec::new();
-    for part in parts {
+    for part in parts.into_iter().filter(Value::is_object) {
         let same = match part.get("index") {
             Some(index) => merged
                 .iter()
@@ -6603,6 +6608,10 @@ async fn openai_turn(
                             .and_then(|i| i.as_u64())
                             .map(|i| i as usize)
                             .unwrap_or(pos);
+                        // No answer has this many: a number that makes no sense isn't a size.
+                        if idx >= MAX_CALLS_IN_ANSWER {
+                            continue;
+                        }
                         if call.get("index").is_none() {
                             let id = call.get("id").and_then(|i| i.as_str()).unwrap_or_default();
                             if !id.is_empty()
@@ -14959,6 +14968,182 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         );
         assert_eq!(message["content"], "look");
         assert!(skipped[0].contains("can't see images"), "{skipped:?}");
+    }
+
+    /// A server that answers every request with the text put in `body`.
+    async fn odd_server(body: std::sync::Arc<std::sync::Mutex<String>>) -> String {
+        use tokio::io::AsyncWriteExt as _;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                read_request_head(&mut socket).await;
+                let body = body.lock().unwrap().clone();
+                let head =
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close";
+                let answer = format!("{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+                let _ = socket.write_all(answer.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        url
+    }
+
+    /// Whatever a model's server sends, the turn ends with an answer or an error, and so does the
+    /// next one, which sends that answer back (`TREK_ODD_SEED`, `TREK_ODD_SECONDS`: see
+    /// crates/trek-app/tests/odd_texts.rs).
+    #[tokio::test]
+    async fn any_stream_ends_in_an_answer_or_an_error() {
+        use trek_test_fixtures::odd::Odd;
+        let openai = [
+            json!({ "choices": [{ "delta": { "content": "one ", "reasoning_details": [
+                { "type": "reasoning.text", "index": 0, "text": "a", "signature": "s" }, { "summary": "b" }] } }] }),
+            json!({ "choices": [{ "delta": { "reasoning_content": "why", "content": [{ "type": "text", "text": "two" }] } }] }),
+            json!({ "choices": [{ "delta": { "tool_calls": [
+                { "index": 0, "id": "c1", "function": { "name": "read_file", "arguments": "{\"path\":" } },
+                { "index": 1, "id": "c2", "function": { "name": "bash", "arguments": { "command": "ls" } } }] } }] }),
+            json!({ "choices": [{ "delta": { "tool_calls": [{ "function": { "arguments": "\"a.rs\"}" } }] }, "finish_reason": "tool_calls" }] }),
+            json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 3, "cost": 0.5,
+                "prompt_tokens_details": { "cached_tokens": 2, "cache_write_tokens": 1 } } }),
+            json!({ "error": { "message": "busy", "code": 503, "metadata": { "raw": "later" } } }),
+            json!({ "choices": [{ "message": { "content": "whole", "tool_calls": [
+                { "id": "c", "function": { "name": "bash", "arguments": "{}" } }] }, "finish_reason": "stop" }] }),
+        ];
+        let anthropic = [
+            json!({ "type": "message_start", "message": { "id": "m", "model": "m", "usage": { "input_tokens": 4, "cache_read_input_tokens": 1 } } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "", "signature": "" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "so" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "signature_delta", "signature": "s" } }),
+            json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "text", "text": "" } }),
+            json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "text_delta", "text": "one" } }),
+            json!({ "type": "content_block_start", "index": 2, "content_block": { "type": "tool_use", "id": "t", "name": "bash", "input": {} } }),
+            json!({ "type": "content_block_delta", "index": 2, "delta": { "type": "input_json_delta", "partial_json": "{\"command\":\"ls\"}" } }),
+            json!({ "type": "content_block_start", "index": 3, "content_block": { "type": "fallback", "from": { "model": "a" }, "to": { "model": "b" } } }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 7 } }),
+            json!({ "type": "message_stop" }),
+            json!({ "type": "error", "error": { "type": "overloaded_error", "message": "busy" } }),
+        ];
+        let set = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
+        let first = set("TREK_ODD_SEED").unwrap_or(1);
+        let until = set("TREK_ODD_SECONDS").map(|s| Instant::now() + Duration::from_secs(s));
+        let long = until.is_some();
+        if long {
+            // The panic's own message holds a piece of the text.
+            std::panic::set_hook(Box::new(|_| {}));
+        }
+        let body = std::sync::Arc::<std::sync::Mutex<String>>::default();
+        let url = odd_server(body.clone()).await;
+        let (client, tools) = (reqwest::Client::new(), direct_tools());
+        let (_tx, commands) = async_channel::unbounded();
+        for seed in first.. {
+            if until.map_or(seed >= first + 300, |t| Instant::now() >= t) {
+                println!("{} model streams read", seed - first);
+                break;
+            }
+            if let Some(folder) = std::env::var_os("TREK_ODD_AT") {
+                std::fs::write(Path::new(&folder).join("model streams"), seed.to_string()).unwrap();
+            }
+            let mut odd = Odd::new(seed);
+            let (wire, whole) = (odd.below(3), odd.below(8) == 0);
+            let frames: &[Value] = if wire == 2 { &anthropic } else { &openai };
+            let mut text = String::new();
+            let mut at = 0;
+            while at < frames.len() {
+                // Most in order, some left out, some twice.
+                let frame = if odd.below(4) == 0 {
+                    odd.json(&frames[at])
+                } else {
+                    frames[at].clone()
+                };
+                match (whole, odd.below(12)) {
+                    (true, _) => text = frame.to_string(),
+                    (_, 0) => {}
+                    (_, 1) => text += &format!("data: {frame}\r\n\r\ndata: {frame}\n\n"),
+                    _ => text += &format!("data: {frame}\n\n"),
+                }
+                at += 1 + odd.below(5) / 4;
+            }
+            if odd.below(4) == 0 {
+                text = odd.bent(
+                    &text,
+                    &[
+                        "data: ", "\n\n", "\r\n\r\n", "[DONE]", "{", "}", "\"", "null",
+                    ],
+                );
+            }
+            body.lock().unwrap().clone_from(&text);
+            let (client, url, tools, commands) =
+                (client.clone(), url.clone(), tools.clone(), commands.clone());
+            let turns = tokio::spawn(async move {
+                let (events, _rx) = async_channel::unbounded();
+                let (mut kept, mut shutdown) = (VecDeque::new(), false);
+                let mut history = vec![json!({ "role": "user", "content": "go" })];
+                let mut thread = Thread::default();
+                for _ in 0..2 {
+                    let answer = if wire == 2 {
+                        anthropic_turn(
+                            &client,
+                            &url,
+                            "key",
+                            "m",
+                            Effort::Off,
+                            "sys",
+                            &history,
+                            &tools,
+                            &mut thread,
+                            &events,
+                            &commands,
+                            &mut kept,
+                            &mut shutdown,
+                        )
+                        .await
+                    } else {
+                        // `local` reads a finished reply in one piece too.
+                        let agent = AgentId::Direct(["openrouter", "local"][wire].into());
+                        openai_turn(
+                            &client,
+                            &agent,
+                            &url,
+                            None,
+                            wire == 1,
+                            false,
+                            "m",
+                            Effort::Off,
+                            "sys",
+                            &history,
+                            &tools,
+                            &events,
+                            &commands,
+                            &mut kept,
+                            &mut shutdown,
+                        )
+                        .await
+                    };
+                    let Ok(mut answer) = answer else { return };
+                    prepare_calls(&mut answer.tool_calls, &tools, false);
+                    history.push(match answer.content.take() {
+                        Some(content) => json!({ "role": "assistant", "content": content }),
+                        None => assistant_tool_message(&answer),
+                    });
+                }
+            });
+            if turns.await.is_err() {
+                if long {
+                    println!("model streams failed at TREK_ODD_SEED={seed}");
+                    panic!();
+                }
+                panic!("model streams failed at TREK_ODD_SEED={seed}\n{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_of_reasoning_that_is_no_object_is_left_out() {
+        let kept = json!({ "text": "a" });
+        assert_eq!(
+            merge_reasoning_details(vec![json!(5), kept.clone(), json!("b")]),
+            [kept]
+        );
     }
 
     #[test]
