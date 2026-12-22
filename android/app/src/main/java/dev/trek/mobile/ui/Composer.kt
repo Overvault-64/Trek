@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
@@ -191,14 +192,16 @@ fun Composer(
                     )
                     DictationWave(voice.levels, Modifier.padding(top = 4.dp).fillMaxWidth().height(22.dp))
                 } else Box(contentAlignment = Alignment.CenterStart) {
+                    // At accessibility sizes (the iPhone's start at 28 of 17) the agent's name gives way to "Message", as the iPhone's does.
+                    val hint = if (LocalDensity.current.fontScale >= 1.5f) "Message" else placeholder
                     // The system's placeholder grey, as the iPhone's field draws it, in every look.
-                    if (text.isEmpty()) Text(placeholder, color = c.placeholder, style = TrekType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (text.isEmpty()) Text(hint, color = c.placeholder, style = TrekType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     BasicTextField(
                         shown, { field = it; if (it.text != text) onText(it.text) },
                         // Named by the placeholder while empty; once typed, TalkBack reads the words.
                         Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
                             .alpha(if (uploading) 0.6f else 1f)
-                            .testTag("composer").semantics { if (text.isEmpty()) contentDescription = placeholder },
+                            .testTag("composer").semantics { if (text.isEmpty()) contentDescription = hint },
                         // Going out as it is once its files are up.
                         enabled = !uploading,
                         textStyle = TrekType.body.copy(color = c.text),

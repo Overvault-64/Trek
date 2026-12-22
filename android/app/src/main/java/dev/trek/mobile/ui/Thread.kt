@@ -640,7 +640,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
             middleSubtitle = when {
                 side != null -> listOfNotNull("Side chat", t?.model_label).joinToString(" · ")
                 t?.parent_id != null -> listOfNotNull("Sub-agent", t.model_label).joinToString(" · ")
-                else -> listOfNotNull(t?.project?.takeIf { !it.isNone }?.name?.ifEmpty { null }, t?.branch).joinToString(" · ")
+                // A thread in no project says so, as the iPhone's does ("No project").
+                else -> listOfNotNull(t?.project?.name?.ifEmpty { null }, t?.branch).joinToString(" · ")
             }.ifEmpty { null },
             trailing = {
                 // In its sheet: another side chat started. Beside a thread: Git, and its menu.
