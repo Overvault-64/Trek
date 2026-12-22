@@ -520,6 +520,17 @@ fn home_end_and_the_arrows_follow_the_lines_shown() {
             0,
             "Down landed at {second_line}, not at the start of the line"
         );
+
+        // The end of a line shown is the same offset as the start of the next: Down keeps the
+        // column of the end, where the caret is drawn.
+        trek.press(cx, "end");
+        assert_eq!(caret(&trek, cx), first_line);
+        trek.press(cx, "down");
+        let below_the_end = caret(&trek, cx);
+        assert!(
+            below_the_end > first_line + first_line / 2,
+            "Down from the end of the line, at {first_line}, landed at {below_the_end}"
+        );
     });
 }
 

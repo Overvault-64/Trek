@@ -427,7 +427,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             |s, sel| {
                 let offset = s.end_of_line_at(sel.cursor_offset(), s.line_end_affinity_for(sel));
                 // The caret belongs at the end of the visual row it is on.
-                (offset, s.preferred_column_for(offset), true)
+                let anchor = s.preferred_column_for_with_affinity(offset, true);
+                (offset, anchor, true)
             },
             Some(MoveDirection::Down),
             window,
