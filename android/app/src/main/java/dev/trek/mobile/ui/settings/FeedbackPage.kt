@@ -2,6 +2,7 @@ package dev.trek.mobile.ui.settings
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -14,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -110,7 +112,7 @@ fun FeedbackPage(model: AppModel, nav: Nav, sender: FeedbackSender = HttpFeedbac
         }
         section(key = "kind") {
             raw("kind", bare = true) {
-                Box(Modifier.padding(horizontal = 16.dp)) { Segments(FeedbackKind.entries.map { it to it.label }, kind, "Kind") { kind = it; problem = null } }
+                Box(Modifier.heightIn(min = 52.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Segments(FeedbackKind.entries.map { it to it.label }, kind, "Kind") { kind = it; problem = null } }
             }
         }
         sectionOver(null, problem?.let { words -> { Said(words, bad = true) } }, key = "what") {
