@@ -1939,11 +1939,19 @@ impl Onboarding {
     }
 }
 
+/// A server that speaks OpenAI's Chat Completions, added in Settings › Models
+/// (`custom_endpoint`). Its key, when it has one, is in the platform's secret store under `id`,
+/// never in this file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CustomEndpoint {
+    /// `custom-` and eight hex digits: the provider id, and the name of its key and model list.
     pub id: String,
     pub name: String,
+    /// As `custom_endpoint::normalize` gives it.
     pub base_url: String,
+    /// Model ids typed by hand, for a server that doesn't list its own (or lists too few).
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
 impl Settings {

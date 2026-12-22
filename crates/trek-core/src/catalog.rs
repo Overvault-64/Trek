@@ -281,6 +281,28 @@ pub struct DirectProvider {
 }
 
 impl DirectProvider {
+    /// A server the user added (`custom_endpoint`): any OpenAI-compatible address, with a key or
+    /// without one.
+    pub fn is_custom(&self) -> bool {
+        crate::custom_endpoint::is_custom_id(self.id)
+    }
+
+    /// The secret-store account of its key: its id, and for a custom endpoint the place it answers
+    /// too, so a key is only ever found for the address it was saved for.
+    pub fn key_account(&self) -> String {
+        if self.is_custom() {
+            crate::custom_endpoint::key_account(self.id, self.base_url)
+        } else {
+            self.id.to_string()
+        }
+    }
+
+    /// Requests to it can't go without a key: a hosted provider's, not a server on this computer
+    /// and not a custom endpoint (many take none).
+    pub fn needs_key(&self) -> bool {
+        !self.local && !self.is_custom()
+    }
+
     /// Where it answers now: `base_url`, but Ollama's is `OLLAMA_HOST`'s when that is set
     /// (`detect::ollama_base`).
     pub fn url(&self) -> String {
@@ -395,8 +417,13 @@ pub const DIRECT_PROVIDERS: &[DirectProvider] = &[
     },
 ];
 
+/// The provider `id` names: one of `DIRECT_PROVIDERS`, or an endpoint the user added
+/// (`custom_endpoint::sync`).
 pub fn direct_provider(id: &str) -> Option<&'static DirectProvider> {
-    DIRECT_PROVIDERS.iter().find(|p| p.id == id)
+    DIRECT_PROVIDERS
+        .iter()
+        .find(|p| p.id == id)
+        .or_else(|| crate::custom_endpoint::provider(id))
 }
 
 /// Provider id of Trek's scripted mock agent (`trek_agents::mock`), offered only when

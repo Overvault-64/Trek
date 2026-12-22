@@ -5,6 +5,7 @@
 //! HandHolding permission gates (`execute_tool`, `edit`, `search`, `web`, `executor`).
 
 pub mod asked;
+pub mod custom;
 pub mod edit;
 pub mod executor;
 pub mod failure;
@@ -761,15 +762,20 @@ pub async fn run_with(
     };
     let provider = match options.provider {
         Some(p) => p,
-        None => *direct_provider(provider_id)
-            .with_context(|| format!("unknown provider {provider_id}"))?,
+        None => match direct_provider(provider_id) {
+            Some(p) => *p,
+            None if trek_core::custom_endpoint::is_custom_id(provider_id) => bail!(
+                "This thread's endpoint was removed. Pick another model from the model menu to go on."
+            ),
+            None => bail!("unknown provider {provider_id}"),
+        },
     };
     let key = match &options.api_key {
         Some(given) => given.clone(),
         // Read quietly: a key an earlier copy of Trek saved is locked, and the way to it is
         // Settings (which says what macOS will ask), never a password prompt in the middle of
         // a send.
-        None => match secrets::api_key_lookup(provider.id) {
+        None => match secrets::api_key_lookup(&provider.key_account()) {
             trek_core::keychain::Lookup::Found(k) => Some(k),
             trek_core::keychain::Lookup::Locked if !provider.local => bail!(
                 "Your saved {} key is locked: an earlier copy of Trek saved it, and macOS only lets that copy read it. Open Settings → Models to allow access or paste it again.",
@@ -778,7 +784,7 @@ pub async fn run_with(
             _ => None,
         },
     };
-    if !provider.local && key.is_none() {
+    if provider.needs_key() && key.is_none() {
         bail!(
             "No API key for {}. Add one in Settings → Models.",
             provider.name
@@ -943,7 +949,12 @@ async fn session(
     let mut effort = config.effort;
     let mut hand_holding = config.hand_holding;
     let mut allowed_for_session = HashSet::new();
-    let client = reqwest::Client::new();
+    // A custom endpoint's address is the user's: a redirect isn't followed, so a key goes where it was given.
+    let client = if provider.is_custom() {
+        custom::client(None)
+    } else {
+        reqwest::Client::new()
+    };
     // Keeps one conversation on one upstream where the router can: its prompt cache is there.
     let session_id = format!("trek-{}", next_id());
     events
@@ -2951,7 +2962,9 @@ fn reasoning_sent(
     caps: Option<&ModelCaps>,
     quirks: &Quirks,
 ) -> Option<String> {
-    if provider.local {
+    // A server of the user's own, or one at an address they typed, isn't known to take a
+    // reasoning setting.
+    if provider.local || provider.is_custom() {
         return None;
     }
     match provider.wire {
@@ -5031,7 +5044,7 @@ async fn send_request(
                     let here = e
                         .url()
                         .and_then(|u| u.host_str())
-                        .is_some_and(|h| h == "localhost" || h == "127.0.0.1" || h == "[::1]");
+                        .is_some_and(trek_core::custom_endpoint::is_private_host);
                     if e.is_connect() && here {
                         return RequestFailure {
                             kind: FailureKind::Fatal,
@@ -5635,6 +5648,8 @@ fn error_message(text: &str) -> String {
     }
 }
 
+/// The most of a body kept to read as one finished reply (`custom::whole_reply`), in bytes.
+const WHOLE_REPLY_MAX: usize = 4_000_000;
 /// How long a provider may take to start answering. A cold local model or a queued route is slow,
 /// not broken.
 const HEADERS_WAIT: Duration = Duration::from_secs(300);
@@ -5927,12 +5942,14 @@ fn openai_body(req: &TurnRequest<'_>, quirks: &Quirks) -> Value {
             body["tool_choice"] = json!("none");
         }
     }
+    // Not a custom endpoint, whose server may turn down a field it doesn't know, as Mistral does;
+    // usage it sends anyway is still counted.
     let reports_usage =
         REPORTS_USAGE.contains(&req.provider.id) || direct_provider(req.provider.id).is_none();
     if reports_usage && !quirks.no_stream_options {
         body["stream_options"] = json!({ "include_usage": true });
     }
-    if !req.provider.local && !quirks.no_reasoning {
+    if !req.provider.local && !req.provider.is_custom() && !quirks.no_reasoning {
         if openrouter {
             // OpenRouter's unified switch; a raw `reasoning_effort` only reaches providers
             // that take it themselves, others ignore or reject it.
@@ -6062,12 +6079,37 @@ async fn openai_turn(
         if tries < 6 && quirks.adapt(status.as_u16(), &message, &mut body) {
             if had_tools && quirks.no_tools {
                 events
-                    .send(AgentEvent::Notice(
-                        "This model can't use tools, so it can only answer in words.".to_string(),
-                    ))
+                    .send(AgentEvent::Notice(failure::no_tools_notice(&message)))
                     .await?;
             }
             continue;
+        }
+        // A custom endpoint can be wrong in ways a provider's own never is: its address, its
+        // models, its key. Those are said in a line that says what to do.
+        if req.provider.is_custom()
+            && let Some(line) = custom::refusal(
+                req.provider,
+                req.url,
+                model,
+                req.key.is_some(),
+                status.as_u16(),
+                &message,
+                headers
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok()),
+            )
+        {
+            return Err(RequestFailure {
+                kind: if matches!(status.as_u16(), 400 | 422) {
+                    FailureKind::Refused
+                } else {
+                    FailureKind::Fatal
+                },
+                message: line,
+                retry_after: None,
+                limit: None,
+            }
+            .into());
         }
         return Err(request_error(
             status,
@@ -6085,6 +6127,9 @@ async fn openai_turn(
     let streamed: Result<()> = async {
         let mut stream = resp.bytes_stream();
         let mut buf = Vec::new();
+        // What came before any event, for a server that ignores `stream: true`.
+        let mut saw_event = false;
+        let mut raw: Vec<u8> = Vec::new();
         let idle = tokio::time::sleep(STREAM_IDLE);
         tokio::pin!(idle);
         let mut ended = false;
@@ -6094,6 +6139,9 @@ async fn openai_turn(
                     match chunk {
                         Some(Ok(bytes)) => {
                             buf.extend_from_slice(&bytes);
+                            if req.provider.is_custom() && !saw_event && raw.len() < WHOLE_REPLY_MAX {
+                                raw.extend_from_slice(&bytes);
+                            }
                             let quiet = if terminal { AFTER_FINISH } else { STREAM_IDLE };
                             idle.as_mut().reset(tokio::time::Instant::now() + quiet);
                         }
@@ -6123,6 +6171,7 @@ async fn openai_turn(
                 cmd = commands.recv() => keep_command(cmd, kept, shutdown)?,
             }
             for data in sse_events(&mut buf) {
+                saw_event = true;
                 if data == "[DONE]" {
                     terminal = true;
                     break 'stream;
@@ -6225,6 +6274,56 @@ async fn openai_turn(
             }
             if ended {
                 break;
+            }
+        }
+        // No event at all, and a body: a server that doesn't stream answers with the finished
+        // reply in one piece. Read it as the stream would have been.
+        if req.provider.is_custom() && !saw_event && !raw.is_empty() {
+            let first = raw.iter().find(|b| !b.is_ascii_whitespace()).copied();
+            if matches!(first, Some(b'{')) {
+                match custom::whole_reply(&raw) {
+                    custom::Whole::Reply(reply) => {
+                        if let Some(error) = &reply.error {
+                            return Err(failure::classify_stream_error(error).into());
+                        }
+                        if let Some(r) = reply.reasoning.clone() {
+                            events.send(AgentEvent::ReasoningDelta(r)).await?;
+                        }
+                        if !reply.text.is_empty() {
+                            events
+                                .send(AgentEvent::TextDelta(reply.text.clone()))
+                                .await?;
+                        }
+                        text = reply.text;
+                        tool_calls = reply.tool_calls;
+                        finish = reply.finish.or(Some("stop".into()));
+                        usage = reply.usage.or(usage);
+                        terminal = true;
+                    }
+                    custom::Whole::Other(head) => {
+                        return Err(RequestFailure {
+                            kind: FailureKind::Fatal,
+                            message: custom::not_a_chat_reply(req.provider, &head),
+                            retry_after: None,
+                            limit: None,
+                        }
+                        .into());
+                    }
+                }
+            } else if !matches!(first, Some(b':')) {
+                // A web page, or words, where the API should be (a comment line is a keep-alive).
+                let head = String::from_utf8_lossy(&raw[..raw.len().min(200)])
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let head: String = head.chars().take(60).collect();
+                return Err(RequestFailure {
+                    kind: FailureKind::Fatal,
+                    message: custom::not_a_chat_reply(req.provider, &head),
+                    retry_after: None,
+                    limit: None,
+                }
+                .into());
             }
         }
         Ok(())
@@ -6359,16 +6458,20 @@ pub async fn direct_provider_models(
 ) -> Result<Vec<ModelInfo>> {
     let provider =
         direct_provider(provider_id).with_context(|| format!("unknown provider {provider_id}"))?;
-    let key = api_key.or_else(|| secrets::api_key(provider.id));
+    let key = api_key.or_else(|| secrets::api_key(&provider.key_account()));
 
-    if !provider.local && provider.id != "openrouter" && key.is_none() {
+    if provider.needs_key() && provider.id != "openrouter" && key.is_none() {
         return Ok(vec![]);
     }
 
     // OpenRouter's list is a large download.
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()?;
+    let client = if provider.is_custom() {
+        custom::client(Some(Duration::from_secs(30)))
+    } else {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()?
+    };
 
     if provider.id == "ollama" {
         let url = provider.url().trim_end_matches("/v1").to_string() + "/api/tags";
@@ -6565,12 +6668,17 @@ pub(crate) fn parse_direct_models(v: &Value) -> Vec<ModelInfo> {
                 efforts: vec![],
                 tier: models.len().min(255) as u8,
                 fast: None,
-                // OpenRouter and most OpenAI-style lists, Anthropic's, Gemini's.
-                context: ["context_length", "max_input_tokens", "inputTokenLimit"]
-                    .iter()
-                    .find_map(|k| m[*k].as_u64())
-                    .or_else(|| m["top_provider"]["context_length"].as_u64())
-                    .filter(|n| *n > 0),
+                // OpenRouter and most OpenAI-style lists, Anthropic's, Gemini's, vLLM's.
+                context: [
+                    "context_length",
+                    "max_input_tokens",
+                    "inputTokenLimit",
+                    "max_model_len",
+                ]
+                .iter()
+                .find_map(|k| m[*k].as_u64())
+                .or_else(|| m["top_provider"]["context_length"].as_u64())
+                .filter(|n| *n > 0),
                 caps,
             });
         }
@@ -6617,9 +6725,19 @@ fn cached_direct_models_stamp(provider_id: &str) -> Option<std::time::SystemTime
         .ok()
 }
 
+/// Drop the list kept for `provider_id`: its endpoint was removed or moved.
+pub fn forget_direct_models(provider_id: &str) {
+    if let Some(file) = cached_direct_models_file(provider_id) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
 pub fn load_all_cached_direct_models() -> HashMap<String, Vec<ModelInfo>> {
     let mut map = HashMap::new();
-    for provider in trek_core::catalog::DIRECT_PROVIDERS {
+    for provider in trek_core::catalog::DIRECT_PROVIDERS
+        .iter()
+        .chain(trek_core::custom_endpoint::providers())
+    {
         let models = cached_direct_models(provider.id);
         if !models.is_empty() {
             map.insert(provider.id.to_string(), models);
@@ -7963,8 +8081,14 @@ mod tests {
                     stalled.push(socket);
                     continue;
                 }
+                // A server that doesn't stream answers a finished reply as JSON (or, wrongly, a page).
+                let kind = match body.trim_start().chars().next() {
+                    Some('{') if status == 200 => "application/json",
+                    Some('<') if status == 200 => "text/html",
+                    _ => "text/event-stream",
+                };
                 let response = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
                     body.len()
                 );
                 socket.write_all(response.as_bytes()).await.unwrap();
@@ -8083,7 +8207,11 @@ mod tests {
                     config,
                     provider,
                     &url,
-                    Some("key".into()),
+                    // The key a test gives (`Some(None)`: none), else a stand-in.
+                    options
+                        .api_key
+                        .clone()
+                        .unwrap_or_else(|| Some("key".into())),
                     options,
                     commands_rx,
                     events_tx,
@@ -11142,6 +11270,263 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         );
         assert_eq!(messages.len(), 2, "{messages:#?}");
         s.finish().await;
+    }
+
+    /// Registers the custom endpoints these tests use as providers (what Settings does with the
+    /// ones the user adds), once for the whole process.
+    fn custom_endpoints_for_tests() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let endpoint = |id: &str| trek_core::settings::CustomEndpoint {
+                id: id.into(),
+                name: "Work gateway".into(),
+                base_url: "https://llm.example.com/v1".into(),
+                models: vec![],
+            };
+            trek_core::custom_endpoint::sync(&[endpoint("custom-stub")]);
+        });
+    }
+
+    /// A custom endpoint is asked as any OpenAI-compatible server is: streamed, with tools and the
+    /// key as a bearer token, and with no reasoning setting or usage option it may not know.
+    #[tokio::test]
+    async fn a_custom_endpoint_is_asked_like_any_openai_server() {
+        custom_endpoints_for_tests();
+        let s = TestSession::start_configured(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![
+                openai_tool_call("call_1", "bash", json!({ "command": "echo hi" })),
+                openai_text("done"),
+            ],
+            DirectOptions::default(),
+            |c| c.effort = Effort::High,
+        )
+        .await;
+        s.prompt("go").await;
+        assert_eq!(s.turn_complete().await, None);
+        let first = s.body(0);
+        assert_eq!(first["stream"], true);
+        assert!(first["tools"].as_array().is_some_and(|t| !t.is_empty()));
+        assert!(first.get("reasoning_effort").is_none(), "{first}");
+        assert!(first.get("stream_options").is_none(), "{first}");
+        assert!(s.heads.lock().unwrap()[0].contains("authorization: bearer key"));
+        let second = s.body(1);
+        assert!(
+            second["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["role"] == "tool"),
+            "{second}"
+        );
+        s.finish().await;
+    }
+
+    /// Many OpenAI-compatible servers take no key: none is asked for, and none is sent.
+    #[tokio::test]
+    async fn a_custom_endpoint_needs_no_key() {
+        custom_endpoints_for_tests();
+        let provider = direct_provider("custom-stub").unwrap();
+        assert!(!provider.needs_key() && provider.is_custom());
+        assert!(direct_provider("openai").unwrap().needs_key());
+        let options = DirectOptions {
+            api_key: Some(None),
+            ..DirectOptions::default()
+        };
+        let s = TestSession::start_with(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![openai_text("hello")],
+            options,
+            false,
+        )
+        .await;
+        s.prompt("hi").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert!(!s.heads.lock().unwrap()[0].contains("authorization:"));
+        s.finish().await;
+    }
+
+    /// A server that doesn't stream, or ignores `stream: true`, answers with the finished reply in
+    /// one piece: its words and its tool calls are read as the stream would have given them.
+    #[tokio::test]
+    async fn a_reply_in_one_piece_is_taken_as_the_answer() {
+        custom_endpoints_for_tests();
+        let whole = json!({
+            "choices": [{
+                "message": {
+                    "content": "Running it.",
+                    "tool_calls": [{ "id": "call_1", "type": "function", "function": { "name": "bash", "arguments": "{\"command\":\"echo hi\"}" } }]
+                },
+                "finish_reason": "tool_calls"
+            }],
+            "usage": { "prompt_tokens": 20, "completion_tokens": 5 }
+        });
+        let s = TestSession::start(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![(200, whole.to_string()), openai_text("It printed hi.")],
+        )
+        .await;
+        s.prompt("go").await;
+        let said = s
+            .until(|e| match e {
+                AgentEvent::TextDone(t) if !t.is_empty() => Some(t.clone()),
+                _ => None,
+            })
+            .await;
+        assert_eq!(said, "Running it.");
+        assert_eq!(s.turn_complete().await, None);
+        let second = s.body(1);
+        let messages = second["messages"].as_array().unwrap();
+        assert_tool_calls_answered(messages);
+        assert!(messages.iter().any(|m| m["role"] == "tool"), "{second}");
+        s.finish().await;
+    }
+
+    /// What a custom endpoint gets wrong is said in a line that says what to do, once: none of it
+    /// is worth asking again.
+    #[tokio::test]
+    async fn what_a_custom_endpoint_gets_wrong_is_said_in_one_line() {
+        custom_endpoints_for_tests();
+        let nothing = DirectOptions {
+            api_key: Some(None),
+            ..DirectOptions::default()
+        };
+        let page = "<html><body>Welcome to nginx!</body></html>".to_string();
+        let model_gone =
+            json!({ "error": { "message": "The model `m` does not exist" } }).to_string();
+        let cases: Vec<(Vec<(u16, String)>, DirectOptions, &str)> = vec![
+            (
+                vec![(200, page)],
+                DirectOptions::default(),
+                "Work gateway answered, but not with a chat reply",
+            ),
+            (
+                vec![(404, "404 page not found".into())],
+                DirectOptions::default(),
+                "has no chat endpoint at",
+            ),
+            (
+                vec![(404, model_gone)],
+                DirectOptions::default(),
+                "has no model called m",
+            ),
+            (
+                vec![(401, "Unauthorized".into())],
+                nothing,
+                "Work gateway wants a key",
+            ),
+            (
+                vec![(401, "Unauthorized".into())],
+                DirectOptions::default(),
+                "Work gateway refused this key",
+            ),
+        ];
+        for (responses, options, says) in cases {
+            let s = TestSession::start_with(
+                "custom-stub",
+                HandHolding::FullAccess,
+                responses,
+                options,
+                false,
+            )
+            .await;
+            s.prompt("go").await;
+            let error = s.turn_complete().await.expect("the turn fails");
+            assert!(error.contains(says), "{says}: {error}");
+            assert!(!error.contains('\n'), "one line: {error}");
+            assert_eq!(s.bodies.lock().unwrap().len(), 1, "{says}: asked again");
+            s.finish().await;
+        }
+    }
+
+    /// vLLM without its tool settings turns a request with tools down; the next goes without
+    /// them, and the notice names the two settings.
+    #[tokio::test]
+    async fn a_server_not_set_up_for_tools_is_asked_without_them_and_says_how() {
+        custom_endpoints_for_tests();
+        let vllm = json!({ "error": { "message": "\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set" } })
+            .to_string();
+        let s = TestSession::start_with(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![(400, vllm), openai_text("in words")],
+            DirectOptions::default(),
+            false,
+        )
+        .await;
+        s.prompt("go").await;
+        let (notes, error) = s.notes_until_complete().await;
+        assert_eq!(error, None);
+        assert!(
+            notes.iter().any(
+                |n| n.contains("--enable-auto-tool-choice") && n.contains("--tool-call-parser")
+            ),
+            "{notes:?}"
+        );
+        assert!(s.body(0)["tools"].is_array());
+        assert!(s.body(1).get("tools").is_none(), "{}", s.body(1));
+        s.finish().await;
+    }
+
+    /// LiteLLM puts the model group at the end of every error: one about something else is not
+    /// taken for a model that isn't there.
+    #[tokio::test]
+    async fn an_error_that_names_the_model_group_is_not_a_missing_model() {
+        custom_endpoints_for_tests();
+        let other = json!({ "error": { "message": "tools.0.function.parameters: invalid schema\nReceived Model Group=m\nAvailable Model Group Fallbacks=None" } })
+            .to_string();
+        let s = TestSession::start_with(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![(400, other)],
+            DirectOptions::default(),
+            false,
+        )
+        .await;
+        s.prompt("go").await;
+        let error = s.turn_complete().await.expect("the turn fails");
+        assert!(!error.contains("has no model called"), "{error}");
+        assert!(error.contains("invalid schema"), "{error}");
+        s.finish().await;
+    }
+
+    /// A thread whose endpoint was removed says so, rather than "unknown provider".
+    #[tokio::test]
+    async fn a_removed_endpoint_says_to_pick_another_model() {
+        custom_endpoints_for_tests();
+        let (commands, commands_rx) = async_channel::unbounded();
+        let (events_tx, _events) = async_channel::unbounded();
+        drop(commands);
+        let config = SessionConfig {
+            agent: AgentId::Direct("custom-gone".into()),
+            cwd: std::env::temp_dir(),
+            model: Some("m".into()),
+            effort: Effort::Off,
+            hand_holding: HandHolding::FullAccess,
+            plan: false,
+            read_only: false,
+            resume: None,
+            resume_at: None,
+            fork: false,
+            recap: None,
+            fast: None,
+            mcp_servers: vec![],
+            instructions: None,
+            read_dirs: vec![],
+            claude_extra_tools: false,
+            compact_claude_at: None,
+            script: false,
+            transcript: None,
+            bot: None,
+        };
+        let error = run(config, commands_rx, events_tx).await.unwrap_err();
+        assert!(
+            error.to_string().contains("endpoint was removed"),
+            "{error}"
+        );
     }
 
     #[tokio::test]

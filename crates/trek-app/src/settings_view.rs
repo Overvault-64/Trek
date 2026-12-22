@@ -6,6 +6,7 @@ pub(crate) mod app_store_connect;
 mod backgrounds;
 mod coming_from;
 pub(crate) mod connections;
+mod custom_endpoints;
 mod keyboard;
 pub(crate) mod link;
 mod local_models;
@@ -205,6 +206,7 @@ pub fn place_named(name: &str) -> Option<SettingsPlace> {
     let moved: Option<SettingsPlace> = match name.as_str() {
         "api-keys" => Some(SettingsSection::ApiKeys.into()),
         "local-models" => Some(SettingsSection::LocalModels.into()),
+        "custom-endpoints" => Some(SettingsSection::CustomEndpoints.into()),
         "password-managers" => Some(SettingsSection::PasswordManagers.into()),
         "passwords-&-passkeys" => Some(SettingsPage::Passwords.into()),
         "passkeys" => Some(SettingsSection::Browser.into()),
@@ -446,6 +448,9 @@ pub struct SettingsView {
     keys_first: Option<Vec<&'static str>>,
     /// Every provider's row shows, not just the ones in use and the best known.
     all_api_keys: bool,
+    /// The form that adds a custom endpoint or changes one, while it's open, and its fields.
+    endpoint_form: Option<custom_endpoints::EndpointForm>,
+    endpoint_inputs: Option<custom_endpoints::EndpointInputs>,
     /// Anthropic organization keys need a workspace id (`wrkspc_…`) with the key.
     anthropic_workspace: Entity<InputState>,
     /// A workspace id is saved, as last read or written (never read while drawing).
@@ -1003,6 +1008,8 @@ impl SettingsView {
             saved_keys,
             keys_first: None,
             all_api_keys: false,
+            endpoint_form: None,
+            endpoint_inputs: None,
             anthropic_workspace_saved: false,
             anthropic_workspace,
             mcp_find,
@@ -3001,6 +3008,7 @@ impl SettingsView {
             SettingsPage::Models => {
                 out.extend(self.api_keys_section(cx));
                 out.extend(self.local_models_section(cx));
+                out.extend(self.custom_endpoints_section(cx));
             }
             SettingsPage::Permissions => out.extend(self.permissions_page(&s, cx)),
             SettingsPage::Import => {

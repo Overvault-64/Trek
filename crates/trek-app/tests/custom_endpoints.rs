@@ -1,0 +1,301 @@
+//! A custom OpenAI-compatible endpoint, from adding it to a thread's answer: its models listed
+//! (and typed), its row in Settings › Models, a thread on it streamed from a stand-in server on
+//! this computer, and its removal. One test runs it all: the endpoints are registered process-wide
+//! (`trek_core::custom_endpoint`), so two tests would take each other's away.
+
+mod common;
+
+use common::{Trek, open, run};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use trek_app::workspace::SettingsSection;
+use trek_app::workspace::custom_endpoints::EndpointStatus;
+use trek_core::{AgentId, RunState};
+
+/// What the stand-in server was asked: each request's line and its `Authorization` header.
+type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+/// A server on this computer that lists two models and answers a chat as a streamed reply.
+fn stand_in() -> (u16, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen: Seen = Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let log = log.clone();
+            std::thread::spawn(move || answer(stream, &log));
+        }
+    });
+    (port, seen)
+}
+
+fn answer(mut stream: TcpStream, log: &Seen) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_err() {
+        return;
+    }
+    let (mut length, mut auth) = (0usize, None);
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+            break;
+        }
+        let lower = header.to_lowercase();
+        if let Some(v) = lower.strip_prefix("content-length:") {
+            length = v.trim().parse().unwrap_or(0);
+        }
+        if lower.starts_with("authorization:") {
+            auth = Some(header["authorization:".len()..].trim().to_string());
+        }
+    }
+    let mut body = vec![0u8; length];
+    let _ = reader.read_exact(&mut body);
+    let line = line.trim().to_string();
+    log.lock().unwrap().push((line.clone(), auth));
+    let (status, kind, body) = if line.starts_with("GET /v1/models") {
+        (
+            200,
+            "application/json",
+            r#"{"data":[{"id":"m1"},{"id":"m2"}]}"#.to_string(),
+        )
+    } else if line.starts_with("POST /v1/chat/completions") {
+        let chunk = |delta: &str, finish: &str| {
+            format!(
+                "data: {}\n\n",
+                serde_json::json!({ "choices": [{ "delta": { "content": delta }, "finish_reason": if finish.is_empty() { serde_json::Value::Null } else { finish.into() } }] })
+            )
+        };
+        (
+            200,
+            "text/event-stream",
+            format!(
+                "{}{}data: [DONE]\n\n",
+                chunk("Hello from ", ""),
+                chunk("the stand-in.", "stop")
+            ),
+        )
+    } else {
+        (404, "text/plain", "404 page not found".to_string())
+    };
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+async fn status_is(trek: &Trek, cx: &mut gpui_kit::TestAppContext, id: &str, want: EndpointStatus) {
+    let id = id.to_string();
+    trek.wait(cx, "the endpoint to say what it found", move |ws| {
+        ws.custom_status.get(&id) == Some(&want)
+    })
+    .await;
+}
+
+#[test]
+fn a_custom_endpoint_is_added_listed_used_and_removed() {
+    run(async |cx| {
+        let (port, seen) = stand_in();
+        let trek = open(cx);
+        // A key made now: nothing in this test is a real one.
+        let key = format!("test-{}", uuid::Uuid::new_v4().simple());
+
+        // An address that isn't safe is refused, with why, and adds nothing.
+        let refused = trek.update(cx, |ws, cx| {
+            ws.add_custom_endpoint("Public", "http://example.com/v1", "", "", cx)
+        });
+        assert!(refused.unwrap_err().contains("needs https://"));
+        assert!(trek.read(cx, |ws, _| ws.custom_endpoints().is_empty()));
+
+        // Added as it'd be typed: no scheme, no path.
+        let id = trek
+            .update(cx, |ws, cx| {
+                ws.add_custom_endpoint("Stand-in", &format!("127.0.0.1:{port}"), &key, "", cx)
+            })
+            .unwrap();
+        assert!(id.starts_with("custom-"), "{id}");
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.custom_endpoints()[0].base_url.clone()),
+            format!("http://127.0.0.1:{port}/v1")
+        );
+        status_is(&trek, cx, &id, EndpointStatus::Works(2)).await;
+        // Asked with the key it was given.
+        assert!(seen.lock().unwrap().iter().any(|(line, auth)| {
+            line.starts_with("GET /v1/models") && auth.as_deref() == Some(&format!("Bearer {key}"))
+        }));
+
+        // Its models are on offer, and so is the endpoint, under its own name.
+        let agent = AgentId::Direct(id.clone());
+        let listed = |trek: &Trek, cx: &mut gpui_kit::TestAppContext| -> Vec<String> {
+            trek.read(cx, |ws, _| {
+                ws.models_for(&AgentId::Direct(id.clone()))
+                    .into_iter()
+                    .map(|m| m.id)
+                    .collect()
+            })
+        };
+        assert_eq!(listed(&trek, cx), ["m1", "m2"]);
+        assert!(trek.read(cx, |ws, _| ws.ready_agents().contains(&agent)));
+        assert_eq!(agent.display_name(), "Stand-in");
+
+        // A model typed for a server that doesn't list it joins the list.
+        trek.update(cx, |ws, cx| {
+            ws.edit_custom_endpoint(&id, "Stand-in", "m3, m1", cx)
+        });
+        assert_eq!(listed(&trek, cx), ["m1", "m2", "m3"]);
+
+        // Settings says so beside its name. (Tall enough for the form without scrolling.)
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2400.)),
+        );
+        trek.update(cx, |ws, cx| {
+            ws.open_settings(SettingsSection::CustomEndpoints, cx)
+        });
+        trek.render(cx);
+        assert!(trek.visible(cx, format!("endpoint-{id}-status")));
+        assert!(trek.visible(cx, format!("endpoint-{id}-edit")));
+        assert!(trek.visible(cx, "endpoint-add"));
+        trek.click(cx, "endpoint-add");
+        trek.render(cx);
+        assert!(trek.visible(cx, "endpoint-save"));
+        trek.click(cx, "endpoint-cancel");
+        trek.render(cx);
+        assert!(!trek.visible(cx, "endpoint-save"));
+
+        // A thread on it: its words stream in, from the server on this computer.
+        trek.update(cx, |ws, _| {
+            ws.draft_prefs.agent = AgentId::Direct(id.clone());
+            ws.draft_prefs.model = Some("m1".into());
+        });
+        trek.update(cx, |ws, cx| {
+            ws.navigate(trek_app::workspace::Route::Draft { project: None }, cx)
+        });
+        trek.render(cx);
+        let thread = trek.send(cx, "hi");
+        trek.wait_done(cx, &thread, RunState::Idle).await;
+        assert!(
+            trek.answers(cx, &thread)
+                .contains("Hello from the stand-in."),
+            "{}",
+            trek.answers(cx, &thread)
+        );
+        assert!(seen.lock().unwrap().iter().any(|(line, auth)| {
+            line.starts_with("POST /v1/chat/completions")
+                && auth.as_deref() == Some(&format!("Bearer {key}"))
+        }));
+
+        // The key is kept for the place it was saved for, not for the id alone.
+        let account =
+            trek_core::custom_endpoint::key_account(&id, &format!("http://127.0.0.1:{port}/v1"));
+        assert_eq!(
+            trek_core::settings::secrets::stored_api_key(&account).as_deref(),
+            Some(key.as_str())
+        );
+        assert!(trek_core::settings::secrets::stored_api_key(&id).is_none());
+
+        // An address changed in the settings file finds no key, and none is sent there.
+        let (other_port, other_seen) = stand_in();
+        trek.update(cx, |ws, cx| {
+            ws.settings.custom_endpoints[0].base_url = format!("http://127.0.0.1:{other_port}/v1");
+            trek_core::custom_endpoint::sync(&ws.settings.custom_endpoints);
+            ws.check_custom_endpoint(&id, None, cx);
+        });
+        let watched = other_seen.clone();
+        trek.wait(cx, "the new address to be asked", move |_| {
+            watched
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(line, _)| line.starts_with("GET /v1/models"))
+        })
+        .await;
+        assert!(
+            other_seen
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(_, auth)| auth.is_none()),
+            "{:?}",
+            other_seen.lock().unwrap()
+        );
+        // Put back, its key is found again.
+        trek.update(cx, |ws, _| {
+            ws.settings.custom_endpoints[0].base_url = format!("http://127.0.0.1:{port}/v1");
+            trek_core::custom_endpoint::sync(&ws.settings.custom_endpoints);
+        });
+
+        // Removing the key takes it from the store, and the thread on the endpoint ends.
+        assert!(trek.read(cx, |ws, _| ws.live[&thread].commands.is_some()));
+        trek.update(cx, |ws, cx| ws.remove_custom_key(&id, cx).detach());
+        let gone_key = account.clone();
+        trek.wait(cx, "the key to go", move |ws| {
+            trek_core::settings::secrets::stored_api_key(&gone_key).is_none()
+                && ws.live.values().all(|l| l.commands.is_none())
+        })
+        .await;
+
+        // Removed: it's no provider, and the thread says where it went.
+        trek.update(cx, |ws, _| {
+            ws.settings.general.default_agent = AgentId::Direct(id.clone()).key();
+        });
+        trek.update(cx, |ws, cx| ws.remove_custom_endpoint(&id, cx).detach());
+        let gone = id.clone();
+        trek.wait(cx, "the endpoint to go", move |ws| {
+            ws.custom_endpoints().is_empty() && trek_core::catalog::direct_provider(&gone).is_none()
+        })
+        .await;
+        assert!(!trek.read(cx, |ws, _| ws.ready_agents().contains(&agent)));
+        assert!(trek_core::settings::secrets::stored_api_key(&account).is_none());
+        // New threads aren't left pointing at it.
+        assert_ne!(
+            trek.read(cx, |ws, _| ws.settings.general.default_agent.clone()),
+            AgentId::Direct(id.clone()).key()
+        );
+    });
+}
+
+/// A key saved for an address the endpoint no longer has is not left behind when the endpoint is
+/// removed: nothing under its id stays in a store that lists what it holds.
+#[test]
+fn removing_an_endpoint_leaves_no_key_under_its_id() {
+    run(async |cx| {
+        let (port, _) = stand_in();
+        let (other_port, _) = stand_in();
+        let trek = open(cx);
+        let key = format!("test-{}", uuid::Uuid::new_v4().simple());
+        let id = trek
+            .update(cx, |ws, cx| {
+                ws.add_custom_endpoint("Stand-in", &format!("127.0.0.1:{port}"), &key, "", cx)
+            })
+            .unwrap();
+        let saved_for =
+            trek_core::custom_endpoint::key_account(&id, &format!("http://127.0.0.1:{port}/v1"));
+        let waited = saved_for.clone();
+        trek.wait(cx, "the key to be saved", move |_| {
+            trek_core::settings::secrets::stored_api_key(&waited).is_some()
+        })
+        .await;
+        // A key an earlier build saved under the bare id is swept too.
+        trek_core::settings::secrets::set_api_key(&id, &key).unwrap();
+
+        // The address is changed in the settings file, then the endpoint is removed.
+        trek.update(cx, |ws, _| {
+            ws.settings.custom_endpoints[0].base_url = format!("http://127.0.0.1:{other_port}/v1");
+            trek_core::custom_endpoint::sync(&ws.settings.custom_endpoints);
+        });
+        trek.update(cx, |ws, cx| ws.remove_custom_endpoint(&id, cx).detach());
+        let gone = id.clone();
+        trek.wait(cx, "its keys to go", move |ws| {
+            ws.custom_endpoints().is_empty()
+                && trek_core::keychain::accounts().is_some_and(|all| {
+                    !all.iter()
+                        .any(|a| a == &gone || a.starts_with(&format!("{gone}@")))
+                })
+        })
+        .await;
+    });
+}

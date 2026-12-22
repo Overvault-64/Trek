@@ -252,7 +252,26 @@ pub fn says_no_tools(message: &str) -> bool {
             || m.contains("not available")
             || m.contains("no endpoints found that support")
             // llama.cpp: "tools param requires --jinja flag".
-            || m.contains("--jinja"))
+            || m.contains("--jinja")
+            // vLLM, started without its tool settings: "\"auto\" tool choice requires
+            // --enable-auto-tool-choice and --tool-call-parser to be set".
+            || m.contains("--enable-auto-tool-choice")
+            || m.contains("--tool-call-parser"))
+}
+
+/// What to tell the user once a request went out without tools because the model or the server
+/// said it takes none: for a server that names the settings that turn them on, those.
+pub fn no_tools_notice(message: &str) -> String {
+    let m = message.to_lowercase();
+    if m.contains("--enable-auto-tool-choice") || m.contains("--tool-call-parser") {
+        "This server isn't set up for tools, so this model can only answer in words. For vLLM, start it with --enable-auto-tool-choice and --tool-call-parser."
+            .to_string()
+    } else if m.contains("--jinja") {
+        "This server isn't set up for tools, so this model can only answer in words. For llama.cpp, start it with --jinja."
+            .to_string()
+    } else {
+        "This model can't use tools, so it can only answer in words.".to_string()
+    }
 }
 
 #[cfg(test)]
