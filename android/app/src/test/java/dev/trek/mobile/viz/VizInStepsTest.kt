@@ -26,7 +26,8 @@ class VizInStepsTest {
     @Test
     fun aThoughtWithAChartOpens() {
         // The kinds that are laid out against the width they get.
-        val answers = VIZ_GALLERY.filter { it.first in listOf("bar", "table", "timeline", "heatmap") }.joinToString("\n\n") { it.second }
+        val answers = VIZ_GALLERY.filter { answer -> listOf("bar", "table", "timeline", "heatmap").any { "\"type\":\"$it\"" in answer } }
+            .joinToString("\n\n")
         val thought = Item(id = "r1", kind = "reasoning", text = answers)
         compose.setContent { TrekTheme { StepsRow(Block.Steps(listOf(thought)), open = true, onToggle = {}) } }
         compose.onNodeWithText("Thought process").performClick()
