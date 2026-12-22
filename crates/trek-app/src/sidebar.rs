@@ -948,7 +948,9 @@ impl Sidebar {
         if let Some(why) = self.why.get(&t.id) {
             // Failing checks come with theirs too.
             if matches!(why, Why::Checks(_)) {
-                let sending = ws.pr_checks_offer(&t.id).is_some_and(|o| o.sending);
+                let offer = ws.pr_checks_offer(&t.id);
+                let sending = offer.as_ref().is_some_and(|o| o.sending);
+                let line = offer.map_or_else(|| why.words(), |o| o.inbox_words());
                 return (
                     Mark::Failed,
                     Some(
@@ -958,7 +960,7 @@ impl Sidebar {
                             .child(words(
                                 format!("inbox-checks-failed-{}", t.id),
                                 palette::failed(cx),
-                                why.words(),
+                                line,
                             ))
                             .when(!sending, |el| {
                                 el.child(action(

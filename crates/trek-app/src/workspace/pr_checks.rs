@@ -208,6 +208,16 @@ impl ChecksOffer {
         }
     }
 
+    /// On the Inbox row, where the line is cut at its end and "Send to agent" takes room beside
+    /// it: the check's name first, as that's what matters ("clippy failed").
+    pub fn inbox_words(&self) -> String {
+        if self.stopped {
+            "CI still failing".to_string()
+        } else {
+            format!("{} failed", self.names())
+        }
+    }
+
     /// Above the composer, beside "CI failed".
     pub fn detail(&self) -> String {
         let pr = self.number.map(|n| format!("#{n}: ")).unwrap_or_default();
@@ -1428,6 +1438,7 @@ mod tests {
         offer.failing.push("test (macos)".into());
         offer.failing.push("test (windows)".into());
         assert_eq!(offer.row_words(), "CI failed: clippy and 2 more");
+        assert_eq!(offer.inbox_words(), "clippy and 2 more failed");
         offer.failing.truncate(1);
         offer.stopped = true;
         assert_eq!(offer.row_words(), "CI still failing");
