@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -141,7 +142,9 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             val needsYou = waiting.size
             val working = remember(listed) { ThreadGroups.workingCount(listed) }
             Box(Modifier.fillMaxSize()) {
-                tabStates.SaveableStateProvider(tab.name) {
+                // Under a key: without one the next tab's page takes over the last one's nodes, and
+                // Compose 1.8 then leaves the last page's picture on the screen.
+                key(tab) { tabStates.SaveableStateProvider(tab.name) {
                     PlaceStack(model, pages.getValue(tab), nav, inFront = stack.size == 1) {
                         when (tab) {
                             Tab.Threads -> HomeScreen(
@@ -154,7 +157,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                             Tab.Settings -> SettingsScreen(ui, model, onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, nav = nav)
                         }
                     }
-                }
+                } }
                 BottomFade(TabBarRoom + NewThreadRoom)
                 TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
                 NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
