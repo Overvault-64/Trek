@@ -1,10 +1,8 @@
 package dev.trek.mobile.ui
 
-import android.view.WindowManager
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.delay
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -122,18 +120,24 @@ fun RequestCard(
     /** Sends the answer; `done` comes back with the computer's refusal, or null. It outlives the card. */
     answer: (AnswerResponse, done: (String?) -> Unit) -> Unit,
     onNotice: (String) -> Unit,
+    /** The requests on screen: when it changes, a card can have moved under the finger. */
+    arm: Any? = null,
 ) {
     var busy by remember(item.id) { mutableStateOf(false) }
-    // A tap meant for the card before mustn't land on this one: its buttons wait a moment.
+    // A tap meant for the card before mustn't land on this one, nor on one that moved up into its
+    // place: the buttons wait a moment each time the requests on screen change.
     var armed by remember(item.id) { mutableStateOf(false) }
-    LaunchedEffect(item.id) {
+    LaunchedEffect(item.id, arm) {
+        armed = false
         delay(ARM_MS)
         armed = true
     }
     val send: (AnswerResponse) -> Unit = { r ->
         if (!busy && armed) {
             busy = true
-            answer(r) { busy = false }
+            // Answered: the card stays busy until the computer takes it away. Refused: it can be
+            // answered again.
+            answer(r) { refusal -> if (refusal != null) busy = false }
         }
     }
     when (item.kind) {
@@ -262,14 +266,6 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
         val chosen = q.options.map { it.label }.filter { picks[qi]?.contains(it) == true }
         val value = own.ifEmpty { chosen.joinToString(", ") }
         if (value.isEmpty()) null else QA(q.question, value)
-    }
-    // A secret is being typed: no screenshots, and a blank preview in Recents, while the card is up.
-    if (questions.any { it.secret }) {
-        val activity = LocalContext.current as? android.app.Activity
-        DisposableEffect(activity) {
-            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
-        }
     }
     CardChrome(Icons.AutoMirrored.Outlined.HelpOutline, "$agentName has a question", "question-card") {
         questions.forEachIndexed { qi, q ->

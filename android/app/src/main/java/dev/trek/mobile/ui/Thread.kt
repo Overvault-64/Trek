@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,17 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
     val kidAgent = kidKey?.let { model.row(it)?.thread?.agent?.name?.ifEmpty { null } } ?: "A sub-agent"
     val pending = state.store.pending.map { Triple(it, key, agent) } +
         (if (kidKey != null) kidState.store.pending.map { Triple(it, kidKey, kidAgent) } else emptyList())
+    // A secret is being asked for: no screenshots, and a blank preview in Recents, while any such
+    // card is up (one flag for the screen, so answering one doesn't lift it from another).
+    val secret = pending.any { (p, _, _) -> p.kind == "question" && p.questions.orEmpty().any { it.secret } }
+    if (secret) {
+        val activity = LocalContext.current as? android.app.Activity
+        DisposableEffect(activity) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        }
+    }
+    val armKey = pending.map { (p, owner, _) -> owner to p.id }
     val list = rememberLazyListState()
     LaunchedEffect(state.store.items.size) {
         if (state.store.items.isNotEmpty()) list.scrollToItem(state.store.items.size - 1)
@@ -137,6 +150,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
                                 p, who, host?.sessionApprovals,
                                 answer = { r, done -> model.answerLater(owner, p.request_id.orEmpty(), r, done) },
                                 onNotice = model::notice,
+                                arm = armKey,
                             )
                         }
                     }
