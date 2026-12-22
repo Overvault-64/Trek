@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark of the agent it names, as the iPhone app draws it (see NOTICE): tinted where it's drawn. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M9.27,15.29L17.25,9.39C17.64,9.1 18.2,9.22 18.39,9.66C19.36,12.03 18.93,14.88 16.98,16.83C15.02,18.79 12.31,19.22 9.83,18.24L7.11,19.5C11,22.16 15.73,21.5 18.68,18.54C21.02,16.2 21.74,13.01 21.07,10.12L21.07,10.13C20.09,5.9 21.31,4.21 23.82,0.75C23.88,0.67 23.94,0.58 24,0.5L20.7,3.81L20.7,3.8L9.27,15.29M7.62,16.72C4.83,14.05 5.31,9.92 7.69,7.54C9.45,5.78 12.34,5.06 14.86,6.11L17.57,4.86C17,4.45 16.39,4.11 15.74,3.86C12.39,2.49 8.54,3.27 5.98,5.83C3.45,8.37 2.65,12.27 4.02,15.59C5.04,18.08 3.37,19.84 1.68,21.62C1.08,22.25 0.48,22.88 0,23.54L7.62,16.73" android:fillColor="#FFFFFFFF" android:fillType="evenOdd" />
+</vector>

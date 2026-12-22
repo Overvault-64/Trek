@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn for Trek: tinted where it's drawn. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M6.14,6.65L0.88,12.08L6.14,17.52" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.66" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M17.86,6.65L23.12,12.08L17.86,17.52" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.66" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M14.12,4.87L9.88,19.3" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.66" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

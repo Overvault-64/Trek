@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -113,8 +114,8 @@ fun Composer(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painterResource(if (stops) R.drawable.lucide_square_fill else R.drawable.lucide_arrow_up), null,
-                tint = if (stops) c.window else c.onEmber, modifier = Modifier.size(if (stops) 13.dp else 18.dp),
+                painterResource(if (stops) R.drawable.ic_stop_fill else R.drawable.ic_arrow_up), null,
+                tint = if (stops) c.window else c.onEmber, modifier = Modifier.size(sym(if (stops) 13f else 16f)),
             )
         }
     }
@@ -131,9 +132,9 @@ private fun ModeChip(mode: String, onMode: (String) -> Unit) {
                 .semantics { contentDescription = "Follow-up mode: ${ComposerRules.modeLabel(mode)}" }.testTag("follow-up-mode"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(painterResource(modeIcon(mode)), null, tint = c.muted, modifier = Modifier.size(12.dp))
+            Icon(painterResource(modeIcon(mode)), null, tint = c.muted, modifier = Modifier.size(sym(11f, modeFactor(mode))))
             Text(ComposerRules.modeLabel(mode), color = c.muted, style = TrekType.inter(12f, FontWeight.SemiBold))
-            Icon(painterResource(R.drawable.lucide_chevron_down), null, tint = c.muted, modifier = Modifier.size(11.dp))
+            Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(8f)))
         }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
             for (m in listOf("steer", "queue")) {
@@ -144,9 +145,9 @@ private fun ModeChip(mode: String, onMode: (String) -> Unit) {
                             Text(ComposerRules.modeHelp(m), style = TrekType.footnote, color = c.muted)
                         }
                     },
-                    leadingIcon = { Icon(painterResource(modeIcon(m)), null, tint = c.text, modifier = Modifier.size(18.dp)) },
+                    leadingIcon = { Icon(painterResource(modeIcon(m)), null, tint = c.text, modifier = Modifier.requiredSize(sym(15f, modeFactor(m)))) },
                     trailingIcon = if (m == mode) {
-                        { Icon(painterResource(R.drawable.lucide_check), null, tint = c.text, modifier = Modifier.size(16.dp)) }
+                        { Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.text, modifier = Modifier.size(sym(15f))) }
                     } else null,
                     onClick = { onMode(m); open = false },
                     modifier = Modifier.testTag("mode-$m"),
@@ -156,7 +157,9 @@ private fun ModeChip(mode: String, onMode: (String) -> Unit) {
     }
 }
 
-private fun modeIcon(mode: String) = if (mode == "queue") R.drawable.lucide_list_end else R.drawable.lucide_corner_down_right
+private fun modeIcon(mode: String) = if (mode == "queue") R.drawable.ic_text_line_last_and_arrowtriangle_forward else R.drawable.ic_arrow_turn_down_right
+
+private fun modeFactor(mode: String) = if (mode == "queue") 1.45f else 1.2f
 
 /** Follow-ups the computer holds for after the running turn, above the composer. */
 @Composable
@@ -170,7 +173,7 @@ fun QueuedStrip(queued: List<Queued>) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.semantics(mergeDescendants = true) {}.testTag("queued"),
             ) {
-                Icon(painterResource(R.drawable.lucide_list_end), null, tint = c.muted, modifier = Modifier.size(13.dp))
+                Icon(painterResource(R.drawable.ic_clock), null, tint = c.muted, modifier = Modifier.size(sym(12f)))
                 Text("Queued", color = c.muted, style = TrekType.inter(12f, FontWeight.SemiBold))
                 Text(words, color = c.text, style = TrekType.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

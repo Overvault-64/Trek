@@ -34,6 +34,8 @@ data class SubAgent(
     val state: String = "running",
     val since: Long? = null,
     val thread_id: String? = null,
+    /** The tool call that sent it out, for one of the agent's own (its row in the transcript). */
+    val call_id: String? = null,
 )
 
 @Serializable
@@ -81,7 +83,8 @@ data class ThreadSummary(
     /** It waits on the user: an approval, a question, a plan, a limit, or it failed. */
     val waitsOnYou: Boolean get() = needs != null || runState == RunState.NEEDS_YOU || runState == RunState.FAILED
 
-    private val runningSubAgents: List<SubAgent>
+    /** Sub-agents still at it: working, or waiting on you. */
+    val runningSubAgents: List<SubAgent>
         get() = sub_agents.orEmpty().filter { it.state == "running" || it.state == "needs_you" }
 
     /** Its turn is over but it still waits on what it started (the Mac's "Waiting"). */
@@ -242,6 +245,9 @@ data class SubAgentLink(
     val detail: String? = null,
     val state: String = "running",
     val thread_id: String? = null,
+    /** When it started, while it runs; how long it took, once done. */
+    val since: Long? = null,
+    val took_secs: Int? = null,
 )
 
 /** What the Mac knows how to answer: approval, questions or plan. */

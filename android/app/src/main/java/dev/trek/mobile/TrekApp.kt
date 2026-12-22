@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Build
 import android.provider.Settings
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.IconStore
 import dev.trek.mobile.store.KeystoreSealer
 import dev.trek.mobile.store.PairingStore
 import java.io.File
@@ -26,6 +27,7 @@ class TrekApp : Application() {
             appVersion = BuildConfig.VERSION_NAME,
             deviceName = ::deviceName,
             demoFlag = PrefsDemoFlag(getSharedPreferences("trek", MODE_PRIVATE)),
+            icons = IconStore(File(cacheDir, "icons")),
         )
         model.start()
     }
