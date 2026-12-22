@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -108,17 +109,21 @@ fun BoxScope.TopGround(
     ground: Color = Trek.colors.window,
     /** The page's art, which goes on under the bar where it's edge to edge. */
     art: ArtSurface? = null,
+    /** Once the page scrolls: a bar of its own colour closed off by a line, not a ground that fades. */
+    bar: Boolean = false,
 ) {
     val over = art != null && artStyle(art) == ArtStyle.FULL
     val c = Trek.colors
     val shown by animateFloatAsState(if (under) 1f else 0f, tween(180), label = "ground")
     Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
         // [below] keeps the ground going under whatever rides just beneath the bar (the context pill).
-        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = shown }.background(ground)) {
+        val fill = if (!bar) ground else if (c.dark) c.text.copy(alpha = 0.055f).compositeOver(ground).copy(alpha = 0.96f) else c.raised.copy(alpha = 0.96f)
+        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = shown }.background(fill)) {
             if (art != null) ArtBackdrop(art, fullOnly = true, modifier = Modifier.matchParentSize())
             Spacer(Modifier.statusBarsPadding().height(BarHeight + below))
         }
-        if (!over) Box(
+        if (bar) Box(Modifier.fillMaxWidth().height(0.5.dp).graphicsLayer { alpha = shown }.background(c.text.copy(alpha = 0.12f)))
+        else if (!over) Box(
             Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = shown }
                 .background(Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f)))),
         )

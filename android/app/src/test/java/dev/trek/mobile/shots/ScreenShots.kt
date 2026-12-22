@@ -4,6 +4,7 @@ import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -11,6 +12,7 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.AppearanceKey
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.Sealer
 import dev.trek.mobile.ui.Places
@@ -89,8 +91,15 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("study-start-end", Tab.Basecamp, listOf(place(Places.STUDY))),
             Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn"))),
             Triple("study-session", Tab.Basecamp, listOf(place(Places.STUDY)) + thread("t-study-ratios")),
+            appearance("appearance-top"), appearance("appearance-2"), appearance("appearance-3"), appearance("appearance-end"),
+            appearance("appearance-own"),
+            Triple("look-console", Tab.Threads, emptyList()),
+            Triple("look-journal", Tab.Threads, thread("t-markdown")),
+            Triple("look-alpenglow", Tab.Threads, emptyList()),
+            Triple("look-alpenglow-thread", Tab.Threads, thread("t-markdown")),
         )
 
+        private fun appearance(name: String) = Triple(name, Tab.Settings, listOf(place(Places.APPEARANCE)))
         private val addBot get() = place(Places.ADD_BOT, DemoHost.ID)
         private fun bot(id: String) = place(Places.BOT, DemoHost.ID, id)
         private fun bots(name: String, vararg pages: Screen.Place) =
@@ -99,12 +108,25 @@ class ScreenShots(private val name: String, private val mode: String) {
         /** What's done on a screen once it's up, before its picture: by name, for those that need it. */
         private val acts: Map<String, ComposeContentTestRule.() -> Unit> = mapOf(
             "bots-list-end" to { end() },
+            "appearance-2" to { onNodeWithTag("form-list").performScrollToKey("icon-top") },
+            "appearance-3" to { onNodeWithTag("form-list").performScrollToKey("art-classic-top") },
+            "appearance-end" to { onNodeWithTag("form-list").performScrollToKey("motion/calm") },
+            "appearance-own" to { onNodeWithTag("form-list").performScrollToKey("own/dim") },
             "study-start-end" to { end() },
             "bots-remove" to { onNodeWithTag("remove-bot").performClick() },
             "bots-muse-end" to { end() },
             "bots-hire" to { onNodeWithTag("role-lead").performClick() },
             "bots-hire-end" to { onNodeWithTag("role-lead").performClick(); end() },
             "bots-connect-code" to { onNodeWithTag("check").performClick() },
+        )
+
+        /** What Settings › Appearance has, for the screens that show it. */
+        private val settings: Map<String, Map<String, String>> = mapOf(
+            "appearance-own" to mapOf(AppearanceKey.BACKGROUND to "builtin:dawn", AppearanceKey.TEXT_SIZE to "xLarge"),
+            "look-console" to mapOf(AppearanceKey.TREK_THEME to "console"),
+            "look-journal" to mapOf(AppearanceKey.TREK_THEME to "journal"),
+            "look-alpenglow" to mapOf(AppearanceKey.TREK_THEME to "alpenglow", AppearanceKey.BACKGROUND to "builtin:paintings/matterhorn"),
+            "look-alpenglow-thread" to mapOf(AppearanceKey.TREK_THEME to "alpenglow", AppearanceKey.BACKGROUND to "builtin:paintings/matterhorn"),
         )
 
         private fun ComposeContentTestRule.end() {
@@ -132,9 +154,10 @@ class ScreenShots(private val name: String, private val mode: String) {
     @Test fun screen() {
         val (_, tab, start) = screens.first { it.first == name }
         val model = demo()
+        settings[name]?.forEach { (key, value) -> model.looks.set(key, value) }
         // Dark as the phone is set dark: the logos and backdrops have night versions too.
         if (mode == "dark") RuntimeEnvironment.setQualifiers("+night")
-        compose.setContent { TrekTheme { TrekRoot(model, startTab = tab, start = start) } }
+        compose.setContent { TrekTheme(model.looks) { TrekRoot(model, startTab = tab, start = start) } }
         // The demo answers after a moment, as a computer would; then the screen asks for its own.
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
         settle(8)

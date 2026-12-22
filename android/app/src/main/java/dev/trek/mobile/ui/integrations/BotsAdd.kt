@@ -42,6 +42,7 @@ import dev.trek.mobile.ui.form.FormPage
 import dev.trek.mobile.ui.form.Spinner
 import dev.trek.mobile.ui.form.action
 import dev.trek.mobile.ui.form.field
+import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.link
 import dev.trek.mobile.ui.form.picker
 import dev.trek.mobile.ui.form.webLink
@@ -243,7 +244,7 @@ fun ConnectBotPage(model: AppModel, nav: Nav, hostId: String, platformKey: Strin
             row("code") {
                 SelectionContainer(Modifier.weight(1f)) {
                     Text(
-                        code, style = TrekType.mono(22f, FontWeight.SemiBold), color = Trek.colors.text, textAlign = TextAlign.Center,
+                        code, style = TrekType.mono(22f, FontWeight.SemiBold), color = Trek.colors.label, textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("allow-code"),
                     )
                 }

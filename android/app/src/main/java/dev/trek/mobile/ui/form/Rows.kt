@@ -196,11 +196,13 @@ fun RowsScope.toggle(
 ) = raw(key, if (icon != null) AfterTile else 16.dp, closesAtText = icon != null) {
     val view = LocalView.current
     val source = remember { MutableInteractionSource() }
+    val tall = icon != null || subtitle != null
     Row(
         Modifier.fillMaxWidth()
             .toggleable(on, source, null, enabled, Role.Switch) { Haptics.tick(view); onChange(it) }
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            // The switch doesn't make a row of one line any higher.
+            .padding(start = 16.dp, end = 14.dp, top = if (tall) 15.dp else 12.dp, bottom = if (tall) 15.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         SettingsLabel(title, subtitle, icon, enabled = enabled)
@@ -213,7 +215,7 @@ fun RowsScope.toggle(
 @Composable
 fun TrekSwitch(on: Boolean, enabled: Boolean = true, tint: Color? = null) {
     val c = Trek.colors
-    val off = if (c.dark) Color(0x52787880) else Color(0x29787880)
+    val off = if (c.dark) Color(0xFF5A5A5E) else Color(0xFFC5C5C7)
     val track by animateColorAsState(if (on) tint ?: c.text else off, tween(220), label = "track")
     val x by animateDpAsState(if (on) 23.dp else 2.dp, spring(dampingRatio = 0.8f, stiffness = 700f), label = "knob")
     Box(Modifier.size(width = 64.dp, height = 28.dp).alpha(if (enabled) 1f else 0.5f).clip(CircleShape).background(track), contentAlignment = Alignment.CenterStart) {
@@ -224,7 +226,7 @@ fun TrekSwitch(on: Boolean, enabled: Boolean = true, tint: Color? = null) {
 /** The system's spinner on the iPhone: eight spokes, turning a step at a time. Still when animations are off. */
 @Composable
 fun Spinner(size: Dp = 20.dp, color: Color? = null) {
-    val ink = color ?: Trek.colors.sectionName
+    val ink = color ?: Trek.colors.text.copy(alpha = 0.85f)
     val turn = if (reduceMotion()) 0f else {
         val t = rememberInfiniteTransition(label = "spin")
         val v by t.animateFloat(0f, 8f, infiniteRepeatable(tween(850, easing = LinearEasing)), label = "spoke")
@@ -233,7 +235,7 @@ fun Spinner(size: Dp = 20.dp, color: Color? = null) {
     Canvas(Modifier.size(size).semantics { contentDescription = "In progress" }) {
         val r = this.size.minDimension / 2
         for (i in 0 until 8) rotate(45f * (i + turn.toInt())) {
-            drawLine(ink.copy(alpha = 0.2f + 0.8f * i / 7f), Offset(center.x, center.y - r * 0.48f), Offset(center.x, center.y - r * 0.9f), r * 0.2f, StrokeCap.Round)
+            drawLine(ink.copy(alpha = ink.alpha * (0.2f + 0.8f * i / 7f)), Offset(center.x, center.y - r * 0.48f), Offset(center.x, center.y - r * 0.9f), r * 0.2f, StrokeCap.Round)
         }
     }
 }

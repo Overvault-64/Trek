@@ -46,10 +46,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.BuildConfig
 import dev.trek.mobile.R
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.AppearanceWords
 import dev.trek.mobile.model.HostUi
 import dev.trek.mobile.model.UiState
 import dev.trek.mobile.net.ConnectionState
@@ -109,6 +111,15 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
                         if (i > 0) Hairline()
                         IconRow(p.icon, p.title, p.summary, onClick = { nav.place(p.route) }, tag = "place-${p.route}")
                     }
+                }
+            }
+            if (nav != null) item("phone") {
+                val set by model.looks.appearance.collectAsStateWithLifecycle()
+                GroupSection("This phone", footer = "Kept on this phone only. Your threads and notes stay on your machines.") {
+                    IconRow(
+                        R.drawable.lucide_contrast, "Appearance", AppearanceWords.summary(set), onClick = { nav.place(Places.APPEARANCE) }, tag = "place-appearance",
+                        trailing = { Text(Trek.drawn.look.name, style = TrekType.body, color = c.muted) },
+                    )
                 }
             }
             item("about") {

@@ -252,3 +252,44 @@ class MapPrefs : Prefs {
         if (value == null) kept.remove(key) else kept[key] = value
     }
 }
+
+/** What Settings › Appearance says of the followed computer and the look on screen. */
+class AppearanceWords(private val drawn: Drawn, private val followed: LookComputer?) {
+    private val name = followed?.name ?: "your Mac"
+    /** What "Match your Mac" shows is the followed computer's own, not what stands in until it answers. */
+    private val known = drawn.macHost != null && drawn.macHost == followed?.id
+
+    val theme: String
+        get() = if (known) "${drawn.mac?.theme?.name ?: Look.Trek.name} on $name"
+        else "${drawn.mac?.theme?.name ?: "Trek's own look"} until $name says which it has on"
+
+    val art: String
+        get() = (drawn.mac?.art?.piece?.name ?: "None").let { if (known) "$it on $name" else "$it until $name says which it has" }
+
+    /** The theme a computer has on, as it last said. */
+    fun lookOf(computer: LookComputer): String =
+        (computer.look ?: drawn.mac.takeIf { drawn.macHost == computer.id })?.theme?.name
+            ?: if (computer.heard) Look.Trek.name else "Its theme shows once it connects"
+
+    /** [system]: the phone's own setting is on. */
+    fun motion(system: Boolean): String = when {
+        system -> "Android already reduces motion"
+        drawn.look.motion == Look.Motion.STILL -> "${drawn.look.name} holds still already"
+        else -> "The hiker stands still; nothing shimmers or breathes"
+    }
+
+    val compact: String
+        get() = if (drawn.look.density == Look.Density.COMPACT) "${drawn.look.name} has them compact already" else "Fit more threads on the list"
+
+    companion object {
+        fun placement(piece: ArtPiece, chosen: ArtPlacement): String = when (piece.collection.placement ?: chosen) {
+            ArtPlacement.CHAT -> "Behind your threads and the chat."
+            ArtPlacement.SIDEBAR -> "Behind the thread list. Threads stay plain."
+            ArtPlacement.NEW_THREAD -> "At the top of your threads, Basecamp and Notes, and behind a new thread."
+        }
+
+        /** The line under Settings' Appearance row. */
+        fun summary(a: Appearance): String =
+            "${a.theme.label} · ${a.icon.label} icon · " + if (a.textSize == TextSizeChoice.SYSTEM) "phone's text size" else "${a.textSize.label} text"
+    }
+}
