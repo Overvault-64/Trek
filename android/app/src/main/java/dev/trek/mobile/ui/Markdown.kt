@@ -334,8 +334,8 @@ private fun CodeBlock(lang: String, text: String, size: Float) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
-                    painterResource(if (copied) R.drawable.lucide_check else R.drawable.lucide_copy), null,
-                    tint = if (copied) c.done else c.muted, modifier = Modifier.size(12.dp),
+                    painterResource(if (copied) R.drawable.ic_checkmark else R.drawable.ic_doc_on_doc), null,
+                    tint = if (copied) c.done else c.muted, modifier = Modifier.size(sym(11f, if (copied) 1.2f else 1.26f)),
                 )
                 Text(if (copied) "Copied" else "Copy", style = TrekType.inter(12f, FontWeight.Medium), color = if (copied) c.done else c.muted)
             }

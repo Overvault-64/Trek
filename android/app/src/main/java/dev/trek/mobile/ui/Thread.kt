@@ -79,6 +79,7 @@ import dev.trek.mobile.model.Block
 import dev.trek.mobile.model.ThreadUi
 import dev.trek.mobile.proto.Consult
 import dev.trek.mobile.proto.Item
+import dev.trek.mobile.proto.SubAgentLink
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.cards.CardChipRow
 import dev.trek.mobile.ui.cards.TranscriptCard
@@ -113,6 +114,21 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     DisposableEffect(kidKey) {
         kidKey?.let(model::openThread)
         onDispose { kidKey?.let(model::closeThread) }
+    }
+    // A sub-agent opens where the computer lets it: one with a thread of its own in that thread,
+    // one of the agent's own in a sheet over this one (the iPhone's `open(subAgent:)`).
+    var sheet by remember(key) { mutableStateOf<SubAgentTarget?>(null) }
+    fun serves(f: String) = host?.features?.contains(f) == true
+    fun opener(link: SubAgentLink?, kid: String?, call: String?, orSheet: Boolean = false): (() -> Unit)? {
+        val r = row ?: return null
+        val thread = kid ?: link?.thread_id
+        val inSheet = if (call != null && serves("sub_agent_view")) { { sheet = SubAgentTarget(key, call, link) } } else null
+        return when {
+            thread != null && serves("sub_agents") -> { { onOpen("${r.hostId}:$thread") } }
+            // A transcript row with a thread opens only that; the card falls back to the sheet.
+            thread != null -> if (orSheet) inSheet else null
+            else -> inSheet
+        }
     }
     val kidFlow = remember(kidKey) { kidKey?.let(model::thread) ?: MutableStateFlow(ThreadUi()) }
     val kidState by kidFlow.collectAsStateWithLifecycle()
@@ -248,7 +264,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                     onToggle = { toggled = toggled + (b.id to !(toggled[b.id] ?: (working && b.id == lastRun))) },
                                 )
                                 is Block.One -> when {
-                                    b.item.sub_agent != null -> SubAgentRow(b.item)
+                                    b.item.sub_agent != null -> SubAgentRow(b.item, onOpen = opener(b.item.sub_agent, null, b.item.call_id))
                                     b.item.kind == "changes" -> ChangesCard(b.item.files.orEmpty(), row?.thread?.project?.takeIf { !it.isNone }?.name)
                                     b.item.kind == "card" && b.item.card != null -> TranscriptCard(model, key, b.item.card)
                                     else -> TranscriptItem(b.item)
@@ -259,10 +275,11 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         row?.let { r ->
                             val t = r.thread
                             if (working || t.runningSubAgents.isNotEmpty()) item(key = "working") {
-                                val opens = host?.features?.contains("sub_agents") == true
+                                val opens = serves("sub_agents")
                                 WorkingFooter(
                                     t, working,
-                                    onOpen = if (opens) { s -> s.thread_id?.let { onOpen("${r.hostId}:$it") } } else null,
+                                    onOpen = { s -> opener(s.asLink(), s.thread_id, s.call_id, orSheet = true)?.invoke() },
+                                    opens = { s -> opener(s.asLink(), s.thread_id, s.call_id, orSheet = true) != null },
                                     onStop = if (opens) { s ->
                                         s.thread_id?.let { kid -> scope.launch { model.interrupt("${r.hostId}:$kid")?.let(model::notice) } }
                                     } else null,
@@ -362,7 +379,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         }
         val t = row?.thread
         TopGround(under = under, title = null, showTitle = false, below = if (t?.context != null || t?.cost != null) 40.dp else 0.dp, leading = {
-            GlassCircle(R.drawable.lucide_chevron_left, "Back", onBack, Modifier.testTag("back"))
+            GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back"))
             Column(Modifier.padding(start = 4.dp, end = 64.dp)) {
                 Text(
                     t?.title?.ifEmpty { "New thread" } ?: "Thread", style = TrekType.headline, color = c.text,
@@ -384,6 +401,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         )
         if (costOpen) ContextSheet(t?.context, t?.cost, onDismiss = { costOpen = false })
         Toasts(snack)
+        sheet?.let { t -> SubAgentSheet(model, t, onDismiss = { sheet = null }) }
     }
 }
 
@@ -404,7 +422,7 @@ private fun LatestButton(modifier: Modifier, onClick: () -> Unit) {
             .testTag("latest"),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(R.drawable.lucide_arrow_down), null, tint = c.text.copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
+        Icon(painterResource(R.drawable.ic_arrow_down), null, tint = c.text.copy(alpha = 0.85f), modifier = Modifier.size(sym(15f)))
     }
 }
 
@@ -422,24 +440,24 @@ fun TranscriptItem(item: Item) {
         }
         "assistant" -> Markdown(item.text.orEmpty())
         "tool" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Icon(painterResource(R.drawable.lucide_square_terminal), null, tint = c.muted, modifier = Modifier.size(14.dp))
+            Icon(painterResource(R.drawable.ic_apple_terminal), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
             Text(
                 listOfNotNull(item.title, item.detail?.ifEmpty { null }).joinToString(" "),
                 style = TrekType.mono(13f), color = c.text.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
-        "approval", "question", "plan" -> Line(R.drawable.lucide_shield_check, requestLine(item), c.muted)
-        "notice", "handoff" -> Line(R.drawable.lucide_info, item.text ?: "${item.from} → ${item.to}", c.muted)
-        "limit" -> Line(R.drawable.lucide_clock, item.text.orEmpty(), c.text)
+        "approval", "question", "plan" -> Line(requestIcon(item), requestLine(item), c.muted)
+        "notice", "handoff" -> Line(R.drawable.ic_info_circle, item.text ?: "${item.from} → ${item.to}", c.muted)
+        "limit" -> Line(R.drawable.ic_clock_fill, item.text.orEmpty(), c.caution)
         "error" -> Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.failed.copy(alpha = 0.08f)).padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(painterResource(R.drawable.lucide_triangle_alert), null, tint = c.failed, modifier = Modifier.padding(top = 2.dp).size(15.dp))
+            Icon(painterResource(R.drawable.ic_exclamationmark_triangle_fill), null, tint = c.failed, modifier = Modifier.padding(top = 1.dp).size(sym(15f)))
             Text(item.text.orEmpty(), style = TrekType.subheadline, color = c.failed)
         }
         "turn_end", "reasoning", "changes", "card", "thread_link" -> Unit
-        else -> Line(R.drawable.lucide_info, "Update Trek on this phone to see this", c.muted)
+        else -> Line(R.drawable.ic_arrow_down_circle, "Update Trek on this phone to see this", c.muted.copy(alpha = 0.8f))
     }
 }
 
@@ -447,9 +465,17 @@ fun TranscriptItem(item: Item) {
 @Composable
 private fun Line(icon: Int, text: String, color: androidx.compose.ui.graphics.Color) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(painterResource(icon), null, tint = color, modifier = Modifier.padding(top = 2.dp).size(15.dp))
+        Icon(painterResource(icon), null, tint = color, modifier = Modifier.padding(top = 1.dp).size(sym(15f)))
         Text(text, style = TrekType.subheadline, color = color)
     }
+}
+
+/** An answered request's mark, as the iPhone's `ResolvedRequestRow` picks it. */
+internal fun requestIcon(item: Item): Int = when (item.kind) {
+    "approval" -> if (item.state == "denied") R.drawable.ic_xmark_circle else R.drawable.ic_checkmark_circle
+    "question" -> R.drawable.ic_questionmark_bubble
+    "plan" -> if (item.state == "rejected") R.drawable.ic_arrow_uturn_left_circle else R.drawable.ic_checklist
+    else -> R.drawable.ic_circle
 }
 
 internal fun requestLine(item: Item): String = when (item.kind) {
