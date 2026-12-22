@@ -1,8 +1,8 @@
 //! The composer's prediction: grey text after the caret with the next few letters or words the
 //! user is about to write, shown only where it's likely right. The conversation's own words come
-//! first ([`from_conversation`]): the end of a word only one of its words starts with, or what
-//! followed the last few words typed where it has them. Else, in a word, a small model finishes
-//! that word. Nothing is offered for an empty prompt or after a space: replayed over real
+//! first ([`from_conversation`]): the end of a word only one of its words starts with, or a
+//! name, a path or a command that followed the last few words typed. Else, in a word, a small
+//! model finishes that word. Nothing is offered for an empty prompt or after a space: replayed over real
 //! messages, a small model's guess at a next message or at the words after one was hardly ever
 //! right in full.
 //!
@@ -160,7 +160,7 @@ mod tests {
                 },
                 Turn {
                     user: false,
-                    text: "The draft indicator only renders while the composer is focused.".into(),
+                    text: "The draft indicator is draw_dot in the composer.".into(),
                 },
             ],
             typed: typed.into(),
@@ -170,8 +170,8 @@ mod tests {
             Ok(Some("cator".into()))
         );
         assert_eq!(
-            suggest(&model, &request("ok but the draft indicator ")).await,
-            Ok(Some("only renders while".into()))
+            suggest(&model, &request("so the draft indicator is ")).await,
+            Ok(Some("draw_dot in the".into()))
         );
         assert_eq!(suggest(&model, &request("and what about ")).await, Ok(None));
         assert_eq!(suggest(&model, &request("")).await, Ok(None));
