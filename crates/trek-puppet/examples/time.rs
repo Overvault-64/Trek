@@ -134,6 +134,78 @@ fn main() {
         std::hint::black_box(&row);
     }
 
+    if only.is_some_and(|o| o != 8) {
+        return;
+    }
+    // A minute of the row at rest, drawn as a page draws it: a new picture only once it would
+    // look different by `fine` of a pixel, and the eyes alone when only they changed.
+    for (puppet, actor, _) in &mut row {
+        actor.look(Attention::Toward(0., 0.), 1.);
+        puppet.forget();
+    }
+    for _ in 0..240 {
+        for (_, actor, _) in &mut row {
+            actor.step(1. / 60., None);
+        }
+    }
+    println!(
+        "\n{:<34}{:>10}{:>10}{:>12}{:>14}",
+        "a minute at rest", "pictures", "eyes", "MB/s", "% of a core"
+    );
+    for (looks, fine) in [
+        (60, 0.),
+        (60, 0.1),
+        (30, 0.),
+        (30, 0.05),
+        (30, 0.1),
+        (30, 0.15),
+        (30, 0.25),
+        (20, 0.1),
+    ] {
+        let mut shown: Vec<Option<trek_puppet::Pose>> = vec![None; row.len()];
+        let (mut pictures, mut eyes, mut bytes) = (0, 0, 0);
+        let mut spent = Duration::ZERO;
+        for _ in 0..60 * looks {
+            for ((puppet, actor, out), shown) in row.iter_mut().zip(&mut shown) {
+                let pose = actor.step(1. / looks as f32, None);
+                let from = Instant::now();
+                match shown {
+                    Some(drawn) if fine > 0. && puppet.apart(drawn, &pose) < fine => {
+                        if drawn.eyes() != pose.eyes() {
+                            let now = trek_puppet::Pose {
+                                gx: pose.gx,
+                                gy: pose.gy,
+                                lid: pose.lid,
+                                lid_lo: pose.lid_lo,
+                                ..*drawn
+                            };
+                            let mut copy = out.clone();
+                            puppet.draw_eyes(&now, &mut copy);
+                            *out = copy;
+                            *shown = Some(now);
+                            eyes += 1;
+                            bytes += out.len();
+                        }
+                    }
+                    _ => {
+                        puppet.draw(&pose, out);
+                        *shown = Some(pose);
+                        pictures += 1;
+                        bytes += out.len();
+                    }
+                }
+                spent += from.elapsed();
+            }
+        }
+        println!(
+            "{:<34}{:>10.1}{:>10.1}{:>12.2}{:>14.2}",
+            format!("{looks} looks a second, fine {fine}"),
+            pictures as f64 / 60.,
+            eyes as f64 / 60.,
+            mb(bytes) / 60.,
+            spent.as_secs_f64() / 60. * 100.
+        );
+    }
     if only.is_some() {
         return;
     }

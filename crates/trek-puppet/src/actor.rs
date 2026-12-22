@@ -408,6 +408,22 @@ impl Actor {
             || long(self.head.at()) > 0.16
     }
 
+    /// Whether some of it is moving fast enough to want every frame of the screen: a hop, a
+    /// head on its way, eyes that jump. A held look, a blink and a breath are as good at half
+    /// as many.
+    pub fn quick(&self) -> bool {
+        let fast = |s: &Spring, by: f32| s.v.abs() > by;
+        self.hop.is_some()
+            || !self.bobs.is_empty()
+            || fast(&self.head.x, 0.4)
+            || fast(&self.head.y, 0.4)
+            || fast(&self.eyes.x, 3.5)
+            || fast(&self.eyes.y, 3.5)
+            || fast(&self.turn, 0.12)
+            || fast(&self.roll, 0.1)
+            || fast(&self.sway, 15.)
+    }
+
     /// Whether anything but breath and drift is going on, its eyes and lids included: a page
     /// where nobody is busy can look again less often.
     pub fn busy(&self) -> bool {
@@ -922,5 +938,34 @@ mod tests {
         assert!(rests(&mut actor));
         actor.hop(None);
         assert!(actor.busy());
+    }
+
+    #[test]
+    fn only_what_moves_fast_is_quick() {
+        for seed in 1..=8 {
+            // Standing: breath, blinks and the eyes' small darts never are.
+            let mut actor = fox(seed);
+            for frame in 0..20 * 60 {
+                actor.step(FRAME, None);
+                assert!(!actor.quick(), "quick at rest, frame {frame}, seed {seed}");
+            }
+            // A look is, on its way there and back, and not while it is held.
+            actor.look(Attention::Toward(0.8, -0.2), 1.);
+            let mut was = 0;
+            for _ in 0..30 {
+                actor.step(FRAME, None);
+                was += actor.quick() as usize;
+            }
+            assert!(was > 10, "a look was quick for {was} frames");
+            after(&mut actor, 3.);
+            assert!(!actor.quick(), "a held look is quick, seed {seed}");
+            actor.look(Attention::Toward(0., 0.), 1.);
+            after(&mut actor, 0.2);
+            assert!(actor.quick());
+            after(&mut actor, 4.);
+            assert!(!actor.quick());
+            actor.hop(None);
+            assert!(actor.quick());
+        }
     }
 }

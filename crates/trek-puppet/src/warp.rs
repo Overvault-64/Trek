@@ -106,6 +106,10 @@ macro_rules! shares {
                 self.x.len()
             }
 
+            fn at(&self, i: usize) -> Node {
+                Node { $($name: self.$name[i]),* }
+            }
+
             /// How far every node's point goes in `motion`, `px` pixels to a unit.
             fn moved(&self, skin: &Skin, motion: &Motion, px: f32, there: &mut [[f32; 2]]) {
                 let n = there.len();
@@ -826,11 +830,55 @@ impl Puppet {
         }
     }
 
+    /// How far apart two poses are where they differ most, in pixels of the picture as drawn:
+    /// under a tenth of one nobody can tell their pictures apart. Eyes and lids don't count
+    /// (they are [`Pose::eyes`]), nor how high it is off the floor.
+    pub fn apart(&self, a: &Pose, b: &Pose) -> f32 {
+        let (a, b) = (Motion::of(a), Motion::of(b));
+        // Every third node each way: nothing that moves is narrower than that.
+        let mut most = 0f32;
+        for row in (0..self.nodes.len() / self.across).step_by(3) {
+            for column in (0..self.across).step_by(3) {
+                let node = self.nodes.at(row * self.across + column);
+                let (p, q) = (self.skin.moved(&node, &a), self.skin.moved(&node, &b));
+                most = most.max((p.0 - q.0).abs()).max((p.1 - q.1).abs());
+            }
+        }
+        most * self.px
+    }
+
     /// The character in `pose`, into `out`: four bytes a pixel, rows of [`Puppet::size`].
     pub fn draw(&mut self, pose: &Pose, out: &mut [u8]) {
         assert_eq!(out.len(), self.w * self.h * 4);
         self.look(pose.gaze());
         self.find(pose);
+        self.paint(out, false);
+    }
+
+    /// Only the eyes anew. `out` holds what [`Puppet::draw`] drew last, and keeps it but for
+    /// where the eyes show: they become `pose`'s. A blink costs a small part of a whole picture.
+    pub fn draw_eyes(&mut self, pose: &Pose, out: &mut [u8]) {
+        assert_eq!(out.len(), self.w * self.h * 4);
+        self.look(pose.gaze());
+        self.paint(out, true);
+    }
+
+    /// The face into `out` by the way back last found: all of it, or only what shows the eyes.
+    fn paint(&mut self, out: &mut [u8], eyes_only: bool) {
+        // Where the eyes are in the face, a pixel wider: a drawn pixel reads its neighbours.
+        let eyes: Vec<[usize; 4]> = self
+            .spots
+            .iter()
+            .filter(|_| eyes_only)
+            .map(|s| {
+                [
+                    s.all.0.start.saturating_sub(1),
+                    s.all.0.end + 1,
+                    s.all.1.start.saturating_sub(1),
+                    s.all.1.end + 1,
+                ]
+            })
+            .collect();
         let (w, h, wide, cell) = (self.w, self.h, self.w + 2, self.cell);
         let (most_x, most_y) = (w as f32 + 0.999, h as f32 + 0.999);
         let per_cell = 1. / cell as f32;
@@ -851,6 +899,9 @@ impl Puppet {
             // show anything at all: the rest is clear without a look.
             let rows = (y as f32 + least[1]).floor().max(0.) as usize
                 ..(((y as f32 + most[1]).floor() + 2.).max(0.) as usize).min(h);
+            if eyes_only && !eyes.iter().any(|e| rows.start < e[3] && e[2] < rows.end) {
+                continue;
+            }
             let inked = self.inked[rows.start.min(rows.end)..rows.end]
                 .iter()
                 .fold((w, 0), |all, row| (all.0.min(row.0), all.1.max(row.1)));
@@ -868,6 +919,17 @@ impl Puppet {
             let cells = row[from * cell * 4..to * cell * 4].chunks_exact_mut(cell * 4);
             for (cx, cells) in (from..to).zip(cells) {
                 let (l, r) = (edge[cx], edge[cx + 1]);
+                if eyes_only {
+                    // The columns of the face this cell can come from.
+                    let first = (cx * cell) as f32 + l[0].min(r[0]) - 1.;
+                    let last = ((cx + 1) * cell) as f32 + l[0].max(r[0]) + 2.;
+                    if !eyes
+                        .iter()
+                        .any(|e| first < e[1] as f32 && (e[0] as f32) < last)
+                    {
+                        continue;
+                    }
+                }
                 let step = [(r[0] - l[0]) * per_cell, (r[1] - l[1]) * per_cell];
                 let start = [(cx * cell) as f32 + 1. + l[0], fy + l[1]];
                 for (k, to) in cells.chunks_exact_mut(4).enumerate() {
@@ -1210,5 +1272,69 @@ pub(crate) mod tests {
         }
         assert!(changed > 100, "only {changed} pixels changed");
         assert_eq!(drawn(&mut puppet, &Pose::default()), still);
+    }
+
+    #[test]
+    fn the_eyes_drawn_alone_are_what_a_whole_picture_would_show() {
+        for (rig, side) in [(&FOX, 124), (&KITTEN, 204)] {
+            let mut puppet = puppet(rig, side);
+            let turned = Pose {
+                gx: 0.2,
+                ..strong()
+            };
+            let mut out = drawn(&mut puppet, &turned);
+            let before = out.clone();
+            let blinking = Pose {
+                gx: -0.6,
+                gy: 0.3,
+                lid: 0.7,
+                ..turned
+            };
+            puppet.draw_eyes(&blinking, &mut out);
+            assert_ne!(out, before);
+            // All of it by the same way back.
+            let mut whole = vec![7; out.len()];
+            puppet.paint(&mut whole, false);
+            assert!(
+                out == whole,
+                "the eyes alone differ from the whole at {side}"
+            );
+            // And open again is where it began.
+            puppet.draw_eyes(&turned, &mut out);
+            assert!(out == before, "it doesn't come back at {side}");
+        }
+    }
+
+    #[test]
+    fn poses_are_as_far_apart_as_their_pictures() {
+        let small = puppet(&FOX, 204);
+        let rest = Pose::default();
+        assert_eq!(small.apart(&rest, &rest), 0.);
+        // Eyes, lids and how high it is aren't the picture's own.
+        let looking = Pose {
+            gx: 0.8,
+            lid: 1.,
+            lift: 40.,
+            ..rest
+        };
+        assert_eq!(small.apart(&rest, &looking), 0.);
+        // A hair of breath is under a tenth of a pixel; a turned head is pixels.
+        let hair = Pose {
+            breath: 0.001,
+            ..rest
+        };
+        assert!(small.apart(&rest, &hair) < 0.1);
+        let turned = Pose { yaw: 0.25, ..rest };
+        let far = small.apart(&rest, &turned);
+        assert!(far > 2., "{far}");
+        // Twice the size, twice as far.
+        let twice = puppet(&FOX, 408).apart(&rest, &turned);
+        assert!((twice / far - 2.).abs() < 0.2, "{twice} and {far}");
+        // An ear thrown back counts, narrow as it is.
+        let ear = Pose {
+            ear: [(6., 0.), (0., 0.)],
+            ..rest
+        };
+        assert!(small.apart(&rest, &ear) > 1.);
     }
 }

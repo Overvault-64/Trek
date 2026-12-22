@@ -41,7 +41,7 @@ pub(super) fn across() -> f32 {
 struct Pace {
     /// The puppets stand on the page at all.
     on: bool,
-    /// Frames a second while it only stands and breathes.
+    /// How often a second it looks whether anyone needs drawing, while nothing moves fast.
     rest: f32,
     /// How much heads and weight wander while standing (`Actor::drift`).
     drift: f32,
@@ -49,19 +49,23 @@ struct Pace {
     front: Option<bool>,
     /// Seconds from one glance to the next, about. 0: nobody glances.
     glance: f32,
+    /// How far, in pixels, a character may be from its picture before it gets a new one. 0: a
+    /// new one by the clock instead, every frame while it acts and at `rest` while it doesn't.
+    fine: f32,
 }
 
 /// In a shots build `TREK_BOTS_SCENE` changes the pace for a measurement, words with commas
-/// between: `off` (the page as it was), `rest=15`, `drift=0`, `glance=0`, `front=0` (as if
-/// another window were in front).
+/// between: `off` (the page as it was), `rest=15`, `drift=0`, `glance=0`, `fine=0`, `front=0`
+/// (as if another window were in front).
 fn pace() -> &'static Pace {
     static PACE: std::sync::LazyLock<Pace> = std::sync::LazyLock::new(|| {
         let mut pace = Pace {
             on: true,
-            rest: 20.,
+            rest: 30.,
             drift: 1.,
             front: None,
             glance: 4.5,
+            fine: 0.1,
         };
         if cfg!(feature = "shots") {
             let words = std::env::var("TREK_BOTS_SCENE").unwrap_or_default();
@@ -74,6 +78,7 @@ fn pace() -> &'static Pace {
                     ("drift", Some(n)) => pace.drift = n.clamp(0., 1.),
                     ("front", Some(n)) => pace.front = Some(n != 0.),
                     ("glance", Some(n)) => pace.glance = n.max(0.),
+                    ("fine", Some(n)) => pace.fine = n.max(0.),
                     _ => {}
                 }
             }
@@ -116,8 +121,15 @@ struct Body {
     side: u32,
     /// What is on screen: the pose it was drawn in (none: the picture, unmoved).
     image: Option<(Option<Pose>, Arc<RenderImage>)>,
-    /// When that was drawn.
+    /// When all of that was drawn.
     drawn: Instant,
+}
+
+/// What it takes to show a character as it is now.
+enum Redo {
+    Nothing,
+    Eyes,
+    All,
 }
 
 struct Scene {
@@ -144,6 +156,7 @@ struct Tally {
     since: Option<Instant>,
     frames: u32,
     pictures: u32,
+    eyes: u32,
     bytes: usize,
     spent: Duration,
     sent: Duration,
@@ -158,9 +171,10 @@ impl Tally {
         }
         if cfg!(feature = "shots") {
             tracing::info!(
-                "bots scene: {:.1} frames a second, {:.1} pictures a second, {:.2} MB a second; drawing them {:.2}% of a core, handing them over {:.2}%",
+                "bots scene: {:.1} frames a second, {:.1} whole pictures and {:.1} of eyes alone, {:.2} MB a second; drawing them {:.2}% of a core, handing them over {:.2}%",
                 self.frames as f32 / over,
                 self.pictures as f32 / over,
+                self.eyes as f32 / over,
                 self.bytes as f32 / over / 1048576.,
                 self.spent.as_secs_f32() / over * 100.,
                 self.sent.as_secs_f32() / over * 100.,
@@ -342,49 +356,88 @@ impl Scene {
                 // Not in front: as it was last seen.
                 body.image.as_ref().and_then(|(pose, _)| *pose)
             };
-            // A new picture when it is acting or its eyes have changed. A breath alone shows at
-            // the pace of rest, whoever else is busy.
-            let rested = now - body.drawn >= Duration::from_secs_f32(0.9 / pace.rest);
-            let stale = match (&body.image, &pose) {
+            let lift = pose.map_or(0., |pose| pose.lift);
+            let redo = match (&body.image, &pose) {
+                // A new picture when this one would look different: a breath moves a hundredth
+                // of a pixel in a frame, and nobody sees it until it has added up.
+                (Some((Some(drawn), _)), Some(pose)) if pace.fine > 0. => {
+                    if body.puppet.apart(drawn, pose) >= pace.fine {
+                        Redo::All
+                    } else if drawn.eyes() != pose.eyes() {
+                        Redo::Eyes
+                    } else {
+                        Redo::Nothing
+                    }
+                }
+                // Or by the clock: every frame while it acts or its eyes change, and a breath
+                // alone at the pace of rest.
                 (Some((Some(drawn), _)), Some(pose)) => {
-                    drawn != pose && (rested || body.actor.acting() || drawn.eyes() != pose.eyes())
+                    let rested = now - body.drawn >= Duration::from_secs_f32(0.9 / pace.rest);
+                    let due = rested || body.actor.acting() || drawn.eyes() != pose.eyes();
+                    if drawn != pose && due {
+                        Redo::All
+                    } else {
+                        Redo::Nothing
+                    }
                 }
-                (Some((drawn, _)), pose) => drawn != pose,
-                (None, _) => true,
+                (Some((drawn, _)), pose) if drawn == pose => Redo::Nothing,
+                _ => Redo::All,
             };
-            if stale {
-                let (w, h) = body.puppet.size();
-                let mut bytes = vec![0; (w * h * 4) as usize];
-                match &pose {
-                    Some(pose) => body.puppet.draw(pose, &mut bytes),
-                    None => body.puppet.still(&mut bytes),
+            let (w, h) = body.puppet.size();
+            let fresh = match (redo, &body.image, pose) {
+                (Redo::Nothing, ..) => None,
+                // The body as it was drawn, with the eyes it has now.
+                (Redo::Eyes, Some((Some(drawn), image)), Some(pose)) => {
+                    let shown = Pose {
+                        gx: pose.gx,
+                        gy: pose.gy,
+                        lid: pose.lid,
+                        lid_lo: pose.lid_lo,
+                        ..*drawn
+                    };
+                    let mut bytes = image.as_bytes(0).unwrap_or_default().to_vec();
+                    if bytes.len() == (w * h * 4) as usize {
+                        body.puppet.draw_eyes(&shown, &mut bytes);
+                        self.tally.eyes += 1;
+                        Some((Some(shown), bytes))
+                    } else {
+                        None
+                    }
                 }
-                self.tally.pictures += 1;
+                (_, _, pose) => {
+                    let mut bytes = vec![0; (w * h * 4) as usize];
+                    match &pose {
+                        Some(pose) => body.puppet.draw(pose, &mut bytes),
+                        None => body.puppet.still(&mut bytes),
+                    }
+                    body.drawn = now;
+                    self.tally.pictures += 1;
+                    Some((pose, bytes))
+                }
+            };
+            if let Some((shown, bytes)) = fresh {
                 self.tally.bytes += bytes.len();
                 let Some(picture) = image::RgbaImage::from_raw(w, h, bytes) else {
                     continue;
                 };
                 let image = Arc::new(RenderImage::new(vec![image::Frame::new(picture)]));
-                body.drawn = now;
-                if let Some((_, old)) = body.image.replace((pose, image)) {
+                if let Some((_, old)) = body.image.replace((shown, image)) {
                     cx.drop_image(old, Some(window));
                 }
             }
-            let Some((pose, image)) = body.image.clone() else {
+            let Some((_, image)) = body.image.clone() else {
                 continue;
             };
-            let pose = pose.unwrap_or_default();
             // The picture's own pixels fall on the screen's where the row has its full size.
             let grown = wide * scale / side as f32;
             let snap = |v: f32| (v * scale).round() / scale;
-            let (w, h) = body.puppet.size();
             let corner = body.puppet.corner();
             let to_points = grown / scale;
             let place = Bounds::new(
                 point(
                     px(snap(x) - corner.0 as f32 * to_points),
                     px(snap(floor - wide)
-                        - (corner.1 as f32 + pose.lift * body.puppet.px()) * to_points),
+                        - (corner.1 as f32 + lift * body.puppet.px()) * to_points),
                 ),
                 size(px(w as f32 * to_points), px(h as f32 * to_points)),
             );
@@ -426,12 +479,13 @@ impl Scene {
         if !moving {
             return;
         }
-        // Every frame while something happens; a breath alone needs fewer.
-        let busy = self
+        // Every frame of the screen while something moves fast. A breath, a blink and a held
+        // look need half as many.
+        let quick = self
             .cast
             .iter()
-            .any(|member| member.body.as_ref().is_some_and(|body| body.actor.busy()));
-        if busy {
+            .any(|member| member.body.as_ref().is_some_and(|body| body.actor.quick()));
+        if quick {
             window.request_animation_frame();
         } else if !self.waiting.replace(true) {
             let (view, waiting) = (cx.weak_entity(), self.waiting.clone());
