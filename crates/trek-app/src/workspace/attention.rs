@@ -158,7 +158,7 @@ fn lower_first(text: &str) -> String {
 
 /// The agent's own words for a call ("Create an empty file"), not a command or a path: a
 /// capitalized word, and more after it.
-pub(super) fn is_sentence(detail: &str) -> bool {
+pub(crate) fn is_sentence(detail: &str) -> bool {
     let Some((first, _)) = detail.split_once(' ') else {
         return false;
     };

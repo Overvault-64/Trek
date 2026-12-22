@@ -11,6 +11,7 @@ use crate::fluent;
 use crate::palette;
 use crate::scale::{radius, text};
 use crate::ui::{self, KeyboardReachable as _};
+use crate::workspace::attention::{Why, is_sentence};
 use crate::workspace::sub_agents::AtWork;
 use gpui_kit::base::{Align, POPUP_PRIORITY, Placement, Positioner};
 use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _, h_flex, v_flex};
@@ -72,6 +73,14 @@ impl Worker {
             needs_you: a.needs_you,
             asks,
             elapsed: a.elapsed,
+        }
+    }
+
+    /// What tells it from the others, for as long as it works.
+    fn key(&self) -> &str {
+        match self.row.is_empty() {
+            true => &self.name,
+            false => &self.row,
         }
     }
 
@@ -321,8 +330,7 @@ enum JobKind {
 impl JobKind {
     fn of(job: &Job) -> Self {
         let title = job.title.trim();
-        // A sentence starts with a capital; a command line hardly ever does.
-        if in_words(title) && title.starts_with(char::is_uppercase) {
+        if in_words(title) && is_sentence(title) {
             return JobKind::Said(title.to_string());
         }
         if let Some(kind) = Self::of_command(title, job.kind == BackgroundKind::Monitor) {
@@ -338,87 +346,84 @@ impl JobKind {
         }
     }
 
-    /// Read from the programs a command line runs, wherever in it they are (`cd app && npm run
-    /// dev | tee log`): `None` unless it's plain.
+    /// Read from the programs a command line runs, each at the head of its part of it (`cd app &&
+    /// PORT=1 npm run dev | tee log`): `None` unless it's plain.
     fn of_command(command: &str, watched: bool) -> Option<Self> {
-        let words: Vec<&str> = command
-            .split(|c: char| c.is_whitespace() || "&;|()\"'`".contains(c))
-            .filter(|w| !w.is_empty())
-            .collect();
-        // Where `program` is run, by name or by path, and what it's given.
-        let runs = |program: &'static str| {
-            words
-                .iter()
-                .enumerate()
-                .filter(move |(_, w)| w.rsplit('/').next() == Some(program))
-                .map(|(i, _)| &words[i + 1..])
-        };
-        let with = |program: &'static str, subs: &[&str]| {
-            runs(program).any(|rest| rest.first().is_some_and(|w| subs.contains(w)))
-        };
-        let any = |programs: &[&'static str]| programs.iter().any(|p| runs(p).next().is_some());
-        // `npm test`, `pnpm run build:web`.
-        let script = |names: &[&str]| {
-            ["npm", "pnpm", "yarn", "bun"].iter().any(|p| {
-                runs(p).any(|rest| {
-                    let name = match rest {
-                        ["run", name, ..] | [name, ..] => name,
-                        [] => return false,
-                    };
-                    names.contains(&name.split(':').next().unwrap_or(name))
-                })
-            })
-        };
-        if with("gh", &["run"]) || runs("gh").any(|r| r.starts_with(&["pr", "checks"])) {
-            return Some(JobKind::Checks);
-        }
-        let watching = watched
-            || words
-                .iter()
-                .any(|w| matches!(*w, "watch" | "--watch" | "--watchAll"));
-        if script(&["test", "tests"])
-            || with("cargo", &["test", "nextest"])
-            || with("go", &["test"])
-            || with("swift", &["test"])
-            || any(&["pytest", "jest", "vitest", "rspec", "phpunit"])
-            || runs("xcodebuild").any(|r| r.contains(&"test"))
-            || runs("cargo").any(|r| r.first() == Some(&"watch") && r.contains(&"test"))
+        let runs = commands(command);
+        if let [only] = &runs[..]
+            && only[0] == "sleep"
         {
+            return Some(JobKind::Timer);
+        }
+        // `npm run dev && npm test` is one job: what it's most for.
+        runs.iter()
+            .filter_map(|run| Self::of_run(run, watched))
+            .min_by_key(|kind| match kind {
+                JobKind::Checks => 0,
+                JobKind::Tests | JobKind::TestWatcher => 1,
+                JobKind::Build => 2,
+                JobKind::DevServer => 3,
+                _ => 4,
+            })
+    }
+
+    /// What one program, with what it's given, is for.
+    fn of_run(run: &[String], watched: bool) -> Option<Self> {
+        let words: Vec<&str> = run.iter().map(String::as_str).collect();
+        let (&program, args) = words.split_first()?;
+        let program = program.rsplit('/').next().unwrap_or(program);
+        let sub = args.first().copied().unwrap_or_default();
+        let given = |word: &str| args.contains(&word);
+        // `npm test`, `pnpm run build:web`.
+        let script = match (program, args) {
+            ("npm" | "pnpm" | "yarn" | "bun", ["run", name, ..] | [name, ..]) => {
+                name.split(':').next().unwrap_or(name)
+            }
+            _ => "",
+        };
+        let tests = match program {
+            "cargo" => {
+                matches!(sub, "test" | "nextest")
+                    || sub == "watch" && args.iter().any(|a| a.split(' ').any(|w| w == "test"))
+            }
+            "go" | "swift" => sub == "test",
+            "xcodebuild" => given("test"),
+            "pytest" | "jest" | "vitest" | "rspec" | "phpunit" => true,
+            _ => matches!(script, "test" | "tests"),
+        };
+        if tests {
+            let watching = watched || ["watch", "--watch", "--watchAll"].into_iter().any(given);
             return Some(if watching {
                 JobKind::TestWatcher
             } else {
                 JobKind::Tests
             });
         }
-        if script(&["build"])
-            || with("cargo", &["build", "check", "clippy"])
-            || with("go", &["build"])
-            || with("swift", &["build"])
-            || with("docker", &["build"])
-            || with("vite", &["build"])
-            || with("next", &["build"])
-            || any(&["xcodebuild", "make", "gradlew", "gradle", "ninja"])
-        {
-            return Some(JobKind::Build);
+        match (program, sub) {
+            ("gh", "run") => return Some(JobKind::Checks),
+            ("gh", "pr") if args.get(1) == Some(&"checks") => return Some(JobKind::Checks),
+            ("cargo", "build" | "check" | "clippy")
+            | ("go" | "swift" | "docker" | "vite" | "next", "build")
+            | ("xcodebuild" | "make" | "gradlew" | "gradle" | "ninja", _) => {
+                return Some(JobKind::Build);
+            }
+            ("next", "dev" | "start")
+            | ("wrangler", "dev")
+            | ("rails", "server" | "s")
+            | ("flask", "run")
+            | ("vite" | "uvicorn" | "http.server" | "http-server" | "live-server", _) => {
+                return Some(JobKind::DevServer);
+            }
+            ("tail", _) if given("-f") || given("-F") => return Some(JobKind::Log),
+            ("log", "stream") => return Some(JobKind::Log),
+            _ => {}
         }
-        if script(&["dev", "start", "serve", "preview"])
-            || with("next", &["dev", "start"])
-            || with("wrangler", &["dev"])
-            || with("rails", &["server", "s"])
-            || with("flask", &["run"])
-            || any(&["vite", "uvicorn", "http-server", "live-server"])
-            || words
-                .iter()
-                .any(|w| matches!(*w, "http.server" | "runserver"))
-        {
-            return Some(JobKind::DevServer);
+        match script {
+            "build" => Some(JobKind::Build),
+            "dev" | "start" | "serve" | "preview" => Some(JobKind::DevServer),
+            _ if given("runserver") => Some(JobKind::DevServer),
+            _ => None,
         }
-        if runs("tail").any(|r| r.first().is_some_and(|w| matches!(*w, "-f" | "-F")))
-            || with("log", &["stream"])
-        {
-            return Some(JobKind::Log);
-        }
-        (words.first() == Some(&"sleep")).then_some(JobKind::Timer)
     }
 
     fn words(&self, n: usize) -> String {
@@ -452,9 +457,88 @@ fn counted(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// It reads as words, not as a command line: short, with nothing only a shell would want.
+/// The programs a command line runs, each with what it's given: its parts, without what only
+/// leads to a program (`FOO=1`, `until`, `nice -n 10`, `lockf -k <file>`, `sh -c '…'`).
+fn commands(line: &str) -> Vec<Vec<String>> {
+    let mut parts: Vec<Vec<String>> = vec![vec![]];
+    let (mut word, mut quote, mut begun) = (String::new(), None, false);
+    for c in line.chars().chain([';']) {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => word.push(c),
+            None if c == '"' || c == '\'' => (quote, begun) = (Some(c), true),
+            None if c.is_whitespace() || "&;|()`".contains(c) => {
+                if begun || !word.is_empty() {
+                    parts
+                        .last_mut()
+                        .expect("one")
+                        .push(std::mem::take(&mut word));
+                    begun = false;
+                }
+                if !c.is_whitespace() || c == '\n' {
+                    parts.push(vec![]);
+                }
+            }
+            None => word.push(c),
+        }
+    }
+    let mut out = vec![];
+    for part in parts {
+        let mut words = part.into_iter().peekable();
+        let (mut wrapped, mut lock) = (false, false);
+        while let Some(w) = words.peek() {
+            let name = w.rsplit('/').next().unwrap_or(w).to_string();
+            let leads = match name.as_str() {
+                "until" | "while" | "if" | "do" | "then" | "else" | "time" | "exec" | "!" => true,
+                "nohup" | "nice" | "env" | "sudo" | "timeout" | "caffeinate" | "lockf"
+                | "flock" | "npx" | "bunx" | "python" | "python3" | "node" => {
+                    wrapped = true;
+                    lock = matches!(name.as_str(), "lockf" | "flock");
+                    true
+                }
+                // `PORT=5173`, and a wrapper's own options, numbers and lock file.
+                _ => {
+                    w.split_once('=')
+                        .is_some_and(|(k, _)| k.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                        || wrapped
+                            && (w.starts_with('-')
+                                || w.trim_end_matches(['s', 'm', 'h'])
+                                    .chars()
+                                    .all(|c| c.is_ascii_digit())
+                                || std::mem::take(&mut lock))
+                }
+            };
+            if !leads {
+                break;
+            }
+            words.next();
+        }
+        let run: Vec<String> = words.collect();
+        match &run[..] {
+            [] => {}
+            // A shell given its commands as one word.
+            [shell, flags, inner, ..]
+                if matches!(shell.rsplit('/').next(), Some("sh" | "bash" | "zsh"))
+                    && flags.starts_with('-')
+                    && flags.ends_with('c') =>
+            {
+                out.extend(commands(inner));
+            }
+            _ => out.push(run),
+        }
+    }
+    out
+}
+
+/// It reads as words, not as a command line: short, with nothing only a shell would want, and no
+/// file named.
 fn in_words(title: &str) -> bool {
+    let file = |word: &str| {
+        word.rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.starts_with(char::is_alphabetic))
+    };
     title.contains(' ')
+        && !title.split(' ').any(file)
         && title.chars().count() <= 60
         && !title.contains(" -")
         && !title.contains(|c: char| c.is_control() || "|&;<>$`=\\/{}[]*~\"".contains(c))
@@ -478,9 +562,12 @@ pub(super) struct Peek {
     inside: bool,
     /// The keys are in it: what had them before, to give them back.
     keys: Option<Option<FocusHandle>>,
-    /// The card, and each of its entries.
+    /// The card, and each of its entries by its sub-agent (`Worker::key`): the keys stay with one
+    /// as others come and go around it.
     focus: FocusHandle,
-    entries: Vec<FocusHandle>,
+    entries: HashMap<String, FocusHandle>,
+    /// Which entry had the keys when last drawn.
+    keys_at: usize,
     /// Opens or closes it, after its delay.
     due: Option<Task<()>>,
     /// Where each row with a card was last drawn.
@@ -495,13 +582,15 @@ impl Peek {
             inside: false,
             keys: None,
             focus: cx.focus_handle(),
-            entries: vec![],
+            entries: HashMap::new(),
+            keys_at: 0,
             due: None,
             rows: Default::default(),
         }
     }
 
-    /// The pointer is on the card: the rows hold still, so it stays where it is.
+    /// The pointer is on the card: while it moves there the rows hold still, so the card stays
+    /// where it is.
     pub(super) fn in_use(&self) -> bool {
         self.open.is_some() && self.inside
     }
@@ -510,11 +599,13 @@ impl Peek {
 impl Sidebar {
     /// What `t`'s card says, or `None` with nothing at work.
     pub(super) fn workers_card(&self, t: &Thread, work: Work, cx: &App) -> Option<Card> {
-        // The card lists the sub-agent that asks; its row's "Sub-agent needs you" adds nothing.
+        // With the sub-agent that asks on the card, "Sub-agent needs you" adds nothing. One
+        // further down (a sub-agent's own) isn't on it.
+        let listed = work.workers.iter().any(|w| w.needs_you);
         let why = self
             .why
             .get(&t.id)
-            .filter(|w| !matches!(w, crate::workspace::attention::Why::SubAgent))
+            .filter(|w| !(listed && matches!(w, Why::SubAgent)))
             .map(|w| w.words());
         Card::new(why, self.runs(t, cx), work)
     }
@@ -589,6 +680,7 @@ impl Sidebar {
         self.peek.inside = on;
         if on {
             self.peek.due = None;
+            self.pointer_moved(cx);
         } else {
             self.close_card_soon(cx);
             // Rows held for it.
@@ -625,14 +717,15 @@ impl Sidebar {
         self.peek.keys = Some(window.focused(cx));
         self.peek.open = Some(id.to_string());
         // With no entry to stand on (background work alone) the card itself has the keys.
-        let any = self
-            .thread_of_card(cx)
-            .is_some_and(|t| !self.at_work(&t, cx).workers.is_empty());
-        if any {
-            self.entry(0, cx).focus(window, cx);
-        } else {
-            self.peek.focus.focus(window, cx);
+        let first = self.thread_of_card(cx).and_then(|t| {
+            let card = self.workers_card(&t, self.at_work(&t, cx), cx)?;
+            card.workers().next().map(|w| w.key().to_string())
+        });
+        match first {
+            Some(key) => self.entry(&key, cx).focus(window, cx),
+            None => self.peek.focus.focus(window, cx),
         }
+        self.peek.keys_at = 0;
         cx.notify();
     }
 
@@ -644,11 +737,12 @@ impl Sidebar {
         self.close_card(cx);
     }
 
-    fn entry(&mut self, ix: usize, cx: &mut Context<Self>) -> FocusHandle {
-        while self.peek.entries.len() <= ix {
-            self.peek.entries.push(cx.focus_handle().tab_stop(true));
-        }
-        self.peek.entries[ix].clone()
+    fn entry(&mut self, key: &str, cx: &mut Context<Self>) -> FocusHandle {
+        self.peek
+            .entries
+            .entry(key.to_string())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
     }
 
     fn thread_of_card(&self, cx: &App) -> Option<Thread> {
@@ -659,7 +753,7 @@ impl Sidebar {
     /// Up, Down, Left and Escape in the card (Enter presses the entry they're on).
     fn card_key(
         &mut self,
-        shown: usize,
+        shown: &[FocusHandle],
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -674,10 +768,9 @@ impl Sidebar {
             _ => return,
         };
         cx.stop_propagation();
-        let at = (self.peek.entries.iter().take(shown)).position(|h| h.is_focused(window));
-        if let Some(at) = at {
-            let to = at.saturating_add_signed(step).min(shown.saturating_sub(1));
-            self.entry(to, cx).focus(window, cx);
+        if let Some(at) = shown.iter().position(|h| h.is_focused(window)) {
+            let to = at.saturating_add_signed(step).min(shown.len() - 1);
+            shown[to].focus(window, cx);
         }
     }
 
@@ -711,7 +804,7 @@ impl Sidebar {
         let id = self.peek.open.clone()?;
         let keys_gone = self.peek.keys.is_some()
             && !self.peek.focus.is_focused(window)
-            && !self.peek.entries.iter().any(|h| h.is_focused(window));
+            && !self.peek.entries.values().any(|h| h.is_focused(window));
         let card = self
             .thread_of_card(cx)
             .filter(|_| !keys_gone)
@@ -721,17 +814,37 @@ impl Sidebar {
                 Some(card.with_ended(finished, failed))
             });
         let (Some(card), Some(row)) = (card, at.get(&id).copied()) else {
-            self.close_card(cx);
+            // Its work is over with the keys still in it: back to the row.
+            match keys_gone {
+                true => self.close_card(cx),
+                false => self.leave_card(window, cx),
+            }
             return None;
         };
-        let shown = card.workers().count();
-        let entries: Vec<FocusHandle> = (0..shown).map(|i| self.entry(i, cx)).collect();
+        let keys: Vec<String> = card.workers().map(|w| w.key().to_string()).collect();
+        if self.peek.keys.is_some() {
+            let on = (self.peek.entries.iter())
+                .find(|(_, h)| h.is_focused(window))
+                .map(|(key, _)| key.clone());
+            match on.map(|on| keys.iter().position(|k| *k == on)) {
+                Some(Some(at)) => self.peek.keys_at = at,
+                // The one they were on is done: to the one in its place, or the last.
+                Some(None) => match keys.get(self.peek.keys_at).or(keys.last()) {
+                    Some(key) => self.entry(key, cx).focus(window, cx),
+                    None => self.peek.focus.focus(window, cx),
+                },
+                None => {}
+            }
+        }
+        let entries: Vec<FocusHandle> = keys.iter().map(|key| self.entry(key, cx)).collect();
+        self.peek.entries.retain(|key, _| keys.contains(key));
         let body = render(&id, &card, &entries, window.viewport_size().height, cx)
             .test_support()
             .track_focus(&self.peek.focus)
             .on_hover(cx.listener(|this, on: &bool, _, cx| this.peek_inside(*on, cx)))
+            .on_mouse_move(cx.listener(|this, _, _, cx| this.pointer_moved(cx)))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                this.card_key(shown, event, window, cx)
+                this.card_key(&entries, event, window, cx)
             }))
             .with_animation(
                 SharedString::from(format!("workers-card-in-{id}")),
@@ -956,7 +1069,11 @@ fn render(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // By name: GPUI's prelude has a `test` attribute of its own.
+    use super::{AtWork, Card, Job, Work, Worker, background_words, briefly};
+    use std::time::Duration;
+    use trek_agents::BackgroundKind;
+    use trek_core::AgentId;
 
     fn worker(name: &str, mins: u64) -> Worker {
         Worker {
@@ -1161,6 +1278,12 @@ mod tests {
             ),
             ("./scripts/sync.sh --all", "1 command"),
             ("make-believe --now", "1 command"),
+            // Programs count where they run, not where they're mentioned.
+            ("grep -rn jest src", "1 command"),
+            ("git commit -m \"make it faster\"", "1 command"),
+            ("sleep 5 && ./deploy.sh", "1 command"),
+            ("zsh -lc 'cd ~/app && npm run dev'", "Dev server"),
+            ("nice -n 10 timeout 90 cargo build --release", "Build"),
             // The agent's own words for it.
             ("Wait for the release build", "Wait for the release build"),
         ] {
@@ -1198,6 +1321,8 @@ mod tests {
         for raw in [
             "FOO=1 ./run.sh > /tmp/out",
             "Rscript -e 'x <- 1'",
+            "Rscript analysis.R",
+            "R CMD BATCH run.R",
             "a_single_word",
             "",
             "Users/me/a b",

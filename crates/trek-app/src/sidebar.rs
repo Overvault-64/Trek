@@ -344,15 +344,14 @@ impl Sidebar {
         self.moved_at = Some(cx.background_executor().now());
     }
 
-    /// Whether the rows hold still now: the pointer is over them and has moved there lately, or
-    /// is on the card beside one.
+    /// Whether the rows hold still now: the pointer is over them, or on the card beside one,
+    /// and has moved there lately.
     fn holding(&self, cx: &App) -> bool {
         let now = cx.background_executor().now();
-        self.peek.in_use()
-            || self.hovered
-                && self
-                    .moved_at
-                    .is_some_and(|at| now.saturating_duration_since(at) < HOLD_REST)
+        (self.hovered || self.peek.in_use())
+            && self
+                .moved_at
+                .is_some_and(|at| now.saturating_duration_since(at) < HOLD_REST)
     }
 
     /// Rows are held for a pointer that may come to rest: redraw once it has rested `HOLD_REST`,

@@ -161,10 +161,10 @@ fn the_keys_reach_it_move_in_it_and_come_back() {
 fn it_stays_in_the_window_beside_a_row_near_the_bottom() {
     run(async |cx| {
         let trek = open(cx);
-        // Enough threads that the last one shown is low in the list.
+        // At work, each is a row on show, the first made the lowest.
         let first = thread_with(&trek, cx, "busy");
-        for _ in 0..12 {
-            thread_with(&trek, cx, "one-command");
+        for _ in 0..11 {
+            thread_with(&trek, cx, "one");
         }
         let row = row(&trek, cx, &first);
         let at = trek.bounds(cx, row.clone()).expect("the row");
@@ -172,6 +172,10 @@ fn it_stays_in_the_window_beside_a_row_near_the_bottom() {
         wait(&trek, cx, 600);
         let card = trek.bounds(cx, "workers-card").expect("the card");
         let window = trek.window(cx, |window, _| window.viewport_size());
+        assert!(
+            at.top() + card.size.height > window.height,
+            "low enough that the card has to move up: {at:?} {card:?}"
+        );
         assert!(card.top() >= px(0.) && card.bottom() <= window.height);
         assert!(card.left() >= at.right(), "beside the row, not over it");
     });
@@ -191,5 +195,40 @@ fn it_goes_when_the_work_is_over() {
         trek.render(cx);
         assert!(!trek.visible(cx, "workers-card"));
         assert_eq!(card_of(&trek, cx), None);
+    });
+}
+
+#[test]
+fn the_keys_stay_with_their_sub_agent_and_go_back_to_the_row() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = thread_with(&trek, cx, "three");
+        for _ in 0..80 {
+            trek.press(cx, "tab");
+            trek.press(cx, "right");
+            trek.render(cx);
+            if card_of(&trek, cx).is_some() {
+                break;
+            }
+        }
+        // On the second, "Review the cache"; the first is done.
+        trek.press(cx, "down");
+        trek.render(cx);
+        trek.update(cx, |ws, cx| {
+            let live = ws.live.get_mut(&id).expect("live");
+            for task in &mut live.tasks {
+                task.done = Some(true);
+            }
+            live.revision += 1;
+            cx.notify();
+        });
+        trek.render(cx);
+        assert!(!trek.visible(cx, ("workers-card-entry", 2usize)));
+        trek.press(cx, "enter");
+        let title = trek.read(cx, |ws, _| match &ws.route {
+            Route::Thread(id) => ws.thread(id).map(|t| t.title.clone()),
+            _ => None,
+        });
+        assert_eq!(title.as_deref(), Some("Review the cache"));
     });
 }

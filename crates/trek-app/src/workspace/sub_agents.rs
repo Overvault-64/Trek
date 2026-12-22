@@ -220,13 +220,21 @@ impl Workspace {
             .rev()
             .take_while(|i| !matches!(i, Item::User { .. }))
             .filter_map(|i| match i {
-                Item::Tool { id, .. } => orch::task_of_row(id),
+                Item::Tool { id, status, .. } => Some((orch::task_of_row(id)?, status)),
                 _ => None,
             })
-            .filter_map(|child| match self.task_state(child) {
-                TaskState::Done => Some(true),
-                TaskState::Failed => Some(false),
-                _ => None,
+            .filter_map(|(child, status)| match self.thread(child) {
+                Some(_) => match self.task_state(child) {
+                    TaskState::Done => Some(true),
+                    TaskState::Failed => Some(false),
+                    _ => None,
+                },
+                // On another machine: as its row there says.
+                None => match status {
+                    ToolStatus::Done => Some(true),
+                    ToolStatus::Failed => Some(false),
+                    _ => None,
+                },
             });
         own.chain(trek).fold((0, 0), |(ok, bad), done| match done {
             true => (ok + 1, bad),
