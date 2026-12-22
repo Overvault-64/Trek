@@ -71,16 +71,64 @@ struct BotCharacterTests {
     }
 
     @Test func aBotWithoutACharacterHereKeepsItsOwnPicture() throws {
+        let link = HostLink(paired: PairedMac(address: "10.0.0.2:7420", token: "t", hostName: "Studio", hostId: "studio",
+                                              transport: .tls(.full(String(repeating: "ab", count: 32)))), backend: RecordingBackend())
         func bot(_ look: BotLook?) -> BotRow {
             BotRow(id: "b1", name: "Lead", platform: "trek", state: .working, words: "Working", on: true, unread: 2, look: look)
         }
-        let drawn = try #require(BotCharacter(bot(BotLook(character: "fox", dressed: true, wears: "Beanie", mood: .working)), size: 56))
+        let fox = BotLook(character: "fox", dressed: true, wears: "Beanie", mood: .working)
+        let drawn = try #require(BotCharacter(bot(fox), link: link, size: 56).figure)
         #expect(drawn.character == "fox" && drawn.dressed && drawn.mood == .working && drawn.unread == 2 && drawn.id == "b1")
         #expect(drawn.label == "Lead, Working")
-        #expect(BotCharacter(bot(BotLook(character: "fox", mood: .idle)), size: 56, spoken: false)?.label == nil)
-        // A character a newer computer names, and a bot from another platform.
-        #expect(BotCharacter(bot(BotLook(character: "owl", mood: .idle)), size: 56) == nil)
-        #expect(BotCharacter(bot(nil), size: 56) == nil)
+        #expect(BotCharacter(bot(BotLook(character: "fox", mood: .idle)), link: link, size: 56, spoken: false).figure?.label == nil)
+        // A character a newer computer names, and a bot from another platform: the same view
+        // draws the picture the computer sends.
+        #expect(BotCharacter(bot(BotLook(character: "owl", mood: .idle)), link: link, size: 56).figure == nil)
+        #expect(BotCharacter(bot(nil), link: link, size: 56).figure == nil)
+    }
+
+    // MARK: A row that comes back, and a big character's moves
+
+    @Test func aRowThatComesBackHasHowItLastStood() async throws {
+        let store = BotPoseStore.shared
+        let asleep = BotPoseKey(character: "frog", dressed: true, pose: .asleep, large: false)
+        store.hold(asleep)
+        for _ in 0..<400 where store.pictures[asleep] == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let picture = try #require(store.pictures[asleep])
+        store.release(asleep)
+        #expect(store.pictures[asleep] == nil, "nobody draws it: it isn't held decoded")
+        // The row comes back, in whatever pose: it has that picture to draw until its own is read.
+        let back = BotPoseKey(character: "frog", dressed: true, pose: .open, large: false)
+        #expect(store.last(for: back)?.key == asleep && store.last(for: back)?.picture == picture)
+        #expect(picture.image.cgImage?.width == 192)
+        // Not in other clothes, not another character, and not for a big one.
+        #expect(store.last(for: BotPoseKey(character: "frog", dressed: false, pose: .open, large: false)) == nil)
+        #expect(store.last(for: BotPoseKey(character: "owl", dressed: true, pose: .open, large: false)) == nil)
+        #expect(store.last(for: BotPoseKey(character: "frog", dressed: true, pose: .asleep, large: true)) == nil)
+    }
+
+    @Test func aBigOneBreathesAtTheComputersPace() {
+        let calm = BotBreath.of(.open)
+        #expect(calm == BotBreath(rate: 1.9, depth: 0.012) && calm == .of(.needsYou) && calm == .of(.thinking))
+        // A breath out and in takes about 3.3 s; slower and deeper asleep, quicker at work.
+        #expect(abs(calm.half * 2 - 3.307) < 0.001)
+        #expect(BotBreath.of(.asleep) == BotBreath(rate: 1.3, depth: 0.015))
+        #expect(BotBreath.of(.busy) == BotBreath(rate: 3.6, depth: 0.012))
+        #expect(BotFigure.big > 64 && BotFigure.big <= 116, "rows don't breathe; the top of a chat and a bot's page do")
+    }
+
+    @Test func theWaveLeansLessEachTimeAndEndsUpright() {
+        let leans = BotWave.leans
+        #expect(leans.count == 73 && leans.first == 0 && leans.last == 0)
+        // Never further than the room a raised paw has, and furthest at the start.
+        let furthest = leans.map(abs).max() ?? 0
+        #expect(furthest > 0.04 && furthest < 0.052)
+        #expect(leans.firstIndex { abs($0) == furthest }.map { $0 < 10 } == true)
+        // To one side, then the other.
+        #expect(leans.contains { $0 > 0.02 } && leans.contains { $0 < -0.02 })
+        // No step is a jump: under two points at a bot's page size.
+        #expect(zip(leans, leans.dropFirst()).allSatisfy { abs($0 - $1) * 124 < 2 })
+        #expect(BotWave.lean(at: -1) == 0 && BotWave.lean(at: BotWave.seconds + 1) == 0)
     }
 
     // MARK: The eyes' pace
@@ -161,10 +209,10 @@ struct BotCharacterTests {
         let clock = BotClock()
         var t = 10.0
         clock.now = { t }
-        clock.wake(at: t + BotCharacter.smile)
+        clock.wake(at: t + BotFigure.smile)
         let wait = try #require(clock.step())
-        #expect(abs(wait - BotCharacter.smile - 0.002) < 0.0001 && clock.passed == 0)
-        t += BotCharacter.smile + 0.002
+        #expect(abs(wait - BotFigure.smile - 0.002) < 0.0001 && clock.passed == 0)
+        t += BotFigure.smile + 0.002
         #expect(clock.step() == nil && clock.passed == 1)
         #expect(clock.step() == nil && clock.passed == 1)
     }

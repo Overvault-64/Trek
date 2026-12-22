@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Debug builds only (`-TrekGallery YES -TrekGalleryPage bots`): Trek's eight characters at the
 /// size of a list's row and at the size of a bot's page, plain or dressed, in each mood, for
-/// screenshots and design review. Left at rest they blink and glance; change the mood to see one
-/// pose give way to the next.
+/// screenshots and design review. Left at rest they blink and glance, and the big ones breathe;
+/// change the mood to see one pose give way to the next, and to Alert to see the big ones wave.
 struct BotGallery: View {
     static let moods: [BotMood] = [.idle, .thinking, .working, .alert, .happy, .sad, .resting]
     static let row: CGFloat = 56
@@ -59,7 +59,7 @@ struct BotGallery: View {
     }
 
     private func character(_ who: String, size: CGFloat) -> some View {
-        BotCharacter(character: who, dressed: dressed, mood: mood, unread: unread ? 1 : 0, size: size,
+        BotFigure(character: who, dressed: dressed, mood: mood, unread: unread ? 1 : 0, size: size,
                      id: "gallery-\(who)-\(Int(size))", label: "\(who.capitalized), \(mood.rawValue)")
     }
 

@@ -1,13 +1,53 @@
 import SwiftUI
 
+/// A bot's picture, wherever one is drawn: its character when it has one this app can draw
+/// (`BotFigure`), and otherwise the picture the computer sends for it, as for a bot from another
+/// platform or a character a newer computer names.
+struct BotCharacter: View {
+    var bot: BotRow
+    var link: HostLink
+    /// The side of its square, in points.
+    var size: CGFloat
+    /// Whether VoiceOver says its name and how it stands. Not beside text that says so already.
+    var spoken = true
+
+    init(_ bot: BotRow, link: HostLink, size: CGFloat, spoken: Bool = true) {
+        (self.bot, self.link, self.size, self.spoken) = (bot, link, size, spoken)
+    }
+
+    private var label: String? {
+        spoken ? [bot.name, bot.words].filter { !$0.isEmpty }.joined(separator: ", ") : nil
+    }
+
+    /// Its character, or nil when it has none this app can draw.
+    var figure: BotFigure? {
+        guard let look = bot.look, BotCast.all.contains(look.character) else { return nil }
+        return BotFigure(character: look.character, dressed: look.dressed == true, mood: look.mood, unread: bot.unread,
+                         size: size, id: bot.id, label: label)
+    }
+
+    var body: some View {
+        if let figure {
+            figure
+        } else {
+            BotAvatar(hash: bot.avatar, bot: bot.id, name: bot.name, link: link, size: size)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label ?? "")
+                .accessibilityAddTraits(.isImage)
+                .accessibilityHidden(label == nil)
+        }
+    }
+}
+
 /// One of Trek's characters, standing for a bot: its picture says how the bot stands. At rest it
 /// blinks and now and then glances aside, at the calm pace of the computer's Bots page; a change
-/// of pose is soft; as it finishes it smiles for a moment.
+/// of pose is soft; as it finishes it smiles for a moment. A big one (a bot's page, the top of
+/// its chat) also breathes, very slightly, and waves once as it comes to need you.
 ///
 /// It is still with Reduce Motion or Trek's own calm setting, while the app isn't in front, and
 /// out of view. It holds its pictures only while it's in view (`BotPoseStore`), and every
 /// character on screen moves on one clock (`BotClock`), not on a timer of its own.
-struct BotCharacter: View {
+struct BotFigure: View {
     /// `BotCast.all` names those there are pictures of.
     var character: String
     var dressed = false
@@ -28,6 +68,8 @@ struct BotCharacter: View {
     @State private var inView = true
     /// Until when it smiles, on the clock's time.
     @State private var smilesUntil: TimeInterval?
+    /// It came to need you while it stood here, and waves as that picture is drawn.
+    @State private var waves = false
     @Environment(\.scenePhase) private var phase
     @MotionAllowed private var motion
 
@@ -38,6 +80,8 @@ struct BotCharacter: View {
 
     /// How long it smiles as its work is done, as on the computer.
     static let smile: TimeInterval = 3.2
+    /// From this size on it's a big one: rows are smaller.
+    static let big: CGFloat = 96
 
     private var store: BotPoseStore { .shared }
     private var clock: BotClock { .shared }
@@ -45,6 +89,7 @@ struct BotCharacter: View {
     private var visible: Bool { appeared && inView }
     private var live: Bool { visible && phase == .active && motion }
     private var fit: CGFloat { BotCast.fit(character) }
+    private var isBig: Bool { size >= Self.big }
 
     private var pose: BotPose {
         if mood == .happy, let smilesUntil {
@@ -97,6 +142,7 @@ struct BotCharacter: View {
             } else if now != .happy {
                 smilesUntil = nil
             }
+            waves = now == .alert && live && isBig
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label ?? "")
@@ -105,21 +151,14 @@ struct BotCharacter: View {
     }
 
     private func picture(_ drawn: Drawn) -> some View {
-        Image(uiImage: drawn.picture.image)
-            .resizable()
-            .interpolation(.high)
+        let seed = BotEyes.seed(id)
+        // Eyes shut and open at once: the layers they're drawn on don't fade.
+        let eyes = drawn.key.pose == .open && blinks ? clock.eyes[seed].flatMap { store.pictures[key($0)] } : nil
+        return BotPortrait(picture: drawn.picture.image, eyes: eyes,
+                           breath: isBig && live ? BotBreath.of(drawn.key.pose) : nil,
+                           waves: waves && drawn.key.pose == .needsYou,
+                           turned: seed & 1 == 1)
             .frame(width: size, height: size)
-            .overlay(alignment: .topLeading) {
-                if drawn.key.pose == .open, blinks, let eyes = clock.eyes[BotEyes.seed(id)], let patch = store.pictures[key(eyes)] {
-                    Image(uiImage: patch.image)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: patch.rect.width * size, height: patch.rect.height * size)
-                        .offset(x: patch.rect.minX * size, y: patch.rect.minY * size)
-                        // Eyes shut and open at once: a fade would be a ghost.
-                        .transaction { $0.animation = nil }
-                }
-            }
     }
 
     /// Takes hold of the pictures it needs and lets go of the others.
@@ -128,13 +167,21 @@ struct BotCharacter: View {
         for key in needs.subtracting(held) { store.hold(key) }
         for key in held.subtracting(needs) { store.release(key) }
         held = needs
-        if !visible { drawn = nil }
+        if !visible {
+            drawn = nil
+            waves = false
+        }
         settle()
     }
 
     /// Draws the pose it's in once its picture is decoded: softly, when something stood there.
+    /// A row that comes back into view draws how it last stood until then, so it's never empty.
     private func settle() {
-        guard visible, drawn?.key != wanted, let picture = store.pictures[wanted] else { return }
+        guard visible, drawn?.key != wanted else { return }
+        guard let picture = store.pictures[wanted] else {
+            if drawn == nil, let last = store.last(for: wanted) { drawn = Drawn(key: last.key, picture: last.picture) }
+            return
+        }
         let next = Drawn(key: wanted, picture: picture)
         if drawn == nil || !live {
             drawn = next
@@ -157,18 +204,8 @@ struct BotCharacter: View {
         for key in held { store.release(key) }
         held = []
         drawn = nil
+        waves = false
         if let watched { clock.unwatch(watched) }
         watched = nil
-    }
-}
-
-extension BotCharacter {
-    /// `bot`'s character, or nil when it has none this app can draw: a bot from another
-    /// platform, or a character a newer computer names. Its own picture stands in then
-    /// (`BotAvatar`).
-    init?(_ bot: BotRow, size: CGFloat, spoken: Bool = true) {
-        guard let look = bot.look, BotCast.all.contains(look.character) else { return nil }
-        self.init(character: look.character, dressed: look.dressed == true, mood: look.mood, unread: bot.unread, size: size,
-                  id: bot.id, label: spoken ? [bot.name, bot.words].filter { !$0.isEmpty }.joined(separator: ", ") : nil)
     }
 }

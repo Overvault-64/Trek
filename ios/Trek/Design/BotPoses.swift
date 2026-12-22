@@ -18,7 +18,7 @@ nonisolated enum BotPose: String, CaseIterable, Sendable {
 
     /// How a bot stands for its mood. At rest it stands open, where it blinks and glances; with
     /// something new and nothing else going on it holds that out until its chat is opened. Happy
-    /// is a moment (`BotCharacter` shows it as the mood turns), not a way to stand.
+    /// is a moment (`BotFigure` shows it as the mood turns), not a way to stand.
     static func standing(mood: BotMood, unread: Int) -> BotPose {
         switch mood {
         case .thinking: .thinking
@@ -71,9 +71,9 @@ nonisolated struct BotPicture: Equatable, Sendable {
     var rect: CGRect
 }
 
-/// The decoded pictures of the characters on screen, and no others. A character holds what it
-/// draws while it's in view and lets go as it leaves; a picture nobody holds is dropped at once.
-/// Decoding is done off the main thread.
+/// The decoded pictures of the characters on screen, and no others but how each last stood in a
+/// row. A character holds what it draws while it's in view and lets go as it leaves; a picture
+/// nobody holds is dropped at once. Decoding is done off the main thread.
 @MainActor @Observable
 final class BotPoseStore {
     static let shared = BotPoseStore()
@@ -83,6 +83,9 @@ final class BotPoseStore {
     /// the front. What stands on screen stays.
     private(set) var eyesRest = false
     @ObservationIgnored private var holds: [BotPoseKey: Int] = [:]
+    /// How each character last stood at a row's size: eight small pictures at most, kept after
+    /// their rows have left, so a row that comes back has something to draw at once.
+    @ObservationIgnored private var rows: [String: (key: BotPoseKey, picture: BotPicture)] = [:]
     @ObservationIgnored private var decoding: Set<BotPoseKey> = []
     @ObservationIgnored private var watches: [NSObjectProtocol] = []
 
@@ -101,7 +104,21 @@ final class BotPoseStore {
     /// A character on screen draws `key`: decoded if it isn't yet. Each hold is let go once.
     func hold(_ key: BotPoseKey) {
         holds[key, default: 0] += 1
+        if let picture = pictures[key] { remember(key, picture) }
         load(key)
+    }
+
+    /// What to draw for `key` until its picture is read again: how this character last stood in
+    /// a row, in the same clothes. Nothing for a big one, which a row's picture would blur.
+    func last(for key: BotPoseKey) -> (key: BotPoseKey, picture: BotPicture)? {
+        guard !key.large, let last = rows[key.character], last.key.dressed == key.dressed else { return nil }
+        return last
+    }
+
+    private func remember(_ key: BotPoseKey, _ picture: BotPicture) {
+        // A smile is a moment, and the eyes aren't a character.
+        guard !key.large, !key.pose.isEyes, key.pose != .happy else { return }
+        rows[key.character] = (key, picture)
     }
 
     func release(_ key: BotPoseKey) {
@@ -132,7 +149,10 @@ final class BotPoseStore {
             let picture = await Task.detached(priority: .userInitiated) { BotPoseStore.decode(key) }.value
             decoding.remove(key)
             // Still wanted: it may have left the screen while it was read.
-            if let picture, holds[key] != nil, !(key.pose.isEyes && eyesRest) { pictures[key] = picture }
+            if let picture, holds[key] != nil, !(key.pose.isEyes && eyesRest) {
+                pictures[key] = picture
+                remember(key, picture)
+            }
         }
     }
 
@@ -237,6 +257,46 @@ nonisolated enum BotEyes {
         }
         return (.open, stretch - into)
     }
+}
+
+// MARK: A big character's moves
+
+/// How a big character breathes: a little taller and back, for as long as it stands there. The
+/// numbers are the computer's (`act` in crates/trek-app/src/bots/portrait.rs): about 1%, slower
+/// and deeper asleep, quicker at work.
+nonisolated struct BotBreath: Equatable, Sendable {
+    /// Its pace, in radians a second.
+    var rate: Double
+    /// How much taller it is at the top of a breath, as a share of its height.
+    var depth: Double
+
+    /// From breathed out to breathed in, in seconds.
+    var half: TimeInterval { .pi / rate }
+
+    static func of(_ pose: BotPose) -> BotBreath {
+        switch pose {
+        case .asleep: BotBreath(rate: 1.3, depth: 0.015)
+        case .busy: BotBreath(rate: 3.6, depth: 0.012)
+        default: BotBreath(rate: 1.9, depth: 0.012)
+        }
+    }
+}
+
+/// The wave of a character that has just come to need you: its paw is up in the picture, and it
+/// leans from its feet to one side and the other, less each time, as on the computer.
+nonisolated enum BotWave {
+    static let seconds = 2.4
+    /// Over the last of it, it comes back upright rather than stopping mid-lean.
+    static let settles = 0.4
+
+    /// How far the top of its head is to the side `at` seconds in, as a share of its height.
+    static func lean(at: TimeInterval) -> Double {
+        guard at > 0, at < seconds else { return 0 }
+        return 0.052 * sin(at * 7) * exp(-0.6 * at) * min(1, (seconds - at) / settles)
+    }
+
+    /// The whole wave, a thirtieth of a second apart: it starts and ends upright.
+    static var leans: [Double] { (0...72).map { lean(at: Double($0) / 30) } }
 }
 
 /// The one clock every character on screen shares. It sleeps until the next thing any of them
