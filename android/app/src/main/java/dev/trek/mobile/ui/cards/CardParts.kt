@@ -17,7 +17,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -490,8 +489,8 @@ fun CardHeader(h: HeaderSpec) {
                 // 20dp lines, as the design sets Inter 15.
                 Text(
                     // Up to six lines at the largest text sizes, as the iPhone's accessibility sizes.
-                    title, style = TrekType.inter(15f).copy(lineHeight = 20.sp), overflow = TextOverflow.Ellipsis,
-                    maxLines = if (LocalDensity.current.fontScale >= 1.5f) 6 else 2,
+                    title, style = TrekType.inter(15f, extraLine = 1.85f), overflow = TextOverflow.Ellipsis,
+                    maxLines = if (TrekType.scale >= 1.5f) 6 else 2,
                     modifier = Modifier.weight(1f).padding(vertical = 1.dp),
                 )
                 h.badge?.let { CardBadge(it) }

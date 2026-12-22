@@ -55,7 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -238,7 +237,7 @@ object MarkdownParser {
 fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.colors.text, size: Float = 16f) {
     val c = Trek.colors
     val blocks = remember(text) { MarkdownParser.blocks(text) }
-    val code = SpanStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium, fontSize = (size * 0.86f * TrekType.look.conversationScale.toFloat()).sp)
+    val code = SpanStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium, fontSize = TrekType.conversation(size).fontSize * 0.86f)
     val link = SpanStyle(color = c.link)
     val body = TrekType.conversation(size, extraLine = 3f).copy(color = color)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {

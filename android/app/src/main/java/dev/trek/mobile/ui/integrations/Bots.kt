@@ -37,6 +37,7 @@ import dev.trek.mobile.proto.MuseState
 import dev.trek.mobile.ui.Nav
 import dev.trek.mobile.ui.Places
 import dev.trek.mobile.ui.Screen
+import dev.trek.mobile.ui.form.Prose
 import dev.trek.mobile.ui.form.AfterTile
 import dev.trek.mobile.ui.form.Chevron
 import dev.trek.mobile.ui.form.Confirm
@@ -191,7 +192,7 @@ fun BotPage(model: AppModel, nav: Nav, hostId: String, botId: String) {
                     val c = Trek.colors
                     Text(bot.name, style = TrekType.title3, color = c.label)
                     Text(if (platform?.isTrek == true) "One of Trek's own" else "On ${platform?.name ?: bot.platform}", style = TrekType.footnote, color = c.muted)
-                    if (!bot.detail.isNullOrEmpty()) Text(bot.detail, style = TrekType.footnote, color = c.muted)
+                    if (!bot.detail.isNullOrEmpty()) Prose(bot.detail, style = TrekType.footnote, color = c.muted)
                 }
             }
         }

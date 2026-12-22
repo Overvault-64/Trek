@@ -232,7 +232,7 @@ class FormScope internal constructor(private val list: LazyListScope, private va
 }
 
 @Composable
-fun FooterText(text: String) = Text(text, style = TrekType.footnote, color = Trek.colors.sectionName)
+fun FooterText(text: String) = Prose(text, style = TrekType.footnote, color = Trek.colors.sectionName)
 
 /**
  * A page of a form: its title (large, or small in the bar with the machine under it), back, and

@@ -84,7 +84,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.trek.mobile.ui.theme.Trek
 
 /** Presses as Trek's do: a little smaller and dimmer while held. */
@@ -246,7 +245,7 @@ fun ProjectBadge(hue: Int, monogram: String, size: Dp = 18.dp, label: String? = 
         Text(
             monogram.take(2).uppercase(),
             color = Trek.colors.projectLetters,
-            style = TrekType.inter(size.value * 0.59f, FontWeight.Bold).copy(lineHeight = (size.value * 0.7f).sp),
+            style = TrekType.inter(size.value * 0.59f, FontWeight.Bold).let { it.copy(lineHeight = it.fontSize * 1.19f) },
             maxLines = 1,
         )
     }

@@ -12,6 +12,7 @@ import dev.trek.mobile.model.LookStore
 import dev.trek.mobile.model.MacLook
 import dev.trek.mobile.model.MapPrefs
 import dev.trek.mobile.model.TextSizeChoice
+import dev.trek.mobile.ui.form.lastTwoTogether
 import dev.trek.mobile.model.ThemeChoice
 import dev.trek.mobile.proto.ServerMessage
 import org.junit.Assert.assertEquals
@@ -25,6 +26,23 @@ class AppearanceTest {
         assertEquals(listOf("Night", "Lavender", "Glass"), AppIconChoice.entries.map { it.label })
         assertEquals(AppIconChoice.PAPER, AppIconChoice.of("paper"))
         assertEquals("one this version doesn't have", AppIconChoice.NIGHT, AppIconChoice.of("cream"))
+    }
+
+    /** What the iPhone's own pictures measure at Small, Medium, Default, Large and Larger. */
+    @Test fun eachTextStyleGrowsAsOnTheIPhone() {
+        fun points(size: Float) = TextSizeChoice.steps.map { it.sized(size) }
+        assertEquals("a title", listOf(32f, 33f, 34f, 36f, 38f), points(34f))
+        assertEquals("New thread", listOf(15f, 16f, 17f, 19f, 20f), points(17f))
+        assertEquals("a row's second line", listOf(14f, 14f, 15f, 17f, 18f), points(15f))
+        assertEquals("7 working", listOf(12f, 12f, 13f, 14f, 16f), points(13f))
+        assertEquals("a row's title isn't rounded", 17f * 26 / 22, TextSizeChoice.XX_LARGE.sized(17f, exact = true))
+        assertEquals("the phone's own setting decides", 34f, TextSizeChoice.SYSTEM.sized(34f))
+    }
+
+    @Test fun theLastWordOfHelpNeverStandsAlone() {
+        assertEquals("Checked steps and\u00A0sources", "Checked steps and sources".lastTwoTogether())
+        assertEquals("Not on now", "Not on now".lastTwoTogether())
+        assertEquals("", "".lastTwoTogether())
     }
 
     @Test fun whatIsPickedIsKeptAndShownAtOnce() {

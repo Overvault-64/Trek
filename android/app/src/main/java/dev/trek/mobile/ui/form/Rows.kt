@@ -77,6 +77,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -124,6 +126,17 @@ fun SettingsTile(icon: Int, tint: Color? = null) {
     }
 }
 
+/** Help under a row or a section. Its last word never stands alone on a line, as on the iPhone; what's read out and found is [text] itself. */
+@Composable
+fun Prose(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) =
+    Text(text.lastTwoTogether(), style = style, color = color, modifier = modifier.semantics { this.text = AnnotatedString(text) })
+
+/** A hard space before the last word, in more than a few words. */
+internal fun String.lastTwoTogether(): String {
+    val at = lastIndexOf(' ')
+    return if (at <= 0 || count { it == ' ' } < 3) this else replaceRange(at, at + 1, "\u00A0")
+}
+
 /** A row's label: its tile, what the row is, and a line under it saying more when that helps. */
 @Composable
 fun RowScope.SettingsLabel(title: String, subtitle: String? = null, icon: Int? = null, tint: Color? = null, enabled: Boolean = true, ink: Color? = null) {
@@ -134,14 +147,14 @@ fun RowScope.SettingsLabel(title: String, subtitle: String? = null, icon: Int? =
     }
     Column(Modifier.weight(1f).alpha(if (enabled) 1f else 0.4f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(title, style = TrekType.body, color = ink ?: c.text)
-        subtitle?.let { Text(it, style = TrekType.footnote, color = c.muted) }
+        subtitle?.let { Prose(it, style = TrekType.footnote, color = c.muted) }
     }
 }
 
 /** A row's words and its value: at the end, or under the words where the text is large, as the iPhone's `SettingsValueRow`. */
 @Composable
 fun RowScope.WithValue(value: @Composable () -> Unit, indent: Dp = 0.dp, label: @Composable RowScope.() -> Unit) {
-    if (LocalDensity.current.fontScale >= LARGE_TEXT) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (TrekType.scale >= LARGE_TEXT) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, content = label)
         Box(Modifier.padding(start = indent)) { value() }
     } else {
@@ -179,7 +192,7 @@ fun RowsScope.link(title: String, subtitle: String? = null, icon: Int? = null, k
 
 /** Words on a row. */
 fun RowsScope.words(text: String, key: Any? = null, color: @Composable () -> Color = { Trek.colors.muted }, style: TextStyle = TrekType.body, tag: String? = null) =
-    row(key, tag = tag) { Text(text, style = style, color = color()) }
+    row(key, tag = tag) { Prose(text, style = style, color = color()) }
 
 /** A row that does something, in the ink (or in red, when it removes something). `busy` spins at its end; `opens`: it opens a page. */
 fun RowsScope.action(

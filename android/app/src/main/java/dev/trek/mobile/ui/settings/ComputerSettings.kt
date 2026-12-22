@@ -30,6 +30,7 @@ import dev.trek.mobile.proto.SettingsChange
 import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.ui.Nav
 import dev.trek.mobile.ui.Places
+import dev.trek.mobile.ui.form.Prose
 import dev.trek.mobile.ui.form.Checkmark
 import dev.trek.mobile.ui.form.FormPage
 import dev.trek.mobile.ui.form.FormScope
@@ -176,7 +177,7 @@ fun HandHoldingPage(model: AppModel, nav: Nav, hostId: String) {
                 row(a.wire, onClick = { model.changeSettings(hostId, SettingsChange(defaultAccess = a)); nav.pop() }, tag = "access-${a.wire}", pick = if (on) Pick.One else Pick.NotThisOne) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(a.label, style = TrekType.body, color = Trek.colors.text)
-                        Text(a.help, style = TrekType.footnote, color = Trek.colors.muted)
+                        Prose(a.help, style = TrekType.footnote, color = Trek.colors.muted)
                     }
                     if (on) Checkmark(null, Trek.colors.text, 20.dp)
                 }

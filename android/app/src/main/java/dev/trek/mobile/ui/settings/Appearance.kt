@@ -45,7 +45,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppIconChoice
@@ -167,7 +166,8 @@ private fun RowsScope.lookRow(look: Look, title: String, detail: String, on: Boo
             Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     title, color = c.text,
-                    style = TrekType.body.copy(fontFamily = look.uiFont.family, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = (17 * look.uiFont.line).sp),
+                    // Each theme's own face, at the size it has whatever theme is on.
+                    style = TrekType.mono(17f, FontWeight.SemiBold).let { it.copy(fontFamily = look.uiFont.family, lineHeight = it.fontSize * look.uiFont.line) },
                 )
                 Text(detail, style = TrekType.footnote, color = c.muted)
             }

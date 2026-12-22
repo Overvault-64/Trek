@@ -276,9 +276,9 @@ fun BoxScope.BottomFade(height: Dp, ground: Color = Trek.colors.window) {
     )
 }
 
-/** The same size whatever the text size: a tab bar's words don't grow on the iPhone. */
+/** Set at [points], whatever the text size: a tab bar's words don't grow on the iPhone. */
 @Composable
-private fun TextStyle.fixed(): TextStyle = LocalDensity.current.fontScale.let { copy(fontSize = fontSize / it, lineHeight = lineHeight / it) }
+private fun TextStyle.fixedAt(points: Float): TextStyle = with(LocalDensity.current) { copy(fontSize = points.dp.toSp(), lineHeight = (points * 1.21f).dp.toSp()) }
 
 /** A tab's symbol, in the iPhone's points. */
 private const val TabSymbol = 22.5f
@@ -310,8 +310,10 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
             // short of the bar's ends. The bar draws it, behind every tab: it reaches under its neighbours.
             .drawBehind {
                 val each = size.width / Tab.entries.size
-                val left = (if (tab == Tab.entries.first()) 8.dp else 7.dp).toPx()
-                val right = (if (tab == Tab.entries.last()) 8.dp else 7.dp).toPx()
+                // The longest name's is wider yet.
+                val beside = if (tab == Tab.Basecamp) 12.5.dp else 7.dp
+                val left = (if (tab == Tab.entries.first()) 8.dp else beside).toPx()
+                val right = (if (tab == Tab.entries.last()) 8.dp else beside).toPx()
                 val at = if (layoutDirection == LayoutDirection.Rtl) Tab.entries.lastIndex - tab.ordinal else tab.ordinal
                 drawRoundRect(
                     if (c.dark) c.window.copy(alpha = 0.85f) else c.text.copy(alpha = 0.08f), Offset(each * at - left, 0f),
@@ -342,18 +344,21 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
                     Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
                         Icon(painterResource(t.icon), null, tint = c.label, modifier = Modifier.requiredSize(sym(TabSymbol, t.factor)))
                         if (t == Tab.Threads && needsYou > 0) {
+                            // The badge does grow, from its top left corner, and never shrinks.
+                            val more = (TrekType.grown(12f) - 12f).coerceAtLeast(0f)
+                            val high = 18.dp + (more * 1.3f).dp
                             Text(
                                 if (needsYou > 99) "99+" else "$needsYou",
-                                style = TrekType.inter(12f, FontWeight.Medium).fixed(), color = Color.White,
+                                style = TrekType.inter(12f, FontWeight.Medium).fixedAt(12f + more * 0.9f), color = Color.White,
                                 textAlign = TextAlign.Center,
                                 // The tab's own description says the count: the badge isn't read twice.
                                 modifier = Modifier.clearAndSetSemantics {}.align(Alignment.TopStart).offset(x = sym(TabSymbol, t.factor) - 3.dp, y = (-5).dp)
-                                    .clip(CircleShape).background(Badge).height(18.dp).widthIn(min = 18.dp).padding(horizontal = 5.dp).wrapContentHeight(),
+                                    .clip(CircleShape).background(Badge).height(high).widthIn(min = high).padding(horizontal = 5.dp).wrapContentHeight(),
                             )
                         }
                     }
                     Spacer(Modifier.height(2.dp))
-                    Text(t.label, style = TrekType.inter(10f, if (chosen) FontWeight.SemiBold else FontWeight.Medium).copy(letterSpacing = 0.2.sp).fixed(), color = c.label, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+                    Text(t.label, style = TrekType.inter(10f, if (chosen) FontWeight.SemiBold else FontWeight.Medium).copy(letterSpacing = 0.2.sp).fixedAt(10f * Trek.drawn.look.uiScale.toFloat()), color = c.label, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
                 }
             }
         }
@@ -405,7 +410,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
                     .testTag("waiting"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(painterResource(R.drawable.ic_hand_raised_fill), null, tint = c.emberInk, modifier = Modifier.size(sym(13f)))
+                Icon(painterResource(R.drawable.ic_hand_raised_fill), null, tint = c.emberInk, modifier = Modifier.size(sym(TrekType.grown(13f))))
                 Text("${waiting.size}", style = TrekType.inter(13f, FontWeight.SemiBold), color = c.emberInk, modifier = Modifier.clearAndSetSemantics {})
             }
             DropdownMenu(choosing, onDismissRequest = { choosing = false }, containerColor = c.raised) {

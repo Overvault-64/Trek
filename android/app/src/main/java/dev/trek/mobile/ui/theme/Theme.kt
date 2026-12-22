@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -45,6 +46,7 @@ import dev.trek.mobile.model.Look
 import dev.trek.mobile.model.LookColors
 import dev.trek.mobile.model.LookStore
 import dev.trek.mobile.model.MapPrefs
+import dev.trek.mobile.model.TextSizeChoice
 import dev.trek.mobile.model.ThemeChoice
 
 /**
@@ -196,24 +198,46 @@ object TrekType {
     private val trim = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
     /** The look whose faces and sizes text takes ([TrekTheme] sets it). */
     internal var look by mutableStateOf(Look.Trek)
+    /** The text size picked in Settings › Appearance ([TrekTheme] sets it). */
+    internal var step by mutableStateOf(TextSizeChoice.SYSTEM)
 
-    private fun face(face: Look.Face, size: Float, weight: FontWeight, extraLine: Float) = TextStyle(
-        fontFamily = face.family, fontWeight = weight, fontSize = size.sp, lineHeight = (size * face.line + extraLine).sp,
-        lineHeightStyle = trim, platformStyle = PlatformTextStyle(includeFontPadding = false),
-    )
+    /** The phone's own density and text scale ([TrekTheme] sets it), in dialogs and menus too. */
+    internal var density by mutableStateOf(Density(1f))
+
+    /** A symbol's points where it grows with words of its size, up to where the iPhone's bars stop. */
+    @Composable
+    fun grown(points: Float): Float =
+        if (step == TextSizeChoice.SYSTEM) points * scale.coerceIn(1f, 21f / 17) else step.sized(points)
+
+    /** How large text runs: what's picked in Trek, else the phone's own setting. */
+    val scale: Float @Composable get() = step.scale ?: LocalDensity.current.fontScale
+
+    private fun face(face: Look.Face, points: Float, look: Double, weight: FontWeight, extraLine: Float, exact: Boolean = false): TextStyle {
+        val grown = step.sized(points, exact)
+        val size = grown * look.toFloat()
+        return TextStyle(
+            fontFamily = face.family, fontWeight = weight, fontSize = sp(size), lineHeight = sp(size * face.line + extraLine * grown / points),
+            lineHeightStyle = trim, platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+    }
+
+    /** [size] points on the phone's own scale; with a text size picked in Trek, exactly those. */
+    private fun sp(size: Float): TextUnit = if (step == TextSizeChoice.SYSTEM) size.sp else with(density) { size.dp.toSp() }
     /** The interface's face: Inter in Trek's own look. */
     fun inter(size: Float, weight: FontWeight = FontWeight.Normal, extraLine: Float = 0f) =
-        face(look.uiFont, size * look.uiScale.toFloat(), weight, extraLine)
+        face(look.uiFont, size, look.uiScale, weight, extraLine)
     /** The conversation's (messages and answers): Journal's serif. */
     fun conversation(size: Float, weight: FontWeight = FontWeight.Normal, extraLine: Float = 0f) =
-        face(look.conversationFont, size * look.conversationScale.toFloat(), weight, extraLine)
+        face(look.conversationFont, size, look.conversationScale, weight, extraLine)
     /** Code, paths and commands: the same face and size in every look. */
-    fun mono(size: Float, weight: FontWeight = FontWeight.Normal) = face(Look.Face.MONO, size, weight, 0f)
+    fun mono(size: Float, weight: FontWeight = FontWeight.Normal) = face(Look.Face.MONO, size, 1.0, weight, 0f)
 
-    val largeTitle get() = inter(34f, FontWeight.Bold).copy(letterSpacing = (-0.4).sp)
+    val largeTitle get() = inter(34f, FontWeight.Bold)
     val title get() = inter(28f, FontWeight.SemiBold).copy(letterSpacing = (-0.5).sp)
     val title3 get() = inter(20f, FontWeight.SemiBold)
     val headline get() = inter(17f, FontWeight.SemiBold)
+    /** A thread's title in a list: the iPhone doesn't round what it grows to. */
+    fun rowTitle(weight: FontWeight) = face(look.uiFont, 17f, look.uiScale, weight, 0f, exact = true)
     val body get() = inter(17f)
     /** Messages and answers in the transcript. */
     val message get() = conversation(16f, extraLine = 3f)
@@ -271,6 +295,7 @@ fun TrekTheme(looks: LookStore? = null, content: @Composable () -> Unit) {
     val system = isSystemInDarkTheme()
     val dark = when (appearance.theme) { ThemeChoice.SYSTEM -> system; ThemeChoice.DARK -> true; ThemeChoice.LIGHT -> false }
     if (TrekType.look != drawn.look) TrekType.look = drawn.look
+    if (TrekType.step != appearance.textSize) TrekType.step = appearance.textSize
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     // Pictures and icons have a night version too: they follow what was chosen, not the phone.
@@ -283,9 +308,7 @@ fun TrekTheme(looks: LookStore? = null, content: @Composable () -> Unit) {
         }
     }
     val density = LocalDensity.current
-    val sized = remember(density, appearance.textSize) {
-        appearance.textSize.scale?.let { Density(density.density, it) } ?: density
-    }
+    if (TrekType.density != density) TrekType.density = density
     SystemBars(dark)
     val t = remember(drawn.look, dark) { TrekColors.of(drawn.colors, dark) }
     val scheme = if (dark) {
@@ -306,7 +329,7 @@ fun TrekTheme(looks: LookStore? = null, content: @Composable () -> Unit) {
         )
     }
     CompositionLocalProvider(
-        LocalContext provides shown.first, LocalConfiguration provides shown.second, LocalDensity provides sized,
+        LocalContext provides shown.first, LocalConfiguration provides shown.second,
         LocalTrek provides t, LocalDrawn provides drawn,
         LocalCalm provides (appearance.calm || drawn.look.motion == Look.Motion.STILL),
         LocalCompact provides (appearance.compact || drawn.look.density == Look.Density.COMPACT),

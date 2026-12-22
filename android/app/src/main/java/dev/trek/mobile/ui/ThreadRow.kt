@@ -33,7 +33,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -48,7 +47,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.Clock
 import dev.trek.mobile.model.HostThread
@@ -133,7 +131,7 @@ fun ThreadRow(
         contentAlignment = Alignment.CenterStart,
     ) {
         when {
-            LocalDensity.current.fontScale >= LARGE_TEXT -> LargeRow(t, state, showsProject, machine, kind)
+            TrekType.scale >= LARGE_TEXT -> LargeRow(t, state, showsProject, machine, kind)
             compact -> CompactRow(t, state, showsProject, machine, kind)
             state.says -> TwoLines(t, state, showsProject, machine)
             else -> OneLine(t, state, showsProject, machine, kind)
@@ -146,7 +144,7 @@ private fun Title(t: ThreadSummary, state: RowState, modifier: Modifier = Modifi
     val c = Trek.colors
     Text(
         t.title.ifEmpty { "New thread" },
-        style = TrekType.inter(17f, if (t.unseen) FontWeight.SemiBold else FontWeight.Normal),
+        style = TrekType.rowTitle(if (t.unseen) FontWeight.SemiBold else FontWeight.Normal),
         // Read, idle, nothing to say: its title steps back.
         color = if (!state.says && !t.unseen) c.text.copy(alpha = 0.72f) else c.text,
         maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = modifier,
@@ -278,7 +276,7 @@ private fun Standing(t: ThreadSummary, state: RowState, showsProject: Boolean, m
                     if (reason != null) {
                         append(" · ")
                         // A command still running in the background, in code's face.
-                        if (state.words == "Running") withStyle(SpanStyle(fontFamily = JetBrainsMono, fontSize = 13.sp)) { append(reason) } else append(reason)
+                        if (state.words == "Running") withStyle(SpanStyle(fontFamily = JetBrainsMono, fontSize = TrekType.mono(13f).fontSize)) { append(reason) } else append(reason)
                     }
                 },
                 style = TrekType.subheadline, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,

@@ -37,6 +37,7 @@ import dev.trek.mobile.proto.BotRole
 import dev.trek.mobile.ui.Nav
 import dev.trek.mobile.ui.Places
 import dev.trek.mobile.ui.Screen
+import dev.trek.mobile.ui.form.Prose
 import dev.trek.mobile.ui.form.Checkmark
 import dev.trek.mobile.ui.form.FormPage
 import dev.trek.mobile.ui.form.Pick
@@ -114,7 +115,7 @@ fun HireBotPage(model: AppModel, nav: Nav, hostId: String) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(r.title, style = TrekType.body, color = c.text)
-                        Text(r.blurb, style = TrekType.footnote, color = c.muted)
+                        Prose(r.blurb, style = TrekType.footnote, color = c.muted)
                     }
                     if (on) Checkmark(null, c.done, 20.dp)
                 }

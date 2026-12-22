@@ -4,6 +4,8 @@ import dev.trek.mobile.proto.wireJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** The phone's own appearance settings (Settings › Appearance), kept on the phone. */
 object AppearanceKey {
@@ -115,6 +117,26 @@ enum class TextSizeChoice(val key: String, val label: String, val scale: Float?)
     companion object {
         val steps = listOf(SMALL, MEDIUM, LARGE, X_LARGE, XX_LARGE)
         fun of(key: String?): TextSizeChoice = entries.firstOrNull { it.key == key } ?: SYSTEM
+
+        /** iOS's text styles: each one's points at Default, and its line's height at each of [steps]. */
+        private val lines = listOf(
+            34 to listOf(39, 40, 41, 43, 46), 28 to listOf(32, 33, 34, 37, 39), 22 to listOf(25, 26, 28, 30, 32), 20 to listOf(23, 24, 25, 28, 30),
+            17 to listOf(20, 21, 22, 24, 26), 16 to listOf(19, 20, 21, 23, 25), 15 to listOf(18, 19, 20, 22, 24), 13 to listOf(16, 16, 18, 20, 22),
+            12 to listOf(13, 13, 16, 19, 21), 11 to listOf(13, 13, 13, 18, 20),
+        )
+    }
+
+    /**
+     * Text of [size] points at this step, as the iPhone sets it: it grows as its style's line does, so
+     * small words grow more than a title, to a whole point unless [exact]. [size] itself where the
+     * phone's own setting decides.
+     */
+    fun sized(size: Float, exact: Boolean = false): Float {
+        val step = steps.indexOf(this)
+        if (step < 0 || this == LARGE) return size
+        val line = lines.minBy { abs(it.first - size) }.second
+        val grown = size * line[step] / line[2]
+        return if (exact) grown else grown.roundToInt().toFloat()
     }
 }
 

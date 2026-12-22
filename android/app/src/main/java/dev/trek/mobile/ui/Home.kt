@@ -395,7 +395,7 @@ private fun Chevron(folded: Boolean) {
     val turn by animateFloatAsState(if (folded) -90f else 0f, label = "fold")
     Icon(
         painterResource(R.drawable.lucide_chevron_down), null, tint = Trek.colors.muted.copy(alpha = 0.8f),
-        modifier = Modifier.size(19.dp).graphicsLayer { rotationZ = turn },
+        modifier = Modifier.size((TrekType.grown(12f) * 19f / 12f).dp).graphicsLayer { rotationZ = turn },
     )
 }
 
