@@ -193,7 +193,12 @@ class FormScope internal constructor(private val list: LazyListScope, private va
     }
 
     /** Anything between sections, as wide as the page. */
-    fun free(key: Any, content: @Composable () -> Unit) = list.item(key, "free") { content() }
+    fun free(key: Any, content: @Composable () -> Unit) {
+        // What follows is no longer the page's first section.
+        sections += 1
+        footerBefore = false
+        list.item(key, "free") { content() }
+    }
 
     @Composable
     private fun Ground(row: FormRow, first: Boolean, last: Boolean) {

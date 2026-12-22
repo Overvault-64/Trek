@@ -17,6 +17,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -102,7 +103,8 @@ val AfterSymbol = 16.dp + 24.dp + 16.dp
 /** That symbol, with the room before the words. */
 @Composable
 fun LabelSymbol(icon: Int, tint: Color) {
-    Box(Modifier.padding(end = 16.dp).width(24.dp), contentAlignment = Alignment.Center) {
+    // Drawn over its box's edges, so it makes no row higher than its words do.
+    Box(Modifier.padding(end = 16.dp).size(width = 24.dp, height = 22.dp), contentAlignment = Alignment.Center) {
         Icon(painterResource(icon), null, tint = tint, modifier = Modifier.requiredSize(25.dp))
     }
 }
@@ -316,6 +318,7 @@ fun RowsScope.mainButton(title: String, busy: Boolean = false, enabled: Boolean 
         Box(
             Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()
                 .clip(CircleShape).background(if (enabled) c.text else c.text.copy(alpha = 0.4f))
+                .then(if (enabled) Modifier else Modifier.border(0.5.dp, c.glassRim, CircleShape))
                 .clickable(source, null, enabled && !busy, role = Role.Button, onClick = onClick)
                 .then(if (tag != null) Modifier.testTag(tag) else Modifier).heightIn(min = 52.dp).padding(horizontal = 20.dp),
             contentAlignment = Alignment.Center,

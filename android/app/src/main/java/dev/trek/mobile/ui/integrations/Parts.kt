@@ -225,7 +225,6 @@ fun GlassWord(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
     val source = remember { MutableInteractionSource() }
     Box(
         modifier.pressable(source).glass(CircleShape, onCard = true)
-            .then(if (on) Modifier.background(c.text.copy(alpha = 0.12f)) else Modifier)
             .clickable(source, null, role = Role.Button, onClick = onClick).semantics { if (on) selected = true }.padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, style = style, color = c.text, maxLines = 1) }
