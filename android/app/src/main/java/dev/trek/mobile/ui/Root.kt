@@ -33,8 +33,8 @@ import dev.trek.mobile.model.ThreadSections
 import dev.trek.mobile.proto.RunState
 
 /**
- * The app's screens. A plain stack over two tabs, Threads and Settings: a phone remote doesn't
- * need more navigation than this.
+ * The app's screens: a stack over the five tabs, as on the iPhone. A screen that isn't one of
+ * these is a [Place], named in Places.kt, so a new screen needs no change here.
  */
 sealed interface Screen {
     data object Home : Screen
@@ -43,6 +43,19 @@ sealed interface Screen {
     data object NewThread : Screen
     data class Thread(val key: String) : Screen
     data class Note(val hostId: String, val noteId: String) : Screen
+    /** A screen pushed by name ([Places]), with an optional argument (an id). */
+    data class Place(val route: String, val arg: String? = null) : Screen
+}
+
+/** What a screen can do to move around. Every screen gets one; none needs Root for it. */
+interface Nav {
+    fun push(screen: Screen)
+    fun pop()
+    fun openThread(key: String) = push(Screen.Thread(key))
+    fun newThread() = push(Screen.NewThread)
+    fun place(route: String, arg: String? = null) = push(Screen.Place(route, arg))
+    /** Switches tab and goes back to it (as from a result that belongs to another tab). */
+    fun tab(to: Tab)
 }
 
 @Composable
@@ -65,6 +78,13 @@ fun TrekRoot(model: AppModel) {
     fun home() { go(listOf(Screen.Home)) }
 
     var tab by rememberSaveable { mutableStateOf(Tab.Threads) }
+    val nav = remember {
+        object : Nav {
+            override fun push(screen: Screen) = push(screen)
+            override fun pop() = pop()
+            override fun tab(to: Tab) { home(); tab = to }
+        }
+    }
 
     // Screens slide, and Android's predictive back drags the screen under into view while the
     // finger moves: let go past the line and the top one goes, or back out and it stays.
@@ -90,6 +110,7 @@ fun TrekRoot(model: AppModel) {
     fun ScreenBody(screen: Screen) = when (screen) {
         is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::pop)
         is Screen.Note -> NoteScreen(model, screen.hostId, screen.noteId, onBack = ::pop)
+        is Screen.Place -> PlaceBody(model, screen, nav)
         Screen.Home -> if (welcome) {
             WelcomeScreen(onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads })
         } else {
@@ -103,10 +124,10 @@ fun TrekRoot(model: AppModel) {
                             ui, model.notices, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake,
                             usage = { UsageButton(model) },
                         )
-                        Tab.Basecamp -> BasecampScreen(model, onOpen = { push(Screen.Thread(it)) }, onNewThread = { push(Screen.NewThread) })
+                        Tab.Basecamp -> BasecampScreen(model, onOpen = { push(Screen.Thread(it)) }, onNewThread = { push(Screen.NewThread) }, nav = nav)
                         Tab.Notes -> NotesScreen(model, onOpen = { h, n -> push(Screen.Note(h, n)) })
                         Tab.Search -> SearchScreen(model, onOpen = { push(Screen.Thread(it)) })
-                        Tab.Settings -> SettingsScreen(ui, model, onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) })
+                        Tab.Settings -> SettingsScreen(ui, model, onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) }, nav = nav)
                     }
                 }
                 BottomFade(TabBarRoom + NewThreadRoom)
@@ -129,7 +150,8 @@ fun TrekRoot(model: AppModel) {
     val screenTransition = rememberTransition(screens, label = "screen")
     screenTransition.AnimatedContent(
         transitionSpec = {
-            val inward = depth(targetState) - depth(initialState)
+            // Deeper in the stack slides in from the right; a screen that left the stack slides back.
+            val inward = if (initialState !in stack) -1 else stack.indexOf(targetState) - stack.indexOf(initialState)
             when {
                 still || inward == 0 -> fadeIn(tween(160)) togetherWith fadeOut(tween(120))
                 // A screen opens from the right over the one it came from, as on the iPhone.
@@ -156,12 +178,11 @@ fun TrekRoot(model: AppModel) {
 private fun screenKey(s: Screen) = when (s) {
     is Screen.Thread -> "Thread:" + s.key
     is Screen.Note -> "Note:" + s.hostId + "/" + s.noteId
+    is Screen.Place -> "Place:" + s.route + (s.arg?.let { "/$it" } ?: "")
     else -> s.javaClass.simpleName
 }
 
 /** How deep a screen sits: the tabs at the bottom, everything else one step in. */
-private fun depth(s: Screen) = if (s == Screen.Home) 0 else 1
-
 private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Screen>, List<String>>(
     save = { list -> list.map(::screenKey) },
     restore = { names ->
@@ -173,6 +194,7 @@ private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scre
                 "NewThread" -> Screen.NewThread
                 else -> when {
                     it.startsWith("Thread:") -> Screen.Thread(it.removePrefix("Thread:"))
+                    it.startsWith("Place:") -> it.removePrefix("Place:").split('/', limit = 2).let { p -> Screen.Place(p[0], p.getOrNull(1)) }
                     it.startsWith("Note:") -> it.removePrefix("Note:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (h, n) -> Screen.Note(h, n) }
                     else -> null
                 }

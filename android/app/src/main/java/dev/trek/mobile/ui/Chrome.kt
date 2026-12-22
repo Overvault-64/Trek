@@ -10,6 +10,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -123,6 +131,43 @@ fun BoxScope.TopGround(
         Row(
             Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing,
+        )
+    }
+}
+
+/**
+ * A screen pushed over the tabs, as a NavigationStack page on the iPhone: a back button, the
+ * large title as the list's first row (small in the bar once it scrolls away), and the list.
+ */
+@Composable
+fun PushedScreen(
+    title: String,
+    onBack: () -> Unit,
+    largeTitle: Boolean = true,
+    trailing: @Composable RowScope.() -> Unit = {},
+    state: LazyListState = rememberLazyListState(),
+    content: LazyListScope.() -> Unit,
+) {
+    val c = Trek.colors
+    val density = LocalDensity.current
+    val under by remember { derivedStateOf { state.canScrollBackward } }
+    val small by remember {
+        derivedStateOf { !largeTitle || state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > with(density) { 36.dp.toPx() } }
+    }
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Box(Modifier.fillMaxSize().background(c.window)) {
+        LazyColumn(
+            Modifier.fillMaxSize(), state = state,
+            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + 32.dp),
+        ) {
+            if (largeTitle) item(key = "title") { LargeTitle(title) }
+            content()
+        }
+        TopGround(
+            under = under, title = title, showTitle = small,
+            leading = { GlassCircle(R.drawable.lucide_chevron_left, "Back", onBack, Modifier.testTag("back")) },
+            trailing = trailing,
         )
     }
 }

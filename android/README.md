@@ -43,6 +43,34 @@ emulator, the computer is also reachable at `10.0.2.2`.
 | `store/` | Pairings and the device id, sealed with an Android Keystore key, left out of backups |
 | `model/` | The app's state: every paired computer's threads, merged |
 | `ui/` | Compose screens and Trek's colours (docs/COLOUR.md) |
+| `demo/` | The demo: a pretend computer with made-up threads, answering as the real one does (`HostLink`) |
+
+The iPhone app (`ios/Trek`) is the reference: each screen here does what its Swift does.
+
+## Shared parts
+
+Use these rather than drawing your own, so every screen matches.
+
+| iPhone (`ios/Trek/Design`) | Android (`ui/`) |
+|---|---|
+| `Theme.swift`: colours, type | `theme/Theme.kt`: `Trek.colors`, `TrekType` (Inter, JetBrains Mono) |
+| `ScreenChrome.swift`: bars, fades, titles | `Chrome.kt`: `TopGround`, `LargeTitle`, `BottomFade`, `PushedScreen` |
+| The tab bar and its accessory | `Chrome.kt`: `TabBar`, `NewThreadPill` |
+| Glass, buttons | `Components.kt`: `Modifier.glass`, `pressable`, `EmberButton`, `InkButton`, `QuietButton`, `GlassCircle` |
+| Inset-grouped sections and rows | `Components.kt`: `GroupSection`, `IconRow`, `Hairline`, `Card`, `SectionLabel` |
+| `AgentGlyph`, `ProjectBadge`, `BeaconDot`, `DiffStat` | `Components.kt`: `AgentLogo`, `ProjectBadge`, `StatusDot`, `DiffStat` |
+| `FileChip` | `Steps.kt`: `FileChip` |
+| Toasts, haptics | `Chrome.kt`: `Toasts`, `Haptics` |
+
+Icons are Lucide, as on the iPhone, converted to vector drawables (`res/drawable/lucide_*.xml`).
+
+## Adding a screen
+
+A screen pushed over the tabs is a `Screen.Place`: give it a name in `ui/Places.kt`, a line in
+`PlaceBody`, and draw it in its own file with `PushedScreen`. Screens move with the `Nav` they're
+given (`nav.place(...)`, `nav.openThread(...)`, `nav.pop()`), so none needs a change in `Root.kt`.
+Bots and Study open from Basecamp (`BasecampPlaceRows`), Connections from Settings, as on the
+iPhone.
 
 ## Security
 

@@ -266,7 +266,7 @@ fun ChangesCard(files: List<ChangedFile>, project: String? = null) {
             )
             if (added + removed > 0) {
                 Text(" · ", style = TrekType.caption, color = c.muted)
-                DiffCounts(added, removed, 12f)
+                DiffStat(added, removed, 12f)
             }
         }
         HorizontalDivider(thickness = 0.5.dp, color = c.text.copy(alpha = 0.07f))
@@ -331,21 +331,8 @@ private fun ChangedRow(f: ChangedFile, indent: Boolean) {
                 )
             }
         }
-        if (f.binary) Text("binary", style = TrekType.caption, color = c.muted) else DiffCounts(f.added, f.removed, 12f)
+        if (f.binary) Text("binary", style = TrekType.caption, color = c.muted) else DiffStat(f.added, f.removed, 12f)
     }
-}
-
-@Composable
-private fun DiffCounts(added: Int, removed: Int, size: Float) {
-    val c = Trek.colors
-    Text(
-        buildAnnotatedString {
-            withStyle(SpanStyle(color = if (added == 0) c.muted.copy(alpha = 0.6f) else c.additions)) { append("+$added") }
-            withStyle(SpanStyle(color = c.muted.copy(alpha = 0.6f))) { append(" / ") }
-            withStyle(SpanStyle(color = if (removed == 0) c.muted.copy(alpha = 0.6f) else c.deletions)) { append("−$removed") }
-        },
-        style = TrekType.mono(size),
-    )
 }
 
 /** How full the context is, as a ring: ink, then caution past 75%, red past 90%. */

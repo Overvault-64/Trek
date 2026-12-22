@@ -61,7 +61,7 @@ import dev.trek.mobile.ui.theme.TrekType
  * computer, and what the app is.
  */
 @Composable
-fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () -> Unit) {
+fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () -> Unit, nav: Nav? = null) {
     val c = Trek.colors
     var unpairing by remember { mutableStateOf<HostUi?>(null) }
     val list = rememberLazyListState()
@@ -81,7 +81,7 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
             item("title") { LargeTitle("Settings") }
             item("header") { Header(ui) }
             item("computers") {
-                Group("Computers") {
+                GroupSection("Computers") {
                     if (ui.hosts.isEmpty()) {
                         Text("No computer paired yet.", style = TrekType.subheadline, color = c.muted, modifier = Modifier.padding(16.dp))
                     }
@@ -94,17 +94,28 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
                 }
             }
             item("add") {
-                Group("Add a computer") {
-                    SettingsRow(R.drawable.lucide_scan_qr_code, "Scan pairing code", "Open Trek on your computer to show one", onClick = onScan, tag = "add-scan")
+                GroupSection("Add a computer") {
+                    IconRow(R.drawable.lucide_scan_qr_code, "Scan pairing code", "Open Trek on your computer to show one", onClick = onScan, tag = "add-scan")
                     Hairline()
-                    SettingsRow(R.drawable.lucide_keyboard, "Enter address and code", "When the camera can't be used", onClick = onType, tag = "add-type")
+                    IconRow(R.drawable.lucide_keyboard, "Enter address and code", "When the camera can't be used", onClick = onType, tag = "add-type")
+                }
+            }
+            if (nav != null) item("integrations") {
+                GroupSection(
+                    "Bots and connections",
+                    footer = "Bots that work for you from other apps, and the services your agents can use. They run on the machine; what you type for a key is kept only there.",
+                ) {
+                    for ((i, p) in listOf(PlaceKind.Bots, PlaceKind.Connections).withIndex()) {
+                        if (i > 0) Hairline()
+                        IconRow(p.icon, p.title, p.summary, onClick = { nav.place(p.route) }, tag = "place-${p.route}")
+                    }
                 }
             }
             item("about") {
-                Group("About") {
-                    SettingsRow(R.drawable.lucide_smartphone, "Trek for Android", "Version ${BuildConfig.VERSION_NAME}")
+                GroupSection("About") {
+                    IconRow(R.drawable.lucide_smartphone, "Trek for Android", "Version ${BuildConfig.VERSION_NAME}")
                     Hairline()
-                    SettingsRow(R.drawable.lucide_file_text, "Licences", "Inter and JetBrains Mono: SIL Open Font License. Lucide icons: ISC License.")
+                    IconRow(R.drawable.lucide_file_text, "Licences", "Inter and JetBrains Mono: SIL Open Font License. Lucide icons: ISC License.")
                 }
             }
         }
@@ -155,50 +166,6 @@ private fun Header(ui: UiState) {
                 )
             }
         }
-    }
-}
-
-/** A titled group of rows on one card, as an iPhone settings section. */
-@Composable
-private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
-    val c = Trek.colors
-    Column(Modifier.padding(horizontal = 16.dp)) {
-        Text(
-            title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.muted,
-            modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 7.dp).semantics { heading() },
-        )
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.raised), content = content)
-    }
-}
-
-/** A hairline between rows, starting at the text. */
-@Composable
-private fun Hairline(start: androidx.compose.ui.unit.Dp = 58.dp) {
-    HorizontalDivider(Modifier.padding(start = start), thickness = 0.5.dp, color = Trek.colors.border)
-}
-
-/** A settings row: its symbol on a soft tile, a title, a line under it, a chevron if it goes somewhere. */
-@Composable
-private fun SettingsRow(
-    icon: Int, title: String, subtitle: String? = null, tint: Color? = null,
-    onClick: (() -> Unit)? = null, tag: String? = null,
-) {
-    val c = Trek.colors
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background((tint ?: c.text).copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
-            Icon(painterResource(icon), null, tint = tint ?: c.text, modifier = Modifier.size(16.dp))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = TrekType.body, color = tint ?: c.text)
-            subtitle?.let { Text(it, style = TrekType.footnote, color = c.muted) }
-        }
-        if (onClick != null) Icon(painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted.copy(alpha = 0.6f), modifier = Modifier.size(15.dp))
     }
 }
 
