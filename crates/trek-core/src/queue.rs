@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 
 /// The thread whose agent sent a message, and its title as it was then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,22 +146,44 @@ pub struct Unheard {
     pub said: Vec<Queued>,
     /// Exactly what went to the agent: what goes again.
     pub sent: Queued,
+    /// Counts up with each that's sent, over restarts too. (0.4.83 kept none: 0, the oldest.)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub order: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 impl Unheard {
+    /// `said`, which goes to the agent now, as `sent`.
+    pub fn new(said: Vec<Queued>, sent: Queued) -> Self {
+        static LAST: AtomicI64 = AtomicI64::new(0);
+        let now = crate::store::now_ms();
+        let after = |last: i64| now.max(last + 1);
+        let order = after(LAST.update(Relaxed, Relaxed, after));
+        Unheard { said, sent, order }
+    }
+
+    /// A command of the agent's own (`/compact`): it's one only by itself.
+    pub fn is_command(&self) -> bool {
+        self.sent.text.trim_start().starts_with('/')
+    }
+
     /// `text`, an agent's word on a message, is about this one. Two in the same words are told
     /// apart by their order: the agent speaks of them in the order they were sent.
     pub fn is(&self, text: &str) -> bool {
         self.sent.text.trim() == text.trim()
     }
 
-    /// `messages`, oldest first, as one: they go again in one turn. A command among them goes last,
-    /// or the rest would be taken for what it's given.
+    /// `messages` as one, in the order they were sent: they go again in one turn. No command is
+    /// among them (`is_command`).
     pub fn joined(mut messages: Vec<Unheard>) -> Option<Unheard> {
         if messages.len() < 2 {
             return messages.pop();
         }
-        messages.sort_by_key(|m| m.sent.text.trim_start().starts_with('/'));
+        messages.sort_by_key(|m| m.order);
+        let order = messages[0].order;
         let texts: Vec<&str> = (messages.iter())
             .map(|m| m.sent.text.as_str())
             .filter(|t| !t.trim().is_empty())
@@ -171,6 +194,7 @@ impl Unheard {
         Some(Unheard {
             said: said.concat(),
             sent: Queued::new(text, images),
+            order,
         })
     }
 
@@ -193,6 +217,7 @@ impl Unheard {
                 let rest = said.iter().map(|q| Unheard {
                     said: vec![],
                     sent: q.clone(),
+                    order: m.order,
                 });
                 let Some(rest) = Unheard::joined(rest.collect()) else {
                     continue;
@@ -209,7 +234,7 @@ impl Unheard {
 /// What the agent is told when the user writes after a message that may not have reached it.
 pub fn with_unheard(earlier: &str, text: &str) -> String {
     format!(
-        "[Trek: sent here earlier, while there was no connection. It may not have reached you.]\n{earlier}\n\n[Trek: written after that. Where the two differ, follow this one.]\n{text}"
+        "[Trek: sent here earlier. It may not have reached you.]\n{earlier}\n\n[Trek: written after that. Where the two differ, follow this one.]\n{text}"
     )
 }
 
@@ -235,33 +260,35 @@ mod tests {
     fn messages_that_go_again_together_go_as_one() {
         let one = |text: &str, images: &[&str]| {
             let q = Queued::new(text, images.iter().map(Into::into).collect());
-            Unheard {
-                said: vec![q.clone()],
-                sent: q,
-            }
+            Unheard::new(vec![q.clone()], q)
         };
         assert_eq!(Unheard::joined(vec![]), None);
-        let alone = one("/compact", &[]);
-        assert_eq!(Unheard::joined(vec![alone.clone()]), Some(alone.clone()));
-        let picture = one("", &["b.png"]);
         let all = vec![
             one("continue", &["a.png"]),
-            alone,
-            picture,
+            one("The second.", &[]),
+            one("", &["b.png"]),
             one("continue", &[]),
         ];
-        let together = Unheard::joined(all.clone()).unwrap();
-        assert_eq!(together.sent.text, "continue\n\ncontinue\n\n/compact");
-        assert_eq!(together.sent.images.len(), 2);
-        assert_eq!(together.said.len(), 4);
+        assert_eq!(Unheard::joined(all[..1].to_vec()), Some(all[0].clone()));
+        // In the order they were sent, however they come. One 0.4.83 kept is older than any.
+        let mixed = [&all[2], &all[0], &all[3], &all[1]].map(Clone::clone);
+        let together = Unheard::joined(mixed.to_vec()).unwrap();
+        assert_eq!(together, Unheard::joined(all.clone()).unwrap());
+        assert_eq!(together.sent.text, "continue\n\nThe second.\n\ncontinue");
+        assert_eq!(together.sent.images, ["a.png", "b.png"].map(PathBuf::from));
+        assert_eq!((together.said.len(), together.order), (4, all[0].order));
+        let old: Unheard =
+            serde_json::from_str(r#"{"said":[{"text":"old"}],"sent":{"text":"old"}}"#).unwrap();
+        let after = Unheard::joined(vec![together.clone(), old]).unwrap();
+        assert!(after.sent.text.starts_with("old\n\ncontinue"));
 
         // Taken back in the transcript, each goes for its own words, the latest first.
         let rows = |r: &[&str]| r.iter().map(|r| r.to_string()).collect::<Vec<_>>();
         let left = Unheard::without(all.clone(), &rows(&["", "continue"]));
         assert_eq!(left, all[..2]);
-        assert!(Unheard::without(left, &rows(&["continue", "/compact"])).is_empty());
+        assert!(Unheard::without(left, &rows(&["continue", "The second."])).is_empty());
         let left = Unheard::without(vec![together], &rows(&["", "continue"]));
-        assert_eq!(left[0].sent.text, "continue\n\n/compact");
+        assert_eq!(left[0].sent.text, "continue\n\nThe second.");
         assert_eq!(left[0].said.len(), 2);
     }
 

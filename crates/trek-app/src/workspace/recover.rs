@@ -352,18 +352,70 @@ impl Workspace {
         let live = self.live.get_mut(id)?;
         if plan.goes_on() {
             live.waits_there.splice(0..0, before);
-            return self.to_send_again(left);
+            return self.to_send_again(id, left);
         }
         let waited = std::mem::take(&mut live.waits_there);
-        self.to_send_again([before, left, waited].concat())
+        self.to_send_again(id, [before, left, waited].concat())
     }
 
-    /// `unsent`, oldest first, as one message to send again. Trek's own "continue" goes only if
-    /// there's nothing else.
-    pub(super) fn to_send_again(&self, unsent: Vec<Unheard>) -> Option<Unheard> {
+    /// `unsent` as one message to send again to `id`. A command among them goes by itself: after
+    /// the rest, it's queued. Trek's own "continue" goes only if there's nothing else.
+    fn to_send_again(&mut self, id: &str, unsent: Vec<Unheard>) -> Option<Unheard> {
         let trek = |u: &Unheard| u.said.iter().all(|q| self.goes_on_with(&q.text));
         let (mut trek, others): (Vec<_>, Vec<_>) = unsent.into_iter().partition(trek);
-        Unheard::joined(others).or_else(|| trek.pop())
+        let (mut commands, others): (Vec<_>, Vec<_>) =
+            others.into_iter().partition(Unheard::is_command);
+        let again = Unheard::joined(others)
+            .or_else(|| (!commands.is_empty()).then(|| commands.remove(0)))
+            .or_else(|| trek.pop());
+        self.queue_commands(id, commands);
+        again
+    }
+
+    /// `unsent` goes along with the next message to `id`, with what does already. Not Trek's own
+    /// word to go on: the message says more. Nor a command, which goes by itself: that's queued.
+    pub(super) fn carry_along(&mut self, id: &str, mut unsent: Vec<Unheard>) {
+        let live = self.live.entry(id.to_string()).or_default();
+        let before = live.carry.take();
+        live.carry_left &= before.is_some();
+        unsent.splice(0..0, before);
+        let trek = |u: &Unheard| u.said.iter().all(|q| self.goes_on_with(&q.text));
+        unsent.retain(|u| !trek(u));
+        let (commands, others) = unsent.into_iter().partition(Unheard::is_command);
+        self.queue_commands(id, commands);
+        let carry = Unheard::joined(others).filter(|u| self.is_lost(u));
+        if let Some(l) = self.live.get_mut(id) {
+            l.carry = carry;
+        }
+    }
+
+    fn queue_commands(&mut self, id: &str, commands: Vec<Unheard>) {
+        if let Some(l) = self.live.get_mut(id).filter(|_| !commands.is_empty()) {
+            let said = commands.into_iter().flat_map(|u| u.said);
+            l.queued.splice(0..0, said);
+        }
+    }
+
+    /// What `id`'s agent may not have, but for Trek's own word to it.
+    pub(super) fn may_be_lost(&self, id: &str) -> Vec<Unheard> {
+        let (Some(live), Some(thread)) = (self.live.get(id), self.thread(id)) else {
+            return vec![];
+        };
+        let says = trek_agents::says_what_waits(&thread.agent);
+        (live.may_be_lost(says).filter(|u| self.is_lost(u)).cloned()).collect()
+    }
+
+    /// Kept at once when it changes, as Trek may close or crash before the agent has it.
+    pub(super) fn keep_waiting(&mut self, id: &str) {
+        if crate::machines::is_remote(id) {
+            return;
+        }
+        let waits = self.may_be_lost(id);
+        let Some(live) = self.live.get_mut(id).filter(|l| l.waits_saved != waits) else {
+            return;
+        };
+        live.waits_saved = waits;
+        self.save_unsent();
     }
 
     /// The user took back `rows` of `id`'s transcript, the turns that failed among them: they go
@@ -376,14 +428,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(l) = self.live.get_mut(id) {
-            l.unheard = None;
-            l.began = None;
-            l.sent_into.clear();
-            l.left.clear();
-            l.waits_there.clear();
+            l.forget_sent();
             let carry = l.carry.take().into_iter().collect();
             l.carry = Unheard::joined(Unheard::without(carry, rows));
         }
+        self.keep_waiting(id);
         if self.pause(id).is_some_and(|p| p.offline) {
             self.update_pause(id, cx, |p| {
                 let left = Unheard::without(p.take_unsent(), rows);
@@ -616,6 +665,7 @@ impl Workspace {
                 if let Some(l) = self.live.get_mut(id) {
                     l.said_again(u);
                 }
+                self.keep_waiting(id);
             }
             None => {
                 self.quiet_prompt = Some(Quiet::CarryOn);
@@ -636,6 +686,11 @@ impl Workspace {
             .collect()
     }
 
+    /// Something of the user's, or of another agent's, is in `u`.
+    fn is_lost(&self, u: &Unheard) -> bool {
+        !self.lost(u.said.clone()).is_empty()
+    }
+
     /// The connection is back: send the agent what it may never have had, or what the user
     /// queued meanwhile, or "continue". The count of tries is kept, so one that fails again
     /// pauses again and waits longer.
@@ -654,9 +709,12 @@ impl Workspace {
         rec.since = Some(pause.since);
         rec.tries = pause.tries;
         rec.served = pause.served;
+        // With what the last run left, if Trek was closed in the outage.
+        let mut unsent = pause.take_unsent();
+        unsent.extend(live.carry.take());
         // What the user queued says more than a "continue" that never got there.
-        let unheard = (self.to_send_again(pause.take_unsent()))
-            .filter(|u| pause.queued.is_empty() || !self.lost(u.said.clone()).is_empty());
+        let unheard =
+            (self.to_send_again(id, unsent)).filter(|u| pause.queued.is_empty() || self.is_lost(u));
         if unheard.is_none() && !pause.queued.is_empty() {
             let mut messages = pause.messages().into_iter();
             if let Some(first) = messages.next() {

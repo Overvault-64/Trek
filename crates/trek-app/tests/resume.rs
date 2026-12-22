@@ -457,7 +457,9 @@ fn whats_in_the_prompt_as_trek_quits_is_kept_and_a_message_sent_isnt() {
         let other = trek.send(cx, "sent already");
         assert_ne!(other, id);
         cx.quit();
-        let kept = run_.store().unsent_messages().unwrap();
+        let mut kept = run_.store().unsent_messages().unwrap();
+        // (Its agent may not have shown that it has it: that's kept beside, for the resume.)
+        kept.retain(|m| m.key != format!("waits:{other}"));
         assert_eq!(kept.len(), 1, "{kept:?}");
         assert_eq!(kept[0].key, format!("thread:{id}"));
         assert_eq!(kept[0].text, "half a thought");

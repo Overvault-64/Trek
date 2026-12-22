@@ -259,8 +259,9 @@ impl Pause {
         first.into_iter().chain(self.behind.drain(..)).collect()
     }
 
-    /// `messages` go again, oldest first.
-    pub fn send_again(&mut self, messages: Vec<Unheard>) {
+    /// `messages` go again, in the order they were sent.
+    pub fn send_again(&mut self, mut messages: Vec<Unheard>) {
+        messages.sort_by_key(|m| m.order);
         let mut messages = messages.into_iter();
         self.unheard = messages.next();
         self.behind = messages.collect();
@@ -332,12 +333,13 @@ mod tests {
 
         let first = p.take_unsent().remove(0);
         assert_eq!(first.said[0].text, "continue");
-        let message = |text: &str, image: &str| Unheard {
-            said: vec![Queued::new(text, vec![image.into()])],
-            sent: Queued::new(text, vec![image.into()]),
+        let message = |text: &str, image: &str| {
+            let q = Queued::new(text, vec![image.into()]);
+            Unheard::new(vec![q.clone()], q)
         };
         let behind = [message("continue", "b.png"), message("continue", "c.png")];
-        p.send_again([vec![first], behind.to_vec()].concat());
+        let [second, third] = behind.clone();
+        p.send_again(vec![third, second, first]);
         let mut p: Pause = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         p.kept("Something else");
         p.kept(" continue\n");

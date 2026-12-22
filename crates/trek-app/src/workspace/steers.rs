@@ -18,7 +18,8 @@
 //! (`AgentEvent::Waits`), and it's waited for as if it had been sent into that turn.
 //!
 //! Trek keeps what waits, whoever sent it and whether it has a row or not, until the agent has it
-//! for good (`LiveThread::waits_there`). `recover` sends it again if it never does.
+//! for good (`LiveThread::waits_there`). `recover` sends it again if it never does, and `unsent`
+//! keeps it should Trek close first (`LiveThread::may_be_lost`).
 //!
 //! An agent that never says what it has read (`trek_agents::takes_messages_mid_turn`) may have a
 //! message as it's sent: it's only waited for behind what was running then.
@@ -29,6 +30,7 @@
 use super::{LiveThread, Workspace};
 use crate::activity::{self, ToolKind};
 use gpui_kit::Context;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use trek_agents::{Command, STEER_GRACE};
 use trek_core::limit::{Queued, Unheard};
@@ -128,6 +130,12 @@ impl LiveThread {
 
     /// The agent has taken in a message sent mid-turn.
     pub(super) fn steer_read(&mut self, text: &str, now: Instant) {
+        // For one that says no more of it than this, that's having it for good.
+        if !self.waits_there.iter().any(|m| m.is(text))
+            && let Some(ix) = self.sent_into.iter().position(|m| m.is(text))
+        {
+            self.sent_into.remove(ix);
+        }
         let Some(ix) = about(&self.steers, text) else {
             return;
         };
@@ -208,10 +216,42 @@ impl LiveThread {
         self.carry.take_if(|m| m.is(text));
     }
 
-    /// The agent's process is gone, and what waited with it: that goes with the user's next.
-    pub(super) fn carry_what_waited(&mut self) {
-        let gone = self.carry.take().into_iter();
-        self.carry = Unheard::joined(gone.chain(self.waits_there.drain(..)).collect());
+    /// The agent's process is gone. What was sent into its turn and it said nothing of, it may
+    /// never have had (`says`: it would have said). What's still held here goes to the next one.
+    pub(super) fn process_gone(&mut self, says: bool) {
+        let mut held: Vec<(&String, &Vec<PathBuf>)> = (self.held.iter())
+            .filter_map(|c| match c {
+                Command::Prompt { text, images } => Some((text, images)),
+                _ => None,
+            })
+            .collect();
+        let mut is_held = |m: &Unheard| {
+            let at = (held.iter()).position(|h| *h == (&m.sent.text, &m.sent.images));
+            at.map(|ix| held.remove(ix)).is_some()
+        };
+        let first = self.unheard.take_if(|m| is_held(m));
+        let (stay, gone): (Vec<_>, Vec<_>) =
+            (std::mem::take(&mut self.sent_into).into_iter()).partition(|m| is_held(m) || !says);
+        self.sent_into = first.into_iter().chain(stay).collect();
+        self.waits_there.extend(gone);
+    }
+
+    /// What the agent may not have, as far as it has said (`says`: it says what waits). Not what
+    /// it was sent into a turn that's over, if it's one that wouldn't say.
+    pub(super) fn may_be_lost(&self, says: bool) -> impl Iterator<Item = &Unheard> {
+        let running = self.turn_started.is_some();
+        (self.carry.iter())
+            .chain(self.unheard.iter().filter(move |_| running))
+            .chain(&self.waits_there)
+            .chain(self.sent_into.iter().filter(move |_| running || says))
+    }
+
+    /// Nothing the agent was sent goes again.
+    pub(super) fn forget_sent(&mut self) {
+        (self.began, self.unheard) = (None, None);
+        for messages in [&mut self.sent_into, &mut self.left, &mut self.waits_there] {
+            messages.clear();
+        }
     }
 
     /// Its turn is over, with `error` if it failed or was stopped.
@@ -224,14 +264,15 @@ impl LiveThread {
         }
     }
 
-    /// Keeps the messages `keep` says to. Of the rest, those the agent has said nothing of are put
-    /// aside, as it may say yet that one waits (`message_waits`). Whether any went.
+    /// Keeps the messages `keep` says to. Of the rest, those the agent hasn't read are put aside,
+    /// as it may say yet that one waits (`message_waits`). Whether any went.
     fn keep_steers(&mut self, keep: impl Fn(&Steer) -> bool) -> bool {
         let before = self.steers.len();
         let (kept, gone): (Vec<_>, Vec<_>) =
             (std::mem::take(&mut self.steers).into_iter()).partition(|s| keep(s));
         self.steers = kept;
-        (self.steers_out).extend(gone.into_iter().filter(|s| !s.told && s.read.is_none()));
+        let unread = gone.into_iter().filter(|s| s.read.is_none());
+        (self.steers_out).extend(unread.map(|s| Steer { told: false, ..s }));
         self.steers.len() != before
     }
 
@@ -545,8 +586,7 @@ mod tests {
     fn sent(text: &str, sent_as: &str) -> (Unheard, Steer) {
         let (message, sent) = (Queued::new(text, vec![]), Queued::new(sent_as, vec![]));
         let row = Steer::new(&message, &sent, Instant::now());
-        let said = vec![message];
-        (Unheard { said, sent }, row)
+        (Unheard::new(vec![message], sent), row)
     }
 
     /// The message a turn began with waits in it only if the agent says so of that very message.
@@ -620,6 +660,40 @@ mod tests {
         // Stopped, or answered, nothing goes again.
         live.turn_over(Some("Interrupted"));
         assert!(live.waits_there.is_empty());
+    }
+
+    /// An agent that says only what it has read (Codex): what it was sent into its turn is kept
+    /// until then. Its process gone, what's still held here goes from here, and nothing else does.
+    #[test]
+    fn what_an_agent_hasnt_said_it_read_may_be_lost() {
+        let texts = ["Look at the checks.", "one", "two", "three"];
+        let [first, rest @ ..] = texts.map(|text| sent(text, text).0);
+        let lost = |live: &LiveThread, says: bool| -> Vec<String> {
+            let lost = live.may_be_lost(says);
+            lost.map(|m| m.sent.text.clone()).collect()
+        };
+        let mut live = LiveThread {
+            turn_started: Some(Instant::now()),
+            ..Default::default()
+        };
+        live.begins_with(first, None);
+        live.sent_into = rest.to_vec();
+        assert_eq!(lost(&live, false), texts);
+        live.steer_read("one", Instant::now());
+        assert_eq!(lost(&live, false), [texts[0], "two", "three"]);
+
+        for text in [texts[0], "three"] {
+            live.held.push(Command::Prompt {
+                text: text.into(),
+                images: vec![],
+            });
+        }
+        live.process_gone(true);
+        live.turn_over(Some("exited"));
+        assert!(live.left.is_empty() && live.waits_there == rest[1..2]);
+        live.turn_started = None;
+        assert_eq!(lost(&live, true), ["two", texts[0], "three"]);
+        assert_eq!(lost(&live, false), ["two"], "it wouldn't say of the others");
     }
 
     #[test]

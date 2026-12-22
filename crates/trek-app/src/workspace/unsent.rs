@@ -4,6 +4,10 @@
 //! what was its own, the first time it shows that thread or draft. Messages queued behind a turn
 //! when Trek quit come back the same way, unsent: their turn is gone. Not those another thread's
 //! agent sent (`follow_ups`): they're queued again, as they were.
+//!
+//! What was sent, and its agent may not have yet (`steers`), is kept from the moment it goes, for
+//! a crash too. It goes again with the thread's resume or the user's next message (`carry_along`),
+//! never by itself; the resume turned down, it's in the message box (`dismiss_interrupted`).
 
 use super::switching::PendingSwitch;
 use super::{Scope, Workspace};
@@ -12,7 +16,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use trek_core::queue::Queued;
+use trek_core::queue::{Queued, Unheard};
 use trek_core::session_secrets;
 use trek_core::store::Unsent;
 use trek_core::{AgentId, Effort};
@@ -27,6 +31,9 @@ const SWITCH_KEY: &str = "switch:";
 
 /// What agents sent that waits in a thread, by this key and the thread's id (`KeptQueue`).
 const QUEUE_KEY: &str = "queue:";
+
+/// What a thread's agent was sent and may not have, by this key and the thread's id (`Unheard`s).
+const WAITS_KEY: &str = "waits:";
 
 /// What agents sent that waits in a thread, as it's kept.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -266,6 +273,21 @@ impl Workspace {
                 }
                 continue;
             }
+            // What can't be read stays as it is.
+            if let Some(id) = m.key.strip_prefix(WAITS_KEY)
+                && let Ok(mut waits) = serde_json::from_str::<Vec<Unheard>>(&m.text)
+            {
+                if self.thread(id).is_some() {
+                    for q in (waits.iter_mut()).flat_map(|u| u.said.iter_mut().chain([&mut u.sent]))
+                    {
+                        q.images.retain(|p| p.exists());
+                    }
+                    self.carry_along(id, waits);
+                    let live = self.live.entry(id.to_string()).or_default();
+                    live.carry_left = live.carry.is_some();
+                }
+                continue;
+            }
             self.unsent.restored.insert(m.key.clone(), m.clone());
             self.unsent.noted.insert(m.key.clone(), (None, m));
         }
@@ -321,6 +343,11 @@ impl Workspace {
         self.unsent.note(scope, key.clone(), text.as_ref(), images);
         if held != self.unsent.holds(&key) {
             cx.notify();
+            // Sent, it's kept with what its agent may not have yet (`keep_waiting`), from before
+            // the message box was empty: not in both, should Trek crash.
+            if held {
+                self.save_unsent();
+            }
         }
     }
 
@@ -379,8 +406,30 @@ impl Workspace {
             .iter()
             .filter(|(id, _)| !crate::machines::is_remote(id))
         {
+            // A command is one only by itself: it comes back as if it had been queued.
+            let (commands, mut waits): (Vec<Unheard>, Vec<Unheard>) = self
+                .may_be_lost(id)
+                .into_iter()
+                .partition(Unheard::is_command);
+            if !waits.is_empty() {
+                waits.sort_by_key(|u| u.order);
+                let images = waits.iter().flat_map(|u| u.sent.images.clone()).collect();
+                for q in waits
+                    .iter_mut()
+                    .flat_map(|u| u.said.iter_mut().chain([&mut u.sent]))
+                {
+                    session_secrets::scrub_string(&mut q.text, &secrets);
+                }
+                if let Ok(text) = serde_json::to_string(&waits) {
+                    let key = format!("{WAITS_KEY}{id}");
+                    all.insert(key.clone(), Unsent { key, text, images });
+                }
+            }
             let (theirs, mine): (Vec<&Queued>, Vec<&Queued>) =
-                (live.queued.iter().chain(&live.left_over)).partition(|q| q.from_agent());
+                (commands.iter().flat_map(|u| &u.said))
+                    .chain(&live.queued)
+                    .chain(&live.left_over)
+                    .partition(|q| q.from_agent());
             // With nothing waiting, that the user stopped it is still told whoever sends next.
             if !theirs.is_empty() || live.stopped {
                 let key = format!("{QUEUE_KEY}{id}");

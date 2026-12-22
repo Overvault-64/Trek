@@ -282,9 +282,15 @@ impl Workspace {
         }
     }
 
-    /// The user is leaving `id` as it is: it stays stopped.
+    /// The user is leaving `id` as it is: it stays stopped. What its agent may never have had is
+    /// theirs again.
     pub fn dismiss_interrupted(&mut self, id: &str, cx: &mut Context<Self>) {
         self.forget_interrupted(id);
+        if let Some(u) = self.live.get_mut(id).and_then(|l| l.carry.take()) {
+            let lost = self.lost(u.said);
+            self.hand_back(id, lost, cx);
+            self.unsent_changed();
+        }
         cx.notify();
     }
 
@@ -292,7 +298,7 @@ impl Workspace {
     pub fn dismiss_all_interrupted(&mut self, cx: &mut Context<Self>) {
         let notice = self.interrupted_notice();
         for id in notice.working.iter().chain(&notice.waiting) {
-            self.forget_interrupted(id);
+            self.dismiss_interrupted(id, cx);
         }
         cx.notify();
     }
@@ -390,6 +396,7 @@ impl Workspace {
         {
             if live.turn_started.is_some() && live.turn_started == live.stop_asked {
                 live.turn_started = None;
+                live.forget_sent();
                 live.close_turn(false);
                 live.streaming = None;
                 live.reasoning = None;

@@ -1083,6 +1083,17 @@ pub fn takes_messages_mid_turn(agent: &AgentId) -> bool {
     }
 }
 
+/// Whether `agent` says of each message it was sent into a turn that it waits there
+/// (`AgentEvent::Waits`): of one it has said nothing of, that it never had it. (The mock stands in
+/// for it.)
+pub fn says_what_waits(agent: &AgentId) -> bool {
+    match agent {
+        AgentId::ClaudeCode => true,
+        AgentId::Direct(p) => trek_core::catalog::is_mock(p),
+        _ => false,
+    }
+}
+
 /// How long a message the user sends mid-turn waits behind the step the agent is on before that
 /// step makes way for it (`Command::MakeWay`). Most steps end by themselves sooner, and moving
 /// one that was about to end only makes the agent look its answer up.

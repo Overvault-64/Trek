@@ -838,9 +838,11 @@ impl Workspace {
         if send {
             self.send_resume(id, &pause, cx);
         } else {
-            // What the agent never got goes back too.
-            let unsent = pause.take_unsent().into_iter().flat_map(|u| u.said);
-            let mut back = self.lost(unsent.collect());
+            // What the agent never got goes back too, and what the last run left.
+            let mut unsent = pause.take_unsent();
+            unsent.extend(self.live.get_mut(id).and_then(|l| l.carry.take()));
+            unsent.sort_by_key(|u| u.order);
+            let mut back = self.lost(unsent.into_iter().flat_map(|u| u.said).collect());
             back.extend(pause.queued);
             self.hand_back(id, back, cx);
         }
@@ -874,12 +876,8 @@ impl Workspace {
         if pause.offline {
             self.recovery_over(id);
         }
-        // What the agent may never have had goes along with it, unless it was only "continue".
-        if let Some(u) = self.to_send_again(pause.take_unsent())
-            && !self.lost(u.said.clone()).is_empty()
-        {
-            self.live.entry(id.to_string()).or_default().carry = Some(u);
-        }
+        // What the agent may never have had goes along with it.
+        self.carry_along(id, pause.take_unsent());
         if pause.queued.is_empty() {
             return Some(message);
         }

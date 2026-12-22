@@ -1822,9 +1822,10 @@ impl Turns {
             // The next turn has begun, whoever began it.
             self.in_turn = true;
             // Claude calls a message `started` before the turn it begins. One it hasn't was sent as
-            // Claude began this one by itself: it's read in here, or runs next.
+            // Claude began this one by itself: it's read in here, or runs next. So is one that
+            // waited in a turn that failed, though that has been said of it.
             if self.by_uuid {
-                self.unread.iter_mut().for_each(|m| m.mid_turn = true);
+                (self.unread.iter_mut()).for_each(|m| (m.mid_turn, m.told) = (true, false));
                 met = self.tell();
             }
             self.waiting = None;
@@ -4947,7 +4948,8 @@ mod tests {
 
         // Another turn of its own goes first: the message waits there.
         let (mut turns, uuid) = failed(true, "what is 2+3?");
-        assert_eq!(news(&feed(&mut turns, &init)), ["began"], "told already");
+        let begins = news(&feed(&mut turns, &init));
+        assert_eq!(begins, ["began", "waits: what is 2+3?"], "in this one too");
         assert_eq!(turn_ends(&feed(&mut turns, &done)), 0, "it's still to come");
         feed(&mut turns, &state(&uuid, "started"));
         feed(&mut turns, &init);

@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use trek_agents::{AgentEvent, ClaudeReplay, Command, STEER_GRACE};
 use trek_app::workspace::{Clock, Route, Workspace};
-use trek_core::limit::{CONTINUE, Pause};
+use trek_core::limit::{CONTINUE, Pause, Unheard};
 use trek_core::settings::FollowUp;
 use trek_core::store::{Item, Store, ToolStatus, now_ms};
 use trek_core::{AgentId, RunState};
@@ -1357,6 +1357,455 @@ fn what_waited_in_an_outage_is_sent_once_when_trek_opens_again() {
             });
             assert_eq!(took(&third, cx, &id), [left.join("\n\n")], "once");
         }
+    });
+}
+
+/// What's kept for `id` in case Trek closes now, as its agent may not have it, oldest first.
+fn kept(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<String> {
+    let rows = trek.read(cx, |ws, _| ws.store.unsent_messages().unwrap());
+    let key = format!("waits:{id}");
+    let row = rows.into_iter().find(|m| m.key == key);
+    let waits = row.map_or(vec![], |m| {
+        serde_json::from_str::<Vec<Unheard>>(&m.text).unwrap()
+    });
+    (waits.iter())
+        .map(|m| named(&m.sent.text, &m.sent.images))
+        .collect()
+}
+
+/// Claude Code on a step that takes long, with `texts` waiting behind it.
+fn at_a_step(trek: &Trek, cx: &mut TestAppContext, texts: &[&str]) -> Claude {
+    let mut claude = Claude::new(trek, cx);
+    let text = "Look at the checks.";
+    let first = claude.hears(trek, cx, text);
+    let begins = [state(&first, "started"), init(), echo(&first, text)];
+    claude.says(trek, cx, begins);
+    claude.says(trek, cx, [runs("toolu_1", "sleep 1200")]);
+    for text in texts {
+        claude.hears(trek, cx, text);
+    }
+    claude
+}
+
+/// Trek is closed, and opened on what it saved. `crash`: it saved nothing more as it went.
+fn reopened(cx: &mut TestAppContext, trek: Trek, db: &Path, crash: bool) -> Trek {
+    if !crash {
+        trek.update(cx, |ws, _| ws.save_unsent());
+    }
+    let project = trek.project.clone();
+    trek.window(cx, |window, _| window.remove_window());
+    drop(trek);
+    open_again(cx, db, &project)
+}
+
+fn show(trek: &Trek, cx: &mut TestAppContext, id: &str) {
+    trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.to_string()), cx));
+    trek.render(cx);
+}
+
+/// Trek is closed, updates or crashes while messages wait behind the agent's step. At the next
+/// start nothing goes by itself, however often Trek is closed again. They go with the resume, or
+/// with what the user writes instead: once, in order, and said to be from before.
+#[test]
+fn what_waits_as_trek_closes_goes_with_the_resume_once() {
+    run(async |cx| {
+        let project = common::new_project("project");
+        for (crash, resumes) in [(true, true), (false, true), (true, false)] {
+            let case = format!("crash: {crash}, resumes: {resumes}");
+            let db = common::new_project("closing").join("trek.sqlite");
+            let trek = open_again(cx, &db, &project);
+            let texts = ["What is 2+3?", "And 2+4?"];
+            let id = at_a_step(&trek, cx, &texts).id;
+            assert_eq!(kept(&trek, cx, &id), texts, "as they're sent");
+            let again = reopened(cx, trek, &db, crash);
+            pass(cx, Duration::from_secs(600));
+            let again = reopened(cx, again, &db, crash);
+            show(&again, cx, &id);
+            pass(cx, Duration::from_secs(600));
+            again.read(cx, |ws, _| {
+                assert!(ws.interrupted_offer(&id).is_some() && !ws.turn_running(&id));
+            });
+            assert_eq!(took(&again, cx, &id), [""; 0], "by itself: {case}");
+
+            let last = match resumes {
+                true => again.read(cx, |ws, _| ws.resume_message()),
+                false => "Something else.".to_string(),
+            };
+            match resumes {
+                true => again.update(cx, |ws, cx| ws.resume_interrupted(&id, cx)),
+                false => _ = again.send(cx, &last),
+            }
+            again.wait_done(cx, &id, RunState::Idle).await;
+            let sent = took(&again, cx, &id);
+            let at = |text: &str| {
+                assert_eq!(sent[0].matches(text).count(), 1, "{case}: {sent:?}");
+                sent[0].find(text)
+            };
+            assert_eq!(sent.len(), 1, "{case}: {sent:?}");
+            assert!(at("may not have reached you") < at(texts[0]), "{sent:?}");
+            assert!(at(texts[0]) < at(texts[1]) && at(texts[1]) < at(&last));
+            assert_eq!(kept(&again, cx, &id), [""; 0], "{case}");
+            again.send(cx, "Thanks.");
+            again.wait_done(cx, &id, RunState::Idle).await;
+            assert_eq!(took(&again, cx, &id)[1..], ["Thanks."], "{case}");
+        }
+    });
+}
+
+/// The network failed the turn, the agent went on by itself to what waited, and the user wrote
+/// into that. Trek closes: what was written goes as the connection is back.
+#[test]
+fn a_message_that_waits_in_an_outage_as_trek_closes_isnt_lost() {
+    run(async |cx| {
+        let project = common::new_project("project");
+        let db = common::new_project("closing").join("trek.sqlite");
+        let trek = open_again(cx, &db, &project);
+        let mut claude = Claude::new(&trek, cx);
+        let id = claude.id.clone();
+        let (one, two) = ("Look at the checks.", "What is 2+3?");
+        let first = claude.crosses(&trek, cx, one, false);
+        claude.says(&trek, cx, offline());
+        let goes_on = [state(&first, "started"), init(), echo(&first, one)];
+        claude.says(&trek, cx, goes_on);
+        claude.later(&trek, cx);
+        claude.says(&trek, cx, [runs("toolu_1", "sleep 1200")]);
+        claude.hears(&trek, cx, two);
+        let again = reopened(cx, trek, &db, true);
+        show(&again, cx, &id);
+        goes_again(&again, cx, &id).await;
+        again.send(cx, "Thanks.");
+        again.wait_done(cx, &id, RunState::Idle).await;
+        let took = took(&again, cx, &id);
+        assert_eq!(took.len(), 2, "{took:?}");
+        assert!(took[0].contains(two) && !took[0].contains(one), "{took:?}");
+        assert_eq!(took[1], "Thanks.");
+    });
+}
+
+/// The user leaves the thread as it was cut off: what waited is in its message box, to send or
+/// not, and goes with nothing. So it is for an agent that says only what it has read.
+#[test]
+fn what_waited_is_the_users_again_when_they_turn_the_resume_down() {
+    run(async |cx| {
+        let project = common::new_project("project");
+        for (claude, on_screen) in [(true, true), (true, false), (false, true)] {
+            let case = format!("claude: {claude}, on screen: {on_screen}");
+            let db = common::new_project("closing").join("trek.sqlite");
+            let trek = open_again(cx, &db, &project);
+            let texts = ["What is 2+3?", "And 2+4?"];
+            let id = match claude {
+                true => at_a_step(&trek, cx, &texts).id,
+                false => {
+                    let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+                    for text in texts {
+                        trek.send(cx, text);
+                    }
+                    id
+                }
+            };
+            let again = reopened(cx, trek, &db, true);
+            if on_screen {
+                show(&again, cx, &id);
+                again.update(cx, |ws, cx| ws.dismiss_interrupted(&id, cx));
+            } else {
+                again.update(cx, |ws, cx| ws.dismiss_all_interrupted(cx));
+                assert_eq!(again.composer_text(cx), "");
+                show(&again, cx, &id);
+            }
+            assert_eq!(again.composer_text(cx), texts.join("\n\n"), "{case}");
+            again.update(cx, |ws, _| ws.save_unsent());
+            assert_eq!(kept(&again, cx, &id), [""; 0], "{case}");
+            again.update(cx, |ws, cx| ws.send_to(&id, "Thanks.".into(), vec![], cx));
+            again.wait_done(cx, &id, RunState::Idle).await;
+            let took = took(&again, cx, &id);
+            assert_eq!(took.last().map(String::as_str), Some("Thanks."), "{case}");
+        }
+    });
+}
+
+/// What another agent sends meanwhile begins a turn, and doesn't take what waited along: that's
+/// the user's to send, or to have back.
+#[test]
+fn what_waited_doesnt_go_with_another_agents_message() {
+    run(async |cx| {
+        let project = common::new_project("project");
+        let db = common::new_project("closing").join("trek.sqlite");
+        let trek = open_again(cx, &db, &project);
+        let text = "What is 2+3?";
+        let id = at_a_step(&trek, cx, &[text]).id;
+        let again = reopened(cx, trek, &db, true);
+        let starter = again.quiet_thread(cx);
+        again.update(cx, |ws, cx| {
+            let started = |t: &mut trek_core::store::Thread| t.started_by = Some(starter.clone());
+            ws.store.update_thread(&id, started).unwrap();
+            ws.reload(cx);
+            ws.send_to_thread(&starter, &id, Some("Rebase first."), None, cx)
+                .expect("sent");
+        });
+        show(&again, cx, &id);
+        again.wait_done(cx, &id, RunState::Idle).await;
+        let sent = took(&again, cx, &id);
+        assert!(sent.len() == 1 && sent[0].contains("Rebase first."));
+        assert!(!sent[0].contains(text), "{sent:?}");
+        assert_eq!(kept(&again, cx, &id), [text]);
+        again.send(cx, "Thanks.");
+        again.wait_done(cx, &id, RunState::Idle).await;
+        let sent = took(&again, cx, &id);
+        assert!(sent[1].contains(text) && sent[1].contains("Thanks."));
+        assert_eq!(kept(&again, cx, &id), [""; 0]);
+    });
+}
+
+/// A message is kept until the agent has it for good, shows that it's working on it, or is
+/// stopped. A Stop still under way as Trek quits counts.
+#[test]
+fn what_the_agent_has_or_the_user_stopped_isnt_kept() {
+    run(async |cx| {
+        let db = common::new_project("closing").join("trek.sqlite");
+        let trek = open_again(cx, &db, &common::new_project("project"));
+        let text = "What is 2+3?";
+        let none = [""; 0];
+        let mut claude = Claude::new(&trek, cx);
+        let id = claude.id.clone();
+        let uuid = claude.hears(&trek, cx, text);
+        claude.says(&trek, cx, [state(&uuid, "started"), init()]);
+        assert_eq!(kept(&trek, cx, &id), [text], "no sign of it yet");
+        claude.says(&trek, cx, [answers("It's 5.")]);
+        assert_eq!(kept(&trek, cx, &id), none);
+
+        let uuid = claude.hears(&trek, cx, text);
+        claude.says(&trek, cx, [echo(&uuid, text)]);
+        assert_eq!(kept(&trek, cx, &id), [text], "read, not in its session yet");
+        claude.later(&trek, cx);
+        assert_eq!(kept(&trek, cx, &id), none);
+        claude.says(&trek, cx, [done("It's 5.")]);
+
+        let mut claude = at_a_step(&trek, cx, &[text]);
+        trek.update(cx, |ws, cx| ws.interrupt(&claude.id, cx));
+        let stopped = json!({"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_tools","session_id":"s"});
+        claude.says(&trek, cx, [stopped]);
+        assert_eq!(kept(&trek, cx, &claude.id), none, "stopped");
+
+        let (stopping, cut_off) = (at_a_step(&trek, cx, &[text]), at_a_step(&trek, cx, &[text]));
+        trek.update(cx, |ws, cx| ws.interrupt(&stopping.id, cx));
+        cx.quit();
+        let rows = Store::open(&db).unwrap().unsent_messages().unwrap();
+        let waits: Vec<&str> = (rows.iter())
+            .filter_map(|m| m.key.strip_prefix("waits:"))
+            .collect();
+        assert_eq!(waits, [cut_off.id.as_str()]);
+    });
+}
+
+/// A command is one only by itself. It goes after the rest when the process ends, and is in the
+/// message box after a restart of Trek's.
+#[test]
+fn a_command_that_waited_stays_a_command() {
+    run(async |cx| {
+        let project = common::new_project("project");
+        for closes in [false, true] {
+            let db = common::new_project("closing").join("trek.sqlite");
+            let trek = open_again(cx, &db, &project);
+            let (command, text) = ("/compact", "What is 2+3?");
+            let mut claude = at_a_step(&trek, cx, &[]);
+            let id = claude.id.clone();
+            // (Typed, it would be picked from the list first.)
+            trek.update(cx, |ws, cx| ws.send_to(&id, command.into(), vec![], cx));
+            assert_eq!(claude.prompts(), [command]);
+            let (_, events) = claude.lines.prompt(command);
+            claude.tell(&trek, cx, events);
+            claude.hears(&trek, cx, text);
+            if closes {
+                let again = reopened(cx, trek, &db, true);
+                show(&again, cx, &id);
+                assert_eq!(again.composer_text(cx), command);
+                again.update(cx, |ws, cx| ws.resume_interrupted(&id, cx));
+                again.wait_done(cx, &id, RunState::Idle).await;
+                let sent = took(&again, cx, &id).join("\n");
+                assert!(sent.contains(text) && !sent.contains(command), "{sent}");
+                continue;
+            }
+            claude.dies(&trek, cx);
+            trek.wait_done(cx, &id, RunState::Idle).await;
+            assert_eq!(took(&trek, cx, &id)[..1], [text]);
+            let went: Vec<String> = asked(&trek, cx, &id).into_iter().map(|a| a.0).collect();
+            assert_eq!(went[1..], [command, text, command], "after the rest");
+            assert_eq!(trek.read(cx, |ws, _| ws.queued(&id)), 0);
+        }
+    });
+}
+
+/// Two messages are sent as a turn ends, and wait in the one the agent begins next. It says so of
+/// the second first. The process ends: they go again in the order they were sent.
+#[test]
+fn messages_go_again_in_the_order_they_were_sent() {
+    run(async |cx| {
+        let trek = open(cx);
+        let mut claude = Claude::new(&trek, cx);
+        let id = claude.id.clone();
+        claude.says(&trek, cx, [init(), answers("The first is in.")]);
+        let mut events = claude.line(&done("The first is in."));
+        let texts = ["Look at the checks.", "What is 2+3?"];
+        for text in texts {
+            trek.send(cx, text);
+            events.extend(claude.lines.prompt(text).1);
+        }
+        events.extend(claude.line(&init()));
+        claude.tell(&trek, cx, events);
+        claude.dies(&trek, cx);
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert_eq!(took(&trek, cx, &id), [texts.join("\n\n")]);
+    });
+}
+
+/// The network fails the turn a message waits in, and the agent begins another by itself before
+/// it goes on to the message: it waits there too, and has its row.
+#[test]
+fn a_message_has_its_row_in_the_next_turn_it_waits_in() {
+    run(async |cx| {
+        let trek = open(cx);
+        online(&trek, cx);
+        let mut claude = Claude::new(&trek, cx);
+        let id = claude.id.clone();
+        let text = "What is 2+3?";
+        let uuid = claude.crosses(&trek, cx, text, false);
+        claude.says(&trek, cx, [runs("toolu_1", "sleep 12")]);
+        pass(cx, STEER_GRACE);
+        assert_eq!(says(&trek, cx, &id), ["Waiting for sleep 12 to finish"]);
+        claude.says(&trek, cx, offline());
+        assert_eq!(says(&trek, cx, &id), [""; 0]);
+        claude.says(&trek, cx, [init(), runs("toolu_2", "sleep 13")]);
+        pass(cx, STEER_GRACE);
+        assert_eq!(says(&trek, cx, &id), ["Waiting for sleep 13 to finish"]);
+        claude.says(&trek, cx, [ran("toolu_2"), echo(&uuid, text)]);
+        assert_eq!(says(&trek, cx, &id), ["Read"]);
+        claude.later(&trek, cx);
+        assert_eq!(unsent(&trek, cx, &id), [""; 0], "it has it, once");
+    });
+}
+
+/// The process ends before the agent showed any sign of the turn's own message: that goes with
+/// what waited behind it, first. At once if Trek starts the agent again (it says what its process
+/// wrote last, too), and with the user's next if not.
+#[test]
+fn what_began_the_turn_goes_along_with_what_waited_behind_it() {
+    run(async |cx| {
+        let trek = open(cx);
+        for why in [Some("Claude Code exited: assertion failed"), None] {
+            let mut claude = Claude::new(&trek, cx);
+            let id = claude.id.clone();
+            let texts = ["Look at the checks.", "What is 2+3?"];
+            for text in texts {
+                claude.hears(&trek, cx, text);
+            }
+            let why = why.map(|e| AgentEvent::Error(e.into()));
+            let restarts = why.is_some();
+            let ends = why.into_iter().chain([AgentEvent::Exited]).collect();
+            claude.tell(&trek, cx, ends);
+            if restarts {
+                trek.wait_done(cx, &id, RunState::Idle).await;
+                assert_eq!(took(&trek, cx, &id), [texts.join("\n\n")]);
+            }
+            trek.send(cx, "Thanks.");
+            trek.wait_done(cx, &id, RunState::Idle).await;
+            let all = took(&trek, cx, &id).join("\n");
+            assert_eq!(took(&trek, cx, &id).len(), 1 + restarts as usize);
+            assert!(all.contains(&texts.join("\n\n")), "{all}");
+            assert!(texts.iter().all(|t| all.matches(t).count() == 1), "{all}");
+        }
+    });
+}
+
+/// A message is sent as the process ends, which never took it from Trek: it goes again.
+#[test]
+fn a_message_the_process_never_took_goes_with_the_restart() {
+    run(async |cx| {
+        let trek = open(cx);
+        let claude = at_a_step(&trek, cx, &[]);
+        let text = "What is 2+3?";
+        // Not said to wait: its lines don't have it.
+        trek.send(cx, text);
+        claude.dies(&trek, cx);
+        trek.wait_done(cx, &claude.id, RunState::Idle).await;
+        assert_eq!(took(&trek, cx, &claude.id), [text]);
+    });
+}
+
+/// The thread is given to another agent, or closed, with a message waiting: as at a Stop, that
+/// isn't sent again. The new agent has the conversation, and isn't told that it missed one.
+#[test]
+fn a_message_that_waited_doesnt_go_to_another_agent() {
+    run(async |cx| {
+        let trek = open(cx);
+        let claude = at_a_step(&trek, cx, &["What is 2+3?"]);
+        let id = claude.id.clone();
+        let mock = trek.read(cx, |ws, _| ws.thread(&id).unwrap().agent.clone());
+        for agent in [AgentId::Acp("cursor".into()), mock] {
+            trek.update(cx, |ws, cx| {
+                let main = trek_app::workspace::Scope::Main;
+                let prefs = trek_app::workspace::Prefs {
+                    agent,
+                    model: None,
+                    ..ws.prefs_in(&main)
+                };
+                ws.set_prefs_in(&main, prefs, cx);
+            });
+            assert_eq!(kept(&trek, cx, &id), [""; 0]);
+        }
+        trek.send(cx, "Thanks.");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let took = took(&trek, cx, &id);
+        assert!(took.last().unwrap().contains("Thanks."), "{took:?}");
+        assert!(
+            !took.iter().any(|m| m.contains("may not have reached you")),
+            "{took:?}"
+        );
+    });
+}
+
+/// What's kept of a thread's messages goes with the thread.
+#[test]
+fn a_deleted_thread_takes_what_waited_with_it() {
+    run(async |cx| {
+        let trek = open(cx);
+        let gone = at_a_step(&trek, cx, &["What is 2+3?"]);
+        let stays = at_a_step(&trek, cx, &["What is 2+4?"]);
+        assert_eq!(kept(&trek, cx, &gone.id).len(), 1);
+        trek.update(cx, |ws, cx| ws.delete_thread(&gone.id, cx));
+        trek.update(cx, |ws, _| ws.save_unsent());
+        let rows = trek.read(cx, |ws, _| ws.store.unsent_messages().unwrap());
+        assert!(!rows.iter().any(|m| m.key.contains(&gone.id)), "{rows:?}");
+        assert_eq!(kept(&trek, cx, &stays.id), ["What is 2+4?"]);
+    });
+}
+
+/// A key this Trek doesn't know, from a newer one, stays as it is beside the messages it does
+/// know, and so does what it can't read of its own.
+#[test]
+fn whats_kept_under_a_key_trek_doesnt_know_stays() {
+    run(async |cx| {
+        let db = common::new_project("closing").join("trek.sqlite");
+        let trek = open_again(cx, &db, &common::new_project("project"));
+        let id = trek.quiet_thread(cx);
+        let queued = json!({"stopped": true, "queued": [{"text": "Rebase first.", "from": {"thread": "t", "name": "Trek dev"}}]});
+        let mut rows = [
+            (format!("later:{id}"), r#"[{"a":1}]"#.to_string()),
+            (format!("queue:{id}"), queued.to_string()),
+            (format!("thread:{id}"), "half a thought".into()),
+            (format!("waits:{id}"), "cut o".into()),
+        ]
+        .map(|(key, text)| trek_core::store::Unsent {
+            key,
+            text,
+            images: vec!["/tmp/a.png".into()],
+        });
+        rows[1].images.clear();
+        trek.read(cx, |ws, _| ws.store.save_unsent_messages(&rows).unwrap());
+        let again = reopened(cx, trek, &db, true);
+        assert!(again.update(cx, |ws, _| ws.save_unsent()));
+        let mut left = again.read(cx, |ws, _| ws.store.unsent_messages().unwrap());
+        left.sort_by(|a, b| a.key.cmp(&b.key));
+        assert_eq!(left, rows);
     });
 }
 
