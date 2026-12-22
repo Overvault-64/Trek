@@ -1823,7 +1823,9 @@ pub struct Updates {
 impl Default for Updates {
     fn default() -> Self {
         Self {
-            channel: Channel::Stable,
+            // The build's own: a nightly installed on a computer new to Trek stays on Nightly,
+            // rather than moving to the next stable release at its first check.
+            channel: crate::changelog::channel_of(&crate::update::current_version()),
             auto_check: true,
             auto_download: true,
             feed_url: crate::update::OFFICIAL_FEED.into(),
@@ -2541,6 +2543,16 @@ pub mod secrets {
 
 #[cfg(test)]
 mod tests {
+    /// A new install updates on the channel its build came from; a file that names a channel
+    /// keeps it.
+    #[test]
+    fn a_new_install_stays_on_its_builds_channel() {
+        let own = crate::changelog::channel_of(&crate::update::current_version());
+        assert_eq!(super::Updates::default().channel, own);
+        let chosen: Settings = toml::from_str("[updates]\nchannel = \"beta\"\n").unwrap();
+        assert_eq!(chosen.updates.channel, super::Channel::Beta);
+    }
+
     /// Every settings file saved before the tray was the default says `stay_in_tray = false`,
     /// chosen or not: Trek is kept in the tray all the same, until it's turned off under its new name.
     #[test]

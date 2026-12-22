@@ -30,6 +30,10 @@ struct ApiRelease {
     body: Option<String>,
     #[serde(default)]
     published_at: Option<String>,
+    /// When its tag's build was made: for the rolling `nightly` and `beta` releases, rebuilt in
+    /// place each time, the newest build's, while `published_at` stays at the first one's.
+    #[serde(default)]
+    created_at: Option<String>,
     #[serde(default)]
     html_url: String,
     #[serde(default)]
@@ -101,6 +105,19 @@ async fn fetch_live(updates: &Updates) -> Result<Vec<Release>> {
     Ok(parse(releases))
 }
 
+/// A release's date: the later of when it was published and when its build was made. A rolling
+/// release (the `nightly` tag, rebuilt each night) keeps its first `published_at` for good, so
+/// that alone would date tonight's nightly to the day the tag was first published.
+fn release_date(published: Option<&str>, created: Option<&str>) -> String {
+    let parse = |s: Option<&str>| s.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+    match (parse(published), parse(created)) {
+        (Some(p), Some(c)) if c > p => created.unwrap_or_default().to_string(),
+        (Some(_), _) => published.unwrap_or_default().to_string(),
+        (None, Some(_)) => created.unwrap_or_default().to_string(),
+        (None, None) => String::new(),
+    }
+}
+
 fn parse(releases: Vec<ApiRelease>) -> Vec<Release> {
     let mut out: Vec<Release> = releases
         .into_iter()
@@ -118,7 +135,7 @@ fn parse(releases: Vec<ApiRelease>) -> Vec<Release> {
                     .replace("\r\n", "\n")
                     .trim()
                     .to_string(),
-                date: r.published_at.unwrap_or_default(),
+                date: release_date(r.published_at.as_deref(), r.created_at.as_deref()),
                 url: r.html_url,
                 prerelease: r.prerelease,
             })
@@ -191,6 +208,7 @@ mod tests {
             name: Some(name.into()),
             body: Some(format!("notes for {name}\r\n")),
             published_at: Some("2026-10-03T14:25:06Z".into()),
+            created_at: Some("2026-10-03T14:25:01Z".into()),
             html_url: format!("https://github.com/dokyit/Trek/releases/tag/{tag}"),
             prerelease: pre,
             draft: false,
@@ -199,6 +217,26 @@ mod tests {
 
     fn v(s: &str) -> semver::Version {
         semver::Version::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_rolling_release_is_dated_by_its_newest_build_not_its_first_publish() {
+        // As GitHub has the `nightly` tag: published once in October, rebuilt every night.
+        let mut nightly = api("nightly", "Trek 0.4.82-nightly.20261220 (nightly)", true);
+        nightly.published_at = Some("2026-10-23T19:32:43Z".into());
+        nightly.created_at = Some("2026-12-20T15:11:45Z".into());
+        let stable = api("v0.2.0", "Trek 0.2.0", false);
+        let all = parse(vec![nightly, stable]);
+        assert_eq!(all[0].date, "2026-12-20T15:11:45Z");
+        assert_eq!(
+            all[1].date, "2026-10-03T14:25:06Z",
+            "a tag's own: when it was published"
+        );
+        assert_eq!(
+            release_date(None, Some("2026-12-20T15:11:45Z")),
+            "2026-12-20T15:11:45Z"
+        );
+        assert_eq!(release_date(Some("not a date"), None), "");
     }
 
     #[test]
