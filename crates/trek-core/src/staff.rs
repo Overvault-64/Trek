@@ -7,7 +7,7 @@
 //!   session" (`Outward`).
 //!   A calendar's changes are among them (docs/ground-worker.md).
 //! - **Refuse**, whoever asks: anything with mail but reading it and leaving a draft
-//!   (docs/career.md), doing or handing in school work (docs/ground-worker.md, "School"),
+//!   (docs/career.md), doing or handing in school work (docs/ground-worker.md, "Calendar feeds"),
 //!   submitting a job application (a bot prepares it, the owner submits it) and any change on
 //!   LinkedIn (bots draft, the owner posts).
 //! - **Unknown**: a name Trek can't read is blocked until it's classified. It fails closed: a

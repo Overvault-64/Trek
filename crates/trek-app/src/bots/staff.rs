@@ -18,7 +18,7 @@ use crate::ui;
 use crate::workspace::bot_staff::dollars;
 use crate::workspace::{ThreadState, Workspace};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Textarea;
+use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{
@@ -51,6 +51,8 @@ struct Choosing {
     picked: Vec<Member>,
     lead: Option<String>,
     error: Option<String>,
+    /// The bot whose role is being typed.
+    naming: Option<String>,
 }
 
 /// What the Staff page has open.
@@ -1539,6 +1541,7 @@ impl BotsView {
             picked: staff.members.clone(),
             lead: staff.lead.clone(),
             error: None,
+            naming: None,
         });
         cx.notify();
     }
@@ -1804,6 +1807,26 @@ impl BotsView {
                 .child(LEAD_ROLE)
                 .into_any_element();
         }
+        let naming = self.staff.choosing.as_ref().and_then(|c| c.naming.as_ref());
+        if naming == Some(&m.bot) {
+            return h_flex()
+                .id("staff-role-typed")
+                .test_support()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .w(px(140.))
+                        .child(Input::new(&self.fields.staff_role).xsmall()),
+                )
+                .child(
+                    Button::new("staff-role-use")
+                        .xsmall()
+                        .outline()
+                        .label("Use")
+                        .on_click(cx.listener(|this, _, _, cx| this.role_typed(cx))),
+                )
+                .into_any_element();
+        }
         let mut roles: Vec<String> = ROLES.iter().map(|r| r.to_string()).collect();
         for r in [own, &m.role] {
             let r = r.trim();
@@ -1837,12 +1860,42 @@ impl BotsView {
                         },
                     ));
                 }
-                menu
+                let (me, bid, now) = (me.clone(), bid.clone(), now.clone());
+                menu.separator()
+                    .item(
+                        PopupMenuItem::new("Name it yourself…").on_click(move |_, window, cx| {
+                            let _ = me.update(cx, |this, cx| {
+                                this.role_typed(cx);
+                                if let Some(c) = this.staff.choosing.as_mut() {
+                                    c.naming = Some(bid.clone());
+                                }
+                                this.fields.staff_role.update(cx, |s, cx| {
+                                    s.set_value(now.clone(), window, cx);
+                                    s.focus(window, cx);
+                                });
+                                cx.notify();
+                            });
+                        }),
+                    )
             })
             .into_any_element()
     }
 
+    /// Take the role being typed, if one is. Left empty, it stays what it was.
+    pub(super) fn role_typed(&mut self, cx: &mut Context<Self>) {
+        let typed = bus::role_named(&self.fields.staff_role.read(cx).value());
+        let Some(c) = self.staff.choosing.as_mut() else {
+            return;
+        };
+        let Some(bot) = c.naming.take() else { return };
+        if let (Some(role), Some(m)) = (typed, c.picked.iter_mut().find(|m| m.bot == bot)) {
+            m.role = role;
+        }
+        cx.notify();
+    }
+
     fn staff_save_form(&mut self, cx: &mut Context<Self>) {
+        self.role_typed(cx);
         let Some(c) = self.staff.choosing.as_ref() else {
             return;
         };

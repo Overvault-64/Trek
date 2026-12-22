@@ -8,7 +8,8 @@ event a bot was told to watch for. Everything here is off until the owner turns 
 
 A routine of Trek's own, not a bot. On its schedule (or with **Make one now**) it reads the sources
 that are on, writes a short digest and hands it to whoever on the staff has the role
-*Marketing & R&D*, as a task over the staff's bus.
+*Product digest*, as a task over the staff's bus. (A staff from before that role had this name goes
+on as it was.)
 
 | Source | What's read | Where from |
 | --- | --- | --- |
@@ -87,7 +88,8 @@ of its answer and puts them at the top of Staff as drafts that need the owner: t
 
 - Trek never posts, replies, likes or follows. **Open** opens a page in the browser; for X, Bluesky
   and Threads with the text filled in, as their share links do.
-- The address is Trek's, from a list of places it knows. A draft that answers a post may name it;
+- Where a post would go is the owner's to say; the bot asks once if it doesn't know. The address
+  its button opens is Trek's, from a list of places it knows; for any other there's Copy alone. A draft that answers a post may name it;
   Trek rebuilds that address from its parts and drops anything that isn't a post on that place.
 - A draft is shown as plain text. Twenty wait at most, five from one answer.
 
@@ -108,8 +110,8 @@ happened more than **50** times. Then Quill does this: …* The sentence after i
 | --- | --- | --- | --- |
 | An error happens too often | An open error in one Sentry project has happened more times than the owner picked | Sentry's `search_issues`, the digest's own call | That Sentry connection |
 | An email you're waiting for | It fits the rule the owner picked (below) | One Gmail inbox the owner names: who wrote, the subject and when | That mailbox |
-| Something is due within 48 hours | Something due at school, a reminder with a date, or an event called a deadline | School feeds, Apple's Reminders and Calendar | Any of those |
-| Two things are at the same time | Two timed things in the next 7 days overlap, neither declined nor in a calendar the owner only follows | Apple's Calendar and school feeds | Either of those |
+| Something is due within 48 hours | Something due at school, a reminder with a date, or an event called a deadline | Calendar feeds, Apple's Reminders and Calendar | Any of those |
+| Two things are at the same time | Two timed things in the next 7 days overlap, neither declined nor in a calendar the owner only follows | Apple's Calendar and calendar feeds | Either of those |
 
 Which emails count is one of these (`events::Rule`), read from the sender and the subject alone:
 

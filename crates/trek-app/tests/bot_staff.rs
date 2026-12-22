@@ -47,7 +47,7 @@ fn set(trek: &Trek, cx: &mut TestAppContext, ids: &[String]) {
         .iter()
         .map(|id| Member {
             bot: id.clone(),
-            role: "Ground worker".into(),
+            role: "Everyday tasks".into(),
         })
         .collect();
     trek.update(cx, |ws, cx| ws.staff_set(&ids[0], members, cx))
@@ -905,7 +905,7 @@ fn the_trail_keeps_saying_it_was_changed() {
         assert!(ok && !kept.paused);
         let state = trek_core::staff::bus::file();
         let text = std::fs::read_to_string(&state).unwrap();
-        std::fs::write(&state, text.replace("Ground worker", "Boss")).unwrap();
+        std::fs::write(&state, text.replace("Everyday tasks", "Boss")).unwrap();
         let (kept, ok) = trek_core::staff::bus::load(true);
         assert!(!ok && kept.paused && kept.altered);
         // Written again as Trek's, the next launch still says so, until the owner resumes it.

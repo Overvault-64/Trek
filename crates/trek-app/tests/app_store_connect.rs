@@ -388,14 +388,14 @@ fn the_row_says_where_it_stands_and_its_sheet_sets_it_up() {
 #[test]
 fn the_digest_reads_reviews_through_it() {
     use trek_app::workspace::bots::NewTrekBot;
-    use trek_core::staff::bus::{LEAD_ROLE, MARKETING, Member};
+    use trek_core::staff::bus::{DIGEST, LEAD_ROLE, Member};
     use trek_core::staff::digest::{Pick, Source};
     let _one = one_at_a_time();
     run(async |cx| {
         set_up();
         let trek = open_with(cx, |s| s.tools.app_store_connect = true);
         trek.update(cx, |ws, cx| {
-            let members: Vec<Member> = [("Maple", LEAD_ROLE), ("Wren", MARKETING)]
+            let members: Vec<Member> = [("Maple", LEAD_ROLE), ("Wren", DIGEST)]
                 .into_iter()
                 .map(|(name, role)| Member {
                     bot: ws
