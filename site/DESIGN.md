@@ -295,8 +295,7 @@ word for a reader ("Yes", "Partly", "No", "Not stated") and a short note. Heads 
 (`matrix-head`) over an `ink` rule, rows on `bd` hairlines. Trek's column sits on `bg`, its top
 and bottom corners 12 px. The full table of facts with sources is folded beneath it in a `details`,
 "Every fact in words, with its source". On a phone a row becomes its label across the width with
-one cell per app under it. The hub's matrix scrolls sideways instead, its row names sticky, a line
-above it that says so and its right edge shaded until the last app shows.
+one cell per app under it. The hub's matrix scrolls sideways instead, its row names sticky.
 
 ### The mark
 A 16 px shape, so it reads without colour: a filled dot for yes, a half dot for partly, a ring for
