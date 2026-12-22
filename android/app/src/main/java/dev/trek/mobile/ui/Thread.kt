@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.animation.core.spring
 import android.os.Build
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -439,11 +440,15 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         }
                     }
                 }
-                if (place.ready && !place.following && list.canScrollForward) {
-                    LatestButton(
-                        Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 12.dp),
-                        onClick = { scope.launch { place.jump() } },
-                    )
+                // It springs in from a little smaller, as on the iPhone; it only fades with fewer animations.
+                val still = reduceMotion()
+                androidx.compose.animation.AnimatedVisibility(
+                    place.ready && !place.following && list.canScrollForward,
+                    Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 12.dp),
+                    enter = if (still) androidx.compose.animation.fadeIn() else androidx.compose.animation.scaleIn(spring(0.7f, 400f), initialScale = 0.6f) + androidx.compose.animation.fadeIn(),
+                    exit = if (still) androidx.compose.animation.fadeOut() else androidx.compose.animation.scaleOut(targetScale = 0.6f) + androidx.compose.animation.fadeOut(),
+                ) {
+                    LatestButton(Modifier, onClick = { scope.launch { place.jump() } })
                 }
             }
             // The foot: the requests, what's queued, the composer. The transcript fades out under it;
@@ -454,7 +459,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                     .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.06f to c.window))
                     .navigationBarsPadding()
                     .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val asking = pending.isNotEmpty() || upSecret != null || upServer != null
                 if (asking) {
@@ -737,9 +742,8 @@ private fun LatestButton(modifier: Modifier, onClick: () -> Unit) {
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(38.dp).pressable(source, small = true)
-            .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f))
-            .clip(CircleShape).background(c.surface).border(0.75.dp, c.border, CircleShape)
+        // A 40 dp glass circle, as the iPhone's.
+        modifier.size(40.dp).pressable(source, small = true).glass(CircleShape)
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Jump to the latest" }
             .testTag("latest"),

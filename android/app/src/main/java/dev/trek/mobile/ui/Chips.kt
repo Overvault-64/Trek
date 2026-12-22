@@ -141,7 +141,7 @@ fun ThreadChips(
             levels = 5, room = room,
             modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = ChipBleedX + 2.dp, vertical = ChipBleedY),
         ) { level ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { row(4 - level) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { row(4 - level) }
         }
     }
     if (modelOpen) ModelPickerSheet(

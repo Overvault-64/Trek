@@ -84,7 +84,6 @@ import dev.trek.mobile.R
 import dev.trek.mobile.model.ComposerRules
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
-import dev.trek.mobile.ui.form.placeholder
 
 /**
  * The floating glass composer under a thread, as Trek on iPhone draws it. + attaches photos (and,
@@ -172,7 +171,7 @@ fun Composer(
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
         // While dictating the capsule takes the full width.
         AnimatedVisibility(!voice.listening, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
-            Box(Modifier.padding(end = 10.dp).alpha(if (uploading) 0.5f else 1f)) {
+            Box(Modifier.padding(end = 8.dp).alpha(if (uploading) 0.5f else 1f)) {
                 AttachButton(attached, uploads, enabled = !uploading, onNotice = onNotice)
             }
         }
@@ -193,8 +192,8 @@ fun Composer(
                 } else Box(contentAlignment = Alignment.CenterStart) {
                     // At accessibility sizes (the iPhone's start at 28 of 17) the agent's name gives way to "Message", as the iPhone's does.
                     val hint = if (TrekType.scale >= 1.5f) "Message" else placeholder
-                    // The system's placeholder grey, as the iPhone's field draws it, in every look.
-                    if (text.isEmpty()) Text(hint, color = c.placeholder, style = TrekType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // In the muted text colour, as the iPhone's field draws its hint.
+                    if (text.isEmpty()) Text(hint, color = c.muted, style = TrekType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     BasicTextField(
                         shown, { field = it; if (it.text != text) onText(it.text) },
                         // Named by the placeholder while empty; once typed, TalkBack reads the words.

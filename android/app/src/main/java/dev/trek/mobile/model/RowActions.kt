@@ -103,7 +103,8 @@ object TurnRows {
     /** The models a turn can be retried with: the thread's agent's others. */
     fun retryModels(models: List<ModelOption>, current: String?, default: String? = null): List<ModelOption> {
         val now = if (current != null) models.firstOrNull { same(current, it.id) }?.id ?: current
-            else models.firstOrNull { it.id == "claude-opus-5-5" }?.id ?: models.firstOrNull { it.id == default }?.id ?: models.firstOrNull()?.id
+            else ModelNaming.PREFERRED.firstNotNullOfOrNull { p -> models.firstOrNull { it.id == p } }?.id
+                ?: models.firstOrNull { it.id == default }?.id ?: models.firstOrNull()?.id
         return models.filter { m -> now == null || !same(now, m.id) }
     }
 

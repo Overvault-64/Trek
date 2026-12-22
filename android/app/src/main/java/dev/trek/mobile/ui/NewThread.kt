@@ -95,7 +95,6 @@ import dev.trek.mobile.proto.Access
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.ui.form.label
-import dev.trek.mobile.ui.form.placeholder
 import dev.trek.mobile.ui.integrations.serves
 import dev.trek.mobile.ui.phone.ChatGPTPlanRow
 import dev.trek.mobile.ui.theme.Trek
@@ -292,13 +291,13 @@ private fun NewThreadBody(
         // The task, and what it starts with.
         Column(
             Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp).fillMaxWidth()
-                .glass(RoundedCornerShape(26.dp), over = c.window).padding(12.dp),
+                .glass(RoundedCornerShape(30.dp), over = c.window).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!attached.isEmpty) AttachmentStrip(attached, locked = attached.uploading)
             // It gives way before the row under it does, where the keyboard leaves little room.
             Box(Modifier.weight(1f, fill = false).fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 6.dp).alpha(if (attached.uploading) 0.6f else 1f)) {
-                if (text.isEmpty()) Text(hint, color = c.placeholder, style = TrekType.body)
+                if (text.isEmpty()) Text(hint, color = c.muted, style = TrekType.body)
                 BasicTextField(
                     text, { text = it; model.keepDraft(NEW_THREAD_DRAFT, it) },
                     // Named by the placeholder while empty; once typed, TalkBack reads the words.

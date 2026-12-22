@@ -183,7 +183,8 @@ internal fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean =
             .fillMaxWidth()
             .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
             .clip(shape)
-            .background(c.surface)
+            // The raised ground, as the iPhone's cards (`Trek.elevated`).
+            .background(c.raised)
             // Only an approval carries ember through its surface, so it stays the strongest card.
             .background(if (strong) c.ember.copy(alpha = 0.07f) else Color.Transparent)
             .border(1.dp, c.ember.copy(alpha = if (strong) 0.6f else 0.45f), shape)

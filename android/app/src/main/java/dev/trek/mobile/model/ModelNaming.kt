@@ -13,10 +13,13 @@ object ModelNaming {
         return date.length == 8 && date.all { it.isDigit() }
     }
 
-    /** The agent's model when the thread hasn't picked one: Opus 5.5 for Claude, else the first. */
+    /** The agent's model when the thread hasn't picked one: Opus 5.6 for Claude, or 5.5, else the first. */
     fun defaultModel(agent: AgentOption?): ModelOption? = agent?.models?.let { models ->
-        models.firstOrNull { it.id == "claude-opus-5-5" } ?: models.firstOrNull { it.id == agent.default_model } ?: models.firstOrNull()
+        PREFERRED.firstNotNullOfOrNull { p -> models.firstOrNull { it.id == p } } ?: models.firstOrNull { it.id == agent.default_model } ?: models.firstOrNull()
     }
+
+    /** Claude's models a thread starts on, best first, when it hasn't picked one. */
+    val PREFERRED = listOf("claude-opus-5-6", "claude-opus-5-5")
 
     /** The model a thread runs: its own pick, else its agent's default. */
     fun current(id: String?, agent: AgentOption?): ModelOption? =
