@@ -92,6 +92,60 @@ if [ "$locks" = yes ]; then
   same "a shell that only names the lock holds nothing" "$(building other; TREK_CARGO_LOCK_WAIT=1 sh -c ": lockf $TREK_CARGO_LOCK ; \"\$0\" build -p outside" "$locked" >/dev/null 2>&1; echo $?; built)" 75
 fi
 
+# --- script/lib/own-sources.py: checkouts that share a target folder. The stand-in cargo does what
+# matters of the real one: it builds a crate again only when a source is newer than what it built.
+if [ "$locks" = yes ] && command -v python3 >/dev/null 2>&1; then
+  mkdir -p "$WORK/fresh" "$WORK/shared"
+  cat > "$WORK/fresh/cargo" <<'EOF'
+#!/bin/sh
+for crate in $*; do
+  out="$CARGO_TARGET_DIR/$crate"
+  if [ ! -f "$out" ] || [ -n "$(find "crates/$crate" -type f -newer "$out")" ]; then
+    : > "$out.new"
+    mkdir -p "$CARGO_TARGET_DIR/debug/.fingerprint/$crate"
+    : > "$CARGO_TARGET_DIR/debug/.fingerprint/$crate/invoked.timestamp"
+    cat "crates/$crate/lib.rs" > "$out.text"
+    if [ -n "${EDIT:-}" ]; then sleep 1; echo "$EDIT" > "crates/$crate/lib.rs"; fi
+    mv "$out.new" "$out"
+    echo "$crate" >> "$CARGO_TARGET_DIR/built"
+  fi
+  printf '%s=%s ' "$crate" "$(cat "$out.text")"
+done
+EOF
+  chmod +x "$WORK/fresh/cargo"
+  checkout() { # name, what crate one holds, what crate two holds
+    mkdir -p "$WORK/$1/crates/one" "$WORK/$1/crates/two" "$WORK/$1/script/lib"
+    cp "$locked" "$WORK/$1/script/"
+    cp "$ROOT/script/lib/own-sources.py" "$WORK/$1/script/lib/"
+    echo "$2" > "$WORK/$1/crates/one/lib.rs"
+    echo "$3" > "$WORK/$1/crates/two/lib.rs"
+    touch -t 202601010000 "$WORK/$1/crates/one/lib.rs" "$WORK/$1/crates/two/lib.rs"
+    git -C "$WORK/$1" init -q
+    git -C "$WORK/$1" add -A
+  }
+  in_shared() { (cd "$WORK/$1" && shift && PATH="$WORK/fresh:$PATH" CARGO_TARGET_DIR="$WORK/shared" script/cargo-locked "$@" 2>&1); }
+  checkout a a1 same
+  checkout b b1 same
+  checkout c a1 c2
+  same "a first build is this checkout's" "$(in_shared a one two)" "one=a1 two=same "
+  same "the next checkout's isn't the first one's" "$(in_shared b one two)" "one=b1 two=same "
+  same "and what both have alike is built once" "$(tr '\n' ' ' < "$WORK/shared/built")" "one two one "
+  same "back in the first, its own again" "$(in_shared a one)" "one=a1 "
+  same "a third, whose other crate differs" "$(in_shared c two)" "two=c2 "
+  same "a crate only that one built since isn't taken for the first's" "$(in_shared a two)" "two=same "
+  same "nor the first's for the third's" "$(in_shared c one two)" "one=a1 two=c2 "
+  echo a2 > "$WORK/a/crates/one/lib.rs"
+  same "an edit not yet committed counts" "$(in_shared a one)" "one=a2 "
+  same "and stays out of the others" "$(in_shared c one)" "one=a1 "
+  echo a3 > "$WORK/a/crates/one/lib.rs"
+  EDIT=a4 in_shared a one >/dev/null
+  same "an edit made while it built stays out of the others too" "$(in_shared c one)" "one=a1 "
+  same "and is built next in its own" "$(in_shared a one)" "one=a4 "
+  (cd "$WORK/b" && CARGO_TARGET_DIR="$WORK/shared" "$WORK/fresh/cargo" two >/dev/null; echo b2 > crates/two/lib.rs; CARGO_TARGET_DIR="$WORK/shared" "$WORK/fresh/cargo" two >/dev/null)
+  same "nor is what cargo built by itself taken for this one's" "$(in_shared a two)" "two=same "
+  same "cargo's exit is still the script's" "$(CARGO_TARGET_DIR="$WORK/shared" FAKE_CARGO_EXIT=101 "$locked" test >/dev/null 2>&1; echo $?)" 101
+fi
+
 # --- script/hooks/pre-push. Its site check is python3's: a stand-in says yes, the hook's order is
 # what is under test.
 mkdir -p "$WORK/hookbin"
