@@ -174,6 +174,11 @@ fn pr_urls_come_out_of_output() {
         pr_card::pr_url("remote: Create a pull request\nhttps://github.com/o/r/pull/9\n"),
         Some(("https://github.com/o/r/pull/9".into(), 9, "o/r".into()))
     );
+    // After a space of more than one byte, as Japanese text has.
+    assert_eq!(
+        pr_card::pr_url("作成しました　https://github.com/o/r/pull/7"),
+        Some(("https://github.com/o/r/pull/7".into(), 7, "o/r".into()))
+    );
     assert_eq!(pr_card::pr_url("no url here"), None);
 }
 
