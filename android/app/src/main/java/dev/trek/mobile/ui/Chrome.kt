@@ -229,7 +229,7 @@ fun PushedScreen(
         LazyColumn(
             Modifier.fillMaxSize(), state = state,
             // The tab bar and New thread stay up under a page in a tab.
-            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 32.dp),
+            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + BottomFadeLift + BottomFadeHeight),
         ) {
             if (largeTitle) item(key = "title") { LargeTitle(title) }
             content()
