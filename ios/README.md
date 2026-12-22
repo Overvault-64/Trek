@@ -315,7 +315,8 @@ limitation in `docs/MOBILE.md`); scanning pins the whole thing. See `docs/MOBILE
   for a day). Update now asks the Mac to run the same build and install at once
   (`phone-update.sh --asked`), with its progress on the phone; the install closes Trek there and
   the Mac opens it again. Settings › Phone & Machines on the Mac shows the iPhone's version, how
-  the last update went and an "Update phone now" button.
+  the last update went and an "Update phone now" button, where this updater is in use (its
+  LaunchAgent is there, or it put a build on an iPhone); elsewhere it links to the App Store.
 - **Installing without Xcode:** building still needs Xcode (the iOS SDK, and its free signing),
   but putting the built app on the phone doesn't. Both scripts install with
   `trek-mcp phone-device install` when they find a trek-mcp that has it

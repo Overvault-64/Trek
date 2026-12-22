@@ -1011,9 +1011,43 @@ fn the_clone_dialog_takes_typing_and_says_what_an_empty_field_lacks() {
         trek.type_text(cx, " ");
         trek.render(cx);
         assert!(!trek.visible(cx, "clone-error"));
+        // It says where the clone goes, and offers another folder.
+        assert!(trek.visible(cx, "clone-into"));
+        assert!(trek.visible(cx, "choose-clone-folder"));
         trek.click(cx, "cancel-clone");
         trek.render(cx);
         assert!(!trek.visible(cx, "do-clone"));
+    });
+}
+
+#[test]
+fn a_clone_goes_into_the_chosen_folder_and_the_next_one_starts_there() {
+    run(async |cx| {
+        let trek = open(cx);
+        // One already cloned opens as it is, so nothing is fetched. Its folder is the one chosen
+        // in the dialog.
+        let into = trek_core::paths::data_dir().join("clones");
+        std::fs::create_dir_all(into.join("atlas/.git")).unwrap();
+        assert_ne!(trek.read(cx, |ws, _| ws.clone_folder()), into);
+        let ws = trek.ws.clone();
+        trek.window(cx, |window, cx| {
+            trek_app::clone_dialog::open(ws, window, cx)
+        });
+        trek.render(cx);
+        trek.type_text(cx, "acme/atlas");
+        trek.click(cx, "choose-clone-folder");
+        assert!(cx.did_prompt_for_paths());
+        let picked = into.clone();
+        cx.simulate_path_prompt_response(move |_| Some(vec![picked]));
+        cx.run_until_parked();
+        trek.render(cx);
+        trek.click(cx, "do-clone");
+        let added = trek.read(cx, |ws, _| ws.settings.user_projects.clone());
+        assert!(added.iter().any(|p| p.ends_with("atlas")), "{added:?}");
+        assert_eq!(trek.read(cx, |ws, _| ws.clone_folder()), into);
+        // Remembered for the next launch.
+        let kept = trek_core::settings::Settings::load().general.clone_into;
+        assert_eq!(kept, Some(into.display().to_string()));
     });
 }
 

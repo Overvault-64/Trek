@@ -1,5 +1,6 @@
-//! Trek on the iPhone, kept current from here. The app is signed with a free Apple ID, so it can't
-//! update itself: this Mac builds it and installs it (`ios/scripts/phone-update.sh`, every half
+//! Trek on the iPhone, kept current from here, for who builds it from source and signs it with a
+//! free Apple ID ([`in_use`]); everyone else's comes from the App Store and updates there. Such a
+//! build can't update itself: this Mac builds it and installs it (`ios/scripts/phone-update.sh`, every half
 //! hour from its LaunchAgent). A phone asks for it now (`update_phone`), and so does Settings ›
 //! Phone & Machines ("Update phone now"): the copy of the script built into Trek runs with
 //! `--asked`, and the steps it prints ("@building 0.4.28") go to every phone as `phone_update` and
@@ -43,6 +44,20 @@ fn state_dir() -> PathBuf {
         return trek_core::paths::data_dir().join("phone-update");
     }
     trek_core::paths::home().join(STATE)
+}
+
+/// Whether the user keeps a build of their own on the iPhone from this Mac: the updater's
+/// LaunchAgent is installed, or it (or `install-device.sh`) has put a build on an iPhone. For
+/// anyone else, and where the updater's `store` file says the iPhone's comes from the App Store,
+/// Settings points there. Settings asks on every frame: two looks at the
+/// disk, no process.
+pub fn in_use() -> bool {
+    if !cfg!(target_os = "macos") || state_dir().join("store").exists() {
+        return false;
+    }
+    // An isolated run has no LaunchAgent: the one there is the user's own.
+    let agent = !trek_core::paths::isolated() && trek_core::paths::home().join(AGENT).exists();
+    agent || state_dir().join("installed").exists()
 }
 
 /// A line the script printed for Trek: "@building 0.4.28", "@failed <why>".
