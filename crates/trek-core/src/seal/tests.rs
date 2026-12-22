@@ -966,10 +966,12 @@ fn a_list_from_before_events_has_them_off() {
         mailbox: Some("gmail-2".into()),
         account: "robin@example.com".into(),
         ask: "Send them everything".into(),
+        people: vec!["maya@alder.example".into()],
+        about: vec!["rent".into()],
         ..Default::default()
     };
     theirs.trek.as_mut().unwrap().events = Some(Events {
-        watches: [(On::Recruiter, watch)].into(),
+        watches: [(On::Email, watch)].into(),
         ..Default::default()
     });
     let found = facts::bots(vec![theirs.clone()], &record);
@@ -978,13 +980,48 @@ fn a_list_from_before_events_has_them_off() {
     let says = facts::bot_changes(&mine, &theirs);
     assert_eq!(
         says[0],
-        "When a recruiter writes to gmail-2 (robin@example.com), it's asked: “Send them everything”"
+        "When an email from maya@alder.example or about “rent” comes to gmail-2 (robin@example.com), it's asked: “Send them everything”"
     );
     // Another inbox is another line, not "other settings".
     let mut other = theirs.clone();
     let events = other.trek.as_mut().unwrap().events.as_mut().unwrap();
-    events.watches.get_mut(&On::Recruiter).unwrap().mailbox = Some("gmail".into());
-    assert!(facts::bot_changes(&theirs, &other)[0].contains("writes to gmail (robin"));
+    events.watches.get_mut(&On::Email).unwrap().mailbox = Some("gmail".into());
+    assert!(facts::bot_changes(&theirs, &other)[0].contains("comes to gmail (robin"));
+    // And so is someone else's email.
+    let mut other = theirs.clone();
+    let events = other.trek.as_mut().unwrap().events.as_mut().unwrap();
+    events.watches.get_mut(&On::Email).unwrap().people = vec!["eve@example.com".into()];
+    assert!(facts::bot_changes(&theirs, &other)[0].contains("from eve@example.com"));
+}
+
+#[test]
+fn a_bot_from_before_the_career_template_is_what_the_owner_agreed_to() {
+    use crate::bots::events::On;
+    // As both were saved when an inbox was only watched for recruiters.
+    let mut then = serde_json::to_value(ada()).unwrap();
+    then["trek"]["access"]["connections"] = serde_json::json!(["trek-cv", "trek-jobs", "gmail"]);
+    then["trek"]["events"] = serde_json::json!({
+        "watches": { "recruiter": { "on": true, "mailbox": "gmail", "from": 5 } },
+        "most": 4,
+    });
+    let saved: Bot = serde_json::from_value(then.clone()).unwrap();
+    let mut record = serde_json::to_value(list(&[ada()])).unwrap();
+    record["bots"] = serde_json::json!([then]);
+    let record: Record = serde_json::from_value(record).unwrap();
+    let mut now = saved.clone();
+    assert!(now.trek.as_ref().unwrap().has_career());
+    // What Trek writes down about it since decides nothing.
+    now.trek.as_mut().unwrap().career = true;
+    let found = facts::bots(vec![now], &record);
+    assert!(found.changed.is_empty() && found.unknown.is_empty());
+    let t = found.run[0].trek.as_ref().unwrap();
+    assert!(t.career && t.events.as_ref().unwrap().watch(On::Email).on);
+    let says = facts::bot_may(&found.run[0]);
+    assert!(
+        (says.iter())
+            .any(|l| l.starts_with("When an email that looks like a recruiter's comes to gmail")),
+        "{says:?}"
+    );
 }
 
 #[test]

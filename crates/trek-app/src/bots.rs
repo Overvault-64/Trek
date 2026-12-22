@@ -37,7 +37,7 @@ use portrait::{Mood, portrait};
 use crate::scale::{radius, text, to_rems};
 use crate::ui;
 use crate::workspace::bots::{MausBotSignIn, NewTrekBot};
-use crate::workspace::{Route, ThreadState, Workspace};
+use crate::workspace::{Route, SettingsPage, ThreadState, Workspace};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -51,9 +51,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use trek_core::bots::access::Access;
+use trek_core::bots::events::On;
 use trek_core::bots::{
     Account, Author, Avatar, Bot, Config, Control, PALS, Platform, ROLES, Role as Job, Schedule,
-    Status, TrekBot,
+    Status, TrekBot, Uses,
 };
 use trek_core::store::{Item, ToolStatus};
 use trek_core::{AgentId, Effort};
@@ -91,6 +93,8 @@ struct Hiring {
     schedule: bool,
     /// The folder it works in (a Study partner's study folder; none: its own).
     folder: Option<std::path::PathBuf>,
+    /// What it's given from the start, for a role that needs something (`trek_core::bots::Uses`).
+    access: Access,
 }
 
 /// New group (or a group's settings), under way.
@@ -169,6 +173,9 @@ struct Fields {
     feed_address: Entity<InputState>,
     /// What work the owner is looking for, on a bot's CV and drafts page.
     criteria: Field,
+    /// Whose emails a bot starts on, and what they're about.
+    people: Field,
+    about: Field,
     /// What a bot does when something happens, one for each thing (`events::at`).
     events: [Field; 4],
 }
@@ -266,7 +273,7 @@ impl BotsView {
                 window,
                 cx,
             ),
-            role: line("Its job, e.g. Release scout", window, cx),
+            role: line("Its job, e.g. Weekly summary", window, cx),
             schedule: line(
                 "daily 09:00, weekdays 08:30 or every 4h (empty: none)",
                 window,
@@ -315,6 +322,12 @@ impl BotsView {
                 window,
                 cx,
             ),
+            people: line(
+                "Names, addresses or domains, with commas between",
+                window,
+                cx,
+            ),
+            about: line("Words in the subject, e.g. rent, school trip", window, cx),
             events: [(); 4].map(|()| text("What the bot does", 2, window, cx)),
         };
         let mut subs = vec![cx.observe(&workspace, |this: &mut Self, _, cx| {
@@ -433,6 +446,7 @@ impl BotsView {
             error: None,
             schedule: false,
             folder: None,
+            access: Access::safe(),
         });
         cx.notify();
     }
@@ -468,6 +482,8 @@ impl BotsView {
             &self.fields.instructions,
             &self.fields.schedule,
             &self.fields.routine,
+            &self.fields.people,
+            &self.fields.about,
         ] {
             f.set("", window, cx);
         }
@@ -482,17 +498,14 @@ impl BotsView {
             .set(if role.key == "own" { "" } else { role.title }, window, cx);
         f.instructions.set(role.instructions, window, cx);
         // A Study partner starts from its guide and the study folder, with its daily review
-        // nudge on the schedule (shown, so it can be changed or cleared); another role picked
-        // after it starts without them.
+        // nudge on the schedule. Any role's is shown, so it can be changed or cleared.
+        let before = self.hiring.as_ref().and_then(|h| h.role);
         let is_partner = |r: &Job| r.key == trek_core::bots::partner::KEY;
-        if self
-            .hiring
-            .as_ref()
-            .and_then(|h| h.role)
-            .is_some_and(is_partner)
+        if !role.schedule.is_empty()
+            || before.is_some_and(|r| is_partner(r) || !r.schedule.is_empty())
         {
-            f.schedule.set("", window, cx);
-            f.routine.set("", window, cx);
+            f.schedule.set(role.schedule, window, cx);
+            f.routine.set(role.routine, window, cx);
         }
         let partner = is_partner(role).then(crate::study_partner::template);
         let error = match &partner {
@@ -512,8 +525,12 @@ impl BotsView {
             }
             h.error = error;
             h.folder = partner.and_then(Result::ok).map(|t| t.folder);
-            if h.folder.is_some() {
-                h.schedule = true;
+            h.schedule = h.folder.is_some() || !role.schedule.is_empty();
+            h.access = Access::safe();
+            if role.uses == Uses::Career {
+                for s in [trek_core::desk::CV, trek_core::desk::JOBS] {
+                    h.access.set(s, true);
+                }
             }
         }
         cx.notify();
@@ -982,8 +999,11 @@ impl BotsView {
                 Avatar::Pal(n) => Some(Avatar::available(&self.workspace.read(cx).bots.bots, n)),
             },
             project: hiring.folder.clone(),
-            access: None,
+            access: Some(hiring.access.clone()),
+            career: hiring.role.is_some_and(|r| r.uses == Uses::Career),
         };
+        let mail = hiring.role.is_some_and(|r| r.uses == Uses::Mail);
+        let (people, about) = (self.fields.people.value(cx), self.fields.about.value(cx));
         let avatar = hiring.avatar.clone();
         let made = self.workspace.update(cx, |ws, cx| ws.bot_add_trek(new, cx));
         match made {
@@ -991,6 +1011,15 @@ impl BotsView {
                 // A picture from disk is copied in under the bot's id, so it's set once it has one.
                 if matches!(avatar, Avatar::Image(_)) {
                     self.set_avatar(Some(&id), avatar, cx);
+                }
+                // It looks from now on, where it was given an inbox and told what for.
+                if mail {
+                    self.workspace.update(cx, |ws, cx| {
+                        ws.bot_event_names(&id, &people, &about, cx);
+                        if !ws.bot_events(&id).watch(On::Email).unnamed() {
+                            ws.bot_event_switch(&id, On::Email, true, cx);
+                        }
+                    });
                 }
                 self.hiring = None;
                 self.clear_fields(window, cx);
@@ -3017,6 +3046,124 @@ impl BotsView {
 
     // ---------- drawing: hire, connect, empty ----------
 
+    /// What the role picked needs to be given, and what it starts on.
+    fn hire_uses(&self, role: &'static Job, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let Some(access) = self.hiring.as_ref().map(|h| h.access.clone()) else {
+            return vec![];
+        };
+        let ws = self.workspace.read(cx);
+        // Each one's name in its session, what the owner sees, and a line about it.
+        let offered: Vec<(String, String, String)> = match role.uses {
+            Uses::Nothing => return vec![],
+            Uses::Career => (trek_core::desk::SERVERS.into_iter())
+                .filter(|s| *s != trek_core::desk::PROFILE || ws.github_ready())
+                .map(|s| {
+                    (
+                        s.to_string(),
+                        trek_core::bots::access::shown_name(s),
+                        desk::what(s).to_string(),
+                    )
+                })
+                .collect(),
+            Uses::Mail => (ws.bot_connections_offered().into_iter())
+                .filter(|o| (o.kind).is_some_and(|(id, _)| id == trek_core::desk::mail::KIND))
+                .map(|o| {
+                    let account = o.account.clone().unwrap_or_else(|| o.shown.clone());
+                    (
+                        o.name,
+                        account,
+                        "Reads it when it works. Sending always asks you first.".to_string(),
+                    )
+                })
+                .collect(),
+        };
+        let mail = role.uses == Uses::Mail;
+        let mut out: Vec<AnyElement> = vec![];
+        if offered.is_empty() {
+            out.push(
+                h_flex()
+                    .id("hire-no-mail")
+                    .test_support()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(caption(
+                        "It needs a Gmail account you've added to Trek.",
+                        cx,
+                    ))
+                    .child(
+                        Button::new("hire-add-mail")
+                            .xsmall()
+                            .outline()
+                            .label("Add Gmail")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.workspace.update(cx, |ws, cx| {
+                                    ws.navigate(Route::Settings(SettingsPage::Connections), cx)
+                                })
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        } else {
+            let rows: Vec<AnyElement> = (offered.into_iter().enumerate())
+                .map(|(i, (name, title, note))| {
+                    let on = access.has(ws.conn(&name));
+                    div()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .when(i > 0, |el| {
+                            el.border_t_1().border_color(theme.foreground.opacity(0.06))
+                        })
+                        .child(control_row(
+                            title,
+                            note,
+                            Switch::new(("hire-use", i))
+                                .checked(on)
+                                .small()
+                                .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                    if let Some(h) = this.hiring.as_mut() {
+                                        h.access.set(&name, *on);
+                                    }
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                            cx,
+                        ))
+                        .into_any_element()
+                })
+                .collect();
+            out.push(
+                v_flex()
+                    .id("hire-uses")
+                    .test_support()
+                    .rounded(px(radius::CARD))
+                    .border_1()
+                    .border_color(theme.foreground.opacity(0.08))
+                    .children(rows)
+                    .into_any_element(),
+            );
+        }
+        let mut all = vec![field_row(
+            if mail { "Inbox" } else { "It can use" },
+            v_flex().w_full().children(out).into_any_element(),
+            cx,
+        )];
+        if mail {
+            all.push(field_row(
+                "Starts on an email",
+                v_flex()
+                    .id("hire-names")
+                    .test_support()
+                    .w_full()
+                    .gap(px(8.))
+                    .children(self.event_name_rows(cx))
+                    .into_any_element(),
+                cx,
+            ));
+        }
+        all
+    }
+
     fn hire_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let Some(hiring) = self.hiring.as_ref() else {
@@ -3144,6 +3291,7 @@ impl BotsView {
                     cx,
                 ));
             }
+            body.extend(self.hire_uses(role, cx));
             let (ready, label) = {
                 let ws = self.workspace.read(cx);
                 (

@@ -119,7 +119,10 @@ impl BotsView {
                 .child(levels)
                 .child(caption(
                     match held {
-                        true => "A bot that can read your mail, CV or profile asks before every edit and command.".to_string(),
+                        true if bot.trek.as_ref().is_some_and(|t| t.has_career()) => {
+                            "A bot that can read your mail, CV or profile asks before every edit and command.".to_string()
+                        }
+                        true => "A bot that can read your mail asks before every edit and command.".to_string(),
                         false => format!(
                             "{} Full access isn't offered to bots.",
                             level_now.description()

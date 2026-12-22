@@ -1,14 +1,16 @@
-# PR desk: a bot that keeps its owner's professional presence
+# Career: a bot that helps with its owner's work life
 
-A role on the bot staff (`.agents/skills/verify-trek/references/features/bots.md`, "Staff"). A bot
-keeps a CV and drafts from it, reads mail and leaves drafts, opens a pull request on the owner's
-GitHub profile, looks for jobs, and says once a week what's out of date. The owner posts, sends and
-applies. Same shape as `docs/ground-worker.md`:
+One of the templates in New bot (`trek_core::bots::ROLES`). A bot made from it keeps a CV and drafts
+from it, opens a pull request on the owner's GitHub profile, looks for jobs, and says once a week
+what's out of date. The owner posts, sends and applies. Nothing here is offered to any other bot:
+its settings don't name it (`TrekBot::has_career`). A bot that had any of it before there was a
+template keeps it, and finds it in the same place. Same shape as `docs/ground-worker.md`:
 `trek_core::desk` has no app in it, `workspace::desk` does the work, `bots::desk` shows it.
 
 ## What a bot can be given
 
-Each is a switch of its own in the bot's Access, off until the owner turns it on.
+Each is a switch of its own, in New bot and in the bot's Access. New bot starts the template with
+the CV and the job search on; the GitHub profile and the weekly check are off.
 
 | Switch | Tools | What it can't do |
 | --- | --- | --- |
@@ -86,7 +88,7 @@ What's left:
 
 ## For work that starts on an event
 
-Work that starts on an event (a recruiter's email, docs/product-digest-and-events.md) needs to
+Work that starts on an event (an email someone waits for, docs/product-digest-and-events.md) needs to
 know that a letter came, with no agent running. This is all there is to call, in `workspace::desk`:
 
 | Call | Answers |
@@ -102,7 +104,7 @@ What it does: one search of the inbox through the owner's connection, off the ma
 changes nothing, not even read or unread. A conversation the owner answered last isn't new. The
 grant is checked before the call and again after it.
 
-What's the caller's: how often to ask, the rule that says what a recruiter's letter is, and keeping
+What's the caller's: how often to ask, the rule that says which letters count, and keeping
 the ids it has acted on (an id is the same each time, so a letter can be handed over twice). The
 address, name and subject are the sender's own words, on one line and with nothing hidden in them:
 quote them (`staff::bus::quote_outside`) where an agent reads them, and don't take the name for who

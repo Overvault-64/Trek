@@ -2701,10 +2701,10 @@ impl Workspace {
 
     fn muse_hire_deed(&self, h: &trek_core::bots::muse_tools::Hire) -> Result<Deed, String> {
         let asked = h.role.trim();
-        let role = (bots::ROLES.iter())
+        let role = bots::plain_roles()
             .find(|r| r.key.eq_ignore_ascii_case(asked) || r.title.eq_ignore_ascii_case(asked))
             .ok_or_else(|| {
-                let all: Vec<&str> = bots::ROLES.iter().map(|r| r.title).collect();
+                let all: Vec<&str> = bots::plain_roles().map(|r| r.title).collect();
                 format!("No such role. There are: {}.", all.join("; "))
             })?;
         let agent = h.agent.as_ref().map(|a| self.muse_agent(a)).transpose()?;

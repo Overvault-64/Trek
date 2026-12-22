@@ -54,7 +54,7 @@ pub const TREK_TOOLS: [(&str, &str); 14] = [
     (crate::ground::REMINDERS, "Reminders"),
     (crate::ground::MESSAGES, "Send texts"),
     (crate::ground::SCHOOL, "School"),
-    // The owner's professional presence (docs/pr-desk.md), each on its own.
+    // The Career template's (docs/career.md), each on its own.
     (crate::desk::CV, "CV and drafts"),
     (crate::desk::PROFILE, "GitHub profile"),
     (crate::desk::JOBS, "Job search"),

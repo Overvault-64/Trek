@@ -1,5 +1,5 @@
 //! What starts a Trek bot by itself, in its settings (`bot-events`): an error that happens too
-//! often, an email from a recruiter, a deadline that's near, two things at the same time. Each is
+//! often, an email the owner is waiting for, a deadline that's near, two things at the same time. Each is
 //! a switch, off until it's turned on, with the owner's sentence for what the bot should do. Only
 //! what the bot was given something to read for is here. The rules are
 //! `trek_core::bots::events`; `crate::workspace::bot_events` does the work.
@@ -15,7 +15,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use trek_core::bots::Bot;
-use trek_core::bots::events::{MOSTS, OVERS, On, Watch};
+use trek_core::bots::events::{self, MOSTS, OVERS, On, Rule, Watch};
 use trek_core::staff::digest::Pick;
 use trek_core::store::now_ms;
 
@@ -23,7 +23,7 @@ use trek_core::store::now_ms;
 fn at(on: On) -> usize {
     match on {
         On::Error => 0,
-        On::Recruiter => 1,
+        On::Email => 1,
         On::Deadline => 2,
         On::Clash => 3,
     }
@@ -32,7 +32,7 @@ fn at(on: On) -> usize {
 fn title(on: On) -> &'static str {
     match on {
         On::Error => "An error happens too often",
-        On::Recruiter => "A recruiter writes",
+        On::Email => "An email you're waiting for",
         On::Deadline => "Something is due within 48 hours",
         On::Clash => "Two things are at the same time",
     }
@@ -47,9 +47,19 @@ fn reads(on: On, places: &[&str]) -> String {
     };
     match on {
         On::Error => "Trek counts the open errors of one Sentry project.".into(),
-        On::Recruiter => "Every 15 minutes Trek looks in one inbox by itself and reads who wrote, the subject and when. It doesn't open the emails, and changes nothing.".into(),
+        On::Email => "Every 15 minutes Trek looks in one inbox by itself and reads who wrote, the subject and when. It doesn't open the emails, and changes nothing.".into(),
         On::Deadline => format!("Trek reads {places}."),
         On::Clash => format!("Trek reads the next 7 days in {places}."),
+    }
+}
+
+/// Which emails count, as the end of "Starts on an email…".
+fn which(rule: Rule) -> &'static str {
+    match rule {
+        Rule::Named => "from someone or about something I name",
+        Rule::Bill => "that looks like a bill",
+        Rule::Invitation => "that looks like an invitation",
+        Rule::Recruiter => "that looks like a recruiter's",
     }
 }
 
@@ -69,6 +79,12 @@ impl BotsView {
             let said = events.watch(on).asked(on);
             self.fields.events[at(on)].set(&said, window, cx);
         }
+        self.event_names_fill(&events.watch(On::Email), window, cx);
+    }
+
+    fn event_names_fill(&self, w: &Watch, window: &mut Window, cx: &mut Context<Self>) {
+        self.fields.people.set(&w.people.join(", "), window, cx);
+        self.fields.about.set(&w.about.join(", "), window, cx);
     }
 
     /// The switches, after the bot's access: what's there depends on what it was given.
@@ -207,7 +223,7 @@ impl BotsView {
             .when(w.on, |el| {
                 el.children(match on {
                     On::Error => Some(self.event_error(bot, &w, cx)),
-                    On::Recruiter => Some(self.event_mailbox(bot, &w, cx)),
+                    On::Email => Some(self.event_email(bot, &w, cx)),
                     _ => None,
                 })
                 .child(self.event_ask(bot, on, &w, cx))
@@ -382,6 +398,120 @@ impl BotsView {
             .into_any_element()
     }
 
+    /// Which inbox, and which emails in it.
+    fn event_email(&self, bot: &Bot, w: &Watch, cx: &mut Context<Self>) -> AnyElement {
+        let now = w.rule;
+        let rules = self.workspace.read(cx).bot_event_rules(&bot.id);
+        let (id, me) = (bot.id.clone(), cx.entity().downgrade());
+        v_flex()
+            .gap(px(8.))
+            .child(self.event_mailbox(bot, w, cx))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(word("An email", cx))
+                    .child(
+                        Button::new("bot-event-rule")
+                            .xsmall()
+                            .outline()
+                            .label(which(now))
+                            .dropdown_caret(true)
+                            .dropdown_menu(move |mut menu, _, _| {
+                                for rule in rules.clone() {
+                                    let (me, id) = (me.clone(), id.clone());
+                                    menu = menu.item(
+                                        PopupMenuItem::new(which(rule))
+                                            .checked(rule == now)
+                                            .on_click(move |_, window, cx| {
+                                                let _ = me.update(cx, |this, cx| {
+                                                    this.event_rule(&id, rule, window, cx);
+                                                });
+                                            }),
+                                    );
+                                }
+                                menu
+                            }),
+                    ),
+            )
+            .when(now == Rule::Named, |el| {
+                el.child(self.event_names(bot, w, cx))
+            })
+            .into_any_element()
+    }
+
+    /// Another rule for which emails count. What the bot does goes with it, unless the owner wrote
+    /// that themselves.
+    fn event_rule(&mut self, id: &str, rule: Rule, window: &mut Window, cx: &mut Context<Self>) {
+        let field = &self.fields.events[at(On::Email)];
+        let before = self.workspace.read(cx).bot_events(id).watch(On::Email);
+        let untouched = field.value(cx).trim() == before.asked(On::Email);
+        self.workspace
+            .update(cx, |ws, cx| ws.bot_event_rule(id, rule, cx));
+        if untouched {
+            let now = self.workspace.read(cx).bot_events(id).watch(On::Email);
+            field.set(&now.asked(On::Email), window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Whose emails, or what they're about.
+    fn event_names(&self, bot: &Bot, w: &Watch, cx: &mut Context<Self>) -> AnyElement {
+        let typed = (
+            events::names(&self.fields.people.value(cx)),
+            events::names(&self.fields.about.value(cx)),
+        );
+        let changed = typed != (w.people.clone(), w.about.clone());
+        let bid = bot.id.clone();
+        v_flex()
+            .id("bot-event-names")
+            .test_support()
+            .gap(px(8.))
+            .children(self.event_name_rows(cx))
+            .when(changed, |el| {
+                el.child(
+                    h_flex().child(
+                        Button::new("bot-event-names-save")
+                            .xsmall()
+                            .outline()
+                            .label("Save")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let people = this.fields.people.value(cx);
+                                let about = this.fields.about.value(cx);
+                                this.workspace.update(cx, |ws, cx| {
+                                    ws.bot_event_names(&bid, &people, &about, cx);
+                                });
+                                let now = this.workspace.read(cx).bot_events(&bid);
+                                this.event_names_fill(&now.watch(On::Email), window, cx);
+                                cx.notify();
+                            })),
+                    ),
+                )
+            })
+            .when(!changed && w.unnamed(), |el| {
+                el.child(word(
+                    "Fill in one of them, and the bot starts on those.",
+                    cx,
+                ))
+            })
+            .into_any_element()
+    }
+
+    /// The two fields, here and in New bot.
+    pub(super) fn event_name_rows(&self, cx: &App) -> [AnyElement; 2] {
+        [
+            ("From", &self.fields.people),
+            ("Or about", &self.fields.about),
+        ]
+        .map(|(label, field)| {
+            h_flex()
+                .gap(px(8.))
+                .child(word(label, cx).w(px(58.)).flex_none())
+                .child(div().flex_1().min_w_0().child(field.view(label)))
+                .into_any_element()
+        })
+    }
+
     /// Which inbox: named, always.
     fn event_mailbox(&self, bot: &Bot, w: &Watch, cx: &mut Context<Self>) -> AnyElement {
         let ws = self.workspace.read(cx);
@@ -454,7 +584,7 @@ mod tests {
             "Trek reads its school calendars, Apple's Calendar and Reminders."
         );
         // The inbox: how often, and what.
-        let inbox = reads(On::Recruiter, &[]);
+        let inbox = reads(On::Email, &[]);
         let every = format!("{} minutes", trek_core::bots::events::EVERY_MS / 60_000);
         for said in [every.as_str(), "by itself", "who wrote", "the subject"] {
             assert!(inbox.contains(said), "{said}");

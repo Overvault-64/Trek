@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use trek_core::RunState;
 use trek_core::bots::Bot;
 use trek_core::bots::access::Conn;
-use trek_core::bots::events::{self, Events, On, Piece, Read, Watch};
+use trek_core::bots::events::{self, Events, On, Piece, Read, Rule, Watch};
 use trek_core::ground::feeds::{Feed, Item};
 use trek_core::permission_rules::RuleAction;
 use trek_core::staff::digest::{Pick, Source};
@@ -110,7 +110,7 @@ impl Workspace {
             .into_iter()
             .filter(|on| match on {
                 On::Error => !self.events_sentry(id).is_empty(),
-                On::Recruiter => !self.bot_mailboxes(id).is_empty(),
+                On::Email => !self.bot_mailboxes(id).is_empty(),
                 On::Deadline => calendar || reminders || school,
                 On::Clash => calendar || school,
             })
@@ -122,7 +122,7 @@ impl Workspace {
         self.bot_events_offered(id).contains(&on)
             && match (on, &watch.pick, &watch.mailbox) {
                 (On::Error, Some(p), _) => self.events_sentry(id).contains(&p.connection),
-                (On::Recruiter, _, Some(m)) => {
+                (On::Email, _, Some(m)) => {
                     self.bot_mailboxes(id).contains(m)
                         && (self.mailbox_account(m)).eq_ignore_ascii_case(&watch.account)
                 }
@@ -154,7 +154,7 @@ impl Workspace {
         let (mut off, mut changed) = (vec![], false);
         for b in self.bots.bots.iter_mut() {
             let events = b.trek.as_mut().and_then(|t| t.events.as_mut());
-            let watch = events.and_then(|e| e.watches.get_mut(&On::Recruiter));
+            let watch = events.and_then(|e| e.watches.get_mut(&On::Email));
             let Some(w) = watch else { continue };
             if (w.mailbox.as_deref()).is_some_and(|m| lost(m, &w.account)) {
                 // One that was off just has none picked any more.
@@ -172,7 +172,7 @@ impl Workspace {
         }
         self.bots_save();
         for id in off {
-            let what = "Stopped looking for emails from recruiters: the inbox was signed in to again or removed";
+            let what = "Stopped looking for emails: the inbox was signed in to again or removed";
             self.bot_note(&id, what, false);
         }
     }
@@ -449,7 +449,7 @@ impl Workspace {
         }
         // The only one there is; its name is on the page.
         let only = match (on, &self.bot_mailboxes(id)[..]) {
-            (On::Recruiter, [one]) => Some(one.clone()),
+            (On::Email, [one]) => Some(one.clone()),
             _ => None,
         };
         let picked = self.bot_events(id).watch(on).mailbox.or(only);
@@ -463,7 +463,7 @@ impl Workspace {
         });
         let what = match on {
             On::Error => "errors that pass a number",
-            On::Recruiter => "emails from recruiters",
+            On::Email => "emails",
             On::Deadline => "deadlines",
             On::Clash => "two things at the same time",
         };
@@ -484,12 +484,36 @@ impl Workspace {
     pub fn bot_event_ask(&mut self, id: &str, on: On, ask: &str, cx: &mut Context<Self>) {
         let ask: String = ask.trim().chars().take(events::LONGEST_ASK).collect();
         // What it does unasked is no one's own words.
-        let ask = if ask == on.usual() {
-            String::new()
-        } else {
-            ask
-        };
-        self.event_set(id, on, cx, |w| w.ask = ask);
+        self.event_set(id, on, cx, |w| {
+            w.ask = match ask == w.usual(on) {
+                true => String::new(),
+                false => ask,
+            }
+        });
+    }
+
+    /// The rules for which emails count that bot `id` is offered. A recruiter's is there with the
+    /// Career template, and where it's in use already.
+    pub fn bot_event_rules(&self, id: &str) -> Vec<Rule> {
+        let career = (self.bot(id))
+            .and_then(|b| b.trek.as_ref())
+            .is_some_and(|t| t.has_career());
+        let now = self.bot_events(id).watch(On::Email).rule;
+        (Rule::ALL.into_iter())
+            .filter(|r| *r != Rule::Recruiter || career || now == Rule::Recruiter)
+            .collect()
+    }
+
+    pub fn bot_event_rule(&mut self, id: &str, rule: Rule, cx: &mut Context<Self>) {
+        if self.bot_event_rules(id).contains(&rule) {
+            self.event_set(id, On::Email, cx, |w| w.rule = rule);
+        }
+    }
+
+    /// Whose emails count, and what they're about, as the owner typed them.
+    pub fn bot_event_names(&mut self, id: &str, people: &str, about: &str, cx: &mut Context<Self>) {
+        let (people, about) = (events::names(people), events::names(about));
+        self.event_set(id, On::Email, cx, |w| (w.people, w.about) = (people, about));
     }
 
     /// How often is too often, for an error.
@@ -506,7 +530,7 @@ impl Workspace {
     pub fn bot_event_mailbox(&mut self, id: &str, mailbox: &str, cx: &mut Context<Self>) {
         if self.bot_mailboxes(id).iter().any(|m| m == mailbox) {
             let account = self.mailbox_account(mailbox);
-            self.event_set(id, On::Recruiter, cx, |w| {
+            self.event_set(id, On::Email, cx, |w| {
                 (w.mailbox, w.account) = (Some(mailbox.into()), account);
             });
         }
@@ -656,7 +680,7 @@ impl Workspace {
                 watch: events.watch(on),
             })
             .filter(|a| a.watch.ready(a.on))
-            .filter(|a| may || (a.watch.looked.is_none() && a.on != On::Recruiter))
+            .filter(|a| may || (a.watch.looked.is_none() && a.on != On::Email))
             .collect();
         if asks.is_empty() {
             return;
@@ -698,7 +722,7 @@ impl Workspace {
         let mut pieces = vec![];
         for (on, was, read) in got {
             let w = events.watch(on);
-            let learning = w.looked.is_none() && on != On::Recruiter;
+            let learning = w.looked.is_none() && on != On::Email;
             // Turned off, set anew or taken from the bot while it was read.
             if !w.same(&was)
                 || matches!(&read, Err(why) if why == CHANGED)
@@ -723,8 +747,8 @@ impl Workspace {
                 }
             };
             // The newest of a mailbox's were read; how many more there were, nobody knows.
-            missed |= read.full && on == On::Recruiter;
-            let more = read.full && on != On::Recruiter;
+            missed |= read.full && on == On::Email;
+            let more = read.full && on != On::Email;
             let mut new = w.take(on, read, now);
             for f in &mut new {
                 f.line = trek_core::session_secrets::scrub(&f.line, &known).into_owned();
@@ -826,7 +850,7 @@ async fn read(
                     Err(_) => Err(gone()),
                 }
             }
-            On::Recruiter => {
+            On::Email => {
                 let mailbox = watch.mailbox.clone().unwrap_or_default();
                 let since = watch.since(now);
                 let asked = this.update(cx, |ws, cx| match ws.event_still(id, on, &watch) {
@@ -836,7 +860,7 @@ async fn read(
                 match asked {
                     Ok(task) => task.await.map(|new| Read {
                         full: new.more,
-                        ..events::letters(&new.letters)
+                        ..events::letters(&new.letters, &watch)
                     }),
                     Err(_) => Err(gone()),
                 }
@@ -899,8 +923,8 @@ async fn read_day(
 #[cfg(feature = "shots")]
 impl Workspace {
     /// - `demo`: Wren given Sentry, a mailbox and the owner's day, none of it real, starting on
-    ///   errors and on recruiters.
-    /// - `happen`: an error passes the number and a recruiter writes; Trek looks.
+    ///   errors and on emails from one person or about one thing.
+    /// - `happen`: an error passes the number and that person writes; Trek looks.
     /// - `started <n>`: fails unless `n` threads were started by events.
     /// - `clear`: nothing of it left.
     pub fn events_demo(&mut self, what: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
@@ -949,7 +973,8 @@ impl Workspace {
                     t.events = None;
                 }
                 self.bot_event_switch(&wren, On::Error, true, cx);
-                self.bot_event_switch(&wren, On::Recruiter, true, cx);
+                self.bot_event_switch(&wren, On::Email, true, cx);
+                self.bot_event_names(&wren, "Maya Orr", "meetup", cx);
                 self.open_bots(cx);
                 self.select_bot(Some(wren), cx);
             }
@@ -1029,9 +1054,9 @@ fn demo_mail() -> serde_json::Value {
     let threads = match DEMO_HAPPENED.load(std::sync::atomic::Ordering::SeqCst) {
         false => vec![],
         true => vec![json!({ "id": "t1", "messages": [{
-            "id": "18c2f0", "sender": "maya.orr@alderfinch.example",
-            "subject": "Senior engineer role at Alder & Finch",
-            "addressDisplayNames": [{ "emailAddress": "maya.orr@alderfinch.example", "displayName": "Maya Orr" }],
+            "id": "18c2f0", "sender": "maya.orr@larchhall.example",
+            "subject": "The room for Thursday's meetup",
+            "addressDisplayNames": [{ "emailAddress": "maya.orr@larchhall.example", "displayName": "Maya Orr" }],
             "date": chrono::Utc::now().to_rfc3339(), "labelIds": ["INBOX"],
         }] })],
     };

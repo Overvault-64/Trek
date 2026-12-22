@@ -3286,13 +3286,13 @@ linux = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
 [[feature]]
 id = "bot-desk"
 area = "Notes"
-what = "A Trek bot can be given its owner's professional presence, each part on its own and off until it's turned on: the CV the owner keeps in Trek and drafts from it (LinkedIn, cover letters, replies), a pull request on their GitHub profile after a card with the whole change, and looking for jobs and preparing applications. A weekly check lists what's out of date. The owner sends, posts and applies; a draft shows the names and numbers neither the CV nor the owner said"
+what = "A Trek bot made from the Career template helps with its owner's work life, each part a switch of its own, and no other bot is offered any of it: the CV the owner keeps in Trek and drafts from it (LinkedIn, cover letters, replies), a pull request on their GitHub profile after a card with the whole change, and looking for jobs and preparing applications. A weekly check lists what's out of date. The owner sends, posts and applies; a draft shows the names and numbers neither the CV nor the owner said"
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route bots", "wait 300", "bots demo", "wait 600", "bots desk bare", "wait 800", "click bot-desk-open", "wait 400", "count bot-cv#0 1", "count bot-cv-open 0", "click bot-desk-close", "wait 300", "bots desk demo", "wait 800", "click bot-header", "wait 400", "reveal-in bot-settings bot-desk-list", "count bot-desk-row* 3", "click bot-desk-weekly", "wait 300", "bots desk weekly on", "click bot-desk-weekly", "wait 300", "bots desk weekly off", "click bot-settings-close", "wait 300", "click bot-desk-open", "wait 400", "count bot-draft-check#0 1", "reveal-in bot-desk-page bot-draft#2", "count bot-draft#2 1", "reveal-in bot-desk-page bot-job#0", "count bot-job* 2+", "click bot-desk-close", "wait 300", "bots desk propose", "wait permission 10000", "bots desk opened 0", "approve", "wait 800", "bots desk opened 1", "bots desk page", "wait permission 10000", "deny", "wait 500", "bots desk opened 1", "bots desk clear", "wait 300"]
+live = ["route bots", "wait 300", "bots demo", "wait 600", "click bot-header", "wait 400", "count bot-desk-list 0", "click bot-settings-close", "wait 300", "click bot-add", "wait 300", "click hire-role-career", "wait 300", "count hire-use#0 1", "bots desk bare", "wait 800", "click bot-desk-open", "wait 400", "count bot-cv#0 1", "count bot-cv-open 0", "click bot-desk-close", "wait 300", "bots desk demo", "wait 800", "click bot-header", "wait 400", "reveal-in bot-settings bot-desk-list", "count bot-desk-row* 3", "click bot-desk-weekly", "wait 300", "bots desk weekly on", "click bot-desk-weekly", "wait 300", "bots desk weekly off", "click bot-settings-close", "wait 300", "click bot-desk-open", "wait 400", "count bot-draft-check#0 1", "reveal-in bot-desk-page bot-draft#2", "count bot-draft#2 1", "reveal-in bot-desk-page bot-job#0", "count bot-job* 2+", "click bot-desk-close", "wait 300", "bots desk propose", "wait permission 10000", "bots desk opened 0", "approve", "wait 800", "bots desk opened 1", "bots desk page", "wait permission 10000", "deny", "wait 500", "bots desk opened 1", "bots desk clear", "wait 300"]
 how = { macos = "GitHub is asked with the `gh` the owner is signed in to; without it the GitHub switch isn't there. The CV and drafts are files only the owner's account can read (mode 600).", windows = "The same, the files under the account's own data folder, which Windows keeps to it." }
-note = "The isolated app and every test use a made-up GitHub, made-up pages and made-up people. No job board is connected (docs/pr-desk.md says why); a bot searches with its agent's web search."
+note = "The isolated app and every test use a made-up GitHub, made-up pages and made-up people. No job board is connected (docs/career.md says why); a bot searches with its agent's web search."
 code = ["crates/trek-core/src/desk.rs", "crates/trek-core/src/desk/store.rs", "crates/trek-core/src/desk/facts.rs", "crates/trek-core/src/desk/github.rs", "crates/trek-core/src/desk/page.rs", "crates/trek-core/src/permission_rules/own_apps.rs", "crates/trek-app/src/workspace/desk.rs", "crates/trek-app/src/bots/desk.rs"]
 tests = ["crates/trek-app/tests/bot_desk.rs", "crates/trek-core/src/desk.rs", "crates/trek-core/src/desk/github.rs", "crates/trek-core/src/desk/page.rs", "crates/trek-core/src/permission_rules/own_apps.rs"]
 
@@ -3347,11 +3347,11 @@ linux = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv"
 [[feature]]
 id = "bot-events"
 area = "Notes"
-what = "A Trek bot can start work by itself when something happens: an error in a Sentry project more often than the owner picked, an email that looks like a recruiter's in the inbox they named, something due within 48 hours, or two things at the same time. Each is a switch in its settings with the owner's sentence for what to do, off until it's turned on, and there only when the bot was given what it reads. Trek's own code looks every 15 minutes; what's found starts one thread, once ever and so many a day at most, with what others wrote quoted and every edit and command asked about"
+what = "A Trek bot can start work by itself when something happens: an error in a Sentry project more often than the owner picked, an email in the inbox they named that's from someone or about something they said (or looks like a bill, an invitation or, for a Career bot, a recruiter's), something due within 48 hours, or two things at the same time. Each is a switch in its settings with the owner's sentence for what to do, off until it's turned on, and there only when the bot was given what it reads. Trek's own code looks every 15 minutes; what's found starts one thread, once ever and so many a day at most, with what others wrote quoted and every edit and command asked about"
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route bots", "wait 300", "bots demo", "wait 600", "bots events demo", "wait 1500", "click bot-header", "wait 400", "reveal-in bot-settings bot-events", "count bot-event-on* 2+", "count bot-event-project 1", "count bot-event-mailbox 1", "reveal-in bot-settings bot-events-most", "count bot-events-most 1", "bots events started 0", "bots events happen", "wait 2500", "bots events started 1", "bots events happen", "wait 1000", "bots events started 1", "reveal-in bot-settings bot-events-last", "count bot-events-last 1", "click bot-settings-close", "wait idle 10000", "bots events clear", "wait 300"]
+live = ["route bots", "wait 300", "bots demo", "wait 600", "bots events demo", "wait 1500", "click bot-header", "wait 400", "reveal-in bot-settings bot-events", "count bot-event-on* 2+", "count bot-event-project 1", "count bot-event-mailbox 1", "count bot-event-rule 1", "count bot-event-names 1", "reveal-in bot-settings bot-events-most", "count bot-events-most 1", "bots events started 0", "bots events happen", "wait 2500", "bots events started 1", "bots events happen", "wait 1000", "bots events started 1", "reveal-in bot-settings bot-events-last", "count bot-events-last 1", "click bot-settings-close", "wait idle 10000", "bots events clear", "wait 300"]
 how = { macos = "Deadlines and clashes are read from Apple's Calendar and Reminders, as macOS allows, and from school feeds.", windows = "Deadlines and clashes are read from school feeds: Apple's Calendar and Reminders aren't there.", linux = "Deadlines and clashes are read from school feeds: Apple's Calendar and Reminders aren't there." }
 note = "The isolated app and every test use an invented Sentry, inbox, calendar and feed."
 code = ["crates/trek-core/src/bots/events.rs", "crates/trek-app/src/workspace/bot_events.rs", "crates/trek-app/src/bots/events.rs"]
@@ -3413,9 +3413,9 @@ linux = "crates/trek-app/tests/bot_events.rs::a_grant_taken_away_stops_it_at_onc
 
 [[feature.promise]]
 what = "Only the inbox the owner named is read, and never what an email says"
-macos = "crates/trek-app/tests/bot_events.rs::a_recruiters_email_starts_it_from_the_mailbox_the_owner_named"
-windows = "crates/trek-app/tests/bot_events.rs::a_recruiters_email_starts_it_from_the_mailbox_the_owner_named"
-linux = "crates/trek-app/tests/bot_events.rs::a_recruiters_email_starts_it_from_the_mailbox_the_owner_named"
+macos = "crates/trek-app/tests/bot_events.rs::an_email_from_whom_the_owner_named_starts_it_from_that_inbox"
+windows = "crates/trek-app/tests/bot_events.rs::an_email_from_whom_the_owner_named_starts_it_from_that_inbox"
+linux = "crates/trek-app/tests/bot_events.rs::an_email_from_whom_the_owner_named_starts_it_from_that_inbox"
 
 [[feature]]
 id = "bot-mail"

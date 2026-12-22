@@ -487,7 +487,7 @@ fn separate(google: &Google) -> Vec<McpServerConfig> {
     servers
 }
 
-/// A bot that looks for recruiters' emails in connection `gmail` by itself.
+/// A bot that looks for one person's emails in connection `gmail` by itself.
 fn watcher(trek: &Trek, cx: &mut TestAppContext) -> String {
     trek.update(cx, |ws, cx| {
         let new = NewTrekBot {
@@ -499,19 +499,16 @@ fn watcher(trek: &Trek, cx: &mut TestAppContext) -> String {
         let mut access = Access::safe();
         access.set("gmail", true);
         ws.bot_set_access(&bot, access, cx);
-        ws.bot_event_switch(&bot, On::Recruiter, true, cx);
+        ws.bot_event_switch(&bot, On::Email, true, cx);
         ws.bot_event_mailbox(&bot, "gmail", cx);
-        assert!(
-            ws.bot_events(&bot)
-                .watch(On::Recruiter)
-                .ready(On::Recruiter)
-        );
+        ws.bot_event_names(&bot, "maya@alder.example", "", cx);
+        assert!(ws.bot_events(&bot).watch(On::Email).ready(On::Email));
         bot
     })
 }
 
 fn watches(trek: &Trek, cx: &TestAppContext, bot: &str) -> bool {
-    trek.read(cx, |ws, _| ws.bot_events(bot).watch(On::Recruiter).on)
+    trek.read(cx, |ws, _| ws.bot_events(bot).watch(On::Email).on)
 }
 
 // ---------- the tests ----------

@@ -4,7 +4,7 @@
 //!
 //! A script in a file, or a path put together as it runs, is out of its reach. A bot that has a
 //! CV of its own, or a mailbox, is asked about every command that does more than read; what's
-//! left is another bot's command the owner allowed (docs/pr-desk.md, "What's left").
+//! left is another bot's command the owner allowed (docs/career.md, "What's left").
 
 use super::shell::{Line, Part, Word};
 use std::path::{Path, PathBuf};
