@@ -190,7 +190,7 @@ pub const FROG_TEMPER: Temper = Temper {
 
 /// Steady and thoughtful: measured turns, small round ears that barely give.
 pub const BEAR_TEMPER: Temper = Temper {
-    eye_reach: 0.78,
+    eye_reach: 0.66,
     eye_speed: 52.,
     head_speed: 9.5,
     head_damping: 0.80,

@@ -64,21 +64,24 @@ pub struct Stage {
     /// Until when the row's own business lasts, and when the next begins.
     busy_until: f64,
     next: f64,
-    /// A hop still to come: when, and whose.
-    hop: Option<(f64, usize)>,
+    /// A hop still to come: when, whose, and who stands with it.
+    hop: Option<(f64, usize, usize)>,
+    /// Who looked somewhere last.
+    last: Option<usize>,
     last_hop: f64,
     moving: bool,
     over: Option<usize>,
     perk: Option<usize>,
     /// Blinks the stage asked for, by when they begin.
     blinks: Vec<f64>,
+    seed: u64,
 }
 
 impl Stage {
     /// A row of `count`. `seed` sets what happens when.
     pub fn new(count: usize, seed: u64) -> Self {
         let mut dice = Dice::new(seed);
-        let next = dice.between(3.5, 6.) as f64;
+        let next = dice.between(2., 3.2) as f64;
         let seat = || Seat {
             last_greeting: -60.,
             ..Seat::default()
@@ -90,12 +93,25 @@ impl Stage {
             busy_until: 0.,
             next,
             hop: None,
+            last: None,
             last_hop: -BETWEEN_HOPS / 2.,
             moving: false,
             over: None,
             perk: None,
             blinks: vec![],
+            seed,
         }
+    }
+
+    /// A number for the one in `seat` to blink and breathe by: its own, and another each time
+    /// the row is made, so a page doesn't open the same way twice.
+    pub fn number(&self, seat: usize) -> u32 {
+        let mut dice = Dice::new(
+            self.seed
+                .wrapping_add(1 + seat as u64)
+                .wrapping_mul(0x2545_f491),
+        );
+        (dice.roll() * 16_000_000.) as u32 + 1 + seat as u32
     }
 
     /// `dt` seconds on: tells each of `actors` what to attend to and how to hold itself. Whoever
@@ -184,19 +200,26 @@ impl Stage {
         // Left alone, the row has its own small business, one thing at a time.
         let alone = !moving && perk.is_none() && over.is_none();
         if alone && t >= self.next && t >= self.busy_until {
-            // Not as somebody blinks: that would be two things at once.
-            let mut blinks = actors.iter().flat_map(|actor| actor.blinks_due());
-            if blinks.any(|due| (-0.5..0.45).contains(&due)) {
-                self.next = t + 0.3;
-            } else {
+            // Not as somebody blinks: that would be two things at once. A blink that is its
+            // own to come waits for the look; one under way or asked for doesn't.
+            let blinking = |actor: &&mut Actor| {
+                let mut due = actor.blinks_due();
+                if actor.hold.blinks {
+                    due.pop();
+                }
+                due.into_iter().any(|due| (-0.32..0.45).contains(&due))
+            };
+            if !actors.iter().any(blinking) {
                 self.begin(actors);
             }
         }
-        if let Some((_, who)) = self.hop.filter(|(at, _)| *at <= t) {
+        if let Some((_, who, with)) = self.hop.filter(|(at, ..)| *at <= t) {
             self.hop = None;
             if alone {
-                let height = actors[who].temper.hop * 0.8;
-                self.hop_now(actors, who, Some(height));
+                // Only the one it looked at feels it land: the rest stand as they stood.
+                actors[who].hop(Some(actors[who].temper.hop * 0.8));
+                actors[with].bob(0.05, 0.66);
+                self.last_hop = t;
             }
         }
 
@@ -221,7 +244,10 @@ impl Stage {
             let new = seat.looked.is_some_and(|was| was != at) && at != Attention::Pointer;
             let when = t + 0.04;
             let others = due.iter().enumerate().filter(|(n, _)| *n != i);
-            let clear = free(&self.blinks, when)
+            // Nor if it is about to blink anyway: two in a row read as a flutter.
+            let own = due[i].iter().any(|own| (-0.7..1.1).contains(own));
+            let clear = !own
+                && free(&self.blinks, when)
                 && others
                     .flat_map(|(_, due)| due)
                     .all(|other| (t + *other as f64 - when).abs() >= APART);
@@ -333,14 +359,20 @@ impl Stage {
         until
     }
 
-    /// Starts one piece of the row's own business.
+    /// Starts one small moment of the row's own: one of them looks somewhere, and about every
+    /// third time the one beside it notices. Now and then two share a look and one of them hops.
     fn begin(&mut self, actors: &mut [&mut Actor]) {
         let t = self.t;
         let count = actors.len();
         if count == 0 {
             return;
         }
-        let who = ((self.dice.roll() * count as f32) as usize).min(count - 1);
+        // They take turns: not the one who looked last.
+        let mut who = ((self.dice.roll() * count as f32) as usize).min(count - 1);
+        if Some(who) == self.last && count > 1 {
+            who = (who + 1 + (self.dice.roll() * (count - 1) as f32) as usize) % count;
+        }
+        self.last = Some(who);
         let side: isize = match who {
             0 => 1,
             w if w + 1 == count => -1,
@@ -349,77 +381,50 @@ impl Stage {
         };
         let beside = who.checked_add_signed(side).filter(|n| *n < count);
         // When the head of `next` may be told to go, so that it doesn't set off with the head
-        // of `i`, which was told at `from`: each has its own wait before its head moves.
-        let after = |i: usize, from: f64, pace: f32, next: usize, next_pace: f32, least: f32| {
-            let head = from + (actors[i].head_delay() / pace) as f64;
-            (from + least as f64)
-                .max(head + IN_STEP - (actors[next].head_delay() / next_pace) as f64)
+        // of `who`, which is told now: each has its own wait before its head moves.
+        let after = |pace: f32, next: usize, next_pace: f32, least: f32| {
+            let head = t + (actors[who].head_delay() / pace) as f64;
+            (t + least as f64).max(head + IN_STEP - (actors[next].head_delay() / next_pace) as f64)
         };
-        let kind = self.dice.roll();
-        let mut end = t;
-        if kind < 0.45 {
-            // A glance to one side. Sometimes the one beside it notices and looks who it was.
-            let to = Attention::Toward(
-                side as f32 * self.dice.between(0.5, 0.9),
-                self.dice.between(-0.22, 0.2),
-            );
-            let held = self.dice.between(1.8, 3.);
-            end = self.cue(who, t, held, to, 0.8);
-            if let Some(n) = beside.filter(|_| self.dice.roll() < 0.3) {
-                let face = actors[who].face();
-                let from = after(who, t, 0.8, n, 0.9, self.dice.between(0.5, 0.8));
-                let held = self.dice.between(1., 1.5);
-                end = end.max(self.cue(n, from, held, Attention::At(face.0, face.1), 0.9));
-            }
-        } else if kind < 0.6 {
-            // Two of them share a look. Now and then that is reason enough for a hop.
-            let Some(n) = beside else {
-                return;
-            };
-            let (a, b) = (actors[who].face(), actors[n].face());
-            let held = self.dice.between(1.7, 2.3);
-            end = self.cue(who, t, held, Attention::At(b.0, b.1), 0.85);
-            let from = after(who, t, 0.85, n, 0.8, 0.46);
-            end = end.max(self.cue(n, from, held + 0.1, Attention::At(a.0, a.1), 0.8));
-            if t > 12. && t - self.last_hop > BETWEEN_HOPS && self.dice.roll() < 0.5 {
+        let hop = t > 12. && t - self.last_hop > BETWEEN_HOPS && self.dice.roll() < 0.35;
+        let mut end;
+        match beside {
+            Some(n) if hop => {
+                // Two of them share a look, and that is reason enough for a hop.
+                let (a, b) = (actors[who].face(), actors[n].face());
+                let held = self.dice.between(1.9, 2.4);
+                end = self.cue(who, t, held, Attention::At(b.0, b.1), 0.85);
+                let from = after(0.85, n, 0.8, 0.46);
+                end = end.max(self.cue(n, from, held + 0.1, Attention::At(a.0, a.1), 0.8));
                 let off = from + 0.6;
-                self.hop = Some((off, who));
+                self.hop = Some((off, who, n));
                 self.last_hop = off;
-                // The others look who that was, the nearer the sooner, never two at once.
-                let mut others: Vec<usize> = (0..count)
-                    .filter(|i| *i != who && *i != n && i.abs_diff(who) <= 3)
-                    .collect();
-                others.sort_by_key(|i| (i.abs_diff(who), *i));
-                let mut from = off + 0.3;
-                for i in others {
-                    end = end.max(self.cue(i, from, 1.2, Attention::At(a.0, a.1), 0.9));
-                    from += IN_STEP + 0.12;
-                }
                 end = end.max(off + 1.6);
             }
-        } else if kind < 0.72 {
-            // Something off to one side: they turn to it one after the other, and not all.
-            let reach = 1 + (self.dice.roll() * 2.) as usize;
-            let high = self.dice.between(-0.38, -0.12);
-            let (mut i, mut from, mut pace) = (who, t, self.dice.between(0.7, 0.95));
-            for step in 0..=reach {
-                let to = Attention::Toward(
-                    -side as f32 * self.dice.between(0.6, 0.9),
-                    high + self.dice.between(-0.08, 0.08),
-                );
-                let held = self.dice.between(1.5, 2.1) + 0.25 * (reach - step) as f32;
-                end = end.max(self.cue(i, from, held, to, pace));
-                let Some(n) = i.checked_add_signed(side).filter(|n| *n < count) else {
-                    break;
+            _ => {
+                // A look off to one side, or at the one beside it.
+                let to = match beside {
+                    Some(n) if self.dice.roll() < 0.25 => {
+                        let face = actors[n].face();
+                        Attention::At(face.0, face.1)
+                    }
+                    _ => Attention::Toward(
+                        side as f32 * self.dice.between(0.5, 0.9),
+                        self.dice.between(-0.3, 0.2),
+                    ),
                 };
-                let next_pace = self.dice.between(0.7, 0.95);
-                from = after(i, from, pace, n, next_pace, self.dice.between(0.36, 0.52));
-                (i, pace) = (n, next_pace);
+                let held = self.dice.between(1.6, 2.8);
+                end = self.cue(who, t, held, to, 0.8);
+                if let Some(n) = beside.filter(|_| self.dice.roll() < 0.3) {
+                    let face = actors[who].face();
+                    let from = after(0.8, n, 0.9, self.dice.between(0.5, 0.8));
+                    let held = self.dice.between(1., 1.5);
+                    end = end.max(self.cue(n, from, held, Attention::At(face.0, face.1), 0.9));
+                }
             }
         }
-        // Else nothing at all: standing is most of what they do.
         self.busy_until = end + 0.9;
-        self.next = self.busy_until + self.dice.between(5., 10.) as f64;
+        self.next = (t + self.dice.between(6., 9.) as f64).max(self.busy_until + 0.6);
     }
 }
 
@@ -433,7 +438,7 @@ fn hold(greeting: Greeting, seat: &Seat, over: bool, perk: bool, t: f64) -> Hold
     let mut hold = Hold::default();
     if perk {
         // Ready: taller, brows and ears up, eyes wide.
-        hold.tall = 0.08;
+        hold.tall = 0.13;
         hold.brow = 5.;
         hold.pop = 0.05;
         hold.ears = (1.5, -4.);
@@ -486,8 +491,11 @@ fn hold(greeting: Greeting, seat: &Seat, over: bool, perk: bool, t: f64) -> Hold
         Greeting::Croak => {
             // Twice, low in its body, and then it only looks.
             let swell =
-                |at: f32| sstep(at, at + 0.12, since) * (1. - sstep(at + 0.2, at + 0.45, since));
-            hold.chest = 0.24 * (swell(0.1) + swell(0.62));
+                |at: f32| sstep(at, at + 0.14, since) * (1. - sstep(at + 0.34, at + 0.6, since));
+            let full = swell(0.1) + swell(0.85);
+            hold.chest = 0.34 * full;
+            // Its chin comes up as its throat fills.
+            hold.nod = -0.35 * full;
             hold.tall = -0.03;
             hold.pop = 0.06;
             hold.brow = 2.;
@@ -576,16 +584,63 @@ mod tests {
         }
     }
 
+    /// Whether one of them is doing anything but stand, breathe and blink.
+    fn moving(pose: &Pose) -> bool {
+        pose.yaw.abs() >= 0.05 || pose.gx.abs() >= 0.2 || pose.lift > 0. || pose.squash.abs() > 0.02
+    }
+
     #[test]
-    fn left_alone_they_mostly_stand_and_never_look_away_in_step() {
-        for seed in [5, 6, 7] {
+    fn left_alone_the_row_keeps_its_pace() {
+        let (mut noticed, mut all) = (0, 0);
+        for seed in 1..=8 {
             let (mut stage, mut row) = (Stage::new(8, seed), row());
             let frames = play(&mut stage, &mut row, 300., Around::default());
             // A look begins with the eyes, the head still where it was.
             let looks = starts(&frames, |was, is| {
                 was.gx.abs() < 0.2 && is.gx.abs() >= 0.2 && is.yaw.abs() < 0.03
             });
-            assert!(looks.len() >= 12, "something happens: {}", looks.len());
+            // The first comes soon after the page opens.
+            let first = looks[0].0 as f32 / 60.;
+            assert!(
+                (2. ..4.3).contains(&first),
+                "seed {seed}: the first look at {first} s"
+            );
+            // A moment is one look and what follows it closely. One about every 6 to 9
+            // seconds, and about every third time the one beside notices.
+            let mut moments: Vec<(usize, usize)> = vec![];
+            for &(frame, _) in &looks {
+                match moments.last_mut() {
+                    Some((from, many)) if frame - *from < 150 => *many += 1,
+                    _ => moments.push((frame, 1)),
+                }
+            }
+            let gaps: Vec<f32> = (moments.windows(2))
+                .map(|pair| (pair[1].0 - pair[0].0) as f32 / 60.)
+                .collect();
+            let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
+            assert!(
+                (6.5..8.5).contains(&mean),
+                "seed {seed}: a moment every {mean} s"
+            );
+            let (least, most) = gaps
+                .iter()
+                .fold((f32::MAX, 0f32), |(a, b), gap| (a.min(*gap), b.max(*gap)));
+            assert!(
+                least > 5. && most < 11.,
+                "seed {seed}: from {least} to {most} s apart"
+            );
+            noticed += moments.iter().filter(|(_, many)| *many > 1).count();
+            all += moments.len();
+            // Never more than two of them at once, and never twelve seconds of nothing.
+            let busy = |poses: &Vec<Pose>| poses.iter().filter(|pose| moving(pose)).count();
+            let most = frames.iter().map(busy).max().unwrap_or(0);
+            assert!(most <= 2, "seed {seed}: {most} at once");
+            let mut still = 0;
+            for poses in &frames {
+                still = if busy(poses) == 0 { still + 1 } else { 0 };
+                assert!(still < 12 * 60, "seed {seed}: twelve seconds of nothing");
+            }
+            // No two start a look or turn a head in step.
             assert!(nearest(&looks) >= 12, "{} frames apart", nearest(&looks));
             let turns = starts(&frames, |was, is| {
                 was.yaw.abs() < 0.05 && is.yaw.abs() >= 0.05
@@ -596,17 +651,16 @@ mod tests {
             both.extend(&looks);
             both.sort();
             assert!(nearest(&both) >= 9, "{} frames apart", nearest(&both));
-            // Calm: nearly always nearly all of them look ahead, and more than half the time
-            // every one of them does.
-            let ahead = |pose: &Pose| pose.yaw.abs() < 0.05 && pose.gx.abs() < 0.2;
-            let share = frames.iter().flatten().filter(|pose| ahead(pose)).count() as f32;
-            assert!(share > 0.9 * (frames.len() * 8) as f32, "{share}");
-            let all = frames
-                .iter()
-                .filter(|poses| poses.iter().all(ahead))
-                .count();
-            assert!(all * 2 > frames.len(), "{all} of {}", frames.len());
+            // And still it is calm: nearly always nearly all of them only stand.
+            let standing = frames.iter().flatten().filter(|pose| !moving(pose)).count();
+            assert!(
+                standing * 10 > frames.len() * 8 * 9,
+                "seed {seed}: {standing}"
+            );
         }
+        // About every third time the one beside it notices.
+        let share = noticed as f32 / all as f32;
+        assert!((0.25..0.42).contains(&share), "noticed {share} of the time");
     }
 
     #[test]

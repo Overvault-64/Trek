@@ -303,8 +303,8 @@ impl Scene {
             if member.body.as_ref().is_none_or(|body| body.side != side) {
                 // The same character goes on at its new size.
                 let (image, actor) = match member.body.take() {
-                    Some(body) => (body.image, Some(body.actor)),
-                    None => (None, None),
+                    Some(body) => (body.image, Ok(body.actor)),
+                    None => (None, Err(self.stage.number(member.seat))),
                 };
                 if let Some((_, image)) = image {
                     cx.drop_image(image, Some(window));
@@ -503,9 +503,9 @@ impl Member {
 }
 
 impl Body {
-    /// `member` at `side` pixels, `actor` going on in it if there was one. None: there's no
-    /// such picture.
-    fn new(member: &Member, side: u32, drift: f32, actor: Option<Actor>) -> Option<Self> {
+    /// `member` at `side` pixels, `actor` going on in it if there was one, or else a new one
+    /// with that number. None: there's no such picture.
+    fn new(member: &Member, side: u32, drift: f32, actor: Result<Actor, u32>) -> Option<Self> {
         let picture = member.character.picture(cast::Pose::Open)?;
         let puppet = Puppet::new(
             member.rig,
@@ -515,13 +515,13 @@ impl Body {
             Order::Bgra,
         );
         let actor = match actor {
-            Some(mut actor) => {
+            Ok(mut actor) => {
                 actor.fit(&puppet);
                 actor
             }
-            None => {
+            Err(number) => {
                 // Each its own number, so no two blink and breathe together.
-                let mut actor = Actor::new(member.temper, &puppet, member.seat as u32 + 1);
+                let mut actor = Actor::new(member.temper, &puppet, number);
                 actor.drift = drift;
                 actor
             }
@@ -594,7 +594,7 @@ mod tests {
         for member in &members() {
             let key = member.character.who().key;
             for side in [124, 204] {
-                let mut body = Body::new(member, side, 1., None).expect(key);
+                let mut body = Body::new(member, side, 1., Err(1)).expect(key);
                 let (w, h) = body.puppet.size();
                 let (mut still, mut drawn) =
                     (vec![0; (w * h * 4) as usize], vec![7; (w * h * 4) as usize]);
