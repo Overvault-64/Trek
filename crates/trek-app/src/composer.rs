@@ -2451,6 +2451,14 @@ impl Composer {
     /// or changed first.
     fn count_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (take, text) = (self.voice.take, self.input.read(cx).value());
+        // With reduced motion the row counts in words: drawn again for its last second.
+        if crate::motion::reduced(cx) {
+            self.voice_tasks.push(cx.spawn(async move |this, cx| {
+                let first = voice::SENDING - std::time::Duration::from_secs(1);
+                cx.background_executor().timer(first).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }));
+        }
         self.voice_tasks
             .push(cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(voice::SENDING).await;
@@ -2813,8 +2821,11 @@ impl Composer {
             .id("voice-preview")
             .test_support()
             .track_focus(&self.voice_focus)
-            .min_h(window.line_height() * 2.)
-            .max_h(window.line_height() * 12.)
+            // The text box's own lines and inset, so the words don't move as it takes over.
+            .line_height(rems(1.25))
+            .pt(px(4.))
+            .min_h(window.rem_size() * 2.5 + px(4.))
+            .max_h(window.rem_size() * 15. + px(4.))
             .overflow_y_scroll()
             .text_color(theme.foreground)
             .child(body)
@@ -5559,11 +5570,24 @@ impl Render for Composer {
                 } else {
                     "Discard (esc)" // keys::shared
                 }))
-                .child(
-                    Icon::new(IconName::Close)
-                        .size(px(13.))
-                        .text_color(theme.muted_foreground),
-                )
+                // ✕ throws the words away; this keeps them, so it says so.
+                .map(|el| {
+                    if sending {
+                        el.w_auto().px(px(12.)).child(
+                            div()
+                                .whitespace_nowrap()
+                                .text_size(px(look::LABEL))
+                                .text_color(theme.foreground)
+                                .child("Keep editing"),
+                        )
+                    } else {
+                        el.child(
+                            Icon::new(IconName::Close)
+                                .size(px(13.))
+                                .text_color(theme.muted_foreground),
+                        )
+                    }
+                })
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.voice_step(voice::Event::Cancel, window, cx)
                 }));
@@ -5571,6 +5595,16 @@ impl Render for Composer {
                 "Getting ready…"
             } else {
                 "Finishing…"
+            };
+            // Ember is for what sends (docs/COLOUR.md); putting the words in is plain ink.
+            let (fill, fill_hover, on_fill) = if sends {
+                (fill, fill_hover, on_fill)
+            } else {
+                (
+                    theme.foreground,
+                    theme.foreground.opacity(0.85),
+                    theme.background,
+                )
             };
             let confirm = square("voice-confirm")
                 .rounded_full()
@@ -5600,8 +5634,8 @@ impl Render for Composer {
                     .text_color(on_fill)
                     .into_any_element()
                 })
-                // At full strength from the start: it takes the send button's place, in the send
-                // button's ember, so there's nothing for a fade to bring in.
+                // At full strength from the start: it takes the send button's place, so there's
+                // nothing for a fade to bring in.
                 .when(!finishing, |el| {
                     el.cursor_pointer()
                         .hover(move |s| s.bg(fill_hover))
@@ -5611,7 +5645,15 @@ impl Render for Composer {
                 });
             // The strip runs from the text's left edge to 16 px short of ✕; ✕ and ✓ sit where
             // the mic and send were, 4 px apart.
-            let told = preparing.or_else(|| sending.then(|| "Sending…".to_string()));
+            let told = preparing.or_else(|| {
+                sending.then(|| {
+                    if still {
+                        self.voice.sending_in()
+                    } else {
+                        "Sending…".to_string()
+                    }
+                })
+            });
             let strip = match told {
                 Some(said) => {
                     let fraction = if !sending {
@@ -5645,9 +5687,19 @@ impl Render for Composer {
                     .gap(px(12.))
                     .child(voice::waveform(
                         self.voice.levels.bars().collect(),
-                        (!still).then(|| self.voice.levels.drift()),
-                        theme.foreground,
-                        theme.muted_foreground,
+                        // After ✓ the strip stops where it was, at half strength.
+                        (!still).then(|| {
+                            if finishing {
+                                1.
+                            } else {
+                                self.voice.levels.drift()
+                            }
+                        }),
+                        self.voice.levels.steady(),
+                        theme.foreground.opacity(if finishing { 0.5 } else { 1. }),
+                        theme
+                            .muted_foreground
+                            .opacity(if finishing { 0.5 } else { 1. }),
                     ))
                     .child(
                         div()
@@ -5781,7 +5833,7 @@ impl Render for Composer {
             .when_some(missing, |el, (wt, id)| el.child(self.missing_worktree(&wt, id, cx)))
             .children(self.edit_banner(cx))
             .children(self.attachment_strip(cx))
-            .child(div().px(px(if self.voice.active() { look::PAD } else { look::PAD - look::INPUT_INSET })).pt(px(if is_draft || session || !self.outbox.is_empty() || self.editing.is_some() { look::PAD - 7. } else { 2. })).text_size(rems(look::TEXT)).when(self.voice.active(), |el| el.pb(px(6.))).map(|el| if self.voice.active() { el.child(self.voice_preview(window, cx)) } else { el.relative().when_some(crate::themes::look(cx).prompt.clone(), |el, mark| el.pl(px(look::PROMPT)).child(look::prompt_mark(mark, if is_draft || session || !self.outbox.is_empty() || self.editing.is_some() { look::PAD - 7. } else { 2. }, cx))).child(Textarea::new(&self.input).aria_label("Message").appearance(false).text_size(rems(look::TEXT)).token(|token, _, cx| {
+            .child(div().px(px(if self.voice.active() { look::PAD } else { look::PAD - look::INPUT_INSET })).pt(px(if is_draft || session || !self.outbox.is_empty() || self.editing.is_some() { look::PAD - 7. } else { 2. })).text_size(rems(look::TEXT)).when(self.voice.active(), |el| el.pb(px(6.))).when(self.voice.phase == voice::Phase::Sending, |el| el.pb(px(2.))).map(|el| if self.voice.active() { el.child(self.voice_preview(window, cx)) } else { el.relative().when_some(crate::themes::look(cx).prompt.clone(), |el, mark| el.pl(px(look::PROMPT)).child(look::prompt_mark(mark, if is_draft || session || !self.outbox.is_empty() || self.editing.is_some() { look::PAD - 7. } else { 2. }, cx))).child(Textarea::new(&self.input).aria_label("Message").appearance(false).text_size(rems(look::TEXT)).token(|token, _, cx| {
                 // An accepted `/` command or skill: plain blue text, no pill.
                 div().text_color(crate::palette::token(cx)).child(token.token().label().clone())
             }).on_paste({

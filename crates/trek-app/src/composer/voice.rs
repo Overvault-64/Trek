@@ -147,6 +147,8 @@ pub struct Voice {
     quiet: u32,
     /// When the take opened, or the wait to send started.
     pub since: Option<Instant>,
+    /// How long the microphone has been listening: it stops with ✓.
+    length: Duration,
     /// The composer's text and caret when the take started.
     value: String,
     cursor: usize,
@@ -170,6 +172,7 @@ impl Default for Voice {
             unchanged: 0,
             quiet: 0,
             since: None,
+            length: Duration::ZERO,
             value: String::new(),
             cursor: 0,
             levels: Levels::default(),
@@ -194,14 +197,19 @@ impl Voice {
     /// Take one reading of the microphone. True when the take is over by itself: it ended with
     /// "send it", and nothing was said since.
     pub fn tick(&mut self, level: f32) -> bool {
+        // After ✓ nothing is heard: the strip and the clock stay as they were.
+        if self.phase != Phase::Listening {
+            return false;
+        }
+        self.length = self.since.map_or(Duration::ZERO, |at| at.elapsed());
         self.levels.push(level);
         self.unchanged = self.unchanged.saturating_add(1);
-        self.quiet = if self.levels.now > 0.2 {
+        self.quiet = if self.levels.now > 0.12 {
             0
         } else {
             self.quiet.saturating_add(1)
         };
-        self.phase == Phase::Listening && self.asks_send && self.unchanged.min(self.quiet) >= DONE
+        self.asks_send && self.unchanged.min(self.quiet) >= DONE
     }
 
     fn hear(&mut self, said: Said) {
@@ -383,11 +391,12 @@ impl Voice {
         self.asks_send = false;
         (self.unchanged, self.quiet) = (0, 0);
         self.since = None;
+        self.length = Duration::ZERO;
     }
 
     /// How long the take has been going: "0:07".
     pub fn clock(&self) -> String {
-        let secs = self.since.map_or(0, |at| at.elapsed().as_secs());
+        let secs = self.length.as_secs();
         format!("{}:{:02}", secs / 60, secs % 60)
     }
 
@@ -395,6 +404,12 @@ impl Voice {
     pub fn left(&self) -> f32 {
         let gone = self.since.map_or(0., |at| at.elapsed().as_secs_f32());
         (1. - gone / SENDING.as_secs_f32()).clamp(0., 1.)
+    }
+
+    /// The wait to send in words, for reduced motion: "Sending in 2…".
+    pub fn sending_in(&self) -> String {
+        let secs = (self.left() * SENDING.as_secs_f32()).ceil().max(1.);
+        format!("Sending in {secs}…")
     }
 
     /// The text area while listening: the composer's text with what's heard so far at the
@@ -464,8 +479,8 @@ pub fn spaced(value: &str, cursor: usize, text: &str) -> String {
 }
 
 /// The waveform's history: one smoothed level per tick, newest last, each 0 (silence, a dot)
-/// to 1 (loud, a full bar). Readings are taken against the room and the voice heard so far, so a
-/// quiet microphone fills the strip as well as a close one, and a fan isn't speech.
+/// to 1 (loud, a full bar). Readings are taken against the room, so a fan isn't speech, and
+/// a loud voice fills the strip while a quiet one stays lower: the bars say how well it's heard.
 pub struct Levels {
     bars: VecDeque<f32>,
     /// The smoothed level, between ticks.
@@ -473,6 +488,10 @@ pub struct Levels {
     /// How loud the room is, and the voice.
     room: f32,
     voice: f32,
+    /// The last half second's level, taken five times a second (`steady`).
+    steady: f32,
+    /// Readings so far.
+    count: u32,
     /// When the last reading came: the strip moves between them (`drift`).
     at: Option<Instant>,
 }
@@ -481,8 +500,11 @@ pub struct Levels {
 pub const KEPT: usize = 400;
 /// A bar and its gap, in px: at 20 ticks a second the strip scrolls 80 px/s.
 pub const PITCH: f32 = 4.;
-/// The quietest a voice is taken to be: under this, silence would be blown up into speech.
-const QUIETEST: f32 = 0.35;
+/// The bars of the meter that stands still (reduced motion).
+const STILL: usize = 24;
+/// A voice at an ordinary distance, which fills the strip: a louder one is measured against
+/// itself, a quieter one against this.
+const ORDINARY: f32 = 0.65;
 
 impl Default for Levels {
     fn default() -> Self {
@@ -490,7 +512,9 @@ impl Default for Levels {
             bars: VecDeque::with_capacity(KEPT),
             now: 0.,
             room: 0.,
-            voice: 0.5,
+            voice: ORDINARY,
+            steady: 0.,
+            count: 0,
             at: None,
         }
     }
@@ -514,7 +538,7 @@ impl Levels {
         self.voice = if raw > self.voice {
             self.voice + (raw - self.voice) * 0.5
         } else {
-            (self.voice - 0.001).max(QUIETEST)
+            (self.voice - 0.001).max(ORDINARY)
         };
         let span = (self.voice - self.room).max(0.2);
         let level = ((raw - self.room) / span * 0.95).clamp(0., 1.);
@@ -529,6 +553,17 @@ impl Levels {
         }
         self.bars.push_back(self.now);
         self.at = Some(Instant::now());
+        self.count = self.count.wrapping_add(1);
+        if self.count.is_multiple_of(4) {
+            let last = self.bars.iter().rev().take(10);
+            self.steady = last.clone().sum::<f32>() / last.count().max(1) as f32;
+        }
+    }
+
+    /// The level for a meter that stands still: the last half second's, five times a second, so
+    /// it follows the voice without flickering.
+    pub fn steady(&self) -> f32 {
+        self.steady
     }
 
     /// Oldest first.
@@ -595,11 +630,11 @@ pub fn progress_line(fraction: f32, color: Hsla) -> impl IntoElement {
 /// now is drawn in `strong`, and settles into `color` as it moves away.
 ///
 /// `drift`: how far it has moved since the last reading (`Levels::drift`), so it glides. `None`
-/// (reduced motion): nothing travels; the strip stays put and fills from its middle to the level
-/// of the voice now.
+/// (reduced motion): nothing travels; [`STILL`] bars stand in the middle and rise to `steady`.
 pub fn waveform(
     levels: Vec<f32>,
     drift: Option<f32>,
+    steady: f32,
     strong: Hsla,
     color: Hsla,
 ) -> impl IntoElement {
@@ -626,15 +661,17 @@ pub fn waveform(
             // A silent slot's dot is 0.45 of the colour, as the design draws it.
             let dot = color.opacity(0.45);
             let Some(drift) = drift else {
-                // Averaged over the last half second, so it swells and doesn't flicker.
-                let last = levels.iter().rev().take(10);
-                let now = last.clone().sum::<f32>() / last.count().max(1) as f32;
-                let lit = (now * slots as f32).round() as usize;
-                let from = (slots - lit.min(slots)) / 2;
+                let from = slots.saturating_sub(STILL) / 2;
                 for i in 0..slots {
-                    let on = (from..from + lit).contains(&i);
                     let x = left + i as f32 * PITCH;
-                    bar(x, if on { 0.25 } else { 0. }, if on { color } else { dot });
+                    // Tallest in the middle, down to a third at either end.
+                    let level = if (from..from + STILL).contains(&i) {
+                        let at = ((i - from) as f32 + 0.5) / STILL as f32;
+                        steady * (0.33 + 0.67 * (at * std::f32::consts::PI).sin())
+                    } else {
+                        0.
+                    };
+                    bar(x, level, if level > 0. { color } else { dot });
                 }
                 return;
             };

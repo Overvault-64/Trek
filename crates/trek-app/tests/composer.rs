@@ -862,7 +862,7 @@ fn waveform_levels_rise_fast_and_fall_slowly() {
         levels.push(0.5);
     }
     assert_eq!(levels.bars().len(), KEPT, "the history is capped");
-    // A quiet voice fills the strip nearly as a loud one does, and a fan is the room, not speech.
+    // A quiet voice, an ordinary one and a loud one look it, and a fan is the room, not speech.
     let peak = |room: f32, voice: f32| {
         let mut l = Levels::default();
         for i in 0..200 {
@@ -870,8 +870,10 @@ fn waveform_levels_rise_fast_and_fall_slowly() {
         }
         l.bars().rev().take(20).fold(0., f32::max)
     };
-    let (soft, loud) = (peak(0.05, 0.38), peak(0.05, 0.85));
-    assert!(soft > 0.7 && loud > 0.7, "{soft} {loud}");
+    let (soft, usual, loud) = (peak(0.05, 0.3), peak(0.05, 0.5), peak(0.05, 0.85));
+    assert!(soft > 0.3 && soft < 0.5, "{soft}");
+    assert!(usual > soft + 0.15 && usual < loud - 0.15, "{usual}");
+    assert!(loud > 0.85, "{loud}");
     let mut fan = Levels::default();
     for _ in 0..600 {
         fan.push(0.3);
