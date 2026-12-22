@@ -311,13 +311,13 @@ fn picture_key(there: &There, number: &str) -> Key {
     there.key(What::Attached(number.parse().unwrap_or(0)))
 }
 
-/// The files here of a message's `pictures` (sent from here, or fetched), and how many of them
-/// aren't.
-pub(crate) fn pictures_here(
+/// The files here of a message's `pictures` (sent from here, or fetched) for a composer to
+/// attach, and what to say of those that aren't here.
+pub(crate) fn for_composer(
     there: &There,
     pictures: &[Attached],
     cx: &App,
-) -> (Vec<PathBuf>, usize) {
+) -> (Vec<PathBuf>, Option<String>) {
     let here: Vec<PathBuf> = pictures
         .iter()
         .filter_map(|p| match p {
@@ -328,8 +328,12 @@ pub(crate) fn pictures_here(
             },
         })
         .collect();
-    let missing = pictures.len() - here.len();
-    (here, missing)
+    let missing = match pictures.len() - here.len() {
+        0 => None,
+        1 => Some("An image hasn't come yet, so it isn't attached".to_string()),
+        _ => Some("Some images haven't come yet, so they aren't attached".to_string()),
+    };
+    (media::kept(here), missing)
 }
 
 impl RenderOnce for Pictures {
@@ -437,12 +441,16 @@ pub(crate) fn video(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let machine = there.machine(cx);
+    // Its copy opens in the default app: what isn't a video, whatever it's sent as, is its name.
+    if !media::is_video(path) {
+        return sent_file(("not-a-video", at), Path::new(path), &machine, cx);
+    }
     let key = there.key(What::File(path.to_string()));
     let shown = media::shown(&key, cx);
     if let Shown::Ready(file) = &shown {
         return crate::video::player(file, title, path, at, window, cx);
     }
-    let machine = there.machine(cx);
     stand_in(
         format!("video-there-{at}-{path}").into(),
         &key,

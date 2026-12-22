@@ -6,6 +6,7 @@
 use super::*;
 use trek_app::machines::media::{self, Key, Shown, What};
 use trek_app::machines::parts::Attached;
+use trek_app::workspace::WorkspaceEvent;
 use trek_core::store::ToolStatus;
 
 fn item(id: &str, body: tr::ItemBody) -> tr::Item {
@@ -168,6 +169,12 @@ fn every_item_a_machine_sends_becomes_the_row_the_same_thing_has_here() {
     if let tr::ItemBody::Tool { call_id, .. } = &mut posing {
         *call_id = trek_app::pr_card::row_id("9");
     }
+    // One whose item id does too.
+    let mut posing_twice = item(&trek_app::pr_card::row_id("10"), posing.clone());
+    if let tr::ItemBody::Tool { call_id, .. } = &mut posing_twice.body {
+        call_id.clear();
+    }
+    let twice = posing_twice.id.clone();
     let mut unsafe_card = ready(vec![tr::CardActionKind::Merge]);
     unsafe_card.key = "8".into();
     unsafe_card.url = Some("javascript:alert(1)".into());
@@ -177,6 +184,7 @@ fn every_item_a_machine_sends_becomes_the_row_the_same_thing_has_here() {
         message("i0", "look", 2),
         item("i1", run),
         item("i2", posing),
+        posing_twice,
         card("i3", ready(vec![tr::CardActionKind::Merge])),
         card("i4", unsafe_card),
         card("i5", newer.clone()),
@@ -244,7 +252,7 @@ fn every_item_a_machine_sends_becomes_the_row_the_same_thing_has_here() {
             .map(|(_, item)| item)
             .unwrap()
     };
-    assert_eq!(mapped.rows.len(), 9, "the changes are the turn end's");
+    assert_eq!(mapped.rows.len(), 10, "the changes are the turn end's");
     assert!(matches!(row("i0"), Item::User { text, .. } if text == "look"));
     assert_eq!(
         mapped.parts.messages["i0"].pictures,
@@ -252,6 +260,11 @@ fn every_item_a_machine_sends_becomes_the_row_the_same_thing_has_here() {
     );
     assert_eq!(mapped.parts.lines["call-1"], (4, 0));
     assert!(matches!(row("i2"), Item::Tool { id, .. } if id == "i2"));
+
+    assert!(
+        matches!(row(&twice), Item::Tool { id, .. } if trek_app::pr_card::of_row(id).is_none()),
+        "neither id makes it a card"
+    );
 
     let shown = |id: &str| match row(id) {
         Item::Tool { id, detail, .. } => trek_app::pr_card::read(id, detail),
@@ -477,7 +490,10 @@ fn a_picture_that_didnt_come_is_asked_for_again_and_a_bad_one_isnt_drawn() {
             message("i0", "look", 1),
             answer("i1", "![not one](bad.png)"),
         ];
-        let (id, _c) = open_items(&trek, cx, tr::feature::ALL, items, move |req| match req {
+        let (id, c) = open_items(&trek, cx, tr::feature::ALL, items, move |req| match req {
+            tr::HostRequest::TurnAction { reply, .. } => {
+                let _ = reply.send(Ok(tr::TurnActionDone::default()));
+            }
             tr::HostRequest::Attachment { req, reply } => {
                 let mut tries = count.lock().unwrap();
                 *tries += 1;
@@ -519,9 +535,39 @@ fn a_picture_that_didnt_come_is_asked_for_again_and_a_bad_one_isnt_drawn() {
             settled_media(&trek, cx, &bad).await,
             Shown::Failed(_)
         ));
-        // The thread rewritten: its items' ids name others, so nothing of theirs is kept.
-        cx.update(|cx| media::forget(&id, cx));
-        assert_eq!(cx.read(|cx| media::peek(&attached, cx)), None);
+
+        // Rewound to before the message: it comes back into the composer with its picture.
+        let back: Arc<Mutex<Vec<std::path::PathBuf>>> = Default::default();
+        let got = back.clone();
+        let _sub = trek.update(cx, |ws, cx| {
+            let sub = cx.subscribe_self(move |_, e: &WorkspaceEvent, _| {
+                if let WorkspaceEvent::ComposeIn { images, .. } = e {
+                    got.lock().unwrap().extend(images.clone());
+                }
+            });
+            ws.machine_take_back(&id, "i0", false, false, Scope::Main, cx);
+            sub
+        });
+        trek.wait(cx, "the message back in the composer", |_| {
+            !back.lock().unwrap().is_empty()
+        })
+        .await;
+        // The thread as it is now comes, and its items' ids may name others: what they showed is
+        // asked for again, and the composer's picture stays.
+        c.push(tr::HostEvent::TranscriptReset("t-1".into()));
+        let started = std::time::Instant::now();
+        while *tries.lock().unwrap() < 3 {
+            assert!(started.elapsed() < REAL_TIME_LIMIT, "never asked again");
+            trek.render(cx);
+            cx.background_executor
+                .timer(Duration::from_millis(20))
+                .await;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let kept = back.lock().unwrap().clone();
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].is_file(), "{kept:?}");
+        assert!(!kept[0].starts_with(trek_core::paths::cache_dir()));
     });
 }
 
@@ -545,7 +591,7 @@ fn a_path_of_the_other_machines_is_never_this_disks() {
         );
         let slashed = |s: &str| s.replace('\\', "/");
         let text = format!(
-            "![mine]({})\n\n[clip]({})\n\n`{p}` and [notes](file://{})",
+            "![mine]({})\n\n[clip]({})\n\n[a video](evil.webloc#page=1.mp4)\n\n`{p}` and [notes](file://{})",
             slashed(&p),
             slashed(&m),
             slashed(&n)
@@ -553,6 +599,8 @@ fn a_path_of_the_other_machines_is_never_this_disks() {
         let mut asks = message("i0", &format!("watch this @{m}"), 0);
         if let tr::ItemBody::User { videos, .. } = &mut asks.body {
             videos.push(m.clone());
+            // Its copy would open in the default app, which isn't a player.
+            videos.push("/there/evil.webloc".into());
         }
         let asked: Arc<Mutex<Vec<String>>> = Default::default();
         let heard = asked.clone();
@@ -581,7 +629,12 @@ fn a_path_of_the_other_machines_is_never_this_disks() {
         assert!(!trek.visible(cx, own), "this computer's file is not drawn");
         let instead = gpui_kit::SharedString::from(format!("md-image-there-{}", slashed(&p)));
         assert!(trek.visible(cx, instead));
-        assert!(asked.lock().unwrap().contains(&slashed(&p)));
+        let asked = asked.lock().unwrap();
+        assert!(asked.contains(&slashed(&p)));
+        assert!(
+            !asked.iter().any(|path| path.contains("evil")),
+            "what isn't a video isn't fetched as one: {asked:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     });
 }

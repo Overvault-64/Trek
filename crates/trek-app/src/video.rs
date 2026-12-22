@@ -106,7 +106,7 @@ impl MarkdownPlugin for AnswerVideos {
         let cwd = match &self.place {
             Place::Here(cwd) => cwd.as_deref(),
             Place::There(_) if crate::there::is_path(&link.url) => {
-                if !media::is_video_name(&link.url) {
+                if !crate::machines::media::is_video(&link.url) {
                     return None;
                 }
                 let name = match name.trim() {
@@ -306,7 +306,8 @@ fn watched_there(
     use crate::machines::media::{self as remote, Shown, What};
     let title = title_of(&watch.source);
     let mut hash = None;
-    let player = watch.video.as_ref().map(|path| {
+    let video = watch.video.as_ref().filter(|path| remote::is_video(path));
+    let player = video.map(|path| {
         let key = there.key(What::File(path.clone()));
         if let Shown::Ready(file) = remote::shown(&key, cx) {
             hash = Some(Doc::video(file, title.clone(), &watch.source).hash);

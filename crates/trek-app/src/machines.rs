@@ -385,6 +385,8 @@ pub fn row_alert(
 struct Followed {
     items: Vec<tr::Item>,
     loaded: bool,
+    /// It was rewritten on its machine, and is as it was here until it comes again.
+    rewritten: bool,
     /// Earlier items stayed on the machine: read a page at a time once it's open (`earlier`).
     more: bool,
     /// The page before what's here, on its way.
@@ -953,13 +955,10 @@ pub fn map_items(items: &[tr::Item], from: Source) -> Mapped {
             } => {
                 // An id that would make a call read as a card or link of Trek's own isn't kept:
                 // those come as items of their own kinds, which are checked.
-                let posing = crate::pr_card::of_row(call_id).is_some()
-                    || crate::paper_card::of_row(call_id).is_some()
-                    || trek_core::lineage::of_row(call_id).is_some();
-                let id = if call_id.is_empty() || posing {
-                    it.id.clone()
-                } else {
-                    call_id.clone()
+                let id = match call_id.is_empty() || parts::poses(call_id) {
+                    false => call_id.clone(),
+                    true if parts::poses(&it.id) => format!("item:{}", it.id),
+                    true => it.id.clone(),
                 };
                 let trek_own = trek_core::orchestrate::task_of_row(&id).is_some();
                 // A sub-agent's row is one here too: the agent's own is titled as its call is
@@ -1816,7 +1815,7 @@ impl Workspace {
                 if reset {
                     // Its item ids are positions: if what they name changed (a rewind there,
                     // then other messages), nothing kept here by id stands any more.
-                    if rewritten(&f.items, &items) {
+                    if rewritten(&f.items, &items) || std::mem::take(&mut f.rewritten) {
                         replaced.push(thread_id.clone());
                     }
                     f.items = items;
@@ -1850,12 +1849,19 @@ impl Workspace {
                         live.replaced += 1;
                         live.revision += 1;
                     }
-                    media::forget(&local, cx);
                     cx.emit(WorkspaceEvent::Transcript {
                         id: local.clone(),
                         appended: false,
                     });
                     self.follow_machine_thread(&local, cx);
+                    // The rows here are the old ones until its transcript comes. The pictures
+                    // go then: asked for again by the old rows meanwhile, they'd come as what
+                    // those ids name now, or not at all.
+                    let m = self.machines.get_mut(host);
+                    match m.and_then(|m| m.followed.get_mut(&thread_id)) {
+                        Some(f) => f.rewritten = true,
+                        None => media::forget(&local, cx),
+                    }
                 }
                 return;
             }

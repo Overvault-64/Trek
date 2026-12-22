@@ -188,18 +188,35 @@ impl Workspace {
     }
 
     /// The text and pictures of message `item` of a machine's thread, as this computer shows
-    /// them (its own copies of what it sent), for a composer.
-    fn machine_said(&self, id: &str, item: &str) -> Option<(String, Vec<PathBuf>)> {
+    /// them (its own copies of what it sent, and of what came), for a composer. A picture that
+    /// hasn't come is said to be left out.
+    fn machine_said(
+        &self,
+        id: &str,
+        item: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Vec<PathBuf>)> {
         let live = self.live.get(id)?;
-        match &live.items[live.items.position(item)?] {
-            Item::User {
-                text,
-                images,
-                aside: false,
-                ..
-            } => Some((text.clone(), images.iter().map(PathBuf::from).collect())),
-            _ => None,
+        let Item::User {
+            text, aside: false, ..
+        } = &live.items[live.items.position(item)?]
+        else {
+            return None;
+        };
+        let there = crate::there::There {
+            thread: id.to_string(),
+            item: item.to_string(),
+        };
+        let pictures = live.machine.messages.get(item).map(|m| &m.pictures[..]);
+        let (images, missing) =
+            crate::there::for_composer(&there, pictures.unwrap_or_default(), cx);
+        if let Some(message) = missing {
+            cx.emit(WorkspaceEvent::Toast {
+                message,
+                undo: None,
+            });
         }
+        Some((text.clone(), images))
     }
 
     /// A turn is running on the machine's thread: said in a toast. Nothing can be taken back yet.
@@ -234,7 +251,7 @@ impl Workspace {
         } else {
             Some(item.to_string())
         };
-        let back = message.and_then(|m| self.machine_said(id, &m));
+        let back = message.and_then(|m| self.machine_said(id, &m, cx));
         let (action, what) = if undo {
             (tr::TurnAction::Undo, "undo the turn")
         } else {
@@ -344,7 +361,7 @@ impl Workspace {
             return;
         };
         let (item, back) = match &at {
-            ForkAt::Before(item) => (Some(item.clone()), self.machine_said(id, item)),
+            ForkAt::Before(item) => (Some(item.clone()), self.machine_said(id, item, cx)),
             ForkAt::After(end) => (Some(end.clone()), None),
             // The whole conversation: up to where its last turn ended.
             ForkAt::End => {

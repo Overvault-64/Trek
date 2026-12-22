@@ -184,7 +184,8 @@ pub fn try_again(host: &str, cx: &mut App) {
 }
 
 /// Let go of what threads whose ids start with `thread` showed (the thread was rewritten on its
-/// machine, so its items' ids name others now, or its machine is no longer paired).
+/// machine and its items as they are now came, whose ids may name others, or its machine is no
+/// longer paired).
 pub fn forget(thread: &str, cx: &mut App) {
     drop_where(cx, |key, _| key.thread.starts_with(thread));
 }
@@ -401,6 +402,37 @@ pub fn file_name(path: &str) -> String {
         .next()
         .unwrap_or_default()
         .to_string()
+}
+
+/// Whether the copy of the file at `path` is a video's, by the name the copy gets.
+pub fn is_video(path: &str) -> bool {
+    trek_core::media::is_video_name(&safe_name(&file_name(path)))
+}
+
+/// `images` for a composer, whose files stay until they're sent: the copies fetched into this
+/// launch's folder, which go as the thread moves on, are copied to where a composer's pictures
+/// are kept. One that can't be is left as it is.
+pub(crate) fn kept(images: Vec<PathBuf>) -> Vec<PathBuf> {
+    let fetched = trek_core::paths::cache_dir().join("machines");
+    let keep = trek_core::paths::data_dir().join("snapshots");
+    images
+        .into_iter()
+        .map(|path| {
+            let Some(name) = path.file_name().filter(|_| path.starts_with(&fetched)) else {
+                return path;
+            };
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            let to = keep.join(format!("{}-{}", &id[..8], name.to_string_lossy()));
+            let copied = std::fs::create_dir_all(&keep).and_then(|_| std::fs::copy(&path, &to));
+            match copied {
+                Ok(_) => to,
+                Err(e) => {
+                    tracing::warn!("a machine's picture couldn't be kept: {e}");
+                    path
+                }
+            }
+        })
+        .collect()
 }
 
 /// `name` as a file's name here: no separators, control characters, or anything Windows can't
@@ -624,7 +656,22 @@ fn drawable(bytes: &[u8]) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{drawable, file_name, safe_name};
+    use super::{drawable, file_name, is_video, safe_name};
+
+    #[test]
+    fn a_video_is_one_by_the_name_its_copy_gets() {
+        assert!(is_video("out/clip.mp4"));
+        assert!(is_video(r"C:\Users\me\clip.MOV"));
+        for path in [
+            "evil.webloc",
+            "evil.webloc#page=1.mp4",
+            "evil.command#page=/clip.mp4",
+            "clip.mp4/evil.pkg",
+            "clip.mp4.jar",
+        ] {
+            assert!(!is_video(path), "{path}");
+        }
+    }
 
     #[test]
     fn a_copys_name_is_safe_whatever_the_machine_calls_it() {

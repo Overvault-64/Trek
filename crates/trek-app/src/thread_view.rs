@@ -2586,13 +2586,9 @@ impl ThreadView {
                         // On another machine, its pictures come along from their copies here.
                         if let Some((there, pictures)) = &there {
                             let missing;
-                            (images, missing) = crate::there::pictures_here(there, pictures, cx);
-                            if missing > 0 {
-                                let what = match missing {
-                                    1 => "An image hasn't come yet, so it isn't attached",
-                                    _ => "Some images haven't come yet, so they aren't attached",
-                                };
-                                crate::toast::push(window, what, cx);
+                            (images, missing) = crate::there::for_composer(there, pictures, cx);
+                            if let Some(missing) = missing {
+                                crate::toast::push(window, missing, cx);
                             }
                         }
                         ws.update(cx, |_, cx| {

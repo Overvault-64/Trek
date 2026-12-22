@@ -51,6 +51,13 @@ pub struct Message {
     pub videos: Vec<Attached>,
 }
 
+/// Whether a row with this id would be read as a card or link of Trek's own.
+pub(super) fn poses(id: &str) -> bool {
+    pr_card::of_row(id).is_some()
+        || crate::paper_card::of_row(id).is_some()
+        || lineage::of_row(id).is_some()
+}
+
 /// A web address, as it is; anything else (`file:`, `javascript:`, a path) is dropped: a card's
 /// button would open it.
 fn web(url: Option<&String>) -> Option<String> {
