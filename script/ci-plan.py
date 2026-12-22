@@ -465,6 +465,21 @@ def changed_files(cwd=None):
     return [l for l in out.splitlines() if l]
 
 
+def current_labels():
+    """The labels the pull request has now, from the API (`gh api`); none when it can't be asked."""
+    repo, path = os.environ.get('GITHUB_REPOSITORY'), os.environ.get('GITHUB_EVENT_PATH')
+    if not (repo and path and os.environ.get('GH_TOKEN')):
+        return []
+    try:
+        with open(path, encoding='utf-8') as f:
+            number = json.load(f)['pull_request']['number']
+        out = subprocess.run(['gh', 'api', f'repos/{repo}/pulls/{number}', '--jq', '[.labels[].name]'],
+                             check=True, capture_output=True, text=True, timeout=60).stdout
+        return [str(x) for x in json.loads(out)]
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+        return []
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument('--files')
@@ -493,6 +508,10 @@ def main(argv):
     elif os.environ.get('GITHUB_EVENT_PATH') and a.event == 'pull_request':
         with open(os.environ['GITHUB_EVENT_PATH'], encoding='utf-8') as f:
             labels = [l['name'] for l in json.load(f).get('pull_request', {}).get('labels', [])]
+    # A pull request's labels as they are now (the event carries those of the moment it was made: a
+    # label given just after `gh pr create`, or before a push, is only here).
+    if a.labels is None and a.event == 'pull_request':
+        labels = sorted(set(labels) | set(current_labels()))
     ws = Workspace(meta, root)
     result = plan(files, ws, a.event, labels)
     out = outputs(result)

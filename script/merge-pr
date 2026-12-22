@@ -138,9 +138,7 @@ def verdict(n, gh, root=ROOT, tries=6, delay=5):
 
     # Newest first; two runs started in the same second (a push and an edit of the pull request)
     # are told apart by id, so the one that cancelled the other decides.
-    # (A run made by another label going on or off tests nothing and is named so: it isn't "the newest run".)
-    ci = sorted((r for r in gh.runs('ci.yml', sha) if not str(r.get('display_title') or '').startswith('Label change')),
-                key=run_order, reverse=True)
+    ci = sorted(gh.runs('ci.yml', sha), key=run_order, reverse=True)
     if LABEL_LINUX in [(lab or {}).get('name') for lab in pr.get('labels') or []]:
         ok = False
         why.append(f'#{n} is labelled {LABEL_LINUX}: its CI run tests Linux only, which is never proof for a merge. '

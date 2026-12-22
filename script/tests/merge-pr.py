@@ -336,13 +336,6 @@ class MergePr(unittest.TestCase):
         gh.ci_jobs[100] = [{'name': 'Plan', 'conclusion': 'success'}, {'name': 'CI result', 'conclusion': 'success'}]
         self.assertTrue(self.verdict(gh))
 
-    def test_a_run_made_by_another_label_is_not_the_newest_run(self):
-        # Labelling `live` starts a CI run that tests nothing ("Label change"): it must not hide the passed one.
-        gh = self.passed()
-        gh.ci.append({'id': 150, 'status': 'completed', 'conclusion': 'skipped', 'created_at': '2026-11-28T05:00:00Z',
-                      'display_title': 'Label change: nothing to test'})
-        self.assertTrue(self.verdict(gh))
-
     def test_a_draft_or_closed_pull_request_does_not_merge(self):
         gh = FakeGh(['docs/CI.md'])
         gh.pr_data['draft'] = True

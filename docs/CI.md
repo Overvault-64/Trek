@@ -36,14 +36,13 @@ The first job, **Plan** (`script/ci-plan.py`, tests in `script/tests/ci-plan.py`
 
 - **A pull request labelled `ci:linux`** (and not `ci:full`, which wins): the same crates, on Linux only:
   tests, Clippy, doc tests, the Linux script tests and the checks that need no build. No macOS, no
-  Windows. It is for trying one branch while the Mac queue is long. Adding or removing the label starts a
-  run (another label's run is named "Label change", has a group of its own so it cancels nothing, and
-  skips every job). Such a run is **never proof**: its record's scope is `linux`, its summing-up check is
-  named **CI result (Linux only)** (not the one `main` requires), the gate (`script/ci-gate.py`) takes
-  no such run, and `./bin/agent-cli merge` refuses a pull request that carries the label or whose newest
-  run was one. Take the label off, let the full run finish, then merge. A skipped job still leaves a
-  check under its name and GitHub counts a skipped check as passed, so the summing-up job of another
-  label's run is named **CI result (label change)**: no such run ever leaves a check named "CI result".
+  Windows. It is for trying one branch while the Mac queue is long. Such a run is **never proof**: its
+  record's scope is `linux`, its summing-up check is named **CI result (Linux only)** (not the one `main`
+  requires), the gate (`script/ci-gate.py`) takes no such run, and `./bin/agent-cli merge` refuses a pull
+  request that carries the label or whose newest run was one. The Plan job reads the labels from the API
+  when it runs, so a label given right after `gh pr create` counts. A full run after the label comes
+  off starts with the next push, or with `gh pr close` and `gh pr reopen`; in practice these branches
+  go in through a batch, whose own run is full.
 
 Jobs the plan leaves out are skipped and report as passed under their own names. **CI result** is the
 one check that sums the run up: it fails when any job failed or was cancelled. It is the check to require

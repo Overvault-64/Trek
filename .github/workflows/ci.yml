@@ -6,23 +6,14 @@ name: CI
 on:
   push:
     branches: [main, windows-port]
-  # Opened, pushed to and reopened, as ever, plus a label going on or off: the label `ci:linux` changes
-  # what a run tests (Linux only), so adding or removing it starts a run. A run started by any other
-  # label does nothing: it is named "Label change" below, has a group of its own so it cancels no run,
-  # and its Plan job is skipped.
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# (`github.event.label` exists only for a pull request's labeled/unlabeled events.)
-run-name: >-
-  ${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'ci:linux') && 'Label change: nothing to test' || '' }}
-
 concurrency:
-  group: ci-${{ github.ref }}${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'ci:linux') && format('-label-{0}', github.run_id) || '' }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 # What a run tests (script/ci-plan.py, the Plan job): a push to main, a dispatch, and a pull request
@@ -63,8 +54,11 @@ jobs:
   # Also the checks that need no build: rustfmt, and that trek-app's shards cover its targets.
   plan:
     name: Plan
-    # Not for another label going on or off (see `on:`): every job below needs this one, so they all skip.
-    if: ${{ !(contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'ci:linux') }}
+    # Reads the pull request's labels from the API (script/ci-plan.py), so a label given just after the
+    # pull request was opened, or before a push, counts.
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -99,6 +93,8 @@ jobs:
       - name: What this run tests
         id: plan
         run: python3 script/ci-plan.py
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       # The code this run tests, for the release gate (script/ci-gate.py, docs/RELEASING.md): a pull
       # request's run tests GitHub's merge of it into main, not its head, so the tree of that merge
@@ -725,11 +721,9 @@ jobs:
   # when every job passed or was skipped for this change. Branch protection (and an agent about to
   # merge) needs only this one.
   result:
-    # A Linux-only run (the label `ci:linux`) is named so, and is not the check a merge waits for. A run
-    # started by another label skips this job, and a skipped job still leaves a check under its name
-    # (which counts as passed), so that run uses a name of its own and never leaves a "CI result".
-    name: ${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'ci:linux') && 'CI result (label change)' || format('CI result{0}', needs.plan.outputs.scope == 'linux' && ' (Linux only)' || '') }}
-    if: ${{ always() && !(contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'ci:linux') }}
+    # A Linux-only run (the label `ci:linux`) is named so, and is not the check a merge waits for.
+    name: CI result${{ needs.plan.outputs.scope == 'linux' && ' (Linux only)' || '' }}
+    if: always()
     needs: [plan, audit, scripts-macos, scripts-windows, scripts-linux, test, test-app, test-windows,
             test-windows-app, test-linux, test-linux-app, packages-linux, doc-linux, lint, lint-windows, lint-linux,
             check-linux-arm]

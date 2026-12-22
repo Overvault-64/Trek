@@ -6,10 +6,13 @@ full suite runs. Each case lays out a small workspace in a temporary folder.
     python3 script/tests/ci-plan.py
 """
 import importlib.util
+import json
+import subprocess
 import os
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 spec = importlib.util.spec_from_file_location('ci_plan', os.path.join(ROOT, 'script', 'ci-plan.py'))
@@ -188,24 +191,37 @@ class Plan(unittest.TestCase):
         self.assertEqual(out['scope'], 'full')
         self.assertEqual(self.platforms(out), {'macos', 'windows', 'linux'})
 
-    def test_the_workflow_follows_the_linux_label_and_no_other(self):
+    def test_the_workflow_runs_a_linux_only_plan_without_the_mac_and_windows_jobs(self):
         text = open(os.path.join(ROOT, '.github', 'workflows', 'ci.yml'), encoding='utf-8').read()
-        # The label going on or off starts a run; another label's run has a group of its own (it
-        # cancels no run), a name that says so, a skipped Plan job and no summing-up job.
-        self.assertIn('types: [opened, synchronize, reopened, labeled, unlabeled]', text)
-        self.assertEqual(text.count("github.event.label.name != 'ci:linux'"), 5)
-        self.assertIn("(Linux only)", text)
-        # A skipped job still leaves a check under its name, and a skipped "CI result" counts as passed:
-        # the summing-up job's name must give another name to a run started by another label.
-        name_line = [l for l in text.splitlines() if l.startswith('    name: ${{') and "CI result" in l]
-        self.assertEqual(len(name_line), 1)
-        self.assertIn("'CI result (label change)'", name_line[0])
-        self.assertIn("github.event.label.name != 'ci:linux'", name_line[0])
-        self.assertIn("'Label change: nothing to test'", text)
+        # The default pull request triggers: no label starts a run, no run is named or grouped by a label.
+        self.assertNotIn('labeled', text)
+        self.assertNotIn('run-name', text)
+        self.assertIn('group: ci-${{ github.ref }}\n', text)
+        self.assertIn("name: CI result${{ needs.plan.outputs.scope == 'linux' && ' (Linux only)' || '' }}", text)
         # No macOS or Windows script job in a Linux-only run.
         self.assertEqual(text.count("needs.plan.outputs.scope != 'linux'"), 2)
-        # The plan reads the label, whatever the other jobs do with the platforms.
-        self.assertIn('LABEL_LINUX', open(os.path.join(ROOT, 'script', 'ci-plan.py'), encoding='utf-8').read())
+        # The Plan job may read the pull request's labels from the API.
+        self.assertIn('pull-requests: read', text)
+        self.assertIn('GH_TOKEN: ${{ github.token }}', text)
+
+    def test_the_plan_reads_the_labels_the_pull_request_has_now(self):
+        # The event holds the labels of the moment it was made; a label given just after `gh pr create`
+        # is only in the API.
+        event = os.path.join(self.root, 'event.json')
+        with open(event, 'w') as f:
+            json.dump({'pull_request': {'number': 7, 'labels': []}}, f)
+        env = {'GITHUB_REPOSITORY': 'o/r', 'GITHUB_EVENT_PATH': event, 'GH_TOKEN': 'x'}
+        seen = []
+
+        def fake_run(cmd, **kw):
+            seen.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout='["live", "ci:linux"]')
+        with mock.patch.dict(os.environ, env), mock.patch.object(plan_mod.subprocess, 'run', fake_run):
+            self.assertEqual(plan_mod.current_labels(), ['live', 'ci:linux'])
+        self.assertIn('repos/o/r/pulls/7', seen[0])
+        # No token or no event: nothing asked, nothing added.
+        with mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'o/r', 'GITHUB_EVENT_PATH': event}, clear=True):
+            self.assertEqual(plan_mod.current_labels(), [])
 
     def test_a_file_whose_readers_are_unknown_runs_the_full_suite(self):
         out = self.plan(['plugins/trail-notes/plugin.toml'])
