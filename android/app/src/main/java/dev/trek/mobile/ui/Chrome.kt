@@ -104,15 +104,18 @@ fun BoxScope.TopGround(
     below: Dp = 0.dp,
     /** The page's own ground, where it isn't the window's. */
     ground: Color = Trek.colors.window,
+    /** Once the page scrolls: a bar of its own colour closed off by a line, not a ground that fades. */
+    bar: Boolean = false,
 ) {
     val c = Trek.colors
     val shown by animateFloatAsState(if (under) 1f else 0f, tween(180), label = "ground")
     Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
         // [below] keeps the ground going under whatever rides just beneath the bar (the context pill).
-        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = shown }.background(ground)) {
+        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = shown }.background(if (!bar) ground else if (c.dark) Color(0xF5171C27) else Color(0xF5FFFFFF))) {
             Spacer(Modifier.statusBarsPadding().height(BarHeight + below))
         }
-        Box(
+        if (bar) Box(Modifier.fillMaxWidth().height(0.5.dp).graphicsLayer { alpha = shown }.background(c.text.copy(alpha = 0.12f)))
+        else Box(
             Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = shown }
                 .background(Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f)))),
         )
