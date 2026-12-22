@@ -10626,6 +10626,7 @@ dependencies = [
  "trek-phone",
  "trek-predict",
  "trek-private",
+ "trek-puppet",
  "trek-remote",
  "trek-screenclip",
  "trek-script",
@@ -11018,6 +11019,10 @@ version = "0.4.83"
 dependencies = [
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "trek-puppet"
+version = "0.4.83"
 
 [[package]]
 name = "trek-remote"

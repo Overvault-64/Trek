@@ -48,6 +48,10 @@ opt-level = 1
 debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
+# The characters' puppets are drawn pixel by pixel on every frame they move: an unoptimised build
+# of that one crate would make a development build's Bots page crawl, and measure nothing.
+[profile.dev.package.trek-puppet]
+opt-level = 3
 
 [profile.release]
 # Thin LTO with 16 codegen units: the trek-app crate alone took 365 s with one unit and takes

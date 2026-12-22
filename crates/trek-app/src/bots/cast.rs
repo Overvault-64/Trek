@@ -21,7 +21,8 @@ pub(super) const LEAN: f32 = 0.013;
 
 pub(super) struct Who {
     pub name: &'static str,
-    key: &'static str,
+    /// Its name in the pictures' files; its rig and temper go by it too.
+    pub key: &'static str,
     /// What it wears when dressed.
     pub wears: &'static str,
     /// Its colour, for the tint behind its name.
@@ -159,8 +160,16 @@ impl Character {
             .clone()
     }
 
+    /// Its eyes as `script/bots/eyes.py` bakes them from its open picture, for a puppet to
+    /// move (`trek_puppet::Eyes::from_bytes`). None: it has none.
+    pub(super) fn eyes(self) -> Option<Vec<u8>> {
+        let outfit = if self.dressed { "dressed" } else { "plain" };
+        let file = format!("bots/{}-{outfit}.eyes", self.who().key);
+        unpacked(&crate::assets::Assets.load(&file).ok().flatten()?)
+    }
+
     /// The picture itself. The three that only move the eyes are a patch laid over `Open`.
-    fn picture(self, pose: Pose) -> Option<RgbaImage> {
+    pub(super) fn picture(self, pose: Pose) -> Option<RgbaImage> {
         let read = |pose| {
             let image = image::load_from_memory(&self.bytes(pose)?).ok()?.to_rgba8();
             (image.dimensions() == (SIDE, SIDE)).then_some(image)
@@ -186,6 +195,57 @@ impl Character {
         image.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
         Some(bytes.into_inner())
     }
+}
+
+/// Baked eyes laid out plain, from the file, which keeps each eye's pictures packed as one
+/// lossless WebP: four of them one under the other (the iris and how much of it, the white and
+/// how much ball, the shut eye and how much eye at all, what is inside the ball). None: it
+/// isn't such a file, or what came out isn't what was baked.
+fn unpacked(file: &[u8]) -> Option<Vec<u8>> {
+    let mut at = 0usize;
+    let mut take = |n: usize| {
+        let part = file.get(at..at.checked_add(n)?)?;
+        at += n;
+        Some(part)
+    };
+    let word = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    if take(4)? != b"TPE2" {
+        return None;
+    }
+    let count = take(4)?;
+    let mut out = b"TPE1".to_vec();
+    out.extend_from_slice(count);
+    for _ in 0..word(count).min(4) {
+        let head = take(16)?;
+        let (w, h) = (word(&head[8..]) as usize, word(&head[12..]) as usize);
+        if !(1..=SIDE as usize).contains(&w) || !(1..=SIDE as usize).contains(&h) {
+            return None;
+        }
+        out.extend_from_slice(head);
+        // Its numbers and its three curves.
+        out.extend_from_slice(take(40 + 12 * w)?);
+        let sums = take(8)?;
+        let (sum, len) = (word(sums), word(&sums[4..]) as usize);
+        let packed = image::load_from_memory_with_format(take(len)?, image::ImageFormat::WebP)
+            .ok()?
+            .to_rgba8();
+        if packed.dimensions() != (w as u32, 4 * h as u32) {
+            return None;
+        }
+        let (px, from) = (packed.as_raw(), out.len());
+        for i in 0..w * h {
+            let of = |picture: usize| &px[(picture * w * h + i) * 4..][..4];
+            let (shut, inside) = (of(2), of(3));
+            out.extend_from_slice(of(0));
+            out.extend_from_slice(of(1));
+            out.extend_from_slice(&[shut[3], inside[0], shut[0], shut[1], shut[2]]);
+        }
+        let got = (out[from..].iter()).fold(0u32, |sum, b| sum.wrapping_add(*b as u32));
+        if got != sum {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 /// A picture cut for one size, breath and lean.
@@ -402,6 +462,19 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "{missing:#?}");
+    }
+
+    #[test]
+    fn eyes_that_are_not_what_was_baked_are_refused() {
+        let file = crate::assets::Assets.load("bots/fox-dressed.eyes");
+        let mut file = file.unwrap().unwrap().into_owned();
+        assert!(super::unpacked(&file).is_some());
+        assert!(super::unpacked(&file[..file.len() - 9]).is_none());
+        assert!(super::unpacked(b"TPE1").is_none());
+        // The sum of the first eye's pictures.
+        let wide = u32::from_le_bytes(file[16..20].try_into().unwrap()) as usize;
+        file[8 + 16 + 40 + 12 * wide] ^= 1;
+        assert!(super::unpacked(&file).is_none());
     }
 
     #[test]
