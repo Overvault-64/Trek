@@ -40,7 +40,7 @@ const MAX_NAMES_A_DAY: usize = 64;
 const TOTALS_EVENTS: &[&str] = &["tokens_used", "setup"];
 /// The list of usage totals a yes covers today. Raise it when a new kind of count is added, and
 /// say in `list_of` which names came with it: an earlier yes was to a shorter list, so it never
-/// covers them. 1 (from 0.4.83) added the setup's steps and why a turn failed.
+/// covers them. 1 (from 0.4.84) added the setup's steps and why a turn failed.
 const TOTALS_LIST: u32 = 1;
 
 /// The list the action `name` came with (0: the first, from 0.4.58).
@@ -855,7 +855,7 @@ mod tests {
     #[test]
     fn a_quit_sends_the_days_counts_so_far_and_the_rest_go_after() {
         let dir = scratch("quit");
-        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.83"));
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.84"));
         t.set_consent(true, Utc::now());
         t.launched(false, &scrubber(), day(5, 9));
         t.queue.clear();
@@ -888,7 +888,7 @@ mod tests {
         assert_eq!(events(&t, "tokens_used").len(), 1);
         assert!(t.state.counts.is_empty() && t.state.tokens.is_empty());
         // Kept on disk at once: a quit may end the process before the send.
-        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.83"));
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.84"));
         assert_eq!(names(&t), ["tokens_used", "feature_used", "feature_used"]);
         // Opened again the same day: only what's new is counted, never what went already.
         t.queue.clear();
@@ -903,7 +903,7 @@ mod tests {
         );
         // Counted with a yes, then quit with DO_NOT_TRACK set: nothing goes.
         let dir = scratch("quit-blocked");
-        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.83"));
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.84"));
         t.set_consent(true, Utc::now());
         assert!(t.count(Feature::Agent, "codex", day(5, 10)));
         t.save_if_changed();
@@ -911,12 +911,12 @@ mod tests {
             blocked: Some(Blocked::DoNotTrack),
             ..keyed()
         };
-        let mut t = Telemetry::open(&dir, blocked.clone(), platform("0.4.83"));
+        let mut t = Telemetry::open(&dir, blocked.clone(), platform("0.4.84"));
         assert!(!t.state.counts.is_empty());
         t.quitting(day(5, 11));
         assert!(t.queue.is_empty());
         assert!(
-            Telemetry::open(&dir, blocked, platform("0.4.83"))
+            Telemetry::open(&dir, blocked, platform("0.4.84"))
                 .queue
                 .is_empty()
         );
@@ -925,11 +925,11 @@ mod tests {
     #[test]
     fn a_batch_out_being_sent_stays_on_disk_until_it_has_gone() {
         let dir = scratch("out");
-        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.83"));
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.84"));
         t.set_consent(true, Utc::now());
         t.launched(false, &scrubber(), day(5, 9));
         t.count(Feature::Agent, "codex", day(5, 10));
-        let reopened = || Telemetry::open(&dir, keyed(), platform("0.4.83"));
+        let reopened = || Telemetry::open(&dir, keyed(), platform("0.4.84"));
         // The loop has one out when Trek quits: the quit's save keeps it.
         let first = t.take_batch(day(5, 10).timestamp()).unwrap();
         assert!(t.queue.is_empty());
@@ -1225,7 +1225,7 @@ mod tests {
             dir
         };
         let old = state("old-list");
-        let mut t = Telemetry::open(&old, keyed(), platform("0.4.83"));
+        let mut t = Telemetry::open(&old, keyed(), platform("0.4.84"));
         assert!(t.totals_on() && !t.should_ask_totals(), "not asked again");
         assert!(t.status().totals_grew, "Settings says what's new");
         t.set_setup(setup());
@@ -1238,7 +1238,7 @@ mod tests {
         t.set_shared(true, Utc::now());
         assert_eq!(count_all(&mut t, day(5, 11)), [false; 3]);
         t.quitting(day(5, 11));
-        let mut t = Telemetry::open(&old, keyed(), platform("0.4.83"));
+        let mut t = Telemetry::open(&old, keyed(), platform("0.4.84"));
         assert_eq!(count_all(&mut t, day(6, 9)), [false; 3]);
         // The totals off and on again: a yes to the list as it is now, and it's kept.
         t.set_totals(false);
@@ -1248,13 +1248,13 @@ mod tests {
         assert_eq!(count_all(&mut t, day(6, 10)), [true; 3]);
         t.quitting(day(6, 11));
         assert!(NEW.iter().all(|n| sent(&t).contains(&n.to_string())));
-        let mut t = Telemetry::open(&old, keyed(), platform("0.4.83"));
+        let mut t = Telemetry::open(&old, keyed(), platform("0.4.84"));
         assert_eq!(count_all(&mut t, day(7, 9)), [true; 3]);
         // A yes on the first card, or on the totals' own card, covers them from the start.
-        let mut t = Telemetry::open(&scratch("new-list"), keyed(), platform("0.4.83"));
+        let mut t = Telemetry::open(&scratch("new-list"), keyed(), platform("0.4.84"));
         t.set_consent(true, Utc::now());
         assert_eq!(count_all(&mut t, day(5, 9)), [true; 3]);
-        let mut t = Telemetry::open(&scratch("second-card"), keyed(), platform("0.4.83"));
+        let mut t = Telemetry::open(&scratch("second-card"), keyed(), platform("0.4.84"));
         t.state.consent = Consent::Yes;
         t.set_totals(true);
         assert_eq!(count_all(&mut t, day(5, 9)), [true; 3]);

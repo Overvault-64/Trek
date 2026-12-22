@@ -197,7 +197,7 @@ fn help_and_the_palette_open_the_sheet() {
 fn the_privacy_page_takes_the_answer_the_card_asks_for() {
     run(async |cx| {
         let trek = open(cx);
-        // Someone who said yes to it all on 0.4.82: the state file as that version left it.
+        // Someone who said yes to it all on 0.4.83: the state file as that version left it.
         let telemetry = trek_core::paths::data_dir().join("telemetry");
         std::fs::create_dir_all(&telemetry).unwrap();
         std::fs::write(
