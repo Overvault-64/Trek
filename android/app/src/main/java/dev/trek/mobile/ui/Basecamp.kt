@@ -110,6 +110,7 @@ import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 private val RANGES = listOf("today" to "Today", "week" to "This week", "all" to "All time")
 
@@ -153,21 +154,19 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val toasts = remember { SnackbarHostState() }
     CollectToasts(model.notices, toasts)
-    var pulled by remember { mutableStateOf(false) }
-    val loading = held(range).loading
-    LaunchedEffect(loading) { if (!loading) pulled = false }
+    var pulled by rememberPulled(held(range).loading)
     val pull = rememberPullToRefreshState()
     val unread = recap?.review.orEmpty().filter { it.unseen }
 
     Box(Modifier.fillMaxSize().background(c.window)) {
         ArtBackdrop(ArtSurface.PANE, 300.dp)
         PullToRefreshBox(
-            isRefreshing = pulled && loading,
-            onRefresh = { if (hostId != null) { pulled = true; model.basecamps.load(hostId, range) } },
+            isRefreshing = pulled,
+            onRefresh = { pulled = true; if (hostId != null) model.basecamps.load(hostId, range) },
             state = pull,
             indicator = {
                 PullToRefreshDefaults.Indicator(
-                    pull, pulled && loading, Modifier.align(Alignment.TopCenter).statusBarsPadding(), containerColor = c.raised, color = c.text,
+                    pull, pulled, Modifier.align(Alignment.TopCenter).statusBarsPadding(), containerColor = c.raised, color = c.text,
                 )
             },
             modifier = Modifier.fillMaxSize(),
@@ -196,7 +195,7 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
                             val open = { id: String -> hostId?.let { onOpen("$it:$id") }; Unit }
                             when {
                                 r == null -> Asking(host, now.failed) { hostId?.let { model.basecamps.load(it, shown) } }
-                                host?.features?.contains(Feature.BASECAMP_V2) == true -> Sections(r, open, onNewThread)
+                                host?.features?.contains(Feature.BASECAMP_V2) == true -> Sections(host.hostId, r, open, onNewThread)
                                 else -> OlderRecap(r, now.loading, open, onNewThread) { usage.value = true }
                             }
                         }
@@ -252,7 +251,7 @@ private fun Asking(host: HostUi?, failed: String?, retry: () -> Unit) {
 
 /** What the computer's Basecamp shows now, top to bottom under the ranges. */
 @Composable
-private fun Sections(r: BasecampReply, onOpen: (String) -> Unit, onNewThread: () -> Unit) {
+private fun Sections(hostId: String, r: BasecampReply, onOpen: (String) -> Unit, onNewThread: () -> Unit) {
     val c = Trek.colors
     val (needs, review) = r.review.partition { it.needs_you }
     var all by rememberSaveable { mutableStateOf(false) }
@@ -274,7 +273,7 @@ private fun Sections(r: BasecampReply, onOpen: (String) -> Unit, onNewThread: ()
         return
     }
     r.totals?.let { TotalsGrid(it) }
-    r.chart?.takeIf { it.bars.isNotEmpty() }?.let { TurnsCard(it) }
+    r.chart?.takeIf { it.bars.isNotEmpty() }?.let { TurnsCard(hostId, it) }
     if (r.projects.isNotEmpty()) UseTable("Projects", r.projects)
     if (r.models.isNotEmpty()) UseTable("Models", r.models)
 }
@@ -452,10 +451,12 @@ internal fun grownIn(millis: Int, delay: Int): Float {
 
 /** Turns over the range, a bar a stretch; tap a bar to read it ("2–3 PM · 4 turns · 12K tokens"). */
 @Composable
-private fun TurnsCard(chart: Chart) {
+private fun TurnsCard(hostId: String, chart: Chart) {
     val c = Trek.colors
-    var picked by remember { mutableStateOf<Int?>(null) }
-    val read = picked?.let(chart.bars::getOrNull)
+    // The bar being read is one computer's, and gone when the chart no longer reaches it.
+    var pick by remember(hostId) { mutableStateOf<Int?>(null) }
+    val picked = pick?.takeIf { it in chart.bars.indices }
+    val read = picked?.let(chart.bars::get)
     Panel(16.dp, gap = 10.dp) {
         val ink = if (read == null) c.muted else c.text
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -465,12 +466,19 @@ private fun TurnsCard(chart: Chart) {
             ) { Text(it, style = TrekType.footnote, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Text(chart.total, style = TrekType.footnote.copy(fontFeatureSettings = TrekType.tabular), color = ink, maxLines = 1)
         }
-        TurnsChart(chart, grownIn(800, 50), picked) { picked = it }
+        TurnsChart(chart, grownIn(800, 50), picked) { pick = it }
     }
 }
 
 /** The bar under [x] of a chart [width] wide with [count] bars. */
 internal fun barAt(x: Float, width: Float, count: Int): Int = (x / max(width, 1f) * count).toInt().coerceIn(0, max(count - 1, 0))
+
+/** The bar a step to [to] reads, from bar [at] (-1: none) of [count]: always at least the next one that way. Null: it stays. */
+internal fun stepped(at: Int, to: Float, count: Int): Int? = when {
+    to > at -> max(at + 1, to.roundToInt())
+    to < at -> min(at - 1, to.roundToInt())
+    else -> at
+}.coerceIn(0, count - 1).takeIf { it != at }
 
 /** How tall bar [i] of [count] stands, 0 to 1 of its height, while they grow in one after another. */
 internal fun grownBar(progress: Float, i: Int, count: Int): Float {
@@ -497,8 +505,10 @@ private fun TurnsChart(chart: Chart, progress: Float, picked: Int?, onPick: (Int
             .semantics {
                 contentDescription = "Turns per ${chart.step}"
                 stateDescription = picked?.let { chart.bars[it].line } ?: chart.total
-                progressBarRangeInfo = ProgressBarRangeInfo((picked ?: 0).toFloat(), 0f..(n - 1).coerceAtLeast(1).toFloat(), max(n - 2, 0))
-                setProgress { to -> pick(to.toInt().coerceIn(0, n - 1)); true }
+                // Before the first bar stands nothing picked: a step from there reads the first.
+                val at = picked ?: -1
+                progressBarRangeInfo = ProgressBarRangeInfo(at.toFloat(), -1f..(n - 1).toFloat(), n - 1)
+                setProgress { to -> stepped(at, to, n)?.let { pick(it) } != null }
             },
     ) {
         val base = 96.dp.toPx()
