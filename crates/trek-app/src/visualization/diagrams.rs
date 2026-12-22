@@ -90,7 +90,13 @@ pub(super) fn timeline(
             )
         }
     };
-    let frac = move |v: f64| ((v - lo) / (hi - lo).max(f64::EPSILON)) as f32;
+    let frac = move |v: f64| {
+        if hi > lo {
+            ((v - lo) / (hi - lo)) as f32
+        } else {
+            0.
+        }
+    };
     let laned = events.iter().any(|e| e.lane.is_some());
     // The names down the side take what they need, up to a share of the width.
     let longest = events

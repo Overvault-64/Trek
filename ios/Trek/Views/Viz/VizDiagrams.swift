@@ -66,7 +66,7 @@ struct VizTimeline: View {
             (lo, hi) = (scale.lo, scale.hi)
             marks = scale.ticks.map { ($0, VizFormat.withUnit(VizFormat.tick($0, step: scale.step), unit), $0) }
         }
-        let frac = { (v: Double) in (v - lo) / max(hi - lo, .ulpOfOne) }
+        let frac = { (v: Double) in hi > lo ? (v - lo) / (hi - lo) : 0 }
         // As many names along the axis as have room, the rest left out evenly.
         let widest = min(CGFloat(marks.map(\.label.count).max() ?? 0) * 6.5, nameW)
         let every = max(Int((CGFloat(marks.count) * (widest + 8) / max(width - labelW - 34, 80)).rounded(.up)), 1)

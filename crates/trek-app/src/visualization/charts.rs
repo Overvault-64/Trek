@@ -830,7 +830,8 @@ pub(super) fn donut(
             }
         })
         .collect();
-    let total: f64 = shown.iter().sum::<f64>().max(f64::EPSILON);
+    let total: f64 = shown.iter().sum();
+    let total = if total > 0. { total } else { 1. };
     // Parts already in percent are their own share: said once.
     let percent = unit == Some("%");
     let turns = slices(&shown);
@@ -1128,7 +1129,7 @@ pub(super) fn sparkline(
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
                     (lo.min(*v), hi.max(*v))
                 });
-            let span = (hi - lo).max(f64::EPSILON);
+            let span = hi - lo;
             let inner = Bounds::new(
                 b.origin + point(px(3.), px(3.)),
                 size(b.size.width - px(6.), b.size.height - px(6.)),
@@ -1512,8 +1513,8 @@ pub(super) fn heatmap(
     // Values on both sides of zero diverge from it (two hues, nothing at zero); otherwise one
     // hue, light to dark.
     let diverging = min < 0. && max > 0.;
-    let reach = min.abs().max(max.abs()).max(f64::EPSILON);
-    let span = (max - min).max(f64::EPSILON);
+    let reach = min.abs().max(max.abs());
+    let span = if max > min { max - min } else { 1. };
     let (pos, neg) = (crate::palette::sky(cx), crate::palette::red(cx));
     let paint = move |v: f64| -> (Hsla, f32) {
         if diverging {
@@ -1708,8 +1709,7 @@ pub(super) fn treemap(
     let max = items
         .iter()
         .map(|i| i.weight)
-        .fold(0f64, f64::max)
-        .max(f64::EPSILON);
+        .fold(f64::from_bits(1), f64::max);
     let mut by_weight: Vec<usize> = (0..items.len()).collect();
     by_weight.sort_by(|a, b| items[*b].weight.total_cmp(&items[*a].weight));
     let n = items.len();
