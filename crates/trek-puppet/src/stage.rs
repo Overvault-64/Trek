@@ -184,7 +184,13 @@ impl Stage {
         // Left alone, the row has its own small business, one thing at a time.
         let alone = !moving && perk.is_none() && over.is_none();
         if alone && t >= self.next && t >= self.busy_until {
-            self.begin(actors);
+            // Not as somebody blinks: that would be two things at once.
+            let mut blinks = actors.iter().flat_map(|actor| actor.blinks_due());
+            if blinks.any(|due| (-0.5..0.45).contains(&due)) {
+                self.next = t + 0.3;
+            } else {
+                self.begin(actors);
+            }
         }
         if let Some((_, who)) = self.hop.filter(|(at, _)| *at <= t) {
             self.hop = None;
@@ -233,7 +239,11 @@ impl Stage {
             );
         }
 
-        // No two blink together: of two that would, the later one's own next blink waits.
+        // No two blink together: of two that would, the later one's own next blink waits. And
+        // nobody blinks just as another's look begins.
+        let looks: Vec<(f64, usize)> = (self.seats.iter().enumerate())
+            .flat_map(|(i, seat)| seat.cues.iter().map(move |cue| (cue.from, i)))
+            .collect();
         self.blinks.retain(|at| *at > t - 1.);
         let mut taken = self.blinks.clone();
         let mut own = vec![];
@@ -246,7 +256,8 @@ impl Stage {
         }
         own.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (at, i) in own {
-            if free(&taken, at) {
+            let mut others = looks.iter().filter(|(_, who)| *who != i);
+            if free(&taken, at) && !others.any(|(from, _)| (-0.5..0.45).contains(&(at - from))) {
                 taken.push(at);
             } else {
                 let wait = self.dice.between(0.4, 0.9);
@@ -580,6 +591,11 @@ mod tests {
                 was.yaw.abs() < 0.05 && is.yaw.abs() >= 0.05
             });
             assert!(nearest(&turns) >= 6, "{} frames apart", nearest(&turns));
+            // Nor does one of them blink as another's look begins.
+            let mut both = starts(&frames, |was, is| was.lid < 0.5 && is.lid >= 0.5);
+            both.extend(&looks);
+            both.sort();
+            assert!(nearest(&both) >= 9, "{} frames apart", nearest(&both));
             // Calm: nearly always nearly all of them look ahead, and more than half the time
             // every one of them does.
             let ahead = |pose: &Pose| pose.yaw.abs() < 0.05 && pose.gx.abs() < 0.2;
