@@ -116,7 +116,7 @@ Bots is a screen under Study: a message page for bots, Trek's own and other plat
 **New bot** (`bot-add`, or `bots-empty-add` on the empty page; `bots-hire`):
 
 1. Pick a role (`hire-role-<brief|weekly|inbox|researcher|docs|reviewer|issues|release|study|career|own>`). It fills a name, a character and standing instructions to start from, and for the ones that run by themselves a schedule. Inbox helper shows the owner's Gmail accounts (`hire-use#<n>`, or `hire-no-mail`) and whose emails it starts on (`hire-names`); Career shows its switches (`hire-uses`, `hire-use#<n>`).
-2. Change any of them, and pick the agent it runs on (`hire-agent`). Optionally give it a schedule (`hire-schedule`).
+2. Change any of them, and pick the agent it runs on (`hire-agent`). Optionally give it a schedule (`hire-schedule`). **Make** (`hire-go`) and what keeps it from being made stay under the form, however long it is.
 3. Press **Make <name>** (`hire-go`).
 
 Picked, a kind's form takes the cards' place; **Pick another kind** (`hire-roles-all`) brings them back.

@@ -216,7 +216,7 @@ fn a_new_bot_takes_the_keys_and_its_chat_shows_what_it_asks_for() {
         trek.click(cx, "bot-allow");
         trek.render(cx);
         assert!(trek.read(cx, |ws, _| ws.bot_thread_asks(&thread).is_some()));
-        std::thread::sleep(trek_app::thread_view::KEY_GUARD);
+        there_to_read(cx);
         // What opens its thread stays where it is, clear of a second press.
         let opens = |cx: &mut TestAppContext| trek.bounds(cx, id(format!("bot-open-{thread}")));
         let was = opens(cx).expect("Open thread");
@@ -231,6 +231,13 @@ fn a_new_bot_takes_the_keys_and_its_chat_shows_what_it_asks_for() {
         assert_eq!(opens(cx).map(|b| b.origin.x), Some(was.origin.x));
         assert!(trek.items(cx, &thread).len() > before);
     });
+}
+
+/// What's beside the character has been there long enough to be read. The clock stands still
+/// otherwise, so a press before this is early however slow the computer is.
+fn there_to_read(cx: &TestAppContext) {
+    cx.executor()
+        .advance_clock(trek_app::thread_view::KEY_GUARD);
 }
 
 /// Press `what` as the second half of a double click does.
@@ -283,7 +290,6 @@ fn request(trek: &Trek, cx: &TestAppContext, thread: &str) -> Option<String> {
 #[test]
 fn a_press_allows_only_what_was_there_to_read() {
     run(async |cx| {
-        let guard = || std::thread::sleep(trek_app::thread_view::KEY_GUARD);
         let trek = open(cx);
         let (wren, quill) = (bot(&trek, cx, "Wren"), bot(&trek, cx, "Quill"));
         show(&trek, cx, &quill);
@@ -299,7 +305,7 @@ fn a_press_allows_only_what_was_there_to_read() {
 
         // Read, the first is allowed. The next press falls on the other thread's request, which
         // has only just come up.
-        guard();
+        there_to_read(cx);
         trek.click(cx, "bot-allow");
         trek.render(cx);
         let mut left: Vec<&String> = vec![&one, &two];
@@ -313,7 +319,7 @@ fn a_press_allows_only_what_was_there_to_read() {
             "nobody read this one yet"
         );
         // However slow a double click is, its second half allows nothing.
-        guard();
+        there_to_read(cx);
         second_press(&trek, cx, "bot-allow");
         trek.render(cx);
         assert!(request(&trek, cx, left[0]).is_some());
@@ -324,7 +330,7 @@ fn a_press_allows_only_what_was_there_to_read() {
         trek.click(cx, "bot-allow");
         trek.render(cx);
         assert!(request(&trek, cx, &other).is_some());
-        guard();
+        there_to_read(cx);
         trek.click(cx, "bot-allow");
         trek.render(cx);
         assert!(request(&trek, cx, &other).is_none());
@@ -373,7 +379,7 @@ fn try_again_sends_nothing_for_a_press_meant_for_stop() {
         trek.click(cx, "bot-again");
         trek.render(cx);
         assert_eq!(sent(cx), 1);
-        std::thread::sleep(trek_app::thread_view::KEY_GUARD);
+        there_to_read(cx);
         second_press(&trek, cx, "bot-again");
         trek.render(cx);
         assert_eq!(sent(cx), 1);
