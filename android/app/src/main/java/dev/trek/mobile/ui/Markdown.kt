@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -275,18 +276,24 @@ const val CHIP_ROOM = "\u202F"
  * a little wider than the code, drawn per line when the code wraps.
  */
 @Composable
-fun CodeChipText(text: AnnotatedString, style: TextStyle, modifier: Modifier = Modifier) {
+fun CodeChipText(
+    text: AnnotatedString,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    /** What stands in the text's placeholders (formulas set in the line, `math/MathViews.kt`). */
+    inlineContent: Map<String, InlineTextContent> = emptyMap(),
+) {
     val c = Trek.colors
     val runs = remember(text) { text.getStringAnnotations(CODE_TAG, 0, text.length).filter { it.end > it.start } }
     if (runs.isEmpty()) {
-        Text(text, style = style, modifier = modifier)
+        Text(text, style = style, modifier = modifier, inlineContent = inlineContent)
         return
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val fill = c.text.copy(alpha = 0.06f)
     val rim = c.text.copy(alpha = 0.14f)
     Text(
-        text, style = style, onTextLayout = { layout = it },
+        text, style = style, onTextLayout = { layout = it }, inlineContent = inlineContent,
         modifier = modifier.drawBehind {
             val l = layout ?: return@drawBehind
             val corner = CornerRadius(5.dp.toPx())
