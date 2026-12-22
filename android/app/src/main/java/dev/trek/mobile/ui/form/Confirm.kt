@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -114,7 +115,7 @@ fun Confirm(title: String, message: String?, confirm: String, onDismiss: () -> U
                     }
                     // A tap on the bubble itself does nothing.
                     .pointerInput(Unit) { detectTapGestures {} }
-                    .glass(Bubble).semantics { paneTitle = title }.testTag("confirming")
+                    .glass(Bubble, solid = true).semantics { paneTitle = title }.testTag("confirming")
                     .padding(start = 16.dp, end = 16.dp, top = Tip + 22.dp, bottom = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -130,7 +131,7 @@ fun Confirm(title: String, message: String?, confirm: String, onDismiss: () -> U
                         .clickable(source, null, role = Role.Button) { close { onDismiss(); onConfirm() } }
                         .testTag("confirm"),
                     contentAlignment = Alignment.Center,
-                ) { Text(confirm, style = TrekType.body, color = if (destructive) c.destructive else c.label) }
+                ) { Text(confirm, style = TrekType.inter(17f, FontWeight.Medium), color = if (destructive) c.destructive else c.label) }
             }
         }
     }

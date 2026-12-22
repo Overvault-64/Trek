@@ -79,7 +79,7 @@ val TrekColors.label: Color get() = if (dark) Color.White else Color.Black
 val TrekColors.disclosure: Color get() = if (dark) Color(0xFF5A5A5E) else Color(0xFFC5C5C7)
 
 /** A section's name: the system's secondary label. */
-val TrekColors.sectionName: Color get() = if (dark) Color(0xFF8D8D93) else Color(0xFF85858B)
+val TrekColors.sectionName: Color get() = if (dark) Color(0xFF91939E) else Color(0xFF85858B)
 
 /** What removes something: the system's red. */
 val TrekColors.destructive: Color get() = if (dark) Color(0xFFFF4245) else Color(0xFFFF383C)
@@ -151,9 +151,9 @@ class FormScope internal constructor(private val list: LazyListScope, private va
         val first = sections == 0
         // The space over a section: more under a page's title than none, less after a footer.
         val top = when {
-            first -> if (header != null) 16.dp else if (large) 8.dp else 35.dp
+            first -> if (header != null) 16.dp else if (large) 8.dp else 39.5.dp
             footerBefore -> if (header != null) 20.dp else 22.dp
-            else -> if (header != null) 28.dp else 35.dp
+            else -> if (header != null) 22.5.dp else 35.dp
         }
         sections += 1
         footerBefore = footer != null
@@ -257,7 +257,7 @@ fun FormPage(
             FormScope(this, inset, large).content()
         }
         TopGround(
-            under = under, title = null, showTitle = false, below = belowHeight, ground = c.formGround,
+            under = under, title = null, showTitle = false, below = belowHeight, ground = c.formGround, bar = true,
             leading = { onBack?.let { GlassCircle(R.drawable.lucide_chevron_left, "Back", it, Modifier.testTag("back")) } },
             trailing = trailing,
         )
