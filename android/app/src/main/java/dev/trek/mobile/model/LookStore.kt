@@ -24,6 +24,7 @@ object AppearanceKey {
     const val MAC_LOOK_HOST = "macLookHost"
     /** The computer the theme follows, picked when several are paired. */
     const val LOOK_HOST = "lookHost"
+    const val ICON = "appIcon"
     /** The setting that follows the paired computer. */
     const val MATCH_MAC = "mac"
 }
@@ -84,6 +85,7 @@ data class Appearance(
     val dim: Double = 0.35,
     /** The computer "Match your Mac" follows, once picked. */
     val lookHost: String? = null,
+    val icon: AppIconChoice = AppIconChoice.NIGHT,
 )
 
 /** Theme names as the Mac has them: Night is dark, Paper is light. */
@@ -92,6 +94,16 @@ enum class ThemeChoice(val key: String, val label: String) {
 
     companion object {
         fun of(key: String?): ThemeChoice = entries.firstOrNull { it.key == key } ?: SYSTEM
+    }
+}
+
+/** The app icons, as the computer offers them: Night is the app's own. [alias]: its entry in the manifest. */
+enum class AppIconChoice(val key: String, val label: String, val alias: String) {
+    NIGHT("night", "Night", "IconNight"), PAPER("paper", "Lavender", "IconPaper"), GLASS("glass", "Glass", "IconGlass");
+
+    companion object {
+        /** An icon this version doesn't have is the app's own. */
+        fun of(key: String?): AppIconChoice = entries.firstOrNull { it.key == key } ?: NIGHT
     }
 }
 
@@ -201,6 +213,7 @@ class LookStore(private val settings: Prefs, private val isDemo: (String?) -> Bo
             on(AppearanceKey.CALM), on(AppearanceKey.COMPACT), themeSetting, artSetting,
             ArtPlacement.of(settings.string(AppearanceKey.PLACEMENT)) ?: ArtPlacement.NEW_THREAD,
             settings.string(AppearanceKey.DIM)?.toDoubleOrNull() ?: 0.35, settings.string(AppearanceKey.LOOK_HOST),
+            AppIconChoice.of(settings.string(AppearanceKey.ICON)),
         )
     }
 

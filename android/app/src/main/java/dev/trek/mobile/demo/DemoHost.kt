@@ -1,5 +1,7 @@
 package dev.trek.mobile.demo
 
+import dev.trek.mobile.model.Look
+import dev.trek.mobile.model.MacLook
 import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.RequestFailed
@@ -42,7 +44,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             delay(150)
             listener.onState(ConnectionState.Connected(ADDRESS))
             listener.onWelcome(HostInfo(ID, data.host, "0.4.82"), ADDRESS, emptyList(), FEATURES)
-            synchronized(lock) { deliver(ServerMessage.Snapshot(data.threads.toList(), data.projects, data.agents, emptyList())) }
+            synchronized(lock) { deliver(ServerMessage.Snapshot(data.threads.toList(), data.projects, data.agents, emptyList(), look = MacLook.of(Look.Trek, null))) }
         }
     }
 

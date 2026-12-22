@@ -238,14 +238,14 @@ object MarkdownParser {
 fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.colors.text, size: Float = 16f) {
     val c = Trek.colors
     val blocks = remember(text) { MarkdownParser.blocks(text) }
-    val code = SpanStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium, fontSize = (size * 0.86f).sp)
-    val link = SpanStyle(color = c.emberInk)
-    val body = TrekType.inter(size, extraLine = 3f).copy(color = color)
+    val code = SpanStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium, fontSize = (size * 0.86f * TrekType.look.conversationScale.toFloat()).sp)
+    val link = SpanStyle(color = c.link)
+    val body = TrekType.conversation(size, extraLine = 3f).copy(color = color)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (b in blocks) when (b) {
             is MdBlock.Heading -> CodeChipText(
                 MarkdownParser.inline(b.text, code, link),
-                style = TrekType.inter(if (b.level <= 2) size + 4f else size + 1f, FontWeight.SemiBold).copy(color = color),
+                style = TrekType.conversation(if (b.level <= 2) size + 4f else size + 1f, FontWeight.SemiBold).copy(color = color),
                 modifier = Modifier.semantics { heading() },
             )
             is MdBlock.Paragraph -> CodeChipText(MarkdownParser.inline(b.text, code, link), style = body)
@@ -372,7 +372,7 @@ private fun MdTable(t: MdBlock.Table, size: Float, color: Color, code: SpanStyle
                         Box(Modifier.padding(horizontal = 11.dp, vertical = 8.dp)) {
                             CodeChipText(
                                 MarkdownParser.inline(cell, code, link),
-                                style = TrekType.inter(size * 0.88f, if (r == 0) FontWeight.SemiBold else FontWeight.Normal, extraLine = 2f).copy(
+                                style = TrekType.conversation(size * 0.88f, if (r == 0) FontWeight.SemiBold else FontWeight.Normal, extraLine = 2f).copy(
                                     color = color,
                                     textAlign = when (t.align[col]) {
                                         MdBlock.Align.Center -> TextAlign.Center

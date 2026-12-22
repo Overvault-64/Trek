@@ -28,6 +28,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,6 +65,9 @@ data class HostUi(
     val defaultAgent: String? = null,
     val defaultModel: String? = null,
     val followUp: String? = null,
+    /** How the computer looks, and whether it has said (its snapshot has come). */
+    val look: MacLook? = null,
+    val lookHeard: Boolean = false,
 ) {
     val encrypted: Boolean get() = transport.isEncrypted
     val fingerprintShort: String? get() = (transport as? Transport.Tls)?.pin?.short
@@ -122,6 +127,8 @@ class AppModel(
     private val demoFlag: DemoFlag = DemoFlag.InMemory(),
     /** Services' logos and bots' pictures, as the computers draw them. */
     val icons: IconStore = IconStore(null),
+    /** Settings › Appearance, and the look and art it comes to. */
+    val looks: LookStore = LookStore(MapPrefs()) { it == DemoHost.ID },
 ) {
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -506,6 +513,23 @@ class AppModel(
         }
     }
 
+    /** The paired computers "Match your Mac" can follow. */
+    fun lookComputers(ui: UiState = _ui.value): List<LookComputer> = ui.hosts.map { LookComputer(it.hostId, it.name, it.lookHeard, it.look) }
+
+    /** The computer "Match your Mac" follows; null forgets the pick. */
+    fun followLookOf(hostId: String?) {
+        looks.set(AppearanceKey.LOOK_HOST, hostId)
+        looks.follow(lookComputers().followedLook(hostId))
+    }
+
+    init {
+        scope.launch {
+            // Not before the pairings are read: with none to follow the kept look would be judged on nothing.
+            _ui.map { s -> if (s.loaded || s.demo) lookComputers(s) else null }.distinctUntilChanged()
+                .collect { all -> all?.let { looks.follow(it.followedLook(looks.appearance.value.lookHost)) } }
+        }
+    }
+
     fun start() {
         val pairings = store.all()
         _ui.update { s -> s.copy(hosts = pairings.map { it.toUi(ConnectionState.Stopped) }, loaded = true) }
@@ -626,6 +650,7 @@ class AppModel(
         when (m) {
             is ServerMessage.Snapshot -> _ui.update { s ->
                 s.copy(
+                    hosts = s.hosts.map { if (it.hostId == hostId) it.copy(look = m.look, lookHeard = true) else it },
                     threads = s.threads.filter { it.hostId != hostId } + rows(hostId, m.threads),
                     projects = s.projects + (hostId to m.projects),
                     agents = s.agents + (hostId to m.agents),
@@ -813,6 +838,7 @@ class AppModel(
 
     private fun forget(hostId: String) {
         integrations.remove(hostId)
+        if (looks.appearance.value.lookHost == hostId) looks.set(AppearanceKey.LOOK_HOST, null)
         connections.remove(hostId)?.stop()
         store.remove(hostId)
         _ui.update { s ->

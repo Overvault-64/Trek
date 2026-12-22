@@ -1,5 +1,10 @@
 package dev.trek.mobile.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Configuration
+import android.content.res.Resources
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -8,16 +13,39 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import dev.trek.mobile.R
+import dev.trek.mobile.model.ColorPair
+import dev.trek.mobile.model.Drawn
+import dev.trek.mobile.model.Look
+import dev.trek.mobile.model.LookColors
+import dev.trek.mobile.model.LookStore
+import dev.trek.mobile.model.MapPrefs
+import dev.trek.mobile.model.ThemeChoice
 
 /**
  * Trek's colours, as Trek on iPhone has them (docs/COLOUR.md): Night is navy, Paper is cool white.
@@ -50,6 +78,10 @@ data class TrekColors(
     val plan: Color,
     val projectLetters: Color,
     val dark: Boolean,
+    /** Links in answers: a theme's accent, ember's ink in Trek's own look. */
+    val link: Color = emberInk,
+    /** A glass surface's own colour in the dark, where a theme's isn't Trek's. */
+    val glassTint: Color = Color(0xFF28303F),
 ) {
     /** A warning that doesn't need the user yet: the ink, with words saying what. */
     val caution: Color get() = text
@@ -59,7 +91,7 @@ data class TrekColors(
     /** Ember's wash behind what needs you (the Needs you block). */
     val emberWash: Color get() = ember.copy(alpha = 0.08f)
     /** A glass surface's fill: buttons, chips, the bar and the composer float on it. */
-    val glass: Color get() = if (dark) Color(0xFF28303F).copy(alpha = 0.96f) else raised.copy(alpha = 0.94f)
+    val glass: Color get() = if (dark) glassTint.copy(alpha = 0.96f) else raised.copy(alpha = 0.94f)
     /** Glass for a button on a card: lets the card's colour through, as the iPhone's material does. */
     val glassOnCard: Color get() = if (dark) text.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.65f)
     val glassRim: Color get() = text.copy(alpha = 0.10f)
@@ -71,6 +103,22 @@ data class TrekColors(
     }
 
     companion object {
+        /** A theme's colours for light or dark: status colours stay Trek's in every one. */
+        fun of(look: LookColors, dark: Boolean): TrekColors {
+            fun c(p: ColorPair) = Color(0xFF000000.toInt() or p.rgb(dark)).copy(alpha = p.alpha(dark))
+            val base = if (dark) Night else Paper
+            if (look == LookColors.Trek) return base
+            val raised = c(look.elevated)
+            return base.copy(
+                window = c(look.background), sidebar = c(look.grouped), surface = c(look.surface), raised = raised,
+                border = c(look.border), text = c(look.foreground), muted = c(look.muted), ember = c(look.ember),
+                emberInk = c(look.emberInk), onEmber = c(look.onEmber), accent = c(look.accent), onAccent = c(look.onAccent),
+                link = c(look.link),
+                // As far above the theme's raised ground as Trek's glass is above Night's.
+                glassTint = c(look.foreground).copy(alpha = 0.10f).compositeOver(raised.copy(alpha = 1f)),
+            )
+        }
+
         val Night = TrekColors(
             window = Color(0xFF0A101C), sidebar = Color(0xFF0A101C), surface = Color(0xFF131B2C),
             raised = Color(0xFF131B2C), border = Color(0xFF223049), text = Color(0xFFE3E8F2),
@@ -118,40 +166,77 @@ val JetBrainsMono = FontFamily(
     Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
     Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
     Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
+    Font(R.font.jetbrains_mono_bold, FontWeight.Bold),
 )
 
+/** The serif a theme may set the conversation (or everything) in. */
+val Spectral = FontFamily(
+    Font(R.font.spectral_regular, FontWeight.Normal),
+    Font(R.font.spectral_medium, FontWeight.Medium),
+    Font(R.font.spectral_semibold, FontWeight.SemiBold),
+    Font(R.font.spectral_bold, FontWeight.Bold),
+    Font(R.font.spectral_italic, FontWeight.Normal, FontStyle.Italic),
+)
+
+val Look.Face.family: FontFamily
+    get() = when (this) { Look.Face.SANS -> Inter; Look.Face.MONO -> JetBrainsMono; Look.Face.SERIF -> Spectral }
+
+/** A line's height against its size, as each face has it. */
+val Look.Face.line: Float get() = when (this) { Look.Face.SANS -> 1.21f; Look.Face.MONO -> 1.32f; Look.Face.SERIF -> 1.522f }
+
 /**
- * Trek on iPhone's text sizes (its text styles), in Inter at 1.21 lines: the same sizes and weights
- * on both phones. They follow the system's font size.
+ * Trek on iPhone's text sizes (its text styles), in the look's faces and at its sizes: the same
+ * sizes and weights on both phones. Trek's own look has Inter at 1.21 lines. They follow the
+ * system's font size, and what reads them is drawn again when the look changes.
  */
 object TrekType {
     private val trim = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
-    fun inter(size: Float, weight: FontWeight = FontWeight.Normal, extraLine: Float = 0f) = TextStyle(
-        fontFamily = Inter, fontWeight = weight, fontSize = size.sp, lineHeight = (size * 1.21f + extraLine).sp,
+    /** The look whose faces and sizes text takes ([TrekTheme] sets it). */
+    internal var look by mutableStateOf(Look.Trek)
+
+    private fun face(face: Look.Face, size: Float, weight: FontWeight, extraLine: Float) = TextStyle(
+        fontFamily = face.family, fontWeight = weight, fontSize = size.sp, lineHeight = (size * face.line + extraLine).sp,
         lineHeightStyle = trim, platformStyle = PlatformTextStyle(includeFontPadding = false),
     )
-    fun mono(size: Float, weight: FontWeight = FontWeight.Normal) = TextStyle(
-        fontFamily = JetBrainsMono, fontWeight = weight, fontSize = size.sp, lineHeight = (size * 1.32f).sp,
-        lineHeightStyle = trim, platformStyle = PlatformTextStyle(includeFontPadding = false),
-    )
-    val largeTitle = inter(34f, FontWeight.Bold).copy(letterSpacing = (-0.4).sp)
-    val title = inter(28f, FontWeight.SemiBold).copy(letterSpacing = (-0.5).sp)
-    val title3 = inter(20f, FontWeight.SemiBold)
-    val headline = inter(17f, FontWeight.SemiBold)
-    val body = inter(17f)
+    /** The interface's face: Inter in Trek's own look. */
+    fun inter(size: Float, weight: FontWeight = FontWeight.Normal, extraLine: Float = 0f) =
+        face(look.uiFont, size * look.uiScale.toFloat(), weight, extraLine)
+    /** The conversation's (messages and answers): Journal's serif. */
+    fun conversation(size: Float, weight: FontWeight = FontWeight.Normal, extraLine: Float = 0f) =
+        face(look.conversationFont, size * look.conversationScale.toFloat(), weight, extraLine)
+    /** Code, paths and commands: the same face and size in every look. */
+    fun mono(size: Float, weight: FontWeight = FontWeight.Normal) = face(Look.Face.MONO, size, weight, 0f)
+
+    val largeTitle get() = inter(34f, FontWeight.Bold).copy(letterSpacing = (-0.4).sp)
+    val title get() = inter(28f, FontWeight.SemiBold).copy(letterSpacing = (-0.5).sp)
+    val title3 get() = inter(20f, FontWeight.SemiBold)
+    val headline get() = inter(17f, FontWeight.SemiBold)
+    val body get() = inter(17f)
     /** Messages and answers in the transcript. */
-    val message = inter(16f, extraLine = 3f)
-    val subheadline = inter(15f)
-    val footnote = inter(13f)
-    val caption = inter(12f)
-    val tabular = "tnum"
+    val message get() = conversation(16f, extraLine = 3f)
+    val subheadline get() = inter(15f)
+    val footnote get() = inter(13f)
+    val caption get() = inter(12f)
+    const val tabular = "tnum"
 }
 
 val LocalTrek = staticCompositionLocalOf { TrekColors.Night }
 
+/** The look on screen and Settings › Appearance, for what draws more of them than colours. */
+val LocalDrawn = staticCompositionLocalOf { Drawn(Look.Trek, null) }
+/** Fewer animations: the phone's own setting, Trek's, or a theme that holds still. */
+val LocalCalm = staticCompositionLocalOf { false }
+/** Denser rows: Trek's own setting, or a compact theme. */
+val LocalCompact = staticCompositionLocalOf { false }
+
 object Trek {
     val colors: TrekColors @Composable get() = LocalTrek.current
-    val mono = TrekType.mono(13f)
+    val mono get() = TrekType.mono(13f)
+    /** The look on screen, its colours and its art. */
+    val drawn: Drawn @Composable get() = LocalDrawn.current
+    val compact: Boolean @Composable get() = LocalCompact.current
+    /** A corner of [radius] in this look: square in a hard-edged theme, rounder in a soft one. */
+    @Composable fun corner(radius: Float): Dp = (radius * LocalDrawn.current.look.corners.toFloat()).dp
 }
 
 /** Material's slots, set to Trek on iPhone's sizes: whatever draws with them draws as Trek does. */
@@ -171,9 +256,35 @@ private fun typography(): Typography = Typography(
     labelSmall = TrekType.inter(11f, FontWeight.SemiBold),
 )
 
+/**
+ * Trek's theme. With [looks] (the app), the look, light or dark, and the text size are what
+ * Settings › Appearance has; without (a preview), Trek's own as the phone is set.
+ */
 @Composable
-fun TrekTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val t = if (dark) TrekColors.Night else TrekColors.Paper
+fun TrekTheme(looks: LookStore? = null, content: @Composable () -> Unit) {
+    val store = looks ?: remember { LookStore(MapPrefs()) { false } }
+    val drawn by store.drawn.collectAsState()
+    val appearance by store.appearance.collectAsState()
+    val system = isSystemInDarkTheme()
+    val dark = when (appearance.theme) { ThemeChoice.SYSTEM -> system; ThemeChoice.DARK -> true; ThemeChoice.LIGHT -> false }
+    if (TrekType.look != drawn.look) TrekType.look = drawn.look
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    // Pictures and icons have a night version too: they follow what was chosen, not the phone.
+    val shown = remember(context, configuration, dark) {
+        if (dark == system) context to configuration else {
+            val c = Configuration(configuration)
+            c.uiMode = (c.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                (if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
+            NightContext(context, c) to c
+        }
+    }
+    val density = LocalDensity.current
+    val sized = remember(density, appearance.textSize) {
+        appearance.textSize.scale?.let { Density(density.density, it) } ?: density
+    }
+    SystemBars(dark)
+    val t = remember(drawn.look, dark) { TrekColors.of(drawn.colors, dark) }
     val scheme = if (dark) {
         darkColorScheme(
             primary = t.accent, onPrimary = t.onAccent, secondary = t.accent, onSecondary = t.onAccent,
@@ -191,7 +302,37 @@ fun TrekTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> 
             outline = t.border, outlineVariant = t.border, error = t.failed, onError = t.onAccent,
         )
     }
-    CompositionLocalProvider(LocalTrek provides t) {
+    CompositionLocalProvider(
+        LocalContext provides shown.first, LocalConfiguration provides shown.second, LocalDensity provides sized,
+        LocalTrek provides t, LocalDrawn provides drawn,
+        LocalCalm provides (appearance.calm || drawn.look.motion == Look.Motion.STILL),
+        LocalCompact provides (appearance.compact || drawn.look.density == Look.Density.COMPACT),
+    ) {
         MaterialTheme(colorScheme = scheme, typography = typography(), content = content)
     }
+}
+
+/** The clock and the home bar's marks read on the ground that was chosen, not on the phone's. */
+@Composable
+private fun SystemBars(dark: Boolean) {
+    val view = LocalView.current
+    SideEffect {
+        val window = view.context.activity()?.window ?: return@SideEffect
+        val bars = WindowCompat.getInsetsController(window, view)
+        if (bars.isAppearanceLightStatusBars == dark) bars.isAppearanceLightStatusBars = !dark
+        if (bars.isAppearanceLightNavigationBars == dark) bars.isAppearanceLightNavigationBars = !dark
+    }
+}
+
+/** The activity's context with other resources: what's asked of the activity still reaches it. */
+private class NightContext(base: Context, configuration: Configuration) : ContextWrapper(base) {
+    private val night = base.createConfigurationContext(configuration).resources
+    override fun getResources(): Resources = night
+}
+
+/** The activity this context is of, through whatever wraps it. */
+tailrec fun Context.activity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.activity()
+    else -> null
 }

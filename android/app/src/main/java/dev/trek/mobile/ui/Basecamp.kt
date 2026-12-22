@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.proto.BasecampReply
 import dev.trek.mobile.proto.Chart
@@ -102,6 +103,7 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val name = ui.hosts.firstOrNull { it.hostId == hostId }?.name ?: "your computer"
     Box(Modifier.fillMaxSize().background(c.window)) {
+        ArtBackdrop(ArtSurface.PANE, 300.dp)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(top = top + 8.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 32.dp).testTag("basecamp"),

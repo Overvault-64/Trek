@@ -91,6 +91,7 @@ import dev.trek.mobile.ui.Haptics
 import dev.trek.mobile.ui.reduceMotion
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
+import dev.trek.mobile.ui.theme.activity
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -394,7 +395,7 @@ fun openUrl(context: Context, url: String) {
  */
 @Composable
 fun SecureScreen() {
-    val activity = LocalContext.current as? Activity ?: return
+    val activity = LocalContext.current.activity() ?: return
     DisposableEffect(activity) {
         SecureScreens.add(activity)
         onDispose { SecureScreens.remove(activity) }
