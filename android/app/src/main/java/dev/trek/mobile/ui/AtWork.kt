@@ -178,7 +178,7 @@ fun AtWorkSheet(
             if (earlier.isNotEmpty()) GroupSection(if (agents.isEmpty()) "Sub-agents" else "Done") {
                 earlier.forEach { t ->
                     val s = SubAgent(t.agent, t.model_label, t.title, doneState(t), thread_id = t.id)
-                    AtWorkRow(s, now) { onDismiss(); onOpen(s) }
+                    AtWorkRow(s, now, onOpen = { onDismiss(); onOpen(s) })
                 }
             }
             if (background.isNotEmpty()) GroupSection(
