@@ -3411,16 +3411,19 @@ fn a_line_cut_off_after_a_backslash_or_in_a_bracket_is_not_allowed() {
         "cat <<\"\\",
         "gh pr view > \"\\",
         "x=\"\\",
+        "gh $'\\",
     ] {
-        for in_cmd in [false, true] {
-            let mut call = Call::command("bash", line);
-            call.in_cmd = in_cmd;
-            let action = |rule| decide(&[rule], &call, None).map(|v| v.action);
-            assert_eq!(action(allow("gh")), None, "{line}");
-            assert_eq!(action(allow("*")), None, "{line}");
-            let tool = rule(RuleKind::Tool, "bash", RuleAction::Allow);
-            assert_eq!(action(tool), None, "{line}");
-            assert_eq!(action(deny("rm")), Some(RuleAction::Deny), "{line}");
-        }
+        assert_eq!(action_for(&[allow("gh")], line), None, "{line}");
+        assert_eq!(action_for(&[allow("*")], line), None, "{line}");
+        let tool = rule(RuleKind::Tool, "bash", RuleAction::Allow);
+        assert_eq!(action_for(&[tool], line), None, "{line}");
+        let denied = Some(RuleAction::Deny);
+        assert_eq!(action_for(&[deny("rm")], line), denied, "{line}");
+        // cmd.exe runs it: a backslash is a letter there, and a quote needn't close.
+        let program = line.split([' ', '=']).next().unwrap();
+        let in_cmd = Call::command_in_cmd("cmd", line);
+        let in_cmd = |rule| decide(&[rule], &in_cmd, None).map(|v| v.action);
+        assert_eq!(in_cmd(deny(program)), denied, "{line}");
+        assert_eq!(in_cmd(allow("git")), None, "{line}");
     }
 }
