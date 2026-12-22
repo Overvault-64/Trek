@@ -49,7 +49,8 @@ fn body(model: &str, asked: &Asked) -> serde_json::Value {
             { "role": "user", "content": asked.prompt },
         ],
         "max_tokens": asked.max_tokens,
-        "temperature": 0.2,
+        // Its likeliest answer, as Apple's model gives (`helper/main.swift`).
+        "temperature": 0,
         "stream": false,
     })
 }

@@ -2632,7 +2632,7 @@ pub struct Workspace {
     pub pending_compose: Option<(String, String, Vec<PathBuf>)>,
     /// Offer Trek's scripted mock agent (`TREK_MOCK_AGENT=1`, and in tests).
     pub mock_agent: bool,
-    /// The models that can write the composer's predicted next message (`predicting`).
+    /// The models that can write the composer's prediction (`predicting`).
     pub predicting: predicting::Predicting,
     /// Tests: run once as the next turn ends, before its end checkpoint: what the agent changes
     /// over a turn, without an agent that changes files.

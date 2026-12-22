@@ -2317,7 +2317,7 @@ fn a_new_line_carries_a_list_on() {
     });
 }
 
-// ---------- The predicted next message ----------
+// ---------- The prediction after the caret ----------
 
 /// Trek's window comes to the front: a model is asked only while someone is at the prompt.
 fn in_front(trek: &Trek, cx: &mut gpui_kit::TestAppContext) {
@@ -2342,22 +2342,15 @@ fn predicting(
     model
 }
 
-/// A model that finishes whatever sentence is being typed with " and show me the result", and
-/// says `next` when asked for a whole next message.
-fn finishing(
-    next: &'static str,
-) -> impl Fn(&trek_predict::Asked) -> Option<String> + Send + 'static {
+/// A model that finishes the word being typed with "ing", and goes on as a model does (" and
+/// show me the result", which isn't kept: only the word's end is).
+fn finishing() -> impl Fn(&trek_predict::Asked) -> Option<String> + Send + 'static {
     move |asked| {
-        Some(
-            match asked
-                .prompt
-                .rsplit_once("Unfinished message: ")
-                .and_then(|(_, typed)| typed.strip_suffix("\nFinished message:"))
-            {
-                Some(typed) => format!("{typed} and show me the result"),
-                None => next.to_string(),
-            },
-        )
+        let typed = asked
+            .prompt
+            .rsplit_once("Unfinished message: ")
+            .and_then(|(_, typed)| typed.strip_suffix("\nFinished message:"))?;
+        Some(format!("{typed}ing and show me the result"))
     }
 }
 
@@ -2405,23 +2398,23 @@ fn sent(trek: &Trek, cx: &gpui_kit::TestAppContext, id: &str) -> Vec<String> {
         .collect()
 }
 
-/// With nothing typed, once the agent's turn has ended, the prompt shows a whole next message
-/// in grey, written from the conversation. It's no part of the prompt's text until Tab takes
-/// it, and taking it sends nothing.
+/// Nothing is guessed for an empty prompt, even once the agent's turn has ended. A pause in a
+/// word brings its end in grey, written with the conversation in view. It's no part of the
+/// prompt's text until Tab takes it, and taking it sends nothing.
 #[test]
-fn a_next_message_is_predicted_when_the_turn_ends_and_tab_takes_it() {
+fn a_word_is_finished_after_a_pause_and_tab_takes_it() {
     run(async |cx| {
         let trek = open(cx);
-        let model = predicting(&trek, cx, finishing("now add a test for the empty case"));
+        let model = predicting(&trek, cx, finishing());
         let id = trek.send(cx, "Show a short answer");
-        // While the agent works there's nothing to predict.
-        assert_eq!(prediction(&trek, cx), None);
         trek.wait_done(cx, &id, trek_core::RunState::Idle).await;
-        assert_eq!(
-            predicted(&trek, cx).await,
-            "now add a test for the empty case"
-        );
-        assert_eq!(trek.composer_text(cx), "", "it isn't typed");
+        settle(&trek, cx).await;
+        assert_eq!(prediction(&trek, cx), None, "no guess at a next message");
+        assert_eq!(predictions_asked(&trek, cx), 0);
+
+        trek.type_text(cx, "now keep zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
+        assert_eq!(trek.composer_text(cx), "now keep zipp", "it isn't typed");
         let asked = model.asked();
         assert_eq!(asked.len(), 1);
         assert!(
@@ -2436,9 +2429,9 @@ fn a_next_message_is_predicted_when_the_turn_ends_and_tab_takes_it() {
         );
 
         trek.press(cx, "tab");
-        assert_eq!(trek.composer_text(cx), "now add a test for the empty case");
+        assert_eq!(trek.composer_text(cx), "now keep zipping");
         assert_eq!(prediction(&trek, cx), None);
-        // Nothing was sent, and nothing more is offered for the message just taken.
+        // Nothing was sent, and nothing more is offered for the word just taken.
         settle(&trek, cx).await;
         assert_eq!(sent(&trek, cx, &id), ["Show a short answer"]);
         assert_eq!(trek.read(cx, |ws, _| ws.turn_running(&id)), false);
@@ -2448,51 +2441,65 @@ fn a_next_message_is_predicted_when_the_turn_ends_and_tab_takes_it() {
         trek.press(cx, "enter");
         assert_eq!(
             sent(&trek, cx, &id),
-            ["Show a short answer", "now add a test for the empty case"]
+            ["Show a short answer", "now keep zipping"]
         );
     });
 }
 
-/// While typing, a pause brings the rest of the sentence. Typing what it says keeps it (and
-/// asks nothing again); typing anything else puts it away at once.
+/// While typing, a pause in a word brings its end. Typing what it says keeps it (and asks
+/// nothing again); typing anything else puts it away at once.
 #[test]
-fn a_pause_in_typing_finishes_the_sentence_and_typing_through_keeps_it() {
+fn a_pause_in_a_word_finishes_it_and_typing_through_keeps_it() {
     run(async |cx| {
         let trek = open(cx);
-        let model = predicting(&trek, cx, finishing("unused"));
+        let model = predicting(&trek, cx, finishing());
         trek.quiet_thread(cx);
         // Typed in three goes without a pause: one request, for all of it.
         trek.type_text(cx, "run");
         trek.type_text(cx, " the");
-        trek.type_text(cx, " tests");
+        trek.type_text(cx, " zipp");
         assert_eq!(prediction(&trek, cx), None, "not before the pause");
         assert_eq!(predictions_asked(&trek, cx), 0);
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         assert_eq!(predictions_asked(&trek, cx), 1);
         assert!(
             model.asked()[0]
                 .prompt
-                .ends_with("Unfinished message: run the tests\nFinished message:"),
+                .ends_with("Unfinished message: run the zipp\nFinished message:"),
             "{}",
             model.asked()[0].prompt
         );
-        assert_eq!(trek.composer_text(cx), "run the tests");
+        assert_eq!(trek.composer_text(cx), "run the zipp");
 
         // Typed through: it moves on past what was typed.
-        trek.type_text(cx, " and");
-        assert_eq!(
-            prediction(&trek, cx).as_deref(),
-            Some(" show me the result")
-        );
-        trek.type_text(cx, " s");
-        assert_eq!(prediction(&trek, cx).as_deref(), Some("how me the result"));
+        trek.type_text(cx, "i");
+        assert_eq!(prediction(&trek, cx).as_deref(), Some("ng"));
         settle(&trek, cx).await;
         assert_eq!(predictions_asked(&trek, cx), 1, "nothing asked again");
 
         // Anything else puts it away at once.
         trek.type_text(cx, "x");
         assert_eq!(prediction(&trek, cx), None);
-        assert_eq!(trek.composer_text(cx), "run the tests and sx");
+        assert_eq!(trek.composer_text(cx), "run the zippix");
+    });
+}
+
+/// After a space, the next few words come only from the conversation (what's typed before them
+/// counts): where it has the last three words typed, up to three of the words that followed
+/// them there.
+#[test]
+fn after_a_space_only_words_the_conversation_has_are_offered() {
+    run(async |cx| {
+        let trek = open(cx);
+        let model = predicting(&trek, cx, finishing());
+        trek.quiet_thread(cx);
+        trek.type_text(cx, "run the zipp tests ");
+        settle(&trek, cx).await;
+        assert_eq!(prediction(&trek, cx), None, "nothing to go on");
+        trek.type_text(cx, "and then run the zipp ");
+        assert_eq!(predicted(&trek, cx).await, "tests and then");
+        // The model is asked for neither.
+        assert!(model.asked().is_empty());
     });
 }
 
@@ -2502,31 +2509,26 @@ fn a_pause_in_typing_finishes_the_sentence_and_typing_through_keeps_it() {
 fn the_next_word_key_takes_a_prediction_word_by_word() {
     run(async |cx| {
         let trek = open(cx);
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         trek.quiet_thread(cx);
         let next_word = if cfg!(target_os = "macos") {
             "alt-right"
         } else {
             "ctrl-right"
         };
-        trek.type_text(cx, "run the tests");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        // Words typed earlier in the message, typed again: the ones after them come next.
+        let typed = "show me the result in full, and then show me the ";
+        trek.type_text(cx, typed);
+        assert_eq!(predicted(&trek, cx).await, "result in full");
         trek.press(cx, next_word);
-        assert_eq!(trek.composer_text(cx), "run the tests and");
-        assert_eq!(
-            prediction(&trek, cx).as_deref(),
-            Some(" show me the result")
-        );
+        assert_eq!(trek.composer_text(cx), format!("{typed}result"));
+        assert_eq!(prediction(&trek, cx).as_deref(), Some(" in full"));
         trek.press(cx, next_word);
-        trek.press(cx, next_word);
-        assert_eq!(trek.composer_text(cx), "run the tests and show me");
-        assert_eq!(prediction(&trek, cx).as_deref(), Some(" the result"));
+        assert_eq!(trek.composer_text(cx), format!("{typed}result in"));
+        assert_eq!(prediction(&trek, cx).as_deref(), Some(" full"));
         // Tab takes what's left.
         trek.press(cx, "tab");
-        assert_eq!(
-            trek.composer_text(cx),
-            "run the tests and show me the result"
-        );
+        assert_eq!(trek.composer_text(cx), format!("{typed}result in full"));
         assert_eq!(prediction(&trek, cx), None);
 
         // With no prediction the key is the caret's: from the start, past the first word.
@@ -2539,11 +2541,8 @@ fn the_next_word_key_takes_a_prediction_word_by_word() {
         trek.press(cx, "left");
         assert_eq!(slash_completion(&trek, cx).2, 0);
         trek.press(cx, next_word);
-        assert_eq!(slash_completion(&trek, cx).2, 3);
-        assert_eq!(
-            trek.composer_text(cx),
-            "run the tests and show me the result"
-        );
+        assert_eq!(slash_completion(&trek, cx).2, 4);
+        assert_eq!(trek.composer_text(cx), format!("{typed}result in full"));
     });
 }
 
@@ -2553,27 +2552,27 @@ fn the_next_word_key_takes_a_prediction_word_by_word() {
 fn escape_puts_a_prediction_away_for_good() {
     run(async |cx| {
         let trek = open(cx);
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         trek.quiet_thread(cx);
-        trek.type_text(cx, "run the tests");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, "run the zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         trek.press(cx, "escape");
         assert_eq!(prediction(&trek, cx), None);
-        assert_eq!(trek.composer_text(cx), "run the tests");
+        assert_eq!(trek.composer_text(cx), "run the zipp");
         settle(&trek, cx).await;
         assert_eq!(prediction(&trek, cx), None);
         assert_eq!(predictions_asked(&trek, cx), 1);
         // More typing brings the next.
-        trek.type_text(cx, " twice");
-        assert_eq!(trek.composer_text(cx), "run the tests twice");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, " twice and zapp");
+        assert_eq!(trek.composer_text(cx), "run the zipp twice and zapp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         assert_eq!(predictions_asked(&trek, cx), 2);
         // Put away, Tab is the prompt's own again: nothing of the prediction comes with it.
         trek.press(cx, "escape");
         assert_eq!(prediction(&trek, cx), None);
         trek.press(cx, "tab");
         assert!(
-            !trek.composer_text(cx).contains("show me"),
+            !trek.composer_text(cx).contains("zapping"),
             "{:?}",
             trek.composer_text(cx)
         );
@@ -2586,7 +2585,7 @@ fn escape_puts_a_prediction_away_for_good() {
 fn predictions_keep_out_of_the_way_of_commands_pickers_and_arrows() {
     run(async |cx| {
         let trek = open(cx);
-        predicting(&trek, cx, finishing("then push it"));
+        predicting(&trek, cx, finishing());
         slash_commands_for_test(&trek, cx);
         // A command: its own completion, and Tab takes that.
         trek.type_text(cx, "/imp");
@@ -2619,17 +2618,17 @@ fn predictions_keep_out_of_the_way_of_commands_pickers_and_arrows() {
 
         // The arrows move the caret, prediction or not: nothing is taken, nothing sent.
         trek.press(cx, "backspace");
-        trek.type_text(cx, "the tests");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, "the zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         trek.press(cx, "up");
         trek.press(cx, "down");
-        assert_eq!(trek.composer_text(cx), "look at the tests");
+        assert_eq!(trek.composer_text(cx), "look at the zipp");
         // With the caret anywhere but the end there's nothing to take.
         trek.press(cx, "left");
         assert_eq!(prediction(&trek, cx), None);
         trek.press(cx, "tab");
         assert!(
-            !trek.composer_text(cx).contains("show me"),
+            !trek.composer_text(cx).contains("zipping"),
             "{:?}",
             trek.composer_text(cx)
         );
@@ -2642,10 +2641,10 @@ fn predictions_keep_out_of_the_way_of_commands_pickers_and_arrows() {
 fn an_input_method_composing_has_no_prediction() {
     run(async |cx| {
         let trek = open(cx);
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         trek.quiet_thread(cx);
-        trek.type_text(cx, "run the tests");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, "run the zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         let composer = cx.read(|cx| trek.root.read(cx).composer.clone());
         trek.window(cx, |window, cx| {
             composer.update(cx, |c, cx| c.compose_with_input_method("ni", window, cx))
@@ -2658,7 +2657,7 @@ fn an_input_method_composing_has_no_prediction() {
         // Tab is the input method's or the prompt's, never the prediction's.
         trek.press(cx, "tab");
         assert!(
-            !trek.composer_text(cx).contains("show me"),
+            !trek.composer_text(cx).contains("zipping"),
             "{:?}",
             trek.composer_text(cx)
         );
@@ -2671,10 +2670,10 @@ fn an_input_method_composing_has_no_prediction() {
 fn a_card_waiting_for_an_answer_has_no_prediction() {
     run(async |cx| {
         let trek = open(cx);
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         let id = trek.send(cx, "mock:permission");
         trek.wait_needs_you(cx, &id).await;
-        trek.type_text(cx, "run the tests");
+        trek.type_text(cx, "run the zipp");
         settle(&trek, cx).await;
         assert_eq!(prediction(&trek, cx), None);
         assert_eq!(predictions_asked(&trek, cx), 0);
@@ -2687,12 +2686,13 @@ fn a_card_waiting_for_an_answer_has_no_prediction() {
 fn secrets_are_kept_from_the_model_that_predicts() {
     run(async |cx| {
         let trek = open(cx);
-        let model = predicting(&trek, cx, finishing("then deploy it"));
+        let model = predicting(&trek, cx, finishing());
         // Made here, so no secret's shape is written in this file.
         let secret = format!("PASSWORD={}", "hunter2".repeat(2));
         let id = trek.send(cx, &format!("Show a short answer, the login is {secret}"));
         trek.wait_done(cx, &id, trek_core::RunState::Idle).await;
-        assert_eq!(predicted(&trek, cx).await, "then deploy it");
+        trek.type_text(cx, "now zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         let asked = model.asked();
         assert_eq!(asked.len(), 1);
         assert!(
@@ -2701,7 +2701,7 @@ fn secrets_are_kept_from_the_model_that_predicts() {
             asked[0].prompt
         );
         // Typed into the prompt: the model isn't asked.
-        trek.type_text(cx, &format!("log in with {secret} and"));
+        trek.type_text(cx, &format!(" and log in with {secret} and zapp"));
         settle(&trek, cx).await;
         assert_eq!(prediction(&trek, cx), None);
         assert_eq!(model.asked().len(), 1);
@@ -2782,14 +2782,14 @@ fn predictions_are_on_by_default_only_on_the_device() {
             ws.settings.general.predict_next = None;
             cx.notify();
         });
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         assert_eq!(
             trek.read(cx, |ws, _| ws.prediction_source()),
             Some(Source::OnDevice)
         );
         assert!(trek.read(cx, |ws, _| ws.predictions_on()));
-        trek.type_text(cx, " again");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, " and zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         trek.update(cx, |ws, cx| {
             ws.settings.general.predict_next = Some(false);
             cx.notify();
@@ -2813,7 +2813,7 @@ fn a_yes_to_predictions_covers_only_the_model_and_address_it_named() {
         trek.quiet_thread(cx);
         in_front(&trek, cx);
         // Whatever a server is asked, a stand-in hears it, so nothing is sent anywhere.
-        let server = std::sync::Arc::new(trek_predict::Scripted::new(finishing("unused")));
+        let server = std::sync::Arc::new(trek_predict::Scripted::new(finishing()));
         let heard = server.clone();
         // On before, for Apple's model (`Some(true)`, no model named), which isn't ready now:
         // Apple Intelligence off, its model downloading, or not looked at yet. Ollama runs, but
@@ -2871,8 +2871,8 @@ fn a_yes_to_predictions_covers_only_the_model_and_address_it_named() {
                 .as_deref(),
             Some("192.0.2.10:11434")
         );
-        trek.type_text(cx, " now");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, " now zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         assert_eq!(server.asked().len(), 1);
 
         // Ollama moves to another address: that one had no yes.
@@ -2925,26 +2925,24 @@ fn a_yes_to_predictions_covers_only_the_model_and_address_it_named() {
     });
 }
 
-/// A model is asked only while someone is at the prompt. A turn that ends with Trek behind
-/// other windows asks nothing; coming back to it asks then.
+/// A model is asked only while someone is at the prompt. A word left half typed with Trek
+/// behind other windows asks nothing; coming back to it asks then.
 #[test]
 fn nothing_is_predicted_while_the_window_is_in_the_background() {
     run(async |cx| {
         let trek = open(cx);
-        let model = predicting(&trek, cx, finishing("now add a test for the empty case"));
+        let model = predicting(&trek, cx, finishing());
         let id = trek.send(cx, "Show a short answer");
-        gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
         trek.wait_done(cx, &id, trek_core::RunState::Idle).await;
+        gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
+        trek.type_text(cx, "now zipp");
         settle(&trek, cx).await;
         assert_eq!(prediction(&trek, cx), None);
         assert_eq!(predictions_asked(&trek, cx), 0);
         assert!(model.asked().is_empty());
 
         in_front(&trek, cx);
-        assert_eq!(
-            predicted(&trek, cx).await,
-            "now add a test for the empty case"
-        );
+        assert_eq!(predicted(&trek, cx).await, "ing");
         assert_eq!(predictions_asked(&trek, cx), 1);
     });
 }
@@ -2961,7 +2959,7 @@ fn a_cancelled_prediction_is_asked_again() {
             if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 return Err(trek_predict::Failure::Cancelled);
             }
-            Ok(finishing("unused")(asked).unwrap_or_default())
+            Ok(finishing()(asked).unwrap_or_default())
         }));
         let stand_in = model.clone();
         trek.update(cx, |ws, cx| {
@@ -2970,14 +2968,14 @@ fn a_cancelled_prediction_is_asked_again() {
         });
         in_front(&trek, cx);
         trek.quiet_thread(cx);
-        trek.type_text(cx, "run the tests");
+        trek.type_text(cx, "run the zipp");
         settle(&trek, cx).await;
         assert_eq!(predictions_asked(&trek, cx), 1);
         assert_eq!(prediction(&trek, cx), None);
         // Looked at again (the window comes back to the front): asked again, and answered.
         gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
         in_front(&trek, cx);
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         assert_eq!(predictions_asked(&trek, cx), 2);
     });
 }
@@ -2997,7 +2995,7 @@ fn settings_say_where_predictions_are_written_or_why_not() {
             let said = shown::take();
             let at = said
                 .iter()
-                .position(|line| line == "Predict my next message")
+                .position(|line| line == "Predict what I'm typing")
                 .expect("the row");
             said[at + 1].clone()
         };
@@ -3013,7 +3011,7 @@ fn settings_say_where_predictions_are_written_or_why_not() {
         }
         assert!(!trek.visible(cx, "predict-model"));
 
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         let on = said(&trek, cx);
         assert!(on.contains("Apple's on-device model writes it"), "{on}");
         assert!(on.contains("nothing leaves"), "{on}");

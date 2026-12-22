@@ -3,7 +3,7 @@ name = "trek-predict"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The composer's predicted next message: what a small model is asked, what's kept of its answer, Apple's on-device model through a Swift helper, and a model server on this computer"
+description = "The composer's prediction: the conversation's own words, what a small model is asked, what's kept of its answer, Apple's on-device model through a Swift helper, and a model server on this computer"
 
 [lib]
 name = "trek_predict"

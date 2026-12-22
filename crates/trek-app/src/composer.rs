@@ -135,7 +135,7 @@ pub struct Composer {
     draft_key: String,
     /// The prompt's placeholder as last set (`placeholder`).
     placeholder: std::borrow::Cow<'static, str>,
-    /// The predicted next message after the caret (`predict`).
+    /// The prediction after the caret (`predict`).
     prediction: predict::Prediction,
     /// What was typed for the threads and drafts not on screen, by `draft_key`. A split's two
     /// composers share theirs: a thread's message is there for whichever pane it next opens in.
@@ -423,13 +423,9 @@ impl Composer {
                     }
                 };
                 if this.placeholder != placeholder {
-                    // Under a prediction in an empty prompt the placeholder stays hidden
-                    // (`sync_prediction_look` puts this one back).
-                    if !this.prediction.hides_placeholder {
-                        this.input.update(cx, |s, cx| {
-                            s.set_placeholder(placeholder.to_string(), window, cx)
-                        });
-                    }
+                    this.input.update(cx, |s, cx| {
+                        s.set_placeholder(placeholder.to_string(), window, cx)
+                    });
                     this.placeholder = placeholder;
                 }
                 // The turn ended, a card came up, the setting changed: the prediction follows.
