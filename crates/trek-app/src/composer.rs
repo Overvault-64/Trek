@@ -5427,7 +5427,7 @@ impl Render for Composer {
             Some((
                 t.worktree
                     .clone()
-                    .filter(|w| !preparing && crate::system::lately::worktree_missing(w))?,
+                    .filter(|w| !preparing && crate::system::lately::worktree_missing(w, cx))?,
                 t.id.clone(),
             ))
         });
@@ -5440,7 +5440,7 @@ impl Render for Composer {
         let crowded_repo = crowded
             .clone()
             .flatten()
-            .filter(|p| crate::system::lately::exists(&p.join(".git")));
+            .filter(|p| crate::system::lately::exists(&p.join(".git"), cx));
 
         // Model pill + menu, access pill + menu (`pickers`). Short labels (Consult, Plan) stay
         // until the card is side-bar narrow; the access level's long one goes first.

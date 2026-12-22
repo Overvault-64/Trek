@@ -484,12 +484,14 @@ struct PathChip {
     resolved: Option<PathBuf>,
     dir: bool,
     tip: String,
+    /// The disk hasn't said yet.
+    waiting: bool,
 }
 
 impl PathRef {
     /// Look up the path when drawing: the file can change without the answer changing.
     fn inspect(&self, is_dir: impl FnOnce(&Path) -> Result<bool, std::io::ErrorKind>) -> PathChip {
-        use std::io::ErrorKind::{NotADirectory, NotFound};
+        use std::io::ErrorKind::{NotADirectory, NotFound, WouldBlock};
 
         // Normalizing the separators in locate drops a trailing separator.
         let folder_only = path_part(&self.raw).ends_with(['/', '\\']);
@@ -498,27 +500,32 @@ impl PathRef {
                 resolved: None,
                 dir: folder_only,
                 tip: self.raw.clone(),
+                waiting: false,
             };
         };
         let mut shown = trek_core::paths::tildify(at);
         if folder_only && !shown.ends_with(std::path::MAIN_SEPARATOR) {
             shown.push(std::path::MAIN_SEPARATOR);
         }
-        let tip = match is_dir(at) {
+        let said = is_dir(at);
+        let tip = match said {
             Ok(dir) if dir || !folder_only => {
                 return PathChip {
                     resolved: Some(at.clone()),
                     dir,
                     tip: shown,
+                    waiting: false,
                 };
             }
             Ok(_) | Err(NotFound | NotADirectory) => format!("Not found: {shown}"),
+            Err(WouldBlock) => shown,
             Err(_) => format!("Unavailable: {shown}"),
         };
         PathChip {
             resolved: None,
             dir: folder_only,
             tip,
+            waiting: said == Err(WouldBlock),
         }
     }
 }
@@ -994,7 +1001,15 @@ impl MarkdownPlugin for PathChips {
         let theme = cx.theme();
         // `\` separates here too: a chip is only made of a `\` path where it does.
         let seps: &[char] = &['/', '\\'];
-        let PathChip { resolved, dir, tip } = data.inspect(crate::system::lately::is_dir);
+        let PathChip {
+            resolved,
+            dir,
+            tip,
+            waiting,
+        } = data.inspect(|path| {
+            let said = crate::system::lately::is_dir(path, cx);
+            said.unwrap_or(Err(std::io::ErrorKind::WouldBlock))
+        });
         // On another machine it isn't looked for: it's drawn as there, which it was when the
         // agent wrote it.
         let there = match &self.place {
@@ -1044,8 +1059,9 @@ impl MarkdownPlugin for PathChips {
             .id(id)
             .test_support()
             .h(height)
-            // Without a rim to pad from, a dead chip's name sits against the text after it.
-            .px(px(if real { 5. } else { 0. }))
+            // Without a rim to pad from, a dead chip's name sits against the text after it. One
+            // that may be real keeps the room for it.
+            .px(px(if real || waiting { 5. } else { 0. }))
             .gap(px(4.))
             .rounded(px(fluent::control(radius::CONTROL)))
             .border_1()
@@ -2371,7 +2387,7 @@ mod tests {
 
     #[test]
     fn a_path_chip_follows_changes_on_disk_without_reparsing() {
-        use crate::system::lately::is_dir;
+        let is_dir = |p: &Path| p.metadata().map(|m| m.is_dir()).map_err(|e| e.kind());
         let path = std::env::temp_dir().join(format!("trek-md-chip-{}.txt", std::process::id()));
         let chip = PathRef {
             raw: path.display().to_string(),

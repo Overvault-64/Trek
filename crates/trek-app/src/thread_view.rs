@@ -6292,10 +6292,10 @@ impl Render for ThreadView {
                 .live
                 .get(&thread)
                 .and_then(|l| l.items.iter().rposition(trek_core::rewind::ends_turn)),
-            in_repo: crate::system::lately::in_repo(t.and_then(|t| t.cwd.as_deref())),
+            in_repo: crate::system::lately::in_repo(t.and_then(|t| t.cwd.as_deref()), cx),
             worktree_missing: t
                 .and_then(|t| t.worktree.as_ref())
-                .is_some_and(crate::system::lately::worktree_missing),
+                .is_some_and(|w| crate::system::lately::worktree_missing(w, cx)),
             thread,
             text_size: px(ws.settings.appearance.transcript_font_size()),
             line: window

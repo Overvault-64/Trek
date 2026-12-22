@@ -805,3 +805,50 @@ fn a_path_named_before_its_file_is_written_is_looked_for_again() {
         assert!(wide(cx, "six.txt") > muted + rim, "the thread was opened");
     });
 }
+
+/// Files named on a disk that has gone away: the window waits for the first of them, briefly and
+/// once, and draws again only when the disk says something else than it did.
+#[test]
+fn a_disk_that_does_not_answer_holds_nothing_up() {
+    use trek_app::system::lately::held_up;
+    use trek_app::test_support::take_renders;
+    run(async |cx| {
+        let trek = open(cx);
+        let gone = ["a", "b", "c"].map(|name| format!("/trek-test/gone/disk/{name}.txt"));
+        let hold = || gone.iter().for_each(|p| held::hold(Path::new(p)));
+        let release = || gone.iter().for_each(|p| held::release(Path::new(p)));
+        hold();
+        let text = gone.each_ref().map(|p| format!("`{p}`\n\n")).concat();
+        answer(&trek, cx, &text).await;
+        let wide = |cx: &mut TestAppContext, path: &str| {
+            let chip = gpui_kit::SharedString::from(format!("path-{path}"));
+            trek.bounds(cx, chip).expect("its chip").size.width
+        };
+        let waiting = gone.each_ref().map(|p| wide(cx, p));
+        (0..5).for_each(|_| trek.render(cx));
+        // The first is being asked about, and each of the others is in line once.
+        assert_eq!(held_up(Path::new(&gone[0])), (1, 2));
+
+        // It answers: there are no such files, and the room kept for a rim goes.
+        let settle = |cx: &mut TestAppContext| {
+            for _ in 0..30 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                cx.run_until_parked();
+            }
+        };
+        release();
+        settle(cx);
+        for (path, waiting) in gone.iter().zip(waiting) {
+            assert!(wide(cx, path) < waiting - px(8.), "{path}");
+        }
+
+        // Asked again, it says the same.
+        hold();
+        trek.render(cx);
+        take_renders();
+        release();
+        settle(cx);
+        assert_eq!(held_up(Path::new(&gone[0])), (1, 0));
+        assert_eq!(take_renders().get("TrekWindow"), None);
+    });
+}
