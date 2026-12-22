@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn for Trek: tinted where it's drawn. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M3.85,4.45L20.05,4.45C21.43,4.45 22.55,5.57 22.55,6.95L22.55,17.05C22.55,18.43 21.43,19.55 20.05,19.55L3.85,19.55C2.47,19.55 1.35,18.43 1.35,17.05L1.35,6.95C1.35,5.57 2.47,4.45 3.85,4.45Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M12,4.6L12,19.4" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M1.5,11.5L22.4,11.5" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M12,11.4C10,11.6 6.9,10.9 6.9,8.7C6.9,7.5 7.8,6.8 8.8,6.8C10.8,6.8 11.8,9.2 12,11.4Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M12,11.4C14,11.6 17.1,10.9 17.1,8.7C17.1,7.5 16.2,6.8 15.2,6.8C13.2,6.8 12.2,9.2 12,11.4Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M12,11.5C11.6,14 10.2,16.2 7.9,16.7" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M12,11.5C12.4,14 13.8,16.2 16.1,16.7" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

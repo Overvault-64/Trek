@@ -203,7 +203,7 @@ fun RowsScope.pairAgain(takes: Boolean, scan: () -> Unit) {
 fun RowsScope.machineAsk(host: HostUi, asking: String, failure: String?, retry: () -> Unit) = row("ask") {
     val c = Trek.colors
     if (failure != null && host.connected) {
-        Icon(painterResource(R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(20.dp))
+        Icon(painterResource(R.drawable.ic_wifi_exclamationmark), null, tint = c.caution, modifier = Modifier.size(20.dp))
         Text(failure, style = TrekType.body, color = c.muted, modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
         GlassWord("Try again", retry)
     } else {
@@ -289,7 +289,7 @@ fun PlaceMissing(nav: Nav, title: String, icon: Int, about: String, runs: String
                 Text(about, style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center)
                 if (computers.isEmpty()) {
                     Text("$runs in Trek on your Mac or PC. Pair this phone with one to use $title here.", style = TrekType.subheadline, color = c.text, textAlign = TextAlign.Center)
-                    EmberButton("Add a machine…", { nav.push(Screen.Scan) }, icon = R.drawable.lucide_plus)
+                    EmberButton("Add a machine…", { nav.push(Screen.Scan) }, icon = R.drawable.ic_plus)
                 }
                 computers.forEach { h ->
                     Row(
@@ -297,7 +297,7 @@ fun PlaceMissing(nav: Nav, title: String, icon: Int, about: String, runs: String
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(c.text.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
-                            Icon(painterResource(R.drawable.lucide_laptop), null, tint = c.text, modifier = Modifier.size(18.dp))
+                            Icon(painterResource(R.drawable.ic_laptopcomputer), null, tint = c.text, modifier = Modifier.size(23.dp))
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(h.name, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)

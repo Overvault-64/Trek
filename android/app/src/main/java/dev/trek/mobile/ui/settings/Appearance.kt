@@ -44,7 +44,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -214,8 +213,8 @@ private fun LookMini(look: Look, mac: Boolean) {
             }
         }
         if (mac) Icon(
-            painterResource(R.drawable.lucide_laptop), null, tint = colour(k.muted, dark),
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 5.dp).size(14.dp),
+            painterResource(R.drawable.ic_laptopcomputer), null, tint = colour(k.muted, dark),
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 5.dp).size(14.5.dp),
         )
     }
 }
@@ -249,8 +248,8 @@ private fun ThemeCard(choice: ThemeChoice, look: LookColors, on: Boolean, modifi
 }
 
 @Composable
-private fun SmallCheck(ink: Color) = Box(Modifier.size(12.dp), contentAlignment = Alignment.Center) {
-    Icon(painterResource(R.drawable.lucide_check), null, tint = ink, modifier = Modifier.size(12.dp))
+private fun SmallCheck(ink: Color) = Box(Modifier.size(13.dp), contentAlignment = Alignment.Center) {
+    Icon(painterResource(R.drawable.ic_checkmark), null, tint = ink, modifier = Modifier.size(13.dp))
 }
 
 /** A sidebar, two lines of an answer, and the composer with its send dot. */
@@ -314,12 +313,12 @@ private fun FormScope.textSize(set: Appearance, put: (String, String?) -> Unit) 
         val steps = TextSizeChoice.steps
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                LetterA(13.dp)
+                SizeMark(R.drawable.ic_textformat_size_smaller)
                 TrekSlider(
                     steps.indexOf(size).coerceAtLeast(0).toFloat(), { put(AppearanceKey.TEXT_SIZE, steps[it.roundToInt()].key) },
                     "Text size", size.label, Modifier.weight(1f).testTag("text-size"), 0f..(steps.size - 1).toFloat(), steps.size,
                 )
-                LetterA(20.dp)
+                SizeMark(R.drawable.ic_textformat_size_larger)
             }
             Text(size.label, style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, modifier = Modifier.clearAndSetSemantics {})
         }
@@ -327,12 +326,9 @@ private fun FormScope.textSize(set: Appearance, put: (String, String?) -> Unit) 
     row("sample") { TextSample() }
 }
 
-/** The small and the large letter at a text slider's ends, the same size at every text size. */
+/** The letters at a text slider's ends. */
 @Composable
-private fun LetterA(size: Dp) {
-    val fixed = with(LocalDensity.current) { size.toSp() }
-    Text("A", style = TrekType.footnote.copy(fontSize = fixed, lineHeight = fixed * 1.2f), color = Trek.colors.muted, modifier = Modifier.clearAndSetSemantics {})
-}
+private fun SizeMark(icon: Int) = Icon(painterResource(icon), null, tint = Trek.colors.muted, modifier = Modifier.size(20.dp))
 
 /** How an answer reads at this size and in this theme, file chips included. */
 @Composable
