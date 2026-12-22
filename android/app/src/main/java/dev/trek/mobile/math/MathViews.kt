@@ -1,5 +1,7 @@
 package dev.trek.mobile.math
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.layout
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -102,6 +104,9 @@ private class MathInline(
     val formulas: Map<String, InlineTextContent>,
     /** The style to set [text] in. */
     val style: TextStyle,
+    /** Pixels the text is drawn higher by, and takes less of the height, at its two ends. */
+    val above: Float = 0f,
+    val below: Float = 0f,
 )
 
 /** What stands in for the nth formula while Markdown reads the text: supplementary private use. */
@@ -185,7 +190,8 @@ private fun rememberMathInline(markdown: String, style: TextStyle, inline: (Stri
                         appendInlineContent("$id-depth", "\u2060")
                         stands += from until length
                         val depth = drawn.height - drawn.baseline
-                        val height = max(ascent, drawn.height)
+                        // Every line carries the line spacing above it (see the end of this function).
+                        val height = max(ascent, drawn.height) + ascent * (stretch - 1)
                         val top = height - drawn.baseline
                         formulas["$id-depth"] = InlineTextContent(
                             Placeholder(
@@ -240,8 +246,19 @@ private fun rememberMathInline(markdown: String, style: TextStyle, inline: (Stri
             }
         }
     }
-    return MathInline(spaced, formulas, style.copy(lineHeight = TextUnit.Unspecified))
+    // The spaces put the line spacing above and below every line; the iPhone puts it only between
+    // lines, under the formulas' own reach. So each formula reaches as much higher, and the
+    // paragraph gives back what its two ends have too much of.
+    return MathInline(spaced, formulas, style.copy(lineHeight = TextUnit.Unspecified), ascent * (stretch - 1), descent * (stretch - 1))
 }
+
+/** Draws [above] pixels higher and takes that much, and [below] at the foot, off the height. */
+private fun Modifier.trimmed(above: Float, below: Float): Modifier =
+    if (above <= 0f && below <= 0f) this else layout { measurable, constraints ->
+        val placed = measurable.measure(constraints)
+        val up = above.roundToInt()
+        layout(placed.width, max(placed.height - up - below.roundToInt(), 0)) { placed.place(0, -up) }
+    }
 
 /**
  * A formula Trek can't draw: its TeX in a quiet code chip, as `code` in an answer looks. Word
@@ -274,5 +291,5 @@ fun MathText(markdown: String, style: TextStyle, modifier: Modifier = Modifier, 
         return
     }
     val maths = rememberMathInline(markdown, style, inline)
-    CodeChipText(maths.text, style = maths.style, modifier = modifier, inlineContent = maths.formulas)
+    CodeChipText(maths.text, style = maths.style, modifier = modifier.trimmed(maths.above, maths.below), inlineContent = maths.formulas)
 }
