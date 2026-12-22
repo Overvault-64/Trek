@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.R
 import dev.trek.mobile.model.Block
 import dev.trek.mobile.model.StepWords
@@ -220,8 +221,8 @@ fun SubAgentRow(item: Item, onOpen: (() -> Unit)? = null) {
     val live = link.state == "running" || link.state == "needs_you"
     val now = if (live && link.since != null) rememberNow() else 0L
     val time = when {
-        live && link.since != null -> duration(((now - link.since) / 1000).coerceAtLeast(0))
-        else -> link.took_secs?.let { duration(it.toLong()) }
+        live && link.since != null -> Clock.duration(((now - link.since) / 1000).coerceAtLeast(0))
+        else -> link.took_secs?.let { Clock.duration(it.toLong()) }
     }
     val detail = link.detail?.trim()?.ifEmpty { null } ?: subAgentLabel(link.state)
     val label = link.label.ifEmpty { "Sub-agent" }

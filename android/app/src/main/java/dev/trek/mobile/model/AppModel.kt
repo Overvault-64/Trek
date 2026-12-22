@@ -622,7 +622,7 @@ class AppModel(
                     setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
                     resubscribe(hostId)
                     loadSettings(hostId)
-                loadPlatform(hostId)
+                    loadPlatform(hostId)
                 }
                 override fun onMessage(message: ServerMessage) {
                     if (current()) received(hostId, message)
