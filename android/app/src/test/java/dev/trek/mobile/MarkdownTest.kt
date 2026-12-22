@@ -11,7 +11,11 @@ import dev.trek.mobile.ui.FileIcons
 import dev.trek.mobile.ui.FileType
 import dev.trek.mobile.ui.MarkdownParser
 import dev.trek.mobile.ui.MdBlock
+import dev.trek.mobile.ui.LenientLinks
+import dev.trek.mobile.ui.LongPicture
 import dev.trek.mobile.ui.MediaLink
+import dev.trek.mobile.proto.MediaChunk
+import dev.trek.mobile.proto.ServerMessage
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,6 +88,29 @@ class MarkdownTest {
         val two = MediaLink.images("![a](<a b.png>) ![b](b.jpg \"title\")")!!
         assertEquals(listOf("a b.png", "b.jpg"), two.map { it.path })
         assertEquals("settings-after.png", MediaLink("", "file://docs/settings-after.png?x=1").label)
+    }
+
+    @Test fun aLocalPathWithSpacesIsStillAPicture() {
+        val shot = MediaLink.images("![shot](/Users/a/My Shots/x 1.png)")!!.single()
+        assertEquals("/Users/a/My Shots/x 1.png", shot.path)
+        assertEquals("C:/My Shots/x.png", MediaLink.images("![x](C:/My Shots/x.png \"title\")")!!.single().path)
+        // In code, on the web, or without a space: left as written.
+        assertEquals("`![x](/a b.png)`", LenientLinks.normalize("`![x](/a b.png)`"))
+        assertEquals("![x](https://a.b/c d.png)", LenientLinks.normalize("![x](https://a.b/c d.png)"))
+        assertEquals("![x](/a/b.png)", LenientLinks.normalize("![x](/a/b.png)"))
+        assertEquals("![x](</a b.png>) and [y](</c d.txt>)", LenientLinks.normalize("![x](/a b.png) and [y](/c d.txt)"))
+    }
+
+    @Test fun aPictureFromTheComputerIsAReply() {
+        val reply = ServerMessage.decode(
+            """{"type":"media","re":"4","thread_id":"t","path":"a.png","mime":"image/jpeg","offset":0,"total":3,"bytes_b64":"AAAA","width":1,"height":1,"cut":true}""",
+        ) as ServerMessage.Reply
+        val chunk = reply.read<MediaChunk>()
+        assertEquals("a.png", chunk.path)
+        assertEquals(true, chunk.cut)
+        assertTrue(LongPicture.isLong(400, 1200))
+        assertFalse(LongPicture.isLong(200, 1200))
+        assertFalse(LongPicture.isLong(1000, 2000))
     }
 
     @Test fun theDemoAnswerReadsAsOnTheIphone() {

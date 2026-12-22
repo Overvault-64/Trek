@@ -306,7 +306,7 @@ fun ChangesCard(files: List<ChangedFile>, project: String? = null, onViewDiff: (
     val added = files.sumOf { it.added }
     val removed = files.sumOf { it.removed }
     val groups = remember(files) { changeFolders(files) }
-    val rootName = project ?: ""
+    val rootName = project ?: "Project"
     var folded by remember { mutableStateOf(setOf<String>()) }
     val allFolded = groups.all { it.first in folded }
     Column(

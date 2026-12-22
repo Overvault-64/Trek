@@ -40,8 +40,10 @@ class FileIconShots {
         "a.rs", "a.ts", "a.js", "a.json", "a.yaml", "a.md", "a.png", "a.toml", "a.swift", "a.kt", "a.py", "a.go",
         "a.sh", "a.css", "a.html", "a.sql", "a.svg", "package.json", "pnpm-lock.yaml", "vite.config.ts", "CHANGELOG.md",
         "Cargo.toml", "Dockerfile", "migrate", "wally.toml", "humans.txt", "poetry.lock", "a.gotmpl", "justfile", "yarn.lock",
+        ".python-version", "a.gleam", "a.ahk", "pesde.toml", "a.RData", ".flutter-plugins",
     )
-    private val folders = listOf("x" to false, "x" to true, "src" to false, "src" to true, "public" to false, ".github" to false)
+    private val folders = listOf("x" to false, "x" to true, "src" to false, "src" to true, "public" to false, ".github" to false,
+        "tests" to false, "upload" to false, "security" to false, "util" to false, "__fixtures__" to true, "upload" to true)
 
     private fun sheet(mode: String) {
         if (mode == "dark") RuntimeEnvironment.setQualifiers("+night")
@@ -51,7 +53,9 @@ class FileIconShots {
                     files.chunked(6).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { row.forEach { FileBadge(it, 48.dp) } }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { folders.forEach { (p, open) -> FolderIcon(p, open, 48.dp) } }
+                    folders.chunked(6).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { row.forEach { (p, open) -> FolderIcon(p, open, 48.dp) } }
+                    }
                 }
             }
         }
