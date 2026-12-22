@@ -95,7 +95,7 @@ internal class DemoData(val now: Long) {
         id = id, title = title, project = if (pid.isEmpty()) noProject else ref(pid), agent = agentRef(agent), model = model,
         model_label = modelLabel(agent, model), run_state = state, needs = needs, section = section, unseen = unseen,
         pinned = pinned, branch = branch, worktree = worktree, activity = activity,
-        working_since = since?.let { now - it * m }, updated_at = now - ago * m, additions = add, deletions = del,
+        working_since = since?.let { now - it * m }, updated_at = now + seeded - ago * m, additions = add, deletions = del,
         effort = "high", effort_label = "High", access = "auto-accept-edits",
     )
 
@@ -107,7 +107,7 @@ internal class DemoData(val now: Long) {
             id = id, title = title, project = p.project, agent = agentRef(agent), model = model, model_label = modelLabel(agent, model),
             run_state = state, needs = needs, section = if (state == "working") "working" else "inbox", branch = p.branch,
             worktree = p.worktree, activity = activity, working_since = if (state == "idle") null else now - ago * m,
-            updated_at = now - (if (state == "idle") ago else 0) * m, additions = 0, deletions = 0, parent_id = parent,
+            updated_at = now + seeded - (if (state == "idle") ago else 0) * m, additions = 0, deletions = 0, parent_id = parent,
             effort = "high", effort_label = "High", access = "auto-accept-edits",
         )
     }
@@ -159,11 +159,21 @@ internal class DemoData(val now: Long) {
     /** Side chats, each to the thread it's beside: rows no list holds, found from their thread. */
     val sideOf = mutableMapOf<String, String>()
 
+    /**
+     * How much later than [now] each part is seeded, as on the iPhone, whose clock moves on between
+     * them: of two rows of the same age, the one seeded later is the newer.
+     */
+    private var seeded = 0L
+
     init {
         seed()
+        seeded = 1
         seedReach()
+        seeded = 2
         seedLinks()
+        seeded = 3
         seedCards()
+        seeded = 4
         seedSide()
         // The iPhone demo's order, which breaks ties between rows of the same age.
         threads.sortBy { ORDER.indexOf(it.id).let { i -> if (i < 0) ORDER.size else i } }
@@ -556,7 +566,7 @@ internal class DemoData(val now: Long) {
         threads += ThreadSummary(
             id = "t-glass", title = "Try the Liquid Glass tab bar", project = ref("p-field"), agent = agentRef("claude-code"),
             model = "claude-sonnet-5-5", model_label = "Sonnet 5.5", run_state = "idle", section = "snoozed", branch = "main",
-            updated_at = now - 50 * m, additions = 12, deletions = 4, snoozed_until = tomorrowMorning(),
+            updated_at = now + seeded - 50 * m, additions = 12, deletions = 4, snoozed_until = tomorrowMorning(),
             effort = "high", effort_label = "High", access = "auto-accept-edits",
         )
 
@@ -677,7 +687,7 @@ internal class DemoData(val now: Long) {
         val id = DemoComposer.SIDE_THREAD
         threads += p.copy(
             id = id, title = "Where does the QR code get drawn?", needs = null, section = "settled", unseen = false,
-            updated_at = now - 18 * m, additions = 0, deletions = 0, context = null, cost = null, sub_agents = null,
+            updated_at = now + seeded - 18 * m, additions = 0, deletions = 0, context = null, cost = null, sub_agents = null,
             access = "supervised", git = null,
         )
         sideOf[id] = p.id

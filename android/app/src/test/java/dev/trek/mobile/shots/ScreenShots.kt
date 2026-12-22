@@ -11,6 +11,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
@@ -228,6 +229,8 @@ class ScreenShots(private val name: String, private val mode: String) {
 
         /** What's done on a screen once it's up, before its picture: by name, for those that need it. */
         private val acts: Map<String, ComposeContentTestRule.() -> Unit> = mapOf(
+            // As the iPhone's picture has it: opened before the demo's projects came, in "No project".
+            "newthread" to { onNodeWithTag("pick-project").performClick(); waitForIdle(); onNodeWithText("No project").performClick() },
             "newthread-model" to { onNodeWithTag("pick-agent").performScrollTo().performClick(); waitForIdle(); onNodeWithTag("model-sheet").assertIsDisplayed() },
             "newthread-access" to { onNodeWithTag("pick-access").performScrollTo().performClick() },
             "newthread-project-menu" to { onNodeWithTag("pick-project").performClick() },
