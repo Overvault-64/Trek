@@ -603,6 +603,7 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
                 thread,
                 title: _,
                 from: _,
+                rules: _,
             } = req;
             project(Never, &thread.project_id)
         }

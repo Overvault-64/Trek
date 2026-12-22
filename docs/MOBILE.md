@@ -391,6 +391,9 @@ Thread details, each optional and left out when there's nothing to say (older Ma
 - `cut_short` (`{"state","how","waiting","asked","why"}`): its last turn was cut off when Trek closed
   and that isn't dealt with yet, as the Mac's bar over its composer says it. `state` is `offered`,
   `resuming` or `failed`; `how` says how its agent comes back. Gone once the agent is back at it.
+- `interrupted`: its last turn was stopped before it finished (the person pressed Stop) and it
+  hasn't taken another; left out otherwise. Another Trek whose agent started the thread tells
+  that agent it was interrupted, not that it finished.
 - `busy_in_background`: its turn is over but it still waits on what it started (its sub-agents,
   its agent's own in the background, their reports on the way), so the Mac's sidebar keeps it at
   work, "Waiting". The Mac always sends it, `false` too; a row without it is from an older Mac,
@@ -1282,21 +1285,27 @@ that Trek follows any thread here (its row, `subscribe`) and sends it more with 
 `agent_thread` is `new_thread`'s fields (its `images`, `files` and `study` don't apply), a `title`
 for the sidebar and `from`: the asking agent's thread there, its title, the computer's name and
 `depth`, how many levels down a chain of threads agents started the new one sits there (its chain
-goes on here under the same cap; past it, `bad_request`). The thread starts as one of this Mac's
-own agents starts one, its first message shown as sent by
-"<title> on <computer>", kept from Muse; answered with `ack` and its `thread_id`. Refused
+goes on here under the same cap; past it, `bad_request`), and `rules`: the asking computer's
+permission rules that ask or refuse (`{"kind","pattern","action"}` as Settings › Permissions has
+them, `kind` `command`, `edit`, `fetch` or `tool`, `action` `ask` or `deny`; left out when there are
+none). They hold for the thread besides this Mac's own, and for whatever it starts, hands off to or
+asks of sub-agents, so a command refused there is refused here too. The thread starts as one of
+this Mac's own agents starts one, its first message under a "Started by <title> on <computer>" row,
+kept from Muse; answered with `ack` and its `thread_id`. Refused (`conflict`, saying where to turn
+it on) unless the person here turned on "Agents may start threads here" (Settings › Phone &
+Machines, off until they do) and this Mac's agents have Trek's thread tools (Settings › Tools);
 (`bad_request`) for Full access while it's locked here, a `worktree` in a project that isn't a git
-repository, and an agent another agent may not drive (Google's on a personal plan); `not_found` for
-an agent, model or project this Mac doesn't have. `agent_send` is a message from such an agent to a
+repository, a rule it can't read, and an agent another agent may not drive (Google's on a personal
+plan); `not_found` for an agent, model or project this Mac doesn't have. `agent_send` is a message from such an agent to a
 thread here, `when` as its `send_to_thread` says (`now`, `after_turn`, `stop_first`): unlike `send`,
 it never answers a card the person owes, so a thread waiting on an approval, a question, a plan or a
-secret refuses it (`conflict`). Answered with `agent_sent`: what became of it (`delivery`:
+secret refuses it (`conflict`), as does this Mac while "Agents may start threads here" is off. Answered with `agent_sent`: what became of it (`delivery`:
 `joined_turn`, `waits_for_turn_end`, `stopped_then_sent`, `started_turn`, `waits_for_user`,
 `waits_for_limit_reset` or `waits_until_ready`) and the same in words (`note`). A Trek that doesn't
 list `agent_threads` is sent neither: the agent is told which Trek is needed, and nothing goes.
 
 ```json
-{"type":"agent_thread","id":"40","project_id":"p","agent":"claude-code","model":"claude-opus-5-5","text":"Build the Windows installer and say what fails.","worktree":false,"effort":"high","access":"auto","title":"Windows build","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro","depth":1}}
+{"type":"agent_thread","id":"40","project_id":"p","agent":"claude-code","model":"claude-opus-5-5","text":"Build the Windows installer and say what fails.","worktree":false,"effort":"high","access":"auto","title":"Windows build","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro","depth":1},"rules":[{"kind":"command","pattern":"terraform apply","action":"deny"}]}
   → {"type":"ack","re":"40","thread_id":"01JA…"}
 {"type":"agent_send","id":"41","thread_id":"01JA…","text":"Skip the docs for now.","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro"},"when":"after_turn"}
   → {"type":"agent_sent","re":"41","thread_id":"01JA…","delivery":"waits_for_turn_end","note":"It's working: your message waits for its turn to end."}

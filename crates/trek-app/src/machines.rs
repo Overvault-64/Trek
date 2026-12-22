@@ -433,7 +433,7 @@ pub struct Machine {
     /// can change that: the lock is there so nothing reaching it over a network can lift it.
     pub full_access: bool,
     /// Its thread rows, as it sent them.
-    rows: Vec<tr::ThreadSummary>,
+    pub(crate) rows: Vec<tr::ThreadSummary>,
     /// The rows as Trek's threads, under local ids (`local_id`).
     pub threads: Vec<Thread>,
     followed: HashMap<String, Followed>,
@@ -465,10 +465,14 @@ impl Machine {
                 if offline && t.run_state == RunState::Working {
                     t.run_state = RunState::Idle;
                 }
-                // One an agent here started is that agent's to follow, as one it starts here is.
+                // One an agent here started is that agent's to follow, as one it starts here is;
+                // so is one that took its work over there (`machine_handoffs`).
                 if let Some(s) = started.get(&r.id) {
                     t.started_by = Some(s.by.clone());
                     t.notify_starter = s.notify;
+                    t.continued_from = (r.continued_from.as_deref())
+                        .filter(|from| started.contains_key(*from))
+                        .map(|from| local_id(&host, from));
                 }
                 t
             })
@@ -540,6 +544,15 @@ impl Machine {
                     || !r.sub_agents.is_empty()
                     || !r.background.is_empty()
             })
+    }
+
+    /// Its copy of this Mac's project at `path` that Trek cloned there ("Add to another
+    /// machine…"), if Trek did: one of the same name may be another project.
+    pub fn copied_there(&self, path: &Path) -> Option<String> {
+        self.entry
+            .projects
+            .get(&path.display().to_string())
+            .cloned()
     }
 
     /// Its copy of this Mac's project at `path`: the one cloned there (its snapshot may not list
@@ -621,12 +634,16 @@ pub(crate) struct AgentCalls {
     /// first row since that isn't at work says the turn is over, though none said it was at work
     /// (a short turn can be over before its machine sends a row).
     pub expecting: HashMap<String, i64>,
-    /// Threads here that an agent on another computer started, by how many levels down its chain
-    /// of started threads each sits there: the chain goes on here under the same cap
-    /// (`lineage_depth`). Kept while Trek runs.
-    pub chain_depth: HashMap<String, usize>,
+    /// Threads here that an agent on another computer started, with what came with each: how
+    /// many levels down its chain of started threads each sits there (the chain goes on here
+    /// under the same cap, `lineage_depth`) and that computer's rules (`rules_from_machines`).
+    /// Kept in the store (`load_machine_starts`).
+    pub from_machines: HashMap<String, crate::workspace::MachineStart>,
     /// Machines whose threads came since Trek started here (`machine_agents_back`).
     pub heard_from: std::collections::HashSet<String>,
+    /// Machine threads sent a message whose machine dropped the connection before it answered:
+    /// whether it went is known once the machine is back (`machine_sends_settled`).
+    pub unsure: std::collections::HashSet<String>,
 }
 
 /// A call (`thread_status`, `read_thread`) waiting for a machine thread's transcript.
@@ -655,6 +672,12 @@ impl Machines {
 
     pub(crate) fn get_mut(&mut self, host: &str) -> Option<&mut Machine> {
         self.list.iter_mut().find(|m| m.id() == host)
+    }
+
+    /// The name of the machine of thread `id`, for one on another computer.
+    pub(crate) fn name_of(&self, id: &str) -> Option<&str> {
+        let (host, _) = split_id(id).filter(|_| is_remote(id))?;
+        self.get(host).map(|m| m.entry.name.as_str())
     }
 
     /// Machine thread `id`'s row as last sent, also while its machine can't be reached.
@@ -1743,13 +1766,19 @@ impl Workspace {
             if m.reach == Reach::Connected {
                 m.offline_since = Some(now_ms());
             }
-            m.reach = match state {
+            m.reach = match &state {
                 State::Stopped(reason) => Reach::Stopped(reason.to_string()),
                 _ => Reach::Stopped("closed".into()),
             };
             m.refresh_threads();
             self.machine_threads_changed(host, cx);
             self.machine_agents_lost(host, cx);
+            // It won't let this computer in again (unpaired there, say), not a close here.
+            if let State::Stopped(reason) = &state
+                && !matches!(reason, tr::client::StopReason::Closed)
+            {
+                self.machine_agents_shut_out(host, &reason.to_string(), cx);
+            }
             cx.notify();
         }
     }
@@ -1930,11 +1959,20 @@ impl Workspace {
                 button: None,
             });
         }
+        // Threads its agent's threads there handed off to: followed as those were.
+        let mut before = before;
+        let handed = self.machine_handoffs(host);
+        if !handed.is_empty() {
+            (before.get_or_insert_with(Vec::new)).extend(handed.into_iter().map(|t| (t, None)));
+        }
         if snapshot {
             self.machine_agents_back(host);
         }
         if let Some(before) = before {
             self.machine_rows_moved(host, before, cx);
+        }
+        if snapshot {
+            self.machine_sends_settled(host);
         }
         // Calls waiting on a transcript that's come, and turns over whose last words are in.
         self.machine_agents_heard(host, cx);
@@ -2849,6 +2887,11 @@ impl Workspace {
     /// Forget machine `host`: its connection closes, its threads go from here, and it's out of
     /// `machines.json`. (The machine still lists this Mac among its devices until it's unpaired there.)
     pub fn forget_machine(&mut self, host: &str, cx: &mut Context<Self>) {
+        if self.machines.get(host).is_none() {
+            return;
+        }
+        // Agents waiting on threads of theirs there hear first, while those can still be read.
+        self.machine_agents_forgotten(host, cx);
         let Some(ix) = self.machines.list.iter().position(|m| m.id() == host) else {
             return;
         };

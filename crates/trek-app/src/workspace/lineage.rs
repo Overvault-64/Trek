@@ -12,6 +12,8 @@
 mod from_machines;
 mod on_machines;
 
+pub(crate) use from_machines::{MachineStart, sent_from_another_computer};
+
 use super::follow_ups::When;
 use super::{Prefs, Route, UndoAction, Workspace, WorkspaceEvent};
 use crate::ipc::{Call, Reply};
@@ -168,7 +170,7 @@ impl Workspace {
             t.started_by.or(t.parent_id)
         };
         let here = lineage::depth(id, &up);
-        let from_machines = &self.machines.agents.chain_depth;
+        let from_machines = &self.machines.agents.from_machines;
         if from_machines.is_empty() {
             return here;
         }
@@ -182,8 +184,8 @@ impl Workspace {
             }
         }
         for _ in 0..=16 {
-            if let Some(d) = from_machines.get(&top) {
-                return here + d;
+            if let Some(start) = self.machine_start_of(&top) {
+                return here + start.depth;
             }
             let before = self
                 .thread(&top)
@@ -951,14 +953,26 @@ impl Workspace {
     /// handoff's thread, not for a starter that's gone or isn't the user's own thread, and not
     /// past `MAX_PER_REQUEST` such wake-ups since the user's last message there.
     fn wake_starter(&mut self, id: &str, state: ThreadState, cx: &mut Context<Self>) {
+        self.wake_starter_with(id, state, None, cx);
+    }
+
+    /// `wake_starter`, saying `said` (how it stands, and what to tell) rather than what `state`
+    /// says.
+    pub(super) fn wake_starter_with(
+        &mut self,
+        id: &str,
+        state: ThreadState,
+        said: Option<(&'static str, Outcome)>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(t) = self.thread(id).cloned() else {
             return;
         };
-        let Some(parent) = t
-            .started_by
-            .clone()
-            .filter(|_| t.notify_starter && t.continued_from.is_none())
-        else {
+        // A handoff here wakes nobody (the thread it continues is done); one on another computer
+        // is followed in its place (`machine_handoffs`).
+        let Some(parent) = t.started_by.clone().filter(|_| {
+            t.notify_starter && (t.continued_from.is_none() || crate::machines::is_remote(id))
+        }) else {
             return;
         };
         if self
@@ -978,7 +992,39 @@ impl Workspace {
             );
             return;
         }
-        let outcome = match state {
+        // Cut off on another computer (Trek closed there): not finished, whatever it said.
+        let cut = (crate::machines::is_remote(id)
+            && self.machine_cut(id) == Some(on_machines::Cut::Closed))
+        .then_some("interrupted");
+        let (key, outcome) = match said {
+            Some((key, outcome)) => (key, outcome),
+            None => (cut.unwrap_or(state.key()), self.wake_outcome(id, state)),
+        };
+        // A thread on another computer says which: "Opus 5.5 on Studio PC".
+        let model = match self.machines.name_of(id) {
+            Some(name) => format!("{} on {name}", self.model_label(&t)),
+            None => self.model_label(&t),
+        };
+        let report = Report {
+            id: id.to_string(),
+            title: t.title.clone(),
+            model,
+            outcome,
+            thread: Some(key.into()),
+        };
+        if let Err(e) = self.store.hold_report(&parent, &report) {
+            tracing::warn!("keep the thread's report: {e:#}");
+        }
+        // The latest news of a thread replaces any still on its way.
+        let line = self.wakes.entry(parent.clone()).or_default();
+        line.retain(|r| r.id != id);
+        line.push(report);
+        self.gather_wakes(&parent, cx);
+    }
+
+    /// What a thread's wake-up says of it, as it stands (`state`).
+    fn wake_outcome(&self, id: &str, state: ThreadState) -> Outcome {
+        match state {
             ThreadState::Failed => Outcome::Failed(
                 self.thread_answer(id)
                     .unwrap_or_else(|| "It stopped without saying why.".into()),
@@ -1003,22 +1049,7 @@ impl Workspace {
                 self.thread_answer(id)
                     .unwrap_or_else(|| "(It finished without saying anything.)".into()),
             ),
-        };
-        let report = Report {
-            id: id.to_string(),
-            title: t.title.clone(),
-            model: self.model_label(&t),
-            outcome,
-            thread: Some(state.key().into()),
-        };
-        if let Err(e) = self.store.hold_report(&parent, &report) {
-            tracing::warn!("keep the thread's report: {e:#}");
         }
-        // The latest news of a thread replaces any still on its way.
-        let line = self.wakes.entry(parent.clone()).or_default();
-        line.retain(|r| r.id != id);
-        line.push(report);
-        self.gather_wakes(&parent, cx);
     }
 
     /// Wake-ups about threads it started that `id`'s agent has had since the user last wrote there.

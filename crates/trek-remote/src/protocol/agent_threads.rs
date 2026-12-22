@@ -7,6 +7,11 @@
 //! of its own agents starts one (its first message from that agent, kept from Muse) and takes the
 //! messages as its own `send_to_thread` does: refused while the thread waits on the person, and
 //! answered with what became of it.
+//!
+//! B takes neither unless its user turned on "Agents may start threads here" (Settings › Phone &
+//! Machines) and its agents may use Trek's thread tools at all: otherwise it refuses, saying
+//! where to turn that on. A's rules that ask or refuse come with a start (`rules`) and hold for
+//! that thread on B, besides B's own.
 
 use serde::{Deserialize, Serialize};
 
@@ -53,8 +58,9 @@ impl AgentFrom {
 /// `thread` is what a `new_thread` carries (its `study` doesn't apply, nor `images` and `files`:
 /// an agent's prompt is its text). Answered with `ack {thread_id}`. Refused (`bad_request`) for
 /// an agent that may not be driven by another agent here (Google's on a personal plan), a
-/// `worktree` in a project that isn't a git repository (rather than run in its folder), and Full
-/// access while it's locked here.
+/// `worktree` in a project that isn't a git repository (rather than run in its folder), Full
+/// access while it's locked here, and a rule it can't read; and (`conflict`) while this
+/// computer doesn't let other computers' agents start threads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentThreadRequest {
     #[serde(flatten)]
@@ -63,6 +69,20 @@ pub struct AgentThreadRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub from: AgentFrom,
+    /// The asking computer's permission rules that ask or refuse: they hold for this thread (and
+    /// whatever it starts) besides this computer's own, so a command refused there is refused
+    /// here too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<AgentRule>,
+}
+
+/// A permission rule, as Settings › Permissions has it: what it looks at (`command`, `edit`,
+/// `fetch`, `tool`), its pattern, and `ask` or `deny`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRule {
+    pub kind: String,
+    pub pattern: String,
+    pub action: String,
 }
 
 /// How an agent's message goes to a thread at work (its `send_to_thread`'s `when`).

@@ -2064,7 +2064,7 @@ fn a_row_s_ask_and_cut_off_turn_are_left_out_until_there_is_one() {
     assert!(plain.get("ask").is_none() && plain.get("cut_short").is_none());
     // An older Mac's row has neither.
     let row: ThreadSummary = serde_json::from_value(plain).unwrap();
-    assert!(row.ask.is_none() && row.cut_short.is_none());
+    assert!(row.ask.is_none() && row.cut_short.is_none() && !row.interrupted);
 
     let row = ThreadSummary {
         ask: Some(RowAsk {
@@ -2732,7 +2732,7 @@ fn a_servers_question_is_on_the_row_and_answered_by_its_own_names() {
 fn agent_threads_as_mobile_md_shows_them() {
     // As docs/MOBILE.md shows it ("Threads another computer's agents start").
     let start = client_round_trip(
-        r#"{"type":"agent_thread","id":"40","project_id":"p","agent":"claude-code","model":"claude-opus-5-5","text":"Build the Windows installer and say what fails.","worktree":false,"effort":"high","access":"auto","title":"Windows build","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro","depth":1}}"#,
+        r#"{"type":"agent_thread","id":"40","project_id":"p","agent":"claude-code","model":"claude-opus-5-5","text":"Build the Windows installer and say what fails.","worktree":false,"effort":"high","access":"auto","title":"Windows build","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro","depth":1},"rules":[{"kind":"command","pattern":"terraform apply","action":"deny"}]}"#,
     );
     let ClientMessage::AgentThread(req) = start.msg else {
         panic!("{:?}", start.msg)
@@ -2742,6 +2742,14 @@ fn agent_threads_as_mobile_md_shows_them() {
     assert_eq!(req.title.as_deref(), Some("Windows build"));
     assert_eq!(req.from.label(), "Ship the installer on Sam's MacBook Pro");
     assert_eq!(req.from.depth, 1);
+    assert_eq!(
+        req.rules,
+        [AgentRule {
+            kind: "command".into(),
+            pattern: "terraform apply".into(),
+            action: "deny".into(),
+        }]
+    );
     server_round_trip(r#"{"type":"ack","re":"40","thread_id":"01JA…"}"#);
     let send = client_round_trip(
         r#"{"type":"agent_send","id":"41","thread_id":"01JA…","text":"Skip the docs for now.","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro"},"when":"after_turn"}"#,

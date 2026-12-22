@@ -1542,6 +1542,10 @@ pub struct ThreadSummary {
     /// offer the Mac's sidebar and composer make (feature `resume_interrupted`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut_short: Option<CutShort>,
+    /// Its last turn was stopped (Stop, on the Mac or from a phone) and it hasn't taken another:
+    /// another computer whose agent started it tells that from a turn that finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
     /// A pull request it opened is failing, and that isn't dealt with yet: the Mac's
     /// failing-checks bar (feature `failed_checks`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

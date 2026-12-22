@@ -14,7 +14,13 @@
 //!
 //! Which threads an agent started there is kept in `machines.json` (`MachineEntry::started`), with
 //! whether it hears how they do (`notify`): one still at work there when Trek starts again here
-//! wakes it when it ends (`machine_agents_back`); one that ended while Trek was quit doesn't.
+//! wakes it when it ends (`machine_agents_back`); one that ended while Trek was quit doesn't. A
+//! thread one of them hands off to there is the agent's to follow too (`machine_handoffs`).
+//!
+//! Nothing secret goes: what agents here were given in secret is taken out of the prompt, title
+//! and messages, as it is from every message here. This computer's rules that ask or refuse go
+//! with a start and hold there too (`AgentThreadRequest::rules`). A turn cut off there (Trek
+//! closed, or the user stopped it) reads as `interrupted`, never as finished.
 
 use super::{ThreadState, started_level};
 use crate::ipc::{Call, Reply};
@@ -27,6 +33,9 @@ use std::time::{Duration, Instant};
 use trek_core::HandHolding;
 use trek_core::google::{self, Driver};
 use trek_core::lineage::{self, Link};
+use trek_core::orchestrate::Outcome;
+use trek_core::permission_rules::RuleAction;
+use trek_core::session_secrets;
 use trek_core::store::{Thread, now_ms};
 use trek_remote as tr;
 use trek_remote::client::ClientError;
@@ -60,7 +69,13 @@ pub(crate) fn row_state(r: &tr::ThreadSummary) -> ThreadState {
         return ThreadState::Paused;
     }
     // Not messages agents sent that a stop or a failure left there: those wait on the user.
+    // A cut-off turn being taken up again there is at work.
+    let resuming = r
+        .cut_short
+        .as_ref()
+        .is_some_and(|c| c.state == tr::CutShortState::Resuming);
     if r.run_state == tr::RunState::Working
+        || resuming
         || machines::waits(r)
         || (r.run_state == tr::RunState::Idle && r.queued.iter().any(|q| q.from.is_none()))
     {
@@ -70,6 +85,55 @@ pub(crate) fn row_state(r: &tr::ThreadSummary) -> ThreadState {
         return ThreadState::Failed;
     }
     ThreadState::Finished
+}
+
+/// How a thread on a machine that isn't at work was cut off, as its row says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cut {
+    /// Trek there closed (or crashed) while it was working, and nobody has taken it up again.
+    Closed,
+    /// The user stopped it there (Stop), and it hasn't taken another turn.
+    Stopped,
+}
+
+/// Whether thread row `r`, not at work, was cut off rather than finished.
+pub(crate) fn cut_of(r: &tr::ThreadSummary) -> Option<Cut> {
+    // At work, or failed (a resume that failed too): not cut off.
+    if matches!(row_state(r), ThreadState::Working | ThreadState::Failed) {
+        return None;
+    }
+    if r.cut_short.is_some() {
+        return Some(Cut::Closed);
+    }
+    r.interrupted.then_some(Cut::Stopped)
+}
+
+/// This computer's rules that ask or refuse, and those that came with `caller` from another
+/// computer: they go with a start, and hold there too.
+fn rules_to_send(
+    own: &[trek_core::permission_rules::PermissionRule],
+    brought: Vec<trek_core::permission_rules::PermissionRule>,
+) -> Vec<tr::AgentRule> {
+    let word = |v: serde_json::Result<Value>| {
+        v.ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default()
+    };
+    let mut out: Vec<tr::AgentRule> = vec![];
+    for r in own.iter().cloned().chain(brought) {
+        if r.action == RuleAction::Allow || r.is_built_in() {
+            continue;
+        }
+        let rule = tr::AgentRule {
+            kind: word(serde_json::to_value(r.kind)),
+            pattern: r.pattern,
+            action: word(serde_json::to_value(r.action)),
+        };
+        if !out.contains(&rule) {
+            out.push(rule);
+        }
+    }
+    out
 }
 
 /// "Update Trek on Studio PC: it needs Trek 0.4.83 or later to start threads for agents here.
@@ -119,6 +183,8 @@ struct Sending {
     before: i64,
     /// Whether how it does was news to its agent already.
     was_awaited: bool,
+    /// What its row was awaited to pass before (`AgentCalls::expecting`), if anything was.
+    was_expecting: Option<i64>,
 }
 
 /// A request's machine's answer, or (none within `ASK_WAIT`) the request, still on its way.
@@ -170,7 +236,24 @@ impl Workspace {
         if self.live.get(id).is_some_and(|l| !l.permissions.is_empty()) {
             return ThreadState::NeedsApproval;
         }
-        row_state(row)
+        let state = row_state(row);
+        // Started or sent a message, and no row since has said how that went (or the message
+        // still waits there to go): its turn is on its way.
+        if matches!(state, ThreadState::Finished | ThreadState::Failed)
+            && let Some(&base) = self.machines.agents.expecting.get(id)
+            && (row.updated_at <= base || row.queued.iter().any(|q| q.from.is_some()))
+        {
+            return ThreadState::Working;
+        }
+        state
+    }
+
+    /// How machine thread `id` was cut off, if it was: as its row says, or stopped from here.
+    pub(crate) fn machine_cut(&self, id: &str) -> Option<Cut> {
+        if self.thread_state(id) == ThreadState::Working {
+            return None;
+        }
+        cut_of(self.machines.row_any(id)?)
     }
 
     /// When `t` was started, as the caps count it: for a thread on a machine, when an agent here
@@ -307,6 +390,12 @@ impl Workspace {
         let name = start.name.clone();
         let nothing = "Nothing was started.";
         match answer {
+            // Forgotten here before it answered: there's nothing here to follow it by.
+            Ok(tr::ServerMessage::Ack { .. }) if self.machines.get(&start.host).is_none() => {
+                Err(format!(
+                    "{name} was unpaired from Trek before it answered: the thread may have started there, but it can't be followed from here."
+                ))
+            }
             Ok(tr::ServerMessage::Ack {
                 thread_id: Some(tid),
                 ..
@@ -328,9 +417,13 @@ impl Workspace {
         machine: &str,
     ) -> Result<(Start, Arc<tr::client::Client>, tr::AgentThreadRequest), String> {
         let parent = self.start_caps(caller)?;
-        // Another computer couldn't keep it to the safest access, as Muse's threads are kept here.
-        if parent.from_muse && !parent.muse_allowed {
-            return Err("A thread Muse started can't start threads on another computer.".into());
+        // Another computer couldn't keep it to the safest access, as Muse's threads are kept here,
+        // nor ask about each secret as work Muse set going does here.
+        if (parent.from_muse && !parent.muse_allowed) || self.secret_muse_behind(caller) {
+            return Err(
+                "Muse had a say in this thread, so it can't start threads on another computer."
+                    .into(),
+            );
         }
         let text = |k: &str| {
             params
@@ -339,9 +432,14 @@ impl Workspace {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
         };
+        // What agents here were given in secret stays here, as it stays out of every message.
+        let secrets = session_secrets::known();
+        let clean = |t: &str| session_secrets::scrub(t, &secrets).into_owned();
         let prompt = text("prompt")
+            .map(clean)
             .ok_or("start_thread needs a prompt: the thread's whole task, complete on its own.")?;
-        let title = text("title").map(|t| t.chars().take(80).collect::<String>());
+        let prompt = prompt.as_str();
+        let title = text("title").map(|t| clean(t).chars().take(80).collect::<String>());
         let notify = params.get("notify").and_then(Value::as_bool) != Some(false);
         if notify {
             google::check(&parent.agent, parent.cwd.as_deref(), Driver::Orchestrator)?;
@@ -362,11 +460,14 @@ impl Workspace {
                 "{name} isn't connected, so nothing was started there. Try again once it's back: list_threads says which computers are online."
             ));
         };
-        // Its copy of this thread's project (where its agent works), and whether that's the one.
-        let own = self.draft_folder(&parent).and_then(|path| {
-            let here = self.project_name(&path);
-            m.project_for(&path, &here).map(|id| (id, here))
+        // Its copy of this thread's project (where its agent works), and whether that's the one:
+        // one Trek copied there is; one of the same name may be another project altogether.
+        let folder = self.draft_folder(&parent);
+        let own = folder.as_deref().and_then(|path| {
+            let here = self.project_name(path);
+            m.project_for(path, &here).map(|id| (id, here))
         });
+        let copy = folder.as_deref().and_then(|path| m.copied_there(path));
         let listed = |id: &str| m.projects.iter().find(|p| p.id == id);
         let (project_id, project_name, repo) = match text("project") {
             Some(want) => {
@@ -492,22 +593,32 @@ impl Workspace {
             })?,
         };
         // Never more access than this thread has: in another of the machine's projects than the
-        // copy of its own, asking first unless it has Full access (`started_level`); and never
-        // Full access where the machine keeps it locked.
-        let elsewhere = match &own {
-            Some((id, _)) => *id != project_id,
+        // copy Trek made of its own, asking first unless it has Full access (`started_level`);
+        // and never Full access where the machine keeps it locked.
+        let elsewhere = match (&copy, folder.is_some()) {
+            (Some(id), _) => *id != project_id,
+            // One of the same name: Trek can't tell it's this project.
+            (None, true) => true,
             // This thread is in no project: any project there is another.
-            None => !project_id.is_empty(),
+            (None, false) => !project_id.is_empty(),
         };
         let mut access = started_level(parent.hand_holding, elsewhere);
-        let mut note = None;
+        let mut notes: Vec<String> = vec![];
+        let same_name = copy.is_none() && own.as_ref().is_some_and(|(id, _)| *id == project_id);
+        if same_name && access != parent.hand_holding {
+            notes.push(format!(
+                "Trek didn't copy this project to {name}, so it can't tell {project_name} there is the same one: the thread runs with {} there.",
+                access.label()
+            ));
+        }
         if access == HandHolding::FullAccess && !m.full_access {
             access = HandHolding::Auto;
-            note = Some(format!(
+            notes.push(format!(
                 "Full access is locked on {name}, so it runs with {} there.",
                 HandHolding::Auto.label()
             ));
         }
+        let note = (!notes.is_empty()).then(|| notes.join(" "));
         let plan = self.live.get(caller).is_some_and(|l| l.plan);
         let shown = title
             .clone()
@@ -546,11 +657,15 @@ impl Workspace {
             title: title.clone(),
             from: tr::AgentFrom {
                 thread: caller.to_string(),
-                title: parent.title.clone(),
+                title: clean(&parent.title),
                 computer: machines::this_name(),
                 // The chain goes on there, under the same cap (`start_caps` checked this end).
                 depth: u32::try_from(self.lineage_depth(caller) + 1).unwrap_or(u32::MAX),
             },
+            rules: rules_to_send(
+                &self.settings.permissions.rules,
+                self.rules_from_machines(caller),
+            ),
         };
         let start = Start {
             caller: caller.to_string(),
@@ -708,6 +823,20 @@ impl Workspace {
         let Some(prompt) = prompt.map(str::trim).filter(|p| !p.is_empty()) else {
             return Some(Err("send_to_thread needs a prompt: the message.".into()));
         };
+        // As for a start (`machine_start`): Muse's words don't go to another computer.
+        let muse = self
+            .thread(&caller)
+            .is_some_and(|p| p.from_muse && !p.muse_allowed);
+        if muse || self.secret_muse_behind(&caller) {
+            return Some(Err(
+                "Muse had a say in this thread, so it can't send messages to a thread on another computer."
+                    .into(),
+            ));
+        }
+        // What agents here were given in secret stays here (`deliver` does the same).
+        let secrets = session_secrets::known();
+        let clean = |t: &str| session_secrets::scrub(t, &secrets).into_owned();
+        let prompt = clean(prompt);
         let when = match when {
             None | Some("now") => tr::AgentWhen::Now,
             Some("after_turn") => tr::AgentWhen::AfterTurn,
@@ -750,11 +879,11 @@ impl Workspace {
         let before = m.row_of(&tid).map_or(i64::MIN, |r| r.updated_at);
         let parent_title = self
             .thread(&caller)
-            .map(|p| p.title.clone())
+            .map(|p| clean(&p.title))
             .unwrap_or_default();
         let req = tr::AgentSendRequest {
             thread_id: tid.clone(),
-            text: prompt.to_string(),
+            text: prompt,
             from: tr::AgentFrom {
                 thread: caller.clone(),
                 title: parent_title,
@@ -769,6 +898,8 @@ impl Workspace {
         if t.notify_starter {
             self.awaited.insert(id.to_string());
         }
+        // At work from now, as far as the agent asks, until a row since says how it went.
+        let was_expecting = (self.machines.agents.expecting).insert(id.to_string(), before);
         let reply = call.reply.clone();
         let sending = Sending {
             local: id.to_string(),
@@ -777,6 +908,7 @@ impl Workspace {
             name,
             before,
             was_awaited,
+            was_expecting,
         };
         cx.spawn(async move |this, cx| {
             let request = match ask(client, tr::ClientMessage::AgentSend(req)).await {
@@ -817,11 +949,25 @@ impl Workspace {
             name,
             before,
             was_awaited,
+            was_expecting,
         } = sending;
         let not_sent = "The message wasn't sent.";
+        // Not taken (or not known to be): its rows say how it goes from here.
+        let unexpect = |ws: &mut Self| {
+            let expecting = &mut ws.machines.agents.expecting;
+            match was_expecting {
+                Some(b) => expecting.insert(local.clone(), b),
+                None => expecting.remove(&local),
+            };
+        };
         let result = match answer {
             Ok(tr::ServerMessage::AgentSent(sent)) => {
-                self.machines.agents.expecting.insert(local.clone(), before);
+                // Parked there until the user deals with a stop: no turn is on its way.
+                if sent.delivery == "waits_for_user" {
+                    unexpect(self);
+                } else {
+                    self.machines.agents.expecting.insert(local.clone(), before);
+                }
                 self.machine_rows_moved(&host, vec![(tid, None)], cx);
                 let mut v = self.thread_json(&local, false);
                 v["delivery"] = json!(sent.delivery);
@@ -830,8 +976,11 @@ impl Workspace {
                 }
                 return Ok(v);
             }
-            // It may have gone: how it goes is still news.
+            // It may have gone: how it goes is still news. A row since that settled says it did;
+            // the machine's next snapshot with none says it didn't (`machine_sends_settled`).
             Err(ClientError::Disconnected) => {
+                self.machines.agents.expecting.insert(local.clone(), before);
+                self.machines.agents.unsure.insert(local.clone());
                 return Err(format!(
                     "The connection to {name} dropped before it answered, so the message may have gone or not. Check with thread_status before sending it again."
                 ));
@@ -839,6 +988,7 @@ impl Workspace {
             Ok(_) => Err(format!("{name} didn't take the message. {not_sent}")),
             Err(e) => Err(refused(&e, &name, "take messages", not_sent)),
         };
+        unexpect(self);
         if !was_awaited {
             self.awaited.remove(&local);
         }
@@ -873,6 +1023,32 @@ impl Workspace {
         }
         if !row.queued.is_empty() {
             v["messages_waiting"] = json!(row.queued.len());
+        }
+        // Handed off there: the thread its work went on in, or came from.
+        let tracked = |t: &str| m.entry.started.contains_key(t);
+        if let Some(from) = row.continued_from.as_deref().filter(|t| tracked(t)) {
+            v["continued_from"] = json!(local_id(host, from));
+        }
+        if let Some(next) = m
+            .rows
+            .iter()
+            .find(|r| r.continued_from.as_deref() == Some(tid) && tracked(&r.id))
+        {
+            v["continued_in"] = json!(local_id(host, &next.id));
+        }
+        match self.machine_cut(id) {
+            Some(Cut::Closed) => {
+                v["status"] = json!("interrupted");
+                v["note"] = json!(format!(
+                    "Trek on {} closed while it was working, so its turn was cut off. The user can carry it on from the thread there.",
+                    m.entry.name
+                ));
+            }
+            Some(Cut::Stopped) => {
+                v["status"] = json!("interrupted");
+                v["note"] = json!("The user stopped it before it finished.");
+            }
+            None => {}
         }
         if !online {
             v["note"] = json!(format!(
@@ -933,23 +1109,25 @@ impl Workspace {
             return;
         };
         let name = m.entry.name.clone();
-        // Each: its id here, its state, time and whether an agent's message waits in it now
-        // (`None`: no row any more), and its state before.
-        type Now = (ThreadState, i64, bool);
+        // Each: its id here, its state, time, whether an agent's message waits in it now and
+        // whether the user stopped it there (`None`: no row any more), and its state before.
+        type Now = (ThreadState, i64, bool, bool);
         let rows: Vec<(String, Option<Now>, Option<ThreadState>)> = before
             .into_iter()
             .map(|(tid, was)| {
                 let now = m.row_of(&tid).map(|r| {
                     let agents = r.queued.iter().any(|q| q.from.is_some());
-                    (row_state(r), r.updated_at, agents)
+                    let stopped = cut_of(r) == Some(Cut::Stopped);
+                    (row_state(r), r.updated_at, agents, stopped)
                 });
                 (local_id(host, &tid), now, was.as_ref().map(row_state))
             })
             .collect();
-        let mut ended: Vec<String> = vec![];
+        // Each with whether the user stopped it (there, or from here).
+        let mut ended: Vec<(String, bool)> = vec![];
         let mut gone: Vec<String> = vec![];
         for (local, now, was) in rows {
-            let Some((state, updated_at, held)) = now else {
+            let Some((state, updated_at, held, stopped)) = now else {
                 // Archived or deleted there.
                 if was.is_some() {
                     gone.push(local);
@@ -976,7 +1154,7 @@ impl Workspace {
                 continue;
             }
             if moved || fresh {
-                ended.push(local);
+                ended.push((local, stopped));
             }
         }
         for local in gone {
@@ -993,9 +1171,10 @@ impl Workspace {
             return;
         }
         let due = Instant::now() + SETTLE;
-        for local in ended {
+        for (local, stopped_there) in ended {
             self.machines.agents.expecting.remove(&local);
-            let interrupted = self.machines.agents.stopped_here.remove(&local);
+            // Stopped by the user, here or there: no news to the agent, as a stop here isn't.
+            let interrupted = self.machines.agents.stopped_here.remove(&local) | stopped_there;
             let e = (self.machines.agents.ending)
                 .entry(local.clone())
                 .or_insert(Ending {
@@ -1045,7 +1224,18 @@ impl Workspace {
         for (id, e) in due {
             self.machines.agents.ending.remove(&id);
             self.lineage_turn_ended(&id, e.interrupted, cx);
+            self.machine_still_awaited(&id);
             self.machine_thread_told(&id, cx);
+        }
+    }
+
+    /// A thread cut off when Trek closed there may be taken up again: its starter, told it was
+    /// interrupted, hears when that turn ends too.
+    fn machine_still_awaited(&mut self, id: &str) {
+        if self.machine_cut(id) == Some(Cut::Closed)
+            && self.thread(id).is_some_and(|t| t.notify_starter)
+        {
+            self.awaited.insert(id.to_string());
         }
     }
 
@@ -1114,7 +1304,152 @@ impl Workspace {
         for id in ending {
             if let Some(e) = self.machines.agents.ending.remove(&id) {
                 self.lineage_turn_ended(&id, e.interrupted, cx);
+                self.machine_still_awaited(&id);
             }
         }
+    }
+
+    /// Machine `host` is being forgotten (unpaired here): calls waiting on its threads are
+    /// answered, turns over there are told of, and agents waiting to hear how a thread of theirs
+    /// there does are told it can't be followed any more. Then nothing here waits on it.
+    pub(crate) fn machine_agents_forgotten(&mut self, host: &str, cx: &mut Context<Self>) {
+        let Some(name) = self.machines.get(host).map(|m| m.entry.name.clone()) else {
+            return;
+        };
+        self.machine_agents_lost(host, cx);
+        self.machine_agents_cut_off(
+            host,
+            &format!(
+                "{name} was unpaired from Trek. It may still be running there; the user can see it on {name}."
+            ),
+            cx,
+        );
+    }
+
+    /// Machine `host` stopped letting this computer in (it unpaired it there, its certificate
+    /// changed, it speaks another protocol): agents waiting to hear how a thread of theirs there
+    /// does are told it can't be followed now, as when it's forgotten here.
+    pub(crate) fn machine_agents_shut_out(
+        &mut self,
+        host: &str,
+        why: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = self.machines.get(host).map(|m| m.entry.name.clone()) else {
+            return;
+        };
+        self.machine_agents_cut_off(
+            host,
+            &format!(
+                "{name} stopped letting this computer in ({why}). It may still be running there; the user can see it on {name}, and once they pair it again it can be followed from here."
+            ),
+            cx,
+        );
+    }
+
+    /// Agents waiting to hear how a thread of theirs on machine `host` does hear `said` (it can't
+    /// be followed any more), unless news of it is still on its way to them; then nothing here
+    /// waits on the machine.
+    fn machine_agents_cut_off(&mut self, host: &str, said: &str, cx: &mut Context<Self>) {
+        let on_host = |id: &str| split_id(id).is_some_and(|(h, _)| h == host);
+        let told = |ws: &Self, id: &str| {
+            ws.wakes
+                .values()
+                .any(|line| line.iter().any(|r| r.id == id))
+        };
+        let waiting: Vec<String> = (self.awaited.iter())
+            .filter(|id| on_host(id) && self.agent_started_there(id) && !told(self, id))
+            .cloned()
+            .collect();
+        for id in waiting {
+            self.wake_starter_with(
+                &id,
+                ThreadState::Finished,
+                Some(("lost", Outcome::Done(said.to_string()))),
+                cx,
+            );
+        }
+        self.awaited.retain(|id| !on_host(id));
+        let agents = &mut self.machines.agents;
+        agents.expecting.retain(|id, _| !on_host(id));
+        agents.ending.retain(|id, _| !on_host(id));
+        agents.stopped_here.retain(|id| !on_host(id));
+        agents.unsure.retain(|id| !on_host(id));
+        agents.reads.retain(|r| !on_host(&r.id));
+        agents.heard_from.remove(host);
+    }
+
+    /// Machine `host`'s snapshot came (it's back): a message whose machine dropped the connection
+    /// before it answered, and whose thread's row hasn't moved since, didn't go; nothing waits on
+    /// it any more. One whose row moved is told of as any (`machine_rows_moved`).
+    pub(crate) fn machine_sends_settled(&mut self, host: &str) {
+        let on_host = |id: &str| split_id(id).is_some_and(|(h, _)| h == host);
+        let unsure: Vec<String> = (self.machines.agents.unsure.iter())
+            .filter(|id| on_host(id))
+            .cloned()
+            .collect();
+        for id in unsure {
+            self.machines.agents.unsure.remove(&id);
+            let Some(&base) = self.machines.agents.expecting.get(&id) else {
+                continue;
+            };
+            let unmoved = self.machines.row_any(&id).is_none_or(|r| {
+                r.updated_at <= base
+                    && row_state(r) != ThreadState::Working
+                    && !r.queued.iter().any(|q| q.from.is_some())
+            });
+            if unmoved {
+                self.machines.agents.expecting.remove(&id);
+            }
+        }
+    }
+
+    /// Rows of machine `host` that continue a thread an agent here started there (it handed off
+    /// there): the agent's to follow as that one was, and heard of when it ends if that one was.
+    /// Returns their ids there.
+    pub(crate) fn machine_handoffs(&mut self, host: &str) -> Vec<String> {
+        let mut found: Vec<String> = vec![];
+        let Some(m) = self.machines.get_mut(host) else {
+            return found;
+        };
+        // A handoff of a handoff comes in the same snapshot: until there are no more.
+        loop {
+            let next: Vec<(String, StartedHere)> = (m.rows.iter())
+                .filter(|r| !m.entry.started.contains_key(&r.id) && !found.contains(&r.id))
+                .filter_map(|r| {
+                    let from = m.entry.started.get(r.continued_from.as_deref()?)?;
+                    Some((
+                        r.id.clone(),
+                        StartedHere {
+                            by: from.by.clone(),
+                            notify: from.notify,
+                            at: from.at,
+                        },
+                    ))
+                })
+                .collect();
+            if next.is_empty() {
+                break;
+            }
+            for (tid, started) in next {
+                m.note_started(&tid, started);
+                found.push(tid);
+            }
+        }
+        if found.is_empty() {
+            return found;
+        }
+        let notify: Vec<String> = (found.iter())
+            .filter(|tid| m.entry.started.get(*tid).is_some_and(|s| s.notify))
+            .map(|tid| local_id(host, tid))
+            .collect();
+        self.machines.save();
+        self.threads_gen += 1;
+        self.awaited.extend(notify);
+        for tid in &found {
+            // Any row of it counts: the first that isn't at work ends its turn.
+            (self.machines.agents.expecting).insert(local_id(host, tid), i64::MIN);
+        }
+        found
     }
 }

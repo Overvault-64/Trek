@@ -2499,6 +2499,12 @@ impl Workspace {
                     detail,
                 }),
             cut_short: self.remote_cut_short(t),
+            // Stopped, and nothing since: told from a turn that finished (`Item::Notice`
+            // "Interrupted" is what a stopped turn ends with).
+            interrupted: t.run_state != RunState::Working
+                && live.is_some_and(|l| {
+                    matches!(l.items.last(), Some(Item::Notice { text }) if text == "Interrupted")
+                }),
             // The bars over the Mac's composer (`bars.rs`).
             checks: self.remote_checks(t),
             compact_offer: self.remote_compact_offer(t),

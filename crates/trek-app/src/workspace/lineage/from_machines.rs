@@ -7,12 +7,22 @@
 //! What the thread asks (an approval, a question, a plan) is the user's to answer, here or from
 //! the other computer's screen: unlike what the user types from a phone (`send_typed_to`), an
 //! agent's message never answers it, and isn't taken while one is up.
+//!
+//! None of it happens unless the user here turned on "Agents may start threads here" (Settings ›
+//! Phone & Machines) and this computer's agents have Trek's thread tools (Settings › Tools).
+//! What comes with a start is kept with the thread (`MachineStart`): how deep it sits in that
+//! agent's chain of started threads, and the other computer's rules that ask or refuse, which
+//! hold for it and for whatever it starts, hands off to or asks of sub-agents.
 
 use super::super::follow_ups::When;
 use super::{ThreadState, WORKTREE_GONE};
 use crate::workspace::{Prefs, Workspace};
 use gpui_kit::Context;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use trek_core::google::{self, Driver};
+use trek_core::lineage::{self, Link};
+use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
 use trek_core::queue::{Queued, Sender};
 use trek_core::{AgentId, HandHolding, ThreadSource};
 use trek_remote as tr;
@@ -20,6 +30,60 @@ use trek_remote as tr;
 /// What a message from another computer's agent names as the thread that sent it: none of this
 /// computer's threads goes by such an id.
 const SENT_FROM: &str = "machine-agent:";
+
+/// What came with a thread another computer's agent started here (`Store::machine_starts`).
+/// Kept after the thread is deleted: what it started or handed off to holds to the same rules.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct MachineStart {
+    /// How many levels down that agent's chain of started threads it sits, counted there (1:
+    /// started by a thread the person started). The chain goes on here under the same cap.
+    pub depth: usize,
+    /// The other computer's rules that ask or refuse, besides this computer's own.
+    #[serde(default)]
+    pub rules: Vec<PermissionRule>,
+}
+
+/// `rules` as they came: those that ask or refuse (one that allows is left out: another
+/// computer's rules add care here, never leave). `None` if one can't be read.
+fn rules_of(rules: &[tr::AgentRule]) -> Option<Vec<PermissionRule>> {
+    let word = |s: &str| serde_json::Value::String(s.to_string());
+    let mut out = vec![];
+    for r in rules {
+        let kind: RuleKind = serde_json::from_value(word(&r.kind)).ok()?;
+        let action: RuleAction = serde_json::from_value(word(&r.action)).ok()?;
+        let rule = PermissionRule::new(kind, r.pattern.clone(), action);
+        if action != RuleAction::Allow && !out.contains(&rule) {
+            out.push(rule);
+        }
+    }
+    Some(out)
+}
+
+/// Whether `thread`, as a lineage row or a message names it, is an agent's on another computer.
+pub(crate) fn sent_from_another_computer(thread: &str) -> bool {
+    thread.starts_with(SENT_FROM)
+}
+
+/// What came with a thread from another computer, as the store keeps it. What can't be read
+/// (written by a later Trek, say) keeps the rules that can, and the thread starts no more
+/// threads.
+fn read_start(data: &str) -> MachineStart {
+    if let Ok(start) = serde_json::from_str(data) {
+        return start;
+    }
+    tracing::warn!("what came with a thread another computer started can't all be read");
+    let rules = serde_json::from_str::<serde_json::Value>(data)
+        .ok()
+        .and_then(|v| v.get("rules")?.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| serde_json::from_value(r).ok())
+        .collect();
+    MachineStart {
+        depth: trek_core::lineage::MAX_DEPTH,
+        rules,
+    }
+}
 
 /// The agent of `from` as the sender of a message.
 fn sender(from: &tr::AgentFrom) -> Sender {
@@ -30,6 +94,87 @@ fn sender(from: &tr::AgentFrom) -> Sender {
 }
 
 impl Workspace {
+    /// Whether agents on other computers may start and message threads here: refused, saying
+    /// where to turn it on, unless the user did.
+    fn machine_agents_let_in(&self) -> tr::HostResult<()> {
+        let here = crate::machines::this_name();
+        if !self.settings.mobile.agent_threads {
+            return Err(tr::HostError::conflict(format!(
+                "{here} doesn't let agents on other computers start threads on it. The user can turn on “Agents may start threads here” in Trek's Settings › Phone & Machines on {here}."
+            )));
+        }
+        if !self.settings.tools.orchestration {
+            return Err(tr::HostError::conflict(format!(
+                "Sub-agent tools are off on {here}, so no agent starts threads on it. The user can turn them on in Trek's Settings › Tools on {here}."
+            )));
+        }
+        Ok(())
+    }
+
+    /// What's kept of the threads other computers' agents started here, as the store has it.
+    pub(crate) fn load_machine_starts(&mut self) {
+        let rows = self.store.machine_starts().unwrap_or_else(|e| {
+            tracing::warn!("read threads other computers started: {e:#}");
+            vec![]
+        });
+        self.machines.agents.from_machines = rows
+            .into_iter()
+            .map(|(id, data)| (id, read_start(&data)))
+            .collect();
+    }
+
+    /// What came with thread `id` from another computer's agent, if it did: as Trek has it, or
+    /// as the store does (a thread merged into another since keeps what came with the one it
+    /// replaced, `Store::merge_thread_in`).
+    pub(crate) fn machine_start_of(&self, id: &str) -> Option<MachineStart> {
+        let starts = &self.machines.agents.from_machines;
+        if starts.is_empty() {
+            return None;
+        }
+        starts.get(id).cloned().or_else(|| {
+            let data = self.store.machine_start(id).ok().flatten()?;
+            Some(read_start(&data))
+        })
+    }
+
+    /// The rules other computers' agents brought for thread `id`: its own start's, or those of
+    /// whatever it came from (the thread that started it, it continues or is a sub-agent or side
+    /// chat of), all the way up.
+    pub fn rules_from_machines(&self, id: &str) -> Vec<PermissionRule> {
+        let mut out: Vec<PermissionRule> = vec![];
+        if self.machines.agents.from_machines.is_empty() {
+            return out;
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut next = vec![id.to_string()];
+        while let Some(at) = next.pop() {
+            if seen.len() > 256 || !seen.insert(at.clone()) {
+                continue;
+            }
+            for r in self
+                .machine_start_of(&at)
+                .map(|s| s.rules)
+                .unwrap_or_default()
+            {
+                if !out.contains(&r) {
+                    out.push(r);
+                }
+            }
+            let t = self
+                .thread(&at)
+                .cloned()
+                .or_else(|| self.store.thread(&at).ok().flatten());
+            if let Some(t) = t {
+                next.extend(
+                    [t.parent_id, t.side_of, t.continued_from, t.started_by]
+                        .into_iter()
+                        .flatten(),
+                );
+            }
+        }
+        out
+    }
+
     /// Start a thread for another computer's agent (`agent_thread`), as `start_thread` starts one
     /// for an agent here: its prompt the first message, sent as the agent's. `access` is what
     /// the other computer asked for, already checked against this one's lock on Full access.
@@ -40,12 +185,19 @@ impl Workspace {
         access: Option<HandHolding>,
         cx: &mut Context<Self>,
     ) -> tr::HostResult<String> {
+        self.machine_agents_let_in()?;
         let tr::AgentThreadRequest {
             thread: req,
             title,
             from,
+            rules,
         } = req;
         let here = crate::words::words().this_computer;
+        let Some(rules) = rules_of(&rules) else {
+            return Err(tr::HostError::bad_request(format!(
+                "A permission rule that came with it can't be read on {here}, so nothing was started: update Trek on both computers."
+            )));
+        };
         let prompt = req.text.trim();
         if prompt.is_empty() {
             return Err(tr::HostError::bad_request(
@@ -150,10 +302,25 @@ impl Workspace {
                 cx,
             )
             .map_err(|e| tr::HostError::other(e.to_string()))?;
-        if depth > 0 {
-            self.machines.agents.chain_depth.insert(id.clone(), depth);
+        let start = MachineStart { depth, rules };
+        match serde_json::to_string(&start) {
+            Ok(data) => {
+                if let Err(e) = self.store.set_machine_start(&id, Some(&data)) {
+                    tracing::warn!("keep what came with a thread another computer started: {e:#}");
+                }
+            }
+            Err(e) => tracing::warn!("keep what came with a thread another computer started: {e}"),
         }
-        let first = Queued::sent_by(sender(&from), prompt);
+        self.machines.agents.from_machines.insert(id.clone(), start);
+        // Who sent its first message, as a thread an agent here starts says (`link_rows`).
+        let by = sender(&from);
+        if let Some(live) = self.live.get_mut(&id) {
+            live.items
+                .push(lineage::row(Link::StartedBy, &by.thread, &by.name));
+            live.revision += 1;
+        }
+        self.persist_items(&id, cx);
+        let first = Queued::sent_by(by, prompt);
         self.deliver(&id, first, None, false, cx);
         self.threads_gen += 1;
         cx.notify();
@@ -168,6 +335,7 @@ impl Workspace {
         req: tr::AgentSendRequest,
         cx: &mut Context<Self>,
     ) -> tr::HostResult<tr::AgentSent> {
+        self.machine_agents_let_in()?;
         let tr::AgentSendRequest {
             thread_id,
             text,

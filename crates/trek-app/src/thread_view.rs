@@ -3867,7 +3867,11 @@ impl ThreadView {
                         Icon::new(crate::assets::Lucide::ArrowLeftRight)
                     }
                 };
+                let elsewhere = crate::workspace::sent_from_another_computer(&link.thread);
                 let tip = match (link.open, link.link) {
+                    (false, Link::StartedBy) if elsewhere => {
+                        "An agent on another computer paired with Trek started this one"
+                    }
                     (false, _) => "That thread was archived or deleted",
                     (true, Link::Started) => "A thread this one's agent started: open it",
                     (true, Link::ContinuedIn) => "This work went on in a new thread: open it",
