@@ -46,6 +46,26 @@ themes, and the page follows whichever is on):
 - `--trek-font`, `--trek-mono`: the fonts
 - `--trek-radius`: the corner radius
 
+## Make it look finished
+
+A page that merely works looks unfinished beside Trek's own cards. Take the visual further than the
+first version that runs:
+
+- One idea, drawn large across the width. No heading that repeats the title, no box around the
+  whole page, no card inside a card.
+- Three sizes of type at most: 13px for words, 11px for labels, one big figure if a figure is the
+  point. Numbers that change take `font-variant-numeric: tabular-nums`, so nothing shifts.
+- Ink and muted for most of it, the accent for the one thing to look at. More and less of one
+  thing are shades of one colour; things that differ in kind (servers, regions) each get a hue.
+- Leave the body its padding (12px 16px): the card has none of its own. Inside it, space on a 4px
+  step and one left edge everything keeps to.
+- Open in a state that already shows something worth seeing, with the figures filled in.
+- Style the controls (`accent-color: var(--trek-accent)`), put each one's value beside it, and
+  redraw as it is dragged. Give hover and keyboard focus a visible state.
+- Changes ease over 150 to 250 ms; under `prefers-reduced-motion` they don't.
+- On a canvas, scale by `devicePixelRatio`, and read the CSS variables when you draw, so a change of
+  size or theme redraws it sharp and in the right colours.
+
 ## Talking back to Trek
 
 - `trek.send(text)` sends `text` as the user's next message in this thread (a button's "Try
