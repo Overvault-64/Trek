@@ -238,6 +238,14 @@ fn when_here(
         .detach();
 }
 
+/// Open a message's `number`th picture whole, fetched first if it isn't here.
+pub(crate) fn open_attached(there: &There, number: &str, window: &mut Window, cx: &mut App) {
+    let key = picture_key(there, number);
+    when_here(there, key, window, cx, |path, window, cx| {
+        crate::image_preview::open(vec![path], 0, window, cx)
+    });
+}
+
 /// Whether a link's target is a path (on the machine) rather than an address.
 pub(crate) fn is_path(url: &str) -> bool {
     url.starts_with("file://") || md::drive_prefix(url) || !md::is_url(url)
