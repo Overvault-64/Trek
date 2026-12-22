@@ -79,7 +79,7 @@ struct CommandPicker: View {
         switch c.kind {
         case .skill: TrekSymbol.skills
         case .agent: TrekSymbol.agents
-        case .command: c.trek == true ? "mountain.2" : "slash.circle"
+        case .command: TrekSymbol.command
         }
     }
 }

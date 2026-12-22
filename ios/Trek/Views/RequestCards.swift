@@ -34,7 +34,7 @@ struct CardChrome<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: symbol)
+                Image(symbol: symbol)
                     .font(.ui(size: 14, weight: .medium, relativeTo: .subheadline))
                     .foregroundStyle(tint ?? Trek.muted)
                     // Decoration: VoiceOver read the key as "Passwords".
@@ -409,7 +409,7 @@ struct PlanCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        CardChrome(tint: Trek.ember, symbol: "checklist", title: "\(agentName)'s plan") {
+        CardChrome(tint: Trek.ember, symbol: TrekSymbol.plan, title: "\(agentName)'s plan") {
             ScrollView {
                 MarkdownText(text: request.markdown, size: 15)
             }

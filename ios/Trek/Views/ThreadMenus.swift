@@ -168,7 +168,7 @@ struct ThreadMenu: View, nonisolated Equatable {
                 }
                 // A quick question beside the thread, which its agent doesn't hear: `/side` too.
                 if s.sideChat {
-                    Button("Side chat", systemImage: "bubble.left.and.bubble.right", action: side)
+                    Button(action: side) { Label("Side chat", symbol: TrekSymbol.sideChat) }
                 }
                 // A sub-agent isn't in the list: what moves rows around doesn't apply to it.
                 if !s.subAgent {
