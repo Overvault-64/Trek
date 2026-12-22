@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 # The lines of a test's output that say nothing of a text.
-SAFE = re.compile(r'(\w+ failed at TREK_ODD_SEED=\d+|\d+ (threads drawn|answers parsed|answers with charts drawn|model streams read|pieces of terminal output|pictures, \d+ drawn)'
+SAFE = re.compile(r'(\w+ failed at TREK_ODD_SEED=\d+|\d+ (threads drawn|answers parsed|answers with charts drawn|model streams read|texts cut|pieces of terminal output|pictures, \d+ drawn)'
                   r'|test [\w:]+ \.\.\. (ok|FAILED)|test result: .*)')
 # Seeds apart, so that no two copies try the same texts.
 APART = 200_000
