@@ -240,7 +240,7 @@ private fun NewThreadBody(
         ) {
             Box(Modifier.size(50.dp), contentAlignment = Alignment.Center) {
                 Image(
-                    painterResource(R.drawable.trek_mark), null,
+                    painterResource(trekMark()), null,
                     Modifier.size(50.dp).drawWithContent {
                         // Its glow spreads past the mark without taking room.
                         val r = 55.dp.toPx()

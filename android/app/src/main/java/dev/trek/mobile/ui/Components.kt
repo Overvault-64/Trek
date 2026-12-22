@@ -71,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -204,10 +205,17 @@ fun ProjectBadge(hue: Int, monogram: String, size: Dp = 18.dp, label: String? = 
     }
 }
 
-/** An agent's own logo, in a rounded square; an agent with none shows the person mark. */
+/** Trek's mark, as drawn on this screen's ground (light or dark, as Trek is set, not only the phone). */
+@Composable
+fun trekMark(): Int = if (Trek.colors.dark) R.drawable.trek_mark_dark else R.drawable.trek_mark
+
+/**
+ * An agent's own logo, in a rounded square; an agent with none shows the person mark. Dark, the
+ * logo's dark version (a black mark drawn white), as Trek is set rather than as the phone is.
+ */
 @Composable
 fun AgentLogo(key: String, size: Dp = 18.dp, modifier: Modifier = Modifier, label: String? = null) {
-    val res = AgentLogos.of(key)
+    val res = AgentLogos.of(key, Trek.colors.dark)
     if (res != null) {
         Image(
             painterResource(res), label,
@@ -244,7 +252,19 @@ object AgentLogos {
         return aliases[key] ?: aliases[id] ?: id
     }
 
-    fun of(key: String): Int? = known[name(key)]
+    private val dark = mapOf(
+        "amp" to R.drawable.logo_amp_dark, "anthropic" to R.drawable.logo_anthropic_dark, "claude-code" to R.drawable.logo_claude_code_dark,
+        "codex" to R.drawable.logo_codex_dark, "cursor" to R.drawable.logo_cursor_dark, "deepseek" to R.drawable.logo_deepseek_dark,
+        "devin" to R.drawable.logo_devin_dark, "droid" to R.drawable.logo_droid_dark, "figma" to R.drawable.logo_figma_dark,
+        "gemini" to R.drawable.logo_gemini_dark, "github-copilot" to R.drawable.logo_github_copilot_dark, "google" to R.drawable.logo_google_dark,
+        "goose" to R.drawable.logo_goose_dark, "grok" to R.drawable.logo_grok_dark, "groq" to R.drawable.logo_groq_dark,
+        "kimi" to R.drawable.logo_kimi_dark, "lmstudio" to R.drawable.logo_lmstudio_dark,
+        "mistral" to R.drawable.logo_mistral_dark, "ollama" to R.drawable.logo_ollama_dark, "openai" to R.drawable.logo_openai_dark,
+        "opencode" to R.drawable.logo_opencode_dark, "openrouter" to R.drawable.logo_openrouter_dark, "pi" to R.drawable.logo_pi_dark,
+        "qwen-code" to R.drawable.logo_qwen_code_dark, "xai" to R.drawable.logo_xai_dark,
+    )
+
+    fun of(key: String, isDark: Boolean = false): Int? = name(key).let { if (isDark) dark[it] ?: known[it] else known[it] }
 }
 
 /**
