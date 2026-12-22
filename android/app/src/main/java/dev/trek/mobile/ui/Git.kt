@@ -102,11 +102,10 @@ import dev.trek.mobile.ui.theme.TrekType
 fun GitButton(changed: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val source = remember { MutableInteractionSource() }
     Row(
-        modifier.height(44.dp).widthIn(min = 44.dp).pressable(source, small = true).glass(CircleShape)
+        modifier.testTag("git").height(44.dp).widthIn(min = 44.dp).pressable(source, small = true).glass(CircleShape)
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .clearAndSetSemantics { contentDescription = if (changed > 0) "Git, $changed changed" else "Git" }
-            .padding(horizontal = if (changed > 0) 13.dp else 0.dp)
-            .testTag("git"),
+            .padding(horizontal = if (changed > 0) 13.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(R.drawable.ic_arrow_triangle_branch), null, tint = Trek.colors.text, modifier = Modifier.requiredSize(sym(BarSymbol)))

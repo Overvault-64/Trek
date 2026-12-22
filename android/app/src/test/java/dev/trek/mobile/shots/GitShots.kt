@@ -100,6 +100,8 @@ class GitShots(private val name: String, private val mode: String) {
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
         settle(8)
         compose.act()
+        // A sheet asks the computer for the folder's status: the picture waits for it.
+        if (name != "git-button") compose.waitUntil(10_000) { model.git.ui.value.status["${DemoHost.ID}:$thread"] != null }
         settle(8)
         captureScreenRoboImage("build/outputs/roborazzi/$name-$mode.png")
     }
