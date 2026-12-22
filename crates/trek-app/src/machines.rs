@@ -252,7 +252,24 @@ pub struct MachineEntry {
     /// transcript shows the file here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent: Vec<files::SentCopy>,
+    /// Its threads an agent here started (`start_thread` with `machine`), by their ids there: the
+    /// agent follows them as it does the threads it starts here (`workspace::lineage`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub started: BTreeMap<String, StartedHere>,
 }
+
+/// A thread on a machine that an agent here started: whose agent, whether it hears how the
+/// thread does (`notify`), and when it was started (ms).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartedHere {
+    pub by: String,
+    #[serde(default)]
+    pub notify: bool,
+    pub at: i64,
+}
+
+/// The most threads started there that `machines.json` keeps for a machine: the oldest go first.
+pub const STARTED_KEPT: usize = 200;
 
 impl MachineEntry {
     /// The machine's lasting id (its host id).
@@ -337,7 +354,7 @@ pub enum Reach {
 /// Whether a machine's row is of a thread whose turn is over while work it started is still out:
 /// as the machine says (`busy_in_background`, its sidebar's "Waiting"), or for a machine too old
 /// to say, while it has sub-agents out.
-fn waits(r: &tr::ThreadSummary) -> bool {
+pub(crate) fn waits(r: &tr::ThreadSummary) -> bool {
     r.run_state == tr::RunState::Idle
         && r.needs.is_none()
         && r.busy_in_background
@@ -389,6 +406,9 @@ struct Followed {
     rewritten: bool,
     /// Earlier items stayed on the machine: read a page at a time once it's open (`earlier`).
     more: bool,
+    /// Followed for an agent here (`follow_machine_thread_quietly`), not opened by the user: the
+    /// machine isn't told it was seen until they open it.
+    quiet: bool,
     /// The page before what's here, on its way.
     paging: Option<Task<()>>,
     /// The thread being opened on its machine's connection (`follow_machine_thread`). It goes
@@ -417,7 +437,7 @@ pub struct Machine {
     /// can change that: the lock is there so nothing reaching it over a network can lift it.
     pub full_access: bool,
     /// Its thread rows, as it sent them.
-    rows: Vec<tr::ThreadSummary>,
+    pub(crate) rows: Vec<tr::ThreadSummary>,
     /// The rows as Trek's threads, under local ids (`local_id`).
     pub threads: Vec<Thread>,
     followed: HashMap<String, Followed>,
@@ -440,6 +460,7 @@ impl Machine {
     fn refresh_threads(&mut self) {
         let host = self.id().to_string();
         let offline = !self.reachable();
+        let started = &self.entry.started;
         self.threads = self
             .rows
             .iter()
@@ -448,9 +469,51 @@ impl Machine {
                 if offline && t.run_state == RunState::Working {
                     t.run_state = RunState::Idle;
                 }
+                // One an agent here started is that agent's to follow, as one it starts here is;
+                // so is one that took its work over there (`machine_handoffs`).
+                if let Some(s) = started.get(&r.id) {
+                    t.started_by = Some(s.by.clone());
+                    t.notify_starter = s.notify;
+                    t.continued_from = (r.continued_from.as_deref())
+                        .filter(|from| started.contains_key(*from))
+                        .map(|from| local_id(&host, from));
+                }
                 t
             })
             .collect();
+    }
+
+    /// Its row for its own thread `tid`, as last sent (also while it can't be reached).
+    pub(crate) fn row_of(&self, tid: &str) -> Option<&tr::ThreadSummary> {
+        self.rows.iter().find(|r| r.id == tid)
+    }
+
+    /// Whether its thread `tid`'s transcript is here: followed, and come in.
+    pub(crate) fn transcript_here(&self, tid: &str) -> bool {
+        self.followed.get(tid).is_some_and(|f| f.loaded)
+    }
+
+    /// A row to show for its thread `tid` until its own comes (a start's reply may come first).
+    pub(crate) fn expect_row(&mut self, row: tr::ThreadSummary) {
+        if !self.rows.iter().any(|r| r.id == row.id) {
+            self.rows.push(row);
+        }
+        self.refresh_threads();
+    }
+
+    /// Keep that an agent here started its thread `tid`.
+    pub(crate) fn note_started(&mut self, tid: &str, started: StartedHere) {
+        self.entry.started.insert(tid.to_string(), started);
+        while self.entry.started.len() > STARTED_KEPT {
+            let Some(oldest) = (self.entry.started.iter())
+                .min_by_key(|(_, s)| s.at)
+                .map(|(id, _)| id.clone())
+            else {
+                break;
+            };
+            self.entry.started.remove(&oldest);
+        }
+        self.refresh_threads();
     }
 
     /// The threads the sidebar lists under its name: those not settled, and settled ones still
@@ -485,6 +548,15 @@ impl Machine {
                     || !r.sub_agents.is_empty()
                     || !r.background.is_empty()
             })
+    }
+
+    /// Its copy of this Mac's project at `path` that Trek cloned there ("Add to another
+    /// machine…"), if Trek did: one of the same name may be another project.
+    pub fn copied_there(&self, path: &Path) -> Option<String> {
+        self.entry
+            .projects
+            .get(&path.display().to_string())
+            .cloned()
     }
 
     /// Its copy of this Mac's project at `path`: the one cloned there (its snapshot may not list
@@ -543,7 +615,58 @@ pub struct Machines {
     pub clone: Option<CloneRun>,
     /// This computer's addresses and tailnet, as last found (`follow_network`).
     pub here: crate::remote::Addresses,
+    /// What agents here have going on the machines' threads they started
+    /// (`workspace::lineage::on_machines`).
+    pub(crate) agents: AgentCalls,
     _network: Option<Task<()>>,
+}
+
+/// Agents' calls about threads on machines that wait on a machine, and what's to tell them.
+#[derive(Default)]
+pub(crate) struct AgentCalls {
+    /// Starts asked of a machine and not answered yet, by the thread whose agent asked: they
+    /// count against its caps as the threads they become will.
+    pub starting: HashMap<String, usize>,
+    /// Calls that wait for a thread's transcript to come from its machine.
+    pub reads: Vec<PendingRead>,
+    /// Threads whose turn just ended there (or that now wait on the user), with whether the user
+    /// stopped it from here: told of once what it said has come too.
+    pub ending: HashMap<String, Ending>,
+    /// Threads the user stopped from here: their end isn't news to the agent that started them.
+    pub stopped_here: std::collections::HashSet<String>,
+    /// Threads just started or sent a message, by the `updated_at` their row had before: the
+    /// first row since that isn't at work says the turn is over, though none said it was at work
+    /// (a short turn can be over before its machine sends a row).
+    pub expecting: HashMap<String, i64>,
+    /// Threads here that an agent on another computer started, with what came with each: how
+    /// many levels down its chain of started threads each sits there (the chain goes on here
+    /// under the same cap, `lineage_depth`) and that computer's rules (`rules_from_machines`).
+    /// Kept in the store (`load_machine_starts`).
+    pub from_machines: HashMap<String, crate::workspace::MachineStart>,
+    /// Machines whose threads came since Trek started here (`machine_agents_back`).
+    pub heard_from: std::collections::HashSet<String>,
+    /// Machine threads sent a message whose machine dropped the connection before it answered:
+    /// whether it went is known once the machine is back (`machine_sends_settled`).
+    pub unsure: std::collections::HashSet<String>,
+}
+
+/// A call (`thread_status`, `read_thread`) waiting for a machine thread's transcript.
+pub(crate) struct PendingRead {
+    pub id: String,
+    pub caller: String,
+    /// `read_thread` (its answer in full), else `thread_status`.
+    pub full: bool,
+    pub reply: async_channel::Sender<crate::ipc::Reply>,
+    /// When it was made: it waits `READ_WAIT` at most.
+    pub since: Instant,
+}
+
+/// A machine thread's turn that ended there, to be told of.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ending {
+    pub interrupted: bool,
+    /// Not before: what it said comes after its row (`push_remote_changes` sends rows first).
+    pub due: Instant,
 }
 
 impl Machines {
@@ -551,8 +674,20 @@ impl Machines {
         self.list.iter().find(|m| m.id() == host)
     }
 
-    fn get_mut(&mut self, host: &str) -> Option<&mut Machine> {
+    pub(crate) fn get_mut(&mut self, host: &str) -> Option<&mut Machine> {
         self.list.iter_mut().find(|m| m.id() == host)
+    }
+
+    /// The name of the machine of thread `id`, for one on another computer.
+    pub(crate) fn name_of(&self, id: &str) -> Option<&str> {
+        let (host, _) = split_id(id).filter(|_| is_remote(id))?;
+        self.get(host).map(|m| m.entry.name.as_str())
+    }
+
+    /// Machine thread `id`'s row as last sent, also while its machine can't be reached.
+    pub(crate) fn row_any(&self, id: &str) -> Option<&tr::ThreadSummary> {
+        let (host, _) = split_id(id)?;
+        self.get(host)?.row(id)
     }
 
     /// A machine's thread by its local id.
@@ -715,7 +850,7 @@ impl Machines {
         self.list.iter().map(|m| m.entry.clone()).collect()
     }
 
-    fn save(&self) {
+    pub(crate) fn save(&self) {
         if let Err(e) = save(&self.device_id, &self.entries()) {
             tracing::warn!("save machines.json: {e}");
         }
@@ -795,7 +930,7 @@ fn hand_holding_of(access: tr::Access) -> HandHolding {
     }
 }
 
-fn access_of(h: HandHolding) -> tr::Access {
+pub(crate) fn access_of(h: HandHolding) -> tr::Access {
     match h {
         HandHolding::Supervised => tr::Access::Supervised,
         HandHolding::AutoAcceptEdits => tr::Access::AutoAcceptEdits,
@@ -1040,7 +1175,16 @@ pub fn map_items(items: &[tr::Item], from: Source) -> Mapped {
                 thread_id,
                 title,
                 ..
-            } => parts::link(*link, &local_id(from.host, thread_id), title),
+            } => {
+                // An agent's thread on a third computer isn't one of that machine's: its id
+                // stays as it is, and the row says where it is.
+                let thread = if crate::workspace::sent_from_another_computer(thread_id) {
+                    thread_id.clone()
+                } else {
+                    local_id(from.host, thread_id)
+                };
+                parts::link(*link, &thread, title)
+            }
             // The files of the turn that ended just before it (`c12` is of `i12`): part of that
             // turn's row, as here.
             tr::ItemBody::Changes { files, .. } => {
@@ -1715,6 +1859,8 @@ impl Workspace {
                     m.refresh_threads();
                 }
                 self.machine_threads_changed(host, cx);
+                // Agents waiting on its threads hear that it went.
+                self.machine_agents_lost(host, cx);
             }
             Event::Message(msg) => self.machine_message(host, msg, cx),
         }
@@ -1727,12 +1873,19 @@ impl Workspace {
             if m.reach == Reach::Connected {
                 m.offline_since = Some(now_ms());
             }
-            m.reach = match state {
+            m.reach = match &state {
                 State::Stopped(reason) => Reach::Stopped(reason.to_string()),
                 _ => Reach::Stopped("closed".into()),
             };
             m.refresh_threads();
             self.machine_threads_changed(host, cx);
+            self.machine_agents_lost(host, cx);
+            // It won't let this computer in again (unpaired there, say), not a close here.
+            if let State::Stopped(reason) = &state
+                && !matches!(reason, tr::client::StopReason::Closed)
+            {
+                self.machine_agents_shut_out(host, &reason.to_string(), cx);
+            }
             cx.notify();
         }
     }
@@ -1765,6 +1918,33 @@ impl Workspace {
         let mut others: Vec<(String, String)> = vec![];
         // Transcripts that came without their start: it's read next.
         let mut earlier: Vec<String> = vec![];
+        // The rows of threads agents here started, as they were: how they moved is news to those
+        // agents (`machine_rows_moved`).
+        let snapshot = matches!(msg, tr::ServerMessage::Snapshot(_));
+        let before: Option<Vec<(String, Option<tr::ThreadSummary>)>> = match &msg {
+            tr::ServerMessage::Snapshot(_) => Some(
+                m.entry
+                    .started
+                    .keys()
+                    .map(|tid| (tid.clone(), m.rows.iter().find(|r| &r.id == tid).cloned()))
+                    .collect(),
+            ),
+            tr::ServerMessage::Thread { thread } if m.entry.started.contains_key(&thread.id) => {
+                Some(vec![(
+                    thread.id.clone(),
+                    m.rows.iter().find(|r| r.id == thread.id).cloned(),
+                )])
+            }
+            tr::ServerMessage::ThreadRemoved { thread_id }
+                if m.entry.started.contains_key(thread_id) =>
+            {
+                Some(vec![(
+                    thread_id.clone(),
+                    m.rows.iter().find(|r| &r.id == thread_id).cloned(),
+                )])
+            }
+            _ => None,
+        };
         match msg {
             tr::ServerMessage::Snapshot(s) => {
                 // Its sub-agents' threads come unlisted (they show under their parent only,
@@ -1842,7 +2022,7 @@ impl Workspace {
                 }
             }
             tr::ServerMessage::TranscriptReset { thread_id } => {
-                if m.followed.remove(&thread_id).is_some() {
+                if let Some(was) = m.followed.remove(&thread_id) {
                     let local = local_id(host, &thread_id);
                     // Rewound or rewritten there: what's open or asked here by item id (a long
                     // message shown whole, a confirmation) is of items that may be others now.
@@ -1854,7 +2034,7 @@ impl Workspace {
                         id: local.clone(),
                         appended: false,
                     });
-                    self.follow_machine_thread(&local, cx);
+                    self.follow_machine_thread_as(&local, was.quiet, cx);
                     // The rows here are the old ones until its transcript comes. The pictures
                     // go then: asked for again by the old rows meanwhile, they'd come as what
                     // those ids name now, or not at all.
@@ -1907,6 +2087,23 @@ impl Workspace {
                 button: None,
             });
         }
+        // Threads its agent's threads there handed off to: followed as those were.
+        let mut before = before;
+        let handed = self.machine_handoffs(host);
+        if !handed.is_empty() {
+            (before.get_or_insert_with(Vec::new)).extend(handed.into_iter().map(|t| (t, None)));
+        }
+        if snapshot {
+            self.machine_agents_back(host);
+        }
+        if let Some(before) = before {
+            self.machine_rows_moved(host, before, cx);
+        }
+        if snapshot {
+            self.machine_sends_settled(host);
+        }
+        // Calls waiting on a transcript that's come, and turns over whose last words are in.
+        self.machine_agents_heard(host, cx);
         cx.notify();
     }
 
@@ -2072,6 +2269,41 @@ impl Workspace {
     /// Open a machine's thread here: subscribe to its transcript (once; the connection subscribes
     /// again after a reconnect) and tell the machine it's been seen.
     pub fn follow_machine_thread(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.follow_machine_thread_as(id, false, cx);
+    }
+
+    /// `follow_machine_thread` for an agent here that follows a thread it started there: its
+    /// transcript comes, and the machine isn't told the user saw it (they haven't).
+    pub(crate) fn follow_machine_thread_quietly(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.follow_machine_thread_as(id, true, cx);
+    }
+
+    /// Stop following machine thread `id` if only an agent here followed it (quietly): the
+    /// machine stops sending its transcript. What came stays here; a later call follows it again.
+    pub(crate) fn unfollow_machine_thread_quietly(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((host, tid)) = split_id(id).map(|(h, t)| (h.to_string(), t.to_string())) else {
+            return;
+        };
+        let Some(m) = self.machines.get_mut(&host) else {
+            return;
+        };
+        if !m.followed.get(&tid).is_some_and(|f| f.quiet && f.loaded) {
+            return;
+        }
+        m.followed.remove(&tid);
+        let Some(client) = m.client.clone() else {
+            return;
+        };
+        cx.background_executor()
+            .spawn(async move {
+                let _ = client
+                    .request(tr::ClientMessage::Unsubscribe { thread_id: tid })
+                    .await;
+            })
+            .detach();
+    }
+
+    fn follow_machine_thread_as(&mut self, id: &str, quiet: bool, cx: &mut Context<Self>) {
         let Some((host, tid)) = split_id(id).map(|(h, t)| (h.to_string(), t.to_string())) else {
             return;
         };
@@ -2081,7 +2313,18 @@ impl Workspace {
         let Some(client) = m.client.clone() else {
             return;
         };
-        if m.followed.contains_key(&tid) {
+        if let Some(f) = m.followed.get_mut(&tid) {
+            // Followed for an agent until now, and opened by the user: now it's been seen.
+            if f.quiet && !quiet {
+                f.quiet = false;
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = client
+                            .request(tr::ClientMessage::MarkSeen { thread_id: tid })
+                            .await;
+                    })
+                    .detach();
+            }
             return;
         }
         let local = id.to_string();
@@ -2094,6 +2337,7 @@ impl Workspace {
         let opening =
             cx.spawn(
                 async move |this, cx| match client.subscribe(&tid, Some(OPEN_LIMIT)).await {
+                    Ok(()) if quiet => {}
                     Ok(()) => {
                         let _ = client
                             .request(tr::ClientMessage::MarkSeen { thread_id: tid })
@@ -2134,6 +2378,7 @@ impl Workspace {
         m.followed.insert(
             thread,
             Followed {
+                quiet,
                 _opening: Some(opening),
                 ..Followed::default()
             },
@@ -2145,7 +2390,7 @@ impl Workspace {
     /// Why machine `host` can't be asked anything now (`None`: it can). A request made while it
     /// is out of reach would be held (the client has no timeout) and go whenever it's back, long
     /// after the person has forgotten it.
-    fn machine_unavailable_why(&self, host: &str) -> Option<String> {
+    pub(crate) fn machine_unavailable_why(&self, host: &str) -> Option<String> {
         let m = self.machines.get(host)?;
         let name = &m.entry.name;
         if m.client.is_none() {
@@ -2289,6 +2534,21 @@ impl Workspace {
     }
 
     pub fn machine_interrupt(&mut self, id: &str, cx: &mut Context<Self>) {
+        // Its turn's end is the user's doing: not news for an agent that started it. (Not while
+        // the machine can't be reached: the stop doesn't go then.)
+        let reachable =
+            split_id(id).is_some_and(|(host, _)| self.machine_unavailable_why(host).is_none());
+        if reachable
+            && self.machines.row_any(id).is_some_and(|r| {
+                split_id(id).is_some_and(|(host, tid)| {
+                    self.machines
+                        .get(host)
+                        .is_some_and(|m| m.entry.started.contains_key(tid))
+                }) && r.run_state == tr::RunState::Working
+            })
+        {
+            self.machines.agents.stopped_here.insert(id.to_string());
+        }
         self.machine_request(
             id,
             "stop it",
@@ -2546,7 +2806,7 @@ impl Workspace {
     }
 
     /// `project`'s name here, as the machine's copy would be called.
-    fn project_name(&self, project: &Path) -> String {
+    pub(crate) fn project_name(&self, project: &Path) -> String {
         self.projects
             .iter()
             .find(|p| p.path == project)
@@ -2796,7 +3056,9 @@ impl Workspace {
                         // A machine paired again keeps the projects it was known to have.
                         let projects = ws.machines.get(&paired.host.id).map(|m| m.entry.projects.clone()).unwrap_or_default();
                         let sent = ws.machines.get(&paired.host.id).map(|m| m.entry.sent.clone()).unwrap_or_default();
-                        let entry = MachineEntry { paired, name: name.clone(), last_seen: Some(now_ms()), projects, sent };
+                        // And the threads agents here started there, which they still follow.
+                        let started = ws.machines.get(&paired.host.id).map(|m| m.entry.started.clone()).unwrap_or_default();
+                        let entry = MachineEntry { paired, name: name.clone(), last_seen: Some(now_ms()), projects, sent, started };
                         ws.add_machine(entry, Some((client, events)), cx);
                         ws.machines.save();
                         ws.machines.pairing = Some(Pairing::Done(name.clone()));
@@ -2823,6 +3085,11 @@ impl Workspace {
     /// Forget machine `host`: its connection closes, its threads go from here, and it's out of
     /// `machines.json`. (The machine still lists this Mac among its devices until it's unpaired there.)
     pub fn forget_machine(&mut self, host: &str, cx: &mut Context<Self>) {
+        if self.machines.get(host).is_none() {
+            return;
+        }
+        // Agents waiting on threads of theirs there hear first, while those can still be read.
+        self.machine_agents_forgotten(host, cx);
         let Some(ix) = self.machines.list.iter().position(|m| m.id() == host) else {
             return;
         };

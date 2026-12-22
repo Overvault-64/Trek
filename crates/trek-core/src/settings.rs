@@ -162,6 +162,10 @@ pub struct Mobile {
     /// browser, over UDP at the same port (an iPhone or iPad is pointed to the iPhone app: see
     /// docs/MOBILE.md, "Who it's for"). On with the phone server.
     pub web: bool,
+    /// Agents on other computers paired with this one may start threads here and send them
+    /// messages (`start_thread` with `machine`). Off until the user turns it on, on this
+    /// computer: pairing a computer doesn't let its agents in.
+    pub agent_threads: bool,
 }
 
 impl Default for Mobile {
@@ -178,6 +182,7 @@ impl Default for Mobile {
             session_approvals: false,
             phone_rules: false,
             web: true,
+            agent_threads: false,
         }
     }
 }

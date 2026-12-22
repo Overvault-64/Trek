@@ -685,7 +685,16 @@ impl SettingsView {
         }
         if !machines.is_empty() {
             out.push(Self::heading(&format!("Machines paired with {this}"), cx));
-            let rows = machines.into_iter().map(|d| paired_row(d, cx)).collect();
+            let mut rows: Vec<_> = machines.into_iter().map(|d| paired_row(d, cx)).collect();
+            // Pairing a computer lets the person there start threads here; its agents only once
+            // this is on (`lineage::from_machines`).
+            let on = self.workspace.read(cx).settings.mobile.agent_threads;
+            rows.push(Self::row(
+                "Agents may start threads here",
+                format!("Agents on these computers can start threads on {this} and send them messages. Each gets no more access than the agent that asks, and that computer's Ask and Deny rules hold here too."),
+                self.switch("agent-threads-here", on, |s, v| s.mobile.agent_threads = v),
+                cx,
+            ));
             out.push(ui::group(rows, cx));
         }
         if any && !running {

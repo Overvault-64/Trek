@@ -1592,7 +1592,7 @@ fn parity_requests_and_replies() {
         r#"{"type":"background_output","re":"5","thread_id":"t","task_id":"b1"}"#,
         r#"{"type":"icon","re":"7","agent":"acp:mistral-vibe","hash":"0f3a","png":"iVBORw0K","template":true}"#,
         r#"{"type":"ack","re":"2","text":"and open a PR"}"#,
-        r#"{"type":"welcome","re":"1","protocol":1,"host":{"id":"h","name":"Mac","version":"0.4.0"},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","card_actions","update_phone","media","limit_actions","context_card","turn_preview","consult","resume_interrupted","uploads","side_chat","sub_agent_view","failed_checks","rules","continue_on_account","compact_offer","switch_preview","diff_viewed","machine_files","secret_answer","bots","connections","phone_sign_in","study","server_answer","queue_send","long_pictures"]}"#,
+        r#"{"type":"welcome","re":"1","protocol":1,"host":{"id":"h","name":"Mac","version":"0.4.0"},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","card_actions","update_phone","media","limit_actions","context_card","turn_preview","consult","resume_interrupted","uploads","side_chat","sub_agent_view","failed_checks","rules","continue_on_account","compact_offer","switch_preview","diff_viewed","machine_files","secret_answer","bots","connections","phone_sign_in","study","server_answer","queue_send","long_pictures","agent_threads"]}"#,
         r#"{"type":"usage","re":"9","providers":[{"agent":{"key":"codex","name":"Codex","logo":"codex"},"plan":"ChatGPT Pro","limits":[],
             "resets":[{"id":"rc-1","title":"Full reset (Weekly + 5 hr)","expires_at":1791030000000}]},
             {"agent":{"key":"acp:devin","name":"Devin"},"limits":[],"no_limits":true,"as_of":1791020000000,"today":"Today in Trek: 12K tokens"}],"picked":true}"#,
@@ -2064,7 +2064,7 @@ fn a_row_s_ask_and_cut_off_turn_are_left_out_until_there_is_one() {
     assert!(plain.get("ask").is_none() && plain.get("cut_short").is_none());
     // An older Mac's row has neither.
     let row: ThreadSummary = serde_json::from_value(plain).unwrap();
-    assert!(row.ask.is_none() && row.cut_short.is_none());
+    assert!(row.ask.is_none() && row.cut_short.is_none() && !row.interrupted);
 
     let row = ThreadSummary {
         ask: Some(RowAsk {
@@ -2726,4 +2726,57 @@ fn a_servers_question_is_on_the_row_and_answered_by_its_own_names() {
     };
     assert_eq!(req.response, AnswerResponse::Server { answer: None });
     assert!(feature::ALL.contains(&feature::SERVER_ANSWER));
+}
+
+#[test]
+fn agent_threads_as_mobile_md_shows_them() {
+    // As docs/MOBILE.md shows it ("Threads another computer's agents start").
+    let start = client_round_trip(
+        r#"{"type":"agent_thread","id":"40","project_id":"p","agent":"claude-code","model":"claude-opus-5-5","text":"Build the Windows installer and say what fails.","worktree":false,"effort":"high","access":"auto","title":"Windows build","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro","depth":1},"rules":[{"kind":"command","pattern":"terraform apply","action":"deny"}]}"#,
+    );
+    let ClientMessage::AgentThread(req) = start.msg else {
+        panic!("{:?}", start.msg)
+    };
+    assert_eq!(req.thread.project_id, "p");
+    assert_eq!(req.thread.access, Some(Access::Auto));
+    assert_eq!(req.title.as_deref(), Some("Windows build"));
+    assert_eq!(
+        req.from.label(),
+        "“Ship the installer” on Sam's MacBook Pro"
+    );
+    assert_eq!(req.from.depth, 1);
+    assert_eq!(
+        req.rules,
+        [AgentRule {
+            kind: "command".into(),
+            pattern: "terraform apply".into(),
+            action: "deny".into(),
+        }]
+    );
+    server_round_trip(r#"{"type":"ack","re":"40","thread_id":"01JA…"}"#);
+    let send = client_round_trip(
+        r#"{"type":"agent_send","id":"41","thread_id":"01JA…","text":"Skip the docs for now.","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro"},"when":"after_turn"}"#,
+    );
+    let ClientMessage::AgentSend(req) = send.msg else {
+        panic!("{:?}", send.msg)
+    };
+    assert_eq!(req.when, AgentWhen::AfterTurn);
+    let sent = server_round_trip(
+        r#"{"type":"agent_sent","re":"41","thread_id":"01JA…","delivery":"waits_for_turn_end","note":"It's working: your message waits for its turn to end."}"#,
+    );
+    assert!(
+        matches!(sent.msg, ServerMessage::AgentSent(AgentSent { ref delivery, .. }) if delivery == "waits_for_turn_end")
+    );
+    // `when` left out is `now`; a sender with no title or computer is still named.
+    let bare: ClientEnvelope = serde_json::from_str(
+        r#"{"type":"agent_send","thread_id":"t","text":"x","from":{"thread":"a","title":"","computer":""}}"#,
+    )
+    .unwrap();
+    let ClientMessage::AgentSend(req) = bare.msg else {
+        panic!()
+    };
+    assert_eq!(req.when, AgentWhen::Now);
+    assert_eq!(req.from.label(), "an agent on another computer");
+    assert_eq!(req.from.depth, 0);
+    assert!(feature::ALL.contains(&feature::AGENT_THREADS));
 }

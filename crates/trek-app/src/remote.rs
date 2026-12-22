@@ -1357,6 +1357,20 @@ impl Workspace {
             tr::HostRequest::NewThread { req, reply } => {
                 let _ = reply.send(self.remote_new_thread(req, cx));
             }
+            // Another computer's agent starts or messages a thread here (feature
+            // `agent_threads`, `workspace::lineage::from_machines`).
+            tr::HostRequest::AgentThread { req, reply } => {
+                let started = req
+                    .thread
+                    .access
+                    .map(|a| hand_holding(a, &self.settings))
+                    .transpose()
+                    .and_then(|access| self.agent_thread_from_machine(req, access, cx));
+                let _ = reply.send(started);
+            }
+            tr::HostRequest::AgentSend { req, reply } => {
+                let _ = reply.send(self.agent_send_from_machine(req, cx));
+            }
             tr::HostRequest::Answer { req, reply } => {
                 let _ = reply.send(self.remote_answer(req, cx));
             }
@@ -2485,6 +2499,12 @@ impl Workspace {
                     detail,
                 }),
             cut_short: self.remote_cut_short(t),
+            // Stopped, and nothing since: told from a turn that finished (`Item::Notice`
+            // "Interrupted" is what a stopped turn ends with).
+            interrupted: t.run_state != RunState::Working
+                && live.is_some_and(|l| {
+                    matches!(l.items.last(), Some(Item::Notice { text }) if text == "Interrupted")
+                }),
             // The bars over the Mac's composer (`bars.rs`).
             checks: self.remote_checks(t),
             compact_offer: self.remote_compact_offer(t),

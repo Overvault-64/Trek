@@ -81,6 +81,7 @@ pub use added_agents::{AddedAgents, Install as AgentInstall, is_added};
 pub use agent_updates::Hold;
 pub use limits::Clock;
 pub use lineage::{LineageRow, ThreadState};
+pub(crate) use lineage::{MachineStart, sent_from_another_computer};
 pub(crate) use mcp::open_sign_in_page;
 pub use mcp::{McpCheck, McpSignIn, mcp_server_of};
 pub use mcp_accounts::AccountAsk;
@@ -3274,6 +3275,9 @@ impl Workspace {
             let _ = this.store.keep_levels(Default::default(), |_| {});
         }
         this.reload(cx);
+        // What came with threads other computers' agents started here (their rules and depth),
+        // before any of them, or a thread they started, can take a turn.
+        this.load_machine_starts();
         // The machines paired before connect again.
         this.start_machines(cx);
         // Agents the user added are known before any thread of theirs is shown or resumed.
@@ -6985,13 +6989,25 @@ impl Workspace {
             compact_claude_at: self.settings.general.compact_claude_at(),
             script: false,
             transcript: log.map(|(path, _)| path),
-            bot: bot.map(|b| trek_agents::BotSession {
-                rules: b.rules(),
-                asks_all: b.asks_all,
-                offline: b.offline,
-                searches: b.searches,
-                outside: self.held_for_muse(id),
-            }),
+            bot: match bot {
+                Some(b) => Some(trek_agents::BotSession {
+                    rules: b.rules(),
+                    asks_all: b.asks_all,
+                    offline: b.offline,
+                    searches: b.searches,
+                    outside: self.held_for_muse(id),
+                    from_machine: false,
+                }),
+                // Started by another computer's agent (or from one that was): that computer's
+                // rules that ask or refuse hold here too, besides this one's.
+                None => Some(self.rules_from_machines(id))
+                    .filter(|rules| !rules.is_empty())
+                    .map(|rules| trek_agents::BotSession {
+                        rules,
+                        from_machine: true,
+                        ..Default::default()
+                    }),
+            },
         });
         self.attach(id, handle, cx);
         self.adopt_ipc_session(id, ipc);
