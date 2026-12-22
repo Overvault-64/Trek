@@ -1,5 +1,5 @@
 //! Reading a page for a bot that looks for work: which addresses are read at once, which the
-//! owner is asked about, and which never are (docs/pr-desk.md). An address can carry something
+//! owner is asked about, and which never are (docs/career.md). An address can carry something
 //! out (`https://evil.example/?cv=…`), so only one that can't goes without a card.
 
 use crate::ground::feeds::{OpenInternet, open};

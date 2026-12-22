@@ -1331,7 +1331,10 @@ fn model_panel<H: PickerHost>(
                                                     .cursor_pointer()
                                                     .text_color(theme.foreground)
                                                     .hover(|s| s.underline())
-                                                    .child(format!("Open {}", place.page.label()))
+                                                    .child(trek_i18n::t!(
+                                                        "settings-open-page",
+                                                        page = place.page.title()
+                                                    ))
                                                     .on_click(cx.listener(
                                                         move |this: &mut H, _, _, cx| {
                                                             let main =

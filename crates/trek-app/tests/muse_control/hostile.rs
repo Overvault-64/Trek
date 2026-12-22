@@ -583,14 +583,29 @@ fn what_it_names_cant_pass_for_treks_own_words() {
                 "{name}"
             );
         }
+        // It goes where the user's own clones do.
+        let code = trek_core::paths::home().join("Hostile Code");
+        std::fs::create_dir_all(&code).unwrap();
+        trek.update(cx, |ws, _| {
+            ws.settings.general.clone_into = Some(code.display().to_string())
+        });
         let args = clone("https://git.example/x/y.git", None);
         let (_, detail) = refused(&trek, cx, "manage_trek", args).await;
         assert_eq!(
             detail,
-            "From: https://git.example/x/y.git\nInto: ~/Developer/y\n\
+            "From: https://git.example/x/y.git\nInto: ~/Hostile Code/y\n\
              What's in it may run as soon as an agent starts there.\n\
              It's shared with Muse, as all projects are."
         );
+        // But not into a hidden folder, even one the user cloned into themselves.
+        let hidden = trek_core::paths::home().join(".hostile-code");
+        std::fs::create_dir_all(&hidden).unwrap();
+        trek.update(cx, |ws, _| {
+            ws.settings.general.clone_into = Some(hidden.display().to_string())
+        });
+        let args = clone("https://git.example/x/y.git", None);
+        let (_, detail) = refused(&trek, cx, "manage_trek", args).await;
+        assert!(!detail.contains(".hostile-code"), "{detail}");
     });
 }
 

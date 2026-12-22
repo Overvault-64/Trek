@@ -213,10 +213,12 @@ enum Block {
 
 /// Claims every `trek-html` fence in an answer. `live`: the answer is still being written, so a
 /// fence still open is on its way. `size`: the answer's text size, for a block shown as code.
-#[derive(Clone, Copy)]
+/// `place`: where the files a question's words name are.
+#[derive(Clone)]
 pub struct ArtifactPlugin {
     pub live: bool,
     pub size: Pixels,
+    pub place: crate::md::Place,
 }
 
 impl MarkdownPlugin for ArtifactPlugin {
@@ -320,7 +322,9 @@ impl MarkdownPlugin for ArtifactPlugin {
                 question: true,
                 written,
                 ..
-            }) if !self.live => question_text(&question_words(written), key, self.size, cx),
+            }) if !self.live => {
+                question_text(&question_words(written), key, self.size, &self.place, cx)
+            }
             Some(Block::Building { source, .. }) if !on => as_code(source, key, self.size, cx),
             Some(Block::Building { title, bytes, .. }) if self.live => {
                 building(title.as_deref(), *bytes, key, window, cx)
@@ -369,7 +373,9 @@ impl MarkdownPlugin for ArtifactPlugin {
             Some(Block::TooBig { bytes, source }) => {
                 folded(&too_big(*bytes), source, key, window, cx)
             }
-            Some(Block::Unreadable { words }) => question_text(words, key, self.size, cx),
+            Some(Block::Unreadable { words }) => {
+                question_text(words, key, self.size, &self.place, cx)
+            }
             None => return div().into_any_element(),
         };
         // Padding, not margin: a margin here collapses through the Markdown block it sits in.
@@ -472,11 +478,17 @@ fn question_words(data: &str) -> Arc<str> {
 }
 
 /// A question as the text it is, like the answer around it.
-fn question_text(words: &str, key: usize, size: Pixels, cx: &App) -> AnyElement {
+fn question_text(
+    words: &str,
+    key: usize,
+    size: Pixels,
+    place: &crate::md::Place,
+    cx: &App,
+) -> AnyElement {
     crate::md::keyed(
         SharedString::from(format!("artifact-question-{key}")),
         words.to_string(),
-        None,
+        place.clone(),
         None,
         size,
         false,

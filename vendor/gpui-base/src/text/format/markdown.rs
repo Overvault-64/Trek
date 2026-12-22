@@ -4,10 +4,10 @@ use gpui::SharedString;
 use markdown::{
     ParseOptions,
     mdast::{self, Node},
-    unist::Point,
+    unist::{Point, Position},
 };
 
-use super::lenient_links;
+use super::{depth, lenient_links};
 use crate::text::{
     document::ParsedDocument,
     markdown_ext::MarkdownParseContext,
@@ -38,7 +38,7 @@ pub(crate) fn parse(source: &str, cx: &mut NodeContext) -> Result<ParsedDocument
 /// again unmasked.
 pub fn parse_lenient(source: &str, options: &ParseOptions) -> Result<Node, SharedString> {
     let parse = |text: &str| {
-        markdown::to_mdast(text, options).map_err(|e| SharedString::from(e.to_string()))
+        to_mdast(text, options).map_err(|e| SharedString::from(e.to_string()))
     };
     let mut skip = vec![];
     // Each pass skips at least one more destination, so this ends.
@@ -60,6 +60,46 @@ pub fn parse_lenient(source: &str, options: &ParseOptions) -> Result<Node, Share
                 .map(|(r, _)| r.range.clone()),
         );
     }
+}
+
+/// Trek: the parser's tree, or the text as it is where the parser panics. It runs as the window
+/// handles a message, and a panic can't leave a Windows window procedure: it ended the app. The
+/// panics known are fixed (see "Trek:" in vendor/markdown); this is for one that isn't.
+fn to_mdast(text: &str, options: &ParseOptions) -> Result<Node, markdown::message::Message> {
+    let mut root = or_plain(text, || markdown::to_mdast(text, options))?;
+    // Before anything walks the tree: every walk from here on recurses.
+    depth::limit_markdown(&mut root);
+    Ok(root)
+}
+
+/// What `parse` makes of `text`, or `text` as one plain paragraph if it panics.
+pub fn or_plain<E>(text: &str, parse: impl FnOnce() -> Result<Node, E>) -> Result<Node, E> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(parse))
+        .unwrap_or_else(|_| Ok(plain(text)))
+}
+
+/// `text` as one paragraph with no markup.
+fn plain(text: &str) -> Node {
+    let last_line = text.rsplit('\n').next().unwrap_or_default();
+    let position = Some(Position {
+        start: Point::new(1, 1, 0),
+        end: Point::new(
+            text.matches('\n').count() + 1,
+            last_line.chars().count() + 1,
+            text.len(),
+        ),
+    });
+    let words = Node::Text(mdast::Text {
+        value: text.into(),
+        position: position.clone(),
+    });
+    Node::Root(mdast::Root {
+        children: vec![Node::Paragraph(mdast::Paragraph {
+            children: vec![words],
+            position: position.clone(),
+        })],
+        position,
+    })
 }
 
 /// Put the whitespace back in each link's and image's URL that holds a masked destination.
@@ -148,7 +188,7 @@ fn reparse_as_prose(node: &Node, source: &str, options: &ParseOptions) -> Option
     if !may_hold_inline_markup(literal) {
         return None;
     }
-    let Ok(Node::Root(mut root)) = markdown::to_mdast(literal, options) else {
+    let Ok(Node::Root(mut root)) = to_mdast(literal, options) else {
         return None;
     };
     let [Node::Paragraph(paragraph)] = root.children.as_mut_slice() else {
@@ -433,7 +473,14 @@ fn merge_children_with_mark(
     let mut merged_marks = Vec::new();
     let mut merged_source_segments = Vec::new();
 
-    for group in inline_groups(children) {
+    // Trek: tags left as they are past the limit carry no text, so only their marks are lost.
+    cx.mark_depth += 1;
+    let groups = if cx.mark_depth > depth::MAX_NODES {
+        children.iter().map(InlineGroup::Node).collect()
+    } else {
+        inline_groups(children)
+    };
+    for group in groups {
         let mut child_paragraph = Paragraph::default();
         let child_text = match group {
             InlineGroup::Node(child) => parse_paragraph(source, &mut child_paragraph, child, cx),
@@ -494,6 +541,7 @@ fn merge_children_with_mark(
             }
         }
     }
+    cx.mark_depth -= 1;
 
     push_merged(
         paragraph,
@@ -1007,11 +1055,12 @@ fn ast_to_document(source: &str, root: mdast::Node, cx: &mut NodeContext) -> Par
         _ => panic!("expected root node"),
     };
 
-    let blocks = root
+    let mut blocks: Vec<BlockNode> = root
         .children
         .into_iter()
         .flat_map(|c| ast_to_nodes(source, c, cx))
         .collect();
+    depth::limit_blocks(&mut blocks);
     ParsedDocument {
         source: source.to_string().into(),
         blocks: Arc::new(blocks),

@@ -68,6 +68,10 @@ pub fn reset_ahead(resets_at: Option<i64>, now: i64, tries: u32) -> Option<i64> 
     })
 }
 
+/// How full a window may be (percent) for a reading to show that a limit met since has reset.
+/// Nearer the limit it may only be a reading that lags behind, or the turn that wrapped up early.
+pub const RESET_BELOW: f32 = 90.0;
+
 /// What a resume sends when the user queued nothing of their own.
 pub const CONTINUE: &str = "Continue where you left off.";
 
@@ -155,6 +159,13 @@ pub struct Pause {
     /// Offline: how many times in this outage the provider's server answered that it can't.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub served: u32,
+    /// The agent's usage, read since, shows the limit reset ahead of time, and no resume was
+    /// asked for: the thread can go on whenever the user says. `resets_at` is gone then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleared: bool,
+    /// Cleared: when the limit was to reset. The pause ends then by itself, as it would have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifts_at: Option<i64>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -181,6 +192,8 @@ impl Pause {
             offline: false,
             unheard: None,
             served: 0,
+            cleared: false,
+            lifts_at: None,
         }
     }
 
@@ -201,12 +214,22 @@ impl Pause {
 
     /// When the pause is over: at its resume, or (nothing scheduled) once the limit has reset.
     pub fn ends_at(&self) -> Option<i64> {
-        self.resume_at().or(self.resets_at)
+        self.resume_at().or(self.resets_at).or(self.lifts_at)
     }
 
     /// The limit has reset by `now` (a pause with no reset time lasts until the user acts).
     pub fn is_over(&self, now: i64) -> bool {
         self.ends_at().is_some_and(|at| at <= now)
+    }
+
+    /// Whether a usage reading asked for at `asked` is news of this limit: asked for after it was
+    /// hit, and, where resumes met the limit again though a reading showed room, a while after.
+    pub fn outdated_by(&self, asked: i64) -> bool {
+        let wait = match self.tries {
+            0 => 0,
+            n => late_retry(n - 1),
+        };
+        asked > self.since + wait
     }
 
     /// What goes out at the resume, in order: what was queued (what agents sent as one message,
@@ -289,6 +312,17 @@ mod tests {
             .push(Queued::new("second", vec!["/tmp/a.png".into()]));
         let texts: Vec<String> = p.messages().into_iter().map(|q| q.text).collect();
         assert_eq!(texts, ["first", "second"]);
+    }
+
+    #[test]
+    fn a_reading_counts_when_asked_for_after_the_limit() {
+        let mut p = pause(Some(10_000_000), true);
+        p.since = 1_000;
+        assert!(!p.outdated_by(999) && !p.outdated_by(1_000) && p.outdated_by(1_001));
+        // A resume that met the limit again: readings showed room that wasn't there.
+        p.tries = 1;
+        assert!(!p.outdated_by(1_001) && p.outdated_by(1_001 + LATE_RESET_RETRY_MS));
+        assert!(!serde_json::to_string(&p).unwrap().contains("cleared"));
     }
 
     #[test]

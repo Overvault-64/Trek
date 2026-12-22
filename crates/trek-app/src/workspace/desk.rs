@@ -1,4 +1,4 @@
-//! What a bot is given of its owner's professional presence (`trek_core::desk`, docs/pr-desk.md):
+//! What the Career template gives a bot of its owner's (`trek_core::desk`, docs/career.md):
 //! the CV and drafts, their GitHub profile, and looking for work. This is the workspace's part:
 //!
 //! - a call over Trek's channel ([`Workspace::desk_call`]), answered for a bot that was given that
@@ -287,6 +287,33 @@ impl Workspace {
     /// Whether a bot with `access` is held, whatever its own level says ([`holds`]).
     pub fn bot_held(&self, access: &Access) -> bool {
         holds(access, |name| self.connection_kind(name))
+    }
+
+    /// What a bot with `access` is told before what it's asked, about whose words it reads and
+    /// where its facts come from.
+    pub(super) fn bot_told(&self, access: &Access) -> &'static str {
+        match (desk::any(access), self.bot_held(access)) {
+            (true, _) => desk::HOW,
+            (false, true) => desk::MAIL_HOW,
+            _ => "",
+        }
+    }
+
+    /// Bots from before there was a Career template keep what they had of it: also those with
+    /// everything turned off now, whose CV or drafts are still here.
+    pub(super) fn bots_know_career(&mut self) {
+        let mut changed = false;
+        for b in self.bots.bots.iter_mut() {
+            let Some(t) = b.trek.as_mut().filter(|t| !t.career) else {
+                continue;
+            };
+            if t.has_career() || store::folder(&b.id).is_dir() {
+                (t.career, changed) = (true, true);
+            }
+        }
+        if changed {
+            self.bots_save();
+        }
     }
 
     /// The level a bot with `access` runs at.
@@ -651,9 +678,14 @@ impl Workspace {
     /// and none where the owner switched searching off.
     pub fn bot_mailboxes(&self, id: &str) -> Vec<String> {
         let given = (self.bot(id)).and_then(|b| b.trek.as_ref()?.access.as_ref());
-        let Some(access) = given.filter(|_| self.staff().lead.as_deref() != Some(id)) else {
-            return vec![];
-        };
+        match given.filter(|_| self.staff().lead.as_deref() != Some(id)) {
+            Some(access) => self.mailboxes_in(access),
+            None => vec![],
+        }
+    }
+
+    /// The mailboxes among what `access` gives that Trek can look in: on, and with their search.
+    pub fn mailboxes_in(&self, access: &trek_core::bots::access::Access) -> Vec<String> {
         (self.settings.tools.mcp_servers.iter())
             .filter(|s| s.is_http() && self.for_agents(s))
             .filter(|s| self.connection_kind(&s.name) == Some(mail::KIND))
@@ -712,6 +744,7 @@ impl Workspace {
             return;
         }
         t.weekly = on.then(|| Weekly::from(now_ms()));
+        t.career = true;
         self.bots_save();
         let said = match on {
             true => "Turned its weekly check on",
@@ -754,7 +787,7 @@ impl Workspace {
 
 #[cfg(feature = "shots")]
 impl Workspace {
-    /// `bots desk <what>`: the demo's Juniper with its owner's professional presence, all of it
+    /// `bots desk <what>`: the demo's Juniper with its owner's career, all of it
     /// made up, on a made-up GitHub.
     /// - `demo`: given the CV, the profile and looking for jobs, with a CV, drafts and two jobs.
     ///   `bare`: given the CV alone, with none added, and no `gh` here.

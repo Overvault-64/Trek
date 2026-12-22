@@ -15,7 +15,7 @@
 //! `send <prompt>`, `attach <path>[|<path>…]` (into the main composer, as a drop: images as thumbnails, other files as tiles), `note text <markdown>|image <path>…|mode write|split|preview` (Notes; see `run`), `project <folder>` (added, and a draft in it), `diff` (the latest turn's changes in the Git tool),
 //! `pair` (a pairing code, its link written to `pair.txt`), `pair-phone [name]|leave` (a stand-in iPhone paired over the protocol, connected or gone), `heic-demo` (an iPhone photo made by the system's codec, attached), `open-link <trek:// link>` (as the system hands Trek one), `file <path> [contains <text>]` and `private <path>` (in the data folder unless absolute, `*name` for a name's end: there, holding `text`, and readable by the user alone), `second-launch <arg>` (Windows: Trek started again, handing `arg` over), `keep-working` / `show-main` (the windows closed with an agent at work, and the main one back), `freeze <seconds>` / `freeze told [n]` (the main thread held as a freeze holds it; the freeze watch told it, with a stacks file on a Mac), `close-main` (Windows: the close button's own path, with Keep Trek in the tray on), `badge <n>[+]` (the count on the app's icon), `count-all <id> <n>[+]` (`count` over every window), `tray off|on|<state>` (the system's tray or menu bar icon), `programs <name> <n>[+]` / `programs-ended` (programs running under Trek, then gone), `console-windows mark|new <n>` (Windows: console windows on screen), `native` (not translated or emulated), `banners mark|new <n>[+]` (Windows: banners in the notification center), `renders mark|<view> <n>+|<n>-|<=<view>…` (how often views drew, and frames no view drew for, `live`), `housekeeping hold|on` (the workspace's once-a-minute round held off, for at most 30 s, while renders are counted, or let run), `within <id>[*] <id>` (inside another, as drawn), `banner-permission off|restore` and `file-app <ext> on|off` (Windows: Trek's switch in the notification settings; a default app of the check's own), `cloud-file <abs-path> <text>|fetched <n>[+]|away|off` (Windows: a file that lives only in the cloud, from a sync provider of the check's own), `editor has <text>|note <text>` (the file in front shows it; the preview in front says it), `photos open|shown <0|1>|close` (Mac: the system's Photos picker as the + menu opens it, a sheet on the window), `bonjour on|found|off` (the phone server announced through the system's responder, under a name of the check's own, and found as a phone finds it), `programs-stop`, `motion on|system` (animations whatever the system asks, or back to its setting), `signed-out` (`gh`, as Trek starts it, has no login: a capture run never acts as the user), `self-contained` (no runtime from elsewhere loaded), `browser crash` / `browser expect crashed|failed[:<address>]|loaded|why:<word>|asked:<part>|nowhere:<part>|text-lacks:<words>|picking|heard:<answer>|picked:none|<part>…` (the page's process ended; the tab as the panel has it, and the reason Trek's page gives; what the bar asks, what any tab shows or holds, and the element picker; `browser` in `async fn browser`), `browser ask clear` / `browser composer-clear`, `pair-phone upload <name>` (the stand-in sends a file up), `push on|test|alert`, `push-to <port>` (every phone note, to a stand-in for ntfy on this computer), `new` (⌘N), `settled [on|off]`,
 //! `glass on|off`, `tint <0.2–0.95>`, `theme night|paper`, `title <text>` (renames the thread on screen), `dress <Agent>|<Fast model>|<Deep model>` or `dress off` (the mock agent under other names, for marketing frames of a whole window; captioned as examples wherever they're shown), `tools on|off|git|explorer|terminal|browser|sidechat|simulator`,
-//! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `server-ask-demo [always|form]` (a remote server's question before it does something), `server-call <connection> <tool> <json>` (an agent's call to a connection of the profile, its answer in `server-call.json`), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `shop-demo` (an agent's `checkout_handoff`, for its card: Shop turned on, with a stand-in at `TREK_SHOP_MCP_URL`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|clear` (an update staged, for the updater's states with work running), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
+//! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `server-ask-demo [always|form]` (a remote server's question before it does something), `server-call <connection> <tool> <json>` (an agent's call to a connection of the profile, its answer in `server-call.json`), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `shop-demo` (an agent's `checkout_handoff`, for its card: Shop turned on, with a stand-in at `TREK_SHOP_MCP_URL`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|clear` (an update staged, for the updater's states with work running), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `workers-demo <state>` (made-up sub-agents and background work for it, for the sidebar's card), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
 //! `wait <ms>` or `wait idle|permission|question|plan [cap ms]`, `wait file <path> [cap ms]` (until the app has written it), `wait formatted [cap ms]` (until Format Document's formatter has answered), `record <name> <ms> [fps]` (frames
 //! to `<name>.frames/` plus `<name>.ffconcat` for ffmpeg's concat demuxer; `record stop`, `record wait`),
 //! `editor on|off|root|view|panel|chat|ai|open …` (Trek IDE; see `run`), `terminal feed <text>|link <n>`
@@ -3071,6 +3071,9 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     if verb == "resume-demo" {
         return resume_demo(ws, arg, cx);
     }
+    if verb == "workers-demo" {
+        return workers_demo(ws, arg, cx);
+    }
     if verb == "secret-demo" {
         return secret_demo(ws, cx);
     }
@@ -4679,14 +4682,11 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     // signed out, its sign-in opened in the terminal dock as Settings' Sign in opens it (the capture
     // run starts no program); then, as the probe Trek's recheck starts would find it, signed in. The
     // recheck loop is Trek's own: within seconds a toast, the dock's strip and Settings' row say so.
-    if verb == "sign-in-demo" {
+    // (`sign-in-demo claude-code|codex`, a thread whose turn failed on a lost login, is below.)
+    if verb == "sign-in-demo" && matches!(arg, "start" | "done") {
         use trek_core::AgentId;
         use trek_core::detect::{Availability, DetectedAgent};
-        let signed_out = match arg {
-            "start" => true,
-            "done" => false,
-            _ => anyhow::bail!("sign-in-demo start|done"),
-        };
+        let signed_out = arg == "start";
         ws.update(cx, |ws, cx| {
             if signed_out {
                 ws.agents.retain(|a| a.agent != AgentId::Droid);
@@ -5760,8 +5760,31 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             // stages and runs nothing.
             ("setup-demo", mode) => {
                 ws.no_agent_demo = mode != "off";
+                // `signed-out`: Claude Code found but signed out, as a real one that says so.
+                if mode == "signed-out" {
+                    ws.agents
+                        .retain(|a| a.agent != trek_core::AgentId::ClaudeCode);
+                    ws.agents.push(trek_core::detect::DetectedAgent {
+                        agent: trek_core::AgentId::ClaudeCode,
+                        name: "Claude Code".into(),
+                        path: None,
+                        version: None,
+                        availability: trek_core::detect::Availability::NeedsLogin,
+                        models: vec![],
+                        install_hint: None,
+                    });
+                }
+                // `others`: with the other ways to start shown.
+                ws.connect_others = mode == "others";
                 ws.connect = match mode {
-                    "no-agent" | "off" => None,
+                    "no-agent" | "signed-out" | "others" | "off" => None,
+                    // "Start free" waiting on the browser.
+                    "free" => Some(crate::setup::Connect {
+                        agent: crate::setup::free_agent(),
+                        stage: crate::setup::Stage::SigningIn,
+                        line: String::new(),
+                        url: Some("https://openrouter.ai/auth".into()),
+                    }),
                     "failed" => Some(crate::setup::Connect {
                         agent: trek_core::AgentId::ClaudeCode,
                         stage: crate::setup::Stage::Failed(
@@ -5770,13 +5793,18 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                         line: String::new(),
                         url: None,
                     }),
-                    other => anyhow::bail!("setup-demo {other}: no-agent|failed|off"),
+                    other => anyhow::bail!(
+                        "setup-demo {other}: no-agent|signed-out|others|free|failed|off"
+                    ),
                 };
                 if mode != "off" {
                     ws.new_thread(cx);
                 }
                 cx.notify();
             }
+            // A thread on Claude Code (`sign-in-demo claude-code`, or `codex`) whose turn failed
+            // because its login is gone, as the agent says it: its Sign in button. Nothing runs.
+            ("sign-in-demo", key) => ws.sign_in_demo(&trek_core::AgentId::from_key(key), cx)?,
             // A feature's permissions asked for in context, as its first use asks
             // (`ask computer-use|dictation|banners|protected-folder`; `ask off` puts it away).
             // `ask off` also gives back what the permissions really are.
@@ -6873,7 +6901,7 @@ fn accounts_demo(ws: &Entity<Workspace>, cx: &mut App) {
 /// `pr-demo <state>`: a PR/release card with made-up contents appended to the thread on
 /// screen (`pr_card::demo`), so its states can be shot without a real `gh`. States: open,
 /// creating, pushing, opening, fetching, checking, conflicted, resolving, resolved, ready,
-/// merging, merged, closed, failed, release, release-published, release-failed, run,
+/// cancelled (its checks were), merging, merged, closed, failed, release, release-published, release-failed, run,
 /// run-running, run-passed, run-failed.
 fn pr_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) {
     ws.update(cx, |ws, cx| {
@@ -7063,8 +7091,9 @@ fn import_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
 /// `checks-demo <state>`: the thread on screen has a pull request whose checks say `state`, from a
 /// made-up `gh` in the disposable data folder, so the real look, the row, the bar, the card and
 /// Send to agent can be seen with nothing going to GitHub. States: failed, failed-more (another
-/// check fails on the commit), again (a new commit fails, each time), pending, passing, auto (the project
-/// sends by itself), off (it doesn't), offline.
+/// check fails on the commit), again (a new commit fails, each time), cancelled (the run was, its
+/// summary failing), cancelled-failed (after a check had failed), pending, passing, auto (the
+/// project sends by itself), off (it doesn't), offline.
 fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Result<()> {
     let dir = trek_core::paths::data_dir().join("checks-demo");
     std::fs::create_dir_all(&dir)?;
@@ -7089,7 +7118,32 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
         "__typename": "CheckRun", "name": "test (macos)", "status": "IN_PROGRESS", "conclusion": "",
         "detailsUrl": "https://github.com/acme/web/actions/runs/1002/job/3",
     });
+    // A check of a run that was cancelled, with when it began and ended.
+    let stopped = |name: &str, conclusion: &str, job: u32, from: &str, to: &str| {
+        serde_json::json!({
+            "__typename": "CheckRun", "name": name, "workflowName": "CI", "status": "COMPLETED",
+            "conclusion": conclusion,
+            "startedAt": format!("2026-11-05T{from}Z"), "completedAt": format!("2026-11-05T{to}Z"),
+            "detailsUrl": format!("https://github.com/acme/web/actions/runs/1003/job/{job}"),
+        })
+    };
     let (oid, checks) = match arg {
+        "cancelled" | "cancelled-failed" => {
+            let lint = if arg == "cancelled" {
+                "SUCCESS"
+            } else {
+                "FAILURE"
+            };
+            (
+                oid_after,
+                vec![
+                    stopped("clippy", lint, 1, "10:00:00", "10:04:00"),
+                    stopped("test (macos)", "CANCELLED", 2, "10:00:00", "10:09:30"),
+                    stopped("test (windows)", "CANCELLED", 3, "10:00:00", "10:09:35"),
+                    stopped("CI result", "FAILURE", 4, "10:09:47", "10:09:51"),
+                ],
+            )
+        }
         "failed-more" => (
             "abc1234",
             vec![
@@ -7143,12 +7197,12 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
     )?;
     let script = if cfg!(windows) {
         format!(
-            "@echo off\r\nset \"dir={}\"\r\nif exist \"%dir%\\offline\" (\r\n  echo error connecting to api.github.com 1>&2\r\n  exit /b 1\r\n)\r\nif \"%~1 %~2\"==\"pr view\" type \"%dir%\\view.json\"\r\nif \"%~1 %~2\"==\"run view\" type \"%dir%\\log.txt\"\r\nif \"%~1 %~2\"==\"api rate_limit\" type \"%dir%\\rate_limit.json\"\r\nif \"%~1 %~2\"==\"pr merge\" copy /y \"%dir%\\merged.json\" \"%dir%\\view.json\" >nul\r\n",
+            "@echo off\r\nset \"dir={}\"\r\nif exist \"%dir%\\offline\" (\r\n  echo error connecting to api.github.com 1>&2\r\n  exit /b 1\r\n)\r\nif \"%~1 %~2\"==\"pr view\" type \"%dir%\\view.json\"\r\nif \"%~1 %~2\"==\"run view\" type \"%dir%\\log.txt\"\r\nif \"%~1 %~3\"==\"api --hostname\" echo The run was canceled by @someone.\r\nif \"%~1 %~2\"==\"api rate_limit\" type \"%dir%\\rate_limit.json\"\r\nif \"%~1 %~2\"==\"pr merge\" copy /y \"%dir%\\merged.json\" \"%dir%\\view.json\" >nul\r\n",
             dir.display()
         )
     } else {
         format!(
-            "#!/bin/sh\ndir='{}'\nif [ -e \"$dir/offline\" ]; then echo 'error connecting to api.github.com' >&2; exit 1; fi\ncase \"$1 $2\" in\n  'pr view') cat \"$dir/view.json\" ;;\n  'run view') cat \"$dir/log.txt\" ;;\n  'api rate_limit') cat \"$dir/rate_limit.json\" ;;\n  'pr merge') cp \"$dir/merged.json\" \"$dir/view.json\" ;;\nesac\n",
+            "#!/bin/sh\ndir='{}'\nif [ -e \"$dir/offline\" ]; then echo 'error connecting to api.github.com' >&2; exit 1; fi\ncase \"$1 $2\" in\n  'pr view') cat \"$dir/view.json\" ;;\n  'run view') cat \"$dir/log.txt\" ;;\n  api\\ *annotations) echo 'The run was canceled by @someone.' ;;\n  'api rate_limit') cat \"$dir/rate_limit.json\" ;;\n  'pr merge') cp \"$dir/merged.json\" \"$dir/view.json\" ;;\nesac\n",
             dir.display()
         )
     };
@@ -7585,6 +7639,22 @@ fn privacy_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resu
             "privacy-demo card|totals|feedback|nokey|failed|sent"
         )),
     })?
+}
+
+/// `workers-demo <state>`: the thread on screen with made-up sub-agents and background work, for
+/// the sidebar's card (`workspace::workers_demo::STATES`; `clear` takes them away).
+fn workers_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Result<()> {
+    ws.update(cx, |ws, cx| {
+        let Route::Thread(id) = ws.route.clone() else {
+            anyhow::bail!("workers-demo: no thread on screen");
+        };
+        anyhow::ensure!(
+            ws.workers_demo(&id, arg.trim(), cx),
+            "workers-demo: unknown state {arg:?} ({})",
+            crate::workspace::workers_demo::STATES.join("|")
+        );
+        Ok(())
+    })
 }
 
 /// `resume-demo resuming|failed|offered|waiting`: the thread on screen's offer in that state, for

@@ -10,6 +10,7 @@
 
 use crate::paper::Frame;
 use crate::scale::{radius, text};
+use crate::ui::Tip as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -251,12 +252,7 @@ fn tile_width(frame: &Frame) -> f32 {
 
 /// Paper's mark, for the card and Settings.
 pub fn logo(size: f32, cx: &App) -> AnyElement {
-    let theme = if cx.theme().mode.is_dark() {
-        "dark"
-    } else {
-        "light"
-    };
-    img(SharedString::from(format!("logos/{theme}/paper.png")))
+    img(crate::ui::logo_file(cx.theme().mode.is_dark(), "paper"))
         .size(px(size))
         .flex_none()
         .into_any_element()
@@ -264,6 +260,16 @@ pub fn logo(size: f32, cx: &App) -> AnyElement {
 
 /// The card for transcript item `ix`.
 pub fn card(ix: usize, card: &Card, cx: &App) -> AnyElement {
+    card_missing(ix, card, &[], cx)
+}
+
+/// `card`, with why each frame's picture isn't here, for one on another machine.
+pub(crate) fn card_missing(
+    ix: usize,
+    card: &Card,
+    missing: &[Option<crate::there::Missing>],
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let dark = theme.mode.is_dark();
     let fg = theme.foreground;
@@ -332,8 +338,10 @@ pub fn card(ix: usize, card: &Card, cx: &App) -> AnyElement {
             .and_then(|s| shots.iter().position(|p| p == s))
             .unwrap_or(0);
         let all = shots.clone();
+        let missing = missing.get(n).cloned().flatten();
         let picture = div()
             .id(SharedString::from(format!("paper-frame-{ix}-{n}")))
+            .test_support()
             .w(px(width))
             .h(px(SHOT_H))
             .flex()
@@ -357,11 +365,20 @@ pub fn card(ix: usize, card: &Card, cx: &App) -> AnyElement {
                         crate::image_preview::open(all.clone(), at, window, cx)
                     }),
                 // No picture (yet): the frame's own shape, empty.
-                None => el.child(
-                    Icon::new(crate::assets::Lucide::Image)
+                None => el
+                    .child(
+                        Icon::new(match missing {
+                            Some(_) => crate::assets::Lucide::ImageOff,
+                            None => crate::assets::Lucide::Image,
+                        })
                         .size(px(16.))
                         .text_color(muted.opacity(if waiting { 0.9 } else { 0.5 })),
-                ),
+                    )
+                    .when_some(missing, |el, missing| {
+                        el.cursor_pointer()
+                            .tip(missing.says())
+                            .on_click(move |_, _, cx| missing.try_again(cx))
+                    }),
             });
         v_flex()
             .w(px(width))

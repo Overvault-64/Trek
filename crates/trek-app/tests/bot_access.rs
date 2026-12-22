@@ -383,7 +383,7 @@ fn several_accounts_of_one_kind_are_given_one_by_one_or_all_at_once() {
         trek.update(cx, |ws, cx| ws.bot_set_access(&bot, access, cx));
         assert_eq!(given(&trek, cx), ["gmail", "gmail-work"]);
 
-        // Neither sends, and there's no card to say yes to (docs/pr-desk.md).
+        // Neither sends, and there's no card to say yes to (docs/career.md).
         let refused = off_thread(cx, send("gmail-work")).await.unwrap_err();
         assert!(refused.contains("write drafts, nothing more"), "{refused}");
         assert!(trek.read(cx, |ws, _| ws.live[&thread].permissions.is_empty()));

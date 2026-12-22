@@ -92,6 +92,7 @@ pub mod tabs;
 pub mod terminal_dock;
 pub mod test_display;
 pub mod themes;
+pub mod there;
 pub mod thread_menu;
 pub mod thread_view;
 pub mod thread_window;
@@ -256,6 +257,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-quit"), Quit),
             ],
             disabled: false,
+            window_menu: false,
         },
         Menu {
             name: t!("menu-file").into(),
@@ -264,6 +266,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-open-folder"), OpenFolder),
             ],
             disabled: false,
+            window_menu: false,
         },
         Menu {
             name: t!("menu-thread").into(),
@@ -285,6 +288,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-stop-agent"), Interrupt),
             ],
             disabled: false,
+            window_menu: false,
         },
         Menu {
             name: t!("menu-view").into(),
@@ -302,6 +306,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-actual-size"), ResetZoom),
             ],
             disabled: false,
+            window_menu: false,
         },
         Menu {
             name: t!("menu-window").into(),
@@ -310,11 +315,13 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action(t!("menu-close-window"), CloseWindow),
             ],
             disabled: false,
+            window_menu: true,
         },
         Menu {
             name: t!("menu-help").into(),
             items: vec![MenuItem::action(t!("menu-send-feedback"), SendFeedback)],
             disabled: false,
+            window_menu: false,
         },
     ]
 }
@@ -618,6 +625,29 @@ fn in_main(
 
 #[cfg(test)]
 mod tests {
+    /// macOS lists open windows in the menu marked as the Window menu, whatever it's called in
+    /// the language shown.
+    #[test]
+    fn one_menu_is_the_window_menu_in_any_language() {
+        trek_i18n::test::preview(true);
+        for code in ["en", "ja"] {
+            trek_i18n::set(trek_i18n::by_code(code).unwrap());
+            let marked: Vec<_> = super::menus()
+                .into_iter()
+                .filter(|m| m.window_menu)
+                .map(|m| m.name.to_string())
+                .collect();
+            assert_eq!(marked, vec![trek_i18n::t!("menu-window")], "{code}");
+        }
+        assert_ne!(
+            trek_i18n::t!("menu-window"),
+            "Window",
+            "Japanese names it otherwise"
+        );
+        trek_i18n::set(trek_i18n::english());
+        trek_i18n::test::preview(false);
+    }
+
     #[test]
     fn only_trek_real_agents_1_asks_a_capture_run_for_the_real_agents() {
         use std::ffi::OsStr;

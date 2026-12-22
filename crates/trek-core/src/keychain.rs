@@ -13,21 +13,19 @@
 //! goes to the next free slot of that name ([`slot_account`]), created by this Trek and readable
 //! by it from then on; reads take the first slot that reads.
 //!
-//! Every build has a code signature of its own (Trek is signed without an Apple team, so macOS
-//! ties each item to the exact build that saved it: its partition is `cdhash:…`), which made
-//! every update, and every switch between nightly and stable, lock all of Trek's secrets: MCP
-//! sign-ins read as missing and had to be made again. So on macOS an MCP connection's
-//! credentials ([`follows_builds`]: its sign-in, its tokens, the OAuth client it signs in with)
-//! are kept under [`SHARED_SERVICE`] instead, saved and read through Apple's `/usr/bin/security`
-//! tool: the item belongs to that tool (partition `apple-tool:`), and every build of Trek reads it
-//! through the tool without a prompt, as command-line tools keep their sign-ins. A value only an
-//! older build saved under [`SERVICE`] moves over the first time it reads (quietly when it can,
-//! else after Allow access).
+//! Trek's releases, beta and stable alike, are signed with its Developer ID, so to the Keychain
+//! each is the same app: what one saved, the next reads quietly, update after update. Only a
+//! build signed some other way (a local one, or one from before the Developer ID) finds them
+//! locked, and asks for nothing until the user allows it.
 //!
-//! Everything else stays tied to the build, out of other programs' reach: AI providers' API keys
-//! (one Allow access after each update), agents' and bots' secrets, and the keys that guard the
-//! Browser's saved passwords, passkeys and plugin permissions. The shared stores refuse those
-//! names outright, and one a build of this change had put there moves back ([`reclaim_in`]).
+//! Every secret is kept under [`SERVICE`]: AI providers' API keys, an MCP connection's
+//! credentials ([`is_mcp`]: its sign-in, its tokens, the OAuth client it signs in with), agents'
+//! and bots' secrets, and the keys that guard the Browser's saved passwords, passkeys and plugin
+//! permissions. Builds 0.4.79 to 0.4.82 kept a connection's credentials under [`SHARED_SERVICE`]
+//! instead. A release moves what's still there into [`SERVICE`] as it starts ([`move_in_from`]),
+//! item by item, each one deleted there only once it reads back here; one that can't move yet
+//! stays whole and is read from there until it does. A build signed some other way reads them
+//! where they are and moves nothing ([`moves`]). Trek saves nothing new there.
 //!
 //! What Trek checks its own files and grants by ([`guards`]) is kept apart from all of that on a
 //! released macOS build: in the data protection keychain, where macOS lets only a program with
@@ -35,12 +33,13 @@
 //! another program can't read an item, but it can put other data in it or delete it without being
 //! asked, so a check kept there holds only against what doesn't try.
 //!
-//! Windows' Credential Manager and Linux's secret service never prompt: there a read is a read,
-//! and any program of the same user may read and write what Trek keeps. An isolated process (tests, the verify app) keeps everything in memory and never reaches the
-//! user's store.
+//! Windows' Credential Manager and Linux's secret service never prompt: there a read is a read.
+//! They have one store each, and nothing to move. An isolated process (tests, the verify app)
+//! keeps everything in memory and never reaches the user's store (the verify app may be given
+//! services of its own: `test_stores`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 pub mod copy;
 pub mod later;
@@ -82,29 +81,18 @@ pub const SERVICE: &str = "dev.trek.Trek";
 /// and removing an account nothing wrote does nothing.
 pub const BROWSER_PASSWORDS_KEY: &str = "browser passwords key";
 
-/// The service of the secrets every build of Trek reads (macOS): saved through `/usr/bin/security`.
+/// Where builds 0.4.79 to 0.4.82 kept an MCP connection's credentials (macOS). Only read now, for
+/// what's there to move into [`SERVICE`].
 pub const SHARED_SERVICE: &str = "dev.trek.Trek.shared";
 
 /// The names of an MCP connection's credentials: its sign-in (in parts), its header and
 /// environment tokens, and the secret of the OAuth client it signs in with.
-pub const SHARED_PREFIXES: &[&str] = &["mcp-oauth:", "mcp-header:", "mcp-env:", "oauth-client:"];
+pub const MCP_PREFIXES: &[&str] = &["mcp-oauth:", "mcp-header:", "mcp-env:", "oauth-client:"];
 
-/// Names that never go where every build reads, whatever [`SHARED_PREFIXES`] comes to say: any
-/// program the user runs, an agent's shell included, can read the shared store through
-/// `/usr/bin/security`. They are
-/// the secrets agents name by reference (`ref:`, for `keychain://NAME`), the tokens Trek holds
-/// for secret and payment providers (`provider-token:`: a 1Password service account,
-/// `BWS_ACCESS_TOKEN`, Link's and Shop's sign-ins) and the audit log's chain hash (`audit:`).
-pub const BUILD_ONLY_PREFIXES: &[&str] = &["ref:", "provider-token:", "audit:"];
-
-/// Whether `account` is kept where every build of Trek reads it: only an MCP connection's
-/// credentials ([`SHARED_PREFIXES`]), and never a name in [`BUILD_ONLY_PREFIXES`]. An AI
-/// provider's API key, an agent's or a bot's secret, a secret reference's value, a provider's
-/// token and the keys that guard the Browser's saved passwords, passkeys or plugin permissions
-/// stay with the build that saved them.
-pub fn follows_builds(account: &str) -> bool {
-    SHARED_PREFIXES.iter().any(|p| account.starts_with(p))
-        && !BUILD_ONLY_PREFIXES.iter().any(|p| account.starts_with(p))
+/// Whether `account` is one of an MCP connection's credentials ([`MCP_PREFIXES`]), not an AI
+/// provider's key or any other secret.
+pub fn is_mcp(account: &str) -> bool {
+    MCP_PREFIXES.iter().any(|p| account.starts_with(p))
 }
 
 /// Whether `account` is something Trek checks its own files, grants or limits by, rather than a
@@ -291,85 +279,193 @@ fn clear_slots(store: &dyn Store, account: &str, value: &str) -> Vec<String> {
         .collect()
 }
 
-// ---------- one store every build reads, over the build's own ----------
+// ---------- what builds 0.4.79 to 0.4.82 kept apart, moved into the build's own ----------
 
-/// Read `account` from `shared` (every build's), else from `own` (where builds before it saved
-/// it, each its own): a value found there moves over to `shared`, so the next read, by this
-/// build or any later one, is quiet. `Ask` lets macOS ask only for an `own` item that's locked.
-pub fn read_layered(shared: &dyn Store, own: &dyn Store, account: &str, access: Access) -> Lookup {
-    if !follows_builds(account) {
-        return read_in(own, account, access);
-    }
-    if let Read::Value(v) = shared.read(account, Access::Quiet)
-        && !v.is_empty()
-    {
-        return Lookup::Found(v);
-    }
-    let found = read_in(own, account, access);
-    if let Lookup::Found(v) = &found {
-        match shared.add(account, v) {
-            // Its old items go: the one that holds it now is every build's.
-            Ok(()) => delete_in(own, account),
-            Err(e) => tracing::warn!("couldn't keep {account} for every build of Trek: {e:#}"),
-        }
-    }
-    found
+/// What [`move_in_from`] did, and what's known since of what's still in the older store.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Moved {
+    /// Items now kept in the build's own store, and gone from the older one.
+    pub moved: usize,
+    /// Names still in the older store: read from there until a later try moves them.
+    pub left: BTreeSet<String>,
+    /// Whether the older store said what it holds. Until it does, nothing is read from there,
+    /// and what's there stays whole for a later try.
+    pub listed: bool,
 }
 
-/// Save `value` as `account` in `shared`; what older builds kept of it under their own goes.
-pub fn write_layered(
-    shared: &dyn Store,
-    own: &dyn Store,
-    account: &str,
-    value: &str,
-) -> anyhow::Result<()> {
-    anyhow::ensure!(follows_builds(account), "{account} stays with this build");
-    shared.add(account, value)?;
-    if own
-        .accounts()
-        .is_none_or(|a| (0..SLOTS).any(|n| a.contains(&slot_account(account, n))))
-    {
-        delete_in(own, account);
+impl Moved {
+    /// Whether `account`, a connection's, is still in the older store, as far as it said.
+    pub fn holds(&self, account: &str) -> bool {
+        is_mcp(account) && self.left.contains(account)
     }
-    Ok(())
+
+    /// Whether `account`, a connection's, may be in the older store unseen: it couldn't say what
+    /// it holds.
+    pub fn unseen(&self, account: &str) -> bool {
+        is_mcp(account) && !self.listed
+    }
+
+    /// `account` isn't to be looked for in the older store again this run.
+    pub fn settle(&mut self, account: &str) {
+        self.left.remove(account);
+    }
 }
 
-/// Delete `account` from both; a locked item an older build saved stays (it reads as locked).
-pub fn delete_layered(shared: &dyn Store, own: &dyn Store, account: &str) {
-    let _ = shared.delete(account);
-    delete_in(own, account);
+/// What `old` holds of a connection's credentials ([`is_mcp`]), all of it left where it is: what
+/// a build that doesn't move them ([`moves`]) reads from there.
+pub fn left_in(old: &dyn Store) -> Moved {
+    match old.accounts() {
+        Some(names) => Moved {
+            left: names.into_iter().filter(|a| is_mcp(a)).collect(),
+            listed: true,
+            ..Moved::default()
+        },
+        None => Moved::default(),
+    }
 }
 
-/// Move back to `own` what `shared` holds that doesn't [`follows_builds`] (a provider's API key,
-/// say, which a build of this change, before it was narrowed, kept for every build): the build's
-/// own copy wins when one reads, else the shared one is saved as the build's own. Each goes from
-/// `shared` once it's safely saved; those that couldn't be saved stay, and are returned.
-pub fn reclaim_in(shared: &dyn Store, own: &dyn Store) -> Vec<String> {
-    let mut stranded = Vec::new();
-    for account in shared.accounts().unwrap_or_default() {
-        if follows_builds(&account) {
-            continue;
-        }
-        let kept = match shared.read(&account, Access::Quiet) {
-            Read::Value(v) if !v.is_empty() => match read_in(own, &account, Access::Quiet) {
-                Lookup::Found(_) => Ok(()),
-                _ => write_in(own, &account, &v),
-            },
-            _ => Ok(()),
+/// Move a connection's credentials ([`is_mcp`]) from `old` into `own`, item by item: each value
+/// is saved in `own` and read back, and only then deleted from `old` ([`settle`]). Anything that
+/// fails leaves the item in `old` as it was, for the next try. Nothing else there is touched.
+pub fn move_in_from(old: &dyn Store, own: &dyn Store) -> Moved {
+    let mut done = left_in(old);
+    for account in std::mem::take(&mut done.left) {
+        let settled = match old.read(&account, Access::Quiet) {
+            Read::Value(v) => settle(old, own, &account, &v).ok(),
+            // Listed and not read (the tool failed, or the item isn't Trek's): it stays.
+            Read::Missing | Read::Locked => None,
         };
-        match kept {
-            Ok(()) => {
-                if let Err(e) = shared.delete(&account) {
-                    tracing::warn!("couldn't take {account} out of every build's store: {e:#}");
+        match settled {
+            Some(Settled {
+                out_of_old: true,
+                holds,
+            }) => done.moved += usize::from(holds.is_some()),
+            _ => {
+                done.left.insert(account);
+            }
+        }
+    }
+    done
+}
+
+/// Read `account` from `own`, or, when `own` has none, from `old`, where the caller knows it may
+/// still be ([`Moved::holds`]): moved into `own` on the way if this build `moves` them. The `bool`
+/// says it's settled, not to be looked for in `old` again this run. `Ask` lets macOS ask only for
+/// an item of `own` that's locked.
+pub fn read_moving(
+    own: &dyn Store,
+    old: &dyn Store,
+    moves: bool,
+    account: &str,
+    access: Access,
+) -> (Lookup, bool) {
+    let found = read_in(own, account, Access::Quiet);
+    if let Lookup::Found(_) = found {
+        return (found, false);
+    }
+    let mut settled = false;
+    if is_mcp(account) {
+        match old.read(account, Access::Quiet) {
+            Read::Missing => settled = true,
+            Read::Locked => {}
+            // Removed since, by this build: it stays removed.
+            Read::Value(_) if !moves && removed_in(own, account) => {}
+            Read::Value(value) if !moves => {
+                if !value.is_empty() {
+                    return (Lookup::Found(value), false);
                 }
             }
-            Err(e) => {
-                tracing::warn!("couldn't move {account} back to this build: {e:#}");
-                stranded.push(account);
-            }
+            Read::Value(value) => match settle(old, own, account, &value) {
+                Ok(done) => {
+                    settled = done.out_of_old;
+                    if let Some(kept) = done.holds {
+                        return (Lookup::Found(kept), settled);
+                    }
+                }
+                Err(_) if value.is_empty() => {}
+                Err(_) => {
+                    tracing::warn!("keychain: one item is still read from the older store");
+                    return (Lookup::Found(value), false);
+                }
+            },
         }
     }
-    stranded
+    let found = match (found, access) {
+        (Lookup::Locked, Access::Ask) => read_in(own, account, Access::Ask),
+        (found, _) => found,
+    };
+    (found, settled)
+}
+
+/// Remove `account` from `own` and from `old`. When `old`'s copy can't go yet, `own` marks it
+/// removed ([`removed_in`]), so it reads as removed and isn't moved back in; a later try takes it
+/// out. Whether it's gone from `old`.
+pub fn remove_from(own: &dyn Store, old: &dyn Store, account: &str) -> bool {
+    delete_in(own, account);
+    if old.delete(account).is_ok() {
+        return true;
+    }
+    tracing::warn!("keychain: an item couldn't be taken out of the older store yet");
+    mark_removed(own, account);
+    false
+}
+
+/// Mark `account` removed in `own` ([`removed_in`]): it reads as removed and isn't moved back in
+/// from the older store, and the move that takes the older copy out takes the mark too.
+pub fn mark_removed(own: &dyn Store, account: &str) {
+    if write_in(own, account, "").is_err() {
+        tracing::warn!("keychain: an item couldn't be marked removed");
+    }
+}
+
+/// What `own` holds of `account` once its value in `old` is settled ([`settle`]), and whether
+/// it's gone from `old`.
+#[derive(Debug, PartialEq, Eq)]
+struct Settled {
+    holds: Option<String>,
+    out_of_old: bool,
+}
+
+/// `value`, read from `old` as `account`, kept in `own`, then deleted from `old`. A value `own`
+/// has had saved since is newer, and the one kept; one removed from `own` since stays removed,
+/// and its mark goes with the older copy. Fails, keeping nothing in `own`, when the value
+/// doesn't read back.
+fn settle(old: &dyn Store, own: &dyn Store, account: &str, value: &str) -> anyhow::Result<Settled> {
+    let removed = removed_in(own, account);
+    let holds = match read_in(own, account, Access::Quiet) {
+        Lookup::Found(newer) => Some(newer),
+        _ if removed || value.is_empty() => None,
+        _ => {
+            write_in(own, account, value)?;
+            if read_in(own, account, Access::Quiet) != Lookup::Found(value.to_string()) {
+                // Nothing of it stays here to be taken for a newer value next time.
+                delete_in(own, account);
+                anyhow::bail!("it didn't read back");
+            }
+            Some(value.to_string())
+        }
+    };
+    let out_of_old = old.delete(account).is_ok();
+    if out_of_old && removed && holds.is_none() {
+        unmark(own, account);
+    }
+    Ok(Settled { holds, out_of_old })
+}
+
+/// Whether `own` marks `account` removed: a slot of it it can read is empty ([`remove_from`]).
+fn removed_in(own: &dyn Store, account: &str) -> bool {
+    present_slots(own, account)
+        .iter()
+        .any(|a| own.read(a, Access::Quiet) == Read::Value(String::new()))
+}
+
+/// Take away `own`'s mark that `account` was removed.
+fn unmark(own: &dyn Store, account: &str) {
+    for a in present_slots(own, account) {
+        if own.read(&a, Access::Quiet) == Read::Value(String::new()) {
+            let _ = own.delete(&a);
+        }
+    }
 }
 
 // ---------- what Trek checks by ----------
@@ -557,30 +653,180 @@ fn noted(account: &str, found: Lookup) -> Lookup {
     found
 }
 
-/// The stores `account` lives in: the build's own, and (on macOS, and in an isolated process
-/// that stands for it) the one every build reads, for an account that [`follows_builds`].
-fn with_stores<T>(account: &str, f: impl FnOnce(&dyn Store, Option<&dyn Store>) -> T) -> T {
-    let own: &dyn Store = if crate::paths::isolated() {
-        &memory::Memory::OWN
-    } else {
-        &platform::Platform(SERVICE)
-    };
+/// The store `account` lives in. A connection's credentials wait for what an older build kept
+/// apart to have moved into the build's own first ([`move_in`]).
+fn with_store<T>(account: &str, f: impl FnOnce(&dyn Store) -> T) -> T {
     #[cfg(target_os = "macos")]
     if guards(account) && !crate::paths::isolated() {
         return match guarded() {
-            Ok(store) => f(&store, None),
-            Err(NoGuard::Unsigned) => f(own, None),
-            Err(NoGuard::NotNow) => f(&NotNow, None),
+            Ok(store) => f(&store),
+            Err(NoGuard::Unsigned) => f(own_store()),
+            Err(NoGuard::NotNow) => f(&NotNow),
         };
     }
-    match every_builds_store() {
-        Some(shared) if follows_builds(account) => f(own, Some(shared)),
-        Some(shared) => {
-            reclaim(shared, own);
-            f(own, None)
-        }
-        None => f(own, None),
+    if !is_mcp(account) {
+        return f(own_store());
     }
+    move_in();
+    let _moving = MOVING.read().unwrap_or_else(PoisonError::into_inner);
+    f(own_store())
+}
+
+/// Held to read while a connection's credential is saved, read quietly or removed, and to write
+/// while what an older build kept apart moves in ([`move_in`]): a move never finds one missing,
+/// then saves the older value over one saved in between. A read that may prompt takes none.
+static MOVING: RwLock<()> = RwLock::new(());
+
+/// Whether this build moves what's in the older store into its own: a release, beta or stable,
+/// signed with Trek's Developer ID (what one saves, the next reads without asking), or an
+/// isolated process. Any other build reads those items where they are: what it saved, a release
+/// would find locked.
+fn moves() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::paths::isolated() || platform::released();
+    #[cfg(not(target_os = "macos"))]
+    crate::paths::isolated()
+}
+
+/// The build's own store: the Keychain under [`SERVICE`], or an isolated process's.
+fn own_store() -> &'static dyn Store {
+    if crate::paths::isolated() {
+        #[cfg(all(target_os = "macos", feature = "stand-ins"))]
+        if let Some((own, _)) = test_stores() {
+            return own;
+        }
+        return &memory::Memory::OWN;
+    }
+    static OWN: platform::Platform = platform::Platform(SERVICE);
+    &OWN
+}
+
+/// Where builds 0.4.79 to 0.4.82 kept a connection's credentials ([`SHARED_SERVICE`]), on macOS
+/// and in an isolated process standing for it; nowhere else had one.
+fn older_store() -> Option<&'static dyn Store> {
+    if crate::paths::isolated() {
+        #[cfg(all(target_os = "macos", feature = "stand-ins"))]
+        if let Some((_, old)) = test_stores() {
+            return Some(old);
+        }
+        return Some(&memory::Memory::SHARED);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        static OLD: platform::Shared = platform::Shared(SHARED_SERVICE);
+        Some(&OLD)
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// The verify app's own services in the login keychain, `dev.trek.Trek.test-<id>` and the same
+/// with `.shared`, when it's started with `TREK_TEST_KEYCHAIN=<id>` (letters, digits and dashes):
+/// a check of the real Keychain that never comes near Trek's own items. Only in a build with the
+/// stand-ins, and only in an isolated process; otherwise it keeps everything in memory.
+#[cfg(all(target_os = "macos", feature = "stand-ins"))]
+fn test_stores() -> Option<(&'static dyn Store, &'static dyn Store)> {
+    static STORES: std::sync::OnceLock<Option<(platform::Platform, platform::Shared)>> =
+        std::sync::OnceLock::new();
+    if !crate::paths::isolated() {
+        return None;
+    }
+    let (own, old) = STORES
+        .get_or_init(|| {
+            let id = std::env::var("TREK_TEST_KEYCHAIN").ok()?;
+            let fits = !id.is_empty()
+                && id.len() <= 40
+                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            if !fits {
+                tracing::warn!("TREK_TEST_KEYCHAIN takes letters, digits and dashes: in memory");
+                return None;
+            }
+            let own: &'static str = format!("{SERVICE}.test-{id}").leak();
+            let old: &'static str = format!("{own}.shared").leak();
+            let stores = (platform::Platform(own), platform::Shared(old));
+            let count = |s: &dyn Store| s.accounts().map_or(-1, |a| a.len() as i64);
+            tracing::info!(
+                "keychain: the test's own services hold {} items, and {} in the older one",
+                count(&stores.0),
+                count(&stores.1)
+            );
+            Some(stores)
+        })
+        .as_ref()?;
+    Some((own, old))
+}
+
+/// What's still in the older store after this run's move: read from there, and moved then.
+static LEFT: Mutex<Option<Moved>> = Mutex::new(None);
+
+fn left() -> MutexGuard<'static, Option<Moved>> {
+    LEFT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether `account` may still be in the older store ([`Moved::holds`]).
+fn maybe_left(account: &str) -> bool {
+    left().as_ref().is_some_and(|m| m.holds(account))
+}
+
+/// `account` isn't to be looked for in the older store again this run.
+fn settled(account: &str) {
+    if let Some(m) = left().as_mut() {
+        m.settle(account);
+    }
+}
+
+/// The older store, while `account` may still be in it.
+fn old_for(account: &str) -> Option<&'static dyn Store> {
+    older_store().filter(|_| maybe_left(account))
+}
+
+/// Whether the older store may hold `account` unseen ([`Moved::unseen`]).
+fn unseen(account: &str) -> bool {
+    older_store().is_some() && left().as_ref().is_some_and(|m| m.unseen(account))
+}
+
+/// Move into the build's own store what an older build kept apart, before a run first uses a
+/// connection's credentials: once a run, and every time in an isolated process (tests plant as
+/// they go, and memory is cheap). Whoever comes for one meanwhile waits for it, rather than read
+/// it on its way. The app starts it as it opens, off the window's thread. A build that doesn't
+/// move them ([`moves`]) only notes what's there. When the older store can't say what it holds
+/// (the keychain locked, say), it's asked again a minute later at the soonest.
+pub fn move_in() {
+    // When it was last tried, and whether the older store said what it holds then.
+    static TRIED: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+    let Some(old) = older_store() else {
+        return;
+    };
+    let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
+    let again = match *tried {
+        None => true,
+        Some(_) if crate::paths::isolated() => true,
+        Some((_, true)) => false,
+        Some((at, false)) => at.elapsed() >= std::time::Duration::from_secs(60),
+    };
+    if !again {
+        return;
+    }
+    let _moving = MOVING.write().unwrap_or_else(PoisonError::into_inner);
+    let moves = moves();
+    let moved = match moves {
+        true => move_in_from(old, own_store()),
+        false => left_in(old),
+    };
+    if moved.moved > 0 || !moved.left.is_empty() || !moved.listed {
+        tracing::info!(
+            "keychain: moved {} items into Trek's own store, {} still in the older one{}",
+            moved.moved,
+            moved.left.len(),
+            match (moved.listed, moves) {
+                (false, _) => " (it couldn't be listed)",
+                (true, false) => " (this build reads them there)",
+                (true, true) => "",
+            }
+        );
+    }
+    *tried = Some((std::time::Instant::now(), moved.listed));
+    *left() = Some(moved);
 }
 
 /// What Trek checks by, on a build that has the protected keychain: opened once, and looked for
@@ -599,10 +845,6 @@ fn guarded() -> Result<Guarded<'static>, NoGuard> {
     let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(known) = &*open {
         return known.clone().map(with);
-    }
-    // What an older build left with every build's secrets comes back first, to be moved.
-    if let Some(shared) = every_builds_store() {
-        reclaim(shared, &LOGIN);
     }
     let found = Guarded::open(&PROTECTED, &LOGIN);
     match &found {
@@ -677,62 +919,24 @@ pub fn out_of_reach() -> Option<bool> {
     Some(false)
 }
 
-/// The store every build reads, where there is one (macOS, and an isolated process standing
-/// for it).
-fn every_builds_store() -> Option<&'static dyn Store> {
-    if crate::paths::isolated() {
-        return Some(&memory::Memory::SHARED);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        static SHARED: platform::Shared = platform::Shared(SHARED_SERVICE);
-        Some(&SHARED)
-    }
-    #[cfg(not(target_os = "macos"))]
-    None
-}
-
-/// What [`reclaim_in`] couldn't move back: read from where it is until it can.
-static STRANDED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-
-fn stranded() -> MutexGuard<'static, BTreeSet<String>> {
-    STRANDED.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Before the first secret that stays with the build is used, move back any the shared store
-/// holds: once a run on macOS (listing it is one call), every time in an isolated process
-/// (tests plant them as they go, and memory is cheap). Either way whoever comes meanwhile waits
-/// for it, rather than read a secret on its way over.
-fn reclaim(shared: &dyn Store, own: &dyn Store) {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    static EACH: Mutex<()> = Mutex::new(());
-    let run = || {
-        let left = reclaim_in(shared, own);
-        let mut stranded = stranded();
-        stranded.clear();
-        stranded.extend(left);
-    };
-    if crate::paths::isolated() {
-        let _one = EACH.lock().unwrap_or_else(PoisonError::into_inner);
-        run();
-    } else {
-        ONCE.call_once(run);
-    }
-}
-
 fn read_with(account: &str, access: Access) -> Lookup {
-    with_stores(account, |own, shared| match shared {
-        Some(shared) => read_layered(shared, own, account, access),
-        None => match read_in(own, account, access) {
-            // One that couldn't be moved back reads from where it is.
-            Lookup::Missing if stranded().contains(account) => {
-                match every_builds_store().map(|s| s.read(account, Access::Quiet)) {
-                    Some(Read::Value(v)) if !v.is_empty() => Lookup::Found(v),
-                    _ => Lookup::Missing,
-                }
-            }
-            found => found,
-        },
+    if access == Access::Ask && is_mcp(account) {
+        // A prompt may be up a long while: it reads Trek's own store alone, and holds up no move
+        // ([`MOVING`]).
+        move_in();
+        return read_in(own_store(), account, access);
+    }
+    with_store(account, |own| {
+        // Asking comes after a quiet read (`unlock`), which looked in the older store already;
+        // what it couldn't take is no prompt's to settle, and nothing else's meanwhile.
+        let Some(old) = old_for(account).filter(|_| access == Access::Quiet) else {
+            return read_in(own, account, access);
+        };
+        let (found, done) = read_moving(own, old, moves(), account, access);
+        if done {
+            settled(account);
+        }
+        found
     })
 }
 
@@ -787,10 +991,8 @@ pub fn unlock(account: &str) -> Lookup {
 pub fn write(account: &str, value: &str) -> anyhow::Result<()> {
     called("writing", account);
     in_turn(account, || {
-        with_stores(account, |own, shared| match shared {
-            Some(shared) => write_layered(shared, own, account, value),
-            None => write_in(own, account, value),
-        })?;
+        with_store(account, |own| write_in(own, account, value))?;
+        saved(account);
         now_holds(account, value);
         Ok(())
     })
@@ -800,10 +1002,22 @@ pub fn write(account: &str, value: &str) -> anyhow::Result<()> {
 pub fn replace(account: &str, value: &str) -> anyhow::Result<()> {
     called("writing", account);
     in_turn(account, || {
-        with_stores(account, |own, _| replace_in(own, account, value))?;
+        with_store(account, |own| replace_in(own, account, value))?;
+        saved(account);
         now_holds(account, value);
         Ok(())
     })
+}
+
+/// `account` was just saved in the build's own store: a build that moves them takes its older
+/// copy out. One that can't go yet does no harm: the newer value is read first, and kept when the
+/// older one moves.
+fn saved(account: &str) {
+    if let Some(old) = old_for(account).filter(|_| moves())
+        && old.delete(account).is_ok()
+    {
+        settled(account);
+    }
 }
 
 /// The store took `value` as `account`.
@@ -822,15 +1036,18 @@ pub fn delete(account: &str) -> anyhow::Result<()> {
 }
 
 fn delete_now(account: &str) -> anyhow::Result<()> {
-    with_stores(account, |own, shared| match shared {
-        Some(shared) => delete_layered(shared, own, account),
+    with_store(account, |own| match old_for(account) {
+        // Out of the older store too, whichever build removes it.
+        Some(old) => {
+            if remove_from(own, old, account) {
+                settled(account);
+            }
+        }
+        // Whether it's there can't be told yet, and asking it now might prompt: marked removed,
+        // it isn't moved back in, and the move takes it out once the older store can say.
+        None if unseen(account) => mark_removed(own, account),
         None => delete_in(own, account),
     });
-    if stranded().remove(account)
-        && let Some(shared) = every_builds_store()
-    {
-        let _ = shared.delete(account);
-    }
     let left = noted(account, read_with(account, Access::Quiet));
     copy::follow(account, left);
     Ok(())
@@ -841,10 +1058,11 @@ fn delete_now(account: &str) -> anyhow::Result<()> {
 /// Credential Manager, Linux's secret service), so a caller names what it knows of instead.
 pub fn accounts() -> Option<Vec<String>> {
     called("listing", SERVICE);
-    // An MCP connection's name, so both stores come.
-    with_stores(SHARED_PREFIXES[0], |own, shared| {
+    // An MCP connection's name: the build's own store, after what an older build kept apart has
+    // moved in. What couldn't move yet is still Trek's, and named too.
+    with_store(MCP_PREFIXES[0], |own| {
         let mut all = own.accounts()?;
-        all.extend(shared.and_then(|s| s.accounts()).unwrap_or_default());
+        all.extend(left().iter().flat_map(|m| m.left.iter().cloned()));
         Some(all.into_iter().collect())
     })
 }
@@ -887,7 +1105,7 @@ mod memory {
     }
 
     static ITEMS: Mutex<Option<BTreeMap<String, Item>>> = Mutex::new(None);
-    /// What stands for the items every build reads (`SHARED_SERVICE`).
+    /// What stands for the older store (`SHARED_SERVICE`).
     static SHARED: Mutex<Option<BTreeMap<String, Item>>> = Mutex::new(None);
 
     pub(super) fn items() -> MutexGuard<'static, Option<BTreeMap<String, Item>>> {
@@ -908,16 +1126,15 @@ mod memory {
         SHARED.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Put `value` in the shared store as a build of this change did before it was narrowed,
-    /// past the check that now refuses names that stay with the build.
-    #[cfg(test)]
+    /// Put `value` in the older store as builds 0.4.79 to 0.4.82 did, past the check that now
+    /// refuses anything new there.
     pub(super) fn plant_shared(account: &str, value: &str) {
         shared()
             .get_or_insert_default()
             .insert(account.to_string(), Item::Ours(value.to_string()));
     }
 
-    /// One of the two: the build's own items, or every build's.
+    /// One of the two: the build's own items, or the older store's.
     pub(super) struct Memory {
         shared: bool,
     }
@@ -953,15 +1170,12 @@ mod memory {
         }
 
         fn add(&self, account: &str, value: &str) -> anyhow::Result<()> {
+            // The older store takes nothing new.
+            anyhow::ensure!(!self.shared, "{account} goes in Trek's own store");
             let mut items = self.items();
             let items = items.get_or_insert_default();
-            // The shared store replaces (as `security add-generic-password -U`); a build's own
-            // refuses, as SecItemAdd does.
-            anyhow::ensure!(self.shared || !items.contains_key(account), "already saved");
-            anyhow::ensure!(
-                !self.shared || super::follows_builds(account),
-                "{account} stays with this build"
-            );
+            // As SecItemAdd does.
+            anyhow::ensure!(!items.contains_key(account), "already saved");
             items.insert(account.to_string(), Item::Ours(value.to_string()));
             Ok(())
         }
@@ -979,6 +1193,7 @@ mod memory {
         }
 
         fn overwrite(&self, account: &str, value: &str) -> anyhow::Result<()> {
+            anyhow::ensure!(!self.shared, "{account} goes in Trek's own store");
             let mut items = self.items();
             match items.get_or_insert_default().get_mut(account) {
                 Some(Item::Ours(v) | Item::Theirs(v)) => *v = value.to_string(),
@@ -989,10 +1204,10 @@ mod memory {
     }
 }
 
-/// In an isolated process, stand for Trek after an update (or a switch of channel): every item
-/// this build saved under its own service is now another build's, locked; what's kept for every
-/// build reads as before. Only the accounts that start with `prefix` (tests run side by side in
-/// one process). Does nothing outside one.
+/// In an isolated process, stand for a build of Trek signed some other way (a local one, or one
+/// from before the Developer ID): every item this build saved is now another build's, locked.
+/// Only the accounts that start with `prefix` (tests run side by side in one process). Does
+/// nothing outside one.
 pub fn simulate_new_build(prefix: &str) {
     if crate::paths::isolated() {
         for (account, item) in memory::items().get_or_insert_default().iter_mut() {
@@ -1017,6 +1232,25 @@ pub fn plant_locked(account: &str, value: &str) {
         seen_map().remove(account);
         copy::forget(account);
     }
+}
+
+/// In an isolated process, save `value` as `account` where builds 0.4.79 to 0.4.82 kept a
+/// connection's credentials, as they did. Does nothing outside one.
+pub fn plant_shared(account: &str, value: &str) {
+    if crate::paths::isolated() {
+        memory::plant_shared(account, value);
+        seen_map().remove(account);
+        copy::forget(account);
+    }
+}
+
+/// In an isolated process, whether `account` is still where builds 0.4.79 to 0.4.82 kept a
+/// connection's credentials.
+#[cfg(test)]
+pub(crate) fn in_older_store(account: &str) -> bool {
+    memory::Memory::SHARED
+        .accounts()
+        .is_some_and(|a| a.contains(account))
 }
 
 /// In an isolated process, let Trek read `account` from now on, without telling it: what allowing
@@ -1190,19 +1424,31 @@ mod platform {
         }
     }
 
-    /// The items every build of Trek reads (`SHARED_SERVICE`), saved and read through Apple's
-    /// `/usr/bin/security`: the item is that tool's (partition `apple-tool:`), so it reads
-    /// without a prompt whichever build of Trek runs the tool. Values go to it on its standard
-    /// input (`security -i`), never on a command line other programs can see, and are kept as
-    /// base64, which `find-generic-password -w` prints as it is (it prints other bytes as hex).
+    /// Where builds 0.4.79 to 0.4.82 kept a connection's credentials (`SHARED_SERVICE`): read and
+    /// deleted the way they saved them, so what's there moves into Trek's own store. It takes
+    /// nothing new.
     pub(super) struct Shared(pub &'static str);
 
-    const TOOL: &str = "/usr/bin/security";
+    /// A release's designated requirement, beta and stable alike (`script/lib/sign.sh`): Trek's
+    /// identifier, signed with the Developer ID of Trek's team.
+    pub(super) const RELEASE: &str = "identifier \"dev.trek.Trek\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = JARVVQ2RK3";
 
-    /// `s` as one quoted word for `security -i`.
-    fn quoted(s: &str) -> String {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    /// Whether this process is a release of Trek ([`RELEASE`]): what one saves in the login
+    /// keychain, the next reads without asking.
+    pub(super) fn released() -> bool {
+        use security_framework::os::macos::code_signing::{Flags, SecCode, SecRequirement};
+        static RELEASED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *RELEASED.get_or_init(|| {
+            let Ok(release) = RELEASE.parse::<SecRequirement>() else {
+                return false;
+            };
+            SecCode::for_self(Flags::NONE)
+                .and_then(|me| me.check_validity(Flags::NONE, &release))
+                .is_ok()
+        })
     }
+
+    const TOOL: &str = "/usr/bin/security";
 
     /// What the tool said, without the value.
     fn said(out: &std::process::Output) -> String {
@@ -1212,9 +1458,34 @@ mod platform {
     /// errSecItemNotFound's exit status.
     const NOT_FOUND: i32 = 44;
 
+    /// What reading an item of the older store found, by the tool's exit `code` and what it
+    /// wrote: nothing there only when it says so; any other failure leaves the item there,
+    /// unread for now and tried again ([`Read::Locked`]). One that isn't as Trek saved it is
+    /// taken for none.
+    pub(super) fn told(code: Option<i32>, out: &[u8]) -> Read {
+        match code {
+            Some(0) => {}
+            Some(NOT_FOUND) => return Read::Missing,
+            _ => return Read::Locked,
+        }
+        let text = String::from_utf8_lossy(out);
+        use base64::Engine as _;
+        match base64::engine::general_purpose::STANDARD
+            .decode(text.trim_end_matches(['\n', '\r']))
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+        {
+            Some(v) => Read::Value(v),
+            None => {
+                tracing::warn!("an item there isn't one Trek saved");
+                Read::Missing
+            }
+        }
+    }
+
     impl Store for Shared {
         fn accounts(&self) -> Option<BTreeSet<String>> {
-            // Names are no secret: listed through Security.framework, as Trek's own are.
+            // Names only, listed through Security.framework as Trek's own are.
             Platform(self.0).accounts()
         }
 
@@ -1222,75 +1493,41 @@ mod platform {
             if account.contains('\n') {
                 return Read::Missing;
             }
-            let out = match crate::procs::command(TOOL)
+            // What's logged names no item: counts and the tool's own words only.
+            match crate::procs::command(TOOL)
                 .args(["find-generic-password", "-s", self.0, "-a", account, "-w"])
                 .stdin(std::process::Stdio::null())
                 .output()
             {
-                Ok(out) => out,
+                Ok(out) => {
+                    if !out.status.success() && out.status.code() != Some(NOT_FOUND) {
+                        tracing::warn!("{TOOL} couldn't read an item: {}", said(&out));
+                    }
+                    told(out.status.code(), &out.stdout)
+                }
                 Err(e) => {
-                    tracing::warn!("couldn't run {TOOL} to read {account}: {e}");
-                    return Read::Missing;
-                }
-            };
-            if !out.status.success() {
-                if out.status.code() != Some(NOT_FOUND) {
-                    tracing::warn!("{TOOL} couldn't read {account}: {}", said(&out));
-                }
-                return Read::Missing;
-            }
-            let text = String::from_utf8_lossy(&out.stdout);
-            use base64::Engine as _;
-            match base64::engine::general_purpose::STANDARD
-                .decode(text.trim_end_matches(['\n', '\r']))
-                .ok()
-                .and_then(|b| String::from_utf8(b).ok())
-            {
-                Some(v) => Read::Value(v),
-                None => {
-                    tracing::warn!("{account}'s saved value isn't Trek's to read");
-                    Read::Missing
+                    tracing::warn!("couldn't run {TOOL}: {e}");
+                    Read::Locked
                 }
             }
         }
 
-        fn add(&self, account: &str, value: &str) -> anyhow::Result<()> {
-            use std::io::Write as _;
-            anyhow::ensure!(!account.contains('\n'), "a name on two lines");
-            anyhow::ensure!(
-                super::follows_builds(account),
-                "{account} stays with this build"
-            );
-            use base64::Engine as _;
-            let value = base64::engine::general_purpose::STANDARD.encode(value);
-            let mut child = crate::procs::command(TOOL)
-                .arg("-i")
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::piped())
-                .spawn()?;
-            let line = format!(
-                "add-generic-password -U -s {} -a {} -w {}\n",
-                quoted(self.0),
-                quoted(account),
-                quoted(&value)
-            );
-            let wrote = child.stdin.take().map(|mut i| i.write_all(line.as_bytes()));
-            let out = child.wait_with_output()?;
-            anyhow::ensure!(
-                matches!(wrote, Some(Ok(()))) && out.status.success(),
-                "the Keychain didn't take {account}: {}",
-                said(&out)
-            );
-            Ok(())
+        fn add(&self, account: &str, _: &str) -> anyhow::Result<()> {
+            anyhow::bail!("{account} goes in Trek's own store")
         }
 
         fn delete(&self, account: &str) -> anyhow::Result<()> {
             let out = crate::procs::command(TOOL)
                 .args(["delete-generic-password", "-s", self.0, "-a", account])
                 .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
                 .output()?;
-            anyhow::ensure!(out.status.success(), "{}", said(&out));
+            // Gone already is gone.
+            anyhow::ensure!(
+                out.status.success() || out.status.code() == Some(NOT_FOUND),
+                "{}",
+                said(&out)
+            );
             Ok(())
         }
 
@@ -1403,12 +1640,6 @@ mod tests {
         }
         fn names(&self) -> Vec<String> {
             self.items.borrow().keys().cloned().collect()
-        }
-        /// Trek updated (or switched channel): what this build saved is another build's now.
-        fn new_build(&self) {
-            for item in self.items.borrow_mut().values_mut() {
-                item.1 = true;
-            }
         }
     }
 
@@ -1723,282 +1954,550 @@ mod tests {
         assert_eq!(read_in(&kc, "deepseek", Access::Quiet), Lookup::Missing);
     }
 
-    /// The bug: Trek is signed without an Apple team, so macOS ties a Keychain item to the
-    /// build that saved it, and the next build (an update, nightly to stable) found every
-    /// sign-in locked. Saved for every build, it reads after the update as before, quietly.
-    #[test]
-    fn a_new_build_reads_what_the_old_build_saved_without_a_prompt() {
-        let sign_in = r#"1
-{"access":"a-1","refresh":"r-1"}"#;
-        // Before: each build's own item.
-        let own = Fake::default();
-        write_in(&own, "mcp-oauth:posthog", sign_in).unwrap();
-        own.new_build();
-        assert_eq!(
-            read_in(&own, "mcp-oauth:posthog", Access::Quiet),
-            Lookup::Locked
-        );
-
-        // Now: kept where every build reads it.
-        let (shared, own) = (Fake::default(), Fake::default());
-        write_layered(&shared, &own, "mcp-oauth:posthog", sign_in).unwrap();
-        own.new_build();
-        assert_eq!(
-            read_layered(&shared, &own, "mcp-oauth:posthog", Access::Quiet),
-            Lookup::Found(sign_in.into())
-        );
-        // And again after the next one, and back the other way.
-        own.new_build();
-        assert_eq!(
-            read_layered(&shared, &own, "mcp-oauth:posthog", Access::Quiet),
-            Lookup::Found(sign_in.into())
-        );
-        assert_eq!(own.prompts.get() + shared.prompts.get(), 0);
-        assert!(own.names().is_empty(), "nothing tied to one build");
+    /// A made-up value for a test, made as it runs.
+    fn made_up(what: &str) -> String {
+        format!("{what}-{}", uuid::Uuid::new_v4().simple())
     }
 
-    #[test]
-    fn what_an_older_build_saved_moves_over_the_first_time_it_reads() {
-        let key = "mcp-env:brave:BRAVE_API_KEY";
-        let (shared, own) = (Fake::default(), Fake::default().ours(key, "sk-1"));
-        assert_eq!(
-            read_layered(&shared, &own, key, Access::Quiet),
-            Lookup::Found("sk-1".into())
-        );
-        assert_eq!(shared.names(), [key]);
-        assert!(own.names().is_empty(), "the old item went");
-        own.new_build();
-        assert_eq!(
-            read_layered(&shared, &own, key, Access::Quiet),
-            Lookup::Found("sk-1".into())
-        );
+    /// A store that fails what it's told to, for the names it's told: `adds` refuses them, `keeps`
+    /// takes them and reads back something else, `deletes` won't let them go, and `reads` lists
+    /// them and can't read them now (as when the tool can't run: `platform::told`). The rest is
+    /// `Fake`'s.
+    #[derive(Default)]
+    struct Failing {
+        fake: Fake,
+        adds: Vec<String>,
+        keeps: Vec<String>,
+        deletes: Vec<String>,
+        reads: Vec<String>,
     }
 
-    #[test]
-    fn a_locked_older_item_moves_over_after_allow_access_and_never_asks_again() {
-        let shared = Fake::default();
-        let own = Fake {
-            allow: true,
-            ..Fake::default()
+    impl Failing {
+        fn on(list: &[String], account: &str) -> bool {
+            list.iter().any(|a| a == account)
         }
-        .theirs("mcp-oauth:sentry", "1\nkept");
-        assert_eq!(
-            read_layered(&shared, &own, "mcp-oauth:sentry", Access::Quiet),
-            Lookup::Locked
-        );
-        assert_eq!(own.prompts.get(), 0);
-        assert_eq!(
-            read_layered(&shared, &own, "mcp-oauth:sentry", Access::Ask),
-            Lookup::Found("1\nkept".into())
-        );
-        assert_eq!(own.prompts.get(), 1);
-        assert_eq!(shared.names(), ["mcp-oauth:sentry"]);
-        // The locked item can't be deleted, only emptied: it holds nothing now.
-        assert_eq!(own.items.borrow()["mcp-oauth:sentry"].0, "");
-        own.new_build();
-        assert_eq!(
-            read_layered(&shared, &own, "mcp-oauth:sentry", Access::Ask),
-            Lookup::Found("1\nkept".into())
-        );
-        assert_eq!(own.prompts.get(), 1, "asked once, ever");
     }
 
-    #[test]
-    fn saving_again_replaces_and_deleting_deletes_everywhere() {
-        let x = "mcp-header:x:authorization";
-        let (shared, own) = (Fake::default(), Fake::default().ours(x, "old"));
-        write_layered(&shared, &own, x, "new").unwrap();
-        write_layered(&shared, &own, x, "newer").unwrap();
-        assert!(own.names().is_empty());
-        assert_eq!(
-            read_layered(&shared, &own, x, Access::Quiet),
-            Lookup::Found("newer".into())
-        );
-        delete_layered(&shared, &own, x);
-        assert_eq!(
-            read_layered(&shared, &own, x, Access::Quiet),
-            Lookup::Missing
-        );
-        assert!(shared.names().is_empty());
+    impl Store for Failing {
+        fn accounts(&self) -> Option<BTreeSet<String>> {
+            self.fake.accounts()
+        }
+        fn read(&self, account: &str, access: Access) -> Read {
+            match self.fake.read(account, access) {
+                Read::Value(_) if Self::on(&self.reads, account) => Read::Locked,
+                Read::Value(_) if Self::on(&self.keeps, account) => Read::Value("garbled".into()),
+                read => read,
+            }
+        }
+        fn add(&self, account: &str, value: &str) -> anyhow::Result<()> {
+            anyhow::ensure!(!Self::on(&self.adds, account), "the store is full");
+            self.fake.add(account, value)
+        }
+        fn delete(&self, account: &str) -> anyhow::Result<()> {
+            anyhow::ensure!(!Self::on(&self.deletes, account), "errSecInvalidOwnerEdit");
+            self.fake.delete(account)
+        }
+        fn overwrite(&self, account: &str, value: &str) -> anyhow::Result<()> {
+            self.fake.overwrite(account, value)
+        }
     }
 
-    /// Only an MCP connection's credentials are every build's. Each name is built the way the
-    /// code that saves it builds it, so a renamed prefix can't slip one across.
-    #[test]
-    fn only_mcp_connections_credentials_follow_builds() {
+    /// A connection's credentials, named as the code that saves them names them.
+    fn connection_names() -> Vec<String> {
         use crate::settings::secrets;
-        for a in [
+        vec![
             secrets::mcp_sign_in_account("posthog", 0),
             secrets::mcp_sign_in_account("posthog", 1),
             secrets::mcp_account("github", "Authorization"),
             secrets::mcp_env_account("brave", "BRAVE_API_KEY"),
             secrets::oauth_client_account("google"),
-        ] {
-            assert!(follows_builds(&a), "{a}");
+        ]
+    }
+
+    /// Every credential an older build kept apart moves into Trek's own store, the same value,
+    /// and is gone from the older one; one emptied there just goes, and nothing else there is
+    /// touched.
+    #[test]
+    fn connections_credentials_move_into_treks_own_store() {
+        let names = connection_names();
+        let values: Vec<String> = names.iter().map(|_| made_up("v")).collect();
+        let other = made_up("other");
+        let old = Fake::default()
+            .ours("mcp-env:x:EMPTIED", "")
+            .ours("openai", &other);
+        for (a, v) in names.iter().zip(&values) {
+            old.items
+                .borrow_mut()
+                .insert(a.clone(), (v.clone(), false, false));
+        }
+        let own = Fake::default();
+        let moved = move_in_from(&old, &own);
+        assert_eq!(moved.moved, names.len());
+        assert!(moved.left.is_empty() && moved.listed);
+        assert_eq!(old.names(), ["openai"], "only a connection's moved");
+        assert_eq!(old.items.borrow()["openai"].0, other);
+        for (a, v) in names.iter().zip(&values) {
+            assert_eq!(
+                read_in(&own, a, Access::Quiet),
+                Lookup::Found(v.clone()),
+                "{a}"
+            );
+        }
+        assert_eq!(own.names().len(), names.len(), "nothing else came in");
+        assert_eq!(own.prompts.get() + old.prompts.get(), 0, "nothing asked");
+        // Trek's own reads them on the next start, and nothing more moves.
+        assert_eq!(
+            move_in_from(&old, &own),
+            Moved {
+                listed: true,
+                ..Moved::default()
+            }
+        );
+    }
+
+    /// Whatever step fails, the item stays in the older store as it was and still reads (from
+    /// there, moved on the way when it can be); the rest move.
+    #[test]
+    fn a_step_that_fails_keeps_the_older_copy_and_it_still_reads() {
+        let [full, garbled, stuck, unread, fine] = ["full", "garbled", "stuck", "unread", "fine"]
+            .map(|n| format!("mcp-header:{n}:authorization"));
+        let value = |a: &str| format!("{a}={}", uuid::Uuid::new_v4().simple());
+        let values: BTreeMap<String, String> = [&full, &garbled, &stuck, &unread, &fine]
+            .into_iter()
+            .map(|a| (a.clone(), value(a)))
+            .collect();
+        let mut old = Failing {
+            deletes: vec![stuck.clone()],
+            reads: vec![unread.clone()],
+            ..Failing::default()
+        };
+        for (a, v) in &values {
+            old.fake = std::mem::take(&mut old.fake).ours(a, v);
+        }
+        let own = Failing {
+            adds: vec![full.clone()],
+            keeps: vec![garbled.clone()],
+            ..Failing::default()
+        };
+        let moved = move_in_from(&old, &own);
+        assert_eq!(moved.moved, 1);
+        assert_eq!(
+            moved.left,
+            BTreeSet::from([full.clone(), garbled.clone(), stuck.clone(), unread.clone()])
+        );
+        for (a, v) in &values {
+            if *a != fine {
+                assert_eq!(
+                    old.fake.items.borrow()[a].0,
+                    *v,
+                    "{a} is whole where it was"
+                );
+            }
+        }
+        assert!(!old.fake.names().contains(&fine));
+        // What didn't read back isn't kept, so it can't pass for a newer value next time.
+        assert!(!own.fake.names().contains(&garbled));
+        let again = move_in_from(&old, &own);
+        assert_eq!(
+            (again.moved, &again.left),
+            (0, &moved.left),
+            "the same fail the same"
+        );
+        assert_eq!(old.fake.items.borrow()[&garbled].0, values[&garbled]);
+
+        // Each still reads, nothing lost: from the older store where it can't be kept yet.
+        for a in [&full, &garbled, &stuck] {
+            assert!(moved.holds(a), "{a}");
+            let (found, settled) = read_moving(&own, &old, true, a, Access::Quiet);
+            assert_eq!(found, Lookup::Found(values[a].clone()), "{a}");
+            assert!(!settled, "{a}");
+        }
+        // The one the store couldn't read reads as nothing for now, and is still looked for.
+        assert!(moved.holds(&unread));
+        assert_eq!(
+            read_moving(&own, &old, true, &unread, Access::Quiet),
+            (Lookup::Missing, false)
+        );
+        assert_eq!(old.fake.items.borrow()[&unread].0, values[&unread]);
+    }
+
+    /// The next try, with nothing failing, moves what was left; a value saved in Trek's own store
+    /// since is newer than the older copy and is the one kept.
+    #[test]
+    fn what_was_left_moves_on_the_next_try_and_a_newer_save_wins() {
+        let [later, saved_since] = ["later", "since"].map(|n| format!("mcp-oauth:{n}:0"));
+        let (first, newer) = (made_up("first"), made_up("newer"));
+        let old = Failing {
+            deletes: vec![later.clone(), saved_since.clone()],
+            fake: Fake::default()
+                .ours(&later, &first)
+                .ours(&saved_since, &first),
+            ..Failing::default()
+        };
+        let own = Fake::default();
+        let moved = move_in_from(&old, &own);
+        assert_eq!(moved.left.len(), 2);
+        // Saved again meanwhile, into Trek's own store (taking it out of the older one failed).
+        write_in(&own, &saved_since, &newer).unwrap();
+
+        let old = Failing {
+            fake: old.fake,
+            ..Failing::default()
+        };
+        let moved = move_in_from(&old, &own);
+        assert_eq!((moved.moved, moved.left.len()), (2, 0));
+        assert!(old.fake.names().is_empty());
+        assert_eq!(read_in(&own, &later, Access::Quiet), Lookup::Found(first));
+        assert_eq!(
+            read_in(&own, &saved_since, Access::Quiet),
+            Lookup::Found(newer)
+        );
+    }
+
+    /// One left behind moves the moment it's read, when it can. One that isn't there is settled:
+    /// not looked for again this run.
+    #[test]
+    fn one_left_behind_moves_when_its_read() {
+        let a = "mcp-env:late:TOKEN";
+        let v = made_up("v");
+        let old = Fake::default().ours(a, &v);
+        let own = Fake::default();
+        assert_eq!(
+            read_moving(&own, &old, true, a, Access::Quiet),
+            (Lookup::Found(v.clone()), true)
+        );
+        assert!(old.names().is_empty());
+        assert_eq!(read_in(&own, a, Access::Quiet), Lookup::Found(v));
+        let mut moved = Moved {
+            left: BTreeSet::from(["mcp-env:none:TOKEN".to_string()]),
+            listed: true,
+            ..Moved::default()
+        };
+        assert!(moved.holds("mcp-env:none:TOKEN"));
+        let (found, settled) = read_moving(&own, &old, true, "mcp-env:none:TOKEN", Access::Quiet);
+        assert_eq!((found, settled), (Lookup::Missing, true));
+        moved.settle("mcp-env:none:TOKEN");
+        assert!(!moved.holds("mcp-env:none:TOKEN"));
+    }
+
+    /// A build that doesn't move them reads them where they are, and leaves them there.
+    #[test]
+    fn a_build_that_doesnt_move_them_reads_them_where_they_are() {
+        let a = "mcp-header:local:authorization";
+        let v = made_up("v");
+        let old = Fake::default().ours(a, &v).ours("openai", "k");
+        let own = Fake::default();
+        let left = left_in(&old);
+        assert_eq!(left.left, BTreeSet::from([a.to_string()]));
+        assert!(left.holds(a) && !left.holds("openai"));
+        assert_eq!(
+            read_moving(&own, &old, false, a, Access::Quiet),
+            (Lookup::Found(v.clone()), false)
+        );
+        assert_eq!(old.items.borrow()[a].0, v);
+        assert!(own.names().is_empty());
+    }
+
+    /// A sign-in removed while its older copy can't go yet stays removed: Trek's own store marks
+    /// it, so it's neither read nor moved back in, and the mark goes with the copy.
+    #[test]
+    fn a_removed_sign_in_stays_removed_while_its_older_copy_cant_go() {
+        let a = "mcp-oauth:gone:0";
+        let old = Failing {
+            deletes: vec![a.to_string()],
+            fake: Fake::default().ours(a, &made_up("v")),
+            ..Failing::default()
+        };
+        let own = Fake::default();
+        assert!(!remove_from(&own, &old, a));
+        for moves in [true, false] {
+            assert_eq!(
+                read_moving(&own, &old, moves, a, Access::Quiet),
+                (Lookup::Missing, false)
+            );
+        }
+        let moved = move_in_from(&old, &own);
+        assert_eq!((moved.moved, moved.left.len()), (0, 1));
+        assert_eq!(read_in(&own, a, Access::Quiet), Lookup::Missing);
+
+        let old = Failing {
+            fake: old.fake,
+            ..Failing::default()
+        };
+        assert_eq!(
+            move_in_from(&old, &own),
+            Moved {
+                listed: true,
+                ..Moved::default()
+            }
+        );
+        assert!(old.fake.names().is_empty() && own.names().is_empty());
+        // Saved again since: the newer value is the one kept.
+        let old = Failing {
+            deletes: vec![a.to_string()],
+            fake: Fake::default().ours(a, "older"),
+            ..Failing::default()
+        };
+        assert!(!remove_from(&own, &old, a));
+        write_in(&own, a, "newer").unwrap();
+        assert_eq!(
+            read_moving(&own, &old, true, a, Access::Quiet),
+            (Lookup::Found("newer".into()), false)
+        );
+    }
+
+    /// A connection removed while the older store can't say what it holds is marked removed in
+    /// Trek's own: it isn't moved back in once that store can say, and the mark goes with the copy.
+    #[test]
+    fn a_removal_while_the_older_store_cant_list_isnt_moved_back_in() {
+        let a = "mcp-header:gone:authorization";
+        let unlisted = Fake {
+            cannot_list: true,
+            ..Fake::default()
+        }
+        .ours(a, &made_up("v"));
+        let own = Fake::default();
+        let moved = move_in_from(&unlisted, &own);
+        assert!(!moved.listed && !moved.holds(a));
+        assert!(moved.unseen(a) && !moved.unseen("openai"));
+        mark_removed(&own, a);
+        assert_eq!(read_in(&own, a, Access::Quiet), Lookup::Missing);
+        let old = Fake {
+            cannot_list: false,
+            ..unlisted
+        };
+        let moved = move_in_from(&old, &own);
+        assert!(moved.listed && !moved.unseen(a) && !moved.holds(a));
+        assert_eq!(read_in(&own, a, Access::Quiet), Lookup::Missing);
+        assert!(old.names().is_empty() && own.names().is_empty());
+    }
+
+    /// A move waits for a save of a connection's credential that's under way, then keeps the
+    /// newer value rather than save the older one over it.
+    #[test]
+    fn a_move_waits_for_a_save_under_way() {
+        let a = format!("mcp-header:during-{}:authorization", uuid::Uuid::new_v4());
+        // A save holds what this test holds below.
+        with_store(&a, |_| assert!(MOVING.try_write().is_err()));
+        plant_shared(&a, &made_up("older"));
+        let newer = made_up("newer");
+        // Halfway through a save: what was there is gone, the newer value not in yet.
+        let saving = MOVING.read().unwrap_or_else(PoisonError::into_inner);
+        let mover = std::thread::spawn(move_in);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let waited = !mover.is_finished();
+        write_in(&memory::Memory::OWN, &a, &newer).unwrap();
+        drop(saving);
+        mover.join().unwrap();
+        assert!(waited, "the move ran during the save");
+        assert_eq!(read(&a), Lookup::Found(newer));
+        assert!(!in_older_store(&a));
+    }
+
+    /// Nothing there, or a store that can't say what it holds: nothing moves, Trek's own store is
+    /// as it was, and nothing is looked for there until it can say.
+    #[test]
+    fn nothing_to_move_changes_nothing() {
+        let v = made_up("v");
+        let own = Fake::default().ours("openai", &v);
+        let moved = move_in_from(&Fake::default(), &own);
+        assert_eq!(
+            moved,
+            Moved {
+                listed: true,
+                ..Moved::default()
+            }
+        );
+        assert!(!moved.holds("mcp-oauth:p:0"));
+        let unlisted = Fake {
+            cannot_list: true,
+            ..Fake::default()
+        };
+        let moved = move_in_from(&unlisted, &own);
+        assert_eq!(moved, Moved::default());
+        assert!(!moved.holds("mcp-oauth:p:0") && !moved.holds("openai"));
+        assert_eq!(own.names(), ["openai"]);
+        assert_eq!(read_in(&own, "openai", Access::Quiet), Lookup::Found(v));
+    }
+
+    /// A locked item an older build saved for itself under the same name doesn't stop the move:
+    /// the value goes beside it, and reads quietly.
+    #[test]
+    fn moving_beside_a_locked_item_reads_quietly() {
+        let a = "mcp-oauth:sentry:0";
+        let v = made_up("v");
+        let old = Fake::default().ours(a, &v);
+        let own = Fake::default().theirs(a, "from before");
+        assert_eq!(move_in_from(&old, &own).moved, 1);
+        assert_eq!(read_in(&own, a, Access::Quiet), Lookup::Found(v));
+        assert_eq!(own.prompts.get(), 0);
+    }
+
+    /// Only a connection's credentials are read from the older store, or moved: what Trek checks
+    /// by and a provider's key under the same service stay where they are, unread.
+    #[test]
+    fn only_a_connections_credentials_come_from_the_older_store() {
+        let old = Fake::default()
+            .ours(GRANTS, "another's")
+            .ours("openai", "another's");
+        let own = Fake::default();
+        for a in [GRANTS, "openai"] {
+            assert_eq!(
+                read_moving(&own, &old, true, a, Access::Quiet),
+                (Lookup::Missing, false)
+            );
+        }
+        assert_eq!(
+            move_in_from(&old, &own),
+            Moved {
+                listed: true,
+                ..Moved::default()
+            }
+        );
+        assert_eq!(old.names(), ["openai", GRANTS]);
+        assert!(own.names().is_empty());
+    }
+
+    /// What the older store answers: an item reads as missing only when it says so; anything else
+    /// that goes wrong leaves it there, to be read and moved later.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_older_store_takes_only_not_found_for_missing() {
+        use base64::Engine as _;
+        let v = made_up("v");
+        let said = format!("{}\n", base64::engine::general_purpose::STANDARD.encode(&v));
+        assert_eq!(platform::told(Some(0), said.as_bytes()), Read::Value(v));
+        assert_eq!(platform::told(Some(44), b""), Read::Missing);
+        assert_eq!(platform::told(Some(0), b"not one of Trek's"), Read::Missing);
+        for code in [Some(1), Some(36), Some(51), None] {
+            assert_eq!(platform::told(code, b""), Read::Locked, "{code:?}");
+        }
+    }
+
+    /// Only a release moves them: the test binary isn't one, and what tells one is well formed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_release_moves_them() {
+        use security_framework::os::macos::code_signing::SecRequirement;
+        assert!(platform::RELEASE.parse::<SecRequirement>().is_ok());
+        assert!(!platform::released());
+        assert!(
+            crate::paths::isolated() && moves(),
+            "a test moves them, in memory"
+        );
+    }
+
+    /// A connection's credentials are told apart by name, as the code that saves them names them.
+    #[test]
+    fn connections_credentials_are_told_apart_by_name() {
+        for a in connection_names() {
+            assert!(is_mcp(&a), "{a}");
         }
         let providers = crate::catalog::DIRECT_PROVIDERS
             .iter()
             .map(|p| p.id.to_string());
         for a in providers.chain([
             "anthropic".into(),
-            "openai".into(),
-            "anthropic-workspace".into(),
             "mcp".into(),
             "my-mcp-oauth:x".into(),
+            "ref:GITHUB_TOKEN".into(),
+            "provider-token:link".into(),
+            "audit:connections".into(),
             crate::registry::secret_account("a", "B"),
             crate::bots::secret_account("t"),
             BROWSER_PASSWORDS_KEY.into(),
             crate::plugins::grant::KEY_ACCOUNT.into(),
-            "passkey abc".into(),
         ]) {
-            assert!(!follows_builds(&a), "{a} stays with its build");
+            assert!(!is_mcp(&a), "{a}");
         }
     }
 
-    /// Secrets agents name by reference, providers' tokens and the audit chain never go where an
-    /// agent's shell reads: neither list can grow into the other, and every shared store refuses
-    /// them, as it refuses an AI provider's key.
+    /// Nothing new is saved where older builds kept a connection's credentials, whatever its
+    /// name: through the process's store a connection's token, a provider's key and a secret
+    /// named by reference land in Trek's own.
     #[test]
-    fn secrets_and_provider_tokens_never_land_in_the_shared_store() {
-        for build_only in BUILD_ONLY_PREFIXES {
-            for shared in SHARED_PREFIXES {
-                assert!(
-                    !shared.starts_with(build_only) && !build_only.starts_with(shared),
-                    "{shared} and {build_only} overlap"
-                );
-            }
-        }
-        for account in [
-            "ref:GITHUB_TOKEN",
-            "ref:op-service-account",
-            "provider-token:1password",
-            "provider-token:bitwarden-secrets",
-            "provider-token:link",
-            "provider-token:shop",
-            "audit:connections",
-        ] {
-            assert!(!follows_builds(account), "{account} stays with its build");
-            let (shared, own) = (Fake::default(), Fake::default());
+    fn nothing_new_goes_in_the_older_store() {
+        for account in connection_names()
+            .into_iter()
+            .chain(["anthropic".into(), "ref:X".into()])
+        {
             assert!(
-                write_layered(&shared, &own, account, "v").is_err(),
+                memory::Memory::SHARED.add(&account, "v").is_err(),
                 "{account}"
-            );
-            assert!(shared.names().is_empty(), "{account}");
-            assert!(
-                memory::Memory::SHARED.add(account, "v").is_err(),
-                "{account} refused by the shared store"
             );
             #[cfg(target_os = "macos")]
             assert!(
                 platform::Shared("dev.trek.Trek.never")
-                    .add(account, "v")
+                    .add(&account, "v")
                     .is_err(),
                 "{account} refused before the tool runs"
             );
         }
-        // A value saved under one, read layered, stays in the build's own store.
-        let (shared, own) = (Fake::default(), Fake::default().ours("ref:X", "v"));
-        assert_eq!(
-            read_layered(&shared, &own, "ref:X", Access::Quiet),
-            Lookup::Found("v".into())
-        );
-        assert!(shared.names().is_empty(), "not moved over");
-    }
-
-    /// A provider's API key can't land in the store every build reads, by any path: the layered
-    /// calls keep it in the build's own, and the shared stores refuse it.
-    #[test]
-    fn a_provider_key_never_lands_in_the_shared_store() {
-        let (shared, own) = (Fake::default(), Fake::default());
-        assert!(write_layered(&shared, &own, "anthropic", "sk-1").is_err());
-        assert!(shared.names().is_empty() && own.names().is_empty());
-        let own = Fake::default().ours("openai", "sk-2");
-        assert_eq!(
-            read_layered(&shared, &own, "openai", Access::Quiet),
-            Lookup::Found("sk-2".into())
-        );
-        assert!(shared.names().is_empty(), "not moved over");
-        assert_eq!(own.names(), ["openai"]);
-        assert!(memory::Memory::SHARED.add("anthropic", "sk-1").is_err());
-        #[cfg(target_os = "macos")]
-        assert!(
-            platform::Shared("dev.trek.Trek.never")
-                .add("anthropic", "sk-1")
-                .is_err(),
-            "refused before the tool runs"
-        );
-
-        // Through the process's store, the way Settings saves one.
         assert!(crate::paths::isolated());
-        let provider = format!("provider-{}", uuid::Uuid::new_v4());
-        crate::settings::secrets::set_api_key(&provider, "sk-3").unwrap();
-        let in_shared = || {
-            memory::Memory::SHARED
+        let account = format!("mcp-header:new-{}:authorization", uuid::Uuid::new_v4());
+        let v = made_up("v");
+        // An older build's copy, read and taken out when it's saved again.
+        plant_shared(&account, &made_up("older"));
+        assert!(matches!(read(&account), Lookup::Found(_)));
+        write(&account, &v).unwrap();
+        assert!(
+            !memory::Memory::SHARED
                 .accounts()
                 .unwrap()
-                .contains(&provider)
-        };
-        assert!(!in_shared());
-        // After an update it's locked: one Allow access, as before.
-        simulate_new_build(&provider);
-        assert_eq!(read(&provider), Lookup::Locked);
-        assert_eq!(unlock(&provider), Lookup::Found("sk-3".into()));
-        assert!(!in_shared(), "unlocking doesn't move it either");
-        delete(&provider).unwrap();
+                .contains(&account)
+        );
+        assert_eq!(
+            memory::Memory::OWN.read(&account, Access::Quiet),
+            Read::Value(v.clone())
+        );
+        assert_eq!(read(&account), Lookup::Found(v));
+        delete(&account).unwrap();
+        assert_eq!(read(&account), Lookup::Missing);
+        for account in [
+            format!("provider-{}", uuid::Uuid::new_v4().simple()),
+            format!("ref:NEW_{}", uuid::Uuid::new_v4().simple()),
+        ] {
+            let v = made_up("v");
+            write(&account, &v).unwrap();
+            assert!(
+                !memory::Memory::SHARED
+                    .accounts()
+                    .unwrap()
+                    .contains(&account),
+                "{account}"
+            );
+            assert_eq!(
+                memory::Memory::OWN.read(&account, Access::Quiet),
+                Read::Value(v.clone()),
+                "{account}"
+            );
+            assert_eq!(read(&account), Lookup::Found(v));
+            delete(&account).unwrap();
+        }
     }
 
-    /// A build of this change kept everything for every build before it was narrowed: an MCP
-    /// sign-in it saved there still reads, quietly; a provider's key it saved there moves back
-    /// to the build's own and goes from the shared store.
+    /// Through the process's store: a sign-in an older build kept apart reads as it was, and is
+    /// in Trek's own store from then on; anything else there stays where it is, unread.
     #[test]
-    fn what_the_wider_build_kept_for_every_build_still_reads() {
+    fn what_an_older_build_kept_apart_reads_and_moves_in() {
         assert!(crate::paths::isolated());
         let id = uuid::Uuid::new_v4();
-        let sign_in = format!("mcp-oauth:wider-{id}");
-        let provider = format!("provider-wider-{id}");
-        memory::plant_shared(&sign_in, "1\n{\"access\":\"a\"}");
-        memory::plant_shared(&provider, "sk-wider");
-        assert_eq!(
-            read(&sign_in),
-            Lookup::Found("1\n{\"access\":\"a\"}".into())
-        );
-        assert_eq!(read(&provider), Lookup::Found("sk-wider".into()));
+        let sign_in = format!("mcp-oauth:older-{id}:0");
+        let provider = format!("provider-older-{id}");
+        let (s, k) = (made_up("s"), made_up("k"));
+        plant_shared(&sign_in, &s);
+        plant_shared(&provider, &k);
+        assert_eq!(read(&sign_in), Lookup::Found(s.clone()));
+        assert_eq!(read(&provider), Lookup::Missing);
         let shared = memory::Memory::SHARED.accounts().unwrap();
-        assert!(shared.contains(&sign_in), "the sign-in stays every build's");
-        assert!(!shared.contains(&provider), "the key moved back");
+        assert!(!shared.contains(&sign_in) && shared.contains(&provider));
         assert_eq!(
-            memory::Memory::OWN.read(&provider, Access::Quiet),
-            Read::Value("sk-wider".into())
+            memory::Memory::OWN.read(&sign_in, Access::Quiet),
+            Read::Value(s)
         );
-        simulate_new_build(&sign_in);
-        assert_eq!(
-            read(&sign_in),
-            Lookup::Found("1\n{\"access\":\"a\"}".into())
-        );
-        let _ = delete(&sign_in);
-        let _ = delete(&provider);
-    }
-
-    #[test]
-    fn reclaiming_keeps_the_builds_newer_copy_and_saves_beside_a_locked_one() {
-        let shared = Fake::default()
-            .ours("mcp-oauth:p", "kept")
-            .ours("anthropic", "old")
-            .ours("openai", "moved");
-        let own = Fake::default()
-            .ours("anthropic", "newer")
-            .theirs("openai", "locked");
-        assert!(reclaim_in(&shared, &own).is_empty());
-        assert_eq!(shared.names(), ["mcp-oauth:p"]);
-        assert_eq!(
-            read_in(&own, "anthropic", Access::Quiet),
-            Lookup::Found("newer".into())
-        );
-        assert_eq!(
-            read_in(&own, "openai", Access::Quiet),
-            Lookup::Found("moved".into()),
-            "beside the locked item, in the next slot"
-        );
+        delete(&sign_in).unwrap();
+        assert_eq!(read(&sign_in), Lookup::Missing);
+        let _ = memory::Memory::SHARED.delete(&provider);
     }
 
     /// Link's session is saved again after every call to its CLI, while other threads ask whether
@@ -2116,43 +2615,9 @@ mod tests {
         assert_eq!(unlock(&account), Lookup::Found("from-before".into()));
         assert!(!is_locked(&account));
         assert_eq!(read(&account), Lookup::Found("from-before".into()));
-        // Moved to where every build reads it: still there after an update.
-        simulate_new_build(&account);
-        assert_eq!(read(&account), Lookup::Found("from-before".into()));
         write(&account, "new").unwrap();
-        simulate_new_build(&account);
         assert_eq!(read(&account), Lookup::Found("new".into()));
         delete(&account).unwrap();
         assert_eq!(read(&account), Lookup::Locked, "the planted item stays");
-    }
-
-    /// The real login keychain, under a service of the test's own: what the shared store saves
-    /// reads back through `/usr/bin/security` without a prompt, from any program (as it will
-    /// from every later build of Trek). Run by hand: `cargo test -p trek-core keychain -- --ignored`.
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore = "uses the login keychain (a throwaway service), run by hand"]
-    fn the_shared_store_round_trips_through_the_security_tool() {
-        const TEST_SERVICE: &str = "dev.trek.Trek.sharedtest";
-        let kc = platform::Shared(TEST_SERVICE);
-        let _ = kc.delete("mcp-oauth:probe \"q\"");
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let kc = platform::Shared(TEST_SERVICE);
-            let value = "2\n{\"access\":\"ä-1\"} with spaces";
-            kc.add("mcp-oauth:probe \"q\"", value).unwrap();
-            kc.add("mcp-oauth:probe \"q\"", value).unwrap();
-            let read = kc.read("mcp-oauth:probe \"q\"", Access::Quiet);
-            let names = kc.accounts();
-            kc.delete("mcp-oauth:probe \"q\"").unwrap();
-            let gone = kc.read("mcp-oauth:probe \"q\"", Access::Quiet);
-            let _ = tx.send((read, names, gone, value));
-        });
-        let (read, names, gone, value) = rx
-            .recv_timeout(std::time::Duration::from_secs(20))
-            .expect("a keychain call waited for the user: it prompted");
-        assert_eq!(read, Read::Value(value.into()));
-        assert!(names.unwrap().contains("mcp-oauth:probe \"q\""));
-        assert_eq!(gone, Read::Missing);
     }
 }

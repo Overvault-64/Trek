@@ -8,6 +8,7 @@ mod acp;
 mod claude;
 mod codex;
 mod direct;
+pub mod free_start;
 pub mod limits;
 pub mod mcp_check;
 pub mod mcp_device;
@@ -135,9 +136,18 @@ pub struct BotSession {
     /// Outside text started it (Muse's): what the user's rules allow without asking is asked
     /// about here. Those that ask or refuse still hold.
     pub outside: bool,
+    /// Not a bot's session: a thread an agent on another computer paired with Trek started here,
+    /// whose `rules` are that computer's (its user's rules that ask or refuse, there as here). It
+    /// has the agent's own servers and spends as any thread of the user's does.
+    pub from_machine: bool,
 }
 
 impl BotSession {
+    /// Whether this is a bot's session, rather than a thread's with rules of its own.
+    pub fn is_bot(&self) -> bool {
+        !self.from_machine
+    }
+
     /// The rules in force for it, with the user's and Trek's as `current` has them.
     pub fn rules_before(
         &self,
@@ -170,7 +180,7 @@ impl SessionConfig {
     /// Whether the agent gets only the servers Trek hands it: its own (Claude Code's claude.ai
     /// connectors and MCP config, Codex's config, apps and plugins) are left out. A bot's are.
     pub fn only_given_servers(&self) -> bool {
-        self.bot.is_some()
+        self.bot.as_ref().is_some_and(BotSession::is_bot)
     }
 
     /// The permission rules in force for this session: a bot's own first, then the user's and

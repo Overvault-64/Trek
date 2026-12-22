@@ -2182,7 +2182,7 @@ pub async fn run(
     let (mut fast, mut effort) = (config.fast.is_some(), config.effort);
     let mut in_turn = false;
     let mut turns = Turns {
-        tells_spending: config.bot.is_some(),
+        tells_spending: config.bot.as_ref().is_some_and(crate::BotSession::is_bot),
         resumed: config.resume.is_some(),
         resumed_from: config.resume.clone(),
         ledger: Some(UsageLedger::dir()),

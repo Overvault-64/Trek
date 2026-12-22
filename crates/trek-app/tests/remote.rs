@@ -1017,6 +1017,47 @@ fn a_turn_s_changed_files_follow_its_end() {
 }
 
 #[test]
+fn a_turn_s_changed_files_reach_the_phone_once_a_late_checkpoint_is_in() {
+    run(async |cx| {
+        let trek = open(cx);
+        common::make_repo(&trek, cx);
+        let id = trek.send(cx, "first thread");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.wait(cx, "the git work", |ws| ws.live[&id].git_jobs_idle())
+            .await;
+        // The checkpoint the turn starts from is heard of only after it ends.
+        let hold = trek.update(cx, |ws, _| {
+            ws.start_test_remote();
+            ws.live.get_mut(&id).unwrap().hold_git()
+        });
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&id, "mock:write".into(), vec![], cx)
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let first = ask_later(&trek, cx, transcript_req(&id, None, None))
+            .await
+            .unwrap();
+        let changes = |t: &tr::Transcript| {
+            t.items.iter().find_map(|i| match &i.body {
+                tr::ItemBody::Changes { files, .. } => Some(files.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(changes(&first), None, "not counted yet");
+
+        drop(hold);
+        trek.wait_until(cx, "the turn's files on the phone", |trek, cx| {
+            trek.update(cx, |ws, cx| ws.push_remote_changes(cx));
+            let since = ask(trek, cx, transcript_req(&id, Some(first.seq), None)).unwrap();
+            changes(&since).is_some_and(|f| {
+                f.len() == 1 && f[0].path == "NOTES.md" && f[0].status == tr::FileStatus::Added
+            })
+        })
+        .await;
+    });
+}
+
+#[test]
 fn notes_from_the_phone_are_the_mac_s_notes() {
     run(async |cx| {
         let trek = open(cx);
@@ -2382,7 +2423,7 @@ fn a_request_for_a_secret_only_tells_the_phone_where_to_answer_it() {
             .iter()
             .find(|i| i.id == format!("r{request}"))
             .expect("the phone hears of it");
-        let tr::ItemBody::Notice { text } = &item.body else {
+        let tr::ItemBody::Notice { text, .. } = &item.body else {
             panic!("nothing to answer there: {:?}", item.body);
         };
         assert!(text.contains("GITHUB_TOKEN"), "{text}");
@@ -6433,6 +6474,7 @@ fn failing_pr(trek: &common::Trek, cx: &mut gpui_kit::TestAppContext, id: &str, 
             checks: vec![trek_app::pr_card::Check {
                 name: "clippy".into(),
                 state: trek_app::pr_card::CheckState::Fail,
+                ..Default::default()
             }],
             ..Default::default()
         };

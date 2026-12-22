@@ -1977,7 +1977,7 @@ impl Session {
                 }
                 None => self.turn_tokens.push((model, used, cost)),
             }
-            if self.bot.is_some() {
+            if self.bot.as_ref().is_some_and(crate::BotSession::is_bot) {
                 let (mut usd, mut unpriced) = (0., 0);
                 for (_, tokens, cost) in &self.turn_tokens {
                     match cost {

@@ -230,7 +230,9 @@ fn install_panic_hook() {
         tracing::error!("panic on thread '{thread}' at {location}: {message}\n{backtrace}");
         IN_PANIC_HOOK.set(false);
         let data_dir = trek_core::paths::data_dir();
-        write_crash_note(&data_dir, &format!("{location}: {message}"));
+        if !follows_a_panic(&message) {
+            write_crash_note(&data_dir, &format!("{location}: {message}"));
+        }
         write_crash_report(
             &data_dir,
             CrashReport {
@@ -244,6 +246,14 @@ fn install_panic_hook() {
         );
         default(info);
     }));
+}
+
+/// Whether this panic is only the runtime's word that the one before it couldn't be unwound (it
+/// reached a callback the system called, a window procedure say) and Trek is ending: the note
+/// keeps the first, which says what went wrong.
+fn follows_a_panic(message: &str) -> bool {
+    message.starts_with("panic in a function that cannot unwind")
+        || message.starts_with("panic in a destructor during cleanup")
 }
 
 /// A backtrace as the log and the crash report keep it. A release build is stripped, so its
@@ -950,6 +960,13 @@ pub mod tests {
             let at = line.rsplit(" at 0x").next().unwrap();
             assert!(usize::from_str_radix(at, 16).is_ok_and(|a| a > 0), "{line}");
         }
+    }
+
+    #[test]
+    fn the_crash_note_keeps_the_panic_that_ended_trek() {
+        assert!(follows_a_panic("panic in a function that cannot unwind"));
+        assert!(follows_a_panic("panic in a destructor during cleanup"));
+        assert!(!follows_a_panic("Cannot push to non-parent"));
     }
 
     #[test]

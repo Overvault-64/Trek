@@ -1023,12 +1023,14 @@ enum Msg {
         main_frame: bool,
         body: String,
     },
-    /// The top frame of tab `tab`'s page, at `origin` by WebKit's account, said something about
-    /// its sign-in fields or what the user sent (`passwords.rs`). `body` may hold a password.
+    /// Tab `tab`'s page, or a frame in it (`frame`: its document's key), at `origin` by WebKit's
+    /// account, said something about its sign-in fields or what the user sent (`passwords.rs`).
+    /// `body` may hold a password.
     #[cfg(target_os = "macos")]
     Password {
         tab: u64,
         origin: String,
+        frame: Option<String>,
         body: zeroize::Zeroizing<String>,
     },
     /// A download started (`path`: where it's saved), or ended.
@@ -3974,7 +3976,12 @@ impl BrowserPanel {
                 body,
             } => self.passkey_message(tab, id, origin, main_frame, body, cx),
             #[cfg(target_os = "macos")]
-            Msg::Password { tab, origin, body } => self.password_message(tab, origin, body, cx),
+            Msg::Password {
+                tab,
+                origin,
+                frame,
+                body,
+            } => self.password_message(tab, origin, frame, body, cx),
             Msg::Drawn { tab: id, dark } => {
                 let Some(tab) = self.tab_mut(id) else { return };
                 if dark.is_some() && dark != tab.dark && tab.scheme_reloads > 0 {
@@ -6028,7 +6035,7 @@ impl BrowserPanel {
                 });
                 crate::settings_view::passwords::list_changed();
                 for t in self.passwords.tabs.values_mut() {
-                    t.offers.clear();
+                    t.forget_offers();
                 }
             }
             // `port-budget <n>|off`: how many large scripts and style sheets a view may hold

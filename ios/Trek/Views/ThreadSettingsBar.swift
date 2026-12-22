@@ -150,7 +150,7 @@ struct ThreadSettingsBar: View {
         let on = consult?.wrappedValue != nil
         return Button { consulting = true } label: {
             chip(selected: on) {
-                Image(systemName: "person.2.wave.2").font(.system(size: 12, weight: .semibold))
+                Image(symbol: TrekSymbol.consult).font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(on ? Trek.accent : Trek.muted)
             }
         }
@@ -163,7 +163,7 @@ struct ThreadSettingsBar: View {
             model.setPrefs(thread.id, plan: !plan)
         } label: {
             chip(selected: plan) {
-                Image(systemName: "checklist").font(.system(size: 12, weight: .semibold)).foregroundStyle(plan ? Trek.plan : Trek.muted)
+                Image(symbol: TrekSymbol.plan).font(.system(size: 12, weight: .semibold)).foregroundStyle(plan ? Trek.plan : Trek.muted)
                 if labelled { Text("Plan").fixedSize() }
             }
         }

@@ -504,6 +504,9 @@ impl Workspace {
                 (true, Some(at)) => format!("and goes on by itself in {}", until(at)),
                 (true, None) => "and goes on by itself when that resets".into(),
                 (false, Some(at)) => format!("which resets in {}", until(at)),
+                (false, None) if p.cleared => {
+                    "which has reset since, and waits to be told to go on".into()
+                }
                 (false, None) => "and waits to be told to go on".into(),
             };
             facts.push(format!("It's paused at its usage limit, {then}."));
@@ -825,7 +828,7 @@ fn step(item: &tr::Item, most: usize) -> String {
             };
             (format!("The turn ended after {took}."), String::new())
         }
-        B::Notice { text } => ("Trek noted:".into(), passage(text, most, false)),
+        B::Notice { text, .. } => ("Trek noted:".into(), passage(text, most, false)),
         // What went wrong may name an account or a plan: that's between Trek and the person.
         B::Error { .. } => ("It failed. Trek says why.".into(), String::new()),
         B::Limit { .. } => ("It reached its usage limit.".into(), String::new()),

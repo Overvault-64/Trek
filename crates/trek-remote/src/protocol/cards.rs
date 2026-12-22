@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-fn is_zero(n: &i64) -> bool {
+pub(super) fn is_zero(n: &i64) -> bool {
     *n == 0
 }
 
@@ -201,6 +201,10 @@ pub enum CardCheckState {
 pub struct CardCheck {
     pub name: String,
     pub state: CardCheckState,
+    /// It was cancelled, or only sums up a run that was. Its `state` is `skipped`, which is all an
+    /// older Trek or phone reads of it, and all an older one sends.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cancelled: bool,
 }
 
 /// One job of a run or release, with when it started and ended (ms; 0 until known).

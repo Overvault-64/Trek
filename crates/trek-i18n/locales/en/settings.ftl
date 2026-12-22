@@ -5,6 +5,8 @@
 settings-title = Settings
 settings-open-tooltip = Settings (⌘,)
 settings-back = Back to threads
+settings-palette-page = Settings: { $page }
+settings-open-page = Open { $page }
 settings-group-project = Project
 settings-group-app = App
 settings-group-agents = Agents
@@ -60,7 +62,7 @@ settings-blurb-privacy = What Trek shares with its developer, if you let it, and
 ## General
 
 settings-general-language = Language
-settings-general-language-note = Trek's menus, settings and messages. Agents answer in whatever language you write to them.
+settings-general-language-note = Trek's menus and settings. Agents answer in whatever language you write to them.
 settings-general-language-system = Same as system
 settings-general-language-system-is = Same as system ({ $language })
 

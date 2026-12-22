@@ -9,6 +9,7 @@ use html5ever::tendril::TendrilSink;
 use html5ever::{LocalName, ParseOpts, local_name, parse_document};
 use markup5ever_rcdom::{Node, NodeData, RcDom};
 
+use super::depth;
 use crate::text::document::ParsedDocument;
 use crate::text::node::{
     self, BlockNode, ImageNode, InlineNode, LinkMark, NodeContext, Paragraph, Table, TableRow,
@@ -53,6 +54,19 @@ const BLOCK_ELEMENTS: [&str; 35] = [
     "script",
 ];
 
+/// Trek: whether `node` is a block of its own: its text isn't the text around it.
+pub(super) fn is_block(node: &Node) -> bool {
+    const PARTS: [LocalName; 5] = [
+        local_name!("li"),
+        local_name!("td"),
+        local_name!("th"),
+        local_name!("dt"),
+        local_name!("dd"),
+    ];
+    matches!(&node.data, NodeData::Element { name, .. }
+        if BLOCK_ELEMENTS.contains(&name.local.trim()) || PARTS.contains(&name.local))
+}
+
 /// Parse HTML into AST Node.
 pub(crate) fn parse(source: &str, cx: &mut NodeContext) -> Result<ParsedDocument, SharedString> {
     let opts = ParseOpts {
@@ -67,16 +81,18 @@ pub(crate) fn parse(source: &str, cx: &mut NodeContext) -> Result<ParsedDocument
         .from_utf8()
         .read_from(&mut cursor)
         .map_err(|e| SharedString::from(format!("{:?}", e)))?;
+    depth::limit_html(&dom.document);
 
     let mut paragraph = Paragraph::default();
     // NOTE: The outer paragraph is not used.
     let node: BlockNode =
         parse_node(&dom.document, &mut paragraph, cx).unwrap_or(BlockNode::Unknown);
-    let node = node.compact();
+    let mut blocks = vec![node.compact()];
+    depth::limit_blocks(&mut blocks);
 
     Ok(ParsedDocument {
         source: source.to_string().into(),
-        blocks: Arc::new(vec![node]),
+        blocks: Arc::new(blocks),
     })
 }
 

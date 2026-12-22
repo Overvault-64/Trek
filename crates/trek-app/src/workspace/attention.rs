@@ -64,7 +64,7 @@ impl Why {
         }
     }
 
-    fn of_request(request: &PendingPermission) -> Why {
+    pub(crate) fn of_request(request: &PendingPermission) -> Why {
         Why::asking(&request.title, &request.detail, request.prompt.as_ref())
     }
 
@@ -158,7 +158,7 @@ fn lower_first(text: &str) -> String {
 
 /// The agent's own words for a call ("Create an empty file"), not a command or a path: a
 /// capitalized word, and more after it.
-pub(super) fn is_sentence(detail: &str) -> bool {
+pub(crate) fn is_sentence(detail: &str) -> bool {
     let Some((first, _)) = detail.split_once(' ') else {
         return false;
     };
@@ -361,9 +361,11 @@ impl Workspace {
         Ok(list[at].clone())
     }
 
-    /// The user sent a prompt from `scope`'s composer: the key back to it goes there. A side chat
-    /// answers beside its thread, which is what's on screen anyway.
-    pub fn note_prompt_sent(&mut self, scope: &Scope) {
+    /// The user sent a prompt from `scope`'s composer: its transcript goes to its end, and the key
+    /// back to it goes there. A side chat answers beside its thread, which is what's on screen
+    /// anyway.
+    pub fn note_prompt_sent(&mut self, scope: &Scope, cx: &mut gpui_kit::Context<Self>) {
+        cx.emit(super::WorkspaceEvent::PromptSent(scope.clone()));
         if matches!(scope, Scope::Side) {
             return;
         }

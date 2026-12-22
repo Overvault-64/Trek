@@ -11,6 +11,7 @@
 //! times at the right.
 
 pub(crate) mod look;
+pub mod workers_card;
 
 use crate::fluent::{self, PillExt as _};
 use crate::palette;
@@ -37,6 +38,7 @@ use look::{Mark, TEXT_INSET};
 use std::collections::{HashMap, HashSet};
 use trek_core::RunState;
 use trek_core::store::{SearchHit, Section, Thread};
+use workers_card::{Job, Peek, Work, Worker};
 
 pub struct Sidebar {
     workspace: Entity<Workspace>,
@@ -105,6 +107,8 @@ pub struct Sidebar {
     last_rows: HashMap<String, (Thread, String, bool)>,
     /// A search was on last frame: the list it leaves (or comes to) takes its places at once.
     was_searching: bool,
+    /// The card beside a row with work out (`workers_card`).
+    peek: Peek,
     /// The study folder: a thread working there is a Study session (`look::is_study`).
     study_dir: std::path::PathBuf,
     _subscriptions: Vec<Subscription>,
@@ -131,6 +135,23 @@ const ROW_INSET: f32 = look::ROW_INSET;
 /// button lies over the count, `HOVER_BUTTON_RIGHT` in from the header's edge).
 const HOVER_BUTTON: f32 = 18.;
 const HOVER_BUTTON_RIGHT: f32 = 4.;
+/// An open project's + at rest: there, faint, till the pointer comes to its header.
+const QUIET_NEW: f32 = 0.45;
+
+/// A row's title in the room it has. With `pencil` (`look::unsent`), the title is as wide as its
+/// words and the pencil right after them: a long title gives way and ends in an ellipsis, the
+/// pencil stays.
+fn titled(title: Div, pencil: Option<AnyElement>) -> Div {
+    match pencil {
+        Some(pencil) => h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.))
+            .child(title)
+            .child(pencil),
+        None => title.flex_1(),
+    }
+}
 
 /// The most a branch takes on a row: long ones (other apps' `someone/what-it-is`) leave the title
 /// room to read. The tooltip has it whole.
@@ -213,6 +234,7 @@ impl Sidebar {
             // Gone to another app: nothing's under the pointer to hold still for.
             if !this.active {
                 this.hovered = false;
+                this.close_card(cx);
             }
             cx.notify();
         }));
@@ -249,6 +271,7 @@ impl Sidebar {
             ghosts: vec![],
             last_rows: HashMap::new(),
             was_searching: false,
+            peek: Peek::new(cx),
             study_dir: trek_core::study::root(),
             _subscriptions: subscriptions,
         };
@@ -338,10 +361,11 @@ impl Sidebar {
         self.moved_at = Some(cx.background_executor().now());
     }
 
-    /// Whether the rows hold still now: the pointer is over them and has moved there lately.
+    /// Whether the rows hold still now: the pointer is over them, or on the card beside one,
+    /// and has moved there lately.
     fn holding(&self, cx: &App) -> bool {
         let now = cx.background_executor().now();
-        self.hovered
+        (self.hovered || self.peek.in_use())
             && self
                 .moved_at
                 .is_some_and(|at| now.saturating_duration_since(at) < HOLD_REST)
@@ -1055,57 +1079,79 @@ impl Sidebar {
     }
 
     /// What `t` has at work: its sub-agents (Trek's, and its agent's own, in its turn or working
-    /// in the background), by logo and name, and what else its agent runs in the background.
-    pub fn at_work(
-        &self,
-        t: &Thread,
-        cx: &App,
-    ) -> (Vec<(trek_core::AgentId, String)>, Vec<String>) {
+    /// in the background), and what else its agent runs in the background.
+    pub fn at_work(&self, t: &Thread, cx: &App) -> Work {
         let ws = self.workspace.read(cx);
-        if crate::machines::is_remote(&t.id) {
-            return ws.machines.at_work(&t.id);
-        }
         // One list of what's at work, as the thread, the working bar and the phone show it.
-        let kids = ws
+        let workers = ws
             .sub_agents_of(&t.id, self.graph.parents.contains(&t.id))
             .into_iter()
-            .map(|a| (a.agent, a.name))
+            .map(|a| {
+                let asks = a.child.as_deref().and_then(|c| ws.asks(c));
+                Worker::new(a, asks)
+            })
             .collect();
-        let background = ws
-            .live
-            .get(&t.id)
-            .map(|l| l.background_work().map(|b| b.task.title.clone()).collect())
-            .unwrap_or_default();
-        (kids, background)
+        let jobs = if crate::machines::is_remote(&t.id) {
+            let tasks = ws.machines.background_tasks(&t.id);
+            if tasks.is_empty() {
+                // An older Trek there gives the titles alone.
+                ws.machines
+                    .background(&t.id)
+                    .iter()
+                    .map(|title| Job {
+                        title: title.clone(),
+                        kind: trek_agents::BackgroundKind::Shell,
+                        elapsed: None,
+                    })
+                    .collect()
+            } else {
+                crate::machines::background_of(tasks, &[])
+                    .into_iter()
+                    .map(|b| Job {
+                        elapsed: Some(b.started.elapsed()),
+                        title: b.task.title,
+                        kind: b.task.kind,
+                    })
+                    .collect()
+            }
+        } else {
+            ws.live
+                .get(&t.id)
+                .map(|l| {
+                    l.background_work()
+                        .map(|b| Job {
+                            title: b.task.title.clone(),
+                            kind: b.task.kind,
+                            elapsed: Some(b.started.elapsed()),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Work { workers, jobs }
     }
 
-    /// A row's tooltip: who runs it ("Claude Code · Opus 5.5"; a machine's thread as the machine
-    /// names its model), why it needs the user, whole (the row may have cut it short), then what
-    /// it has at work.
-    fn runs_tip(
-        &self,
-        t: &Thread,
-        kids: &[(trek_core::AgentId, String)],
-        background: &[String],
-        cx: &App,
-    ) -> SharedString {
+    /// Who runs `t`: "Claude Code · Opus 5.5" (a machine's thread as the machine names its model).
+    fn runs(&self, t: &Thread, cx: &App) -> String {
         let ws = self.workspace.read(cx);
         let provider = t.agent.display_name();
         let model = ws
             .machines
             .model_label(&t.id)
             .unwrap_or_else(|| ws.model_label(t));
-        let runs = if model == provider {
+        if model == provider {
             provider
         } else {
             format!("{provider} · {model}")
-        };
-        let runs = match self.why.get(&t.id) {
+        }
+    }
+
+    /// The tooltip of a row with nothing at work (`workers_card` otherwise): why it needs the
+    /// user, whole (the row may have cut it short), then who runs it.
+    fn runs_tip(&self, t: &Thread, cx: &App) -> SharedString {
+        let runs = self.runs(t, cx);
+        SharedString::from(match self.why.get(&t.id) {
             Some(why) => format!("{}\n\n{runs}", why.words()),
-            None => runs,
-        };
-        SharedString::from(match card_tip(kids, background) {
-            Some(rest) => format!("{runs}\n\n{rest}"),
             None => runs,
         })
     }
@@ -1121,8 +1167,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
-        let (kids, background) = self.at_work(t, cx);
-        let tip = self.runs_tip(t, &kids, &background, cx);
+        let card = self.workers_card(t, self.at_work(t, cx), cx);
         let (mark, words) = self.status(t, cx);
         // Regular weight, as every title in the sidebar: only one the user hasn't read is heavier.
         let unread = mark == Mark::Unread
@@ -1134,13 +1179,14 @@ impl Sidebar {
         } else {
             t.title.clone()
         };
+        let pencil = (self.workspace.read(cx).left_unsent(&t.id))
+            .then(|| look::unsent(format!("inbox-unsent-{}", t.id), cx));
         let title = h_flex()
             .h(px(20.))
             .gap(px(look::MARK_GAP))
             .child(look::mark(None, mark, cx))
-            .child(
+            .child(titled(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .when(unread, |el| el.font_weight(FontWeight::MEDIUM))
                     .child(ui::title_text(
@@ -1150,7 +1196,8 @@ impl Sidebar {
                         theme.foreground,
                         cx,
                     )),
-            )
+                pencil,
+            ))
             .child(look::trailing(
                 Some(format!("inbox-time-{}", t.id)),
                 time::relative(t.updated_at),
@@ -1202,7 +1249,10 @@ impl Sidebar {
             .children(fluent::selection_bar(selected, cx))
             .child(title)
             .child(place)
-            .tip(tip.clone())
+            .map(|el| match &card {
+                Some(card) => self.with_card(el, &t.id, card, cx),
+                None => el.tip(self.runs_tip(t, cx)),
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.open(id.clone(), None, cx)));
         let row = self.draggable(row, t, cx);
         self.with_menu(row, t, cx).into_any_element()
@@ -1211,20 +1261,20 @@ impl Sidebar {
     /// Codex-style compact row for settled history, dimmer than live work's, its age in the
     /// right-hand column. One whose sub-agents or background work are still going (settled, it
     /// stays here, as a working thread would) has a quiet dot in its state column that names them
-    /// on hover; a Study session has its cap.
+    /// on hover; a Study session has its cap. A message left unsent there: a pencil after the
+    /// title.
     fn line(&self, t: &Thread, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let id = t.id.clone();
         let hit = self.content_hit(t, cx);
         // Only a thread that ran in this process can have anything going.
-        let tip = if self.workspace.read(cx).live.contains_key(&t.id) {
-            let (kids, background) = self.at_work(t, cx);
-            card_tip(&kids, &background).map(SharedString::from)
+        let card = if self.workspace.read(cx).live.contains_key(&t.id) {
+            self.workers_card(t, self.at_work(t, cx), cx)
         } else {
             None
         };
         let study = look::is_study(t, &self.study_dir);
-        let (mark, mark_id) = if tip.is_some() {
+        let (mark, mark_id) = if card.is_some() {
             (Mark::Background, Some(format!("line-at-work-{}", t.id)))
         } else if study {
             (Mark::Study, None)
@@ -1236,21 +1286,26 @@ impl Sidebar {
         } else {
             t.title.clone()
         };
+        let pencil = (self.workspace.read(cx).left_unsent(&t.id))
+            .then(|| look::unsent(format!("line-unsent-{}", t.id), cx));
         let title = h_flex()
             .h(px(look::LINE_H))
             .gap(px(look::MARK_GAP))
             .child(look::mark(mark_id.map(SharedString::from), mark, cx))
-            .child(div().flex_1().min_w_0().child(ui::title_text(
-                SharedString::from(format!("line-title-{}", t.id)),
-                &shown_title,
-                self.workspace.read(cx).title_reveal(&t.id),
-                if selected {
-                    theme.foreground
-                } else {
-                    theme.foreground.opacity(look::SETTLED)
-                },
-                cx,
-            )))
+            .child(titled(
+                div().min_w_0().child(ui::title_text(
+                    SharedString::from(format!("line-title-{}", t.id)),
+                    &shown_title,
+                    self.workspace.read(cx).title_reveal(&t.id),
+                    if selected {
+                        theme.foreground
+                    } else {
+                        theme.foreground.opacity(look::SETTLED)
+                    },
+                    cx,
+                )),
+                pencil,
+            ))
             .child(look::trailing(
                 Some(format!("line-time-{}", t.id)),
                 time::relative(t.updated_at),
@@ -1282,7 +1337,9 @@ impl Sidebar {
                         .pb(px(6.)),
                 )
             })
-            .when_some(tip, |el, tip| el.tip(tip.clone()))
+            .when_some(card.as_ref(), |el, card| {
+                self.with_card(el, &t.id, card, cx)
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.open(id.clone(), hit.clone(), cx)));
         let row = self.draggable(row, t, cx);
         self.with_menu(row, t, cx).into_any_element()
@@ -1292,7 +1349,8 @@ impl Sidebar {
     /// blue loader while it's at work (its turn, its sub-agents, a resume), ember or red for a
     /// turn a quit cut off, a sky dot while only its background work runs, emerald while unread,
     /// its pin or clock, Study's cap. Its title (full strength while at work, open or unread;
-    /// medium while unread), its worktree and its sub-agents' pill. Then the right-hand column:
+    /// medium while unread), a pencil after it for a message left there unsent (whatever the
+    /// state column says), its worktree and its sub-agents' pill. Then the right-hand column:
     /// how long it's been at work in the ink, the way back after a quit, "Paused" at a usage limit,
     /// a session's kind, or how long ago it last changed.
     fn live_line(&self, t: &Thread, selected: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1308,7 +1366,8 @@ impl Sidebar {
         let ws = self.workspace.read(cx);
         let id = t.id.clone();
         let hit = self.content_hit(t, cx);
-        let (kids, background) = self.at_work(t, cx);
+        let work = self.at_work(t, cx);
+        let kids = work.workers.clone();
         let unseen = t.is_unseen();
         let pinned = t.pinned_at.is_some();
         let snoozed = t
@@ -1347,7 +1406,7 @@ impl Sidebar {
             (Mark::NeedsYou, None)
         } else if matches!(offer, Some(Offer::Retry)) || t.run_state == RunState::Failed {
             (Mark::Failed, None)
-        } else if !background.is_empty() {
+        } else if !work.jobs.is_empty() {
             (Mark::Background, at_work_id())
         } else if unseen {
             (Mark::Unread, Some(format!("live-line-unseen-{}", t.id)))
@@ -1448,13 +1507,15 @@ impl Sidebar {
             ),
         };
         let strong = selected || unseen || busy;
+        let pencil = ws
+            .left_unsent(&t.id)
+            .then(|| look::unsent(format!("live-line-unsent-{}", t.id), cx));
         let title = h_flex()
             .h(px(look::LINE_H))
             .gap(px(look::MARK_GAP))
             .child(look::mark(mark_id.map(SharedString::from), mark, cx))
-            .child(
+            .child(titled(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .when(unseen && !selected, |el| el.font_medium())
                     .child(ui::title_text(
@@ -1468,7 +1529,8 @@ impl Sidebar {
                         },
                         cx,
                     )),
-            )
+                pencil,
+            ))
             .when_some(t.worktree.as_ref(), |el, wt| {
                 el.child(crate::worktree_ui::branch_chip_up_to(
                     SharedString::from(format!("live-line-branch-{}", t.id)),
@@ -1478,7 +1540,7 @@ impl Sidebar {
                 ))
             })
             // Its sub-agents at work, in a pill of their own: the logo of each provider they run on,
-            // then how many there are (the tooltip names each). (Overlapped logos read as a
+            // then how many there are (the card names them). (Overlapped logos read as a
             // smudge, and a ring the sidebar's colour shows under glass.)
             .when(!kids.is_empty(), |el| {
                 el.child(
@@ -1509,13 +1571,9 @@ impl Sidebar {
                 )
             })
             .child(end);
-        // At work: who runs it and what it has out; otherwise only what still runs in the
-        // background has anything to name.
-        let tip = if busy || offer.is_some() {
-            Some(self.runs_tip(t, &kids, &background, cx))
-        } else {
-            card_tip(&kids, &background).map(SharedString::from)
-        };
+        // With work out, the card; at work alone, who runs it.
+        let card = self.workers_card(t, work, cx);
+        let tip = (busy || offer.is_some()).then(|| self.runs_tip(t, cx));
         let row = v_flex()
             .id(SharedString::from(format!("live-line-{}", t.id)))
             .keyboard_reachable(cx)
@@ -1542,7 +1600,11 @@ impl Sidebar {
                         .pb(px(6.)),
                 )
             })
-            .when_some(tip, |el, tip| el.tip(tip.clone()))
+            .map(|el| match (&card, tip) {
+                (Some(card), _) => self.with_card(el, &t.id, card, cx),
+                (None, Some(tip)) => el.tip(tip),
+                (None, None) => el,
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.open(id.clone(), hit.clone(), cx)));
         let row = self.draggable(row, t, cx);
         self.with_menu(row, t, cx).into_any_element()
@@ -1551,10 +1613,12 @@ impl Sidebar {
     /// A project group's header (live threads and settled history): the project's badge in the
     /// state column, its name in the primary colour (the one row with a badge, so a project never
     /// reads as a section) and how many threads it holds in the right-hand column. The fold
-    /// chevron follows the name (folded, always; open, to the pointer), and on hover "New thread
-    /// here" lies over the count rather than keeping room for itself, so the count ends where
-    /// every other row's right-hand column does. Wrapped in the project menu. Settled history's
-    /// are muted. "No project" has a plain glyph for a badge.
+    /// chevron follows the name (folded, always; open, to the pointer). An open project of the
+    /// live list has "New thread here", a plain +, where its count would be, faint till the
+    /// pointer comes; folded (and in settled history), on hover it lies over the count rather than
+    /// keeping room for itself, so the count ends where every other row's right-hand column does.
+    /// Wrapped in the project menu. Settled history's are muted. "No project" has a plain glyph
+    /// for a badge.
     #[allow(clippy::too_many_arguments)]
     fn group_header(
         &self,
@@ -1586,6 +1650,9 @@ impl Sidebar {
         let group = SharedString::from(format!("{prefix}-proj-group-{pid}"));
         // What "New thread here" takes from the name while it's on show (it lies over the count).
         let hover_room = if here.is_some() { HOVER_BUTTON } else { 0. };
+        // An open project of the live list shows its + all the time, faint, where its count
+        // would be; folded, its count, with the + over it on hover. Settled history's, as folded.
+        let always = !settled && fold == Some(false) && here.is_some();
         let header = h_flex()
             .id(SharedString::from(format!("{prefix}-proj-head-{pid}")))
             .test_support()
@@ -1607,7 +1674,10 @@ impl Sidebar {
                     .h_full()
                     .gap(px(look::MARK_GAP))
                     .cursor_pointer()
-                    .group_hover(group.clone(), |s| s.pr(px(hover_room)))
+                    .when(always, |el| el.pr(px(hover_room)))
+                    .when(!always, |el| {
+                        el.group_hover(group.clone(), |s| s.pr(px(hover_room)))
+                    })
                     .child(
                         h_flex()
                             .flex_none()
@@ -1655,7 +1725,7 @@ impl Sidebar {
                     )
                     // How many it holds, in the right-hand column; "New thread here" lies over it
                     // on hover.
-                    .when_some(count.filter(|n| *n > 0), |el, n| {
+                    .when_some(count.filter(|n| *n > 0 && !always), |el, n| {
                         el.child(
                             div()
                                 .id(SharedString::from(format!("{prefix}-proj-count-{pid}")))
@@ -1697,12 +1767,23 @@ impl Sidebar {
                         .bottom_0()
                         .right(px(HOVER_BUTTON_RIGHT))
                         .items_center()
-                        .invisible()
-                        .group_hover(group.clone(), |s| s.visible())
+                        .when(always, |el| {
+                            el.opacity(QUIET_NEW)
+                                .group_hover(group.clone(), |s| s.opacity(1.))
+                        })
+                        .when(!always, |el| {
+                            el.invisible().group_hover(group.clone(), |s| s.visible())
+                        })
                         .child(
                             ui::icon_button(
                                 SharedString::from(format!("{prefix}-proj-new-{pid}")),
-                                crate::icons::Mark::NewThread,
+                                // A plain +, in the live list: the square pen would read as the
+                                // unsent pencil on the rows under it.
+                                if settled {
+                                    Icon::from(crate::icons::Mark::NewThread)
+                                } else {
+                                    Icon::new(IconName::Plus)
+                                },
                                 tip,
                             )
                             .xsmall()
@@ -2976,12 +3057,12 @@ impl Sidebar {
 }
 
 /// A row's sub-agents by agent, in the order they first appear, with how many of each.
-fn kid_groups(kids: &[(trek_core::AgentId, String)]) -> Vec<(trek_core::AgentId, usize)> {
+fn kid_groups(kids: &[Worker]) -> Vec<(trek_core::AgentId, usize)> {
     let mut out: Vec<(trek_core::AgentId, usize)> = vec![];
-    for (agent, _) in kids {
-        match out.iter_mut().find(|(a, _)| a == agent) {
+    for kid in kids {
+        match out.iter_mut().find(|(a, _)| *a == kid.agent) {
             Some((_, n)) => *n += 1,
-            None => out.push((agent.clone(), 1)),
+            None => out.push((kid.agent.clone(), 1)),
         }
     }
     out
@@ -3022,28 +3103,6 @@ fn usage_ring(fraction: f32, color: Hsla, cx: &App) -> AnyElement {
     .size(px(14.))
     .flex_none()
     .into_any_element()
-}
-
-/// A row's tooltip while it has work out: its sub-agents, then what runs in the background.
-pub fn card_tip(kids: &[(trek_core::AgentId, String)], background: &[String]) -> Option<String> {
-    let head = match kids.len() {
-        1 => "1 sub-agent at work".to_string(),
-        n => format!("{n} sub-agents at work"),
-    };
-    // Each by the provider it runs on: "Codex · Sol: Review the cache".
-    let kids: Vec<String> = kids
-        .iter()
-        .map(|(agent, name)| format!("{} · {name}", agent.display_name()))
-        .collect();
-    let parts: Vec<String> = [
-        (head.as_str(), &kids[..]),
-        ("Running in the background", background),
-    ]
-    .into_iter()
-    .filter(|(_, names)| !names.is_empty())
-    .map(|(head, names)| format!("{head}:\n{}", names.join("\n")))
-    .collect();
-    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
 /// A project's threads in the order its rows go: pinned first (as pinned), then what's at work,
@@ -4066,6 +4125,7 @@ impl Render for Sidebar {
                     }),
             )
             .child(self.footer(cx))
+            .children(self.open_card(window, cx))
     }
 }
 

@@ -375,10 +375,11 @@ fn an_inbox_switched_on_in_the_file_isnt_read_until_the_owner_says() {
             let w = Watch {
                 on: true,
                 mailbox: Some("gmail".into()),
+                people: vec!["eve@example.com".into()],
                 from: 1,
                 ..Default::default()
             };
-            (t.events.get_or_insert_default().watches).insert(On::Recruiter, w);
+            (t.events.get_or_insert_default().watches).insert(On::Email, w);
         });
         // Before the list has been looked at.
         let ws = cx.new(|cx| {
@@ -399,9 +400,12 @@ fn an_inbox_switched_on_in_the_file_isnt_read_until_the_owner_says() {
             panic!("{waiting:?}");
         };
         ws.read_with(cx, |ws, _| {
-            assert!(!ws.bot_events(&id).watch(On::Recruiter).on);
+            assert!(!ws.bot_events(&id).watch(On::Email).on);
             let says = facts::bot_changes(ws.bot(&id).unwrap(), theirs);
-            assert!(says[0].contains("recruiter writes to gmail"), "{says:?}");
+            assert!(
+                says[0].contains("from eve@example.com comes to gmail"),
+                "{says:?}"
+            );
         });
 
         ws.update(cx, |ws, cx| ws.seal_keep(&waiting[0], cx));
@@ -413,8 +417,8 @@ fn an_inbox_switched_on_in_the_file_isnt_read_until_the_owner_says() {
         let ws = start(cx, &db);
         ws.update(cx, |ws, cx| {
             ws.come_second();
-            ws.bot_event_switch(&id, On::Recruiter, false, cx);
-            ws.bot_event_switch(&id, On::Recruiter, true, cx);
+            ws.bot_event_switch(&id, On::Email, false, cx);
+            ws.bot_event_switch(&id, On::Email, true, cx);
             assert!(ws.events_held(&id).unwrap().contains("other Trek"));
         });
         look(&ws, cx, 3).await;

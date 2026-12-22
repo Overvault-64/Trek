@@ -275,6 +275,29 @@ fn undoing_a_turn_can_leave_the_files_alone() {
     });
 }
 
+/// An edited message can't go until the turn is over, so the button still stops the turn.
+#[test]
+fn the_button_stops_a_turn_that_began_under_an_edited_message() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = two_turns(&trek, cx).await;
+        let apple = user_ix(&trek, cx, &id, "apple");
+        hover_message(&trek, cx, &id, apple);
+        trek.click(cx, ("edit-user", apple));
+        trek.render(cx);
+        assert!(trek.visible(cx, "send"));
+        // From elsewhere: the composer holds the edit.
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&id, "mock:wait 600s".to_string(), vec![], cx)
+        });
+        trek.wait(cx, "the turn to begin", |ws| ws.turn_running(&id))
+            .await;
+        trek.render(cx);
+        assert!(trek.visible(cx, "edit-banner"));
+        assert!(trek.visible(cx, "stop") && !trek.visible(cx, "send"));
+    });
+}
+
 #[test]
 fn edit_and_resend_replaces_the_message() {
     run(async |cx| {

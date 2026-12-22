@@ -1,7 +1,8 @@
 //! Settings › Phone & Machines: the switch for the phone server, which of this Mac's addresses
 //! phones use, the pairing code (a QR code, the code and fingerprint to type, and the link another
-//! machine pastes), the paired phones and Trek's version on the iPhone, with "Update phone now";
-//! then the other machines this one drives (`machines`), with "Add a machine…".
+//! machine pastes), the paired phones and Trek's version on the iPhone, with the App Store or, for
+//! who builds the app on this Mac, "Update phone now"; then the other machines this one drives
+//! (`machines`), with "Add a machine…".
 
 use super::SettingsView;
 use crate::fluent;
@@ -684,7 +685,16 @@ impl SettingsView {
         }
         if !machines.is_empty() {
             out.push(Self::heading(&format!("Machines paired with {this}"), cx));
-            let rows = machines.into_iter().map(|d| paired_row(d, cx)).collect();
+            let mut rows: Vec<_> = machines.into_iter().map(|d| paired_row(d, cx)).collect();
+            // Pairing a computer lets the person there start threads here; its agents only once
+            // this is on (`lineage::from_machines`).
+            let on = self.workspace.read(cx).settings.mobile.agent_threads;
+            rows.push(Self::row(
+                "Agents may start threads here",
+                format!("Agents on these computers can start threads on {this} and send them messages. Each gets no more access than the agent that asks, and that computer's Ask and Deny rules hold here too."),
+                self.switch("agent-threads-here", on, |s, v| s.mobile.agent_threads = v),
+                cx,
+            ));
             out.push(ui::group(rows, cx));
         }
         if any && !running {
@@ -897,10 +907,10 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// Trek on the iPhone: its version, how the last update went (or the one going now), and
-    /// "Update phone now", which builds and installs it as the phone's own "Update now" does
-    /// (`remote::phone_update`). Only where the iPhone app builds (Xcode), and once there's an
-    /// iPhone to speak of.
+    /// Trek on the iPhone, once there's an iPhone to speak of: its version, and the App Store,
+    /// which keeps it current. For who builds it on this Mac instead (`phone_update::in_use`), how
+    /// the last update went (or the one going now), and "Update phone now", which builds and
+    /// installs it as the phone's own "Update now" does.
     fn phone_update_section(
         &mut self,
         devices: &[trek_remote::DeviceInfo],
@@ -908,10 +918,27 @@ impl SettingsView {
     ) -> Vec<AnyElement> {
         use crate::remote::phone_update;
         use trek_remote::PhoneUpdateState;
-        if !cfg!(target_os = "macos") {
-            return vec![];
-        }
         let phone = phone_update::phone_version(devices);
+        if !phone_update::in_use() {
+            let Some((version, Some(name))) = phone else {
+                return vec![];
+            };
+            let store = ui::web_link(
+                "mobile-app-store",
+                "Trek on the App Store",
+                PHONE_APP_URL.into(),
+                cx,
+            );
+            return vec![ui::group(
+                vec![Self::row(
+                    format!("Trek {version} on {name}"),
+                    "Updates come from the App Store.",
+                    store,
+                    cx,
+                )],
+                cx,
+            )];
+        }
         let last = phone_update::last_attempt();
         if phone.is_none() && last.is_none() {
             return vec![];

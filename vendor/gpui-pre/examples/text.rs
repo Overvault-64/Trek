@@ -374,6 +374,7 @@ fn run_example() {
         cx.set_menus(vec![Menu {
             name: "GPUI Typography".into(),
             disabled: false,
+            window_menu: false,
             items: vec![],
         }]);
 

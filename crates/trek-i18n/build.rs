@@ -2,10 +2,13 @@
 //! file needs no table of its own.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn main() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+    // Asked as the script runs: `env!` would keep the folder of the checkout that compiled it, and
+    // checkouts can share one build folder.
+    let crate_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo"));
+    let root = crate_dir.join("locales");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = vec![];
     for lang in std::fs::read_dir(&root).expect("locales/") {

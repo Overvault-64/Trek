@@ -595,6 +595,27 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
             }
             | PhoneSignInRequest::Cancel { attempt: _ } => Never,
         }),
+        // Another Trek's agents': a start or a message in an agent's name, whose words would be
+        // Muse's. Muse starts and messages threads as the person does, with `new_thread` and
+        // `send`, which the table above holds to their classes.
+        HostRequest::AgentThread { req, reply: _ } => {
+            let AgentThreadRequest {
+                thread,
+                title: _,
+                from: _,
+                rules: _,
+            } = req;
+            project(Never, &thread.project_id)
+        }
+        HostRequest::AgentSend { req, reply: _ } => {
+            let AgentSendRequest {
+                thread_id,
+                text: _,
+                from: _,
+                when: _,
+            } = req;
+            thread(Never, thread_id)
+        }
     }
 }
 

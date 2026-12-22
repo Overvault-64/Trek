@@ -2,18 +2,21 @@
 //! (`trek_passkeys::vault`) and to save the ones the user signs in with.
 //!
 //! `passwords.js` runs in a content world of Trek's own (`TrekPasswords`), the only place its
-//! native handler (`trekPasswords`) exists, in the top frame only: it says when the page has a
-//! sign-in's fields, and what the user sent. The origin of every message is WebKit's
-//! (`WKFrameInfo`), and a frame's messages are dropped, so a password is never offered to, or
-//! taken from, a frame of any origin.
+//! native handler (`trekPasswords`) exists, in every frame: it says when the page, or a frame in
+//! it, has a sign-in's fields (in its open shadow roots too), and what the user sent. The origin
+//! of every message is WebKit's (`WKFrameInfo`), never the page's word. A frame's sign-in (Apple's
+//! inside App Store Connect) is its own origin's: saved under it, and offered only what
+//! `vault::fills` lets that origin take, never the page's around it. A frame names its document
+//! by a key of its own making, kept with WebKit's frame, and a fill goes into that document alone.
 //!
-//! Nothing is filled by itself. When Trek keeps a password the page may take
+//! Nothing is filled by itself. When Trek keeps a password the page or a frame may take
 //! (`vault::fills`: the exact origin, or the same site over https), a key shows in the toolbar
-//! (`browser-password-offer`); pressing it opens Trek's bar with the accounts, and the one picked
-//! is filled after Touch ID or the account password confirms it, and only if the page is still
-//! at the origin it was offered for. The toolbar and the bar are Trek's own: a page can't see or
-//! press them, and neither can an agent's browser tools. While a password Trek filled is in a
-//! page, an agent's `browser_eval` there asks the user every time, whatever the thread's access
+//! (`browser-password-offer`); pressing it opens Trek's bar with the accounts (for a frame, naming
+//! the frame's site and the page it sits on), and the one picked is filled after Touch ID or the
+//! account password confirms it, and only if the page (and the frame's document) is still the one
+//! it was offered for. The toolbar and the bar are Trek's own: a page can't see or press them, and
+//! neither can an agent's browser tools. While a password Trek filled is in a page (or a frame
+//! of it), an agent's `browser_eval` there asks the user every time, whatever the thread's access
 //! (`agent.rs`).
 //!
 //! An agent may ask Trek to fill one field (`browser_fill_secret`, `agent_fill` here): a login of
@@ -29,8 +32,8 @@
 //! card for an agent's fill says that one ran there ([`script_ran_at`]), and no grant covers it.
 //!
 //! After the user sends a password Trek doesn't keep (or keeps another for that account), the
-//! bar offers to save or update it. Not while an agent is driving the Browser: what it types is
-//! the agent's, not the user's to keep.
+//! bar offers to save or update it, under the origin of the page or frame it was sent from. Not
+//! while an agent is driving the Browser: what it types is the agent's, not the user's to keep.
 
 use super::BrowserPanel;
 use super::passkeys::{BAR_HEIGHT, BAR_SETTLES};
@@ -45,8 +48,8 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{NSDictionary, NSError, NSString};
 use objc2_web_kit::{
-    WKContentWorld, WKScriptMessage, WKScriptMessageHandlerWithReply, WKUserContentController,
-    WKUserScript, WKUserScriptInjectionTime,
+    WKContentWorld, WKFrameInfo, WKScriptMessage, WKScriptMessageHandlerWithReply,
+    WKUserContentController, WKUserScript, WKUserScriptInjectionTime,
 };
 use serde_json::Value;
 #[cfg(feature = "shots")]
@@ -98,13 +101,12 @@ define_class!(
             // Nothing goes back to the page.
             done.call((std::ptr::null_mut(), std::ptr::null_mut()));
             let frame = unsafe { message.frameInfo() };
-            if !unsafe { frame.isMainFrame() } {
-                return;
-            }
-            let body = unsafe { message.body() }
-                .downcast::<NSString>()
-                .map(|s| s.to_string())
-                .unwrap_or_default();
+            let body = Zeroizing::new(
+                unsafe { message.body() }
+                    .downcast::<NSString>()
+                    .map(|s| s.to_string())
+                    .unwrap_or_default(),
+            );
             if body.len() > 64 * 1024 {
                 return;
             }
@@ -116,14 +118,68 @@ define_class!(
                 port,
             );
             let v = self.ivars();
+            // A frame names its document by a key of its own making (`passwords.js`), kept with
+            // WebKit's frame for a fill into that document. Only Trek's script posts here (the
+            // handler is in Trek's world alone), but the key goes into what Trek runs: it is
+            // that script's shape, or the message is dropped.
+            let key = match unsafe { frame.isMainFrame() } {
+                true => None,
+                false => {
+                    let Some(key) = frame_key(&body) else {
+                        return;
+                    };
+                    stash_frame(v.tab, &key, frame);
+                    Some(key)
+                }
+            };
             let _ = v.tx.try_send(super::Msg::Password {
                 tab: v.tab,
                 origin: origin.serialize(),
-                body: Zeroizing::new(body),
+                frame: key,
+                body,
             });
         }
     }
 );
+
+/// A frame's document key in a message from Trek's script there: 32 hex digits, or nothing.
+fn frame_key(body: &str) -> Option<String> {
+    let msg: Value = serde_json::from_str(body).ok()?;
+    let key = msg["frame"].as_str()?;
+    (key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit())).then(|| key.to_string())
+}
+
+type Stashed = ((u64, String), Retained<WKFrameInfo>);
+
+thread_local! {
+    /// WebKit's frame for each frame document that last spoke, by tab and the document's key,
+    /// until the panel takes it with the message (`take_frame`), the oldest first.
+    static FRAMES: std::cell::RefCell<std::collections::VecDeque<Stashed>> =
+        std::cell::RefCell::default();
+}
+
+/// The most frames waiting to be taken: the panel takes each as its message arrives, so only a
+/// burst fills it, and then the oldest goes.
+const STASHED: usize = 256;
+
+fn stash_frame(tab: u64, key: &str, info: Retained<WKFrameInfo>) {
+    FRAMES.with(|f| {
+        let mut f = f.borrow_mut();
+        f.retain(|((t, k), _)| !(*t == tab && k == key));
+        if f.len() >= STASHED {
+            f.pop_front();
+        }
+        f.push_back(((tab, key.to_string()), info));
+    });
+}
+
+fn take_frame(tab: u64, key: &str) -> Option<Retained<WKFrameInfo>> {
+    FRAMES.with(|f| {
+        let mut f = f.borrow_mut();
+        let at = f.iter().position(|((t, k), _)| *t == tab && k == key)?;
+        f.remove(at).map(|(_, info)| info)
+    })
+}
 
 /// Give view `wv` (tab `tab`) Trek's saved passwords, before it loads its first page.
 pub fn install(wv: &wry::WebView, tab: u64, tx: async_channel::Sender<super::Msg>) {
@@ -150,9 +206,10 @@ pub fn install(wv: &wry::WebView, tab: u64, tx: async_channel::Sender<super::Msg
             &world,
             &name,
         );
-        // In every frame: a sign-in box is often a frame from another site, and an agent's fill
-        // goes into that frame (`fill_ref`). In a frame the script only waits to be called: it
-        // reads nothing and says nothing (and this handler takes the top frame's word alone).
+        // In every frame: a sign-in box is often a frame from another site (Apple's, inside App
+        // Store Connect). A frame's sign-in is saved and filled for the frame's own origin, as
+        // WebKit gives it with each message, and an agent's fill goes into that frame too
+        // (`fill_ref`).
         for source in [keep.as_str(), JS] {
             controller.addUserScript(
                 &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
@@ -168,19 +225,27 @@ pub fn install(wv: &wry::WebView, tab: u64, tx: async_channel::Sender<super::Msg
 }
 
 /// Fill `username` and `password` into the page `wv` shows, in Trek's world, if it is still at
-/// `origin`. The script's answer: `filled`, `username` (a first step: the account only),
-/// `moved` (the page went elsewhere) or `none` (no field to fill).
+/// `origin`: or into frame `at` (WebKit's frame and its document's key), if that frame still holds
+/// that document at `origin`. The script's answer: `filled`, `username` (a first step: the
+/// account only), `moved` (the page or frame went elsewhere) or `none` (no field to fill).
 fn fill(
     wv: &wry::WebView,
+    at: Option<(&WKFrameInfo, &str)>,
     origin: &str,
     username: &str,
     password: &str,
 ) -> async_channel::Receiver<String> {
     // The values go as the call's arguments, never into the script's text.
-    in_world(
+    in_world_at(
         wv,
-        "return globalThis.__trekFill ? globalThis.__trekFill(o, u, p) : 'none';",
-        &[("o", origin), ("u", username), ("p", password)],
+        at.map(|(info, _)| info),
+        "return globalThis.__trekFill ? globalThis.__trekFill(o, u, p, k) : 'none';",
+        &[
+            ("o", origin),
+            ("u", username),
+            ("p", password),
+            ("k", at.map_or("", |(_, key)| key)),
+        ],
     )
 }
 
@@ -269,6 +334,16 @@ fn in_world(
     script: &str,
     args: &[(&str, &str)],
 ) -> async_channel::Receiver<String> {
+    in_world_at(wv, None, script, args)
+}
+
+/// `in_world`, in `frame` (none: the top frame). A frame that has gone answers nothing.
+fn in_world_at(
+    wv: &wry::WebView,
+    frame: Option<&WKFrameInfo>,
+    script: &str,
+    args: &[(&str, &str)],
+) -> async_channel::Receiver<String> {
     let (tx, rx) = async_channel::bounded(1);
     let Some(mtm) = MainThreadMarker::new() else {
         let _ = tx.try_send(String::new());
@@ -292,7 +367,7 @@ fn in_world(
             .callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
                 &NSString::from_str(script),
                 Some(&args),
-                None,
+                frame,
                 &world,
                 Some(&done),
             );
@@ -309,8 +384,9 @@ pub(super) struct TabPasswords {
     username_field: bool,
     /// The passwords Trek keeps that this page may take.
     pub(super) offers: Vec<(Entry, Fill)>,
-    /// A sign-in's first step: the account, its origin, and when.
-    username: Option<(String, String, Instant)>,
+    /// Sign-ins' first steps, the page's and its frames': each origin's last account alone, and
+    /// when (the newest last).
+    usernames: Vec<(String, String, Instant)>,
     /// Trek filled a password into this page (until it navigates): an agent's script there
     /// asks the user every time.
     pub(super) filled: bool,
@@ -335,6 +411,146 @@ pub(super) struct TabPasswords {
     /// a page of such a frame's site in another tab can reach into the frame, as it could into
     /// a page of its own site (`filled_within_reach`).
     filled_frames: Vec<String>,
+    /// The frames in this page that have a sign-in's fields, by what each one's own script said
+    /// (the newest last).
+    frames: Vec<FrameSignIn>,
+}
+
+impl TabPasswords {
+    /// What frame `key`'s script said of its sign-in's fields, kept unless the frame is the page
+    /// before's (it began before this page did). Whether that's news: a frame Trek didn't know,
+    /// or fields it didn't have.
+    fn frame_said(
+        &mut self,
+        key: &str,
+        origin: String,
+        info: Option<Retained<WKFrameInfo>>,
+        (password_field, username_field): (bool, bool),
+        born: u64,
+    ) -> bool {
+        if born < self.born {
+            return false;
+        }
+        match self.frames.iter_mut().find(|f| f.key == key) {
+            Some(f) => {
+                if info.is_some() {
+                    f.info = info;
+                }
+                if (f.password_field, f.username_field) == (password_field, username_field) {
+                    return false;
+                }
+                f.password_field = password_field;
+                f.username_field = username_field;
+            }
+            None => {
+                self.frames.push(FrameSignIn {
+                    key: key.to_string(),
+                    origin,
+                    info,
+                    password_field,
+                    username_field,
+                    born,
+                    offers: vec![],
+                });
+                if self.frames.len() > MAX_FRAMES {
+                    let at = self.frames.iter().position(|f| !f.password_field);
+                    self.frames.remove(at.unwrap_or(0));
+                }
+            }
+        }
+        true
+    }
+
+    /// Whether frame `key`, at `origin`, told Trek of its sign-in in this page.
+    fn knows_frame(&self, key: &str, origin: &str) -> bool {
+        self.frames
+            .iter()
+            .any(|f| f.key == key && f.origin == origin)
+    }
+
+    /// What Trek reads offers for: the page's origin, when it has a sign-in's field, and each
+    /// frame's that has one (its key and origin). The rest offer nothing from now.
+    fn wants_offers(&mut self, on: bool) -> (Option<String>, Vec<(String, String)>) {
+        let page =
+            (on && (self.password_field || self.username_field)).then(|| self.origin.clone());
+        if page.is_none() {
+            self.offers.clear();
+        }
+        let mut frames = vec![];
+        for f in &mut self.frames {
+            match on && (f.password_field || f.username_field) {
+                true => frames.push((f.key.clone(), f.origin.clone())),
+                false => f.offers.clear(),
+            }
+        }
+        (page, frames)
+    }
+
+    /// The offers read for what `wants_offers` named, in its order: each to the page or frame it
+    /// was read for, if that is still at the same origin.
+    fn take_offers(
+        &mut self,
+        page: Option<String>,
+        frames: Vec<(String, String)>,
+        found: Vec<Vec<(Entry, Fill)>>,
+    ) {
+        let mut found = found.into_iter();
+        if let Some(origin) = page {
+            let offers = found.next().unwrap_or_default();
+            if self.origin == origin {
+                self.offers = offers;
+            }
+        }
+        for (key, origin) in frames {
+            let offers = found.next().unwrap_or_default();
+            if let Some(f) = self
+                .frames
+                .iter_mut()
+                .find(|f| f.key == key && f.origin == origin)
+            {
+                f.offers = offers;
+            }
+        }
+    }
+
+    /// Offer nothing more here, in the page or its frames, until Trek reads again.
+    #[cfg(feature = "shots")]
+    pub(super) fn forget_offers(&mut self) {
+        self.offers.clear();
+        for f in &mut self.frames {
+            f.offers.clear();
+        }
+    }
+}
+
+/// A sign-in in a frame of a tab's page: Apple's inside App Store Connect, a shop's provider. Its
+/// passwords are its own origin's, never the page's around it.
+pub(super) struct FrameSignIn {
+    /// Its document's key (`passwords.js`): a fill names it, and no other document takes it.
+    key: String,
+    /// Its origin, as WebKit gave it.
+    origin: String,
+    /// WebKit's frame, to fill in (none in tests).
+    info: Option<Retained<WKFrameInfo>>,
+    password_field: bool,
+    username_field: bool,
+    /// When its document began (its own clock, ms since 1970).
+    born: u64,
+    /// The passwords Trek keeps that it may take (`vault::fills`, with the frame's origin).
+    offers: Vec<(Entry, Fill)>,
+}
+
+/// The most frames with a sign-in a page keeps: past that the oldest goes, one with no password
+/// field (a newsletter's email box) first.
+const MAX_FRAMES: usize = 8;
+
+/// Where the toolbar's key offers to fill: the page's own sign-in, or a frame's.
+pub(super) struct Offered {
+    /// The origin the passwords are for.
+    pub origin: String,
+    /// For a frame: its key, and the page around it.
+    pub frame: Option<(String, String)>,
+    pub offers: Vec<(Entry, Fill)>,
 }
 
 /// A page an agent ran a script in.
@@ -398,29 +614,40 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// The bar's question.
+/// The bar's question. `origin` is the sign-in's: the page's, or a frame's; `within`, for a frame,
+/// is the page around it.
 pub(super) enum BarAsk {
-    /// Which account to fill (`offers`, as the tab had them when the key was pressed).
+    /// Which account to fill (`offers`, as the tab had them when the key was pressed); `frame`:
+    /// the key of the frame's document it goes into.
     Fill {
         tab: u64,
         origin: String,
+        within: Option<String>,
+        frame: Option<String>,
         offers: Vec<(Entry, Fill)>,
     },
     /// Save the password the user just sent (`update`: Trek keeps another for that account).
     Save {
         tab: u64,
         origin: String,
+        within: Option<String>,
         username: String,
         password: Zeroizing<String>,
         update: bool,
     },
     /// The user said yes: Touch ID is up (filling), or the save is under way.
-    Busy { tab: u64, origin: String },
-    /// An agent ran a script in the page: fill after a reload. `windows`: or in one that it opened,
-    /// or that opened it, still open; those have to close first.
+    Busy {
+        tab: u64,
+        origin: String,
+        within: Option<String>,
+    },
+    /// An agent ran a script in the page (or, for a frame, at the frame's site in another tab):
+    /// fill after a reload. `windows`: or in one that it opened, or that opened it, still open;
+    /// those have to close first.
     Reload {
         tab: u64,
         origin: String,
+        within: Option<String>,
         windows: bool,
     },
 }
@@ -441,6 +668,15 @@ impl BarAsk {
             | BarAsk::Save { origin, .. }
             | BarAsk::Busy { origin, .. }
             | BarAsk::Reload { origin, .. } => origin,
+        }
+    }
+
+    fn within(&self) -> Option<&str> {
+        match self {
+            BarAsk::Fill { within, .. }
+            | BarAsk::Save { within, .. }
+            | BarAsk::Busy { within, .. }
+            | BarAsk::Reload { within, .. } => within.as_deref(),
         }
     }
 }
@@ -464,6 +700,9 @@ pub(super) struct State {
     /// When a window of each group last closed (ms since 1970).
     closed: HashMap<u64, u64>,
     taints: Vec<Taint>,
+    /// The tabs whose offers Trek is reading now, and whether to read once more after (something
+    /// was said meanwhile).
+    reading: HashMap<u64, bool>,
 }
 
 impl State {
@@ -561,10 +800,13 @@ impl State {
         }
     }
 
-    /// Whether the other windows of tab `tab`'s group have to close before Trek fills it.
-    fn shares_a_script(&self, tab: u64) -> bool {
+    /// Whether the other windows of tab `tab`'s group have to close before Trek fills it: its
+    /// page, or the frame at `frame` in it.
+    fn shares_a_script(&self, tab: u64, frame: Option<&str>) -> bool {
         !self.windows_beside(tab).is_empty()
-            && self.tabs.get(&tab).is_some_and(|t| self.tainted(tab, t))
+            && self.tabs.get(&tab).is_some_and(|t| {
+                self.tainted(tab, t) || frame.is_some_and(|o| self.tainted_at(tab, t, o))
+            })
     }
 
     /// The other open windows of tab `tab`'s group.
@@ -582,19 +824,48 @@ impl State {
 
     /// Whether a script that ran in one of tab `tab`'s group could be in its page now.
     fn tainted(&self, tab: u64, t: &TabPasswords) -> bool {
+        self.tainted_at(tab, t, &t.origin)
+    }
+
+    /// Whether a script that ran at `origin`'s site in one of tab `tab`'s group could be in page
+    /// `t` now: in the page itself (`origin` the page's), or in a frame of that site in it. A
+    /// window of the group at that site reaches into such a frame as into a page of its own.
+    fn tainted_at(&self, tab: u64, t: &TabPasswords, origin: &str) -> bool {
         let group = self.group(tab);
         self.taints
             .iter()
-            .any(|s| s.group == group && (s.origin.is_empty() || same_site(&s.origin, &t.origin)))
-            && (!self.windows_beside(tab).is_empty()
-                || self.closed.get(&group).is_some_and(|at| t.born <= *at))
+            .any(|s| s.group == group && (s.origin.is_empty() || same_site(&s.origin, origin)))
+            && (!self.windows_beside(tab).is_empty() || self.opened_beside(group, t))
+    }
+
+    /// Whether page `t` was there while another window of `group` was open: it began before the
+    /// last of them closed.
+    fn opened_beside(&self, group: u64, t: &TabPasswords) -> bool {
+        self.closed.get(&group).is_some_and(|at| t.born <= *at)
+    }
+
+    /// Whether a script an agent ran could reach a frame at `origin` in tab `tab`'s page: one at
+    /// that site in another tab while the page was there, or in a window of the page's group.
+    fn frame_reached(&self, tab: u64, origin: &str) -> bool {
+        !self.scripted_beside_frame(tab, origin).is_empty()
+            || self
+                .tabs
+                .get(&tab)
+                .is_some_and(|t| self.tainted_at(tab, t, origin))
     }
 
     /// Tab `tab`'s page said its first word. Alone in its group, with no script in it and begun
-    /// after the last of the others closed, it starts the group afresh.
+    /// after the last of the others closed, it starts the group afresh; a page that was there
+    /// with them keeps what they may have left in its frames.
     fn page_began(&mut self, tab: u64) {
         let group = self.group(tab);
-        if self.windows_beside(tab).is_empty() && !self.reached_by_script(tab) {
+        let Some(t) = self.tabs.get(&tab) else {
+            return;
+        };
+        if self.windows_beside(tab).is_empty()
+            && !self.opened_beside(group, t)
+            && !self.reached_by_script(tab)
+        {
             self.taints.retain(|t| t.group != group);
         }
     }
@@ -634,6 +905,24 @@ impl State {
             .chain(t.beside.iter().map(|(tab, o)| (*tab, o.as_str())))
             .filter(|(_, o)| reaches(o))
             .map(|(tab, _)| tab)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The other tabs whose open page at the site of `origin` had an agent's script run in it:
+    /// those to reload, with tab `tab`, before Trek fills a frame of that site in `tab`'s page.
+    fn scripted_open_at(&self, tab: u64, origin: &str) -> Vec<u64> {
+        let mut out: Vec<u64> = self
+            .scripts
+            .iter()
+            .filter(|s| {
+                s.tab != tab
+                    && s.until.is_none()
+                    && (s.origin.is_empty() || same_site(&s.origin, origin))
+            })
+            .map(|s| s.tab)
             .collect();
         out.sort_unstable();
         out.dedup();
@@ -694,6 +983,75 @@ impl State {
     }
 }
 
+/// What the toolbar's key offers on page `t`: a sign-in Trek keeps a password for, the first with
+/// a password field of the page's own and its frames' (the newest frame first), else the first
+/// with a user-name field alone. Frames only on a site's own page. A frame's offers are what
+/// `vault::fills` gives the frame's own origin.
+fn offered(t: &TabPasswords) -> Option<Offered> {
+    let within = Some(t.origin.clone())
+        .filter(|o| trek_passkeys::text::web_origin(o).as_deref() == Some(o.as_str()));
+    let page = (!t.offers.is_empty() && (t.password_field || t.username_field)).then(|| {
+        let page = Offered {
+            origin: t.origin.clone(),
+            frame: None,
+            offers: t.offers.clone(),
+        };
+        (t.password_field, page)
+    });
+    let frames = t
+        .frames
+        .iter()
+        .rev()
+        .filter(|f| !f.offers.is_empty() && (f.password_field || f.username_field))
+        .filter_map(|f| {
+            let frame = Offered {
+                origin: f.origin.clone(),
+                frame: Some((f.key.clone(), within.clone()?)),
+                offers: f.offers.clone(),
+            };
+            Some((f.password_field, frame))
+        });
+    let mut all: Vec<(bool, Offered)> = page.into_iter().chain(frames).collect();
+    let at = all.iter().position(|(password, _)| *password).unwrap_or(0);
+    (at < all.len()).then(|| all.swap_remove(at).1)
+}
+
+/// Whether a frame at `origin` sits in the page at `page` ("": not known yet) with no other
+/// site's frame between: `ancestors` is its `location.ancestorOrigins`, its parent's first and the
+/// page's last. Those between are the page's site or the frame's own; an opaque one ("null") is
+/// neither.
+fn framed_directly(ancestors: &Value, origin: &str, page: &str) -> bool {
+    let Some(list) = ancestors.as_array() else {
+        return false;
+    };
+    // Each a site's own origin as browsers write one: not "null", nor anything else.
+    let web = |a: &str| trek_passkeys::text::web_origin(a).as_deref() == Some(a);
+    let list: Vec<&str> = list.iter().filter_map(Value::as_str).collect();
+    if list.len() != ancestors.as_array().map_or(0, Vec::len) || !list.iter().all(|a| web(*a)) {
+        return false;
+    }
+    let Some((top, between)) = list.split_last() else {
+        return false;
+    };
+    let page = if page.is_empty() { *top } else { page };
+    same_site(top, page)
+        && between
+            .iter()
+            .all(|a| same_site(a, origin) || same_site(a, page))
+}
+
+/// Whether an offer to save what the user sent at `origin` in tab `tab` (`framed`: in a frame)
+/// takes the bar from what it shows. A page's own sign-in does; a frame's doesn't take it from
+/// another sign-in's question, nor from Touch ID under way, only from one about its own.
+fn takes_the_bar(bar: Option<&BarAsk>, tab: u64, origin: &str, framed: bool) -> bool {
+    match bar {
+        None => true,
+        Some(_) if !framed => true,
+        Some(BarAsk::Busy { .. }) => false,
+        Some(a) => a.tab() == tab && a.origin() == origin,
+    }
+}
+
 /// A site as the bar names it: the origin without `https://`.
 fn shown(origin: &str) -> &str {
     origin.strip_prefix("https://").unwrap_or(origin)
@@ -713,16 +1071,56 @@ pub(super) struct BarWords {
     pub yes: Vec<String>,
 }
 
+/// Where a sign-in is, as the bar names it: the site, and for a frame the page it sits on.
+fn place(origin: &str, within: Option<&str>) -> String {
+    match within {
+        Some(page) => format!("{} in a frame on {}", shown(origin), shown(page)),
+        None => shown(origin).to_string(),
+    }
+}
+
 fn words(ask: &BarAsk) -> BarWords {
     let here = crate::words::words().this_computer;
+    let at = place(ask.origin(), ask.within());
+    // What a frame's sign-in is, said first in each note: the headline may be cut short.
+    let framed = ask.within().map(|page| {
+        format!(
+            "This sign-in is a frame from {} on the page at {}. ",
+            shown(ask.origin()),
+            shown(page)
+        )
+    });
+    let framed = framed.as_deref().unwrap_or_default();
     match ask {
-        BarAsk::Fill { origin, offers, .. } => BarWords {
-            headline: if offers.len() == 1 {
-                format!("On {}: fill “{}”?", shown(origin), account(&offers[0].0.username))
-            } else {
-                format!("On {}: fill which password?", shown(origin))
+        BarAsk::Fill { offers, within, .. } => BarWords {
+            headline: match offers.as_slice() {
+                [(e, Fill::SameSite)] => {
+                    format!("On {at}: fill “{}”, saved for {}?", account(&e.username), e.site())
+                }
+                [(e, _)] => format!("On {at}: fill “{}”?", account(&e.username)),
+                _ => format!("On {at}: fill which password?"),
             },
-            note: "Touch ID or your password confirms it. Trek fills this page itself, never a frame inside it.".into(),
+            note: {
+                // The sites the passwords were saved for: the sign-in's own, or another part of
+                // its site.
+                let mut kept: Vec<&str> = vec![];
+                for (e, _) in offers {
+                    if !kept.contains(&e.site()) {
+                        kept.push(e.site());
+                    }
+                }
+                let kept = kept.join(" or ");
+                let other = offers.iter().any(|(_, f)| *f == Fill::SameSite);
+                match (within, other) {
+                    (Some(_), _) => format!(
+                        "{framed}Trek fills that frame alone, with a password saved for {kept}. Touch ID or your password confirms it."
+                    ),
+                    (None, true) => format!(
+                        "It's a password saved for {kept}. Touch ID or your password confirms it."
+                    ),
+                    (None, false) => "Touch ID or your password confirms it.".into(),
+                }
+            },
             no: Some("Not Now"),
             yes: if offers.len() == 1 {
                 vec!["Fill".into()]
@@ -737,41 +1135,49 @@ fn words(ask: &BarAsk) -> BarWords {
             },
         },
         BarAsk::Save {
-            origin,
             username,
             update,
+            within,
             ..
         } => BarWords {
             headline: if *update {
-                format!("On {}: update “{}”?", shown(origin), account(username))
+                format!("On {at}: update “{}”?", account(username))
             } else {
-                format!("On {}: save “{}”?", shown(origin), account(username))
+                format!("On {at}: save “{}”?", account(username))
             },
-            note: format!(
-                "Trek keeps it on {here}, sealed under a key in your login keychain, and offers it only on this site. Settings › Passwords & Keys has everything it keeps."
-            ),
+            note: match within {
+                Some(_) => format!(
+                    "{framed}Trek keeps it for {} on {here}, sealed under a key in your login keychain, and offers it only to that site. Settings › Passwords & Keys has everything it keeps.",
+                    shown(ask.origin())
+                ),
+                None => format!(
+                    "Trek keeps it on {here}, sealed under a key in your login keychain, and offers it only on this site. Settings › Passwords & Keys has everything it keeps."
+                ),
+            },
             no: Some("Not Now"),
             yes: vec![if *update { "Update" } else { "Save" }.into()],
         },
-        BarAsk::Reload {
-            origin,
-            windows: true,
-            ..
-        } => BarWords {
-            headline: format!("On {}: close its other windows first", shown(origin)),
-            note: "An agent ran a script in this page or in a window it shares with another tab, and that could read a password Trek fills in. Close the other window, reload this page, and the key fills it.".into(),
+        BarAsk::Reload { windows: true, .. } => BarWords {
+            headline: format!("On {at}: close its other windows first"),
+            note: format!("{framed}An agent ran a script in this page or in a window it shares with another tab, and that could read a password Trek fills in. Close the other window, reload this page, and the key fills it."),
             no: Some("OK"),
             yes: vec![],
         },
-        BarAsk::Reload { origin, .. } => BarWords {
-            headline: format!("On {}: reload the page, then fill", shown(origin)),
-            note: "An agent ran a script on this page or another tab of this site, and it could read a password Trek fills in. Reloading starts them afresh; the key fills it then.".into(),
+        BarAsk::Reload { within, .. } => BarWords {
+            headline: format!("On {at}: reload the page, then fill"),
+            note: match within {
+                Some(_) => format!(
+                    "{framed}An agent ran a script on this page, or in another tab at {}'s site, and it could read a password Trek fills in. Reloading starts them afresh; the key fills it then.",
+                    shown(ask.origin())
+                ),
+                None => "An agent ran a script on this page or another tab of this site, and it could read a password Trek fills in. Reloading starts them afresh; the key fills it then.".into(),
+            },
             no: Some("Not Now"),
             yes: vec!["Reload".into()],
         },
-        BarAsk::Busy { origin, .. } => BarWords {
-            headline: format!("On {}: confirm it’s you", shown(origin)),
-            note: "Touch ID or your Mac’s password, in the system’s own prompt.".into(),
+        BarAsk::Busy { .. } => BarWords {
+            headline: format!("On {at}: confirm it’s you"),
+            note: format!("{framed}Touch ID or your Mac’s password, in the system’s own prompt."),
             no: None,
             yes: vec![],
         },
@@ -779,138 +1185,311 @@ fn words(ask: &BarAsk) -> BarWords {
 }
 
 impl BrowserPanel {
-    /// A message from tab `tab`'s page (its top frame, at `origin` by WebKit's account).
+    /// A message from tab `tab`'s page (its top frame, at `origin` by WebKit's account), or from
+    /// a frame in it (`frame`: its document's key; `origin` the frame's, by WebKit's account).
     pub(super) fn password_message(
         &mut self,
         tab: u64,
         origin: String,
+        frame: Option<String>,
         body: Zeroizing<String>,
         cx: &mut Context<Self>,
     ) {
         let Ok(msg) = serde_json::from_str::<Value>(&body) else {
             return;
         };
+        if let Some(key) = frame {
+            return self.password_frame_message(tab, origin, key, &msg, cx);
+        }
         let text = |k: &str| msg[k].as_str().unwrap_or_default().to_string();
         match msg["kind"].as_str() {
             Some("fields") => {
                 let entry = self.passwords.tabs.entry(tab).or_default();
+                let mut changed = false;
                 if entry.origin != origin {
                     // An agent's script marked before the page's first word still counts, and
-                    // so does one that ran beside it by then.
+                    // so does one that ran beside it by then, and the frames that spoke first
+                    // (and those Trek filled).
                     let early = entry.origin.is_empty();
                     let scripted = entry.scripted && early;
-                    let beside = match early {
-                        true => std::mem::take(&mut entry.beside),
-                        false => vec![],
+                    let (beside, frames, filled_frames) = match early {
+                        true => (
+                            std::mem::take(&mut entry.beside),
+                            std::mem::take(&mut entry.frames),
+                            std::mem::take(&mut entry.filled_frames),
+                        ),
+                        false => (vec![], vec![], vec![]),
                     };
                     *entry = TabPasswords {
                         origin: origin.clone(),
                         scripted,
                         beside,
+                        filled: !filled_frames.is_empty(),
+                        filled_frames,
+                        frames,
                         ..TabPasswords::default()
                     };
+                    changed = true;
                 }
-                entry.password_field = msg["password"].as_bool() == Some(true);
-                entry.username_field = msg["username"].as_bool() == Some(true);
+                let fields = (
+                    msg["password"].as_bool() == Some(true),
+                    msg["username"].as_bool() == Some(true),
+                );
+                let born = msg["born"].as_u64().unwrap_or(0);
+                changed |=
+                    fields != (entry.password_field, entry.username_field) || born != entry.born;
+                (entry.password_field, entry.username_field) = fields;
                 // What the page's script world remembers of this document (one the back/forward
                 // cache brought back has both still).
                 entry.filled |= msg["filled"].as_bool() == Some(true);
-                entry.born = msg["born"].as_u64().unwrap_or(0);
+                entry.born = born;
+                // A frame that began before this document did was the page before's.
+                entry.frames.retain(|f| f.born >= born);
                 if entry.scripted || msg["scripted"].as_bool() == Some(true) {
                     self.passwords.script_ran(tab);
                 }
                 self.passwords.page_began(tab);
-                self.password_offers_refresh(tab, cx);
+                // The same word again reads nothing again.
+                if changed {
+                    self.password_offers_refresh(tab, cx);
+                }
             }
             // Off since the page opened: nothing of what the user sends is kept.
             _ if !ENABLED.load(Ordering::Relaxed) => {}
-            Some("username") => {
-                let name = trek_passkeys::text::one_line(&text("username"));
-                if let Some(t) = self.passwords.tabs.get_mut(&tab)
-                    && !name.is_empty()
-                {
-                    t.username = Some((origin, name, Instant::now()));
-                }
-            }
+            Some("username") => self.password_first_step(tab, origin, &text("username")),
             Some("submitted") => {
-                if self.passkey_agent(cx).is_some() || self.agent.acting() {
-                    return;
-                }
-                let password = Zeroizing::new(text("password"));
-                if password.is_empty() || password.len() > trek_passkeys::text::MAX_VALUE {
-                    return;
-                }
-                // The page wrote it: one line, nothing invisible in it.
-                let mut username = trek_passkeys::text::one_line(&text("username"));
-                if username.is_empty()
-                    && let Some((o, name, at)) = self
-                        .passwords
-                        .tabs
-                        .get(&tab)
-                        .and_then(|t| t.username.clone())
-                    && o == origin
-                    && at.elapsed() < USERNAME_KEPT
-                {
-                    username = name;
-                }
-                if trek_passkeys::text::web_origin(&origin).as_deref() != Some(origin.as_str()) {
-                    return;
-                }
-                let (o, u, p) = (origin.clone(), username.clone(), password.clone());
-                cx.spawn(async move |this, cx| {
-                    let saved = cx
-                        .background_spawn(async move { Vault::default().same_as_saved(&o, &u, &p) })
-                        .await;
-                    let update = match saved {
-                        Ok(None) => false,
-                        Ok(Some(false)) => true,
-                        // The same password, or a list that can't be read: nothing to offer.
-                        Ok(Some(true)) | Err(_) => return,
-                    };
-                    let _ = this.update(cx, |p, cx| {
-                        p.passwords.bar = Some((
-                            BarAsk::Save {
-                                tab,
-                                origin,
-                                username,
-                                password,
-                                update,
-                            },
-                            Instant::now(),
-                        ));
-                        cx.notify();
-                    });
-                })
-                .detach();
+                self.password_sent(tab, origin, None, &text("username"), text("password"), cx)
             }
             _ => {}
         }
     }
 
-    /// Read again what tab `tab`'s page may be offered, off the main thread.
-    fn password_offers_refresh(&mut self, tab: u64, cx: &mut Context<Self>) {
-        let Some(t) = self.passwords.tabs.get(&tab) else {
-            return;
-        };
-        if !t.password_field && !t.username_field || !ENABLED.load(Ordering::Relaxed) {
-            if let Some(t) = self.passwords.tabs.get_mut(&tab) {
-                t.offers.clear();
-            }
-            cx.notify();
+    /// A message from a frame's sign-in: its fields, its first step, what the user sent there, or
+    /// that its document went. Its passwords are the frame's own origin's.
+    fn password_frame_message(
+        &mut self,
+        tab: u64,
+        origin: String,
+        key: String,
+        msg: &Value,
+        cx: &mut Context<Self>,
+    ) {
+        let info = take_frame(tab, &key);
+        // Only a site's own page is one (not one with an origin all its own, a file or a
+        // browser's page).
+        if trek_passkeys::text::web_origin(&origin).as_deref() != Some(origin.as_str()) {
             return;
         }
-        let origin = t.origin.clone();
+        if msg["kind"].as_str() == Some("gone") {
+            return self.password_frame_gone(tab, &key, cx);
+        }
+        // Only a frame with no other site's frame between it and the page: the bar names the
+        // frame's site and the page's, and no third. One that isn't is as one with no sign-in.
+        let page = self.password_page_origin(tab).unwrap_or_default();
+        if !framed_directly(&msg["ancestors"], &origin, &page) {
+            return self.password_frame_gone(tab, &key, cx);
+        }
+        let born = msg["born"].as_u64().unwrap_or(0);
+        // What the frame's script world remembers: Trek filled it (the back/forward cache brought
+        // it back with the page). Said with the setting off too, for an agent's fill there; a
+        // frame of the page before doesn't count.
+        if msg["kind"].as_str() == Some("fields") && msg["filled"].as_bool() == Some(true) {
+            let entry = self.passwords.tabs.entry(tab).or_default();
+            if born >= entry.born {
+                self.passwords.filled_in_frame(tab, &origin);
+            }
+        }
+        // Nothing else from a frame with the setting off.
+        if !ENABLED.load(Ordering::Relaxed) {
+            return;
+        }
+        let text = |k: &str| msg[k].as_str().unwrap_or_default().to_string();
+        match msg["kind"].as_str() {
+            Some("fields") => {
+                let fields = (
+                    msg["password"].as_bool() == Some(true),
+                    msg["username"].as_bool() == Some(true),
+                );
+                let entry = self.passwords.tabs.entry(tab).or_default();
+                if entry.frame_said(&key, origin, info, fields, born) {
+                    self.password_offers_refresh(tab, cx);
+                }
+            }
+            // Only from a frame of this page that told Trek of its sign-in (not one of the page
+            // before, nor one Trek let go).
+            _ if !self
+                .passwords
+                .tabs
+                .get(&tab)
+                .is_some_and(|t| t.knows_frame(&key, &origin)) => {}
+            Some("username") => self.password_first_step(tab, origin, &text("username")),
+            Some("submitted") => {
+                // The page it sits on, named on the bar: only a site's own page.
+                let Some(within) = self.password_page_origin(tab) else {
+                    return;
+                };
+                self.password_sent(
+                    tab,
+                    origin,
+                    Some(within),
+                    &text("username"),
+                    text("password"),
+                    cx,
+                )
+            }
+            _ => {}
+        }
+    }
+
+    /// Tab `tab`'s frame `key` went (its document, or it took no fill): nothing is offered there
+    /// again, and an offer to fill it goes.
+    fn password_frame_gone(&mut self, tab: u64, key: &str, cx: &mut Context<Self>) {
+        let mut went = false;
+        if let Some(t) = self.passwords.tabs.get_mut(&tab) {
+            let before = t.frames.len();
+            t.frames.retain(|f| f.key != key);
+            went = t.frames.len() != before;
+        }
+        if self.passwords.bar.as_ref().is_some_and(|(a, _)| {
+            matches!(a, BarAsk::Fill { tab: t, frame: Some(k), .. } if *t == tab && k == key)
+        }) {
+            self.passwords.bar = None;
+            went = true;
+        }
+        // A frame Trek didn't know changes nothing on screen.
+        if went {
+            cx.notify();
+        }
+    }
+
+    /// The origin of tab `tab`'s page, WebKit's word for it, when it is a site's own page.
+    fn password_page_origin(&self, tab: u64) -> Option<String> {
+        self.passwords
+            .tabs
+            .get(&tab)
+            .map(|t| t.origin.clone())
+            .filter(|o| trek_passkeys::text::web_origin(o).as_deref() == Some(o.as_str()))
+    }
+
+    /// A sign-in's first step at `origin` (the page, or a frame in it) sent the account alone:
+    /// kept for that origin's second step, whatever the page's other frames send.
+    fn password_first_step(&mut self, tab: u64, origin: String, username: &str) {
+        let name = trek_passkeys::text::one_line(username);
+        if let Some(t) = self.passwords.tabs.get_mut(&tab)
+            && !name.is_empty()
+        {
+            t.usernames.retain(|(o, ..)| *o != origin);
+            t.usernames.push((origin, name, Instant::now()));
+            if t.usernames.len() > MAX_FRAMES + 1 {
+                t.usernames.remove(0);
+            }
+        }
+    }
+
+    /// The user sent `password` (for `username`) at `origin`: the page's own sign-in, or a frame's
+    /// on the page at `within`. The bar offers to save it, or to update the one Trek keeps.
+    fn password_sent(
+        &mut self,
+        tab: u64,
+        origin: String,
+        within: Option<String>,
+        username: &str,
+        password: String,
+        cx: &mut Context<Self>,
+    ) {
+        let password = Zeroizing::new(password);
+        if self.passkey_agent(cx).is_some() || self.agent.acting() {
+            return;
+        }
+        if password.is_empty() || password.len() > trek_passkeys::text::MAX_VALUE {
+            return;
+        }
+        // The page wrote it: one line, nothing invisible in it.
+        let mut username = trek_passkeys::text::one_line(username);
+        if username.is_empty()
+            && let Some((_, name, at)) = self
+                .passwords
+                .tabs
+                .get(&tab)
+                .and_then(|t| t.usernames.iter().find(|(o, ..)| *o == origin).cloned())
+            && at.elapsed() < USERNAME_KEPT
+        {
+            username = name;
+        }
+        if trek_passkeys::text::web_origin(&origin).as_deref() != Some(origin.as_str()) {
+            return;
+        }
+        let (o, u, p) = (origin.clone(), username.clone(), password.clone());
         cx.spawn(async move |this, cx| {
-            let o = origin.clone();
-            let offers = cx
-                .background_spawn(async move { Vault::default().for_page(&o).unwrap_or_default() })
+            let saved = cx
+                .background_spawn(async move { Vault::default().same_as_saved(&o, &u, &p) })
+                .await;
+            let update = match saved {
+                Ok(None) => false,
+                Ok(Some(false)) => true,
+                // The same password, or a list that can't be read: nothing to offer.
+                Ok(Some(true)) | Err(_) => return,
+            };
+            let _ = this.update(cx, |p, cx| {
+                let bar = p.passwords.bar.as_ref().map(|(a, _)| a);
+                if !takes_the_bar(bar, tab, &origin, within.is_some()) {
+                    return;
+                }
+                p.passwords.bar = Some((
+                    BarAsk::Save {
+                        tab,
+                        origin,
+                        within,
+                        username,
+                        password,
+                        update,
+                    },
+                    Instant::now(),
+                ));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Read again what tab `tab`'s page and the sign-ins in its frames may be offered, off the
+    /// main thread, in one reading: each the passwords kept for its own origin (or its https
+    /// site), a frame's never the page's around it.
+    fn password_offers_refresh(&mut self, tab: u64, cx: &mut Context<Self>) {
+        // One reading at a time for a tab: whatever is said meanwhile is read once, after it.
+        if let Some(again) = self.passwords.reading.get_mut(&tab) {
+            *again = true;
+            return;
+        }
+        let Some(t) = self.passwords.tabs.get_mut(&tab) else {
+            return;
+        };
+        let (page, frames) = t.wants_offers(ENABLED.load(Ordering::Relaxed));
+        cx.notify();
+        if page.is_none() && frames.is_empty() {
+            return;
+        }
+        let origins: Vec<String> = page
+            .iter()
+            .cloned()
+            .chain(frames.iter().map(|(_, o)| o.clone()))
+            .collect();
+        self.passwords.reading.insert(tab, false);
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move {
+                    let pages: Vec<&str> = origins.iter().map(String::as_str).collect();
+                    Vault::default().for_pages(&pages).unwrap_or_default()
+                })
                 .await;
             let _ = this.update(cx, |p, cx| {
-                if let Some(t) = p.passwords.tabs.get_mut(&tab)
-                    && t.origin == origin
-                {
-                    t.offers = offers;
+                let again = p.passwords.reading.remove(&tab) == Some(true);
+                if let Some(t) = p.passwords.tabs.get_mut(&tab) {
+                    t.take_offers(page, frames, found);
                     cx.notify();
+                }
+                if again {
+                    p.password_offers_refresh(tab, cx);
                 }
             });
         })
@@ -1017,7 +1596,7 @@ impl BrowserPanel {
             return None;
         }
         // The windows one of which opened the others first: those have to close.
-        if self.passwords.shares_a_script(tab) {
+        if self.passwords.shares_a_script(tab, None) {
             let windows = self.passwords.windows_beside(tab);
             return Some(format!(
                 "An agent ran a script in this page or a window it shares with another (tab {}), and each can reach into the other, so Trek won't fill {what} here yet. Close the other, then reload this one (browser_reload) and ask again.",
@@ -1099,6 +1678,23 @@ impl BrowserPanel {
                         .join(", tab ")
                 ));
             }
+            // One at the frame's site in a window this page shares with another, or did while
+            // it was there.
+            if self.passwords.frame_reached(tab, &frame.origin) {
+                let windows = self.passwords.windows_beside(tab);
+                return Err(if windows.is_empty() {
+                    "An agent ran a script at the frame's site in a window this page shared with another, which could reach into this frame, so Trek won't fill a sign-in there until the page reloads. Reload it (browser_reload), then ask again.".into()
+                } else {
+                    format!(
+                        "An agent ran a script at the frame's site in a window this page shares with another (tab {}), and each can reach into the other, so Trek won't fill a sign-in there yet. Close the other, then reload this one (browser_reload) and ask again.",
+                        windows
+                            .iter()
+                            .map(u64::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", tab ")
+                    )
+                });
+            }
         }
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else {
             return Err("The tab was closed, so nothing was filled.".into());
@@ -1131,7 +1727,8 @@ impl BrowserPanel {
         ))
     }
 
-    /// Trek filled a field in a frame at `origin` of tab `tab`'s page. The frame's site is kept:
+    /// Trek filled a field in a frame at `origin` of tab `tab`'s page, for an agent or the user.
+    /// The frame's site is kept:
     /// a script in another tab at that site could reach into the frame. And the page's own
     /// script world is told too, as after a purchase, since it's the page that says it holds a
     /// fill when the panel has forgotten (the back/forward cache brought it back, a load began
@@ -1237,35 +1834,62 @@ impl BrowserPanel {
         }
     }
 
-    /// The site the toolbar's key offers passwords for, when the front tab has some.
-    pub(super) fn password_offer(&self) -> Option<&str> {
+    /// What the toolbar's key offers in tab `tab`: the page's own sign-in when Trek keeps a
+    /// password for it, else the newest frame's that Trek keeps one for (on a site's own page).
+    pub(super) fn password_offered(&self, tab: u64) -> Option<Offered> {
+        offered(self.passwords.tabs.get(&tab)?)
+    }
+
+    /// The site the toolbar's key offers passwords for, when the front tab has some: the page's,
+    /// or a frame's with the page it sits on.
+    pub(super) fn password_offer(&self) -> Option<String> {
         if self.passwords.bar.is_some() {
             return None;
         }
-        let t = self.passwords.tabs.get(&self.active)?;
-        (!t.offers.is_empty() && (t.password_field || t.username_field)).then(|| shown(&t.origin))
+        let o = self.password_offered(self.active)?;
+        Some(place(
+            &o.origin,
+            o.frame.as_ref().map(|(_, page)| page.as_str()),
+        ))
+    }
+
+    /// Whether a script an agent ran could reach a sign-in at `origin` in tab `tab`: the page's
+    /// own (`within` none), or a frame's on it, which a script at the frame's site in another
+    /// tab could reach too.
+    fn password_reached(&self, tab: u64, origin: &str, within: Option<&str>) -> bool {
+        self.passwords.reached_by_script(tab)
+            || within.is_some() && self.passwords.frame_reached(tab, origin)
     }
 
     /// The toolbar's key was pressed (or "Use a saved password" on the passkey bar): the front
     /// tab's accounts open on the bar.
     pub(super) fn password_open_offer(&mut self, tab: u64, cx: &mut Context<Self>) -> bool {
-        let Some(t) = self.passwords.tabs.get(&tab) else {
+        let Some(Offered {
+            origin,
+            frame,
+            offers,
+        }) = self.password_offered(tab)
+        else {
             return false;
         };
-        if t.offers.is_empty() {
-            return false;
-        }
-        let ask = if self.passwords.reached_by_script(tab) {
+        let (frame, within) = frame.unzip();
+        let ask = if self.password_reached(tab, &origin, within.as_deref()) {
+            let windows = self
+                .passwords
+                .shares_a_script(tab, within.is_some().then_some(origin.as_str()));
             BarAsk::Reload {
                 tab,
-                origin: t.origin.clone(),
-                windows: self.passwords.shares_a_script(tab),
+                origin,
+                within,
+                windows,
             }
         } else {
             BarAsk::Fill {
                 tab,
-                origin: t.origin.clone(),
-                offers: t.offers.clone(),
+                origin,
+                within,
+                frame,
+                offers,
             }
         };
         self.passwords.bar = Some((ask, Instant::now()));
@@ -1306,13 +1930,21 @@ impl BrowserPanel {
             return;
         };
         let (tab, origin) = (ask.tab(), ask.origin().to_string());
+        let within = ask.within().map(str::to_string);
         match ask {
             BarAsk::Busy { .. } => {
                 self.passwords.bar = Some((ask, Instant::now()));
             }
             BarAsk::Reload { .. } => {
                 // Another tab's script goes first: it could reach into this page as it loads.
+                // For a frame's sign-in, an open tab at the frame's site could reach into it.
                 let mut tabs = self.passwords.scripted_beside(tab);
+                if within.is_some() {
+                    tabs.extend(self.passwords.scripted_open_at(tab, &origin));
+                }
+                tabs.sort_unstable();
+                tabs.dedup();
+                tabs.retain(|t| *t != tab);
                 tabs.push(tab);
                 for id in tabs {
                     if let Some(t) = self.tabs.iter().find(|t| t.id == id) {
@@ -1354,8 +1986,8 @@ impl BrowserPanel {
                 .detach();
                 cx.notify();
             }
-            BarAsk::Fill { offers, .. } => {
-                let Some((entry, _)) = offers.get(choice).cloned() else {
+            BarAsk::Fill { offers, frame, .. } => {
+                let Some((entry, how)) = offers.get(choice).cloned() else {
                     return;
                 };
                 let Some(auth) = trek_passkeys::platform() else {
@@ -1365,23 +1997,33 @@ impl BrowserPanel {
                     BarAsk::Busy {
                         tab,
                         origin: origin.clone(),
+                        within: within.clone(),
                     },
                     Instant::now(),
                 ));
                 cx.notify();
+                // The site it was saved for, when that's another part of the sign-in's site.
+                let saved = match how {
+                    Fill::SameSite => format!(", saved for {},", entry.site()),
+                    Fill::Exact => String::new(),
+                };
                 let reason = format!(
-                    "fill your password for {} on {}",
+                    "fill your password for {}{saved} on {}",
                     account(&entry.username),
-                    shown(&origin)
+                    place(&origin, within.as_deref())
                 );
                 let id = entry.id.clone();
-                // Touch ID is waited for on a thread of its own.
+                // Touch ID is waited for on a thread of its own. The password is read only if
+                // it is still one for this origin by `vault::fills`, as the list is now.
                 let (tx, rx) = async_channel::bounded(1);
+                let to = origin.clone();
                 std::thread::spawn(move || {
+                    let fits =
+                        |saved: &str, _: &str| trek_passkeys::vault::fills(saved, &to).is_some();
                     let got = auth
                         .verify(&reason)
                         .map_err(|_| ())
-                        .and_then(|()| Vault::default().password(&id).map_err(|_| ()))
+                        .and_then(|()| Vault::default().password_if(&id, fits).map_err(|_| ()))
                         .ok()
                         .flatten();
                     let _ = tx.send_blocking(got);
@@ -1392,19 +2034,32 @@ impl BrowserPanel {
                         p.passwords.bar = None;
                         cx.notify();
                         let password = password?;
-                        // The page must still be the one the user picked the account for.
+                        // The page must still be the one the user picked the account for, and
+                        // a frame's sign-in still the document in that frame.
                         let tab_now = p.tabs.iter().find(|t| t.id == tab)?;
-                        let here = p.passwords.tabs.get(&tab).map(|t| t.origin.clone());
-                        if here.as_deref() != Some(origin.as_str()) {
-                            return None;
-                        }
-                        // An agent ran a script in it while Touch ID was up.
-                        if p.passwords.reached_by_script(tab) {
+                        let page = p.passwords.tabs.get(&tab)?;
+                        let at = match (&frame, &within) {
+                            (None, None) if page.origin == origin => None,
+                            (Some(key), Some(around)) if page.origin == *around => {
+                                let f = page
+                                    .frames
+                                    .iter()
+                                    .find(|f| f.key == *key && f.origin == origin)?;
+                                Some((f.info.clone()?, key.clone()))
+                            }
+                            _ => return None,
+                        };
+                        // An agent ran a script that could reach it while Touch ID was up.
+                        if p.password_reached(tab, &origin, within.as_deref()) {
                             p.passwords.bar = Some((
                                 BarAsk::Reload {
                                     tab,
                                     origin: origin.clone(),
-                                    windows: p.passwords.shares_a_script(tab),
+                                    within: within.clone(),
+                                    windows: p.passwords.shares_a_script(
+                                        tab,
+                                        within.is_some().then_some(origin.as_str()),
+                                    ),
                                 },
                                 Instant::now(),
                             ));
@@ -1413,6 +2068,7 @@ impl BrowserPanel {
                         p.passwords.keep_out(tab, password.clone());
                         Some(fill(
                             tab_now.view.read(cx).raw(),
+                            at.as_ref().map(|(info, key)| (&**info, key.as_str())),
                             &origin,
                             &entry.username,
                             &password,
@@ -1420,11 +2076,27 @@ impl BrowserPanel {
                     });
                     let Ok(Some(rx)) = answer else { return };
                     let said = rx.recv().await.unwrap_or_default();
+                    // A frame that's gone, or holds another document now, is offered no more.
+                    if let Some(key) = frame.as_deref()
+                        && matches!(said.as_str(), "" | "moved")
+                    {
+                        let _ = this.update(cx, |p, cx| p.password_frame_gone(tab, key, cx));
+                    }
                     if matches!(said.as_str(), "filled" | "username") {
                         let id = entry.id.clone();
-                        let _ = this.update(cx, |p, _| {
-                            if let Some(t) = p.passwords.tabs.get_mut(&tab) {
-                                t.filled |= said == "filled";
+                        let framed = within.is_some();
+                        let _ = this.update(cx, |p, cx| {
+                            match (framed, said.as_str()) {
+                                // The page around a frame Trek filled holds a fill too, by its
+                                // own account as well (the back/forward cache), and the frame's
+                                // site is kept: a page of it in another tab can reach the frame.
+                                (true, "filled") => p.agent_filled_in_frame(tab, &origin, cx),
+                                (false, "filled") => {
+                                    if let Some(t) = p.passwords.tabs.get_mut(&tab) {
+                                        t.filled = true;
+                                    }
+                                }
+                                _ => {}
                             }
                         });
                         cx.background_spawn(async move {
@@ -1438,9 +2110,10 @@ impl BrowserPanel {
         }
     }
 
-    /// The toolbar's key, when the front tab's page could take a password Trek keeps.
+    /// The toolbar's key, when the front tab's page, or a frame in it, could take a password
+    /// Trek keeps.
     pub(super) fn password_offer_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let site = self.password_offer()?.to_string();
+        let site = self.password_offer()?;
         Some(
             super::tool_button(
                 "browser-password-offer",
@@ -1580,11 +2253,31 @@ impl BrowserPanel {
                     "fill": format!("{f:?}"),
                 })).collect::<Vec<_>>(),
                 "filled": t.filled,
+                // The frames with a sign-in, each by its own origin (never its key).
+                "frames": t.frames.iter().map(|f| json!({
+                    "origin": f.origin,
+                    "password_field": f.password_field,
+                    "username_field": f.username_field,
+                    "offers": f.offers.iter().map(|(e, fill)| json!({
+                        "username": e.username,
+                        "site": e.site(),
+                        "fill": format!("{fill:?}"),
+                    })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                // What the toolbar's key offers for this tab: the sign-in's origin, and the
+                // page around it for a frame's.
+                "offered": self.password_offered(*id).map(|o| json!({
+                    "origin": o.origin,
+                    "within": o.frame.map(|(_, page)| page),
+                    "accounts": o.offers.iter().map(|(e, _)| e.username.clone()).collect::<Vec<_>>(),
+                })),
             })).collect::<Vec<_>>(),
             "bar": self.passwords.bar.as_ref().map(|(a, _)| {
                 let w = words(a);
                 json!({
                     "tab": a.tab(),
+                    "origin": a.origin(),
+                    "within": a.within(),
                     "kind": match a { BarAsk::Fill { .. } => "fill", BarAsk::Save { .. } => "save", BarAsk::Busy { .. } => "busy", BarAsk::Reload { .. } => "reload" },
                     "headline": w.headline,
                     "note": w.note,
@@ -1694,8 +2387,8 @@ fn redact_value(v: &mut Value, secrets: &[&str]) {
 mod tests {
     // Named one by one: the panel's glob of GPUI brings its own `test` attribute with it.
     use super::{
-        BarAsk, Entry, Fill, JS, State, TabPasswords, Value, Zeroizing, redact_text, redact_value,
-        words,
+        BarAsk, Entry, Fill, FrameSignIn, JS, State, TabPasswords, Value, Zeroizing, frame_key,
+        framed_directly, offered, redact_text, redact_value, takes_the_bar, words,
     };
 
     #[test]
@@ -1742,6 +2435,8 @@ mod tests {
         let one = BarAsk::Fill {
             tab: 1,
             origin: "https://example.com".into(),
+            within: None,
+            frame: None,
             offers: vec![(entry("alice", "https://example.com"), Fill::Exact)],
         };
         let w = words(&one);
@@ -1750,6 +2445,8 @@ mod tests {
         let two = BarAsk::Fill {
             tab: 1,
             origin: "https://login.example.com".into(),
+            within: None,
+            frame: None,
             offers: vec![
                 (entry("alice", "https://login.example.com"), Fill::Exact),
                 (
@@ -1763,6 +2460,7 @@ mod tests {
         let save = BarAsk::Save {
             tab: 1,
             origin: "http://localhost:3000".into(),
+            within: None,
             username: String::new(),
             password: Zeroizing::new("x".into()),
             update: true,
@@ -1773,6 +2471,295 @@ mod tests {
             "On http://localhost:3000: update “no user name”?"
         );
         assert_eq!(w.yes, vec!["Update"]);
+    }
+
+    /// A sign-in in a frame is named by the frame's own site and the page it sits on, on every
+    /// question the bar asks, and its note says so first, in case the headline is cut short.
+    #[test]
+    fn the_bar_names_a_frames_site_and_the_page_it_sits_on() {
+        let (id, page) = (
+            "https://idmsa.apple.example",
+            "https://appstoreconnect.apple.example",
+        );
+        let asks = [
+            BarAsk::Fill {
+                tab: 1,
+                origin: id.into(),
+                within: Some(page.into()),
+                frame: Some("k".into()),
+                offers: vec![(entry("ada", id), Fill::Exact)],
+            },
+            BarAsk::Save {
+                tab: 1,
+                origin: id.into(),
+                within: Some(page.into()),
+                username: "ada".into(),
+                password: Zeroizing::new("x".into()),
+                update: false,
+            },
+            BarAsk::Busy {
+                tab: 1,
+                origin: id.into(),
+                within: Some(page.into()),
+            },
+            BarAsk::Reload {
+                tab: 1,
+                origin: id.into(),
+                within: Some(page.into()),
+                windows: false,
+            },
+        ];
+        let at = "idmsa.apple.example in a frame on appstoreconnect.apple.example";
+        for ask in &asks {
+            let w = words(ask);
+            assert!(
+                w.headline.starts_with(&format!("On {at}: ")),
+                "{}",
+                w.headline
+            );
+            assert!(
+                w.note.starts_with(
+                    "This sign-in is a frame from idmsa.apple.example on the page at appstoreconnect.apple.example. "
+                ),
+                "{}",
+                w.note
+            );
+        }
+        assert_eq!(words(&asks[0]).headline, format!("On {at}: fill “ada”?"));
+        assert_eq!(words(&asks[1]).headline, format!("On {at}: save “ada”?"));
+        assert!(
+            words(&asks[1])
+                .note
+                .contains("keeps it for idmsa.apple.example")
+        );
+        // A password saved for another part of the site is named by the site it was saved for,
+        // in a frame and on a page.
+        let saved = "https://apple.example";
+        for within in [Some(page.to_string()), None] {
+            let w = words(&BarAsk::Fill {
+                tab: 1,
+                origin: id.into(),
+                within: within.clone(),
+                frame: within.as_ref().map(|_| "k".into()),
+                offers: vec![(entry("ada", saved), Fill::SameSite)],
+            });
+            assert!(
+                w.headline
+                    .ends_with(": fill “ada”, saved for apple.example?"),
+                "{}",
+                w.headline
+            );
+            assert!(w.note.contains("saved for apple.example."), "{}", w.note);
+            assert!(!w.note.contains("for idmsa"), "{}", w.note);
+        }
+        let both = words(&BarAsk::Fill {
+            tab: 1,
+            origin: id.into(),
+            within: Some(page.into()),
+            frame: Some("k".into()),
+            offers: vec![
+                (entry("ada", id), Fill::Exact),
+                (entry("bo", saved), Fill::SameSite),
+            ],
+        });
+        assert!(
+            both.note
+                .contains("saved for idmsa.apple.example or apple.example."),
+            "{}",
+            both.note
+        );
+        assert_eq!(both.yes, ["ada", "bo (apple.example)"]);
+    }
+
+    fn frame(key: &str, origin: &str, saved: &[(&str, &str)]) -> FrameSignIn {
+        FrameSignIn {
+            key: key.into(),
+            origin: origin.into(),
+            info: None,
+            password_field: true,
+            username_field: true,
+            born: 1,
+            offers: kept_for(origin, saved),
+        }
+    }
+
+    /// What the vault offers at `origin`, as `Vault::for_page` reads it: `vault::fills`.
+    fn kept_for(origin: &str, saved: &[(&str, &str)]) -> Vec<(Entry, Fill)> {
+        let saved: Vec<Entry> = saved.iter().map(|(user, at)| entry(user, at)).collect();
+        trek_passkeys::vault::offered(&saved, origin)
+    }
+
+    /// The key offers a frame's sign-in only what is kept for the frame's own origin: a frame
+    /// from another site that dresses up as the page's sign-in is offered none of the page's
+    /// passwords, and the page's own sign-in comes first.
+    #[test]
+    fn a_frame_is_offered_its_own_origins_passwords_never_the_pages() {
+        let (bank, evil) = ("https://bank.example", "https://evil.example");
+        let saved = [("ada", bank), ("ada", "https://login.bank.example")];
+        // The bank's page holds no sign-in of its own; a frame from another site pretends to be it.
+        let page = TabPasswords {
+            origin: bank.into(),
+            frames: vec![frame("a", evil, &saved)],
+            ..Default::default()
+        };
+        assert!(page.frames[0].offers.is_empty());
+        assert!(offered(&page).is_none(), "nothing for the look-alike");
+        // A frame of the bank's own site, on a shop's page, is the bank's sign-in.
+        let shop = TabPasswords {
+            origin: "https://shop.example".into(),
+            frames: vec![
+                frame("a", evil, &saved),
+                frame("b", "https://login.bank.example", &saved),
+            ],
+            ..Default::default()
+        };
+        let o = offered(&shop).unwrap();
+        assert_eq!(o.origin, "https://login.bank.example");
+        assert_eq!(
+            o.frame,
+            Some(("b".to_string(), "https://shop.example".to_string()))
+        );
+        assert_eq!(o.offers.len(), 2, "its own origin's, and its https site's");
+        // A port, http, or another site's frame: nothing across.
+        for other in [
+            "https://login.bank.example:8443",
+            "http://login.bank.example",
+            "https://bank.example.evil.example",
+        ] {
+            assert!(kept_for(other, &saved).is_empty(), "{other}");
+        }
+        // The page's own sign-in, when Trek keeps one for it, comes before any frame's.
+        let both = TabPasswords {
+            origin: bank.into(),
+            password_field: true,
+            offers: kept_for(bank, &saved),
+            frames: vec![frame("b", "https://login.bank.example", &saved)],
+            ..Default::default()
+        };
+        let o = offered(&both).unwrap();
+        assert_eq!((o.origin.as_str(), o.frame), (bank, None));
+        // But a page's email box alone (a newsletter's) doesn't hide a frame's sign-in with a
+        // password field; with none, the email box is what there is.
+        let mut boxed = TabPasswords {
+            origin: bank.into(),
+            username_field: true,
+            offers: kept_for(bank, &saved),
+            frames: vec![frame("b", "https://login.bank.example", &saved)],
+            ..Default::default()
+        };
+        let o = offered(&boxed).unwrap();
+        assert_eq!(o.origin, "https://login.bank.example");
+        boxed.frames[0].password_field = false;
+        let o = offered(&boxed).unwrap();
+        assert_eq!((o.origin.as_str(), o.frame), (bank, None));
+        // A frame on a page that isn't a site's own (a file, a browser's page) is offered nothing.
+        let local = TabPasswords {
+            origin: "file://".into(),
+            frames: vec![frame("b", "https://login.bank.example", &saved)],
+            ..Default::default()
+        };
+        assert!(offered(&local).is_none());
+    }
+
+    /// What a page keeps of its frames: a frame of the page before isn't heard, nor a word from
+    /// a frame that never said it had a sign-in; past eight, an email box alone goes before a
+    /// sign-in; and what Trek reads for the page and its frames goes back to the one it was read
+    /// for, or nowhere if that one went meanwhile.
+    #[test]
+    fn a_pages_frames_are_kept_heard_and_offered_each_their_own() {
+        let (shop, bank, news) = (
+            "https://shop.example",
+            "https://login.bank.example",
+            "https://news.example",
+        );
+        let mut t = TabPasswords {
+            origin: shop.into(),
+            born: 100,
+            ..Default::default()
+        };
+        assert!(!t.frame_said("old", bank.into(), None, (true, true), 99));
+        assert!(t.frames.is_empty(), "a frame of the page before");
+        assert!(t.frame_said("b", bank.into(), None, (true, true), 100));
+        assert!(t.knows_frame("b", bank));
+        assert!(!t.knows_frame("b", news), "its key, from another origin");
+        assert!(
+            !t.knows_frame("old", bank),
+            "a key that never said it had a sign-in"
+        );
+        // The same word again is no news (Trek reads nothing again for it).
+        assert!(!t.frame_said("b", bank.into(), None, (true, true), 100));
+        // Its fields change: the same frame, not another.
+        assert!(t.frame_said("b", bank.into(), None, (false, true), 100));
+        assert_eq!((t.frames.len(), t.frames[0].password_field), (1, false));
+        t.frame_said("b", bank.into(), None, (true, true), 100);
+        t.frame_said("box", news.into(), None, (false, true), 101);
+        for n in 0..6 {
+            t.frame_said(&format!("s{n}"), bank.into(), None, (true, true), 102);
+        }
+        t.frame_said("late", bank.into(), None, (true, true), 103);
+        assert_eq!(t.frames.len(), 8);
+        assert!(!t.knows_frame("box", news), "the email box went first");
+        assert!(t.knows_frame("b", bank) && t.knows_frame("late", bank));
+
+        let saved = [("p", shop), ("b", bank), ("n", news)];
+        let mut t = TabPasswords {
+            origin: shop.into(),
+            password_field: true,
+            ..Default::default()
+        };
+        t.frame_said("n", news.into(), None, (false, true), 0);
+        t.frame_said("e", "https://evil.example".into(), None, (false, false), 0);
+        t.frame_said("b", bank.into(), None, (true, false), 0);
+        let (page, frames) = t.wants_offers(true);
+        assert_eq!(page.as_deref(), Some(shop));
+        assert_eq!(
+            frames,
+            vec![
+                ("n".to_string(), news.to_string()),
+                ("b".to_string(), bank.to_string())
+            ],
+            "only frames with a sign-in's field"
+        );
+        // Frame "n" went while the vault was read.
+        t.frames.retain(|f| f.key != "n");
+        let found = page
+            .iter()
+            .chain(frames.iter().map(|(_, o)| o))
+            .map(|o| kept_for(o, &saved))
+            .collect();
+        t.take_offers(page, frames, found);
+        let users = |o: &[(Entry, Fill)]| -> Vec<String> {
+            o.iter().map(|(e, _)| e.username.clone()).collect()
+        };
+        assert_eq!(users(&t.offers), ["p"]);
+        let each: Vec<(&str, Vec<String>)> = t
+            .frames
+            .iter()
+            .map(|f| (f.key.as_str(), users(&f.offers)))
+            .collect();
+        assert_eq!(each, vec![("e", vec![]), ("b", vec!["b".to_string()])]);
+        // Switched off: nothing is read, and what was on offer goes.
+        let (page, frames) = t.wants_offers(false);
+        assert!(page.is_none() && frames.is_empty());
+        assert!(t.offers.is_empty() && t.frames.iter().all(|f| f.offers.is_empty()));
+    }
+
+    #[test]
+    fn a_frames_key_is_the_scripts_shape_or_nothing() {
+        let key = "0123456789abcdef0123456789ABCDEF";
+        assert_eq!(
+            frame_key(&format!(r#"{{"kind":"fields","frame":"{key}"}}"#)).as_deref(),
+            Some(key)
+        );
+        for bad in [
+            r#"{"kind":"fields"}"#,
+            r#"{"frame":"0123"}"#,
+            r#"{"frame":"0123456789abcdef0123456789abcdeg"}"#,
+            r#"{"frame":"'); alert(1); ('0123456789abcdef01"}"#,
+            "not json",
+        ] {
+            assert_eq!(frame_key(bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -1965,7 +2952,7 @@ mod tests {
             &format!("{SITE}/box#in-a-frame"),
             sign_in("/session", &[]),
             &format!(
-                "{fill} const ok = fill(null, '', 'yes'); const born = ok.slice(3); [/^ok#\\d+$/.test(ok), fill(null, '', 'no'), fill('made-up', born, 'no'), fill('made-up', 'x', 'yes'), fill('made-up', born, 'yes', 'https://shop.example'), el('pw').value, fill('made-up', born, 'yes'), el('pw').value, sent.length]"
+                "{fill} const ok = fill(null, '', 'yes'); const born = ok.slice(3); [/^ok#\\d+$/.test(ok), fill(null, '', 'no'), fill('made-up', born, 'no'), fill('made-up', 'x', 'yes'), fill('made-up', born, 'yes', 'https://shop.example'), el('pw').value, fill('made-up', born, 'yes'), el('pw').value, sent.some((m) => JSON.stringify(m).includes('made-up'))]"
             ),
         ) else {
             return; // no node here (CI on Windows)
@@ -1973,7 +2960,7 @@ mod tests {
         assert_eq!(
             v,
             serde_json::json!([
-                true, "moved", "moved", "moved", "moved", "", "filled", "made-up", 0
+                true, "moved", "moved", "moved", "moved", "", "filled", "made-up", false
             ])
         );
         let v = in_a_sign_in(
@@ -1986,6 +2973,257 @@ mod tests {
         )
         .unwrap();
         assert_eq!(v, serde_json::json!(["moved", "moved", "", "ok"]));
+    }
+
+    /// A sign-in with a Sign In button, for a click of the user's.
+    fn with_button() -> Value {
+        sign_in(
+            "/session",
+            &[serde_json::json!(["button", { "id": "go" }, "f"])],
+        )
+    }
+
+    /// A frame's sign-in (Apple's inside App Store Connect) says its fields and what the user sent
+    /// there, each under a key of its own document's that names no other; it fills only when Trek
+    /// names that key, at the frame's own origin, and never with the page's.
+    #[test]
+    fn a_frames_sign_in_speaks_under_its_own_key_and_fills_only_when_named() {
+        let steps = format!(
+            "const k = (sent[0] || {{}}).frame; \
+             el('user').value = 'ada'; fire('keydown', 'pw'); el('pw').value = 'typed-in-the-frame'; fire('input', 'pw'); fire('click', 'go'); \
+             const said = sent.map((m) => [m.kind, m.frame === k, m.ancestors]); \
+             const sub = sent.find((m) => m.kind === 'submitted') || {{}}; \
+             const fill = (o, key) => __trekFill(o, 'ada', 'made-up', key); \
+             const tries = [fill('{SITE}', ''), fill('{SITE}', 'f'.repeat(32)), fill('https://shop.example', k)]; \
+             const untouched = el('pw').value; \
+             const did = fill('{SITE}', k); \
+             const before = sent.length; fire('click', 'go'); \
+             [/^[0-9a-f]{{32}}$/.test(k), said, [sub.username, sub.password], tries, untouched, did, el('pw').value, sent.length - before]"
+        );
+        let Some(v) = in_a_sign_in(JS, &format!("{SITE}/box#in-a-frame"), with_button(), &steps)
+        else {
+            return; // no node here (CI on Windows)
+        };
+        assert_eq!(
+            v,
+            serde_json::json!([
+                true,
+                [
+                    ["fields", true, ["https://page.example"]],
+                    ["submitted", true, ["https://page.example"]]
+                ],
+                ["ada", "typed-in-the-frame"],
+                ["moved", "moved", "moved"],
+                "typed-in-the-frame",
+                "filled",
+                "made-up",
+                0
+            ])
+        );
+        // The page itself takes no frame's key.
+        let page = in_a_sign_in(
+            JS,
+            &format!("{SITE}/signin"),
+            with_button(),
+            &format!("[sent[0].frame === undefined, __trekFill('{SITE}', 'ada', 'made-up', 'f'.repeat(32)), el('pw').value]"),
+        )
+        .unwrap();
+        assert_eq!(page, serde_json::json!([true, "moved", ""]));
+    }
+
+    /// A frame sends what the user typed there, never what its own script put in its fields: a
+    /// form it filled itself, changed after the user typed, or typed into with no key of the
+    /// user's on that field (`execCommand`'s input is the engine's, so trusted), waits for one
+    /// click in vain. The page's own sign-in is as before.
+    #[test]
+    fn a_frame_sends_only_what_the_user_typed_there() {
+        let count = "sent.filter((m) => m.kind === 'submitted').length";
+        let steps = format!(
+            "el('user').value = 'ada'; el('pw').value = 'set-by-the-frame'; fire('click', 'go'); \
+             const filled = {count}; \
+             fire('keydown', 'pw'); el('pw').value = 'typ'; fire('input', 'pw'); el('pw').value = 'changed-after'; fire('click', 'go'); \
+             const changed = {count}; \
+             el('pw').value = 'no-key-of-the-users'; fire('input', 'pw'); fire('click', 'go'); \
+             const keyless = {count}; \
+             fire('keydown', 'user'); el('pw').value = 'key-on-another-field'; fire('input', 'pw'); fire('click', 'go'); \
+             const elsewhere = {count}; \
+             fire('keydown', 'pw'); el('pw').value = 'typed-at-last'; fire('input', 'pw'); fire('click', 'go'); \
+             const sub = sent.filter((m) => m.kind === 'submitted'); \
+             [filled, changed, keyless, elsewhere, sub.map((m) => m.password)]"
+        );
+        let Some(v) = in_a_sign_in(JS, &format!("{SITE}/box#in-a-frame"), with_button(), &steps)
+        else {
+            return; // no node here (CI on Windows)
+        };
+        assert_eq!(v, serde_json::json!([0, 0, 0, 0, ["typed-at-last"]]));
+        let page = in_a_sign_in(
+            JS,
+            &format!("{SITE}/signin"),
+            with_button(),
+            "el('user').value = 'ada'; el('pw').value = 'set-by-the-page'; fire('click', 'go'); \
+             sent.filter((m) => m.kind === 'submitted').map((m) => [m.password, 'ancestors' in m])",
+        )
+        .unwrap();
+        assert_eq!(page, serde_json::json!([["set-by-the-page", false]]));
+    }
+
+    /// With saving off a frame says nothing, until Trek fills it for an agent: then it says so
+    /// (no value), as it does again when the back/forward cache brings it back.
+    #[test]
+    fn a_frame_trek_filled_says_so_with_saving_off() {
+        let steps = format!(
+            "const quiet = sent.length; \
+             const ok = __trekFillRef('{SITE}', 'e2', 'password', null, '', '', 'yes'); \
+             const did = __trekFillRef('{SITE}', 'e2', 'password', 'made-up', '', ok.slice(3), 'yes'); \
+             [quiet, did, sent.map((m) => [m.kind, m.filled]), JSON.stringify(sent).includes('made-up')]"
+        );
+        let off = format!("globalThis.__trekKeep = false;{JS}");
+        let address = format!("{SITE}/box#in-a-frame");
+        let Some(v) = in_a_sign_in(&off, &address, sign_in("/session", &[]), &steps) else {
+            return; // no node here (CI on Windows)
+        };
+        assert_eq!(
+            v,
+            serde_json::json!([0, "filled", [["fields", true]], false])
+        );
+    }
+
+    /// A frame is heard only with no other site's frame between it and the page: frames of the
+    /// page's site or of its own between are fine; an advert's, an opaque one's, or a list that
+    /// isn't the page's isn't.
+    #[test]
+    fn a_frame_inside_another_sites_frame_is_not_heard() {
+        let (shop, id, ad) = (
+            "https://shop.example",
+            "https://login.bank.example",
+            "https://ads.example",
+        );
+        let ok = |list: Value, page: &str| framed_directly(&list, id, page);
+        assert!(ok(serde_json::json!([shop]), shop));
+        assert!(
+            ok(serde_json::json!([shop]), ""),
+            "the page not heard from yet"
+        );
+        assert!(ok(serde_json::json!(["https://bank.example", shop]), shop));
+        assert!(ok(
+            serde_json::json!(["https://www.shop.example", shop]),
+            shop
+        ));
+        for (list, page) in [
+            (serde_json::json!([ad, shop]), shop),
+            (serde_json::json!([id, ad, shop]), shop),
+            (serde_json::json!(["null", shop]), shop),
+            (serde_json::json!([ad]), shop),
+            (serde_json::json!([shop]), "https://other.example"),
+            (serde_json::json!([]), shop),
+            (serde_json::json!([1, shop]), shop),
+            (serde_json::json!(null), shop),
+            (serde_json::json!(["null"]), ""),
+        ] {
+            assert!(!ok(list.clone(), page), "{list} on {page}");
+        }
+    }
+
+    /// What the user sent in a frame doesn't take the bar from another sign-in's question, nor
+    /// from Touch ID under way; a page's own sign-in does, and a frame's takes it from a question
+    /// about that frame's own site.
+    #[test]
+    fn a_frames_save_offer_waits_behind_another_question() {
+        let (shop, id) = ("https://shop.example", "https://login.bank.example");
+        let save = |tab: u64, origin: &str| BarAsk::Save {
+            tab,
+            origin: origin.into(),
+            within: None,
+            username: "ada".into(),
+            password: Zeroizing::new("x".into()),
+            update: false,
+        };
+        let busy = BarAsk::Busy {
+            tab: 1,
+            origin: id.into(),
+            within: Some(shop.into()),
+        };
+        assert!(takes_the_bar(None, 1, id, true));
+        assert!(!takes_the_bar(Some(&save(1, shop)), 1, id, true));
+        assert!(!takes_the_bar(Some(&save(2, id)), 1, id, true));
+        assert!(!takes_the_bar(Some(&busy), 1, id, true));
+        assert!(takes_the_bar(Some(&save(1, id)), 1, id, true));
+        assert!(takes_the_bar(Some(&save(1, id)), 1, shop, false));
+    }
+
+    /// A frame too small to hold a sign-in, or a document with an origin all its own (a sandboxed
+    /// frame), says nothing, sends nothing, and takes no fill; nor does a frame made small after
+    /// it spoke, nor any frame with saving turned off.
+    #[test]
+    fn a_tiny_or_sandboxed_frame_says_and_takes_nothing() {
+        let steps = format!(
+            "el('user').value = 'ada'; el('pw').value = 'typed'; fire('click', 'go'); \
+             [sent.length, __trekFill('{SITE}', 'ada', 'made-up', (sent[0] || {{}}).frame || 'x'), el('pw').value]"
+        );
+        for at in ["#in-a-frame+tiny", "#in-a-frame+sandboxed"] {
+            let Some(v) = in_a_sign_in(JS, &format!("{SITE}/box{at}"), with_button(), &steps)
+            else {
+                return;
+            };
+            assert_eq!(v, serde_json::json!([0, "moved", "typed"]), "{at}");
+        }
+        // It spoke at a size to see, under its key; then the page around it shrank it to a dot.
+        let shrunk = format!(
+            "el('pw').value = 'typed'; const k = sent[0].frame; innerWidth = 1; innerHeight = 1; \
+             [/^[0-9a-f]{{32}}$/.test(k), __trekFill('{SITE}', 'ada', 'made-up', k), el('pw').value]"
+        );
+        let address = format!("{SITE}/box#in-a-frame");
+        let Some(v) = in_a_sign_in(JS, &address, with_button(), &shrunk) else {
+            return;
+        };
+        assert_eq!(v, serde_json::json!([true, "moved", "typed"]));
+        let off = format!("globalThis.__trekKeep = false;{JS}");
+        let Some(v) = in_a_sign_in(&off, &address, with_button(), &steps) else {
+            return;
+        };
+        assert_eq!(v, serde_json::json!([0, "moved", "typed"]), "turned off");
+    }
+
+    /// A sign-in built of web components keeps its fields in open shadow roots (Reddit's): Trek
+    /// sees them, hears the user's click on a button in one and their Enter in a field, fills
+    /// them, and takes no click the page made up.
+    #[test]
+    fn a_sign_in_in_shadow_roots_is_seen_saved_and_filled() {
+        let markup = serde_json::json!([
+            ["form", { "id": "f" }, null],
+            ["faceplate-text-input", { "id": "uhost", "name": "username" }, "f"],
+            ["input", { "id": "user", "type": "text", "name": "username" }, "shadow:uhost"],
+            ["faceplate-text-input", { "id": "phost", "type": "password" }, "f"],
+            ["input", { "id": "pw", "type": "password", "name": "password" }, "shadow:phost"],
+            ["faceplate-button", { "id": "bhost" }, "f"],
+            ["button", { "id": "go" }, "shadow:bhost"],
+        ]);
+        let steps = format!(
+            "const first = [sent[0].kind, sent[0].password, sent[0].username]; \
+             el('user').value = 'ada'; el('pw').value = 'typed-in-a-shadow-root'; \
+             fire('click', 'go', {{ isTrusted: false }}); const madeUp = sent.length; \
+             fire('click', 'go'); \
+             el('pw').value = 'typed-again'; fire('keydown', 'pw', {{ key: 'Enter' }}); \
+             const got = sent.slice(1).map((m) => [m.kind, m.username, m.password]); \
+             [first, madeUp, got, __trekFill('{SITE}', 'grace', 'made-up', ''), el('user').value, el('pw').value]"
+        );
+        let Some(v) = in_a_sign_in(JS, &format!("{SITE}/login"), markup, &steps) else {
+            return;
+        };
+        assert_eq!(
+            v,
+            serde_json::json!([
+                ["fields", true, true],
+                1,
+                [
+                    ["submitted", "ada", "typed-in-a-shadow-root"],
+                    ["submitted", "ada", "typed-again"]
+                ],
+                "filled",
+                "grace",
+                "made-up"
+            ])
+        );
     }
 
     #[test]
@@ -2181,7 +3419,7 @@ mod tests {
         // Reloaded, with the window it opened still there: the script may be in that one.
         s.page_went(1, 20);
         site(&mut s, 1, a, 21);
-        assert!(s.reached_by_script(1) && s.shares_a_script(1));
+        assert!(s.reached_by_script(1) && s.shares_a_script(1, None));
         // That one opens a third, and the first closes.
         s.opened(2, 3);
         site(&mut s, 3, a, 22);
@@ -2199,7 +3437,7 @@ mod tests {
             s.page_went(tab, 50);
             s.tab_closed(tab, 50);
         }
-        assert!(s.reached_by_script(3) && !s.shares_a_script(3));
+        assert!(s.reached_by_script(3) && !s.shares_a_script(3, None));
         s.page_went(3, 60);
         site(&mut s, 3, a, 61);
         assert!(!s.reached_by_script(3));
@@ -2207,6 +3445,49 @@ mod tests {
         s.opened(3, 6);
         site(&mut s, 6, a, 70);
         assert!(!s.reached_by_script(3) && !s.reached_by_script(6));
+    }
+
+    /// A window a page opened reaches a frame of its own site in the page that opened it, as it
+    /// would that site's page: the page goes elsewhere with a sign-in frame of the first site.
+    #[test]
+    fn a_window_a_page_opened_can_reach_a_frame_of_its_site() {
+        let site = |s: &mut State, tab: u64, origin: &str, born: u64| {
+            s.tabs.insert(
+                tab,
+                TabPasswords {
+                    origin: origin.into(),
+                    born,
+                    ..Default::default()
+                },
+            );
+            s.page_began(tab);
+        };
+        let (id, shop, pay) = (
+            "https://login.example.com",
+            "https://shop.example.org",
+            "https://pay.example.net",
+        );
+        let mut s = State::default();
+        site(&mut s, 1, id, 10);
+        s.opened(1, 2);
+        site(&mut s, 2, id, 11);
+        s.script_ran(1);
+        s.page_went(1, 20);
+        site(&mut s, 1, shop, 21);
+        // The shop's page itself is out of reach; a frame of the first site in it isn't.
+        assert!(!s.reached_by_script(1) && !s.shares_a_script(1, None));
+        assert!(s.frame_reached(1, id) && s.shares_a_script(1, Some(id)));
+        assert!(!s.frame_reached(1, pay) && !s.shares_a_script(1, Some(pay)));
+        // The window closes: the page that was there with it still counts, also when it speaks
+        // again, but no window has to close first now.
+        s.page_went(2, 30);
+        s.tab_closed(2, 30);
+        s.page_began(1);
+        assert!(s.frame_reached(1, id) && !s.shares_a_script(1, Some(id)));
+        // Loaded again, it starts afresh.
+        s.page_went(1, 40);
+        site(&mut s, 1, shop, 41);
+        assert!(!s.frame_reached(1, id));
     }
 
     #[test]
