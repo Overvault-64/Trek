@@ -122,13 +122,12 @@ impl Eyes {
             let head = take(16)?;
             let n = |i: usize| word(&head[i * 4..]) as i32;
             let (x0, y0, w, h) = (n(0), n(1), n(2), n(3));
-            if x0 < 0
-                || y0 < 0
-                || w < 2
-                || h < 2
-                || (x0 + w) as usize > SIDE
-                || (y0 + h) as usize > SIDE
-            {
+            // Each number alone before their sum: a damaged file's may be too large to add.
+            let side = SIDE as i32;
+            let inside = |from: i32, long: i32| {
+                (0..side).contains(&from) && (2..=side).contains(&long) && from + long <= side
+            };
+            if !inside(x0, w) || !inside(y0, h) {
                 return Err(EyeError::Outside);
             }
             let (x0, y0, w, h) = (x0 as usize, y0 as usize, w as usize, h as usize);
@@ -385,6 +384,14 @@ pub(crate) mod tests {
         let mut outside = whole.clone();
         outside[8..12].copy_from_slice(&250i32.to_le_bytes());
         assert_eq!(Eyes::from_bytes(&outside).err(), Some(EyeError::Outside));
+        // Numbers too large to add are outside too, in any of the four places.
+        for at in [8, 12, 16, 20] {
+            for huge in [i32::MAX, i32::MAX - 1, 257, -1, i32::MIN] {
+                let mut outside = whole.clone();
+                outside[at..at + 4].copy_from_slice(&huge.to_le_bytes());
+                assert_eq!(Eyes::from_bytes(&outside).err(), Some(EyeError::Outside));
+            }
+        }
         let eyes = Eyes::from_bytes(&whole).unwrap();
         assert_eq!(eyes.eyes.len(), 2);
         assert_eq!(eyes.balls()[1], (321., 213., 30.));

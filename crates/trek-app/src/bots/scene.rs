@@ -68,6 +68,8 @@ struct Member {
     /// Its side in points when the row has all its width.
     points: f32,
     body: Option<Body>,
+    /// The size its picture couldn't be read at: not tried again at every draw.
+    failed: Option<u32>,
 }
 
 /// Everyone in the row who has a rig.
@@ -82,6 +84,7 @@ fn members() -> Vec<Member> {
             temper: trek_puppet::temper(key)?,
             points,
             body: None,
+            failed: None,
         })
     };
     ROW.into_iter().enumerate().filter_map(member).collect()
@@ -99,7 +102,8 @@ struct Body {
 /// What it takes to show a character as it is now.
 enum Redo {
     Nothing,
-    Eyes,
+    /// Its eyes alone, as in this pose.
+    Eyes(Pose),
     All,
 }
 
@@ -246,7 +250,8 @@ impl Scene {
             // dragging the window's edge doesn't make a new one each frame.
             let share = ((unit * 4.).ceil() / 4.).clamp(0.25, 1.);
             let side = (member.points * share * scale).round().max(8.) as u32;
-            if member.body.as_ref().is_none_or(|body| body.side != side) {
+            let made = member.body.as_ref().is_some_and(|body| body.side == side);
+            if !made && member.failed != Some(side) {
                 // The same character goes on at its new size.
                 let (image, actor) = match member.body.take() {
                     Some(body) => (body.image, Ok(body.actor)),
@@ -256,6 +261,7 @@ impl Scene {
                     cx.drop_image(image, Some(window));
                 }
                 member.body = Body::new(member, side, actor);
+                member.failed = member.body.is_none().then_some(side);
             }
             if let Some(body) = &mut member.body {
                 body.actor.place = Place {
@@ -301,10 +307,19 @@ impl Scene {
                     // One that only breathes moves so slowly that twice as far is still
                     // nothing to see, and it is half the pictures.
                     let fine = if body.actor.busy() { FINE } else { 2. * FINE };
+                    // The body as it was drawn, with the eyes it has now. Its cheeks stay the
+                    // drawn body's, so a cheek on its way is no reason for the same eyes again.
+                    let shown = Pose {
+                        gx: pose.gx,
+                        gy: pose.gy,
+                        lid: pose.lid,
+                        lid_lo: pose.lid_lo,
+                        ..*drawn
+                    };
                     if body.puppet.apart(drawn, pose) >= fine {
                         Redo::All
-                    } else if drawn.eyes() != pose.eyes() {
-                        Redo::Eyes
+                    } else if shown.eyes() != drawn.eyes() {
+                        Redo::Eyes(shown)
                     } else {
                         Redo::Nothing
                     }
@@ -315,15 +330,7 @@ impl Scene {
             let (w, h) = body.puppet.size();
             let fresh = match (redo, &body.image, pose) {
                 (Redo::Nothing, ..) => None,
-                // The body as it was drawn, with the eyes it has now.
-                (Redo::Eyes, Some((Some(drawn), image)), Some(pose)) => {
-                    let shown = Pose {
-                        gx: pose.gx,
-                        gy: pose.gy,
-                        lid: pose.lid,
-                        lid_lo: pose.lid_lo,
-                        ..*drawn
-                    };
+                (Redo::Eyes(shown), Some((_, image)), _) => {
                     let mut bytes = image.as_bytes(0).unwrap_or_default().to_vec();
                     if bytes.len() == (w * h * 4) as usize {
                         body.puppet.draw_eyes(&shown, &mut bytes);
