@@ -83,7 +83,7 @@
 //! |                              | ends its turn; `mock:start-worktree-thread` starts it in a    |
 //! |                              | new worktree, `mock:start-thread-wait` waits for its answer   |
 //! |                              | (`read_thread`)                                               |
-//! | `mock:tell` [how] [message]  | sends the thread it started last what follows (Trek's         |
+//! | `mock:tell` [how] [message]  | sends a thread it started what follows (Trek's                |
 //! |                              | `send_to_thread`), and says what became of it: into its turn, |
 //! |                              | or `after_turn` or `stop_first` as the first word says        |
 //! | `mock:handoff` [brief]       | hands its work to a fresh thread (Trek's `handoff`) with a    |
@@ -3829,8 +3829,8 @@ impl Session {
         }
     }
 
-    /// `mock:tell [after_turn|stop_first] <message>`: the message goes to the thread it started
-    /// last, through Trek, and it says what Trek answered.
+    /// `mock:tell [after_turn|stop_first] <message>`: the message goes to the first thread
+    /// `list_threads` lists (one at work, or the last to finish), through Trek, and it says what Trek answered.
     async fn tell(&mut self, text: &str) -> Step {
         let rest = after_keyword(text, &["mock:tell"]).unwrap_or("Skip the docs for now.");
         let (when, message) = match rest.split_once(char::is_whitespace) {
@@ -3845,7 +3845,10 @@ impl Session {
             Ok(v) => v,
             Err(e) => return self.say(&format!("I couldn't list my threads: {e}")).await,
         };
-        let Some(last) = threads["threads"].as_array().and_then(|t| t.last()) else {
+        let Some(last) = threads["threads"]
+            .as_array()
+            .and_then(|t| t.iter().find(|t| t["sub_agent"] != true))
+        else {
             return self.say("I haven't started a thread to tell.").await;
         };
         params["id"] = last["id"].clone();

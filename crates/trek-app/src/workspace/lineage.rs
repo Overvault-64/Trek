@@ -10,10 +10,12 @@
 //! (`lineage::MAX_DEPTH`, `MAX_RUNNING`, `MAX_PER_REQUEST`, `MAX_HANDOFFS_IN_A_ROW`).
 
 use super::follow_ups::When;
+use super::orchestrate::TaskState;
 use super::{Prefs, Route, UndoAction, Workspace, WorkspaceEvent};
 use crate::ipc::{Call, Reply};
 use gpui_kit::Context;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use trek_core::google::{self, Driver};
 use trek_core::lineage::{
     self, Link, MAX_DEPTH, MAX_HANDOFFS_IN_A_ROW, MAX_PER_REQUEST, MAX_RUNNING,
@@ -43,6 +45,13 @@ pub enum ThreadState {
 /// Said of a thread whose worktree's folder is gone: it can't take a turn until the user brings
 /// the folder back, or runs it in the project's folder, from the thread itself.
 const WORKTREE_GONE: &str = "Its worktree folder is gone (removed, as after its branch merged), so it can't run again until the user restores it from the thread.";
+
+/// Which threads `list_threads` was asked for.
+#[derive(Clone, Copy)]
+enum Listed {
+    All,
+    In(ThreadState),
+}
 
 impl ThreadState {
     pub fn key(self) -> &'static str {
@@ -94,7 +103,7 @@ impl Workspace {
                 v["note"] = json!("Handed off: the new thread has your brief and carries the work on. End your turn now, without doing more here.");
                 v
             }),
-            "list_threads" => Ok(self.list_threads(caller)),
+            "list_threads" => self.list_threads(caller, &call.params),
             "thread_status" => self.thread_status(caller, &id),
             "read_thread" => {
                 let wait = call.params.get("wait").and_then(Value::as_bool) == Some(true);
@@ -563,7 +572,7 @@ impl Workspace {
         });
         if id.is_empty() || !ours {
             return Err(format!(
-                "This thread didn't start a thread “{id}”. Use the id start_thread or handoff returned (list_threads lists them)."
+                "This thread didn't start a thread “{id}”. Use the id start_thread or handoff returned (list_threads finds them)."
             ));
         }
         self.thread(id)
@@ -649,9 +658,10 @@ impl Workspace {
         {
             v["continued_in"] = json!(next.id);
         }
-        if let Some(a) = self
-            .thread_answer(id)
-            .filter(|_| answer && state != ThreadState::Working)
+        // Its history is read only for an answer that's wanted: it can be thousands of items.
+        if let Some(a) = (answer && state != ThreadState::Working)
+            .then(|| self.thread_answer(id))
+            .flatten()
         {
             v["answer"] = json!(orch::cap(
                 &a,
@@ -659,52 +669,190 @@ impl Workspace {
                 "Open the thread for the rest."
             ));
         }
-        if state != ThreadState::Working && super::worktree_missing(t) {
-            v["note"] = json!(WORKTREE_GONE);
-        }
-        let waiting = self.messages_waiting(id);
+        self.add_waits(t, state, &mut v);
+        v
+    }
+
+    /// Adds to `v` what holds thread `t` up: its folder gone, messages waiting.
+    fn add_waits(&self, t: &Thread, state: ThreadState, v: &mut Value) {
+        let waiting = self.messages_waiting(&t.id);
         if waiting > 0 {
             v["messages_waiting"] = json!(waiting);
         }
-        if self.left_from_agents(id) > 0 && v.get("note").is_none() {
+        if state != ThreadState::Working && super::worktree_missing(t) {
+            v["note"] = json!(WORKTREE_GONE);
+        } else if self.left_from_agents(&t.id) > 0 {
             v["note"] = json!(
                 "Messages from agents wait there with no turn to go into: they go with the user's next message, when the user sends them, or with your next one."
             );
         }
+    }
+
+    /// What every row of `list_threads` says: which it is, how it stands and since when.
+    fn row(&self, t: &Thread, state: ThreadState) -> Value {
+        let ended = matches!(state, ThreadState::Finished | ThreadState::Failed);
+        json!({
+            "id": t.id,
+            "title": t.title,
+            "status": state.key(),
+            "model": self.model_label(t),
+            (if ended { "ended" } else { "since" }): trek_time::relative(t.updated_at),
+        })
+    }
+
+    /// A thread as `list_threads` lists it: enough to pick one. `thread_status` has the rest.
+    /// Never reads a history: a thread that has led others for weeks has hundreds of them.
+    fn thread_row(&self, t: &Thread, state: ThreadState, caller: &str) -> Value {
+        let mut v = self.row(t, state);
+        if t.continued_from.as_deref() == Some(caller) {
+            v["relation"] = json!("handed_off_to");
+        }
+        if let Some(next) = self
+            .threads
+            .iter()
+            .find(|n| n.continued_from.as_deref() == Some(t.id.as_str()))
+        {
+            v["continued_in"] = json!(next.id);
+        }
+        let home = self.thread(caller).and_then(|c| self.project_dir(c));
+        if let Some(p) = self.project_dir(t).filter(|p| home.as_ref() != Some(p)) {
+            v["project"] = json!(trek_core::paths::tildify(&p));
+        }
+        if let Some(w) = &t.worktree {
+            v["worktree_branch"] = json!(w.branch);
+        }
+        self.add_waits(t, state, &mut v);
         v
     }
 
-    pub fn list_threads(&self, caller: &str) -> Value {
-        let threads: Vec<Value> = self
+    /// What `caller`'s agent has going (`list_threads`): its threads and running sub-agents, those
+    /// at work first, then those waiting on the user, paused, failed lately, and the last few that
+    /// finished. The others are counted, and listed when it asks (`status`, `find`, `limit`).
+    pub fn list_threads(&self, caller: &str, asked: &Value) -> Result<Value, String> {
+        let find = (asked.get("find").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|f| !f.is_empty());
+        let limit = (asked.get("limit").and_then(Value::as_u64))
+            .map(|n| (n as usize).clamp(1, lineage::LIST_MOST));
+        // `None`: what's going on now.
+        let want = match asked.get("status").and_then(Value::as_str).map(str::trim) {
+            None | Some("") => find.map(|_| Listed::All),
+            Some("live") => None,
+            Some("all") => Some(Listed::All),
+            Some("working") => Some(Listed::In(ThreadState::Working)),
+            Some("waiting" | "waiting_for_approval") => {
+                Some(Listed::In(ThreadState::NeedsApproval))
+            }
+            Some("paused") => Some(Listed::In(ThreadState::Paused)),
+            Some("failed") => Some(Listed::In(ThreadState::Failed)),
+            Some("finished") => Some(Listed::In(ThreadState::Finished)),
+            Some(other) => {
+                return Err(format!(
+                    "No status “{other}”: live (the default), working, waiting, paused, failed, finished or all."
+                ));
+            }
+        };
+
+        // Each with its state, those at work first and the latest first among each.
+        let mut started: Vec<(ThreadState, &Thread)> = self
             .started_threads(caller)
             .into_iter()
-            .map(|t| {
-                let mut v = self.thread_json(&t.id, false);
-                v["relation"] = json!(if t.continued_from.as_deref() == Some(caller) {
-                    "handed_off_to"
-                } else {
-                    "started"
-                });
+            .map(|t| (self.thread_state(&t.id), t))
+            .collect();
+        let count = |state| started.iter().filter(|(s, _)| *s == state).count();
+        let counts = json!({
+            "working": count(ThreadState::Working),
+            "waiting": count(ThreadState::NeedsApproval),
+            "paused": count(ThreadState::Paused),
+            "failed": count(ThreadState::Failed),
+            "finished": count(ThreadState::Finished),
+        });
+        let at_work = started
+            .iter()
+            .filter(|(s, t)| *s == ThreadState::Working && t.started_by.as_deref() == Some(caller))
+            .count();
+        started.extend(self.running_children(caller).into_iter().map(|t| {
+            let state = match self.task_state(&t.id) {
+                TaskState::NeedsYou => ThreadState::NeedsApproval,
+                _ => ThreadState::Working,
+            };
+            (state, t)
+        }));
+        // One that ended with messages still waiting in it isn't done with: it waits on the user
+        // too.
+        let held: HashSet<&str> = started
+            .iter()
+            .filter(|(s, t)| {
+                matches!(s, ThreadState::Finished | ThreadState::Failed)
+                    && self.messages_waiting(&t.id) > 0
+            })
+            .map(|(_, t)| t.id.as_str())
+            .collect();
+        started.sort_by_key(|(state, t)| {
+            let place = match state {
+                _ if held.contains(t.id.as_str()) => 1,
+                ThreadState::Working => 0,
+                ThreadState::NeedsApproval => 1,
+                ThreadState::Paused => 2,
+                ThreadState::Failed => 3,
+                ThreadState::Finished => 4,
+            };
+            (place, std::cmp::Reverse((t.updated_at, t.created_at)))
+        });
+
+        let lately = trek_core::store::now_ms() - lineage::FAILED_LATELY_MS;
+        let named = |t: &Thread| {
+            let branch = t.worktree.as_ref().map_or("", |w| w.branch.as_str());
+            find.is_none_or(|f| lineage::matches(f, &[&t.title, branch]))
+        };
+        let mut shown: Vec<&(ThreadState, &Thread)> = started
+            .iter()
+            .filter(|(_, t)| named(t))
+            .filter(|(state, t)| match want {
+                Some(Listed::All) => true,
+                Some(Listed::In(s)) => *state == s,
+                None => match state {
+                    _ if held.contains(t.id.as_str()) => true,
+                    ThreadState::Finished => false,
+                    ThreadState::Failed => t.updated_at >= lately,
+                    _ => true,
+                },
+            })
+            .collect();
+        if want.is_none() {
+            // The latest to finish come after, up to the number it asked for.
+            let room = limit.map_or(lineage::LIST_FINISHED, |n| n.saturating_sub(shown.len()));
+            shown.extend(
+                started
+                    .iter()
+                    .filter(|(state, t)| {
+                        *state == ThreadState::Finished && !held.contains(t.id.as_str()) && named(t)
+                    })
+                    .take(room),
+            );
+        }
+        let found = shown.len();
+        shown.truncate(limit.unwrap_or(lineage::LIST_USUAL));
+        let threads: Vec<Value> = shown
+            .iter()
+            .map(|(state, t)| {
+                if t.parent_id.as_deref() != Some(caller) {
+                    return self.thread_row(t, *state, caller);
+                }
+                let mut v = self.row(t, *state);
+                v["sub_agent"] = json!(true);
                 v
             })
             .collect();
+        let listed = threads.len();
+
         let me = self.thread(caller);
         let depth = self.lineage_depth(caller);
-        let running = self
-            .started_threads(caller)
-            .into_iter()
-            .filter(|t| {
-                t.started_by.as_deref() == Some(caller)
-                    && self.thread_state(&t.id) == ThreadState::Working
-            })
-            .count();
-        let projects: Vec<Value> = self
-            .workspace_projects()
-            .iter()
-            .map(|p| json!({ "name": p.name, "path": trek_core::paths::tildify(&p.path) }))
-            .collect();
-        json!({
+        let mut v = json!({
             "threads": threads,
+            "counts": counts,
+            // Opens one in Trek (`deep_link`): an agent can show it to the user.
+            "link": "trek://thread/<id>",
             "this_thread": {
                 "id": caller,
                 "started_by": me.and_then(|t| t.started_by.clone()),
@@ -712,11 +860,31 @@ impl Workspace {
                 "depth": depth,
                 "max_depth": MAX_DEPTH,
                 "can_start_threads": depth < MAX_DEPTH && me.is_some_and(|t| t.parent_id.is_none() && t.side_of.is_none()),
-                "working": running,
+                "working": at_work,
                 "max_working": MAX_RUNNING,
             },
-            "projects": projects,
-        })
+        });
+        // Asked for by status or words: how many more fit. Otherwise: how many there are besides.
+        let rest = match want {
+            Some(_) => found - listed,
+            None => started.len() - listed,
+        };
+        if rest > 0 {
+            v["not_listed"] = json!(rest);
+            v["note"] = json!(match want {
+                Some(_) => "More match: raise limit, or narrow it with find.",
+                None => "The others ended earlier or didn't fit: status, find or limit lists them.",
+            });
+        }
+        if asked.get("projects").and_then(Value::as_bool) == Some(true) {
+            v["projects"] = json!(
+                self.workspace_projects()
+                    .iter()
+                    .map(|p| json!({ "name": p.name, "path": trek_core::paths::tildify(&p.path) }))
+                    .collect::<Vec<_>>()
+            );
+        }
+        Ok(v)
     }
 
     pub fn thread_status(&self, caller: &str, id: &str) -> Result<Value, String> {
