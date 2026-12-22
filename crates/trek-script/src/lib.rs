@@ -176,9 +176,9 @@ pub async fn run_script(
         .stack_size(sandbox::STACK_BYTES)
         .spawn(move || {
             // `run_blocking` catches its own panics; this is the last line, for one in between.
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let r = trek_caught::caught(|| {
                 sandbox::run_blocking(code, host, limits, spawner, cancel, started)
-            }));
+            });
             let _ = tx.send(r.unwrap_or_else(|p| ScriptResult::failed(sandbox::panic_error(p))));
         });
     if let Err(e) = spawned {

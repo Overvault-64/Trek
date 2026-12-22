@@ -46,6 +46,7 @@ pub struct WindowsPlatform {
     headless: bool,
     icon: HICON,
     background_executor: BackgroundExecutor,
+    clipboard_reads: ClipboardReads,
     foreground_executor: ForegroundExecutor,
     text_system: Arc<dyn PlatformTextSystem>,
     direct_write_text_system: Option<Arc<DirectWriteTextSystem>>,
@@ -254,6 +255,7 @@ impl WindowsPlatform {
             headless,
             icon,
             background_executor,
+            clipboard_reads: ClipboardReads::default(),
             foreground_executor,
             text_system,
             direct_write_text_system,
@@ -913,11 +915,22 @@ impl Platform for WindowsPlatform {
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        write_to_clipboard(item);
+        // Trek: a read under way has the clipboard open, and no write gets in then.
+        self.clipboard_reads.after(move || write_to_clipboard(item));
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         read_from_clipboard()
+    }
+
+    /// Trek: off the main thread. Windows asks the app that copied something for it only now
+    /// (delayed rendering), and waits for as long as that app takes.
+    fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
+        self.clipboard_reads.read(
+            clipboard_stamp(),
+            &self.background_executor,
+            read_from_clipboard,
+        )
     }
 
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {

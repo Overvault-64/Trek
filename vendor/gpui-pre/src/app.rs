@@ -46,11 +46,11 @@ use crate::asset_cache::CachedLoad;
 use crate::{
     Action, ActionBuildError, ActionRegistry, ActivityGuard, Any, AnyView, AnyWindowHandle,
     AppContext, Arena, ArenaBox, Asset, AssetSource, BackgroundExecutor, Bounds, ClipboardItem,
-    ClipboardReadError, CursorStyle, DispatchPhase, DisplayId, EventEmitter, ExternalDragPayload,
-    FocusHandle, FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, Keymap, Keystroke,
-    LayoutId, Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions, Pixels, Platform,
-    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point, Priority,
-    PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render, RenderImage,
+    ClipboardRead, ClipboardReadError, CursorStyle, DispatchPhase, DisplayId, EventEmitter,
+    ExternalDragPayload, FocusHandle, FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext,
+    Keymap, Keystroke, LayoutId, Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions,
+    Pixels, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point,
+    Priority, PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render, RenderImage,
     RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString, SubscriberSet,
     Subscription, SvgRenderer, SystemNotification, SystemNotificationResponse, Task,
     TextRenderingMode, TextSystem, ThermalState, Window, WindowAppearance, WindowButtonLayout,
@@ -1556,7 +1556,27 @@ impl App {
         self.platform.button_layout()
     }
 
-    /// Reads data from the platform clipboard.
+    /// Trek: what's on the clipboard, if it answers at once, or a task that waits for it: a slow
+    /// clipboard never holds the window (see `platform/clipboard_reads.rs`). What a paste uses.
+    pub fn read_clipboard(&self) -> ClipboardRead {
+        let mut read = self.platform.read_from_clipboard_async();
+        let contents = |read: Result<Option<ClipboardItem>, ClipboardReadError>| {
+            read.unwrap_or_else(|error| {
+                log::warn!("couldn't read the clipboard: {error}");
+                None
+            })
+        };
+        match futures::FutureExt::now_or_never(&mut read) {
+            Some(read) => ClipboardRead::Now(contents(read)),
+            None => ClipboardRead::Later(
+                self.foreground_executor
+                    .spawn(async move { contents(read.await) }),
+            ),
+        }
+    }
+
+    /// Reads data from the platform clipboard. Trek: this waits for as long as the clipboard
+    /// takes, with the window held; [`App::read_clipboard`] doesn't.
     pub fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         self.platform.read_from_clipboard()
     }

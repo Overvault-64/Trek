@@ -21,6 +21,7 @@ serde_json.workspace = true
 tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
+trek-caught.workspace = true
 trek-core.workspace = true
 trek-logging = { path = "../trek-logging" }
 uuid.workspace = true

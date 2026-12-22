@@ -2,10 +2,10 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AccessibleAction, AnyElement, App, DefiniteLength, Edges, ElementId, Entity, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Rems, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, TextAlign, TouchPhase, Window, div,
-    px, relative,
+    AccessibleAction, AnyElement, App, ClipboardRead, DefiniteLength, Edges, ElementId, Entity,
+    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Rems, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, TextAlign, TouchPhase,
+    Window, div, px, relative,
 };
 
 use crate::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -375,11 +375,8 @@ impl Input {
     /// belong in app-owned state beside the input (e.g. `Attachment`s), never
     /// inside it.
     ///
-    /// Known limit: on web `read_from_clipboard()` is `None`, so the handler
-    /// is skipped there and the input inserts the plain text itself (a
-    /// keyboard paste arrives through the platform input handler, a menu
-    /// paste through the asynchronous clipboard read); image paste there
-    /// needs `read_from_clipboard_async` and permission, out of scope here.
+    /// Trek: a clipboard slow to answer reaches the handler once it has, if
+    /// the input is still focused.
     pub fn on_paste(
         mut self,
         handler: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
@@ -849,10 +846,30 @@ impl RenderOnce for Input {
             .relative()
             .children(overlays.floating)
             .when_some(paste_handler, |this, handler| {
+                let state = state.clone();
                 this.capture_action(move |_: &gpui_base::input::Paste, window, cx| {
-                    if let Some(clipboard) = cx.read_from_clipboard() {
-                        if handler(&clipboard, window, cx) {
+                    // Trek: `read_clipboard`, which never holds the window.
+                    match cx.read_clipboard() {
+                        ClipboardRead::Now(Some(clipboard)) => {
+                            if handler(&clipboard, window, cx) {
+                                cx.stop_propagation();
+                            }
+                        }
+                        ClipboardRead::Now(None) => {}
+                        ClipboardRead::Later(read) => {
                             cx.stop_propagation();
+                            let target = state.paste_target(cx);
+                            let (state, handler) = (state.clone(), handler.clone());
+                            window
+                                .spawn(cx, async move |cx| {
+                                    let Some(clipboard) = read.await else {
+                                        return;
+                                    };
+                                    let _ = cx.update(|window, cx| {
+                                        state.paste_late(clipboard, &target, &*handler, window, cx)
+                                    });
+                                })
+                                .detach();
                         }
                     }
                 })

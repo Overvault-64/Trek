@@ -14,6 +14,7 @@ stand-ins = []
 [dependencies]
 # What Trek asks of its helper for Apple's apps (`ground`): the requests alone, nothing of macOS's.
 trek-apple.workspace = true
+trek-caught.workspace = true
 # School feeds name their zones (`ground::ics`). Already in the lockfile via trek-agents.
 chrono-tz = "0.10"
 # Session secrets: the user's alone on both platforms.

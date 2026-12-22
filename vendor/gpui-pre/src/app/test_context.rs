@@ -388,6 +388,11 @@ impl TestAppContext {
         self.test_platform.read_from_clipboard()
     }
 
+    /// Trek: from now on the clipboard doesn't answer, until the sender is used or dropped.
+    pub fn hold_clipboard(&self) -> futures::channel::oneshot::Sender<()> {
+        self.test_platform.hold_clipboard()
+    }
+
     /// Simulates choosing a File in the platform's "Open" dialog.
     pub fn simulate_new_path_selection(
         &self,

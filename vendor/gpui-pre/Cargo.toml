@@ -315,6 +315,10 @@ features = [
 [dependencies.etagere]
 version = "0.2"
 
+# Trek: a clipboard read that panics is caught, and is no crash (`platform/clipboard_reads.rs`).
+[dependencies.trek-caught]
+path = "../../crates/trek-caught"
+
 [dependencies.futures]
 version = "0.3.34"
 

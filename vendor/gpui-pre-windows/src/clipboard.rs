@@ -8,8 +8,8 @@ use windows::Win32::{
     System::{
         DataExchange::{
             CloseClipboard, CountClipboardFormats, EmptyClipboard, EnumClipboardFormats,
-            GetClipboardData, GetClipboardFormatNameW, OpenClipboard, RegisterClipboardFormatW,
-            SetClipboardData,
+            GetClipboardData, GetClipboardFormatNameW, GetClipboardSequenceNumber, OpenClipboard,
+            RegisterClipboardFormatW, SetClipboardData,
         },
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
         Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
@@ -87,6 +87,11 @@ pub(crate) fn write_to_clipboard(item: ClipboardItem) {
     if let Err(e) = result {
         log::error!("Failed to write to clipboard: {e}");
     }
+}
+
+/// Trek: goes up with everything copied, and asks the app that copied it for nothing.
+pub(crate) fn clipboard_stamp() -> u64 {
+    unsafe { GetClipboardSequenceNumber() }.into()
 }
 
 pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {

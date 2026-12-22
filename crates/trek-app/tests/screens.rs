@@ -878,6 +878,55 @@ fn a_pasted_image_lands_in_the_thread_it_was_pasted_into() {
     });
 }
 
+/// A clipboard slow to answer (another device's) doesn't hold the window. Text then goes in where
+/// it was asked for, or not at all once the user typed on; an image is attached even so, but never
+/// to another thread's message.
+#[test]
+fn a_slow_clipboard_pastes_into_the_message_when_it_answers() {
+    run(async |cx| {
+        let trek = open(cx);
+        let composer = cx.read(|cx| trek.root.read(cx).composer.clone());
+        let attached = |cx: &TestAppContext| composer.read_with(cx, |c, _| c.attached());
+        let a = trek.quiet_thread(cx);
+        trek.quiet_thread(cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("cargo test".into()));
+
+        let answer = cx.hold_clipboard();
+        trek.press(cx, "secondary-v");
+        assert_eq!(trek.composer_text(cx), "", "nothing yet, nothing waited");
+        answer.send(()).unwrap();
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "cargo test");
+
+        let answer = cx.hold_clipboard();
+        trek.press(cx, "secondary-v");
+        trek.type_text(cx, "!");
+        answer.send(()).unwrap();
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "cargo test!", "the user typed on");
+
+        let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png());
+        cx.write_to_clipboard(ClipboardItem::new_image(&image));
+        let answer = cx.hold_clipboard();
+        trek.press(cx, "secondary-v");
+        trek.type_text(cx, "?");
+        assert_eq!(attached(cx), (vec![], 0));
+        answer.send(()).unwrap();
+        until(cx, "the image to be saved", |cx| {
+            let (images, saving) = attached(cx);
+            images.len() == 1 && saving == 0
+        });
+        assert_eq!(trek.composer_text(cx), "cargo test!?");
+
+        let answer = cx.hold_clipboard();
+        trek.press(cx, "secondary-v");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(a), cx));
+        answer.send(()).unwrap();
+        trek.render(cx);
+        assert_eq!(attached(cx), (vec![], 0), "not in another thread's message");
+    });
+}
+
 #[test]
 fn a_pasted_screenshot_is_saved_attached_and_sent() {
     run(async |cx| {

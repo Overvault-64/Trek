@@ -275,10 +275,12 @@ impl BotsView {
     }
 
     fn paste_cv(&mut self, bot: &str, cx: &mut Context<Self>) {
-        let pasted = cx.read_from_clipboard().and_then(|c| c.text());
-        self.desk_do(bot, cx, move |bot| match pasted {
-            Some(t) if !t.trim().is_empty() => store::set_cv(bot, &t),
-            _ => Err("There's no text on the clipboard. Copy your CV's text first.".into()),
+        let bot = bot.to_string();
+        crate::clipboard::text(self, cx, move |this, pasted, cx| {
+            this.desk_do(&bot, cx, move |bot| match pasted {
+                Some(t) if !t.trim().is_empty() => store::set_cv(bot, &t),
+                _ => Err("There's no text on the clipboard. Copy your CV's text first.".into()),
+            });
         });
     }
 
