@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -161,7 +160,7 @@ fun SearchScreen(model: AppModel, onOpen: (String) -> Unit) {
     val gone by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
     val under by remember { derivedStateOf { list.canScrollBackward } }
     Box(Modifier.fillMaxSize().background(c.window)) {
-        LazyColumn(
+        KeptColumn(
             Modifier.fillMaxSize().testTag("search-list"), list,
             contentPadding = PaddingValues(top = top + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 42.dp),
         ) {

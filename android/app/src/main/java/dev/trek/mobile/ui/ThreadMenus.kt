@@ -332,9 +332,9 @@ fun ThreadMenuButton(row: HostThread, actions: ThreadActions, onGone: () -> Unit
     when (asking) {
         "snooze" -> SnoozePicker(row, actions, done)
         "rename" -> RenameAlert(t.title, onRename = { actions.rename(row, it) }, onDismiss = done)
-        "archive" -> TrekAlert(
-            "Archive this thread?", "It leaves your threads on the computer too.", "Archive", { actions.archive(row) }, done,
-            Modifier.testTag("archive-ask"), destructive = true,
+        "archive" -> Choices(
+            "Archive this thread?", "It leaves your threads on the computer too.", listOf("Archive" to { actions.archive(row) }), done,
+            destructive = true, tag = "archive-ask",
         )
         "delete" -> DeleteConfirmation(DeleteAsk(row, deletes), onDelete = { actions.delete(row, confirmed = true, gone = onGone) }, onDismiss = done)
     }
