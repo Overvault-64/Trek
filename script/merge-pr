@@ -10,6 +10,8 @@ Refuses, saying what to do, unless:
   behind a base whose protection wants it up to date (BEHIND), not blocked by that protection
   (BLOCKED). While GitHub is still working it out (UNKNOWN, for a few seconds after a push to
   either branch) it is asked again, for half a minute;
+- it isn't labelled `ci:linux`, and the newest CI run of its head wasn't a Linux-only one (a run of that label
+  tests Linux alone and is never proof for a merge): remove the label and wait for the full run;
 - the newest CI run of its head commit passed (with no CI run on the head, only a change touching
   nothing under crates/ or any other app code, which CI's filters may skip);
 - when it touches app code (script/live-plan.py: a crate's tests and test-only modules are not,
@@ -29,6 +31,8 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LABEL_LINUX = 'ci:linux'
+LINUX_ONLY_JOB = 'CI result (Linux only)'  # what ci.yml names the summing-up job of such a run
 LIVE_JOBS = ('Live (macOS)', 'Live (Windows)', 'Live (Linux)')
 
 _spec = importlib.util.spec_from_file_location('live_plan', os.path.join(ROOT, 'script', 'live-plan.py'))
@@ -118,7 +122,11 @@ def verdict(n, gh, root=ROOT, tries=6, delay=5):
     if pr.get('state') != 'open' or pr.get('merged'):
         return False, [f'#{n} is {pr.get("state")}, not open']
     if pr.get('draft'):
-        return False, [f'#{n} is a draft: mark it ready first (gh pr ready {n})']
+        lines = [f'#{n} is a draft: mark it ready first (gh pr ready {n})']
+        if LABEL_LINUX in [(lab or {}).get('name') for lab in pr.get('labels') or []]:
+            lines.append(f'#{n} is labelled {LABEL_LINUX}: its CI run tests Linux only, which is never proof for a merge. '
+                         f'gh pr edit {n} --remove-label {LABEL_LINUX}')
+        return False, lines
     files = gh.files(n)
     # What CI must have run on (tests included), and what Live must have (tests left out, when the
     # head's own files can show which are only tests).
@@ -131,6 +139,10 @@ def verdict(n, gh, root=ROOT, tries=6, delay=5):
     # Newest first; two runs started in the same second (a push and an edit of the pull request)
     # are told apart by id, so the one that cancelled the other decides.
     ci = sorted(gh.runs('ci.yml', sha), key=run_order, reverse=True)
+    if LABEL_LINUX in [(lab or {}).get('name') for lab in pr.get('labels') or []]:
+        ok = False
+        why.append(f'#{n} is labelled {LABEL_LINUX}: its CI run tests Linux only, which is never proof for a merge. '
+                   f'gh pr edit {n} --remove-label {LABEL_LINUX}, then wait for the full run on {sha[:8]}')
     if ci:
         newest = ci[0]
         if newest.get('status') != 'completed':
@@ -139,6 +151,10 @@ def verdict(n, gh, root=ROOT, tries=6, delay=5):
         elif newest.get('conclusion') != 'success':
             ok = False
             why.append(f'CI on {sha[:8]} ended {newest.get("conclusion")} (run {newest["id"]}): fix it, or rerun what flaked')
+        elif any(j.get('name') == LINUX_ONLY_JOB for j in gh.jobs(newest['id'])):
+            ok = False
+            why.append(f'CI on {sha[:8]} was a Linux-only run (run {newest["id"]}, the label {LABEL_LINUX}), not a full pass: '
+                       f'remove the label and wait for the full run')
         else:
             why.append(f'CI passed on {sha[:8]} (run {newest["id"]})')
     elif code:

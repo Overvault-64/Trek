@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Did CI pass on the code a release is built from? The release workflow's gate (`ci-passed`).
 
-    python3 script/ci-gate.py record OUT --require JOB... [--scope full|partial]
+    python3 script/ci-gate.py record OUT --require JOB... [--scope full|partial|linux]
         In a CI run (.github/workflows/ci.yml): write the tested-tree record, the run's own account of
         the code it tested and the jobs that must have succeeded for it to count, to OUT (the run
         keeps it as its `tested-tree` artifact).
@@ -14,6 +14,7 @@
         to have succeeded. What it found goes to stderr.
 
 Which runs count:
+- A Linux-only run (scope `linux`, a pull request labelled `ci:linux`) never counts, however green.
 - A run of COMMIT itself (a push to main, a dispatch): as before. Its record, when it has one, must
   say it tested COMMIT's tree with the full suite.
 - A pull request's run, which tests GitHub's merge of the pull request into its base
@@ -129,6 +130,8 @@ def record_says(rec, run, tree):
         return f"its record is of head {str(rec.get('head'))[:8]}, the run of {run.get('head_sha', '')[:8]}"
     if not rec.get('required'):
         return "its record names no job that had to pass (a record from before the gate read them)"
+    if rec.get('scope') == 'linux':
+        return "it was a Linux-only run (the pull request was labelled ci:linux), which is never proof for a merge or a release"
     if rec.get('scope') != 'full':
         return f"it tested only what the change touched ({rec.get('scope')}), not the full suite"
     if rec.get('tree') != tree:
