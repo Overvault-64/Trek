@@ -43,6 +43,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
@@ -58,6 +59,8 @@ sealed interface UsageState {
     data object Asking : UsageState
     data class Read(val reply: UsageReply) : UsageState
     data class Failed(val why: String) : UsageState
+    /** The computer isn't there to ask: when it will show. */
+    data class Away(val words: String) : UsageState
 }
 
 /** The most used of any limit, 0–100: the button's tint and words follow it. */
@@ -155,6 +158,10 @@ internal fun UsageSheet(state: UsageState, computer: String, onRetry: () -> Unit
                     Spacer(Modifier.size(10.dp))
                     Text("Asking your agents…", style = TrekType.subheadline, color = c.muted)
                 }
+                is UsageState.Away -> Text(
+                    state.words, style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                )
                 is UsageState.Failed -> Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("No answer", style = TrekType.headline, color = c.text)
                     Text(state.why, style = TrekType.subheadline, color = c.muted)

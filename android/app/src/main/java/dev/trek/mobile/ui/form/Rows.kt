@@ -138,6 +138,25 @@ fun RowScope.SettingsLabel(title: String, subtitle: String? = null, icon: Int? =
     }
 }
 
+/** A row's words and its value: at the end, or under the words where the text is large, as the iPhone's `SettingsValueRow`. */
+@Composable
+fun RowScope.WithValue(value: @Composable () -> Unit, indent: Dp = 0.dp, label: @Composable RowScope.() -> Unit) {
+    if (LocalDensity.current.fontScale >= LARGE_TEXT) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, content = label)
+        Box(Modifier.padding(start = indent)) { value() }
+    } else {
+        label()
+        Spacer(Modifier.width(10.dp))
+        value()
+    }
+}
+
+/** From here the iPhone's text is `.xxLarge`. */
+private const val LARGE_TEXT = 1.2f
+
+/** Where a row's words start, after its tile. */
+val AfterTileIndent = 42.dp
+
 /** The mark of a row that opens a page. */
 @Composable
 fun Chevron() = Icon(

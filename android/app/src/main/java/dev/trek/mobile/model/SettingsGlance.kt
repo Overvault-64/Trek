@@ -32,7 +32,15 @@ val HostUi.link: LinkState
     }
 
 val HostUi.glance: MachineGlance
-    get() = MachineGlance(name, link, (state as? ConnectionState.Connected)?.let { if (Address.isTailnet(it.address)) "Connected over Tailscale" else null }, encrypted, notLetIn)
+    get() = MachineGlance(name, link, (state as? ConnectionState.Connected)?.words, encrypted, notLetIn)
+
+/** "Connected over Wi-Fi", "Connected over Tailscale", or plainly "Connected" at an address that says neither. */
+val ConnectionState.Connected.words: String
+    get() = when {
+        Address.isTailnet(address) -> "Connected over Tailscale"
+        Address.isLocal(address) -> "Connected over Wi-Fi"
+        else -> "Connected"
+    }
 
 /** The demo's pretend computer. */
 val HostUi.isDemo: Boolean get() = hostId == DemoHost.ID

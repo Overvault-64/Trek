@@ -624,11 +624,6 @@ class AppModel(
     /** What the thread list's rows can do. */
     val actions = ThreadActions(this)
 
-    /** Runs in the app's own scope: it goes on when the screen that asked has gone. */
-    internal fun later(work: suspend () -> Unit) {
-        scope.launch { work() }
-    }
-
     private fun split(key: String): Pair<String, String>? {
         val i = key.indexOf(':')
         return if (i > 0) key.substring(0, i) to key.substring(i + 1) else null
@@ -1041,12 +1036,17 @@ class AppModel(
     }
 
     private fun forget(hostId: String) {
+        // The Keystore can refuse a write: the pairing stays then, here as on disk.
+        if (runCatching { store.remove(hostId) }.isFailure) return show("This ${ThisDevice.NOUN} couldn't save that. Try again.", error = true)
         integrations.remove(hostId)
         if (looks.appearance.value.lookHost == hostId) looks.set(AppearanceKey.LOOK_HOST, null)
         connections.remove(hostId)?.stop()
-        store.remove(hostId)
+        // What was typed for its threads and never sent goes with the pairing.
+        drafts.keys.removeAll { it.startsWith("$hostId:") }
         _ui.update { s ->
             s.copy(
+                unlisted = s.unlisted.filterKeys { !it.startsWith("$hostId:") },
+                fullAccess = s.fullAccess - hostId,
                 hosts = s.hosts.filter { it.hostId != hostId },
                 threads = s.threads.filter { it.hostId != hostId },
                 projects = s.projects - hostId,

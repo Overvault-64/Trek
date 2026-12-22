@@ -63,6 +63,7 @@ import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.PROTOCOL
 import dev.trek.mobile.proto.SendMode
 import dev.trek.mobile.ui.form.AfterTile
+import dev.trek.mobile.ui.form.AfterTileIndent
 import dev.trek.mobile.ui.form.Chevron
 import dev.trek.mobile.ui.form.FormPage
 import dev.trek.mobile.ui.form.FormScope
@@ -70,6 +71,7 @@ import dev.trek.mobile.ui.form.RowBody
 import dev.trek.mobile.ui.form.RowInsets
 import dev.trek.mobile.ui.form.RowsScope
 import dev.trek.mobile.ui.form.SettingsLabel
+import dev.trek.mobile.ui.form.WithValue
 import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.link
 import dev.trek.mobile.ui.form.openUrl
@@ -145,7 +147,7 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, nav: Nav) {
         section("This ${ThisDevice.NOUN}", "Kept on this ${ThisDevice.NOUN} only. Your threads and notes stay on your machines.", key = "phone") {
             valueLink("Appearance", AppearanceWords.summary(set), R.drawable.ic_circle_lefthalf_filled, look, "place-appearance") { nav.place(Places.APPEARANCE) }
         }
-        privacy(consent, open = nav::place) { model.sharing.withdraw(); model.notice("Trek will ask before your next message", isError = false) }
+        privacy(consent, open = nav::place) { model.sharing.withdraw(); model.show("Trek will ask before your next message") }
         about()
     }
 }
@@ -273,13 +275,12 @@ private fun MachineChip(h: HostUi) {
 
 /** A row that does something, with its tile. */
 private fun RowsScope.tile(title: String, icon: Int, subtitle: String? = null, tag: String, tint: (@Composable () -> Color)? = null, onClick: (() -> Unit)?) =
-    row(tag, AfterTile, onClick, tag = tag, closesAtText = true) { SettingsLabel(title, subtitle, icon, tint = tint?.invoke()) }
+    row(tag, AfterTile, onClick, tag = tag, closesAtText = true, oneStop = onClick == null) { SettingsLabel(title, subtitle, icon, tint = tint?.invoke()) }
 
 /** A row with its value at the end, in Trek's own grey, and a page behind it. */
 private fun RowsScope.valueLink(title: String, subtitle: String?, icon: Int, value: String, tag: String, onClick: () -> Unit) =
     row(tag, AfterTile, onClick, tag = tag, closesAtText = true) {
-        SettingsLabel(title, subtitle, icon)
-        Text(value, style = TrekType.body, color = Trek.colors.muted, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
+        WithValue({ Text(value, style = TrekType.body, color = Trek.colors.muted, maxLines = 1) }, AfterTileIndent) { SettingsLabel(title, subtitle, icon) }
         Chevron()
     }
 
@@ -305,19 +306,21 @@ private fun FormScope.approvals(ui: UiState) = section(
 ) {
     // A computer that doesn't say takes them, as the approval card has it.
     val allowed = ui.computers.any { it.sessionApprovals != false }
-    row("session", AfterTile, tag = "session-approvals", closesAtText = true) {
-        SettingsLabel("Allow for a session", icon = R.drawable.ic_faceid)
-        Text(if (allowed) "Needs ${ThisDevice.OWNER_CHECK}" else "Off on your Mac", style = TrekType.body, color = Trek.colors.muted, modifier = Modifier.padding(start = 10.dp))
-    }
-    row("connection", AfterTile, tag = "connection-security", closesAtText = true) {
-        val c = Trek.colors
-        SettingsLabel("Connection", icon = R.drawable.ic_lock)
-        val plain = ui.computers.count { !it.encrypted }
-        when {
-            ui.demo -> Text("Demo, on this ${ThisDevice.NOUN}", style = TrekType.body, color = c.muted)
-            plain == 0 -> SmallLine(R.drawable.ic_lock_fill, "Encrypted · pinned", c.done, body = true)
-            else -> SmallLine(R.drawable.ic_lock_open_fill, if (ui.computers.size == 1) "Unencrypted" else "$plain unencrypted", c.caution, body = true)
+    row("session", AfterTile, tag = "session-approvals", closesAtText = true, oneStop = true) {
+        WithValue({ Text(if (allowed) "Needs ${ThisDevice.OWNER_CHECK}" else "Off on your Mac", style = TrekType.body, color = Trek.colors.muted) }, AfterTileIndent) {
+            SettingsLabel("Allow for a session", icon = R.drawable.ic_faceid)
         }
+    }
+    row("connection", AfterTile, tag = "connection-security", closesAtText = true, oneStop = true) {
+        val c = Trek.colors
+        val plain = ui.computers.count { !it.encrypted }
+        WithValue({
+            when {
+                ui.demo -> Text("Demo, on this ${ThisDevice.NOUN}", style = TrekType.body, color = c.muted)
+                plain == 0 -> SmallLine(R.drawable.ic_lock_fill, "Encrypted · pinned", c.done, body = true)
+                else -> SmallLine(R.drawable.ic_lock_open_fill, if (ui.computers.size == 1) "Unencrypted" else "$plain unencrypted", c.caution, body = true)
+            }
+        }, AfterTileIndent) { SettingsLabel("Connection", icon = R.drawable.ic_lock) }
     }
 }
 
@@ -370,8 +373,11 @@ private fun FormScope.about() = section(
 
 /** A name and its value, as SwiftUI's LabeledContent has them. */
 internal fun RowsScope.fact(name: String, value: String, style: @Composable () -> TextStyle = { TrekType.body }, after: @Composable () -> Unit = {}) =
-    row(name + value) {
-        Text(name, style = TrekType.body, color = Trek.colors.label, modifier = Modifier.weight(1f))
-        Text(value, style = style(), color = Trek.colors.sectionName, modifier = Modifier.padding(start = 10.dp))
-        after()
+    row(name + value, oneStop = true) {
+        WithValue({
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(value, style = style(), color = Trek.colors.sectionName)
+                after()
+            }
+        }) { Text(name, style = TrekType.body, color = Trek.colors.label, modifier = Modifier.weight(1f)) }
     }

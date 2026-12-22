@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,7 @@ import dev.trek.mobile.ui.form.AfterTile
 import dev.trek.mobile.ui.form.Confirm
 import dev.trek.mobile.ui.form.FormPage
 import dev.trek.mobile.ui.form.FormScope
+import dev.trek.mobile.ui.form.WithValue
 import dev.trek.mobile.ui.form.action
 import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.link
@@ -89,8 +91,8 @@ import kotlinx.coroutines.delay
 fun MachinePage(model: AppModel, nav: Nav, hostId: String) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val h = ui.hosts.firstOrNull { it.hostId == hostId } ?: return FormPage("Machine", nav::pop, inset = true) {}
-    var unpairing by remember { mutableStateOf(false) }
-    var showsUsage by remember { mutableStateOf(false) }
+    var unpairing by rememberSaveable { mutableStateOf(false) }
+    var showsUsage by rememberSaveable { mutableStateOf(false) }
     var asked by remember(hostId) { mutableIntStateOf(0) }
     var usage by remember(hostId) { mutableStateOf<UsageState>(UsageState.Asking) }
     // Plans and what's left of them, for the agents' rows, and its settings: read when it's there.
@@ -98,7 +100,10 @@ fun MachinePage(model: AppModel, nav: Nav, hostId: String) {
         if (!h.connected) return@LaunchedEffect
         if (asked == 0) try { model.askSettings(hostId) } catch (_: RequestFailed) {}
         repeat(10) {
-            usage = try { UsageState.Read(model.ask(hostId, ClientMessage.Usage, timeoutMs = 25_000).read()) } catch (e: RequestFailed) { UsageState.Failed(e.message ?: "No answer") }
+            usage = try { UsageState.Read(model.ask(hostId, ClientMessage.Usage, timeoutMs = 25_000).read()) } catch (e: RequestFailed) {
+                // What it said before still stands.
+                usage as? UsageState.Read ?: UsageState.Failed(e.message ?: "No answer")
+            }
             // It's still asking some agents: again shortly.
             if ((usage as? UsageState.Read)?.reply?.loading != true) return@LaunchedEffect
             delay(3_000)
@@ -118,7 +123,7 @@ fun MachinePage(model: AppModel, nav: Nav, hostId: String) {
         ) {
             val plans = (usage as? UsageState.Read)?.reply?.providers.orEmpty()
             agents.forEach { a ->
-                row(a.key, AfterTile, tag = "agent-${a.key}") { Agent(a, plans.firstOrNull { it.agent.key == a.key }, isDefault = h.settings?.default_agent == a.key) }
+                row(a.key, AfterTile, tag = "agent-${a.key}", oneStop = true) { Agent(a, plans.firstOrNull { it.agent.key == a.key }, isDefault = h.settings?.default_agent == a.key) }
             }
             link("Plan usage", "Each plan's limits, and when they reset", R.drawable.ic_gauge_with_dots_needle_33percent, key = "usage", tag = "plan-usage") {
                 showsUsage = true
@@ -141,7 +146,7 @@ fun MachinePage(model: AppModel, nav: Nav, hostId: String) {
             else action("Unpair this ${ThisDevice.NOUN}", destructive = true, tag = "unpair") { unpairing = true }
         }
     }
-    if (showsUsage) UsageSheet(usage, h.name, onRetry = { usage = UsageState.Asking; asked++ }) { showsUsage = false }
+    if (showsUsage) UsageSheet(if (h.connected || usage is UsageState.Read) usage else UsageState.Away(h.waitingWords), h.name, onRetry = { usage = UsageState.Asking; asked++ }) { showsUsage = false }
     if (unpairing) Confirm(
         "Unpair this ${ThisDevice.NOUN}?",
         "You'll need a new code from ${h.name} to connect again. Revoke the device on it too to be sure. Other machines stay paired.",
@@ -169,10 +174,11 @@ private fun FormScope.connection(h: HostUi, routes: List<String>, word: String, 
                 if (h.connected && r == h.address) Icon(painterResource(R.drawable.ic_checkmark), "In use", tint = Trek.colors.done, modifier = Modifier.padding(start = 6.dp).size(sym(12f)))
             }
         }
-        row("security") {
-            Text("Connection", style = TrekType.body, color = Trek.colors.label, modifier = Modifier.weight(1f))
-            if (h.encrypted) SmallLine(R.drawable.ic_lock_fill, "Encrypted · pinned", Trek.colors.done, body = true)
-            else SmallLine(R.drawable.ic_lock_open_fill, "Unencrypted", Trek.colors.caution, body = true)
+        row("security", oneStop = true) {
+            WithValue({
+                if (h.encrypted) SmallLine(R.drawable.ic_lock_fill, "Encrypted · pinned", Trek.colors.done, body = true)
+                else SmallLine(R.drawable.ic_lock_open_fill, "Unencrypted", Trek.colors.caution, body = true)
+            }) { Text("Connection", style = TrekType.body, color = Trek.colors.label, modifier = Modifier.weight(1f)) }
         }
         h.fingerprintShort?.let { fact("Fingerprint", it, { TrekType.mono(17f) }) }
     }

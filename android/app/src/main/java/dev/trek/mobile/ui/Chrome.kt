@@ -62,6 +62,7 @@ import dev.trek.mobile.model.HostThread
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.draw.drawBehind
@@ -262,23 +263,26 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
             .padding(WindowInsets.navigationBars.asPaddingValues())
             .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
             .height(62.dp)
-            .glass(CircleShape).padding(horizontal = 12.dp, vertical = 4.dp).testTag("tab-bar"),
+            .glass(CircleShape).padding(horizontal = 12.dp, vertical = 4.dp)
+            // The chosen one's pill is wider than its share of the bar, as on the iPhone, and stops
+            // short of the bar's ends. The bar draws it, behind every tab: it reaches under its neighbours.
+            .drawBehind {
+                val each = size.width / Tab.entries.size
+                val left = (if (tab == Tab.entries.first()) 8.dp else 14.dp).toPx()
+                val right = (if (tab == Tab.entries.last()) 8.dp else 14.dp).toPx()
+                val at = if (layoutDirection == LayoutDirection.Rtl) Tab.entries.lastIndex - tab.ordinal else tab.ordinal
+                drawRoundRect(
+                    if (c.dark) c.window.copy(alpha = 0.85f) else c.text.copy(alpha = 0.08f), Offset(each * at - left, 0f),
+                    Size(each + left + right, size.height), CornerRadius(size.height / 2),
+                )
+            }
+            .testTag("tab-bar"),
     ) {
         Tab.entries.forEach { t ->
             val source = remember { MutableInteractionSource() }
             val chosen = t == tab
             Box(
-                // The chosen one's pill is wider than its share of the bar, as on the iPhone, and stops short of the bar's ends.
                 Modifier.weight(1f).fillMaxHeight()
-                    .drawBehind {
-                        if (!chosen) return@drawBehind
-                        val left = (if (t == Tab.entries.first()) 8.dp else 14.dp).toPx()
-                        val right = (if (t == Tab.entries.last()) 8.dp else 14.dp).toPx()
-                        drawRoundRect(
-                            if (c.dark) c.window.copy(alpha = 0.85f) else c.text.copy(alpha = 0.08f), Offset(-left, 0f),
-                            Size(size.width + left + right, size.height), CornerRadius(size.height / 2),
-                        )
-                    }
                     .pressable(source, small = true)
                     .clickable(source, indication = null, role = Role.Tab) {
                         if (!chosen) Haptics.tick(view)

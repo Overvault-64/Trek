@@ -1,9 +1,14 @@
 package dev.trek.mobile
 
+import dev.trek.mobile.model.HostUi
 import dev.trek.mobile.model.LinkState
 import dev.trek.mobile.model.MachineGlance
 import dev.trek.mobile.model.ModelNaming
 import dev.trek.mobile.model.SettingsGlance
+import dev.trek.mobile.model.glance
+import dev.trek.mobile.model.link
+import dev.trek.mobile.net.ConnectionState
+import dev.trek.mobile.net.Transport
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.ModelOption
 import org.junit.Assert.assertEquals
@@ -27,6 +32,19 @@ class SettingsGlanceTest {
         assertEquals("Sam's MacBook Pro hasn't let this phone in yet", headline(asking))
         assertEquals("Not let in yet", SettingsGlance.way(asking))
         assertEquals("Sam's MacBook Pro needs pairing again", headline(mac(LinkState.REFUSED)))
+    }
+
+    /** What the page offers follows from it: Try now, Pair again, or nothing to do. */
+    @Test fun aConnectionStandsAsItIs() {
+        fun host(state: ConnectionState) = HostUi("h", "Mac", state, Transport.Plain, "10.0.0.5:7420")
+        assertEquals(LinkState.CONNECTED, host(ConnectionState.Connected("10.0.0.5:7420")).link)
+        assertEquals(LinkState.CONNECTING, host(ConnectionState.Searching("Looking…")).link)
+        assertEquals(LinkState.OFFLINE, host(ConnectionState.Searching("Nothing answered", waiting = true)).link)
+        assertEquals(LinkState.OFFLINE, host(ConnectionState.Refused("Not let in")).link)
+        assertEquals(LinkState.REFUSED, host(ConnectionState.Unauthorized("Unpaired")).link)
+        assertEquals(LinkState.IDENTITY_CHANGED, host(ConnectionState.IdentityChanged("a", "b")).link)
+        assertEquals("Wi-Fi", SettingsGlance.way(host(ConnectionState.Connected("10.0.0.5:7420")).glance))
+        assertEquals("Tailscale", SettingsGlance.way(host(ConnectionState.Connected("100.90.1.2:7420")).glance))
     }
 
     @Test fun severalAreCounted() {

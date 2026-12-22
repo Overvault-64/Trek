@@ -108,9 +108,11 @@ class RowsScope internal constructor() {
         pick: Pick? = null,
         /** What a tap does, for a screen reader, where the row's words don't say it. */
         clickLabel: String? = null,
+        /** A row that does nothing, read as one: its name with its value. */
+        oneStop: Boolean = false,
         content: @Composable RowScope.() -> Unit,
     ) {
-        rows += FormRow(key, textStart, false, closesAtText) { RowBody(onClick, enabled, tag, padding, pick, clickLabel, content) }
+        rows += FormRow(key, textStart, false, closesAtText) { RowBody(onClick, enabled, tag, padding, pick, clickLabel, oneStop, content) }
     }
 
     /** A row drawn by itself: no insets, no press, no fill (`listRowBackground(.clear)`) when `bare`. */
@@ -125,7 +127,7 @@ enum class Pick { One, NotThisOne, On, Off }
 @Composable
 internal fun RowBody(
     onClick: (() -> Unit)?, enabled: Boolean, tag: String?, padding: PaddingValues, pick: Pick? = null, clickLabel: String? = null,
-    content: @Composable RowScope.() -> Unit,
+    oneStop: Boolean = false, content: @Composable RowScope.() -> Unit,
 ) {
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
@@ -143,7 +145,7 @@ internal fun RowBody(
                     else -> Modifier.clickable(source, null, enabled, clickLabel, Role.Button, onClick = onClick)
                 },
             )
-            .then(if (swipes.isEmpty()) Modifier else Modifier.semantics(mergeDescendants = true) { customActions = swipes })
+            .then(if (swipes.isEmpty() && !oneStop) Modifier else Modifier.semantics(mergeDescendants = true) { if (swipes.isNotEmpty()) customActions = swipes })
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .padding(padding),
         verticalAlignment = Alignment.CenterVertically, content = content,

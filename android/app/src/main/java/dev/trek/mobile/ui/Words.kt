@@ -1,12 +1,12 @@
 package dev.trek.mobile.ui
 
 import dev.trek.mobile.model.HostUi
-import dev.trek.mobile.net.Address
+import dev.trek.mobile.model.words
 import dev.trek.mobile.net.ConnectionState
 
 /** A computer's connection in words, as the iPhone's Settings and Threads list say it. */
 fun HostUi.stateWords(): String = when (val s = state) {
-    is ConnectionState.Connected -> if (Address.isTailnet(s.address)) "Connected over Tailscale" else "Connected"
+    is ConnectionState.Connected -> s.words
     is ConnectionState.Searching -> s.detail
     is ConnectionState.Unauthorized -> s.text
     is ConnectionState.IdentityChanged -> "This computer's identity changed"
