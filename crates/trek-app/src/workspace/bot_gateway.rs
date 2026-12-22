@@ -825,11 +825,13 @@ impl Workspace {
                 Some(step) => format!("{name} is working: {}", line(&step, 120)),
                 None => format!("{name} is working."),
             },
+            // What kind of thing it asks, not the thing itself: that's in its own message, where
+            // approvals are answered in the chat, and otherwise in Trek.
             ThreadState::NeedsApproval => format!(
                 "{name} is waiting for your OK: {}",
-                self.bot_thread_asks(&thread)
-                    .map(|t| line(&t, 120))
-                    .unwrap_or_default()
+                (self.live.get(&thread))
+                    .and_then(|l| l.permissions.first())
+                    .map_or_else(|| "Needs you".into(), |p| line(&p.title, 120))
             ),
             ThreadState::Paused => words::limit(&name, None),
             ThreadState::Interrupted => {

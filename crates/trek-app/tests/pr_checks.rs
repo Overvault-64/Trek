@@ -54,7 +54,7 @@ impl FakeGh {
 
     /// What the next `pr view` says.
     fn says(&self, state: &str, oid: &str, checks: &[(&str, &str)]) {
-        let checks: Vec<_> = checks
+        let checks = checks
             .iter()
             .enumerate()
             .map(|(i, (name, conclusion))| {
@@ -69,6 +69,11 @@ impl FakeGh {
                 })
             })
             .collect();
+        self.says_checks(state, oid, checks);
+    }
+
+    /// What the next `pr view` says, each check as GitHub gives it.
+    fn says_checks(&self, state: &str, oid: &str, checks: Vec<serde_json::Value>) {
         let view = serde_json::json!({
             "number": 128, "title": "Refresh sessions", "url": URL, "state": state,
             "mergeable": "MERGEABLE", "headRefName": "feat/x", "baseRefName": "main",
@@ -357,6 +362,7 @@ fn a_card_read_back_with_its_thread_doesnt_bring_back_what_was_dealt_with() {
             card.checks = vec![pr_card::Check {
                 name: "clippy".into(),
                 state: pr_card::CheckState::Fail,
+                ..Default::default()
             }];
             let live = ws.live.entry(id2.clone()).or_default();
             live.loaded = true;
@@ -462,6 +468,68 @@ fn a_project_can_send_by_itself_up_to_two_tries_then_it_says_so_and_stops() {
         })
         .await;
         assert!(!users(&trek, &id, cx)[2].contains("without asking"));
+    });
+}
+
+/// A run cancelled at 10:09:30 whose summary job ran all the same and failed; `lint` ended before.
+fn cancelled_run(lint: &str, run: u64) -> Vec<serde_json::Value> {
+    [
+        ("lint", lint, "10:00:00", "10:04:00"),
+        ("test", "CANCELLED", "10:00:00", "10:09:30"),
+        ("CI result", "FAILURE", "10:09:47", "10:09:51"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, (name, conclusion, from, to))| {
+        serde_json::json!({
+            "__typename": "CheckRun", "name": name, "workflowName": "CI", "status": "COMPLETED",
+            "conclusion": conclusion,
+            "startedAt": format!("2026-11-05T{from}Z"), "completedAt": format!("2026-11-05T{to}Z"),
+            "detailsUrl": format!("https://github.com/acme/web/actions/runs/{run}/job/{run}{i}"),
+        })
+    })
+    .collect()
+}
+
+#[test]
+fn a_cancelled_run_is_nothing_to_send_and_a_failure_before_it_goes_alone() {
+    run(async |cx| {
+        let trek = open(cx);
+        let gh = FakeGh::new("cancelled");
+        let id = thread_with_pr(&trek, &gh, cx);
+        let note = |text: &str| std::fs::write(gh.dir.join("notes.txt"), text).unwrap();
+
+        // Out of time, which GitHub calls cancelled too: the summary is a failure like any other.
+        note("The job has exceeded the maximum execution time of 9m0s\n");
+        gh.says_checks("OPEN", "a0", cancelled_run("SUCCESS", 8));
+        look(&trek, &id, cx).await;
+        let offered = trek.read(cx, |ws, _| ws.pr_checks_offer(&id));
+        assert_eq!(offered.unwrap().failing, ["CI result"]);
+
+        set_auto(&trek, true, cx);
+        note("The run was canceled by @someone.\n");
+        // Cancelled, and nothing failed: no row, no bar, nothing by itself.
+        gh.says_checks("OPEN", "a1", cancelled_run("SUCCESS", 9));
+        look(&trek, &id, cx).await;
+        trek.read(cx, |ws, _| {
+            assert_eq!(ws.pr_checks_offer(&id), None);
+            assert_eq!(ws.why_needs_you(&id), None);
+            assert!(!ws.pr_checks_bar_up(&id));
+            let card = &ws.pr_checks.watching(&id)[0].card;
+            assert_eq!(card.step, "2 checks were cancelled");
+            assert_eq!(card.phase, pr_card::Phase::Open);
+        });
+        assert!(users(&trek, &id, cx).is_empty());
+
+        // A check had failed before that: it goes, without the summary.
+        gh.says_checks("OPEN", "a2", cancelled_run("FAILURE", 10));
+        look(&trek, &id, cx).await;
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let sent = users(&trek, &id, cx);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].contains("has a failing check."), "{}", sent[0]);
+        assert!(sent[0].contains("**lint**"), "{}", sent[0]);
+        assert!(!sent[0].contains("CI result"), "{}", sent[0]);
     });
 }
 

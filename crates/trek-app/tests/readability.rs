@@ -629,6 +629,29 @@ fn the_last_line_clears_the_composer_and_jump_to_latest_sits_below_the_text() {
 }
 
 #[test]
+fn sending_scrolls_to_the_end() {
+    run(async |cx| {
+        let trek = open(cx);
+        let (id, _) = long_answers(&trek, cx);
+        let view = trek.thread_view(cx);
+        view.update(cx, |v, cx| v.scroll_to_top(cx));
+        trek.render(cx);
+        assert!(trek.visible(cx, "jump-to-latest"));
+        trek.type_text(cx, "and then?");
+        trek.press(cx, "enter");
+        trek.wait_done(cx, &id, trek_core::RunState::Idle).await;
+        trek.render(cx);
+        assert!(!trek.visible(cx, "jump-to-latest"));
+        let sent = trek.item_ix(
+            cx,
+            &id,
+            |i| matches!(i, Item::User { text, .. } if text == "and then?"),
+        );
+        assert!(trek.visible(cx, ("user-msg", sent)));
+    });
+}
+
+#[test]
 fn a_thread_window_redraws_its_folders_in_a_new_colour() {
     run(async |cx| {
         let trek = open(cx);

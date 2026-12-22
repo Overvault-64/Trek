@@ -373,6 +373,12 @@ impl TrekWindow {
                     {
                         this.notes.read(cx).focus_handle(cx).focus(window, cx)
                     }
+                    // Bots has a composer of its own.
+                    WorkspaceEvent::FocusComposer
+                        if this.workspace.read(cx).route == Route::Bots =>
+                    {
+                        this.bots.update(cx, |b, cx| b.take_keys(window, cx))
+                    }
                     WorkspaceEvent::FocusComposer => this
                         .focused_composer(window, cx)
                         .update(cx, |c, cx| c.focus(window, cx)),
@@ -595,7 +601,8 @@ impl TrekWindow {
                     WorkspaceEvent::Transcript { .. }
                     | WorkspaceEvent::Background { .. }
                     | WorkspaceEvent::TurnChanges { .. }
-                    | WorkspaceEvent::CardChanged { .. } => {}
+                    | WorkspaceEvent::CardChanged { .. }
+                    | WorkspaceEvent::PromptSent(_) => {}
                 },
             ),
             // What had the keys is still there but off the screen (a tool panel hidden, the dock
@@ -786,7 +793,7 @@ impl TrekWindow {
                 .update(cx, |c, cx| c.focus(window, cx)),
             Route::Basecamp => self.basecamp.read(cx).focus_handle().focus(window, cx),
             Route::Notes => self.notes.read(cx).focus_handle(cx).focus(window, cx),
-            Route::Bots => self.bots.read(cx).focus_handle(cx).focus(window, cx),
+            Route::Bots => self.bots.update(cx, |b, cx| b.take_keys(window, cx)),
             Route::StudyPage(_) => self.study.read(cx).page_focus(cx).focus(window, cx),
             Route::Page { .. } => self.page_host.read(cx).focus_handle(cx).focus(window, cx),
             Route::Editor { .. } => match self.editor(cx) {

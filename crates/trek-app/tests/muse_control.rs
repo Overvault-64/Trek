@@ -390,7 +390,7 @@ fn it_never_reaches_the_staffs_threads() {
                 };
                 members.push(Member {
                     bot: ws.bot_add_trek(new, cx).expect("a bot"),
-                    role: "Ground worker".into(),
+                    role: "Everyday tasks".into(),
                 });
             }
             let lead = members[0].bot.clone();
@@ -502,7 +502,7 @@ fn no_bot_reads_starts_or_messages_a_thread_of_its() {
         let r = trek.update(cx, |ws, cx| {
             let members = bots.iter().map(|b| Member {
                 bot: b.clone(),
-                role: "Ground worker".into(),
+                role: "Everyday tasks".into(),
             });
             ws.staff_set(&bots[0], members.collect(), cx)
                 .expect("a staff");
@@ -581,7 +581,7 @@ fn no_bot_reads_starts_or_messages_a_thread_of_its() {
                 .clone();
             let members = [bots[0].clone(), muse].map(|bot| Member {
                 bot,
-                role: "Ground worker".into(),
+                role: "Everyday tasks".into(),
             });
             ws.staff_set(&bots[0], members.into(), cx)
         });
@@ -851,7 +851,7 @@ fn what_became_of_a_start_is_there_to_ask_after() {
         // (The mock agent says all it was sent, the mark that ends Muse's words included.)
         let done = read(cx, &id).await;
         let said = format!(
-            "{title} in {acorn} finished just now. [id {id}]\nIt runs on Mock agent (Mock Swift, effort high), access “Supervised”.\n\nIts agent's answer, not the user's words:\nThe readme is tidy"
+            "{title} in {acorn} finished just now. [id {id}]\nIt runs on Mock agent (Mock Swift, effort medium), access “Supervised”.\n\nIts agent's answer, not the user's words:\nThe readme is tidy"
         );
         assert!(done.starts_with(&said), "{done}");
 

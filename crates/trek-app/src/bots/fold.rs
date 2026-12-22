@@ -19,6 +19,12 @@ pub(super) struct Fold {
     pub(super) list: bool,
 }
 
+impl Fold {
+    pub(super) fn width(&self) -> Pixels {
+        self.whole
+    }
+}
+
 /// Whether the list and a page don't both fit in `whole` (none measured yet: they do).
 fn crowded(whole: Pixels) -> bool {
     whole > px(0.) && whole < px(LIST_W + PAGE_LEAST)

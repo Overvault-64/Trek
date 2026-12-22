@@ -11,7 +11,7 @@ final class PhoneHost: Backend {
 
     static let hostId = "phone"
     /// The optional requests it serves (`MacFeature`).
-    static let features: [String] = [MacFeature.delete.rawValue]
+    static let features: [String] = [MacFeature.delete, .limitActions, .continueOnAccount].map(\.rawValue)
 
     private let store: PhoneStore
     private var threads: [String: PhoneThread] = [:]
@@ -45,9 +45,11 @@ final class PhoneHost: Backend {
     private var retired = false
     private var keysObserver: NSObjectProtocol?
     private var localObserver: NSObjectProtocol?
+    private var limitsObserver: NSObjectProtocol?
     /// Where the providers come from (tests give their own).
     var provider: (_ agent: String) -> PhoneProvider? = PhoneAgents.provider(for:)
     var agents: () -> [AgentOption] = PhoneAgents.available
+    var pinned: (_ agent: String) -> String = { PhoneAgents.pinned($0) }
     /// The tools a turn may call (not Apple's on-device model's), asked as each turn starts: the
     /// app gives none without Trek Plus (`PlusFeature.webPages`). And how a call is run (tests
     /// give their own).
@@ -69,6 +71,7 @@ final class PhoneHost: Backend {
     func start() {
         for t in store.loadAll() { threads[t.summary.id] = t }
         notes = store.loadNotes()
+        pinAccounts()
         // A turn the app was ended in the middle of: it ended there.
         for (tid, t) in threads where t.summary.runState == .working {
             edit(tid, push: false) { t in
@@ -79,11 +82,19 @@ final class PhoneHost: Backend {
         }
         if keysObserver == nil {
             keysObserver = NotificationCenter.default.addObserver(forName: PhoneKeys.changed, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sendSnapshot() }
+                MainActor.assumeIsolated {
+                    self?.pinAccounts()
+                    self?.sendSnapshot()
+                }
             }
         }
         if localObserver == nil {
             localObserver = NotificationCenter.default.addObserver(forName: LocalModelStore.changed, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sendSnapshot() }
+            }
+        }
+        if limitsObserver == nil {
+            limitsObserver = NotificationCenter.default.addObserver(forName: PhoneLimits.changed, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.sendSnapshot() }
             }
         }
@@ -116,6 +127,18 @@ final class PhoneHost: Backend {
         keysObserver = nil
         if let localObserver { NotificationCenter.default.removeObserver(localObserver) }
         localObserver = nil
+        if let limitsObserver { NotificationCenter.default.removeObserver(limitsObserver) }
+        limitsObserver = nil
+    }
+
+    /// Threads from before ChatGPT could have several accounts stay on the one they've been on.
+    private func pinAccounts() {
+        var now: [String: String] = [:]
+        for (tid, t) in threads where PhoneAgents.isChatGPT(t.summary.agent.key) {
+            let was = t.summary.agent.key, key = now[was] ?? pinned(was)
+            now[was] = key
+            if key != t.summary.agent.key { edit(tid, push: false) { $0.summary.agent.key = key } }
+        }
     }
 
     @discardableResult
@@ -175,7 +198,9 @@ final class PhoneHost: Backend {
         case .setPrefs(let tid, let agentKey, let model, let effort, _, _):
             ack(id)
             edit(tid) { t in
+                let before = (t.summary.agent.key, t.summary.model)
                 if let agentKey, let a = self.agents().first(where: { $0.key == agentKey }) {
+                    if a.key != t.summary.agent.key { Self.unpause(&t.summary) }
                     t.summary.agent = a.ref
                     t.summary.model = a.defaultModel
                     t.summary.modelLabel = a.models.first { $0.id == a.defaultModel }?.label
@@ -184,6 +209,7 @@ final class PhoneHost: Backend {
                     t.summary.model = model
                     t.summary.modelLabel = self.agents().first { $0.key == t.summary.agent.key }?.models.first { $0.id == model }?.label
                 }
+                if (t.summary.agent.key, t.summary.model) != before { Self.forgetDeclined(&t) }
                 if let effort { t.summary.effort = effort }
                 // Another model may not take the effort the last one had.
                 if agentKey != nil || model != nil { t.summary.effort = self.effort(for: t) }
@@ -239,6 +265,13 @@ final class PhoneHost: Backend {
             ack(id)
             deliver(.threadRemoved(tid))
             return
+        case .tryAgain:
+            return carryOn(tid, as: nil, id: id)
+        case .continueOnAccount(let account):
+            guard let account else { return refuse(id, .badRequest, "That account isn't on this \(ThisDevice.noun).") }
+            return carryOn(tid, as: account, id: id)
+        case .resumeAtReset, .cancelResume, .snoozeUntilReset:
+            return refuse(id, .notFound, "\(ThisDevice.name) doesn't serve that.")
         default:
             break
         }
@@ -252,6 +285,45 @@ final class PhoneHost: Backend {
             default: break
             }
         }
+    }
+
+    // MARK: At a limit
+
+    /// Runs the turn that stopped at a limit again: on the thread's account, or on `account`,
+    /// another of the same service, which the thread is on from then. Only ever asked for by the
+    /// user: a thread never moves to another plan by itself.
+    private func carryOn(_ tid: String, as account: String?, id: String?) {
+        guard let t = threads[tid], running[tid] == nil else { return refuse(id, .conflict, "It's answering already.") }
+        if let account, account != t.summary.agent.key {
+            guard AccountKey.base(account) == AccountKey.base(t.summary.agent.key),
+                  let agent = agents().first(where: { $0.key == account }) else {
+                return refuse(id, .conflict, "That account isn't set up on this \(ThisDevice.noun) any more.")
+            }
+            guard mayShare(account) else { return refuse(id, .conflict, "Send a message to be asked about sending there first.") }
+            edit(tid) { t in
+                t.summary.agent = agent.ref
+                // The same model where that account has it.
+                let model = agent.models.first { $0.id == t.summary.model } ?? agent.models.first { $0.id == agent.defaultModel }
+                t.summary.model = model?.id
+                t.summary.modelLabel = model?.label
+                t.summary.effort = Self.effort(t.summary.effort, of: model)
+            }
+            appendItem(tid, .notice("Continued on \(agent.account ?? agent.name)"))
+        }
+        ack(id)
+        work(tid)
+    }
+
+    /// Another account of `agent`'s service that hasn't run out, for "Continue on …".
+    private func other(than agent: String, among agents: [AgentOption]) -> OtherAccount? {
+        let out = PhoneLimits.out()
+        let next = agents.first { $0.key != agent && AccountKey.base($0.key) == AccountKey.base(agent) && !out.contains($0.key) }
+        return next.map { OtherAccount(account: $0.key, label: $0.account ?? $0.name) }
+    }
+
+    private static func unpause(_ s: inout ThreadSummary) {
+        s.pause = nil
+        if s.needs?.kind == .limit { s.needs = nil }
     }
 
     // MARK: Turn actions
@@ -283,6 +355,7 @@ final class PhoneHost: Backend {
             }
             copy.summary.activity = nil
             copy.summary.workingSince = nil
+            Self.unpause(&copy.summary)
             // Its pictures go with it, copied into its own folder.
             copy.pictures = [:]
             for item in copy.items {
@@ -315,8 +388,11 @@ final class PhoneHost: Backend {
             ack(id)
             if let model {
                 edit(tid) { t in
+                    let before = t.summary.model
                     t.summary.model = model
                     t.summary.modelLabel = self.agents().first { $0.key == t.summary.agent.key }?.models.first { $0.id == model }?.label
+                    // Another model reads an earlier question as it was asked.
+                    if model != before { Self.forgetDeclined(&t) }
                 }
             }
             begin(tid, text: text, keeping: pictures)
@@ -334,6 +410,8 @@ final class PhoneHost: Backend {
                 t.calls[g] = nil
                 t.rounds[g] = nil
             }
+            t.declined.removeAll(where: gone.contains)
+            t.leftOut.removeAll(where: gone.contains)
             // A round's answer kept under the round goes with its last item.
             let kept = Set(t.rounds.values)
             for r in goneRounds where !kept.contains(r) { t.raw[r] = nil }
@@ -341,6 +419,7 @@ final class PhoneHost: Backend {
             t.seq += 1
             t.rewritten = t.seq
             t.summary.runState = .idle
+            Self.unpause(&t.summary)
             t.summary.updatedAt = Self.nowMs
         }
         if subscribed.contains(tid) { deliver(.transcriptReset(tid)) }
@@ -350,6 +429,7 @@ final class PhoneHost: Backend {
 
     private func newThread(agent agentKey: String, model: String?, effort: String?, text: String, images: [ImageUpload], id: String?) {
         // Only the agent asked for: another would get the words without its own consent.
+        let agentKey = pinned(agentKey)
         guard let agent = agents().first(where: { $0.key == agentKey }) else {
             return refuse(id, .badRequest, "That model isn't available on this \(ThisDevice.noun) right now. Pick another in the model menu.")
         }
@@ -377,14 +457,26 @@ final class PhoneHost: Backend {
             pending[tid, default: []].append(Pending(text: text, images: images, recipient: recipient(threads[tid]?.summary.agent.key ?? "")))
             return
         }
+        put(tid, text: text, images: images, keeping: kept)
+        work(tid)
+    }
+
+    /// The user's message in the thread, its pictures kept.
+    private func put(_ tid: String, text: String, images: [ImageUpload], keeping kept: [String] = []) {
         var names = kept
         for image in images {
             if let data = Data(base64Encoded: image.data), let name = store.keepPicture(data, mime: image.mime, in: tid) { names.append(name) }
         }
         let userItem = appendItem(tid, .user(text: text, images: names.count))
         if !names.isEmpty { edit(tid, push: false) { $0.pictures[userItem] = names } }
+    }
+
+    /// Answers the thread as it stands.
+    private func work(_ tid: String) {
         edit(tid) { t in
+            t.summary.agent.key = self.pinned(t.summary.agent.key)
             t.summary.runState = .working
+            Self.unpause(&t.summary)
             t.summary.needs = nil
             t.summary.workingSince = Self.nowMs
             t.summary.activity = "Thinking"
@@ -392,45 +484,74 @@ final class PhoneHost: Backend {
         }
         guard let t = threads[tid] else { return }
         let agentKey = t.summary.agent.key
-        if !names.isEmpty, !PhoneAgents.seesPictures(agent: agentKey, model: t.summary.model) {
+        let asked = t.items.last { if case .user = $0.body { true } else { false } }
+        if let asked, t.pictures[asked.id]?.isEmpty == false, !PhoneAgents.seesPictures(agent: agentKey, model: t.summary.model) {
             let who = agentKey == PhoneAgents.onDevice ? "Apple's on-device model" : (t.summary.modelLabel ?? "This model")
             appendItem(tid, .error("\(who) can't see pictures. Pick a model that can in the model menu, then send them again."))
             settle(tid, failed: true)
             next(tid)
             return
         }
-        guard let provider = provider(agentKey) else {
-            let words = switch agentKey {
+        guard var provider = provider(agentKey) else {
+            let words = switch AccountKey.base(agentKey) {
             case PhoneAgents.onDevice: "Apple Intelligence isn't available on this \(ThisDevice.noun) right now."
             case PhoneAgents.local: "No local model is ready on this \(ThisDevice.noun). Download one in Settings › \(ThisDevice.name)."
-            case PhoneAgents.chatGPT: ChatGPTService.signedOut.message
-            default: "\(t.summary.agent.name) isn't set up on this \(ThisDevice.noun) any more. Add it again in Settings › \(ThisDevice.name)."
+            default: gone(agentKey, t.summary.agent.name)
             }
             appendItem(tid, .error(words))
             settle(tid, failed: true)
             next(tid)
             return
         }
-        let messages = conversation(t)
+        if var chat = provider as? OpenAIChatProvider {
+            chat.conversation = tid
+            provider = chat
+        }
+        var messages = conversation(t)
+        // An answer that stopped part way, carried on with: no provider takes a conversation that
+        // ends with its own words.
+        if let last = messages.last, last.role == .assistant { messages.append(PhoneMessage(role: .user, text: "Carry on from where you stopped.")) }
         let model = t.summary.model ?? ""
         let effort = effort(for: t)
         let started = Date()
         let tools = agentKey == PhoneAgents.onDevice ? [] : self.tools()
-        running[tid] = Task { [weak self] in
-            await self?.run(tid, provider: provider, model: model, effort: effort, messages: messages, tools: tools, started: started)
+        running[tid] = Task { [weak self, provider, messages] in
+            await self?.run(tid, agent: agentKey, provider: provider, model: model, effort: effort, messages: messages, tools: tools, started: started)
         }
+    }
+
+    /// Why a thread's account answers nothing: signed out, or not here any more. Another one of the
+    /// same service is never used in its place: the user picks it.
+    private func gone(_ agent: String, _ name: String) -> String {
+        if PhoneAgents.signedOut(agent) {
+            return PhoneAgents.isChatGPT(agent) ? ChatGPTService.signedOut.message : SignIns.endedWords(AccountKey.base(String(agent.dropFirst(7)))).message
+        }
+        guard agents().contains(where: { AccountKey.base($0.key) == AccountKey.base(agent) }) else {
+            return "\(name) isn't set up on this \(ThisDevice.noun) any more. Add it again in Settings › \(ThisDevice.name)."
+        }
+        return "The \(name) account this thread was on isn't on this \(ThisDevice.noun) any more. Pick another in the model menu to carry on."
     }
 
     /// A turn: the provider answers; when it calls tools they run and it answers again with what
     /// they said, until it answers without calling any (or `maxRounds`).
-    private func run(_ tid: String, provider: PhoneProvider, model: String, effort: String?, messages: [PhoneMessage], tools: [PhoneToolSpec], started: Date) async {
+    private func run(_ tid: String, agent: String, provider: PhoneProvider, model: String, effort: String?, messages: [PhoneMessage], tools: [PhoneToolSpec], started: Date) async {
         var conversation = messages
         var failure: String?
-        var refused = false
+        var limit: PhoneLimitReached?
+        var tokens = 0
+        var refused: String?
+        /// Stopped by the provider's safety check, which the model is told of afterwards.
+        var stopped = false
+        let system = Self.system(tools: tools, since: threads[tid].map(Self.began) ?? started)
         var rounds = 0
         var capped = false
         rounds: while true {
             rounds += 1
+            // Its account was signed out or removed as tools ran: nothing more is asked with it.
+            if rounds > 1, self.provider(agent) == nil {
+                failure = gone(agent, threads[tid]?.summary.agent.name ?? "This model")
+                break
+            }
             // After the last round of tools, one more answer with none to call: it reads what
             // they said.
             let final = rounds > Self.maxRounds
@@ -443,7 +564,7 @@ final class PhoneHost: Backend {
             var raw: String?
             var calls: [(call: PhoneToolCall, item: String)] = []
             do {
-                for try await event in provider.answer(model: model, effort: effort, system: Self.system(tools: tools), messages: conversation, tools: tools, final: final) {
+                for try await event in provider.answer(model: model, effort: effort, system: system, messages: conversation, tools: tools, final: final) {
                     switch event {
                     case .reasoning(let delta):
                         thinking += delta
@@ -475,15 +596,26 @@ final class PhoneHost: Backend {
                             t.calls[item] = call
                         }
                         calls.append((call, item))
-                    case .done(let r, _, _, let wasRefused):
+                    case .notice(let words):
+                        // What came before it is finished; what follows is an item of its own.
+                        if let thinkingId { replaceItem(tid, thinkingId, .reasoning(text: thinking)) }
+                        if let answerId { replaceItem(tid, answerId, .assistant(text: text, streaming: false)) }
+                        (thinkingId, answerId, thinking, text) = (nil, nil, "", "")
+                        appendItem(tid, .notice(words))
+                    case .declined(let words):
+                        refused = words
+                        stopped = true
+                    case .done(let r, let read, let wrote, let wasRefused):
                         raw = r
-                        refused = refused || wasRefused
+                        tokens += read + wrote
+                        if wasRefused { refused = refused ?? "The model declined to answer this." }
                     }
                 }
             } catch is CancellationError {
                 failure = "Interrupted"
             } catch {
                 failure = error.localizedDescription
+                limit = error as? PhoneLimitReached
             }
             if Task.isCancelled, failure == nil { failure = "Interrupted" }
             guard threads[tid] != nil else { return }
@@ -499,6 +631,20 @@ final class PhoneHost: Backend {
             // A call the answer was cut off in the middle of never runs.
             if failure != nil {
                 for c in calls { finishTool(tid, c.item, c.call, output: "Not run: the answer stopped.", status: .failed) }
+                break rounds
+            }
+            if refused != nil {
+                for c in calls { finishTool(tid, c.item, c.call, output: "Not run: the answer was stopped.", status: .failed) }
+                // An earlier stopped turn can be what had this one stopped: leave it out, and ask
+                // once more. There's none left the next time. Work done in it stays.
+                if stopped, leaveOutDeclined(tid, round: round), let t = threads[tid] {
+                    refused = nil
+                    stopped = false
+                    appendItem(tid, .notice("This answer was stopped by the safety check too, so Trek is asking again without the earlier message it stopped. That message is out of the conversation from here on."))
+                    conversation = self.conversation(t)
+                    continue rounds
+                }
+                if stopped, let t = threads[tid], !Self.stoppedSinceAnswer(t).isEmpty { refused? += AnthropicStream.declinedAgain }
                 break rounds
             }
             guard !calls.isEmpty else { break rounds }
@@ -532,16 +678,35 @@ final class PhoneHost: Backend {
             }
             edit(tid) { $0.summary.activity = "Thinking" }
         }
-        if refused { appendItem(tid, .notice("The model declined to answer this.")) }
+        if let refused {
+            let item = appendItem(tid, .notice(refused))
+            if stopped { edit(tid, push: false) { $0.declined.append(item) } }
+        }
         if capped { appendItem(tid, .notice("Stopped after \(Self.maxRounds) rounds of tool calls. Send a message to carry on.")) }
-        if let failure {
+        let onService = agent != PhoneAgents.onDevice && agent != PhoneAgents.local
+        if onService, tokens > 0 { PhoneTally.add(agent, tokens: tokens) }
+        // The user moved the thread to another account or model as it answered: that one has room.
+        let moved = threads[tid]?.summary.agent.key != agent
+        if let limit {
+            PhoneLimits.mark(agent, until: limit.resets)
+            let resets = limit.resets.map { Int64($0.timeIntervalSince1970 * 1000) }
+            appendItem(tid, .limit(text: limit.words, resetsAt: resets))
+            if !moved { edit(tid, push: false) { t in
+                t.summary.pause = LimitPause(resetsAt: resets, resume: false, wrapped: false, otherAccount: self.other(than: agent, among: self.agents()))
+                t.summary.needs = Needs(kind: .limit, text: "Usage limit reached")
+            } }
+        } else if let failure {
             appendItem(tid, .error(failure))
         } else {
+            PhoneLimits.clear(agent)
             appendItem(tid, .turnEnd(tookSecs: max(1, Int(Date().timeIntervalSince(started).rounded()))))
         }
         running[tid] = nil
-        settle(tid, failed: failure != nil && failure != "Interrupted")
-        next(tid)
+        settle(tid, failed: limit == nil && failure != nil && failure != "Interrupted")
+        guard limit != nil, !moved else { return next(tid) }
+        // At a limit what waits is put in the thread, not sent: it would only stop there too. It's
+        // answered with the rest once the user carries on.
+        for m in pending.removeValue(forKey: tid) ?? [] { put(tid, text: m.text, images: m.images) }
     }
 
     /// What was sent while the thread answered, next. One written for another recipient than the
@@ -562,6 +727,59 @@ final class PhoneHost: Backend {
     /// The rounds of tools a turn takes (each one a provider answer that called tools); then
     /// one more answer, without tools, reads what the last said.
     static let maxRounds = 12
+
+    /// Leaves the turns stopped before this one, and what this one's stopped `round` wrote, out of
+    /// what the model gets. False when there's none that got nowhere: work done stays.
+    private func leaveOutDeclined(_ tid: String, round: String) -> Bool {
+        guard let t = threads[tid] else { return false }
+        var gone = Self.stoppedSinceAnswer(t).filter { turn in !turn.contains { Self.answered($0, t) } }.flatMap { $0 }
+        guard !gone.isEmpty else { return false }
+        gone += t.items.map(\.id).filter { t.rounds[$0] == round }
+        edit(tid, push: false) { t in
+            t.leftOut += gone
+            t.declined.removeAll(where: gone.contains)
+        }
+        return true
+    }
+
+    /// Whether `item` is part of a round the model finished: it kept its blocks, or its calls (a
+    /// stopped answer has neither).
+    private static func answered(_ item: String, _ t: PhoneThread) -> Bool {
+        t.calls[item] != nil || t.rounds[item].map { t.raw[$0] != nil } == true
+    }
+
+    /// The turns stopped by the safety check with no answer since, each its items' ids up to the
+    /// notice saying so. One answered since, if only a round, didn't stop what came after it.
+    private static func stoppedSinceAnswer(_ t: PhoneThread) -> [[String]] {
+        var turns: [[String]] = []
+        var turn: [String] = []
+        var stopped = false
+        for item in t.items {
+            if case .user = item.body { (turn, stopped) = ([], false) }
+            turn.append(item.id)
+            if answered(item.id, t) { turns = [] }
+            if t.declined.contains(item.id) {
+                turns.append(turn)
+                stopped = true
+            } else if case .turnEnd = item.body, !stopped {
+                turns = []
+            }
+        }
+        return turns
+    }
+
+    /// Another model answers from here on: it gets the question that was stopped as it was asked,
+    /// without the note telling the first one to leave it alone.
+    private static func forgetDeclined(_ t: inout PhoneThread) {
+        for turn in stoppedSinceAnswer(t) {
+            // What there was of the answer. A round that finished kept its blocks, or its calls.
+            if let round = turn.last(where: { t.rounds[$0] != nil }).flatMap({ t.rounds[$0] }), t.raw[round] == nil {
+                let said = turn.filter { t.rounds[$0] == round }
+                if !said.contains(where: { t.calls[$0] != nil }) { t.leftOut += said }
+            }
+            t.declined.removeAll(where: turn.contains)
+        }
+    }
 
     private func finishTool(_ tid: String, _ item: String, _ call: PhoneToolCall, output: String, status: ToolStatus) {
         let shown = PhoneTools.title(call)
@@ -584,8 +802,12 @@ final class PhoneHost: Backend {
     /// The conversation so far, for the provider: messages, answers and the tools they called
     /// with what each said, in order. An answer's round (`PhoneThread.rounds`) keeps its words
     /// and calls together; threads from before rounds have one answer per item.
+    /// Nothing sent before changes later on: Claude refuses its own thinking after an edit.
     func conversation(_ t: PhoneThread) -> [PhoneMessage] {
         var out: [PhoneMessage] = []
+        let leftOut = Set(t.leftOut), declined = Set(t.declined)
+        /// The day the model was last told of (`system`, then a later day's messages).
+        var day = Self.day(Self.began(t))
         /// The round the last assistant message came from, and the tool answers owed after it.
         var openRound: String?
         var owed: [PhoneMessage] = []
@@ -598,12 +820,16 @@ final class PhoneHost: Backend {
             out.append(contentsOf: owed)
             owed = []
         }
-        for item in t.items {
+        for item in t.items where !leftOut.contains(item.id) {
             let round = t.rounds[item.id]
             switch item.body {
-            case .user(let text, _, _):
+            case .user(var text, _, _):
                 flush()
                 openRound = nil
+                if let at = item.at, case let sent = Self.day(Self.date(at)), sent != day {
+                    day = sent
+                    text = "(Sent on \(sent).)" + (text.isEmpty ? "" : "\n\n" + text)
+                }
                 let pictures = (t.pictures[item.id] ?? []).compactMap { name -> (data: Data, mime: String)? in
                     guard let data = store.picture(name, in: t.summary.id) else { return nil }
                     return (data, Self.mime(of: name))
@@ -629,6 +855,10 @@ final class PhoneHost: Backend {
                 out[out.count - 1].calls.append(call)
                 let output = shown.status == .running ? "Not run: the turn stopped." : shown.output
                 owed.append(.toolResult(call, output: output, failed: shown.status != .done))
+            case .notice where declined.contains(item.id):
+                flush()
+                openRound = nil
+                out.append(PhoneMessage(role: .user, text: AnthropicStream.declinedNote))
             default:
                 break
             }
@@ -694,8 +924,15 @@ final class PhoneHost: Backend {
     }
 
     private func sendSnapshot() {
+        let agents = agents()
+        // Which other account has room changes as accounts come, go and run out.
+        for (tid, t) in threads {
+            guard let pause = t.summary.pause else { continue }
+            let other = other(than: t.summary.agent.key, among: agents)
+            if pause.otherAccount != other { edit(tid, push: false) { $0.summary.pause?.otherAccount = other } }
+        }
         let rows = threads.values.map(\.summary).sorted { $0.updatedAt > $1.updatedAt }
-        deliver(.snapshot(Snapshot(threads: rows, projects: [], agents: agents(), fullAccess: false)))
+        deliver(.snapshot(Snapshot(threads: rows, projects: [], agents: agents, fullAccess: false)))
     }
 
     private func deliver(_ m: ServerMessage) {
@@ -712,10 +949,12 @@ final class PhoneHost: Backend {
 
     // MARK: Words
 
-    /// The effort asked for, where the model takes it; else high, where it takes efforts at all.
+    /// The effort asked for, where the model takes it; else medium for Claude and high for the
+    /// rest, where it takes efforts at all.
     static func effort(_ asked: String?, of model: ModelOption?) -> String? {
-        guard let efforts = model?.efforts else { return nil }
+        guard let model, let efforts = model.efforts else { return nil }
         if let asked, efforts.contains(asked) { return asked }
+        if let usual = PhoneAgents.claudeEffort(model.id), efforts.contains(usual) { return usual }
         return efforts.contains("high") ? "high" : efforts.last
     }
 
@@ -726,6 +965,13 @@ final class PhoneHost: Backend {
     }
 
     static var notSaved: String { "This \(ThisDevice.noun) couldn't save the note. Is its storage full?" }
+
+    static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
+
+    static func day(_ date: Date) -> String { date.formatted(date: .complete, time: .omitted) }
+
+    /// When the thread's first message was sent.
+    static func began(_ t: PhoneThread) -> Date { t.items.lazy.compactMap(\.at).first.map(date) ?? Date() }
 
     static var nowMs: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
@@ -752,8 +998,9 @@ final class PhoneHost: Backend {
     }
 
     /// What the model is told, with the tools it has this turn. Without any it's told so, so it
-    /// says it can't open a link rather than guess at the page.
-    static func system(tools: [PhoneToolSpec]) -> String {
+    /// says it can't open a link rather than guess at the page. The date is the day the thread
+    /// began, so these words stay as they are; messages from a later day say so themselves.
+    static func system(tools: [PhoneToolSpec], since: Date = Date()) -> String {
         let links = tools.contains { $0.name == PhoneTools.webFetch.name }
             ? "Where you have a web_fetch tool, use it to read links the user gives or to check current facts."
             : "You can't open links or look anything up on the web in this thread. When the user gives you a link, say plainly that you can't open it here, never describe or guess at what the page says, and offer to work from any text they paste."
@@ -761,7 +1008,7 @@ final class PhoneHost: Backend {
         You are Trek, a helpful assistant running in the Trek app on the user's \(ThisDevice.noun). \
         Answer clearly and concisely; use Markdown where it helps (lists, code blocks, tables). \
         \(links) \
-        Today is \(Date().formatted(date: .complete, time: .omitted)).
+        This conversation began on \(day(since)); a message sent on a later day says so.
         """
     }
 }

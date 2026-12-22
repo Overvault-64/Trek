@@ -585,10 +585,10 @@ mod tests {
 
     #[test]
     fn what_is_read_is_said_in_plain_words() {
-        let places = ["its school calendars", "Apple's Calendar", "Reminders"];
+        let places = ["its calendar feeds", "Apple's Calendar", "Reminders"];
         assert_eq!(
             reads(On::Deadline, &places),
-            "Trek reads its school calendars, Apple's Calendar and Reminders."
+            "Trek reads its calendar feeds, Apple's Calendar and Reminders."
         );
         // The inbox: how often, and what.
         let inbox = reads(On::Email, &[]);

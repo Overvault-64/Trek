@@ -115,7 +115,8 @@ enum VoiceCatalog {
         for link in Voice.app?.links ?? [] where !link.agents.isEmpty {
             listed.insert(link.id)
             out += link.agents.map {
-                KeptAgent(key: $0.key, name: $0.name, models: $0.models.map { KeptAgent.Model(id: $0.id, label: $0.label) },
+                KeptAgent(key: $0.key, name: $0.account.map { [name = $0.name] in "\(name) · \($0)" } ?? $0.name,
+                          models: $0.models.map { KeptAgent.Model(id: $0.id, label: $0.label) },
                           machine: link.isPhone ? "This \(ThisDevice.noun)" : link.name, host: link.id)
             }
         }
@@ -245,7 +246,8 @@ nonisolated struct AgentEntity: AppEntity {
 nonisolated struct AgentQuery: EntityStringQuery {
     func entities(for identifiers: [String]) async throws -> [AgentEntity] {
         let known = await VoiceCatalog.liveAgents()
-        return identifiers.compactMap { id in known.first { $0.id == id } }
+        // A Shortcut from before ChatGPT could have several accounts names it without one.
+        return identifiers.compactMap { id in known.first { $0.id == PhoneAgents.pinned(id) } }
     }
 
     func entities(matching string: String) async throws -> [AgentEntity] {
@@ -288,7 +290,10 @@ nonisolated struct ModelEntity: AppEntity {
 nonisolated struct ModelQuery: EntityStringQuery {
     func entities(for identifiers: [String]) async throws -> [ModelEntity] {
         let known = await VoiceCatalog.liveModels()
-        return identifiers.compactMap { id in known.first { $0.id == id } }
+        return identifiers.compactMap { id in
+            let asked = ModelEntity(id: id, name: "", agentName: "")
+            return known.first { $0.id == id || ($0.model == asked?.model && $0.agent == asked.map { PhoneAgents.pinned($0.agent) }) }
+        }
     }
 
     func entities(matching string: String) async throws -> [ModelEntity] {

@@ -10,9 +10,14 @@
 //! takes back changed, and no others.
 //!
 //! The git work runs off the main thread, once per turn: results are kept by (thread, turn) and
-//! worked out again only when they may have moved: a turn's while its end checkpoint is being
-//! taken, all of a thread's on a rewind.
+//! worked out again only when they may have moved: a turn's while a checkpoint it runs between is
+//! being taken, all of a thread's on a rewind.
+//!
+//! A turn's first checkpoint can be slow enough that the agent edits files before it's taken
+//! (`CHECKPOINT_WAIT`). Edits it may hold already (`LiveThread::edited_first`) that git then
+//! doesn't show have the turn counted from the agent's edits too, rather than left out.
 
+use super::review::{plain, slashed};
 use super::{Workspace, WorkspaceEvent, in_repo, worktree_missing};
 use crate::activity::{ToolKind, tool_kind};
 use gpui_kit::Context;
@@ -23,7 +28,8 @@ use std::sync::Arc;
 use trek_core::changes::{Counted, End, FileChange, FileStatus, TurnChanges, turn_bounds};
 use trek_core::checkpoint::Repo;
 use trek_core::rewind::{ends_turn, turn_start};
-use trek_core::store::{Item, Store};
+use trek_core::store::{Checkpoint, Item, Store};
+use trek_core::transcript::Transcript;
 
 /// The two snapshots a turn's changes were counted between, for its diff in the Git tool.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,7 +62,7 @@ enum State {
     Ready { now: bool },
     /// Being worked out (`run` tells this one from an older one that was dropped).
     Working { run: u64, now: bool },
-    /// The checkpoint that ends it is still being taken, or a turn after it runs that no
+    /// A checkpoint it runs between is still being taken, or a turn after it runs that no
     /// message started: worked out once that's over (asked again each time until then).
     Waiting,
     /// May have moved: worked out again when next asked for, the old count showing meanwhile.
@@ -86,6 +92,10 @@ enum Plan {
         repo: PathBuf,
         from: String,
         to: Option<String>,
+        /// Files the agent had edited before `from` was in (`LiveThread::edited_first`), and
+        /// the folder they're relative to.
+        edited_first: Vec<String>,
+        cwd: PathBuf,
     },
     Wait,
     Tools,
@@ -99,7 +109,11 @@ impl Workspace {
     /// For the phone bridge: call `load_turn_changes` first, then read this once
     /// `WorkspaceEvent::TurnChanges` names the turn.
     pub fn turn_changes(&self, thread_id: &str, turn_end_item_index: usize) -> Option<TurnChanges> {
-        let end = self.live.get(thread_id)?.items.id_at(turn_end_item_index)?;
+        let live = self.live.get(thread_id)?;
+        let end = live.items.id_at(turn_end_item_index)?;
+        if crate::machines::is_remote(thread_id) {
+            return live.machine.changes.get(end).map(|c| (**c).clone());
+        }
         self.changes_cache
             .slots
             .get(&(thread_id.to_string(), end.to_string()))?
@@ -119,6 +133,10 @@ impl Workspace {
         let live = self.live.get(id)?;
         if !matches!(live.items.get(end), Some(Item::TurnEnd { .. })) {
             return None;
+        }
+        // On another machine they were counted there, and came with the transcript.
+        if crate::machines::is_remote(id) {
+            return live.machine.changes.get(live.items.id_at(end)?).cloned();
         }
         let key = (id.to_string(), live.items.id_at(end)?.to_string());
         let waits_on: WaitsOn = (
@@ -172,7 +190,13 @@ impl Workspace {
                 );
                 changes
             }
-            Plan::Git { repo, from, to } => {
+            Plan::Git {
+                repo,
+                from,
+                to,
+                edited_first,
+                cwd,
+            } => {
                 self.changes_cache.run += 1;
                 let run = self.changes_cache.run;
                 let now = to.is_none();
@@ -211,6 +235,17 @@ impl Workspace {
                                 None => r.tree_now()?,
                             };
                             let files = r.diff_stat(&from, &to)?;
+                            // Same here: the count would leave those edits out.
+                            if let Some(p) = edited_first
+                                .iter()
+                                .filter_map(|p| in_repo_path(p, &cwd, &r.top))
+                                .map(|p| slashed(Path::new(&p)))
+                                .find(|p| !files.iter().any(|f| names(f, p)))
+                            {
+                                anyhow::bail!(
+                                    "its first checkpoint was taken after the agent edited {p}"
+                                );
+                            }
                             Ok::<_, anyhow::Error>((
                                 files,
                                 TurnRange {
@@ -330,16 +365,33 @@ impl Workspace {
                 .is_some_and(|i| live.checkpoint_failed.contains_key(i))
         };
         let git_work = live.git_busy || !live.git_jobs.is_empty();
+        let first = turn_start(&live.items, end);
+        // The one it started from is still being taken: the agent had the message ahead of it
+        // (`CHECKPOINT_WAIT`), and was done first. Taken or failed, `git_done` has it asked again.
+        if first
+            .and_then(|s| live.items.id_at(s))
+            .is_some_and(|i| live.taking_checkpoint(i))
+        {
+            return Plan::Wait;
+        }
+        let git = |from: Checkpoint, to: String| Plan::Git {
+            // Those calls may have failed or been denied since.
+            edited_first: match live.edited_first.get(&from.item_id) {
+                Some(early) => edited_paths(turn_items(&live.items, end))
+                    .into_iter()
+                    .filter(|p| early.contains(p))
+                    .collect(),
+                None => vec![],
+            },
+            cwd: thread.cwd.clone().unwrap_or_default(),
+            repo: from.repo,
+            from: from.sha,
+            to: Some(to),
+        };
         // The turn's own checkpoints: as its first message went, and as it ended.
-        if let Some(from) = turn_start(&live.items, end).and_then(checkpoint) {
+        if let Some(from) = first.and_then(checkpoint) {
             match checkpoint(end) {
-                Some(to) if to.repo == from.repo => {
-                    return Plan::Git {
-                        repo: from.repo,
-                        from: from.sha,
-                        to: Some(to.sha),
-                    };
-                }
+                Some(to) if to.repo == from.repo => return git(from, to.sha),
                 Some(_) => return Plan::Tools,
                 // Still being taken.
                 None if git_work && !failed(end) => return Plan::Wait,
@@ -380,11 +432,7 @@ impl Workspace {
                 }
             },
         };
-        Plan::Git {
-            repo: from.repo,
-            from: from.sha,
-            to: Some(to),
-        }
+        git(from, to)
     }
 
     /// The stretches of `id`'s transcript from item `from` on that turns ran over (see
@@ -393,22 +441,10 @@ impl Workspace {
         let Some(live) = self.live.get(id) else {
             return vec![];
         };
-        let taking: HashSet<&str> = live
-            .git_jobs
-            .iter()
-            .chain(live.git_running.as_ref())
-            .filter_map(|j| {
-                if let super::GitJob::Checkpoint { item, .. } = j {
-                    Some(item.as_str())
-                } else {
-                    None
-                }
-            })
-            .collect();
         stretches(&live.items, from, |pos| {
             live.items
                 .id_at(pos)
-                .is_some_and(|i| live.checkpointed.contains(i) || taking.contains(i))
+                .is_some_and(|i| live.checkpointed.contains(i) || live.taking_checkpoint(i))
         })
     }
 
@@ -554,23 +590,28 @@ pub fn stretches(
     out
 }
 
+/// What `item` says it edited or deleted, if it did: a path, or several with ", " between them
+/// (which a file's name can have in it too).
+pub fn edited(item: &Item) -> Option<&str> {
+    let Item::Tool {
+        title,
+        detail,
+        status,
+        ..
+    } = item
+    else {
+        return None;
+    };
+    (!status.fell_short() && (tool_kind(title) == ToolKind::Edit || title == "Delete"))
+        .then_some(detail.trim())
+        .filter(|d| !d.is_empty())
+}
+
 /// The files the agent's edit tools named in `items` (not failed or denied), as it gave them:
 /// absolute, or relative to the thread's folder.
 pub fn edited_paths(items: &[Item]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
-    for item in items {
-        let Item::Tool {
-            title,
-            detail,
-            status,
-            ..
-        } = item
-        else {
-            continue;
-        };
-        if status.fell_short() || (tool_kind(title) != ToolKind::Edit && title != "Delete") {
-            continue;
-        }
+    for detail in items.iter().filter_map(edited) {
         for p in detail.split(", ").map(str::trim).filter(|p| !p.is_empty()) {
             if !out.iter().any(|o| o == p) {
                 out.push(p.to_string());
@@ -578,6 +619,23 @@ pub fn edited_paths(items: &[Item]) -> Vec<String> {
         }
     }
     out
+}
+
+/// The files the agent edited in the turn message `item` started, as far as it has come (or to
+/// its end); `None` when it started none or none were.
+pub(super) fn edited_since(items: &Transcript, item: &str) -> Option<Vec<String>> {
+    let start = items.position(item)?;
+    if !matches!(items[start], Item::User { .. }) {
+        return None;
+    }
+    let turn = &items[start + 1..];
+    let end = turn.iter().position(ends_turn).unwrap_or(turn.len());
+    Some(edited_paths(&turn[..end])).filter(|e| !e.is_empty())
+}
+
+/// Whether `file` is the change to `path` (relative to the repository's top folder).
+fn names(file: &FileChange, path: &str) -> bool {
+    file.path == path || matches!(&file.status, FileStatus::Renamed { from } if from == path)
 }
 
 /// What a rewind puts back: for each turn it takes back, the checkpoints it ran between (by item),
@@ -637,8 +695,8 @@ impl TurnSpans {
 /// repository's top folder `top`; `None` outside it, where there's nothing to put back.
 fn in_repo_path(path: &str, cwd: &Path, top: &Path) -> Option<String> {
     let path = cwd.join(path);
-    // Agents and git may name the same folder through a link (`/var`, `/private/var`): the
-    // deepest folder above the file that's there says where it really is.
+    // Agents and git may name the same folder through a link (`/var`, `/private/var`) or a short
+    // name (`RUNNER~1`): the deepest folder above the file that's there says where it really is.
     let rel = path
         .strip_prefix(top)
         .ok()
@@ -646,7 +704,7 @@ fn in_repo_path(path: &str, cwd: &Path, top: &Path) -> Option<String> {
         .or_else(|| {
             let (dir, rest) = path.ancestors().skip(1).find_map(|a| {
                 Some((
-                    std::fs::canonicalize(a).ok()?,
+                    plain(&std::fs::canonicalize(a).ok()?),
                     path.strip_prefix(a).ok()?.to_path_buf(),
                 ))
             })?;

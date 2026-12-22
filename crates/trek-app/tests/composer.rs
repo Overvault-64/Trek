@@ -771,7 +771,7 @@ fn confirming_dictation_commits_the_text() {
         assert_eq!(voice_phase(&trek, cx), Phase::Idle);
         assert_eq!(
             trek.composer_text(cx),
-            "Note: make the buttons bigger, but keep the padding."
+            "Note: Make the buttons bigger, but keep the padding."
         );
         assert!(
             trek.visible(cx, "send") && !trek.visible(cx, "voice-row"),
@@ -780,7 +780,7 @@ fn confirming_dictation_commits_the_text() {
         trek.type_text(cx, " Thanks");
         assert_eq!(
             trek.composer_text(cx),
-            "Note: make the buttons bigger, but keep the padding. Thanks",
+            "Note: Make the buttons bigger, but keep the padding. Thanks",
             "the caret is after the words"
         );
 
@@ -793,7 +793,7 @@ fn confirming_dictation_commits_the_text() {
         assert_eq!(voice_phase(&trek, cx), Phase::Finishing);
         cx.executor().advance_clock(GRACE);
         trek.render(cx);
-        assert_eq!(trek.composer_text(cx), "all right");
+        assert_eq!(trek.composer_text(cx), "All right");
         assert_eq!(voice_phase(&trek, cx), Phase::Idle);
     });
 }
@@ -862,6 +862,24 @@ fn waveform_levels_rise_fast_and_fall_slowly() {
         levels.push(0.5);
     }
     assert_eq!(levels.bars().len(), KEPT, "the history is capped");
+    // A quiet voice, an ordinary one and a loud one look it, and a fan is the room, not speech.
+    let peak = |room: f32, voice: f32| {
+        let mut l = Levels::default();
+        for i in 0..200 {
+            l.push(if i % 10 < 5 { voice } else { room });
+        }
+        l.bars().rev().take(20).fold(0., f32::max)
+    };
+    let (soft, usual, loud) = (peak(0.05, 0.3), peak(0.05, 0.5), peak(0.05, 0.85));
+    assert!(soft > 0.3 && soft < 0.5, "{soft}");
+    assert!(usual > soft + 0.15 && usual < loud - 0.15, "{usual}");
+    assert!(loud > 0.85, "{loud}");
+    let mut fan = Levels::default();
+    for _ in 0..600 {
+        fan.push(0.3);
+    }
+    let last = fan.bars().last().unwrap();
+    assert!(last < 0.15, "a steady hum settles to dots: {last}");
     assert_eq!(loudness_db(-160.), 0.);
     assert_eq!(loudness_db(0.), 1.);
     assert_eq!(loudness_db(f32::NEG_INFINITY), 0.);
@@ -928,7 +946,8 @@ fn the_voice_toolbar_moves_through_its_states() {
         v.step(Event::GraceOver),
         Effect {
             end: true,
-            commit: Some("there you".into()),
+            commit: Some("There you".into()),
+            heard: Some("there you".into()),
             ..Default::default()
         }
     );
@@ -985,7 +1004,7 @@ fn the_voice_toolbar_moves_through_its_states() {
     v.step(started(true));
     v.step(Event::Partial("half a thought".into()));
     let e = v.step(Event::Background);
-    assert_eq!((e.end, e.commit.as_deref()), (true, Some("half a thought")));
+    assert_eq!((e.end, e.commit.as_deref()), (true, Some("Half a thought")));
     assert!(e.toast.is_some_and(|t| t.contains("background")));
     v.step(Event::Mic);
     v.step(started(true));
@@ -1005,7 +1024,8 @@ fn the_voice_toolbar_moves_through_its_states() {
         v.step(Event::Failed("No speech detected".into())),
         Effect {
             end: true,
-            commit: Some("ship it".into()),
+            commit: Some("Ship it".into()),
+            heard: Some("ship it".into()),
             ..Default::default()
         }
     );
@@ -1023,7 +1043,8 @@ fn the_voice_toolbar_moves_through_its_states() {
         v.step(Event::Final("from the file".into())),
         Effect {
             end: true,
-            commit: Some("from the file".into()),
+            commit: Some("From the file.".into()),
+            heard: Some("from the file".into()),
             ..Default::default()
         }
     );
@@ -1095,8 +1116,8 @@ fn the_voice_toolbar_moves_through_its_states() {
         value: "ab".into(),
         cursor: 1,
     });
-    v.step(Event::Partial(" x ".into()));
-    assert_eq!(v.preview(), ("a x b".to_string(), 2..3));
+    v.step(Event::Partial(" the ".into()));
+    assert_eq!(v.preview(), ("a the b".to_string(), 2..5));
 }
 
 /// Every toast's message, in order.
@@ -1131,11 +1152,11 @@ fn the_mic_opens_a_take_and_puts_in_what_it_heard() {
         trek.render(cx);
         assert_eq!(
             voice_preview(&trek, cx),
-            ("Note: make the buttons".to_string(), 6..22)
+            ("Note: Make the buttons".to_string(), 6..22)
         );
         dictation.hear(Heard::Partial("make the buttons bigger".into()));
         trek.render(cx);
-        assert_eq!(voice_preview(&trek, cx).0, "Note: make the buttons bigger");
+        assert_eq!(voice_preview(&trek, cx).0, "Note: Make the buttons bigger");
         assert_eq!(trek.composer_text(cx), "Note:", "nothing typed until ✓");
 
         trek.click(cx, "voice-confirm");
@@ -1224,6 +1245,362 @@ fn a_long_take_keeps_every_sentence_across_pauses() {
             "✕ drops the whole take"
         );
         assert!(!dictation.mic_open());
+    });
+}
+
+/// What goes in is what was said as it would be written, and undo brings the words back as they
+/// were heard, then takes them out.
+#[test]
+fn undo_brings_back_the_words_as_they_were_heard() {
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        trek.type_text(cx, "Note:");
+        trek.click(cx, "dictate");
+        let heard = "Um, make it red. Scratch that. Make it blue.";
+        dictation.hear(Heard::Partial(heard.into()));
+        trek.render(cx);
+        assert_eq!(voice_preview(&trek, cx).0, "Note: Make it blue.");
+        trek.click(cx, "voice-confirm");
+        dictation.hear(Heard::Final(heard.into()));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Note: Make it blue.");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), format!("Note: {heard}"));
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "Note:");
+    });
+}
+
+/// `text` as Apple's recognizers are heard, each `|` a pause of 0.7 s.
+fn paused(text: &str) -> trek_app::dictate::said::Said {
+    let mut said = trek_app::dictate::said::Said::default();
+    let mut pauses = Vec::new();
+    for (i, part) in text.split(" | ").enumerate() {
+        if i > 0 {
+            said.text.push(' ');
+            pauses.push((said.text.len(), 0.7));
+        }
+        said.text.push_str(part);
+    }
+    said.pauses = Some(pauses);
+    said
+}
+
+/// Say `text` with the mic's own button and be quiet: a take that asks to be sent ends by itself.
+fn say(
+    trek: &Trek,
+    cx: &mut gpui_kit::TestAppContext,
+    dictation: &trek_app::dictate::fake::Fake,
+    text: &str,
+) {
+    use trek_app::composer::voice::{Phase, TICK};
+    use trek_app::dictate::Heard;
+    let quiet = |cx: &mut gpui_kit::TestAppContext| {
+        for _ in 0..40 {
+            cx.executor().advance_clock(TICK);
+            cx.run_until_parked();
+        }
+    };
+    trek.click(cx, "dictate");
+    dictation.hear(Heard::Partial(paused(text)));
+    trek.render(cx);
+    // Still talking: nothing happens.
+    dictation.set_level(0.8);
+    quiet(cx);
+    assert_eq!(voice_phase(trek, cx), Phase::Listening);
+    dictation.set_level(0.);
+    quiet(cx);
+}
+
+/// The user's messages in a thread.
+fn sent(trek: &Trek, cx: &gpui_kit::TestAppContext, id: &str) -> Vec<String> {
+    trek.items(cx, id)
+        .into_iter()
+        .filter_map(|i| match i {
+            trek_core::store::Item::User { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// "Send it" after a finished sentence and a pause sends the message to the thread it was said
+/// in: the take ends once it's quiet, the text goes in, and it's sent after a wait in which esc,
+/// typing, or a click in the text keeps it.
+#[test]
+fn send_it_sends_after_a_wait_that_can_be_stopped() {
+    use trek_app::composer::voice::{Phase, SENDING};
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        in_front(&trek, cx);
+        let id = trek.quiet_thread(cx);
+        let ask = |cx: &mut gpui_kit::TestAppContext| {
+            say(&trek, cx, &dictation, "Fix the test. | Send it.");
+            assert_eq!(voice_preview(&trek, cx).0, "Fix the test.");
+            assert_eq!(
+                voice_phase(&trek, cx),
+                Phase::Finishing,
+                "it ends by itself"
+            );
+            dictation.hear(Heard::Final(paused("Fix the test. | Send it.")));
+            trek.render(cx);
+            assert_eq!(voice_phase(&trek, cx), Phase::Sending);
+            assert_eq!(trek.composer_text(cx), "Fix the test.");
+            assert!(!dictation.mic_open());
+        };
+        let empty = |cx: &mut gpui_kit::TestAppContext| {
+            for _ in 0..8 {
+                trek.press(cx, "secondary-z");
+            }
+            assert_eq!(trek.composer_text(cx), "");
+        };
+        ask(cx);
+        trek.press(cx, "escape");
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test.", "esc keeps it");
+        empty(cx);
+
+        ask(cx);
+        trek.type_text(cx, " Thanks");
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test. Thanks");
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle, "so does typing");
+        empty(cx);
+
+        ask(cx);
+        trek.click(cx, "composer-text");
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle, "so does a click");
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test.");
+        empty(cx);
+        assert!(sent(&trek, cx, &id).is_empty());
+
+        ask(cx);
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+        assert_eq!(trek.composer_text(cx), "", "it went");
+        assert_eq!(trek.thread_id(cx), id);
+        assert_eq!(sent(&trek, cx, &id), ["Fix the test."]);
+    });
+}
+
+/// Another thread, or the window behind others, while the wait runs: nothing goes anywhere, and
+/// the words stay where they were said.
+#[test]
+fn send_it_sends_nothing_once_nobody_is_looking() {
+    use trek_app::composer::voice::{Phase, SENDING};
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        in_front(&trek, cx);
+        let said = "Fix the test. | Send it.";
+        let behind = |cx: &mut gpui_kit::TestAppContext| {
+            gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
+            cx.run_until_parked();
+        };
+
+        let a = trek.quiet_thread(cx);
+        say(&trek, cx, &dictation, said);
+        dictation.hear(Heard::Final(paused(said)));
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Sending);
+        let b = trek.quiet_thread(cx);
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert!(sent(&trek, cx, &a).is_empty() && sent(&trek, cx, &b).is_empty());
+        assert_eq!(trek.composer_text(cx), "", "nothing follows into another");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(a.clone()), cx));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test.");
+
+        // Hidden during the wait.
+        let c = trek.quiet_thread(cx);
+        say(&trek, cx, &dictation, said);
+        dictation.hear(Heard::Final(paused(said)));
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Sending);
+        behind(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test.");
+        assert!(sent(&trek, cx, &c).is_empty());
+
+        // Hidden while the text settled, and back before it had: no wait even starts.
+        in_front(&trek, cx);
+        let d = trek.quiet_thread(cx);
+        say(&trek, cx, &dictation, said);
+        assert_eq!(voice_phase(&trek, cx), Phase::Finishing);
+        behind(cx);
+        in_front(&trek, cx);
+        dictation.hear(Heard::Final(paused(said)));
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test.");
+        assert!(sent(&trek, cx, &d).is_empty());
+    });
+}
+
+/// Sending an older message that's being changed takes the conversation back to it: only a press
+/// does that. And what's typed counts: "but don't" holds back what's said after it.
+#[test]
+fn send_it_is_words_where_sending_would_surprise() {
+    use trek_app::composer::voice::{Phase, SENDING};
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        in_front(&trek, cx);
+        let id = trek.quiet_thread(cx);
+        let composer = cx.read(|cx| trek.root.read(cx).composer.clone());
+        trek.window(cx, |window, cx| {
+            composer.update(cx, |c, cx| {
+                c.compose(&id, "Old words.", &[], Some("u1".into()), window, cx)
+            })
+        });
+        let finish = |cx: &mut gpui_kit::TestAppContext, said: &str| {
+            trek.click(cx, "voice-confirm");
+            dictation.hear(Heard::Final(paused(said)));
+            trek.render(cx);
+            assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+            cx.executor().advance_clock(SENDING);
+            trek.render(cx);
+            assert!(sent(&trek, cx, &id).is_empty());
+        };
+        let said = "Fix the test. | Send it.";
+        say(&trek, cx, &dictation, said);
+        finish(cx, said);
+        assert_eq!(trek.composer_text(cx), "Old words. Fix the test. Send it.");
+        trek.press(cx, "escape");
+
+        trek.type_text(cx, "Write the mail but don't");
+        let said = "Post it. | Send it.";
+        say(&trek, cx, &dictation, said);
+        finish(cx, said);
+        assert_eq!(
+            trek.composer_text(cx),
+            "Write the mail but don't Post it. Send it."
+        );
+    });
+}
+
+/// A take of only "send it" sends what's typed.
+#[test]
+fn send_it_alone_sends_what_is_typed() {
+    use trek_app::composer::voice::{Phase, SENDING};
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        in_front(&trek, cx);
+        let id = trek.quiet_thread(cx);
+        // Nothing to send: those are words.
+        trek.click(cx, "dictate");
+        dictation.hear(Heard::Final("Send it.".into()));
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+        assert_eq!(trek.composer_text(cx), "Send it.");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "");
+
+        trek.type_text(cx, "fix the test");
+        trek.click(cx, "dictate");
+        dictation.hear(Heard::Final("Send it.".into()));
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Sending);
+        assert_eq!(trek.composer_text(cx), "fix the test");
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(sent(&trek, cx, &id), ["fix the test"]);
+    });
+}
+
+/// What's typed stays when words are said with some of it selected, and undo gives back exactly
+/// what was there.
+#[test]
+fn dictating_with_a_selection_keeps_what_is_typed() {
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        for (select, raw, written) in [
+            (
+                "secondary-a",
+                "one two Um, and a half.",
+                "one two and a half.",
+            ),
+            (
+                "shift-left",
+                "one tw Um, and a half. o",
+                "one tw and a half o",
+            ),
+        ] {
+            trek.type_text(cx, "one two");
+            trek.press(cx, select);
+            trek.click(cx, "dictate");
+            dictation.hear(Heard::Final("Um, and a half.".into()));
+            trek.render(cx);
+            assert_eq!(trek.composer_text(cx), written);
+            trek.press(cx, "secondary-z");
+            assert_eq!(trek.composer_text(cx), raw);
+            trek.press(cx, "secondary-z");
+            assert_eq!(trek.composer_text(cx), "one two");
+            trek.press(cx, "secondary-a");
+            trek.press(cx, "backspace");
+        }
+    });
+}
+
+/// "Scratch that" can leave nothing of a take: undo still brings back what was said.
+#[test]
+fn a_take_scratched_to_nothing_can_be_undone() {
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        trek.type_text(cx, "Note:");
+        trek.click(cx, "dictate");
+        dictation.hear(Heard::Final(paused("Make it red. | Scratch that.")));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Note:");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "Note: Make it red. Scratch that.");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "Note:");
+    });
+}
+
+/// Dictation is told the project's names, and writes them as the project does.
+#[test]
+fn dictation_writes_the_projects_names() {
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        trek.type_text(cx, "About `ensure_permission`:");
+        trek.click(cx, "dictate");
+        let names = dictation.names();
+        assert!(names.exact("ensure_permission").is_some());
+        assert!(names.exact("usage").is_some(), "slash commands");
+        dictation.hear(Heard::Final(
+            "The ensure permission function is slow.".into(),
+        ));
+        trek.render(cx);
+        assert_eq!(
+            trek.composer_text(cx),
+            "About `ensure_permission`: The ensure_permission function is slow."
+        );
     });
 }
 
@@ -1445,7 +1822,7 @@ fn a_take_waiting_for_its_speech_model_shows_the_download() {
         assert!(!trek.visible(cx, "voice-preparing"));
         dictation.hear(Heard::Partial("make it so".into()));
         trek.render(cx);
-        assert_eq!(voice_preview(&trek, cx).0, "Note: make it so");
+        assert_eq!(voice_preview(&trek, cx).0, "Note: Make it so");
         assert_eq!(dictation.abandoned(), 1, "nothing more was given up");
     });
 }

@@ -90,6 +90,12 @@ struct CardWordsTests {
         #expect(DemoMac.card("pr-merged").chipParts == ("#128", "Merged"))
         #expect(DemoMac.card("pr-ready").readyDetail == "No conflicts · build (macos), build (windows) and clippy passed")
         #expect(DemoMac.card("pr-conflicted").conflictsTitle == "2 conflicts with main")
+        var cancelled = DemoMac.card("pr-checking")
+        cancelled.phase = .open
+        cancelled.step = "5 checks were cancelled"
+        #expect(cancelled.chipParts == ("#128", "Checks cancelled"))
+        cancelled.step = "1 of 5 checks failing: test"
+        #expect(cancelled.chipParts == ("#128", "Open"))
         var cleared = DemoMac.card("pr-resolving")
         cleared.conflicts = []
         #expect(cleared.conflictsTitle == "Conflicts resolved")

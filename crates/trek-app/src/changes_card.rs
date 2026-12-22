@@ -21,8 +21,9 @@ pub struct Actions {
     /// Show the turn's diff in the Git tool, a file's open; `None` when there's none to show
     /// (counted without git, or no Git tool in this window). Review shows it all.
     pub view_diff: Option<Rc<dyn Fn(Option<String>, &mut Window, &mut App)>>,
-    /// A file clicked when there's no diff to show: show it in Finder.
-    pub reveal: Rc<dyn Fn(&FileChange, &mut Window, &mut App)>,
+    /// A file clicked when there's no diff to show: show it in Finder. `None` when the files are
+    /// on another machine: its rows only say what changed.
+    pub reveal: Option<Rc<dyn Fn(&FileChange, &mut Window, &mut App)>>,
     /// Undo the turn; asks the same confirmation the turn-end controls do. `None` when the turn
     /// can't be taken back (one the agent started itself, or a turn still running).
     pub undo: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
@@ -237,7 +238,12 @@ fn file_row(ix: usize, i: usize, f: &FileChange, actions: &Actions, cx: &App) ->
     } else {
         div().into_any_element()
     };
+    let clicks = actions.view_diff.is_some() || actions.reveal.is_some();
     let tip: SharedString = match (&f.status, actions.view_diff.is_some()) {
+        (FileStatus::Renamed { from }, false) if !clicks => {
+            format!("{} · renamed from {from}", f.path).into()
+        }
+        _ if !clicks => f.path.clone().into(),
         (FileStatus::Renamed { from }, true) => {
             format!("{} · renamed from {from}\nShow the diff", f.path).into()
         }
@@ -253,12 +259,15 @@ fn file_row(ix: usize, i: usize, f: &FileChange, actions: &Actions, cx: &App) ->
         .h(px(28.))
         .rounded(px(fluent::control(radius::CONTROL)))
         .text_size(px(text::BODY))
-        .cursor_pointer()
-        .hover(|s| s.bg(theme.foreground.opacity(0.045)))
         .tip(tip.clone())
-        .on_click(move |_, window, cx| match &view {
-            Some(view) => view(Some(file.path.clone()), window, cx),
-            None => reveal(&file, window, cx),
+        .when(clicks, |el| {
+            el.cursor_pointer()
+                .hover(|s| s.bg(theme.foreground.opacity(0.045)))
+                .on_click(move |_, window, cx| match (&view, &reveal) {
+                    (Some(view), _) => view(Some(file.path.clone()), window, cx),
+                    (None, Some(reveal)) => reveal(&file, window, cx),
+                    (None, None) => {}
+                })
         })
         .child(
             div()

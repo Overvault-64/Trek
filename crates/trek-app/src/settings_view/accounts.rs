@@ -1,7 +1,7 @@
 //! Settings › Agents & Subscriptions: an agent's accounts beyond its normal login, each a row under
 //! the agent's own, with its sign-in, name and removal (`workspace::accounts`).
 
-use super::{SettingsView, is_started};
+use super::SettingsView;
 use crate::palette;
 use crate::scale::text;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -114,11 +114,7 @@ impl SettingsView {
             line
         };
         let needs_login = !signed_in && !ws.account_checking(&id);
-        // A login that took stops being waited on once the account is signed in.
-        if signed_in {
-            self.signing_in_agents.borrow_mut().remove(&id);
-        }
-        let signing = is_started(&self.signing_in_agents, &id);
+        let signing = needs_login && ws.login_open(&id, None);
         let muted = cx.theme().muted_foreground;
         let tone = palette::caution(cx);
         let name = match self.renaming.as_ref().filter(|r| r.id == id) {
@@ -157,9 +153,10 @@ impl SettingsView {
                 .loading(signing)
                 .label(if signing { "Signing in…" } else { "Sign in" })
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    Self::start(&this.signing_in_agents, id.clone(), cx);
-                    this.workspace
-                        .update(cx, |ws, cx| ws.sign_in_account(&id, cx));
+                    this.workspace.update(cx, |ws, cx| {
+                        ws.login_opened(&id, cx);
+                        ws.sign_in_account(&id, cx)
+                    });
                 }))
         });
         let me = cx.entity().downgrade();

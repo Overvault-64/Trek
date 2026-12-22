@@ -65,11 +65,11 @@ fn the_estimate_follows_usage_and_survives_a_relaunch() {
         // Nothing spent yet, nothing shown.
         assert!(!trek.visible(cx, "cost-estimate"));
         // The mock's turn on Claude Sonnet 5.5, billed per token: 2,400 × $2 + 1,850 × $10 +
-        // 182,000 × $0.20 + 12,600 × $4 (1-hour cache writes), per million.
+        // 182,000 × $0.10 + 12,600 × $4 (1-hour cache writes), per million.
         let id = trek.send(cx, "mock:cost");
         trek.wait_done(cx, &id, RunState::Idle).await;
         trek.render(cx);
-        assert_eq!(label(&trek, cx, &id).as_deref(), Some("$0.11"));
+        assert_eq!(label(&trek, cx, &id).as_deref(), Some("$0.09"));
         assert!(trek.visible(cx, "cost-estimate"));
         // Beside it, the cache's share of the prompt: 182,000 of 197,000 tokens.
         assert_eq!(
@@ -93,7 +93,7 @@ fn the_estimate_follows_usage_and_survives_a_relaunch() {
         });
         assert_eq!(
             label(&trek, cx, &id).as_deref(),
-            Some("≈ $0.11 at API prices · included in plan")
+            Some("≈ $0.09 at API prices · included in plan")
         );
         // Streaming text changes nothing; the next usage report does.
         trek.update(cx, |ws, cx| {
@@ -101,7 +101,7 @@ fn the_estimate_follows_usage_and_survives_a_relaunch() {
         });
         assert_eq!(
             label(&trek, cx, &id).as_deref(),
-            Some("≈ $0.11 at API prices · included in plan")
+            Some("≈ $0.09 at API prices · included in plan")
         );
         let tokens = TokenUsage {
             input: 1_000,
@@ -122,7 +122,7 @@ fn the_estimate_follows_usage_and_survives_a_relaunch() {
         });
         assert_eq!(
             label(&trek, cx, &id).as_deref(),
-            Some("≈ $1.11 at API prices · included in plan")
+            Some("≈ $1.09 at API prices · included in plan")
         );
         // A consult under it adds its share.
         let child = trek.update(cx, |ws, cx| {
@@ -160,7 +160,7 @@ fn the_estimate_follows_usage_and_survives_a_relaunch() {
         });
         assert_eq!(
             label(&trek, cx, &id).as_deref(),
-            Some("≈ $1.14 at API prices · included in plan"),
+            Some("≈ $1.12 at API prices · included in plan"),
             "+ 100,000 × $0.20 + 10,000 × $1.20 per million"
         );
         let b = trek
@@ -190,7 +190,7 @@ fn the_estimate_follows_usage_and_survives_a_relaunch() {
         trek.render(cx);
         let spend = trek.read(cx, |ws, _| ws.spend_of(&id));
         assert!(
-            (spend.own.usd() + spend.subs.usd() - 1.1421).abs() < 1e-9,
+            (spend.own.usd() + spend.subs.usd() - 1.1239).abs() < 1e-9,
             "{spend:?}"
         );
         assert_eq!(spend.sub_threads, 1);
@@ -207,7 +207,7 @@ fn the_estimate_follows_usage_and_survives_a_relaunch() {
         trek.render(cx);
         assert_eq!(
             label(&trek, cx, &id).as_deref(),
-            Some("≈ $1.14 at API prices · included in plan")
+            Some("≈ $1.12 at API prices · included in plan")
         );
         assert!(trek.visible(cx, "cost-estimate"));
         let _ = std::fs::remove_dir_all(dir);

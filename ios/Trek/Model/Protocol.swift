@@ -458,6 +458,12 @@ nonisolated struct AgentOption: Codable, Identifiable, Hashable {
     /// As `AgentRef.logo`.
     var logo: String? = nil
     var icon: String? = nil
+    /// Which account it is, on this phone, where it has several of the same service
+    /// (`PhoneAccounts.swift`). A computer sends none.
+    var account: String? = nil
+    /// Nobody chose it for new threads (the account that was has ended): it's there to pick, and
+    /// nothing starts on it by itself.
+    var unchosen = false
     var id: String { key }
     var ref: AgentRef { AgentRef(key: key, name: name, logo: logo, icon: icon) }
 
@@ -474,8 +480,9 @@ nonisolated struct AgentOption: Codable, Identifiable, Hashable {
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
     }
 
-    init(key: String, name: String, defaultModel: String?, models: [ModelOption], logo: String? = nil, icon: String? = nil) {
+    init(key: String, name: String, defaultModel: String?, models: [ModelOption], logo: String? = nil, icon: String? = nil, account: String? = nil) {
         (self.key, self.name, self.defaultModel, self.models, self.logo, self.icon) = (key, name, defaultModel, models, logo, icon)
+        self.account = account
     }
 }
 
@@ -1208,6 +1215,8 @@ nonisolated enum ClientMessage {
     /// Every listed server to add.
     case connectionCatalog
     case connectionAction(ConnectionAction)
+    /// Open `agent`'s own sign-in on the computer (`agent_sign_in`): acked once it's open there.
+    case agentSignIn(agent: String)
     /// A connection's sign-in on this device (ConnectionSignIn.swift).
     case phoneSignIn(PhoneSignInStep)
     /// A listed server's logo, a bot's picture, one of Trek's characters (`icon`).
@@ -1337,6 +1346,8 @@ nonisolated enum ClientMessage {
             o = transcriptParityJSON
         case .holdSwitch, .switchPreview, .rules, .ruleAction, .ruleTest, .alwaysAllow, .setViewed:
             o = barsJSON
+        case .agentSignIn(let agent):
+            o = ["type": "agent_sign_in", "agent": agent]
         case .bots, .botAction, .botCheck, .botAdd, .botHire, .connections, .connectionCatalog, .connectionAction,
              .phoneSignIn, .integrationIcon:
             o = integrationsJSON

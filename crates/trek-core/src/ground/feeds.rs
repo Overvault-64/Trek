@@ -4,7 +4,7 @@
 //! owner gave it.
 //!
 //! Trek reminds the owner itself of what's due: a week, two days and the evening before
-//! (docs/ground-worker.md, "School"). The words on a reminder are the feed's, shown to the owner
+//! (docs/ground-worker.md, "Calendar feeds"). The words on a reminder are the feed's, shown to the owner
 //! and to no agent.
 
 use super::ics;

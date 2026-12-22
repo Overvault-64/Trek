@@ -267,6 +267,15 @@ class Gate(unittest.TestCase):
         self.gh.run(7, self.head, 'pull_request', rec=record(7, self.head, self.repo.tree(self.tested), scope='trek-app'))
         self.assertEqual(self.judge(landed), (False, False))
 
+    def test_a_linux_only_run_never_counts(self):
+        # The label ci:linux: green, with a record naming this very tree, and still not proof.
+        landed = self.landed_on_unmoved_main()
+        self.gh.run(7, self.head, 'pull_request', rec=record(7, self.head, self.repo.tree(self.tested), scope='linux'))
+        self.assertEqual(self.judge(landed), (False, False))
+        saying = gate.record_says(record(7, self.head, 'x', scope='linux'), {'id': 7, 'event': 'pull_request', 'head_sha': self.head}, 'x')
+        self.assertIn('Linux-only', saying)
+        self.assertIn('never proof', saying)
+
     def test_a_record_of_another_run_or_head_does_not_count(self):
         landed = self.landed_on_unmoved_main()
         tree = self.repo.tree(self.tested)

@@ -105,11 +105,12 @@ struct ThreadSettingsBar: View {
             picking = true
         } label: {
             chip {
-                ModelChipLabel(agentKey: thread.agent.key, agentLogo: thread.agent.logo, model: modelName, effort: effort ? thread.effort : nil)
+                ModelChipLabel(agentKey: thread.agent.key, agentLogo: thread.agent.logo, model: modelName,
+                               account: effort ? agent?.account : nil, effort: effort ? thread.effort : nil)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Model: \(modelName)\(thread.effort.map { ", effort \(Effort.label($0))" } ?? "")")
+        .accessibilityLabel("Model: \(modelName)\(agent?.account.map { ", account \($0)" } ?? "")\(thread.effort.map { ", effort \(Effort.label($0))" } ?? "")")
     }
 
     private func accessChip(label: String?) -> some View {

@@ -637,6 +637,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS told_notes (thread_id TEXT PRIMARY KEY, notes TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS reviews (thread_id TEXT PRIMARY KEY, data TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS review_notes (thread_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS machine_starts (thread_id TEXT PRIMARY KEY, data TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS ide_chats (root TEXT PRIMARY KEY, data TEXT NOT NULL);",
     )?;
     let stop_reasons_added = usage::migrate(conn)?;
@@ -1212,6 +1213,11 @@ impl Store {
         )?;
         c.execute(
             "UPDATE retired_sessions SET thread_id = ?2 WHERE thread_id = ?1",
+            params![gone, into],
+        )?;
+        // What came with it from another computer (that computer's rules) holds for it still.
+        c.execute(
+            "INSERT OR IGNORE INTO machine_starts (thread_id, data) SELECT ?2, data FROM machine_starts WHERE thread_id = ?1",
             params![gone, into],
         )?;
         for table in [
@@ -1989,6 +1995,49 @@ impl Store {
                     params![key, d],
                 )?,
                 None => c.execute("DELETE FROM review_notes WHERE thread_id = ?1", [key])?,
+            };
+            Ok(())
+        })
+    }
+
+    /// Threads another computer's agent started here, with what came with each (the app's own
+    /// data: how deep in that agent's chain of started threads, and that computer's rules). Kept
+    /// when the thread is deleted: threads it started or handed off to still hold to them.
+    pub fn machine_starts(&self) -> Result<Vec<(String, String)>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT thread_id, data FROM machine_starts")?;
+            let rows = st
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// What came with thread `thread_id` from another computer's agent, if anything did.
+    pub fn machine_start(&self, thread_id: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            Ok(c.query_row(
+                "SELECT data FROM machine_starts WHERE thread_id = ?1",
+                [thread_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+    }
+
+    /// Keep what came with thread `thread_id` from another computer's agent (`data`, the app's
+    /// own), or forget it with `None`.
+    pub fn set_machine_start(&self, thread_id: &str, data: Option<&str>) -> Result<()> {
+        self.with(|c| {
+            match data {
+                Some(d) => c.execute(
+                    "INSERT OR REPLACE INTO machine_starts (thread_id, data) VALUES (?1, ?2)",
+                    params![thread_id, d],
+                )?,
+                None => c.execute(
+                    "DELETE FROM machine_starts WHERE thread_id = ?1",
+                    [thread_id],
+                )?,
             };
             Ok(())
         })

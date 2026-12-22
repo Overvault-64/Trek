@@ -28,9 +28,24 @@ pub(crate) struct NodeRenderOptions {
     pub(crate) list_start: Option<u32>,
     pub(crate) depth: usize,
     pub(crate) is_last: bool,
+    /// Trek: where the block sits, all the way from the document's root: see [`place_in`].
+    pub(crate) place: u64,
+}
+
+/// Trek: the place of the child at `ix` of what sits at `place`. A block from HTML has no position
+/// in the source, so this is what tells it from the others in the document, its own siblings and
+/// those on other levels, from one frame to the next.
+pub(crate) fn place_in(place: u64, ix: usize) -> u64 {
+    (place.wrapping_add(ix as u64 + 1)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
 impl NodeRenderOptions {
+    /// Trek: these options for the child at `ix`.
+    pub(crate) fn inside(mut self, ix: usize) -> Self {
+        self.place = place_in(self.place, ix);
+        self
+    }
+
     pub(crate) fn is_last(mut self, is_last: bool) -> Self {
         self.is_last = is_last;
         self
@@ -201,7 +216,7 @@ impl ParsedDocument {
                     NodeRenderOptions {
                         ix,
                         is_last,
-                        ..Default::default()
+                        ..NodeRenderOptions::default().inside(ix)
                     },
                     node_cx,
                     window,
@@ -231,7 +246,7 @@ impl ParsedDocument {
                             NodeRenderOptions {
                                 ix,
                                 is_last,
-                                ..options
+                                ..options.inside(ix)
                             },
                             &node_cx,
                             window,

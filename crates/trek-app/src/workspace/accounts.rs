@@ -4,6 +4,7 @@
 //! an account here: it's `Thread::account == None`, and `agent_status` keeps what it says, so
 //! nothing changes for anyone who adds none.
 
+use super::limits::login_key;
 use super::usage::{GROK_READ_EVERY_MS, READ_EVERY_MS, Snapshot, UsageRow};
 use super::{Scope, Workspace, WorkspaceEvent};
 use gpui_kit::Context;
@@ -13,6 +14,7 @@ use std::rc::Rc;
 use trek_agents::{AgentStatus, LimitScope, UsageLimit};
 use trek_core::AgentId;
 use trek_core::accounts::Account;
+use trek_core::store::Thread;
 
 /// What the picker and the limit bar call the user's normal login once there are others.
 pub const DEFAULT_LABEL: &str = "Default";
@@ -25,6 +27,13 @@ const LIMITED_FOR_MS: i64 = 60 * 60_000;
 pub type AccountFetch =
     Rc<dyn Fn(&Account, &Path) -> async_channel::Receiver<Result<AgentStatus, String>>>;
 
+/// The limit an account met, as the thread it stopped said.
+struct Limited {
+    since: i64,
+    until: i64,
+    scope: LimitScope,
+}
+
 /// What accounts have said, by account id. The user's normal login has `agent_status` for this.
 #[derive(Default)]
 pub struct AccountState {
@@ -34,8 +43,8 @@ pub struct AccountState {
     fetched: HashMap<String, i64>,
     inflight: HashSet<String>,
     /// The accounts a limit stopped a thread on (the normal login by its agent's key), and until
-    /// when: not offered to go on with until then, whatever their last reading says.
-    limited: HashMap<String, i64>,
+    /// when: not offered to go on with until then, unless a reading since shows that limit reset.
+    limited: HashMap<String, Limited>,
     pub fetch: Option<AccountFetch>,
 }
 
@@ -298,6 +307,7 @@ impl Workspace {
             .find(|a| a.login_command().as_deref() == Some(command))
             .map(|a| a.id.clone());
         if let Some(id) = signed_in {
+            self.login_over(Some(&id));
             self.fetch_account(&id, true, cx);
         }
     }
@@ -420,7 +430,7 @@ impl Workspace {
                 .recv()
                 .await
                 .unwrap_or_else(|_| Err("the read was dropped".into()));
-            let _ = this.update(cx, |this, cx| this.account_read(&id, res, cx));
+            let _ = this.update(cx, |this, cx| this.account_read(&id, res, now, cx));
         });
         self.keep(task);
         cx.notify();
@@ -428,7 +438,13 @@ impl Workspace {
 
     /// An account said what its usage is (or failed to): the card and the limits Trek keeps to
     /// follow, and what it said is kept for the next launch.
-    fn account_read(&mut self, id: &str, res: Result<AgentStatus, String>, cx: &mut Context<Self>) {
+    fn account_read(
+        &mut self,
+        id: &str,
+        res: Result<AgentStatus, String>,
+        asked: i64,
+        cx: &mut Context<Self>,
+    ) {
         self.accounts.inflight.remove(id);
         let Some(agent) = self.account(id).map(Account::agent) else {
             return;
@@ -442,7 +458,9 @@ impl Workspace {
                     self.accounts.cached.insert(id.to_string(), snapshot);
                     self.save_account_snapshots(cx);
                 }
+                // A late answer has no windows: no word on them, and `limits_read` leaves it at that.
                 self.accounts.status.insert(id.to_string(), st);
+                self.limits_read(&agent, Some(id), asked, cx);
             }
             Err(e) => {
                 self.accounts
@@ -523,7 +541,7 @@ impl Workspace {
                 .accounts
                 .limited
                 .get(account.unwrap_or(&t.agent.key()))
-                .is_some_and(|until| *until > now)
+                .is_some_and(|l| l.until > now)
             {
                 return None;
             }
@@ -559,19 +577,44 @@ impl Workspace {
             .map(|(c, _)| c)
     }
 
-    /// A limit stopped a turn on `account` of `agent`: it isn't offered as a way on until `resets_at`.
+    /// A limit in `scope` stopped a turn of `t`: its account isn't offered as a way on until
+    /// `resets_at`.
     pub(super) fn note_account_limited(
+        &mut self,
+        t: &Thread,
+        scope: &LimitScope,
+        resets_at: Option<i64>,
+    ) {
+        if !self.has_accounts(&t.agent) {
+            return;
+        }
+        let since = self.now();
+        let limited = Limited {
+            since,
+            until: resets_at.unwrap_or(since + LIMITED_FOR_MS),
+            scope: scope.clone(),
+        };
+        let key = login_key(&t.agent, t.account.as_deref());
+        self.accounts.limited.insert(key, limited);
+    }
+
+    /// `said`, windows of `account` of `agent` as they stood at `asked`: it's offered again if
+    /// they show the limit it met has reset.
+    pub(super) fn note_account_reset(
         &mut self,
         agent: &AgentId,
         account: Option<&str>,
-        resets_at: Option<i64>,
+        said: &[UsageLimit],
+        asked: i64,
     ) {
-        if !self.has_accounts(agent) {
-            return;
+        let key = login_key(agent, account);
+        let reset = self.accounts.limited.get(&key).is_some_and(|l| {
+            let below = trek_core::limit::RESET_BELOW;
+            asked > l.since && trek_agents::limits::shows_room(said, &l.scope, below)
+        });
+        if reset {
+            self.accounts.limited.remove(&key);
         }
-        let until = resets_at.unwrap_or_else(|| self.now() + LIMITED_FOR_MS);
-        let key = account.map_or_else(|| agent.key(), str::to_string);
-        self.accounts.limited.insert(key, until);
     }
 
     /// "Continue on <account>": `id` moves there and carries on now, in a new session started from

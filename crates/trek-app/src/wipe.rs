@@ -301,6 +301,14 @@ fn named_secrets(s: &trek_core::settings::Settings) -> Vec<String> {
         .iter()
         .map(|p| p.id.to_string())
         .collect();
+    // The keys of the endpoints the user added: under the id and the place it answers, and under
+    // the bare id too, where an earlier build saved them.
+    for e in &s.custom_endpoints {
+        let address = trek_core::custom_endpoint::normalize(&e.base_url)
+            .unwrap_or_else(|_| e.base_url.clone());
+        named.push(trek_core::custom_endpoint::key_account(&e.id, &address));
+        named.push(e.id.clone());
+    }
     // What a sign-in gave, in parts (`secrets::set_mcp_sign_in`): more than any sign-in takes.
     const SIGN_IN_PARTS: usize = 16;
     for server in &s.tools.mcp_servers {
@@ -742,7 +750,24 @@ mod tests {
             McpServerConfig::http("gmail-2", "https://gmailmcp.googleapis.com/mcp/v1", vec![]),
         ];
         s.tools.set_oauth_client("google", "client-id");
+        // An endpoint's key is under its id and where it answers, as it is saved.
+        let endpoint = trek_core::settings::CustomEndpoint {
+            id: "custom-0a1b2c3d".into(),
+            name: "Work gateway".into(),
+            base_url: "https://llm.example.com/v1".into(),
+            models: vec![],
+        };
+        s.custom_endpoints = vec![endpoint];
+        let saved_as = trek_core::custom_endpoint::key_account(
+            "custom-0a1b2c3d",
+            "https://llm.example.com/v1",
+        );
         let named = named_secrets(&s);
+        assert!(named.contains(&saved_as), "{saved_as} in {named:?}");
+        assert!(
+            named.contains(&"custom-0a1b2c3d".to_string()),
+            "the bare id"
+        );
         for want in [
             mcp_sign_in_account("gmail", 0),
             mcp_sign_in_account("gmail", 1),

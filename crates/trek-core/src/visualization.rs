@@ -51,7 +51,9 @@ pub const TYPES: &[&str] = &[
 /// Instructions suitable for including verbatim in an agent capability prompt: native
 /// visualizations, and that TeX math in an answer is typeset. Every session carries them, so they
 /// stay terse (`instructions_stay_compact`).
-pub const AGENT_INSTRUCTIONS: &str = "When a picture clarifies the answer, add a fenced `trek-viz` block of strict JSON, then its takeaway in prose. Each has version:1, title, summary, type, and its fields (? optional; null = no value): \
+pub const AGENT_INSTRUCTIONS: &str = "When a picture clarifies the answer, add a fenced `trek-viz` block of strict JSON, then its takeaway in prose. \
+Make it look better than the plainest one that would do: say the finding in the title, pick the type whose shape shows it, order marks by size unless they have an order of their own, give units, and tone only the mark or two that are the point. \
+Each has version:1, title, summary, type, and its fields (? optional; null = no value): \
 bar bars[{label,value}], x_label?, y_label?, unit?; \
 line x_labels, series[{label,values}] (≤6, a value per x label), area?:bool, x_label?, y_label?, unit?; \
 donut parts[{label,value>0}], unit?; \
@@ -63,7 +65,7 @@ timeline events[{label,start,end?,lane?}]: numbers with unit?, or strings from t
 flow nodes[{id,label,detail?,group?}], edges[{from,to,label?}]; \
 layers layers[{label,detail?,items?:[string]}], top first; \
 mockup nodes, a tree of {kind,text?,value?,children?}: containers row, column, card, list, nav, tabs (text children; value = active), frame (device phone|browser|window|tablet); leaves with text: text, button, badge, metric (+value), input (value?), toggle (value on|off), avatar, image (value wide|square|tall), progress (value 0-100), divider. \
-Any mark may set tone: neutral, accent, positive, warning, negative, info. No HTML, CSS, URLs, paths or scripts. Limits: 32 KiB, text 256 chars (ids, units, stat values 48), 128 marks, mockup depth 8. \
+Any mark may set tone: neutral, accent, positive, warning, negative, info. No HTML, CSS, URLs, paths or scripts. Limits: 128 marks, text 256 chars (units, stat values 48). \
 TeX math is typeset: `$…$` or `\\(…\\)` inline, `$$…$$` or `\\[…\\]` on a line of its own.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

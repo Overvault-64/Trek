@@ -657,3 +657,58 @@ fn hiding_the_editors_bottom_panel_gives_the_keys_back_to_the_file() {
         assert!(editor_focused(&trek, cx), "hidden: back to the file");
     });
 }
+
+/// A paste whose text is slow to come (another device's, by Universal Clipboard) doesn't hold the
+/// window, and goes to the shell once it's there, unless the user typed on.
+#[test]
+fn a_slow_clipboard_pastes_when_it_answers() {
+    run(async |cx| {
+        let trek = open(cx);
+        let term = dock_terminal(&trek, cx);
+        let sent = term.update(cx, |t, _| t.capture_input());
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("ls".into()));
+        let paste = if cfg!(windows) {
+            "ctrl-shift-v"
+        } else {
+            "cmd-v"
+        };
+        trek.press(cx, paste);
+        assert_eq!(sent.lock().unwrap().as_slice(), b"ls", "at once, as ever");
+
+        let answer = cx.hold_clipboard();
+        trek.press(cx, paste);
+        assert_eq!(sent.lock().unwrap().as_slice(), b"ls");
+        answer.send(()).unwrap();
+        trek.render(cx);
+        assert_eq!(sent.lock().unwrap().as_slice(), b"lsls");
+
+        let answer = cx.hold_clipboard();
+        trek.press(cx, paste);
+        trek.press(cx, "x");
+        answer.send(()).unwrap();
+        trek.render(cx);
+        assert_eq!(sent.lock().unwrap().as_slice(), b"lslsx");
+    });
+}
+
+/// When reading its output fails for good, a terminal says so and starts anew on Return, with a
+/// screen of its own.
+#[test]
+fn a_terminal_that_stopped_says_so_and_return_starts_a_new_one() {
+    run(async |cx| {
+        let trek = open(cx);
+        let term = dock_terminal(&trek, cx);
+        print(&trek, cx, &term, "half a 日 screen".as_bytes());
+        term.update(cx, |t, cx| t.stop(cx));
+        trek.render(cx);
+        let text = term.read_with(cx, |t, _| t.recent_output(5));
+        assert!(
+            text.contains("[This terminal stopped because of an error in Trek. Press "),
+            "{text}"
+        );
+        assert!(!text.contains("half"), "{text}");
+        trek.press(cx, "enter");
+        trek.render(cx);
+        assert!(!term.read_with(cx, |t, _| t.has_exited()), "a new shell");
+    });
+}

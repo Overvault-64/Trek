@@ -54,9 +54,9 @@ impl Segments {
         let restart = kind == Kind::Done && listening && std::mem::take(&mut self.heard);
         Next {
             heard: if kind == Kind::Done && !restart {
-                Heard::Final(self.text())
+                Heard::Final(self.text().into())
             } else {
-                Heard::Partial(self.text())
+                Heard::Partial(self.text().into())
             },
             restart,
         }

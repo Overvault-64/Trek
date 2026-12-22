@@ -1,10 +1,11 @@
 //! Speak instead of type: the composer's mic opens a take that streams the microphone into the
 //! system's speech recognizer, so partial text arrives while the user speaks.
 //!
-//! On macOS the take streams through an `AVAudioEngine` input tap into an
-//! `SFSpeechAudioBufferRecognitionRequest` (on-device where the recognizer supports it); Speech
-//! hears a long take a segment at a time, and `segments` joins them into the take's text. Where
-//! that can't start, the take records to a temp `.caf` with `AVAudioRecorder` and the Speech
+//! On macOS the take streams through an `AVAudioEngine` input tap to Apple's newer recognizers
+//! (`listen`: macOS 26 and later, always on the Mac). Before those, or for a language whose model
+//! isn't on the Mac yet, it goes into an `SFSpeechAudioBufferRecognitionRequest` (on-device where
+//! the recognizer supports it); Speech hears a long take a segment at a time, and `segments`
+//! joins them into the take's text. Where that can't start, the take records to a temp `.caf` with `AVAudioRecorder` and the Speech
 //! framework transcribes the file once it stops. macOS asks for the microphone and Speech
 //! permissions the first time each is needed; a build without the usage descriptions in its
 //! Info.plist — a bare `cargo run` binary — hides the button instead of asking (TCC ends
@@ -16,20 +17,30 @@
 //! there (`windows`). Where neither can run, the mic offers Windows' voice typing (Win+H).
 //! Elsewhere there's no dictation, and no mic.
 //!
+//! What any of them hears is the raw words. `written` makes of them what the speaker would have
+//! typed, with the project's `names`.
+//!
 //! Under `test-support` a fake stands in for all of it (`fake`), so no test reaches a real
 //! microphone; with none installed there's no dictation.
 
 use async_channel::Sender;
+pub use said::Said;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 #[cfg(feature = "test-support")]
 pub mod fake;
+pub mod fuse;
+#[cfg(target_os = "macos")]
+pub mod listen;
+pub mod names;
+pub mod said;
 pub mod segments;
 #[cfg(any(windows, test))]
 #[doc(hidden)]
 pub mod windows;
+pub mod written;
 #[cfg(all(windows, not(feature = "test-support")))]
 use self::windows as imp;
 
@@ -223,9 +234,16 @@ pub fn ensure_permission(reply: Sender<Result<(), String>>) {
     backend!(ensure_permission(reply))
 }
 
-/// Open a take, once [`ensure_permission`] said yes: what it hears goes to `heard`.
-pub fn start(heard: Sender<Heard>) -> Result<Dictation, String> {
-    backend!(start(heard)).map(Dictation)
+/// The mic is about to be asked for (the pointer is on it): get what's slow ready, so the first
+/// words don't wait. Opens no microphone, downloads nothing on Windows, and returns at once.
+pub fn warm() {
+    backend!(warm())
+}
+
+/// Open a take, once [`ensure_permission`] said yes: what it hears goes to `heard`. `names`: what
+/// the project calls things, for a recognizer that can listen for them.
+pub fn start(heard: Sender<Heard>, names: Arc<names::Names>) -> Result<Dictation, String> {
+    backend!(start(heard, names)).map(Dictation)
 }
 
 /// A take [`ensure_permission`] said yes to but the composer gave up before it started (✕ or
@@ -316,9 +334,9 @@ impl Dictation {
 pub enum Heard {
     /// The best text for the whole take so far (live takes only); later ones revise it. A
     /// backend whose recognizer hears a take in segments joins them first (`segments`).
-    Partial(String),
+    Partial(Said),
     /// The recognizer is done: the whole take's text, from the mic to ✓.
-    Final(String),
+    Final(Said),
     /// Why it stopped.
     Failed(String),
 }
@@ -359,6 +377,8 @@ pub fn loudness(samples: &[f32]) -> f32 {
 #[cfg_attr(feature = "test-support", allow(dead_code))]
 mod imp {
     use super::*;
+    use crate::listen;
+    use crate::names::Names;
     use crate::segments::{Kind, Segments};
     use block2::RcBlock;
     use objc2::AllocAnyThread as _;
@@ -368,7 +388,7 @@ mod imp {
         AVAudioApplication, AVAudioApplicationRecordPermission, AVAudioCommonFormat, AVAudioEngine,
         AVAudioFormat, AVAudioPCMBuffer, AVAudioRecorder, AVAudioTime,
     };
-    use objc2_foundation::{NSBundle, NSError, NSString, NSURL, ns_string};
+    use objc2_foundation::{NSArray, NSBundle, NSError, NSLocale, NSString, NSURL, ns_string};
     use objc2_speech::{
         SFSpeechAudioBufferRecognitionRequest, SFSpeechRecognitionRequest,
         SFSpeechRecognitionResult, SFSpeechRecognitionTask, SFSpeechRecognizer,
@@ -376,7 +396,6 @@ mod imp {
     };
     use std::path::PathBuf;
     use std::ptr::NonNull;
-    use std::sync::Arc;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     /// Whether the mic button shows at all: both privacy keys must be in the bundle's
@@ -414,6 +433,24 @@ mod imp {
 
     /// Nothing is opened before `start`, so a take given up while asking holds nothing.
     pub fn abandon() {}
+
+    /// The language the user reads and speaks first, as macOS names it ("en-US"). The current
+    /// locale isn't asked: in an app without translations its language is the app's, not theirs.
+    fn locale() -> String {
+        match NSLocale::preferredLanguages().firstObject() {
+            Some(first) => first.to_string(),
+            None => {
+                let id = NSLocale::currentLocale().localeIdentifier().to_string();
+                id.split('@').next().unwrap_or_default().to_string()
+            }
+        }
+    }
+
+    pub fn warm() {
+        if packaged() {
+            listen::warm(&locale());
+        }
+    }
 
     /// The bundle declares microphone and speech use — and AVAudioApplication asks for them,
     /// so macOS 13 and older never show the button.
@@ -531,7 +568,23 @@ mod imp {
     /// task that turns it into text.
     pub struct Dictation {
         source: Source,
-        speech: Arc<Speech>,
+        ears: Ears,
+    }
+
+    /// Who hears a take: Apple's newer recognizers, or the Speech framework's older one.
+    enum Ears {
+        Helper(listen::Take),
+        Speech(Arc<Speech>),
+    }
+
+    impl Ears {
+        /// The sound is over.
+        fn end(&self) {
+            match self {
+                Ears::Helper(take) => take.finish(),
+                Ears::Speech(speech) => speech.end_audio(),
+            }
+        }
     }
 
     /// What a take's Speech tasks share with it (and, live, with the engine's input tap): the
@@ -553,6 +606,10 @@ mod imp {
         )>,
         /// ✓ hasn't been pressed: a request that ends now isn't the take ending.
         listening: AtomicBool,
+        /// The project's names, for each request to listen for.
+        names: Arc<Names>,
+        /// The user's language isn't English.
+        foreign: bool,
     }
 
     impl Speech {
@@ -566,6 +623,7 @@ mod imp {
                 Retained<SFSpeechRecognizer>,
                 Retained<SFSpeechAudioBufferRecognitionRequest>,
             )>,
+            names: Arc<Names>,
         ) -> Arc<Speech> {
             Arc::new(Speech {
                 segments: Mutex::new(Segments::default()),
@@ -573,12 +631,35 @@ mod imp {
                 task: Mutex::new(None),
                 listening: AtomicBool::new(live.is_some()),
                 live: live.map(|(recognizer, request)| (recognizer, Mutex::new(request))),
+                names,
+                foreign: !locale().starts_with("en"),
             })
+        }
+
+        /// Hear the microphone on `recognizer`.
+        fn listen(
+            recognizer: Retained<SFSpeechRecognizer>,
+            heard: Sender<Heard>,
+            names: Arc<Names>,
+        ) -> Arc<Speech> {
+            let request = live_request(&recognizer, &names);
+            let speech = Speech::new(heard, Some((recognizer.clone(), request.clone())), names);
+            speech.keep(recognize(&recognizer, &request, &speech));
+            speech
         }
 
         fn keep(&self, task: Retained<SFSpeechRecognitionTask>) {
             if let Ok(mut slot) = self.task.lock() {
                 *slot = Some(task);
+            }
+        }
+
+        /// The take is over, whatever Speech still has to say. The task is taken out, so its
+        /// handler (which holds this) is all that's left.
+        fn cancel(&self) {
+            self.listening.store(false, Ordering::Relaxed);
+            if let Some(task) = self.task.lock().ok().and_then(|mut t| t.take()) {
+                unsafe { task.cancel() };
             }
         }
 
@@ -633,9 +714,13 @@ mod imp {
             }
         }
 
-        /// Speech settles a take's text quickly once its audio ends.
+        /// Speech settles a take's text quickly once its audio ends; the newer recognizers too,
+        /// except in a take ended before their models were loaded (`listen::Take::grace`).
         pub fn grace(&self) -> std::time::Duration {
-            GRACE
+            match &self.ears {
+                Ears::Helper(take) => take.grace(),
+                Ears::Speech(_) => GRACE,
+            }
         }
 
         /// Stop the mic; the take's text follows as [`Heard::Final`] (or `Failed`).
@@ -647,18 +732,19 @@ mod imp {
                             engine.inputNode().removeTapOnBus(0);
                             engine.stop();
                         }
-                        self.speech.end_audio();
+                        self.ears.end();
                     }
                 }
                 Source::File { recorder, file, .. } => {
-                    let Some(recorder) = recorder.take() else {
+                    let (Some(recorder), Ears::Speech(speech)) = (recorder.take(), &self.ears)
+                    else {
                         return;
                     };
                     unsafe { recorder.stop() };
-                    match transcribe_task(file, &self.speech) {
-                        Ok(task) => self.speech.keep(task),
+                    match transcribe_task(file, speech) {
+                        Ok(task) => speech.keep(task),
                         Err(e) => {
-                            let _ = self.speech.heard.try_send(Heard::Failed(e));
+                            let _ = speech.heard.try_send(Heard::Failed(e));
                         }
                     }
                 }
@@ -670,9 +756,9 @@ mod imp {
     /// leaves nothing in tmp.
     impl Drop for Dictation {
         fn drop(&mut self) {
-            // Taken out, so the task's handler (which holds `speech`) is all that's left of it.
-            if let Some(task) = self.speech.task.lock().ok().and_then(|mut t| t.take()) {
-                unsafe { task.cancel() };
+            match &self.ears {
+                Ears::Helper(take) => take.cancel(),
+                Ears::Speech(speech) => speech.cancel(),
             }
             match &mut self.source {
                 Source::Live { engine, open, .. } => {
@@ -681,7 +767,7 @@ mod imp {
                             engine.inputNode().removeTapOnBus(0);
                             engine.stop();
                         }
-                        self.speech.end_audio();
+                        self.ears.end();
                     }
                 }
                 Source::File {
@@ -705,7 +791,7 @@ mod imp {
     /// clickable permission dialog.
     #[cfg(feature = "shots")]
     pub fn transcribe_file(file: PathBuf, heard: Sender<Heard>) -> Result<Dictation, String> {
-        let speech = Speech::new(heard, None);
+        let speech = Speech::new(heard, None, Arc::default());
         let task = transcribe_task(&file, &speech)?;
         speech.keep(task);
         Ok(Dictation {
@@ -714,7 +800,7 @@ mod imp {
                 file,
                 ours: false,
             },
-            speech,
+            ears: Ears::Speech(speech),
         })
     }
 
@@ -773,7 +859,11 @@ mod imp {
                         if next.restart {
                             listen_again(&speech);
                         }
-                        let _ = speech.heard.try_send(next.heard);
+                        let mut heard = next.heard;
+                        if let Heard::Partial(said) | Heard::Final(said) = &mut heard {
+                            said.foreign = speech.foreign;
+                        }
+                        let _ = speech.heard.try_send(heard);
                     } else if !error.is_null() {
                         let _ = speech
                             .heard
@@ -791,7 +881,7 @@ mod imp {
         let Some((recognizer, request)) = &speech.live else {
             return;
         };
-        let fresh = live_request(recognizer);
+        let fresh = live_request(recognizer, &speech.names);
         if let Ok(mut request) = request.lock() {
             *request = fresh.clone();
         }
@@ -802,12 +892,21 @@ mod imp {
     /// A request for the mic's buffers, with partial results, on this Mac where it can be.
     fn live_request(
         recognizer: &SFSpeechRecognizer,
+        names: &Names,
     ) -> Retained<SFSpeechAudioBufferRecognitionRequest> {
         unsafe {
             let request = SFSpeechAudioBufferRecognitionRequest::new();
             request.setShouldReportPartialResults(true);
+            // The project's names stay on this Mac: a request Apple's servers would hear gets
+            // none.
             if recognizer.supportsOnDeviceRecognition() {
                 request.setRequiresOnDeviceRecognition(true);
+                let hints: Vec<_> = names
+                    .hints()
+                    .iter()
+                    .map(|n| NSString::from_str(n))
+                    .collect();
+                request.setContextualStrings(&NSArray::from_retained_slice(&hints));
             }
             request
         }
@@ -832,64 +931,141 @@ mod imp {
 
     /// Open a take: live through the audio engine where it starts, else recording to a file.
     /// Both permissions must be granted first — see [`ensure_permission`].
-    pub fn start(heard: Sender<Heard>) -> Result<Dictation, String> {
-        let recognizer = recognizer()?;
-        match start_live(recognizer, heard.clone()) {
+    pub fn start(heard: Sender<Heard>, names: Arc<Names>) -> Result<Dictation, String> {
+        match start_live(heard.clone(), names)? {
             Some(take) => Ok(take),
             None => start_file(heard),
+        }
+    }
+
+    /// The older recognizer, taking over a take from the newer ones.
+    struct Older {
+        speech: Arc<Speech>,
+        rate: f64,
+    }
+
+    // SAFETY: the Speech objects in it are used as `Speech` says they are, from whichever thread
+    // feeds the request (behind its mutex) and the main queue; none belongs to a thread.
+    unsafe impl Send for Older {}
+
+    impl Drop for Older {
+        fn drop(&mut self) {
+            self.speech.cancel();
+        }
+    }
+
+    impl listen::Fallback for Older {
+        fn sound(&self, samples: &[f32]) {
+            let Some((_, request)) = &self.speech.live else {
+                return;
+            };
+            // Half a second at a time: a take handed over late can be long.
+            for part in samples.chunks((self.rate / 2.) as usize + 1) {
+                if let Some(buffer) = buffer(part, self.rate)
+                    && let Ok(request) = request.lock()
+                {
+                    unsafe { request.appendAudioPCMBuffer(&buffer) };
+                }
+            }
+        }
+
+        fn end(&self) {
+            self.speech.end_audio();
+        }
+    }
+
+    /// `samples`, one channel at `rate`, as the audio frameworks take them.
+    fn buffer(samples: &[f32], rate: f64) -> Option<Retained<AVAudioPCMBuffer>> {
+        unsafe {
+            let format = AVAudioFormat::initStandardFormatWithSampleRate_channels(
+                AVAudioFormat::alloc(),
+                rate,
+                1,
+            )?;
+            let count = samples.len() as u32;
+            let buffer = AVAudioPCMBuffer::initWithPCMFormat_frameCapacity(
+                AVAudioPCMBuffer::alloc(),
+                &format,
+                count,
+            )?;
+            buffer.setFrameLength(count);
+            let channels = buffer.floatChannelData();
+            if channels.is_null() {
+                return None;
+            }
+            let to = (*channels).as_ptr();
+            std::ptr::copy_nonoverlapping(samples.as_ptr(), to, samples.len());
+            Some(buffer)
         }
     }
 
     /// The live take: an input tap on the engine streams buffers into the recognizer and
     /// meters them. `None` when the machine can't (no buffer request, no input, the engine
     /// won't start), so the file path takes over.
-    fn start_live(
-        recognizer: Retained<SFSpeechRecognizer>,
-        heard: Sender<Heard>,
-    ) -> Option<Dictation> {
-        objc2::runtime::AnyClass::get(c"SFSpeechAudioBufferRecognitionRequest")?;
-        objc2::runtime::AnyClass::get(c"AVAudioEngine")?;
+    fn start_live(heard: Sender<Heard>, names: Arc<Names>) -> Result<Option<Dictation>, String> {
+        let has = |class| objc2::runtime::AnyClass::get(class).is_some();
+        if !has(c"SFSpeechAudioBufferRecognitionRequest") || !has(c"AVAudioEngine") {
+            return Ok(None);
+        }
         unsafe {
-            let request = live_request(&recognizer);
             let engine = AVAudioEngine::new();
             let input = engine.inputNode();
             let format = input.outputFormatForBus(0);
-            if format.sampleRate() <= 0. || format.channelCount() == 0 {
-                return None;
+            let rate = format.sampleRate();
+            if rate <= 0. || format.channelCount() == 0 {
+                return Ok(None);
             }
-            let speech = Speech::new(heard, Some((recognizer.clone(), request.clone())));
+            let fallback: listen::MakeFallback = {
+                let (heard, names) = (heard.clone(), names.clone());
+                Box::new(move || {
+                    let speech = Speech::listen(recognizer().ok()?, heard, names);
+                    Some(Box::new(Older { speech, rate }) as Box<dyn listen::Fallback>)
+                })
+            };
+            let ears = match listen::open(&locale(), rate, names.clone(), heard.clone(), fallback) {
+                Some(take) => Ears::Helper(take),
+                None => Ears::Speech(Speech::listen(recognizer()?, heard, names)),
+            };
             let level = Arc::new(AtomicU32::new(0));
             let tap = {
-                let speech = speech.clone();
                 let level = level.clone();
+                // The request now: Speech may replace the one the take began with.
+                let feed: Box<dyn Fn(&AVAudioPCMBuffer, &[f32])> = match &ears {
+                    Ears::Helper(take) => {
+                        let take = take.clone();
+                        Box::new(move |_, samples| take.sound(samples.to_vec()))
+                    }
+                    Ears::Speech(speech) => {
+                        let speech = speech.clone();
+                        Box::new(move |buffer, _| {
+                            if let Some((_, request)) = &speech.live
+                                && let Ok(request) = request.lock()
+                            {
+                                request.appendAudioPCMBuffer(buffer);
+                            }
+                        })
+                    }
+                };
                 RcBlock::new(
                     move |buffer: NonNull<AVAudioPCMBuffer>, _: NonNull<AVAudioTime>| {
                         let buffer = buffer.as_ref();
-                        // The request now: Speech may have replaced the one the take began with.
-                        if let Some((_, request)) = &speech.live
-                            && let Ok(request) = request.lock()
-                        {
-                            request.appendAudioPCMBuffer(buffer);
-                        }
                         let channels = buffer.floatChannelData();
-                        if !channels.is_null() {
-                            let frames = buffer.frameLength() as usize;
-                            let stride = buffer.stride().max(1);
-                            let first = (*channels).as_ptr();
-                            // The first channel, in place: this runs on the audio thread.
-                            let heard = if stride == 1 {
-                                loudness(std::slice::from_raw_parts(first, frames))
-                            } else {
-                                let square = (0..frames)
-                                    .map(|i| *first.add(i * stride))
-                                    .map(|s| s * s)
-                                    .sum::<f32>();
-                                loudness_db(
-                                    10. * (square / frames.max(1) as f32).max(1e-18).log10(),
-                                )
-                            };
-                            level.fetch_max(heard.to_bits(), Ordering::Relaxed);
+                        if channels.is_null() {
+                            return feed(buffer, &[]);
                         }
+                        let frames = buffer.frameLength() as usize;
+                        let stride = buffer.stride().max(1);
+                        let first = (*channels).as_ptr();
+                        // The first channel: in place, unless the channels are interleaved.
+                        let apart: Vec<f32>;
+                        let samples = if stride == 1 {
+                            std::slice::from_raw_parts(first, frames)
+                        } else {
+                            apart = (0..frames).map(|i| *first.add(i * stride)).collect();
+                            &apart
+                        };
+                        feed(buffer, samples);
+                        level.fetch_max(loudness(samples).to_bits(), Ordering::Relaxed);
                     },
                 )
             };
@@ -900,19 +1076,16 @@ mod imp {
                 RcBlock::as_ptr(&tap),
             );
             engine.prepare();
-            if engine.startAndReturnError().is_err() {
-                input.removeTapOnBus(0);
-                return None;
-            }
-            speech.keep(recognize(&recognizer, &request, &speech));
-            Some(Dictation {
+            let take = Dictation {
                 source: Source::Live {
-                    engine,
+                    engine: engine.clone(),
                     level,
                     open: true,
                 },
-                speech,
-            })
+                ears,
+            };
+            // Dropped, it lets go of the tap and gives the recognizer up.
+            Ok(engine.startAndReturnError().is_ok().then_some(take))
         }
     }
 
@@ -944,7 +1117,7 @@ mod imp {
                     file,
                     ours: true,
                 },
-                speech: Speech::new(heard, None),
+                ears: Ears::Speech(Speech::new(heard, None, Arc::default())),
             })
         }
     }
@@ -978,10 +1151,8 @@ mod imp {
             let recognizer = recognizer().expect("a recognizer");
             // Results on a queue of their own: nothing runs the main queue under the harness.
             unsafe { recognizer.setQueue(&NSOperationQueue::new()) };
-            let request = live_request(&recognizer);
             let (heard, results) = async_channel::unbounded();
-            let speech = Speech::new(heard, Some((recognizer.clone(), request.clone())));
-            speech.keep(recognize(&recognizer, &request, &speech));
+            let speech = Speech::listen(recognizer, heard, Arc::default());
             unsafe {
                 let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
                 let file = AVAudioFile::initForReading_error(AVAudioFile::alloc(), &url)
@@ -1014,7 +1185,7 @@ mod imp {
             let text = loop {
                 match results.try_recv() {
                     Ok(Heard::Partial(t)) => eprintln!("partial: {t}"),
-                    Ok(Heard::Final(t)) => break t,
+                    Ok(Heard::Final(t)) => break t.text,
                     Ok(Heard::Failed(why)) => panic!("the take failed: {why}"),
                     Err(_) if std::time::Instant::now() > until => panic!("no final text"),
                     Err(_) => std::thread::sleep(Duration::from_millis(20)),
@@ -1099,6 +1270,8 @@ mod imp {
 
     pub fn abandon() {}
 
+    pub fn warm() {}
+
     pub fn mic_access() -> Access {
         Access::Unavailable
     }
@@ -1115,7 +1288,7 @@ mod imp {
         done(false)
     }
 
-    pub fn start(_: Sender<Heard>) -> Result<Dictation, String> {
+    pub fn start(_: Sender<Heard>, _: Arc<names::Names>) -> Result<Dictation, String> {
         Err(unavailable())
     }
 
@@ -1126,7 +1299,10 @@ mod imp {
             let said = super::unavailable();
             assert_eq!(said, "Dictation is on macOS and Windows only for now.");
             let (tx, _rx) = async_channel::unbounded();
-            assert_eq!(super::start(tx).err(), Some(said.clone()));
+            assert_eq!(
+                super::start(tx, Default::default()).err(),
+                Some(said.clone())
+            );
             let (reply, answer) = async_channel::bounded(1);
             super::ensure_permission(reply);
             assert_eq!(answer.try_recv().ok(), Some(Err(said)));

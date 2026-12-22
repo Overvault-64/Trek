@@ -94,6 +94,30 @@ fn a_message_is_read_while_the_command_it_waited_behind_goes_on() {
     });
 }
 
+#[test]
+fn the_button_sends_what_is_written_during_a_turn_and_stops_it_otherwise() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s").await;
+        trek.render(cx);
+        assert!(trek.visible(cx, "stop") && !trek.visible(cx, "send"));
+        trek.type_text(cx, "what is 2+3?");
+        trek.render(cx);
+        assert!(trek.visible(cx, "send") && !trek.visible(cx, "stop"));
+        // It does what Enter does: the message goes, and the turn goes on.
+        trek.click(cx, "send");
+        assert!(
+            (trek.items(cx, &id).iter())
+                .any(|i| matches!(i, Item::User { text, .. } if text == "what is 2+3?"))
+        );
+        trek.read(cx, |ws, _| {
+            assert_eq!(call(ws, &id).unwrap().0, ToolStatus::Running);
+        });
+        trek.render(cx);
+        assert!(trek.visible(cx, "stop") && !trek.visible(cx, "send"));
+    });
+}
+
 /// The agent is changed under a message that waits: its turn is cut, and with it goes the row
 /// (nothing reads the message now, and a later turn isn't told the user has written).
 #[test]

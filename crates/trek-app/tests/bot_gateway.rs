@@ -489,6 +489,10 @@ fn an_approval_is_answered_from_the_chat_or_in_trek_whichever_comes_first() {
         trek.update(cx, |ws, cx| ws.gateway_watch(cx));
         said(&trek, cx, &s, "needs your OK in Trek").await;
         assert!(s.tg.last().unwrap().buttons.is_empty());
+        // Nor does /status say more than what kind of thing it asks.
+        s.tg.says(TOBY, "Toby", "/status");
+        said(&trek, cx, &s, "is waiting for your OK: Run command").await;
+        assert!(!s.tg.last().unwrap().text.contains("migrate.sh"));
     });
 }
 

@@ -35,6 +35,8 @@ pub(crate) struct TestPlatform {
     active_display: Rc<dyn PlatformDisplay>,
     active_cursor: Mutex<CursorStyle>,
     current_clipboard_item: Mutex<Option<ClipboardItem>>,
+    /// Trek: until this resolves, the clipboard doesn't answer (`hold_clipboard`).
+    held_clipboard: Mutex<Option<futures::future::Shared<oneshot::Receiver<()>>>>,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     current_primary_item: Mutex<Option<ClipboardItem>>,
     #[cfg(target_os = "macos")]
@@ -161,6 +163,7 @@ impl TestPlatform {
             active_window: Default::default(),
             expect_restart: Default::default(),
             current_clipboard_item: Mutex::new(None),
+            held_clipboard: Mutex::new(None),
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             current_primary_item: Mutex::new(None),
             #[cfg(target_os = "macos")]
@@ -175,6 +178,14 @@ impl TestPlatform {
             headless_renderer_factory,
             menus: Default::default(),
         })
+    }
+
+    /// Trek: a clipboard that doesn't answer until the sender is used or dropped.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn hold_clipboard(&self) -> oneshot::Sender<()> {
+        let (answer, held) = oneshot::channel();
+        *self.held_clipboard.lock() = Some(futures::FutureExt::shared(held));
+        answer
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -699,6 +710,19 @@ impl Platform for TestPlatform {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         self.current_clipboard_item.lock().clone()
+    }
+
+    fn read_from_clipboard_async(
+        &self,
+    ) -> Task<Result<Option<ClipboardItem>, crate::ClipboardReadError>> {
+        let item = self.read_from_clipboard();
+        match self.held_clipboard.lock().clone() {
+            Some(held) if held.peek().is_none() => self.foreground_executor.spawn(async move {
+                let _ = held.await;
+                Ok(item)
+            }),
+            _ => Task::ready(Ok(item)),
+        }
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {

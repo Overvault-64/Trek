@@ -8,9 +8,14 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
     var provider: PhoneProviderInfo
     /// Empty: none is sent (a server of the user's own may want none).
     var key: String
-    var session: URLSession = .shared
-    /// A sign-in's token as it is now, in place of `key`.
-    var renewed: (@Sendable () async throws -> String?)? = nil
+    var session: URLSession = .accounts
+    /// A sign-in's token as it is now, in place of `key`; `refused`, the one that just wasn't taken.
+    var renewed: (@Sendable (_ refused: String?) async throws -> String?)? = nil
+    /// How much of the account is used, where its service says: asked when it's refused for going
+    /// too fast, which some also say at a plan's limit.
+    var usage: (@Sendable () async -> AccountUsage?)? = nil
+    /// The thread this is, the same for every request of it (OpenCode asks for it).
+    var conversation: String? = nil
 
     var endpoint: URL { URL(string: provider.baseURL + "/chat/completions")! }
 
@@ -21,6 +26,8 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
         if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        if !provider.id.hasPrefix(CustomServers.prefix) { req.setValue(PhoneCatalog.userAgent, forHTTPHeaderField: "User-Agent") }
+        if provider.id == "opencode-go", let conversation { req.setValue(conversation, forHTTPHeaderField: "x-opencode-session") }
         if provider.id == "openrouter" {
             // OpenRouter's app attribution (its docs' optional headers).
             req.setValue("https://trekdesktop.com", forHTTPHeaderField: "HTTP-Referer")
@@ -70,8 +77,8 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
         if final, !tools.isEmpty { body["tool_choice"] = "none" }
         if let effort, !effort.isEmpty {
             switch provider.id {
-            case "openrouter": body["reasoning"] = ["effort": effort]
-            case "openai", "google", HuggingFace.id: body["reasoning_effort"] = effort
+            case "openrouter", "kilo": body["reasoning"] = ["effort": effort]
+            case "openai", "google", HuggingFace.id, "nanogpt", "opencode-go", "kimi-code": body["reasoning_effort"] = effort
             default: break
             }
         }
@@ -92,7 +99,12 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
             let task = Task {
                 do {
                     var me = self
-                    if let renewed, let key = try await renewed() { me.key = key }
+                    if let renewed {
+                        // None: signed out, or removed, since the turn began.
+                        guard let key = try await renewed(nil) else { throw SignIns.endedWords(provider.id) }
+                        me.key = key
+                    }
+                    var again = renewed != nil
                     var offered = tools
                     var bytes: URLSession.AsyncBytes
                     while true {
@@ -113,7 +125,16 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
                             offered = []
                             continue
                         }
-                        throw PhoneProviderError(message: Self.explain(provider: provider, status: status, body: said))
+                        // A sign-in's token can be ended before its time: a new one, once.
+                        if status == 401, again, let renewed {
+                            again = false
+                            if let key = try await renewed(me.key), key != me.key {
+                                me.key = key
+                                continue
+                            }
+                        }
+                        if let limit = await limit(status: status, body: said) { throw limit }
+                        throw PhoneProviderError(message: Self.explain(provider: provider, status: status, body: said, signedIn: renewed != nil))
                     }
                     var parser = OpenAIChatStream()
                     for try await line in bytes.lines {
@@ -144,6 +165,17 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
 
     static let maxErrorBytes = 20_000
 
+    /// The account ran out (its plan's limit, its credit), as against going too fast.
+    private func limit(status: Int, body: String) async -> PhoneLimitReached? {
+        guard status == 402 || status == 429 || (status == 403 && usage != nil) else { return nil }
+        let l = body.lowercased()
+        let says = status == 402 || (status == 429 && ["usage limit", "insufficient_quota", "credit balance", "usage balance"].contains { l.contains($0) })
+        let now = await usage?()
+        guard says || now?.out == true else { return nil }
+        let words = Self.explain(provider: provider, status: 402, body: body).trimmingCharacters(in: .whitespaces)
+        return PhoneLimitReached(words: words, resets: now?.out == true ? now?.resets : nil)
+    }
+
     /// "… does not support tools", as Ollama, vLLM and Hugging Face's providers say it.
     static func refusesTools(_ body: String) -> Bool {
         let l = body.lowercased()
@@ -152,13 +184,15 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
     }
 
     /// An error answer in words (`direct/failure.rs`'s classes).
-    static func explain(provider: PhoneProviderInfo, status: Int, body: String) -> String {
+    static func explain(provider: PhoneProviderInfo, status: Int, body: String, signedIn: Bool = false) -> String {
         let json = try? JSONSerialization.jsonObject(with: Data(body.utf8))
         // `{"error":{"message":…}}`, `{"message":…}`, `{"detail":…}`, or Google's
         // `[{"error":{"message":…}}]`.
         let obj = (json as? [String: Any]) ?? (json as? [[String: Any]])?.first
         let detail = ((obj?["error"] as? [String: Any])?["message"] as? String) ?? (obj?["error"] as? String) ?? (obj?["message"] as? String) ?? (obj?["detail"] as? String) ?? ""
         let name = provider.name
+        if status == 401, signedIn { return "\(name) refused the sign-in. Sign in again in Settings › \(ThisDevice.name) › \(name)." }
+        if status == 402, provider.pays == .plan { return "Your \(name) plan's usage limit was reached. \(detail)" }
         if provider.id.hasPrefix(CustomServers.prefix) {
             switch status {
             case 401, 403: return "\(name) refused the key, or wants one. Check it in Settings › \(ThisDevice.name). \(detail)"

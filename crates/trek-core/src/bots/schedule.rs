@@ -104,6 +104,21 @@ impl Schedule {
         }
     }
 
+    /// In a sentence: "every day at 09:00", "every 4 hours".
+    pub fn said(self) -> String {
+        match self {
+            Schedule::Day { hour, minute } => format!("every day at {hour:02}:{minute:02}"),
+            Schedule::Weekday { hour, minute } => format!("weekdays at {hour:02}:{minute:02}"),
+            Schedule::Week { day, hour, minute } => {
+                let day = DAYS[day.min(6) as usize];
+                let (first, rest) = day.split_at(1);
+                format!("{}{rest}s at {hour:02}:{minute:02}", first.to_uppercase())
+            }
+            Schedule::Hours { hours: 1 } => "every hour".into(),
+            Schedule::Hours { hours } => format!("every {hours} hours"),
+        }
+    }
+
     /// The first time it's due after `from`.
     pub fn next_after<Tz: TimeZone>(self, from: DateTime<Tz>) -> DateTime<Tz> {
         match self {
@@ -215,6 +230,19 @@ mod tests {
         assert!(Schedule::parse("mondays").is_err());
         for s in ["daily 09:05", "weekdays 08:00", "sundays 18:30", "every 4h"] {
             assert_eq!(Schedule::parse(s).unwrap().text(), s);
+        }
+    }
+
+    #[test]
+    fn a_schedule_reads_well_in_a_sentence() {
+        for (typed, said) in [
+            ("daily 8:30", "every day at 08:30"),
+            ("weekdays 9:00", "weekdays at 09:00"),
+            ("mondays 7:05", "Mondays at 07:05"),
+            ("every 1h", "every hour"),
+            ("every 4h", "every 4 hours"),
+        ] {
+            assert_eq!(Schedule::parse(typed).unwrap().said(), said);
         }
     }
 

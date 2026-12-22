@@ -23,7 +23,7 @@ fn on_it(trek: &Trek, cx: &mut TestAppContext, ids: &[String]) {
     let members = (ids.iter())
         .map(|id| Member {
             bot: id.clone(),
-            role: "Ground worker".into(),
+            role: "Everyday tasks".into(),
         })
         .collect();
     trek.update(cx, |ws, cx| ws.staff_set(&ids[0], members, cx))
@@ -67,7 +67,7 @@ fn the_staff_is_paused_at_once_and_goes_on_with_a_yes() {
         let said = look(&trek, cx, "").await;
         for line in [
             "“Maple” leads the user's staff",
-            "- “Wren”: Ground worker, spent $0.00 of $5.00 today",
+            "- “Wren”: Everyday tasks, spent $0.00 of $5.00 today",
             "spent $0.00 of $15.00 today",
         ] {
             assert!(said.contains(line), "{said}");
@@ -114,13 +114,13 @@ fn who_is_on_the_staff_and_leads_it_needs_a_yes() {
         let make = |lead: &str, members: Value| json!({ "action": "set", "lead": lead, "members": members });
         let two = make(
             "Maple",
-            json!([{ "bot": "maple" }, { "bot": "Wren", "role": "ground worker" }]),
+            json!([{ "bot": "maple" }, { "bot": "Wren", "role": "everyday tasks" }]),
         );
         let (title, detail) = refused(&trek, cx, "manage_staff", two.clone()).await;
         assert_eq!(title, "Muse wants to set up the staff");
         assert_eq!(
             detail,
-            "“Maple” leads it. New: Agent: Mock agent, Access: Supervised\n“Wren” as “Ground worker”. New: Agent: Mock agent, Access: Supervised"
+            "“Maple” leads it. New: Agent: Mock agent, Access: Supervised\n“Wren” as “Everyday tasks”. New: Agent: Mock agent, Access: Supervised"
         );
         assert!(trek.read(cx, |ws, _| !ws.staff().set_up()));
         allowed(&trek, cx, "manage_staff", two.clone())
@@ -252,7 +252,7 @@ fn what_muse_asks_the_staff_is_held_to_asking() {
         assert_eq!(
             detail,
             format!(
-                "Goes to: “Maple”, who leads it and can hand parts to:\n“Wren” as “Ground worker”. Agent: Mock agent, Access: Supervised\n\n{text}"
+                "Goes to: “Maple”, who leads it and can hand parts to:\n“Wren” as “Everyday tasks”. Agent: Mock agent, Access: Supervised\n\n{text}"
             )
         );
         assert!(trek.read(cx, |ws, _| ws.staff().requests.is_empty()));
@@ -578,7 +578,7 @@ fn it_reads_no_digest_and_no_answer_to_one() {
                 .expect("a routine");
             ws.bot_replies_on(&scout, "https://trek-replies.ada.workers.dev", cx)
                 .expect("replies on");
-            let roles = [(&maple, bus::LEAD_ROLE), (&scout, bus::MARKETING)];
+            let roles = [(&maple, bus::LEAD_ROLE), (&scout, bus::DIGEST)];
             let members = roles.map(|(bot, role)| Member {
                 bot: bot.clone(),
                 role: role.into(),

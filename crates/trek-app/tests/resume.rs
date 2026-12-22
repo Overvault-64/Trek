@@ -1164,7 +1164,7 @@ fn a_started_thread_cut_off_says_so_and_its_starter_hears_once_when_picked_up() 
         let heard = news(&trek, cx, &lead);
         assert!(
             heard.len() == 1
-                && heard[0].contains("was cut off when Trek closed")
+                && heard[0].contains("was interrupted before it finished")
                 && heard[0].contains("Halfway there."),
             "{heard:?}"
         );

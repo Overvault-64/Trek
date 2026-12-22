@@ -6470,11 +6470,11 @@ Requests Trek makes itself name the app and its version, and nothing else about 
 
 - Bots. If you reach a bot from Telegram, your messages and its answers pass through Telegram.
 
-- What a bot may use of yours. From version 0.4.82 you can give one of Trek’s own bots your contacts, calendar, reminders, texts, school calendar, CV, GitHub profile or a job search. Each has a switch of its own, off until you turn it on. What the bot reads goes to the agent it runs on and to that agent’s model provider, as anything in a thread does.
+- What a bot may use of yours. From version 0.4.82 you can give one of Trek’s own bots your contacts, calendar, reminders, texts, calendars by their address (a school’s, say), CV, GitHub profile or a job search. Each has a switch of its own, off until you turn it on. What the bot reads goes to the agent it runs on and to that agent’s model provider, as anything in a thread does.
 
 - Contacts, calendar, reminders and texts, on a Mac. A small helper inside Trek, called Trek Bots, holds macOS’s permission for these and reads them on your Mac. A change to your calendar or reminders is made only after you say yes to it. A text goes out through Messages only after you have seen who it goes to and all it says, and said yes. Trek doesn’t read your messages.
 
-- School calendars. The address you paste is kept in your system’s secret store, and Trek fetches the calendar straight from it.
+- Calendars by their address, such as a school’s. The address you paste is kept in your system’s secret store, and Trek fetches the calendar straight from it.
 
 - CV and jobs. Your CV, the drafts made from it and the jobs a bot saves stay in files on your computer, and are deleted with the bot. For a job search, Trek opens job ads and employers’ pages without cookies or a sign-in, and the site receives the page’s address. You see that address and approve it first, except for a single job’s page at Greenhouse, Lever or Ashby.
 
@@ -6482,7 +6482,7 @@ Requests Trek makes itself name the app and its version, and nothing else about 
 
 - The product digest. If you turn it on in Bots, Staff, Trek reads what you picked from Sentry, App Store Connect and GitHub, and makes a short text from it on your computer. It first cuts out what it recognises as a name, email, web address, phone number, id, key or file path. The text goes to the bot you gave that job. You see exactly what is sent and say yes each time, unless you chose to send it without asking.
 
-- Bots that start by themselves. Each thing that can start a bot is a switch of its own, off until you turn it on. Trek then looks every 15 minutes, only in what you gave that bot: one Sentry project, one Gmail inbox, its school calendars, or your calendar and reminders. If you let an email start it, Trek uses only who wrote, the subject and the time of the emails in the inbox you named, on your computer, to decide whether to start the bot. What matched then goes to the bot’s agent and its model provider.
+- Bots that start by themselves. Each thing that can start a bot is a switch of its own, off until you turn it on. Trek then looks every 15 minutes, only in what you gave that bot: one Sentry project, one Gmail inbox, the calendars you gave it by address, or your calendar and reminders. If you let an email start it, Trek uses only who wrote, the subject and the time of the emails in the inbox you named, on your computer, to decide whether to start the bot. What matched then goes to the bot’s agent and its model provider.
 
 - Muse. If you add Meta’s Muse in Bots, its page opens in Trek as it would in a browser, and what you type there goes to Meta. Letting Muse use Trek is a separate switch, off until you turn it on. Muse then asks Trek its questions through a small program in your own Cloudflare account, which keeps none of them. What Trek answers goes to Meta: the threads in the projects you share, with their messages, steps and changed files, and Trek’s settings, usage, bots and connections, with the address of each connected account. Your notes go only if you share them too. Trek takes out the secrets it recognises first. It can’t recognise every one, so share only projects you would show Meta.
 

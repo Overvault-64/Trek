@@ -201,6 +201,10 @@ struct PrCard: View {
                         inline: card.url.flatMap(URL.init(string:)).map { url in
                             CardButton(label: "View", style: .link(.red)) { UIApplication.shared.open(url) }
                         })
+        case .open where card.checksCancelled:
+            CardDivider()
+            let passed = card.checks.filter { $0.state == .pass }.count
+            CardOutcome(tile: ("circle-x", nil), title: card.step, detail: passed == 0 ? "None passed" : "\(passed) passed")
         default:
             EmptyView()
         }

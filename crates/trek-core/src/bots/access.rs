@@ -53,7 +53,7 @@ pub const TREK_TOOLS: [(&str, &str); 14] = [
     (crate::ground::CALENDAR, "Calendar"),
     (crate::ground::REMINDERS, "Reminders"),
     (crate::ground::MESSAGES, "Send texts"),
-    (crate::ground::SCHOOL, "School"),
+    (crate::ground::SCHOOL, "Calendar feeds"),
     // The Career template's (docs/career.md), each on its own.
     (crate::desk::CV, "CV and drafts"),
     (crate::desk::PROFILE, "GitHub profile"),

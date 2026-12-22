@@ -160,6 +160,10 @@ fn opening_a_group_at_the_bottom_keeps_what_was_clicked_in_view() {
         trek.click(cx, ("tool-group", first));
         assert!(trek.visible(cx, ("tool-group", first)));
         assert!(trek.visible(cx, ("reasoning", first)));
+        // Its first member opens and closes alone: the group stays open.
+        trek.click(cx, ("reasoning", first));
+        trek.click(cx, ("reasoning", first));
+        assert!(trek.visible(cx, ("reasoning", first)));
         // Closing it again is one more click on the same header.
         trek.click(cx, ("tool-group", first));
         assert!(!trek.visible(cx, ("reasoning", first)));

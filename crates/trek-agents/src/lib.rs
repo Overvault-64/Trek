@@ -33,10 +33,11 @@ pub use claude::Replay as ClaudeReplay;
 /// view offers to run codex in Trek's terminal beside it.
 pub use codex::SANDBOX_SETUP_NOTICE as CODEX_SANDBOX_SETUP_NOTICE;
 pub use codex::list_models as codex_models;
+pub use direct::custom::{Check as CustomCheck, check as check_custom_endpoint};
 pub use direct::web::html_to_text;
 pub use direct::{
     KeyCheck, NeedsWorkspace, cache_direct_models, cached_direct_models, check_api_key,
-    direct_provider_models, level_would_ask, load_all_cached_direct_models,
+    direct_provider_models, forget_direct_models, level_would_ask, load_all_cached_direct_models,
 };
 /// The Direct harness's agent loop with its options exposed: a key given rather than read from
 /// the keychain, another endpoint, the tools run elsewhere (`ToolExecutor`), and an `Observer`
@@ -136,9 +137,18 @@ pub struct BotSession {
     /// Outside text started it (Muse's): what the user's rules allow without asking is asked
     /// about here. Those that ask or refuse still hold.
     pub outside: bool,
+    /// Not a bot's session: a thread an agent on another computer paired with Trek started here,
+    /// whose `rules` are that computer's (its user's rules that ask or refuse, there as here). It
+    /// has the agent's own servers and spends as any thread of the user's does.
+    pub from_machine: bool,
 }
 
 impl BotSession {
+    /// Whether this is a bot's session, rather than a thread's with rules of its own.
+    pub fn is_bot(&self) -> bool {
+        !self.from_machine
+    }
+
     /// The rules in force for it, with the user's and Trek's as `current` has them.
     pub fn rules_before(
         &self,
@@ -171,7 +181,7 @@ impl SessionConfig {
     /// Whether the agent gets only the servers Trek hands it: its own (Claude Code's claude.ai
     /// connectors and MCP config, Codex's config, apps and plugins) are left out. A bot's are.
     pub fn only_given_servers(&self) -> bool {
-        self.bot.is_some()
+        self.bot.as_ref().is_some_and(BotSession::is_bot)
     }
 
     /// The permission rules in force for this session: a bot's own first, then the user's and

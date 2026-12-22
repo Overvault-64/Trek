@@ -14,11 +14,15 @@ test-support = []
 async-channel.workspace = true
 trek-words = { path = "../trek-words" }
 
+# Lines to and from the helper that runs Apple's recognizers (helper/main.swift).
+[target.'cfg(target_os = "macos")'.dependencies.serde_json]
+workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
 objc2-avf-audio = "0.3"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSFileManager", "NSURL", "NSError", "NSBundle", "NSData", "NSGeometry", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSFileManager", "NSURL", "NSError", "NSBundle", "NSData", "NSGeometry", "NSLocale", "NSArray", "objc2-core-foundation"] }
 objc2-speech = "0.3"
 
 # The ignored test that runs a recording through Speech hands its results to a queue of its own.

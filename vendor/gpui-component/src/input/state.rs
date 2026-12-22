@@ -78,6 +78,44 @@ impl TextInputState {
         dispatch!(self, |state| state.read(cx).text())
     }
 
+    /// Trek: where a paste asked for now would go ([`Self::paste_late`]).
+    pub(crate) fn paste_target(&self, cx: &App) -> gpui_base::input::PasteTarget {
+        dispatch!(self, |state| state.read(cx).paste_target())
+    }
+
+    /// Trek: the paste asked for at `target`, now that the clipboard has answered. Nothing if the
+    /// user left the input, or it holds another text now (another thread's draft). Files and
+    /// pictures go to `handler`, which keeps them beside the text; text goes in only where it was
+    /// asked for, so not once they've typed on.
+    pub(crate) fn paste_late(
+        &self,
+        clipboard: gpui::ClipboardItem,
+        target: &gpui_base::input::PasteTarget,
+        handler: &dyn Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if !dispatch!(self, |state| state.read(cx).takes_late_paste(window)) {
+            return;
+        }
+        let now = self.paste_target(cx);
+        if !now.same_document(target) {
+            return;
+        }
+        let in_place = now == *target;
+        let beside = clipboard
+            .entries()
+            .iter()
+            .any(|entry| !matches!(entry, gpui::ClipboardEntry::String(_)));
+        if (in_place || beside) && handler(&clipboard, window, cx) {
+            return;
+        }
+        if in_place {
+            dispatch!(self, |state| state.update(cx, |state, cx| state
+                .insert_clipboard(clipboard, window, cx)))
+        }
+    }
+
     pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
         dispatch!(self, |state| state
             .update(cx, |state, cx| state.focus(window, cx)))

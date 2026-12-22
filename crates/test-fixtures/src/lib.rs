@@ -12,6 +12,7 @@ pub mod fake_acp;
 pub mod fake_mcp;
 pub mod fixture;
 pub mod minisign;
+pub mod odd;
 pub mod serve;
 
 /// The built `name` fixture binary (`fake-acp`, `fake-mcp`, `fixture`), ready for

@@ -318,8 +318,11 @@ pub fn escape_html(text: &str) -> String {
 /// Markdown to HTML with GitHub's extensions (tables, task lists, strikethrough). Raw HTML in
 /// the text is shown as text, never run.
 fn md_html(text: &str) -> String {
-    markdown::to_html_with_options(text, &markdown::Options::gfm())
-        .unwrap_or_else(|_| format!("<pre>{}</pre>", escape_html(text)))
+    // A panic in the parser would end Trek on Windows, as in gpui-base's `to_mdast`.
+    trek_caught::caught(|| markdown::to_html_with_options(text, &markdown::Options::gfm()))
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_else(|| format!("<pre>{}</pre>", escape_html(text)))
 }
 
 const PAGE_STYLE: &str = r#"

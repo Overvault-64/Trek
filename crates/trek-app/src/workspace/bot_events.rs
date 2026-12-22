@@ -315,7 +315,7 @@ impl Workspace {
         let (calendar, reminders) = self.events_apple(id);
         let mut out = vec![];
         if !self.events_feeds(id).is_empty() {
-            out.push("its school calendars");
+            out.push("its calendar feeds");
         }
         if calendar {
             out.push("Apple's Calendar");

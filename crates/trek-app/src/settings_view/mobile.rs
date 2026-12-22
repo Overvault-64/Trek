@@ -491,7 +491,7 @@ impl SettingsView {
                 cx,
             ),
         };
-        out.push(ui::group(vec![reach_row], cx));
+        out.push(ui::group_below(vec![reach_row], cx));
         // Tailscale is up here, but a phone can only use it if it's in the same tailnet.
         if let Some(tailnet) = addresses
             .tailnet
@@ -685,7 +685,16 @@ impl SettingsView {
         }
         if !machines.is_empty() {
             out.push(Self::heading(&format!("Machines paired with {this}"), cx));
-            let rows = machines.into_iter().map(|d| paired_row(d, cx)).collect();
+            let mut rows: Vec<_> = machines.into_iter().map(|d| paired_row(d, cx)).collect();
+            // Pairing a computer lets the person there start threads here; its agents only once
+            // this is on (`lineage::from_machines`).
+            let on = self.workspace.read(cx).settings.mobile.agent_threads;
+            rows.push(Self::row(
+                "Agents may start threads here",
+                format!("Agents on these computers can start threads on {this} and send them messages. Each gets no more access than the agent that asks, and that computer's Ask and Deny rules hold here too."),
+                self.switch("agent-threads-here", on, |s, v| s.mobile.agent_threads = v),
+                cx,
+            ));
             out.push(ui::group(rows, cx));
         }
         if any && !running {
@@ -920,7 +929,7 @@ impl SettingsView {
                 PHONE_APP_URL.into(),
                 cx,
             );
-            return vec![ui::group(
+            return vec![ui::group_below(
                 vec![Self::row(
                     format!("Trek {version} on {name}"),
                     "Updates come from the App Store.",
@@ -983,7 +992,13 @@ impl SettingsView {
                     crate::toast::push(window, e.as_str(), cx);
                 }
             });
-        vec![ui::group(vec![Self::row(title, line, button, cx)], cx)]
+        let rows = vec![Self::row(title, line, button, cx)];
+        // Straight under the devices paired, or (none given) under a note.
+        vec![if devices.is_empty() {
+            ui::group(rows, cx)
+        } else {
+            ui::group_below(rows, cx)
+        }]
     }
 
     /// The other machines running Trek that this one drives: each with a dot while it's reachable,

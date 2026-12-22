@@ -27,6 +27,8 @@ use std::rc::Rc;
 use std::time::Instant;
 use trek_core::store::{Item, ToolStatus};
 
+pub(crate) mod cancelled;
+
 /// `Item::Tool` ids of this form are PR/release cards; the key after it is unique in the thread.
 pub const ROW: &str = "trek-pr:";
 
@@ -115,10 +117,14 @@ pub enum Kind {
 }
 
 /// One CI check, as `statusCheckRollup` reports it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {
     pub name: String,
     pub state: CheckState,
+    /// It was cancelled, or only sums up a run that was (`cancelled::checks`). Its state is
+    /// `Skipped`, which every Trek and phone app can read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -262,6 +268,7 @@ impl Card {
                     1 => "1 check failing".to_string(),
                     n => format!("{n} checks failing"),
                 },
+                (false, Phase::Open, _) if checks_cancelled(self) => "Checks cancelled".to_string(),
                 (false, phase, _) => phase.label().to_string(),
             },
             // What failed, by name; else how far it got ("Building 2 of 3", "2 of 3 passed").
@@ -298,6 +305,20 @@ pub fn failing(card: &Card) -> Vec<String> {
         .filter(|c| c.state == CheckState::Fail)
         .map(|c| c.name.clone())
         .collect()
+}
+
+/// How many of `card`'s checks were cancelled.
+pub fn cancelled(card: &Card) -> usize {
+    card.checks.iter().filter(|c| c.cancelled).count()
+}
+
+/// `card`'s pull request is open with cancelled checks and none failing: not green, and nothing
+/// to fix.
+pub fn checks_cancelled(card: &Card) -> bool {
+    card.kind == Kind::Pr
+        && card.phase == Phase::Open
+        && cancelled(card) > 0
+        && failing(card).is_empty()
 }
 
 /// A run card's name: its workflow's, once `gh` said it.
@@ -1328,9 +1349,9 @@ fn shell_words(segment: &str) -> Vec<String> {
 pub fn pr_url(output: &str) -> Option<(String, u64, String)> {
     let ix = output.find("/pull/")?;
     let start = output[..ix]
-        .rfind(|c: char| c.is_whitespace() || c == '"')
-        .map(|i| i + 1)
-        .unwrap_or(0);
+        .char_indices()
+        .rfind(|(_, c)| c.is_whitespace() || *c == '"')
+        .map_or(0, |(i, c)| i + c.len_utf8());
     let end = output[ix..]
         .find(|c: char| c.is_whitespace() || c == '"')
         .map(|i| ix + i)
@@ -2536,6 +2557,8 @@ struct PrAuthorJson {
 #[serde(default)]
 pub(crate) struct CheckJson {
     name: String,
+    #[serde(rename = "workflowName")]
+    workflow: String,
     context: String,
     status: String,
     state: String,
@@ -2546,6 +2569,11 @@ pub(crate) struct CheckJson {
     /// Where a commit status's are.
     #[serde(rename = "targetUrl")]
     target_url: String,
+    /// When a check run began, or a commit status was set.
+    #[serde(rename = "startedAt")]
+    started: String,
+    #[serde(rename = "completedAt")]
+    completed: String,
 }
 
 impl CheckJson {
@@ -2558,7 +2586,9 @@ impl CheckJson {
 
 const PR_FIELDS: &str = "number,title,url,state,mergeable,mergeStateStatus,headRefName,baseRefName,headRefOid,additions,deletions,statusCheckRollup,commits";
 
-pub(crate) fn check(j: &CheckJson) -> Option<Check> {
+/// One check by itself. A pull request's are read together (`cancelled::checks`): a summary of a
+/// cancelled run is told only beside the run's other jobs.
+fn check(j: &CheckJson) -> Option<Check> {
     let name = if !j.name.is_empty() {
         j.name.clone()
     } else if !j.context.is_empty() {
@@ -2579,7 +2609,11 @@ pub(crate) fn check(j: &CheckJson) -> Option<Check> {
             _ => CheckState::Running,
         },
     };
-    Some(Check { name, state })
+    Some(Check {
+        name,
+        state,
+        cancelled: j.conclusion == "CANCELLED",
+    })
 }
 
 fn fetch_pr(card: &Card, dir: &Path, gh_path: Option<&Path>) -> Result<Card, GhFailure> {
@@ -2600,7 +2634,7 @@ fn fetch_pr(card: &Card, dir: &Path, gh_path: Option<&Path>) -> Result<Card, GhF
         return Err(gh_failure(&String::from_utf8_lossy(&out.stderr)));
     }
     let view: PrView = serde_json::from_slice(&out.stdout).map_err(|_| GhFailure::Other)?;
-    let mut card = pr_from_view(card, view);
+    let mut card = pr_from_view(card, view, &cancelled::ask_gh(gh_path, dir));
     // The conflicting files' names, once GitHub says there are some and a trial merge can tell
     // them apart (best effort: its failure only loses the chips). While it resolves, the list is
     // asked again each pass so the card counts down, remembering what already cleared.
@@ -2612,7 +2646,7 @@ fn fetch_pr(card: &Card, dir: &Path, gh_path: Option<&Path>) -> Result<Card, GhF
 }
 
 /// `card` as `gh pr view` reports its pull request.
-fn pr_from_view(card: &Card, view: PrView) -> Card {
+fn pr_from_view(card: &Card, view: PrView, run_cancelled: cancelled::RunCancelled) -> Card {
     let mut card = card.clone();
     if card.number.is_none() && view.number > 0 {
         card.number = Some(view.number);
@@ -2660,7 +2694,15 @@ fn pr_from_view(card: &Card, view: PrView) -> Card {
         .collect();
     card.added = Some(view.additions as u32);
     card.removed = Some(view.deletions as u32);
-    card.checks = view.checks.iter().filter_map(check).collect();
+    // GitHub's own word for where it is, before what a command printed.
+    let at = [view.url.as_str(), card.url.as_deref().unwrap_or_default()]
+        .into_iter()
+        .find(|u| !u.is_empty())
+        .unwrap_or_default();
+    card.checks = cancelled::checks(at, &view.checks, run_cancelled)
+        .into_iter()
+        .map(|(check, _)| check)
+        .collect();
     let pending = card.checks.iter().filter(|c| c.state.pending()).count();
     let failing: Vec<String> = card
         .checks
@@ -2668,6 +2710,7 @@ fn pr_from_view(card: &Card, view: PrView) -> Card {
         .filter(|c| c.state == CheckState::Fail)
         .map(|c| c.name.clone())
         .collect();
+    let cancelled = cancelled(&card);
     let phase = match view.state.as_str() {
         "MERGED" => Phase::Merged,
         "CLOSED" => Phase::Closed,
@@ -2677,6 +2720,8 @@ fn pr_from_view(card: &Card, view: PrView) -> Card {
             "MERGEABLE" if pending > 0 => Phase::Checking,
             // A red PR isn't ready to merge: it stays open, its step line naming the failures.
             "MERGEABLE" if !failing.is_empty() => Phase::Open,
+            // Nor is one whose checks were cancelled: they never said it's fine.
+            "MERGEABLE" if cancelled > 0 => Phase::Open,
             "MERGEABLE" => Phase::Ready,
             _ => Phase::Checking,
         },
@@ -2709,6 +2754,8 @@ fn pr_from_view(card: &Card, view: PrView) -> Card {
             card.checks.len(),
             failing.join(", ")
         ),
+        Phase::Open if cancelled == 1 => "1 check was cancelled".into(),
+        Phase::Open if cancelled > 1 => format!("{cancelled} checks were cancelled"),
         Phase::Ready => "Ready to merge".into(),
         Phase::Merging => "Merging the pull request".into(),
         Phase::Merged if card.branch_deleted => {
@@ -3931,7 +3978,12 @@ fn pr_scene(card: &Card, w: f32, draw: f32, hue: &Hues, ink: &Ink) -> Scene {
         dashed: true,
     };
     match phase {
-        Phase::Open => p.push(pending),
+        Phase::Open => {
+            p.push(pending);
+            if checks_cancelled(card) {
+                p.push(white_pill("Cancelled"));
+            }
+        }
         Phase::Checking => {
             if fluent::WINDOWS {
                 p.push(pending);
@@ -4960,6 +5012,25 @@ fn footer(
                 }
                 (lead(warn(), hue.red), head, sub_text(rest))
             }
+            // Nothing to fix: no "Send to agent".
+            Phase::Open if checks_cancelled(card) => {
+                let passed = card
+                    .checks
+                    .iter()
+                    .filter(|c| c.state == CheckState::Pass)
+                    .count();
+                if let Some(f) = actions.open.clone() {
+                    buttons.push(light_button(("pr-view", ix), "View on GitHub", f, ink));
+                }
+                (
+                    tile_neutral(Icon::new(IconName::CircleX), ink),
+                    card.step.clone(),
+                    sub_text(match passed {
+                        0 => "None passed".into(),
+                        n => format!("{n} passed"),
+                    }),
+                )
+            }
             _ => return None,
         },
         Kind::Run | Kind::Release => match card.phase {
@@ -5686,14 +5757,17 @@ pub fn demo(state: &str) -> Card {
         Check {
             name: "build (macos)".into(),
             state: CheckState::Pass,
+            ..Default::default()
         },
         Check {
             name: "build (windows)".into(),
             state: CheckState::Running,
+            ..Default::default()
         },
         Check {
             name: "clippy".into(),
             state: CheckState::Queued,
+            ..Default::default()
         },
     ];
     match state {
@@ -5761,17 +5835,36 @@ pub fn demo(state: &str) -> Card {
                 Check {
                     name: "build (macos)".into(),
                     state: CheckState::Pass,
+                    ..Default::default()
                 },
                 Check {
                     name: "build (windows)".into(),
                     state: CheckState::Pass,
+                    ..Default::default()
                 },
                 Check {
                     name: "clippy".into(),
                     state: CheckState::Pass,
+                    ..Default::default()
                 },
             ],
             commits: Some(4),
+            ..base
+        },
+        "cancelled" => Card {
+            phase: Phase::Open,
+            step: "2 checks were cancelled".into(),
+            checks: checks
+                .into_iter()
+                .map(|c| Check {
+                    cancelled: c.state != CheckState::Pass,
+                    state: match c.state {
+                        CheckState::Pass => CheckState::Pass,
+                        _ => CheckState::Skipped,
+                    },
+                    ..c
+                })
+                .collect(),
             ..base
         },
         "merging" => Card {
@@ -5950,8 +6043,8 @@ mod tests {
         Align, Card, CheckState, GhFailure, Glyph, Hue, Hues, Ink, JobJson, Kind, LabelKind, Phase,
         PrView, Prim, Scene, Stage, Stroke, WorkflowRun, apply_conflicts, conflicting_files,
         failing, failure_detail, failure_title, gh_failure, graph_height, is_workflow, job_stages,
-        notes_url, now_ms, pick_run, pipeline_scene, pr_from_view, pr_scene, release_card,
-        release_run_card, rerun_id, rerun_started, run_ms, segments, stage_label,
+        notes_url, now_ms, pick_run, pipeline_scene, pr_scene, release_card, release_run_card,
+        rerun_id, rerun_started, run_ms, segments, stage_label,
     };
     use std::path::Path;
 
@@ -6672,6 +6765,10 @@ mod tests {
             release_run_card(&running, &failed, &[]).phase,
             Phase::Failed
         );
+    }
+
+    fn pr_from_view(card: &Card, view: PrView) -> Card {
+        super::pr_from_view(card, view, &|_| None)
     }
 
     fn view(mergeable: &str, checks: &str) -> PrView {

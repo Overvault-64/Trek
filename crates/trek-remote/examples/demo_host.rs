@@ -701,7 +701,13 @@ impl RemoteHost for DemoHost {
                         "model" => "Claude Code · claude-opus-5-5",
                         _ => "Hand-holding is **Auto-accept edits**.",
                     };
-                    self.add(&req.thread_id, ItemBody::Notice { text: reply.into() });
+                    self.add(
+                        &req.thread_id,
+                        ItemBody::Notice {
+                            text: reply.into(),
+                            paper: None,
+                        },
+                    );
                     return Ok(None);
                 }
                 _ => {}
@@ -725,6 +731,7 @@ impl RemoteHost for DemoHost {
                         &req.thread_id,
                         ItemBody::Notice {
                             text: "Steered the running turn".into(),
+                            paper: None,
                         },
                     );
                 }
@@ -733,6 +740,7 @@ impl RemoteHost for DemoHost {
                         &req.thread_id,
                         ItemBody::Notice {
                             text: "Queued for after this turn".into(),
+                            paper: None,
                         },
                     );
                 }
@@ -1561,7 +1569,7 @@ impl RemoteHost for DemoHost {
             t.base = None;
             t.branch = Some("main".into());
         });
-        self.add(&req.thread_id, ItemBody::Notice { text: "Its worktree was removed. The thread runs in the project folder now, in a new agent session.".into() });
+        self.add(&req.thread_id, ItemBody::Notice { text: "Its worktree was removed. The thread runs in the project folder now, in a new agent session.".into(), paper: None });
         Ok(())
     }
 
@@ -2299,7 +2307,7 @@ fn seed() -> (Vec<ProjectSummary>, Vec<Seed>) {
             user("Walk me through what's left for the 2.4 release"),
             tool("Web search", "GitHub release notes best practices", ToolStatus::Done, "", None),
             tool("Subagent", "Collect merged PRs since v2.3.0", ToolStatus::Done, "38 PRs", None),
-            ItemBody::Notice { text: "Switched to Full access".into() },
+            ItemBody::Notice { text: "Switched to Full access".into(), paper: None },
             assistant("Left for 2.4:\n\n- [ ] Changelog (draft ready)\n- [ ] Bump versions\n- [x] Migrations reviewed\n- [ ] Tag and publish"),
             ItemBody::Error { text: "Interrupted".into() },
         ],

@@ -34,6 +34,7 @@ use trek_core::store::{Item, Section, Thread, ToolStatus, now_ms};
 use trek_core::{AgentId, RunState};
 use trek_remote as tr;
 
+mod agent_sign_in;
 mod attachments;
 mod background;
 mod bars;
@@ -1357,6 +1358,20 @@ impl Workspace {
             tr::HostRequest::NewThread { req, reply } => {
                 let _ = reply.send(self.remote_new_thread(req, cx));
             }
+            // Another computer's agent starts or messages a thread here (feature
+            // `agent_threads`, `workspace::lineage::from_machines`).
+            tr::HostRequest::AgentThread { req, reply } => {
+                let started = req
+                    .thread
+                    .access
+                    .map(|a| hand_holding(a, &self.settings))
+                    .transpose()
+                    .and_then(|access| self.agent_thread_from_machine(req, access, cx));
+                let _ = reply.send(started);
+            }
+            tr::HostRequest::AgentSend { req, reply } => {
+                let _ = reply.send(self.agent_send_from_machine(req, cx));
+            }
             tr::HostRequest::Answer { req, reply } => {
                 let _ = reply.send(self.remote_answer(req, cx));
             }
@@ -1557,6 +1572,9 @@ impl Workspace {
             }
             tr::HostRequest::PhoneSignIn { req, reply } => {
                 self.remote_phone_sign_in(req, reply, cx)
+            }
+            tr::HostRequest::AgentSignIn { agent, reply } => {
+                self.remote_agent_sign_in(&agent, reply, cx)
             }
         }
     }
@@ -2295,7 +2313,9 @@ impl Workspace {
                     .filter(|p| !p.offline && t.run_state == RunState::Idle)
                     .map(|p| tr::Needs {
                         kind: tr::NeedsKind::Limit,
-                        text: if p.wrapped {
+                        text: if p.cleared {
+                            "Its usage limit has reset"
+                        } else if p.wrapped {
                             "Wrapped up before its usage limit"
                         } else {
                             "Paused at its usage limit"
@@ -2463,6 +2483,7 @@ impl Workspace {
                     resets_at: p.resets_at,
                     resume: p.resume,
                     wrapped: p.wrapped,
+                    cleared: p.cleared,
                     // "Continue on <account>": another account of its agent with room.
                     other_account: self.remote_other_account(&t.id),
                 }),
@@ -2485,6 +2506,12 @@ impl Workspace {
                     detail,
                 }),
             cut_short: self.remote_cut_short(t),
+            // Stopped, and nothing since: told from a turn that finished (`Item::Notice`
+            // "Interrupted" is what a stopped turn ends with).
+            interrupted: t.run_state != RunState::Working
+                && live.is_some_and(|l| {
+                    matches!(l.items.last(), Some(Item::Notice { text }) if text == "Interrupted")
+                }),
             // The bars over the Mac's composer (`bars.rs`).
             checks: self.remote_checks(t),
             compact_offer: self.remote_compact_offer(t),
@@ -2660,7 +2687,7 @@ impl Workspace {
             .into_iter()
             .map(|agent| {
                 let infos = self.models_for(&agent);
-                // The one the model menu starts on (Opus 5.5 for Claude Code, else the first).
+                // The one the model menu starts on (the newest Opus for Claude Code, else the first).
                 let default_model = crate::composer::default_model(&infos).map(|m| m.id.clone());
                 let models = infos
                     .into_iter()
@@ -3524,17 +3551,22 @@ fn item_body(
                 },
                 _ => tr::ItemBody::Notice {
                     text: clip_text(&crate::pr_card::summary(detail)),
+                    paper: None,
                 },
             }
         }
-        // What a turn made in Paper (`paper_card`): its one line; the pictures stay on the computer.
+        // What a turn made in Paper (`paper_card`): its one line, and what the card shows, whose
+        // pictures are asked for with `media`.
         Item::Tool { id, detail, .. } if crate::paper_card::of_row(id).is_some() => {
+            let card = crate::paper_card::read(id, detail);
             tr::ItemBody::Notice {
                 text: clip_text(
-                    &crate::paper_card::read(id, detail)
-                        .map(|card| crate::paper_card::summary(&card))
+                    &card
+                        .as_ref()
+                        .map(crate::paper_card::summary)
                         .unwrap_or_else(|| "Worked in Paper".to_string()),
                 ),
+                paper: card.as_ref().map(cards::paper_shown),
             }
         }
         Item::Tool {
@@ -3584,6 +3616,7 @@ fn item_body(
         },
         Item::Notice { text } => tr::ItemBody::Notice {
             text: clip_text(text),
+            paper: None,
         },
         Item::Error { text } => tr::ItemBody::Error {
             text: clip_text(text),
@@ -3621,6 +3654,7 @@ fn thread_link(ws: &Workspace, row_id: &str, detail: &str) -> tr::ItemBody {
     let Some(row) = LineageRow::read(ws, row_id, detail) else {
         return tr::ItemBody::Notice {
             text: clip_text(detail),
+            paper: None,
         };
     };
     tr::ItemBody::ThreadLink {
@@ -3737,10 +3771,12 @@ fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
                 // Nothing to answer here: a secret is typed on the computer, into its own card.
                 Some(trek_agents::Prompt::Secret { name, .. }) => tr::ItemBody::Notice {
                     text: secret_elsewhere(name),
+                    paper: None,
                 },
                 // Its card comes from the thread's row (`ThreadSummary::server`).
                 Some(trek_agents::Prompt::Server(form)) => tr::ItemBody::Notice {
                     text: server_elsewhere(form),
+                    paper: None,
                 },
             };
             (p.request_id.clone(), body)
@@ -3954,7 +3990,7 @@ fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::I
         (tr::ItemBody::Question { state, .. }, _) => *state = tr::QuestionState::Resolved,
         (tr::ItemBody::Plan { state, .. }, _) => *state = tr::PlanState::Resolved,
         // A secret's card (`secret_elsewhere`): it no longer asks for anything.
-        (tr::ItemBody::Notice { text }, _) => {
+        (tr::ItemBody::Notice { text, .. }, _) => {
             if let Some(closed) = secret_closed(text).or_else(|| server_closed(text)) {
                 *text = closed;
             }

@@ -9,7 +9,7 @@ nonisolated struct ResponsesProvider: PhoneProvider {
     var endpoint: URL
     /// A token that's good now; `refused`, the one that just wasn't.
     var token: @Sendable (_ refused: String?) async throws -> String
-    var session: URLSession = .shared
+    var session: URLSession = .accounts
     /// Waits before another try (tests don't).
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// Told when the plan's limit is reached (true) and when an answer came whole (false).
@@ -128,7 +128,7 @@ nonisolated struct ResponsesProvider: PhoneProvider {
                     continuation.finish(throwing: PhoneProviderError(message: "ChatGPT couldn't be reached: \(e.localizedDescription)"))
                 } catch let e as Limit {
                     limited(true)
-                    continuation.finish(throwing: PhoneProviderError(message: e.words))
+                    continuation.finish(throwing: PhoneLimitReached(words: e.words))
                 } catch {
                     continuation.finish(throwing: error)
                 }

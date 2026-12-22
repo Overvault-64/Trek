@@ -292,6 +292,9 @@ struct ComposerChipsTests {
     @Test func theLimitBarSaysWhen() {
         let now = Date(timeIntervalSince1970: 1_000)
         #expect(LimitBar.detail(LimitPause(resetsAt: nil), now: now) == "Reset time unknown")
+        let reset = LimitPause(resetsAt: nil, cleared: true)
+        #expect(LimitBar.title(reset) == "Usage limit reset" && LimitBar.detail(reset, now: now) == "Ready to go on")
+        #expect(LimitBar.title(LimitPause()) == "Usage limit reached")
         let at = Int64(1_000 + 2 * 3600) * 1000
         #expect(LimitBar.detail(LimitPause(resetsAt: at, resume: true), now: now).hasPrefix("Resumes at "))
         #expect(LimitBar.detail(LimitPause(resetsAt: at), now: now).hasPrefix("Resets "))

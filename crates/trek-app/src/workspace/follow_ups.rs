@@ -304,8 +304,8 @@ impl Workspace {
         }
         if live.turn_started.is_none() {
             return self
-                .pause(id)
-                .map(|_| "It's paused at a usage limit.".to_string());
+                .held_back(id)
+                .then(|| "It's paused at a usage limit.".to_string());
         }
         if live.stop_asked == live.turn_started {
             return Some("It's stopping.".into());
