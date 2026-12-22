@@ -12,7 +12,7 @@ import dev.trek.mobile.ui.FileType
 import dev.trek.mobile.ui.MarkdownParser
 import dev.trek.mobile.ui.MdBlock
 import dev.trek.mobile.ui.LenientLinks
-import dev.trek.mobile.ui.LongPicture
+import dev.trek.mobile.ui.isLongPicture
 import dev.trek.mobile.ui.MediaLink
 import dev.trek.mobile.proto.MediaChunk
 import dev.trek.mobile.proto.ServerMessage
@@ -94,11 +94,50 @@ class MarkdownTest {
         val shot = MediaLink.images("![shot](/Users/a/My Shots/x 1.png)")!!.single()
         assertEquals("/Users/a/My Shots/x 1.png", shot.path)
         assertEquals("C:/My Shots/x.png", MediaLink.images("![x](C:/My Shots/x.png \"title\")")!!.single().path)
+        assertEquals("1:24", dev.trek.mobile.ui.videoClock(84.0))
+        assertEquals("1:02:05", dev.trek.mobile.ui.videoClock(3725.0))
         // In code, on the web, or without a space: left as written.
         assertEquals("`![x](/a b.png)`", LenientLinks.normalize("`![x](/a b.png)`"))
         assertEquals("![x](https://a.b/c d.png)", LenientLinks.normalize("![x](https://a.b/c d.png)"))
         assertEquals("![x](/a/b.png)", LenientLinks.normalize("![x](/a/b.png)"))
         assertEquals("![x](</a b.png>) and [y](</c d.txt>)", LenientLinks.normalize("![x](/a b.png) and [y](/c d.txt)"))
+    }
+
+    // The iPhone's AnswerMediaTests, case for case.
+    @Test fun picturesAndVideosOnTheirOwnLines() {
+        assertEquals(listOf("docs/shot.png"), MediaLink.images("![after](docs/shot.png)")?.map { it.path })
+        assertEquals(2, MediaLink.images("![a](a.png) ![b](https://x.dev/b)")?.size)
+        assertNull("text around it: a paragraph", MediaLink.images("See ![a](a.png)"))
+        assertNull("not a picture", MediaLink.images("![a](notes.txt)"))
+        assertEquals("demo", MediaLink.video("[demo](clip.mp4)")?.label)
+        assertEquals("/Users/me/clip.mov", MediaLink.video("[clip.mov](file:///Users/me/clip.mov)")?.path)
+        assertTrue(MediaLink.video("[demo](https://x.dev/v.webm)")?.web != null)
+        assertNull(MediaLink.video("[page](https://x.dev/)"))
+        assertNull(MediaLink.video("the [demo](clip.mp4) is here"))
+    }
+
+    @Test fun aPathWithSpacesIsReadWhole() {
+        val icloud = "/Users/someone/Library/Mobile Documents/com~apple~CloudDocs/Trek bot characters/A wood (shipped).png"
+        assertEquals(listOf(icloud), MediaLink.images("![Wooden toys]($icloud)")?.map { it.path })
+        assertEquals(listOf(icloud), MediaLink.images("![Wooden toys]($icloud \"Toys\")")?.map { it.path })
+        assertEquals(listOf("/a/b c.png"), MediaLink.images("![a](</a/b c.png>)")?.map { it.path })
+        assertEquals(listOf("/a/b c.png"), MediaLink.images("![a](/a/b%20c.png)")?.map { it.path })
+        assertEquals("/Users/me/My Movies/a (1).mov", MediaLink.video("[clip](/Users/me/My Movies/a (1).mov)")?.path)
+        assertEquals("code is left alone", "`![x](/a b.png)`", LenientLinks.normalize("`![x](/a b.png)`"))
+        assertEquals("[x](https://x.dev/a b)", LenientLinks.normalize("[x](https://x.dev/a b)"))
+        // In running text the link stays a link, read whole.
+        val text = MarkdownParser.inline("See [the toys]($icloud) and more.", SpanStyle(), SpanStyle()).text
+        assertEquals("See the toys and more.", text)
+    }
+
+    @Test fun markdownMakesThemBlocks() {
+        assertEquals(
+            listOf(
+                MdBlock.Paragraph("Here:"), MdBlock.Images(listOf(MediaLink("shot", "a.png"))),
+                MdBlock.Video(MediaLink("clip", "b.mov")), MdBlock.Paragraph("Done."),
+            ),
+            blocks("Here:\n\n![shot](a.png)\n\n[clip](b.mov)\n\nDone."),
+        )
     }
 
     @Test fun aPictureFromTheComputerIsAReply() {
@@ -108,9 +147,9 @@ class MarkdownTest {
         val chunk = reply.read<MediaChunk>()
         assertEquals("a.png", chunk.path)
         assertEquals(true, chunk.cut)
-        assertTrue(LongPicture.isLong(400, 1200))
-        assertFalse(LongPicture.isLong(200, 1200))
-        assertFalse(LongPicture.isLong(1000, 2000))
+        assertTrue(isLongPicture(400, 1200))
+        assertFalse(isLongPicture(200, 1200))
+        assertFalse(isLongPicture(1000, 2000))
     }
 
     @Test fun theDemoAnswerReadsAsOnTheIphone() {

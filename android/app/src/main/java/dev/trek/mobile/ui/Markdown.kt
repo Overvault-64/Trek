@@ -133,6 +133,7 @@ private fun MarkdownBlock(b: MdBlock, size: Float, color: Color) {
             )
         }
         is MdBlock.Images -> AnswerImages(b.pictures)
+        is MdBlock.Video -> AnswerVideo(b.link)
         MdBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(c.border))
     }
 }

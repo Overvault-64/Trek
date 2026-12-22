@@ -11,16 +11,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -46,7 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -56,8 +54,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.net.RequestFailed
@@ -164,8 +160,19 @@ data class MediaLink(val name: String, val link: String) {
         get() = name.trim().ifEmpty { (web?.let { runCatching { URI(it).path }.getOrNull() } ?: path).substringAfterLast('/') }
 
     companion object {
+        private val plain = Regex("""\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"\n]*")?\s*\)""")
         private val image = Regex("""!\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+"[^"\n]*")?\s*\)""")
+        val videoExtensions = setOf("mp4", "m4v", "mov", "webm")
         val imageExtensions = setOf("png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp")
+
+        /** The video a line links, when the line is that link and nothing else. */
+        fun video(line: String): MediaLink? {
+            val m = plain.matchEntire(LenientLinks.normalize(line.trim())) ?: return null
+            val link = MediaLink(m.groupValues[1], m.groups[2]?.value ?: m.groups[3]?.value.orEmpty())
+            if (link.ext !in videoExtensions) return null
+            if (link.web == null && "://" in link.link && !link.link.startsWith("file://")) return null
+            return link
+        }
 
         /** The pictures on a line that's nothing but pictures, else null. */
         fun images(line: String): List<MediaLink>? {
@@ -189,31 +196,23 @@ data class MediaLink(val name: String, val link: String) {
 /** A picture as it came: `cut` when the computer sent only the top of a long one. */
 class ShownPicture(val image: ImageBitmap, val cut: Boolean = false) {
     /** Too tall to read whole at an answer's height: a page's full-length screenshot. */
-    val long: Boolean get() = cut || LongPicture.isLong(image.width, image.height)
-}
-
-/** A picture far taller than it's wide, as the iPhone and the Mac tell one (`long_picture.rs`). */
-object LongPicture {
-    /** This many times as tall as it's wide: more than any phone's screen. */
-    const val RATIO = 2.6f
-    /** One with fewer pixels across isn't blown up to the column's width. */
-    const val NARROWEST = 240
-
-    fun isLong(width: Int, height: Int) = width >= NARROWEST && height > width * RATIO
+    val long: Boolean get() = cut || isLongPicture(image.width, image.height)
 }
 
 /** Where an answer's pictures come from: the thread's computer, when it sends them (`media`). */
 class ThreadMedia(
     val key: String,
+    val threadId: String,
     val served: Boolean,
-    private val fetch: suspend (path: String, maxPx: Int, long: String) -> MediaChunk,
+    /** Asks the thread's computer; a refusal throws `RequestFailed`. */
+    val ask: suspend (MediaRequest) -> MediaChunk,
 ) {
     /** A picture fitting `maxPx` a side; of a long one, `long` says which part: "top" or "whole". */
     suspend fun image(path: String, maxPx: Int, long: String = "top"): ShownPicture? {
         val k = "$key/$path@$maxPx/$long"
         cache.get(k)?.let { return it }
         if (!served) return null
-        val chunk = try { fetch(path, maxPx, long) } catch (e: RequestFailed) { return null }
+        val chunk = try { ask(MediaRequest(threadId, path, maxPx = maxPx, long = long)) } catch (e: RequestFailed) { return null }
         return withContext(Dispatchers.Default) {
             val bytes = runCatching { Base64.decode(chunk.bytes_b64, Base64.DEFAULT) }.getOrNull() ?: return@withContext null
             decode(bytes, maxPx)?.let { ShownPicture(it, chunk.cut == true) }
@@ -275,9 +274,7 @@ class ThreadMedia(
 
         /** The pictures a thread names, from its computer when it sends them. */
         fun of(model: AppModel, hostId: String, threadId: String, features: List<String>) =
-            ThreadMedia("$hostId:$threadId", FEATURE_MEDIA in features) { path, px, long ->
-                model.ask(hostId, MediaRequest(threadId, path, maxPx = px, long = long)).read()
-            }
+            ThreadMedia("$hostId:$threadId", threadId, FEATURE_MEDIA in features) { m -> model.ask(hostId, m).read() }
     }
 }
 
@@ -291,11 +288,19 @@ fun ProvideThreadMedia(media: ThreadMedia?, content: @Composable () -> Unit) =
 /** The pictures an answer shows on a line of their own; a tap opens one full screen. */
 @Composable
 fun AnswerImages(pictures: List<MediaLink>) {
-    var open by remember { mutableStateOf<Pair<MediaLink, ShownPicture>?>(null) }
+    val media = LocalThreadMedia.current
+    var open by remember { mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (p in pictures) AnswerImage(p) { open = p to it }
+        pictures.forEachIndexed { i, p -> AnswerImage(p) { open = i } }
     }
-    open?.let { (link, shown) -> PictureViewer(link, shown) { open = null } }
+    // Opened: all of each, sharp, one page each, in the viewer a message's pictures open in.
+    open?.let { start ->
+        ImageViewer(pictures.size, start, onDismiss = { open = null }) { i ->
+            val p = pictures[i]
+            val whole = if (p.web != null) ThreadMedia.web(p.web!!, VIEW_PX) else media?.image(p.path, VIEW_PX, long = "whole")
+            whole?.image?.asAndroidBitmap()
+        }
+    }
 }
 
 /** Sharp across a phone's width. */
@@ -307,7 +312,7 @@ private const val VIEW_PX = 2048
 /** One picture of an answer, in its own proportions, no taller than 360; of a long one its top,
  *  fading out where it's cut. */
 @Composable
-private fun AnswerImage(picture: MediaLink, onOpen: (ShownPicture) -> Unit) {
+private fun AnswerImage(picture: MediaLink, onOpen: () -> Unit) {
     val c = Trek.colors
     val media = LocalThreadMedia.current
     val path = picture.web ?: picture.path
@@ -339,8 +344,8 @@ private fun AnswerImage(picture: MediaLink, onOpen: (ShownPicture) -> Unit) {
                     w * k to h * k
                 }
                 Box(
-                    Modifier.size(bw, bh).clip(shape).border(0.5.dp, c.border, shape)
-                        .clickable(role = Role.Button) { onOpen(shown) }
+                    Modifier.testTag("answer-image").size(bw, bh).clip(shape).border(0.5.dp, c.border, shape)
+                        .clickable(role = Role.Button, onClickLabel = "Open full screen") { onOpen() }
                         .clearAndSetSemantics {
                             contentDescription = if (long) "${picture.label}, the top of a long picture" else picture.label
                             role = Role.Button
@@ -404,40 +409,6 @@ fun MediaPlaceholder(icon: Int, text: String?, height: androidx.compose.ui.unit.
             Text(text, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         } else {
             CircularProgressIndicator(Modifier.size(18.dp), color = c.muted, strokeWidth = 2.dp)
-        }
-    }
-}
-
-/** A picture full screen, on black, all of it: a long one as wide as the screen, scrolling. A tap
- *  anywhere closes it. It shows what the answer had until the sharper, whole picture comes. */
-@Composable
-private fun PictureViewer(link: MediaLink, shown: ShownPicture, onClose: () -> Unit) {
-    val media = LocalThreadMedia.current
-    var image by remember(link) { mutableStateOf(shown.image) }
-    var long by remember(link) { mutableStateOf(shown.long) }
-    LaunchedEffect(link, media) {
-        val whole = if (link.web != null) ThreadMedia.web(link.web!!, VIEW_PX) else media?.image(link.path, VIEW_PX, long = "whole")
-        if (whole != null) {
-            image = whole.image
-            long = whole.long
-        }
-    }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(
-            Modifier.fillMaxSize().background(Color.Black).clickable(role = Role.Button, onClickLabel = "Close", onClick = onClose)
-                .semantics { contentDescription = link.label },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (long) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    Image(
-                        image, null, contentScale = ContentScale.FillWidth,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(image.width.toFloat() / image.height),
-                    )
-                }
-            } else {
-                Image(image, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-            }
         }
     }
 }

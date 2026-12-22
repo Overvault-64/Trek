@@ -30,6 +30,8 @@ sealed interface MdBlock {
     data class Table(val header: List<String>, val align: List<Align>, val rows: List<List<String>>) : MdBlock
     /** Pictures (`![shot](docs/shot.png)`), on a line of their own or under the text they were written in. */
     data class Images(val pictures: List<MediaLink>) : MdBlock
+    /** A line that's one link to a video file (`[demo](clip.mp4)`): a card that plays it. */
+    data class Video(val link: MediaLink) : MdBlock
     enum class Align { Leading, Center, Trailing }
 }
 
@@ -492,6 +494,7 @@ object MarkdownParser {
     /** A paragraph's blocks: its text, with its pictures drawn under the text they follow. */
     private fun paragraph(lines: List<Line>): List<MdBlock> {
         if (lines.size == 1) MediaLink.images(joined(lines))?.let { return listOf(MdBlock.Images(it)) }
+        if (lines.size == 1) MediaLink.video(joined(lines))?.let { return listOf(MdBlock.Video(it)) }
         if (lines.size > 1) {
             // Pictures on the line after some text, with no blank line between: drawn under it.
             MediaLink.images(joined(listOf(lines.last())))?.let {
@@ -554,6 +557,31 @@ object MarkdownParser {
      * file or folder is a file chip: its icon (inline content [BADGE_PREFIX] + path) and its name
      * in `ink(path)`, tagged [FILE_TAG] with its path.
      */
+    /** Where a link's `(` that ends before `from` closes: parentheses in it are balanced, so a path
+     *  like `A wood (shipped).png` is read whole. -1 when it doesn't close on its line. */
+    private fun linkEnd(text: String, from: Int): Int {
+        var depth = 0
+        var i = from
+        while (i < text.length) {
+            when (text[i]) {
+                '\n' -> return -1
+                '\\' -> i++
+                '(' -> depth++
+                ')' -> if (depth == 0) return i else depth--
+            }
+            i++
+        }
+        return -1
+    }
+
+    /** A link's destination without the `<…>` around it or a title after it. */
+    private fun destination(raw: String): String {
+        var d = raw.trim()
+        Regex("""^(.*\S)\s+(?:"[^"]*"|'[^']*')$""").matchEntire(d)?.let { d = it.groupValues[1] }
+        if (d.startsWith("<") && d.endsWith(">")) d = d.substring(1, d.length - 1)
+        return d
+    }
+
     fun inline(text: String, code: SpanStyle, link: SpanStyle, ink: ((String) -> Color)? = null): AnnotatedString = buildAnnotatedString {
         var i = 0
         while (i < text.length) {
@@ -597,10 +625,10 @@ object MarkdownParser {
             }
             if (c == '[') {
                 val close = text.indexOf("](", i)
-                val end = if (close > 0) text.indexOf(')', close) else -1
+                val end = if (close > 0) linkEnd(text, close + 2) else -1
                 if (close > i && end > close) {
                     val label = text.substring(i + 1, close)
-                    val url = text.substring(close + 2, end)
+                    val url = destination(text.substring(close + 2, end))
                     if (url.startsWith("http://") || url.startsWith("https://")) {
                         withLink(LinkAnnotation.Url(url, TextLinkStyles(link))) { append(label) }
                     } else {
