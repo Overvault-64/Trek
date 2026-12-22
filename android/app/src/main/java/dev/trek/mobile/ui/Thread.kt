@@ -481,12 +481,12 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         if (aside != null) {
                             if (photos.isNotEmpty() || files.isNotEmpty()) {
                                 model.notice("A side chat takes words only. Take the attachments off, then send /side again.")
-                                return@Composer
+                                return@beforeSharing
                             }
                             text = ""
                             model.keepDraft(key, "")
                             sideAsk = aside
-                            return@Composer
+                            return@beforeSharing
                         }
                         val words = typed.ifEmpty {
                             Uploads.caption(photos.size, files.count { it.video }, files.count { !it.video })
