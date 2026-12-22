@@ -108,7 +108,7 @@ fun BasecampPlaceRows(onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
             ) {
                 Icon(painterResource(p.icon), null, tint = c.accent, modifier = Modifier.size(16.dp))
                 Text(p.title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
-                Icon(painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted, modifier = Modifier.size(12.dp))
+                Symbol(R.drawable.ic_chevron_right, 11f, c.muted)
             }
         }
     }
