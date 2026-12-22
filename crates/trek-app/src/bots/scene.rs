@@ -395,6 +395,7 @@ impl Scene {
         for (shadow, dim, ..) in &painted {
             window.paint_drop_shadows(
                 *shadow,
+                // scale: ok, half the shadow's own height
                 Corners::all(px(2.)),
                 &[BoxShadow {
                     color: black().opacity(*dim),
