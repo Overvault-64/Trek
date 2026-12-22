@@ -565,12 +565,12 @@ fun VizStats(tiles: List<VizTile>, ctx: VizContext) {
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 VizText(tile.label, vizStyle(12.5f, look.muted))
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     if (tile.value.length > 10) {
                                         // Words, or a long figure: smaller, and on as many lines as it takes.
                                         VizText(tile.value, vizStyle(17f, look.fg, FontWeight.SemiBold), maxLines = Int.MAX_VALUE)
                                     } else {
-                                        val style = vizStyle(24f, look.fg, FontWeight.SemiBold).copy(letterSpacing = (-0.02f).em)
+                                        val style = vizStyle(24f, look.fg, FontWeight.SemiBold).copy(letterSpacing = (-0.035f).em)
                                         val natural = measurer.measure(tile.value, style, maxLines = 1, softWrap = false).size.width
                                         Text(
                                             tile.value, maxLines = 1,
