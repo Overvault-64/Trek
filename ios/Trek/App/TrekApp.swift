@@ -162,6 +162,9 @@ enum Launch {
     static var sheet: String? { UserDefaults.standard.string(forKey: "TrekSheet") }
     /// With `-TrekTab bots`: the bot whose chat to open, by its id (`-TrekBot bot-tg`).
     static var bot: String? { UserDefaults.standard.string(forKey: "TrekBot") }
+    /// With `-TrekTab bots`, for a picture: `page` brings up the page of the bot whose chat
+    /// opens (`-TrekBot`, or the one bot), `new` opens New bot.
+    static var botShows: String? { UserDefaults.standard.string(forKey: "TrekBotShows") }
     /// With `-TrekSheet side`: what's asked in the side chat, as if `/side <this>` had been sent.
     static var sideAsk: String? { UserDefaults.standard.string(forKey: "TrekSideAsk") }
     /// Text typed in Search, for screenshots.

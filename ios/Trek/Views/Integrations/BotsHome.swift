@@ -23,6 +23,9 @@ struct BotsHome: View {
         var id: Self { self }
     }
 
+    /// `-TrekBotShows new` opened New bot, once.
+    private static var shown = false
+
     /// The computer's bots, as every screen that shows one reads them.
     private var feed: BotsFeed { model.botsFeed(on: link) }
 
@@ -54,6 +57,10 @@ struct BotsHome: View {
             .onAppear {
                 // For a picture of one chat: `-TrekBot <id>` opens it.
                 if open == nil, let id = Launch.bot { open = Opened(id: id) }
+                if adding == nil, Launch.botShows == "new", !Self.shown {
+                    Self.shown = true
+                    adding = .new
+                }
             }
     }
 

@@ -31,11 +31,19 @@ struct BotChatScreen: View {
 
     private var bot: BotRow? { feed.list?.bots.first { $0.id == botId } }
     private var seat: BotSeat { BotSeat(link: link, feed: feed, botId: botId, page: { showsPage = true }, add: add) }
+    /// `-TrekBotShows page` brought the page up, once.
+    private static var shown = false
 
     var body: some View {
         content
             // The list isn't on screen under a chat: the chat keeps it asked for.
             .task { await feed.run(model) }
+            .onAppear {
+                if Launch.botShows == "page", !Self.shown {
+                    Self.shown = true
+                    showsPage = true
+                }
+            }
             .sheet(isPresented: $showsPage) {
                 // Removed there: its chat goes too (where this chat is the whole screen, the
                 // screen turns to what's left by itself).
