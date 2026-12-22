@@ -258,8 +258,11 @@ impl PrChecks {
     pub fn load(store: &Store) -> Self {
         let mut this = Self::default();
         for (thread, _, data) in store.pr_checks().unwrap_or_default() {
-            if let Ok(w) = serde_json::from_str::<Watched>(&data) {
-                this.watched.entry(thread).or_default().push(w);
+            match serde_json::from_str::<Watched>(&data) {
+                Ok(w) => this.watched.entry(thread).or_default().push(w),
+                Err(_) => {
+                    tracing::warn!("checks {thread} waits on can't be read, and are left out")
+                }
             }
         }
         this

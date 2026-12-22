@@ -1,6 +1,8 @@
 //! Odd texts for the tests that check nothing Trek reads can end it (crates/trek-app/tests/
-//! odd_texts.rs): marks put together at random, lines that begin blocks, and real documents with pieces cut out, doubled
-//! or put in. The same seed always gives the same texts.
+//! odd_texts.rs): marks put together at random, lines that begin blocks, and real documents and
+//! JSON with pieces cut out, doubled or put in. The same seed always gives the same texts.
+
+use serde_json::{Value, json};
 
 /// A document with every kind of thing an agent writes in one, to bend.
 pub const ANSWER: &str = include_str!("odd.md");
@@ -273,5 +275,70 @@ impl Odd {
             }
             _ => self.marks(own),
         }
+    }
+
+    /// `value` with a few of the values in it taken out or changed for ones nobody expects there.
+    pub fn json(&mut self, value: &Value) -> Value {
+        let mut value = value.clone();
+        for _ in 0..1 + self.below(3) {
+            self.bend(&mut value);
+        }
+        value
+    }
+
+    fn bend(&mut self, value: &mut Value) {
+        // Down to a value somewhere inside, a little less likely with each step.
+        if self.below(6) > 0 {
+            match value {
+                Value::Array(all) if !all.is_empty() => {
+                    let at = self.below(all.len());
+                    match self.below(12) {
+                        0 => drop(all.remove(at)),
+                        1 => all.push(all[at].clone()),
+                        2 => all.insert(at, Value::Null),
+                        _ => self.bend(&mut all[at]),
+                    }
+                    return;
+                }
+                Value::Object(all) if !all.is_empty() => {
+                    let at = self.below(all.len());
+                    let key = all.keys().nth(at).expect("below len").clone();
+                    match self.below(12) {
+                        0 => drop(all.remove(&key)),
+                        _ => self.bend(&mut all[&key]),
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        // Half of them of the same kind, so that a strict reader takes the rest of it.
+        if self.below(2) == 0 {
+            match value {
+                Value::String(_) => *value = json!(self.text(&[ANSWER], &[])),
+                Value::Bool(on) => *on = !*on,
+                Value::Number(_) => {
+                    let odd = [0, 1, 7, 1000, u32::MAX as u64, i64::MAX as u64];
+                    *value = json!(odd[self.below(6)]);
+                }
+                _ => {}
+            }
+            return;
+        }
+        *value = match self.below(14) {
+            0 => Value::Null,
+            1 => json!(self.below(2) == 0),
+            2 => json!(0),
+            3 => json!(-1),
+            4 => json!(u64::MAX),
+            5 => json!(i64::MIN),
+            6 => json!(1e308),
+            7 => json!(u32::MAX),
+            8 => json!([]),
+            9 => json!({}),
+            10 => json!([value.clone()]),
+            11 => json!(""),
+            _ => json!(self.text(&[ANSWER], &[])),
+        };
     }
 }

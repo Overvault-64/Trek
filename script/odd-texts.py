@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A long run of crates/trek-app/tests/odd_texts.rs (.github/workflows/odd-texts.yml).
+"""A long run of the random tests: crates/trek-app/tests/odd_texts.rs, and a model server's streams
+in crates/trek-agents (.github/workflows/odd-texts.yml).
 
     python3 script/odd-texts.py --seconds 720 --seed 7 [--windows 3]
 
@@ -15,10 +16,15 @@ import sys
 import tempfile
 
 # The lines of a test's output that say nothing of a text.
-SAFE = re.compile(r'(\w+ failed at TREK_ODD_SEED=\d+|\d+ (threads drawn|answers parsed|pieces of terminal output|pictures, \d+ drawn)'
-                  r'|test \w+ \.\.\. (ok|FAILED)|test result: .*)')
+SAFE = re.compile(r'(\w+ failed at TREK_ODD_SEED=\d+|\d+ (threads drawn|answers parsed|answers with charts drawn|model streams read|texts cut|pieces of terminal output|pictures, \d+ drawn)'
+                  r'|test [\w:]+ \.\.\. (ok|FAILED)|test result: .*)')
 # Seeds apart, so that no two copies try the same texts.
 APART = 200_000
+
+CARGO = ['cargo', 'test', '--config', '.github/ci-profile.toml', '--locked']
+APP = ['-p', 'trek-app', '--test', 'odd_texts', '--', '--nocapture']
+# What a model's server streams is read in a crate of its own, by a test beside the code.
+MODELS = ['-p', 'trek-agents', '--lib', '--', '--nocapture', 'any_stream_ends_in_an_answer_or_an_error']
 
 
 def safe_lines(output):
@@ -37,12 +43,11 @@ def main():
     print(f'{a.seconds} seconds from seed {a.seed}', flush=True)
     runs = []
     with tempfile.TemporaryDirectory() as tmp:
-        for n in range(a.windows):
+        threads = [CARGO + APP + [*(['threads_with_anything_in_them_draw'] if n else [])] for n in range(a.windows)]
+        for n, cmd in enumerate([*threads, CARGO + MODELS]):
             at, out = os.path.join(tmp, f'at-{n}'), open(os.path.join(tmp, f'out-{n}'), 'w+b')
             os.mkdir(at)
             env = dict(os.environ, TREK_ODD_SECONDS=str(a.seconds), TREK_ODD_SEED=str(a.seed + n * APART), TREK_ODD_AT=at)
-            cmd = ['cargo', 'test', '--config', '.github/ci-profile.toml', '--locked', '-p', 'trek-app', '--test', 'odd_texts',
-                   '--', '--nocapture', *(['threads_with_anything_in_them_draw'] if n else [])]
             runs.append((at, out, subprocess.Popen(cmd, env=env, stdout=out, stderr=subprocess.STDOUT)))
         failed = False
         for at, out, run in runs:

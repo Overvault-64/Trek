@@ -54,7 +54,9 @@ jobs:
         with:
           kind: test-app
       - name: Build
-        run: cargo test --config .github/ci-profile.toml --locked -p trek-app --test odd_texts --no-run
+        run: |
+          cargo test --config .github/ci-profile.toml --locked -p trek-app --test odd_texts --no-run
+          cargo test --config .github/ci-profile.toml --locked -p trek-agents --lib --no-run
 
       # The gate reads how this step ended, by its name (script/release-flow.py): a failure here is
       # a text that stopped Trek, or a hang; one anywhere else is the runner's.

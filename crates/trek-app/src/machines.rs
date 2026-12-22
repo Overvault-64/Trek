@@ -311,7 +311,11 @@ pub fn load() -> (String, Vec<MachineEntry>) {
                     .and_then(|v| v.as_array())
                     .into_iter()
                     .flatten()
-                    .filter_map(|m| serde_json::from_value(m.clone()).ok())
+                    .filter_map(|m| {
+                        serde_json::from_value(m.clone())
+                            .inspect_err(|_| tracing::warn!("machines.json: one left out"))
+                            .ok()
+                    })
                     .collect(),
             }
         }
