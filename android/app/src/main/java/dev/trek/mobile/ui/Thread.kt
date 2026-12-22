@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.contentDescription
 import dev.trek.mobile.ui.phone.ChatGPTPlanRow
 import dev.trek.mobile.phone.PhoneAgents
 import dev.trek.mobile.model.ArtSurface
+import dev.trek.mobile.model.ThreadStore
 import dev.trek.mobile.model.ComposerRules
 import dev.trek.mobile.proto.Uploads
 import androidx.compose.runtime.CompositionLocalProvider
@@ -192,36 +193,26 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     var toggled by remember(key) { mutableStateOf(mapOf<String, Boolean>()) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    // Following the end: true until the reader scrolls away from the bottom, again once they're back.
-    var following by remember(key) { mutableStateOf(true) }
-    var ready by remember(key) { mutableStateOf(false) }
     // The item that was first before an earlier page came in, and how far down the screen it
     // stood: it stays there once the page is in.
     var anchor by remember(key) { mutableStateOf<Pair<String, Int>?>(null) }
-    suspend fun toEnd() {
+    // Where the reader is: kept at the latest only while they're there (TranscriptPlace).
+    val rows = remember(blocks) {
+        blocks.map { b ->
+            when (b) {
+                is Block.One -> TranscriptRow(b.id, listOf(ThreadStore.mark(b.item)))
+                is Block.Steps -> TranscriptRow(b.id, b.items.map(ThreadStore::mark))
+            }
+        }
+    }
+    val place = rememberTranscriptPlace(key, list, state.store.loaded, rows, lead = if (state.store.more) 1 else 0) {
         // The store's count too: the list may not have laid the newest items out yet.
         val now = model.thread(key).value.store
-        val n = maxOf(list.layoutInfo.totalItemsCount, Block.build(now.items).size + if (now.more) 1 else 0)
-        if (n > 0) list.scrollToItem(n - 1, 1_000_000)
-    }
-    LaunchedEffect(list) {
-        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling && ready) following = !list.canScrollForward
-        }
-    }
-    LaunchedEffect(state.store.loaded) {
-        if (state.store.loaded) {
-            toEnd()
-            ready = true
-        }
-    }
-    // A turn streaming: new items, or the last one growing, keep the end in view while following.
-    LaunchedEffect(items.size, items.lastOrNull()?.id, items.lastOrNull()?.text?.length, pending.size) {
-        if (ready && following && !list.isScrollInProgress) toEnd()
+        maxOf(list.layoutInfo.totalItemsCount, Block.build(now.items).size + if (now.more) 1 else 0) - 1
     }
     // The top reached: the page before, kept in place under the reader.
     LaunchedEffect(list, key) {
-        snapshotFlow { ready && list.firstVisibleItemIndex == 0 && list.layoutInfo.totalItemsCount > 0 }
+        snapshotFlow { place.ready && list.firstVisibleItemIndex == 0 && list.layoutInfo.totalItemsCount > 0 }
             .collect { top ->
                 val now = model.thread(key).value
                 if (top && now.store.more && !now.loadingEarlier) {
@@ -241,9 +232,11 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         val i = blocks.indexOfFirst { it.id == held }
         if (i <= 0) return@LaunchedEffect
         val index = i + if (state.store.more) 1 else 0
-        list.scrollToItem(index)
-        val now = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == held }?.offset ?: return@LaunchedEffect
-        list.scrollBy((now - at).toFloat())
+        place.moving {
+            list.scrollToItem(index)
+            val now = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == held }?.offset ?: return@moving
+            list.scrollBy((now - at).toFloat())
+        }
     }
 
     // The composer.
@@ -339,10 +332,10 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         }
                     }
                 }
-                if (ready && !following && list.canScrollForward) {
+                if (place.ready && !place.following && list.canScrollForward) {
                     LatestButton(
                         Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 12.dp),
-                        onClick = { scope.launch { following = true; toEnd() } },
+                        onClick = { scope.launch { place.jump() } },
                     )
                 }
             }
@@ -457,7 +450,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                             Uploads.caption(photos.size, files.count { it.video }, files.count { !it.video })
                         }
                         val asking = consult.takeIf { it.with.isNotEmpty() && host?.features?.contains("consult") == true }
-                        following = true
+                        // Sent while at the latest: the message joins the end and the reader with it,
+                        // as following does. Sent from further up: the reader keeps their place.
                         if (files.isEmpty()) {
                             text = ""
                             model.keepDraft(key, "")

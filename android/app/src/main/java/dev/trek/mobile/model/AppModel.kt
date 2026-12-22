@@ -296,6 +296,33 @@ class AppModel(
         return true
     }
 
+    /**
+     * A page sent whole kept what the reader had loaded, with items missing between it and the
+     * page (many came while the phone was away): they're asked for and put in where they stand.
+     */
+    private fun fillGap(key: String, flow: MutableStateFlow<ThreadUi>) {
+        val store = flow.value.store
+        val gap = store.gap ?: return
+        val (hostId, threadId) = split(key) ?: return
+        val conn = connections[hostId] ?: return
+        val generation = store.generation
+        scope.launch {
+            try {
+                val reply = conn.request(ClientMessage.TranscriptBefore(threadId, gap.before, limit = gap.limit), timeoutMs = 20_000)
+                if (reply is ServerMessage.TranscriptPage) flow.update { it.copy(store = it.store.fill(reply.items, generation)) }
+            } catch (e: RequestFailed) {
+                // Not checked: what was kept stays, unless it would sit across a hole.
+                flow.update { ui ->
+                    val s = ui.store
+                    val g = s.gap
+                    if (s.generation != generation || g == null) ui
+                    else if (g.missing == 0) ui.copy(store = s.copy(gap = null))
+                    else ui.copy(store = s.copy(items = s.items.dropWhile { it.id != g.before }, gap = null, more = true))
+                }
+            }
+        }
+    }
+
     /** What was typed in a thread's composer and not sent: kept while the app runs. */
 
     private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -1064,8 +1091,9 @@ class AppModel(
             // Rewound, or this phone fell behind: subscribe afresh, whole.
             is ServerMessage.TranscriptReset -> open["$hostId:${m.threadId}"]?.let { subscribe("$hostId:${m.threadId}", it, afterSeq = null) }
             // A `subscribe` reply, in the order it came.
-            is ServerMessage.Transcript -> open["$hostId:${m.threadId}"]?.update {
-                it.copy(store = it.store.transcript(m.reset, m.items, m.seq, m.more), error = null)
+            is ServerMessage.Transcript -> open["$hostId:${m.threadId}"]?.let { flow ->
+                flow.update { it.copy(store = it.store.transcript(m.reset, m.items, m.seq, m.more), error = null) }
+                fillGap("$hostId:${m.threadId}", flow)
             }
             else -> Unit
         }

@@ -47,6 +47,7 @@
             android:name=".MainActivity"
             android:exported="false"
             android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- The links other apps open, handed to the one MainActivity: that one isn't singleTask, as
