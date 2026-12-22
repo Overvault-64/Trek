@@ -38,6 +38,15 @@ use std::path::{Path, PathBuf};
 const MAX_NAMES_A_DAY: usize = 64;
 /// The events that are usage totals alone: a no to the totals takes them out of the queue.
 const TOTALS_EVENTS: &[&str] = &["tokens_used", "setup"];
+/// The list of usage totals a yes covers today. Raise it when a new kind of count is added, and
+/// say in `list_of` which names came with it: an earlier yes was to a shorter list, so it never
+/// covers them. 1 (from 0.4.83) added the setup's steps and why a turn failed.
+const TOTALS_LIST: u32 = 1;
+
+/// The list the action `name` came with (0: the first, from 0.4.58).
+fn list_of(name: &str) -> u32 {
+    u32::from(name.starts_with("setup-") || name.starts_with("turn-failed:"))
+}
 
 /// A request to PostHog: the events in it, and where it goes.
 #[derive(Debug, Clone)]
@@ -137,7 +146,7 @@ impl Telemetry {
 
     /// The card's answer, which covers everything it lists: the usage data and the totals.
     pub fn set_consent(&mut self, yes: bool, now: DateTime<Utc>) {
-        self.state.totals = if yes { Consent::Yes } else { Consent::No };
+        self.answer_totals(yes);
         self.share(yes, now);
     }
 
@@ -148,6 +157,12 @@ impl Telemetry {
             self.state.totals = Consent::No;
         }
         self.share(yes, now);
+    }
+
+    /// Keep an answer about the totals, and that a yes is to the list as it is now.
+    fn answer_totals(&mut self, yes: bool) {
+        self.state.totals = if yes { Consent::Yes } else { Consent::No };
+        self.state.totals_list = if yes { TOTALS_LIST } else { 0 };
     }
 
     fn share(&mut self, yes: bool, now: DateTime<Utc>) {
@@ -169,9 +184,10 @@ impl Telemetry {
     }
 
     /// The answer about usage totals: tokens and cost by agent and model, features used, the
-    /// setup. A no drops what was counted for them and not yet sent.
+    /// setup. A yes is to all that's listed now (`TOTALS_LIST`), so off and on again moves an
+    /// earlier yes to it. A no drops what was counted for them and not yet sent.
     pub fn set_totals(&mut self, yes: bool) {
-        self.state.totals = if yes { Consent::Yes } else { Consent::No };
+        self.answer_totals(yes);
         if !yes {
             self.cancel_pending();
             self.state.tokens.clear();
@@ -409,12 +425,15 @@ impl Telemetry {
     }
 
     /// One more use of `name` today. Only with a yes and a key; `name` is Trek's own word for
-    /// it, never anything the user typed. Whether it was counted.
+    /// it, never anything the user typed. An action added since the user's yes to the totals isn't
+    /// counted (`list_of`). Whether it was counted.
     pub fn count(&mut self, feature: Feature, name: &str, now: DateTime<Local>) -> bool {
         if !self.sending() || !plain_name(name) {
             return false;
         }
-        if feature == Feature::Action && !self.totals_on() {
+        if feature == Feature::Action
+            && (!self.totals_on() || list_of(name) > self.state.totals_list)
+        {
             return false;
         }
         let day = self
@@ -1172,6 +1191,67 @@ mod tests {
         assert!(events(&t, "tokens_used").is_empty() && events(&t, "setup").is_empty());
         let t = Telemetry::open(&dir, keyed(), platform("0.4.58"));
         assert!(!t.should_ask_totals(), "the answer is kept");
+    }
+
+    #[test]
+    fn a_yes_covers_only_the_totals_listed_when_it_was_given() {
+        // What a first session counts now: two names a yes from 0.4.58 covered, and the new ones.
+        const OLD: [&str; 2] = ["thread-started", "turn-failed"];
+        const NEW: [&str; 3] = ["setup-shown", "setup-start:free", "turn-failed:network"];
+        let count_all = |t: &mut Telemetry, d| {
+            for name in OLD {
+                assert!(t.count(Feature::Action, name, d), "{name}");
+            }
+            NEW.map(|name| t.count(Feature::Action, name, d))
+        };
+        let sent = |t: &Telemetry| -> Vec<String> {
+            events(t, "feature_used")
+                .iter()
+                .map(|e| e["properties"]["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let state = |name: &str| {
+            // A state file as 0.4.82 wrote it: a yes to both, and no word about a list.
+            let dir = scratch(name);
+            std::fs::create_dir_all(dir.join("telemetry")).unwrap();
+            std::fs::write(
+                dir.join("telemetry/state.json"),
+                r#"{"consent":"yes","answered_at":1,"install_id":"11111111-1111-4111-8111-111111111111","install_sent":true,"totals":"yes"}"#,
+            )
+            .unwrap();
+            dir
+        };
+        let old = state("old-list");
+        let mut t = Telemetry::open(&old, keyed(), platform("0.4.83"));
+        assert!(t.totals_on() && !t.should_ask_totals(), "not asked again");
+        t.set_setup(setup());
+        assert_eq!(count_all(&mut t, day(5, 9)), [false; 3]);
+        t.quitting(day(5, 10));
+        assert_eq!(sent(&t), OLD, "exactly what that yes covered");
+        assert_eq!(events(&t, "setup").len(), 1);
+        // Settings' first switch alone isn't an answer about the totals, nor is a new launch.
+        t.set_shared(false, Utc::now());
+        t.set_shared(true, Utc::now());
+        assert_eq!(count_all(&mut t, day(5, 11)), [false; 3]);
+        t.quitting(day(5, 11));
+        let mut t = Telemetry::open(&old, keyed(), platform("0.4.83"));
+        assert_eq!(count_all(&mut t, day(6, 9)), [false; 3]);
+        // The totals off and on again: a yes to the list as it is now, and it's kept.
+        t.set_totals(false);
+        t.set_totals(true);
+        assert_eq!(count_all(&mut t, day(6, 10)), [true; 3]);
+        t.quitting(day(6, 11));
+        assert!(NEW.iter().all(|n| sent(&t).contains(&n.to_string())));
+        let mut t = Telemetry::open(&old, keyed(), platform("0.4.83"));
+        assert_eq!(count_all(&mut t, day(7, 9)), [true; 3]);
+        // A yes on the first card, or on the totals' own card, covers them from the start.
+        let mut t = Telemetry::open(&scratch("new-list"), keyed(), platform("0.4.83"));
+        t.set_consent(true, Utc::now());
+        assert_eq!(count_all(&mut t, day(5, 9)), [true; 3]);
+        let mut t = Telemetry::open(&scratch("second-card"), keyed(), platform("0.4.83"));
+        t.state.consent = Consent::Yes;
+        t.set_totals(true);
+        assert_eq!(count_all(&mut t, day(5, 9)), [true; 3]);
     }
 
     #[test]

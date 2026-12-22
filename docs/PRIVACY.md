@@ -4,6 +4,7 @@ Trek asks once, on the first launch after onboarding (and once for anyone who us
 
 - **Shared, with a yes:** anonymous usage counts (how often Trek opens, which agents and tools are used), crash and error reports, the app version, OS and architecture.
 - **Usage totals, with a yes of their own (from 0.4.58):** each day's token counts and their cost at API prices, by agent and model; which of Trek's features are used, how far setting up an agent got, and why a turn failed, in a word; how many projects, threads and agents there are, and the theme. The first card's yes covers them, since it lists them. Someone who said yes before 0.4.58 is asked about them once, in a card of its own ("Share usage totals too?"), and shares what they shared before whatever they answer. **Settings › Privacy › Share usage totals** changes it. Nothing counted before the yes is sent.
+- **If you said yes to usage totals before version 0.4.83,** that yes keeps covering exactly what it did. The two things added in 0.4.83 aren't counted: how far setting up an agent got (the `setup-…` names), and why a turn failed (`turn-failed:…`; the plain `turn-failed` count goes on). Trek doesn't ask again. To share them too, turn **Share usage totals** off and on again in **Settings › Privacy**.
 - **Never shared:** prompts, code, file names, paths, transcripts, keys or account emails.
 - **With a no:** nothing is sent, ever, except feedback the user sends themselves.
 
@@ -32,7 +33,7 @@ In `telemetry/` in Trek's data folder:
 
 | File | What |
 | --- | --- |
-| `state.json` | The answer, the answer about usage totals, the install id, the days `app_opened` and `setup` last went, the version that last ran, and the counts and token totals not sent yet. |
+| `state.json` | The answer, the answer about usage totals and which list of them a yes was to, the install id, the days `app_opened` and `setup` last went, the version that last ran, and the counts and token totals not sent yet. |
 | `queue.json` | Events waiting to be sent (at most 500; each is dropped after 5 failed tries or a week). |
 | `last-sent.json` | The last request, exactly as it was sent, for Settings › Privacy. |
 | `posthog.toml` | Only if you put one there (see above). |

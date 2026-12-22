@@ -2,7 +2,7 @@
 
 > Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs coding agents side by side, in one window with one inbox. Source: https://github.com/dokyit/Trek
 
-Each page below starts with its address and the date it was last changed. Built 2026-12-21.
+Each page below starts with its address and the date it was last changed. Built 2026-12-22.
 
 ---
 
@@ -6302,7 +6302,7 @@ Trek never answers for you.
 ---
 
 URL: https://trekdesktop.com/privacy/
-Updated: 2026-12-21
+Updated: 2026-12-22
 
 What does Trek send, and where?
 
@@ -6317,6 +6317,8 @@ On the first launch after setup, Trek asks whether it may share anonymous usage 
 - With a yes, Trek shares anonymous usage counts (how often Trek opens, which agents and tools are used), crash reports, and the app version, operating system and architecture.
 
 - From version 0.4.58, a yes also covers usage totals: each day’s token counts and what they would cost at API prices, by agent and model, which of Trek’s features you use, how many projects, threads and agents you have, and your theme. If you said yes before that version, Trek asks you about the totals once, and keeps sharing only what you agreed to if you say no. Usage totals have their own switch in Settings, Privacy.
+
+- Version 0.4.83 added two things to usage totals: how far setting up a first agent got, and a one-word reason when a turn fails. If you said yes to usage totals before that version, neither is counted, and everything else goes on as before. To share them too, turn usage totals off and on again in Settings, Privacy.
 
 - Trek never shares prompts, code, file names, paths, transcripts, keys or account emails.
 
@@ -6512,7 +6514,7 @@ Trek is made by one person, named in the footer of this page, who is responsible
 
 Trek isn’t affiliated with or endorsed by Anthropic, OpenAI, Google, Microsoft or any other maker of the agents it runs. Their names belong to their owners and are used only to say which agents Trek works with.
 
-Last updated 21 December 2026.
+Last updated 22 December 2026.
 
 ---
 
