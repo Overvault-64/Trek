@@ -2700,7 +2700,9 @@ impl Composer {
             let s = self.input.read(cx);
             (s.value().to_string(), s.cursor())
         };
-        self.voice.sends = self.editing.is_none() && self.queue_edit.is_none();
+        self.voice.sends = self.editing.is_none()
+            && self.queue_edit.is_none()
+            && self.workspace.read(cx).settings.general.voice_send;
         self.voice_step(
             voice::Event::Started {
                 live,
