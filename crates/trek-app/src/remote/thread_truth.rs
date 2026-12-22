@@ -1,11 +1,12 @@
 //! What makes a thread read from a phone or another computer say the same as it does here
-//! (`trek_remote`'s `protocol/thread_truth.rs`): how a request was answered from there, where it
-//! was asked; what a turn did to one of its files; and a call's output past its item's end.
+//! (`trek_remote`'s `protocol/thread_truth.rs`): how a request was answered, where it was
+//! asked; what a turn did to one of its files; and a call's output past its item's end.
 
-use super::{clip_text_to, request_cards, resolved};
+use super::{MASKED, clip_text_to, phone_questions, request_cards, resolved};
 use crate::workspace::Workspace;
 use gpui_kit::Context;
 use std::time::Duration;
+use trek_agents::{Decision, Prompt, Question};
 use trek_core::checkpoint::Repo;
 use trek_core::store::{Item, ToolStatus};
 use trek_core::transcript::Transcript;
@@ -18,8 +19,8 @@ const TOLD_TEXT: usize = 16 << 10;
 /// How long `turn_diff` waits for a turn still being counted.
 const COUNT_WAIT: Duration = Duration::from_secs(10);
 
-/// A request answered from a phone or another computer: its card as it closed, and the item it
-/// was asked after. The transcript here has no row for it, so a device that reads the thread
+/// A request answered, here or from a device: its card as it closed, and the item it was asked
+/// after. The transcript here has no row for it, so a device that reads the thread
 /// afresh is told from this. Kept while Trek runs.
 pub struct Told {
     pub rid: String,
@@ -27,6 +28,8 @@ pub struct Told {
     after: String,
     /// Phones that followed the thread when it closed, or since, have been told of it.
     pub noted: bool,
+    /// A device that follows the thread still shows its card waiting (`closes_as`).
+    waits: bool,
 }
 
 impl Told {
@@ -73,25 +76,83 @@ pub(super) fn place(items: &mut Vec<tr::Item>, cards: Vec<(usize, tr::Item)>) {
 }
 
 impl Workspace {
-    /// The card `req` answers, closed as it says, to be kept if the answer is taken (`keep_told`).
-    /// `None` for what no device is shown a card of (a secret, a server's question).
-    pub(super) fn told_card(&self, req: &tr::AnswerRequest) -> Option<Told> {
-        if matches!(
-            req.response,
-            tr::AnswerResponse::Secret { .. } | tr::AnswerResponse::Server { .. }
-        ) {
-            return None;
-        }
-        let live = self.live.get(&req.thread_id)?;
+    /// `decision` is about to settle request `request_id` of `id`: its card, closed as it says,
+    /// is kept for the devices that read the thread.
+    pub(crate) fn tell_decision(&mut self, id: &str, request_id: &str, decision: Decision) {
+        let asked = (self.live.get(id))
+            .and_then(|l| l.permissions.iter().find(|p| p.request_id == request_id));
+        let answer = match asked.map(|p| &p.prompt) {
+            Some(None) => tr::AnswerResponse::Approval {
+                decision: match decision {
+                    Decision::Allow => tr::Decision::Allow,
+                    Decision::AllowForSession => tr::Decision::AllowForSession,
+                    Decision::Deny => tr::Decision::Deny,
+                },
+                read: true,
+            },
+            Some(Some(Prompt::Plan(_))) => tr::AnswerResponse::Plan {
+                approve: decision != Decision::Deny,
+                feedback: None,
+            },
+            // Questions passed over have no answer to show, and no device is shown a card of
+            // the others (a secret, a server's question).
+            _ => return,
+        };
+        self.keep_told(id, request_id, answer);
+    }
+
+    /// The same for `answers` to `questions`, what request `request_id` asks. What was typed as a
+    /// secret is left out here, where the questions are whole: a device's may be cut.
+    pub(crate) fn tell_answers(
+        &mut self,
+        id: &str,
+        request_id: &str,
+        questions: &[Question],
+        answers: &[(String, String)],
+    ) {
+        let shown = phone_questions(questions);
+        let answers = (answers.iter())
+            .map(|(question, answer)| {
+                let at = questions.iter().position(|q| q.question == *question);
+                let secret = match at {
+                    Some(at) => questions[at].secret,
+                    None => questions.iter().any(|q| q.secret),
+                };
+                tr::QA {
+                    question: at.map_or(question, |at| &shown[at].question).clone(),
+                    answer: match secret && !answer.is_empty() {
+                        true => MASKED.into(),
+                        false => answer.clone(),
+                    },
+                }
+            })
+            .collect();
+        self.keep_told(id, request_id, tr::AnswerResponse::Questions { answers });
+    }
+
+    /// How a followed request that's gone was answered, for the devices that still show it
+    /// waiting: once, as an agent may use its number again.
+    pub(super) fn closes_as(&mut self, id: &str, request_id: &str) -> Option<tr::ItemBody> {
+        let told = self.remote.as_mut()?.told.get_mut(id)?;
+        let told = told.iter_mut().find(|t| t.rid == request_id)?;
+        std::mem::take(&mut told.waits).then(|| told.card.clone())
+    }
+
+    /// Request `request_id` of `id` as `answer` closes it, while its card is still up.
+    fn told_card(&self, id: &str, request_id: &str, answer: tr::AnswerResponse) -> Option<Told> {
+        let live = self.live.get(id)?;
         // A thought with nothing in it doesn't stay in the transcript.
         let after = live
             .items
             .iter()
             .rposition(|i| !matches!(i, Item::Reasoning { text } if text.trim().is_empty()))?;
-        let (rid, card) = request_cards(self, &req.thread_id)
+        let (rid, card) = request_cards(self, id)
             .into_iter()
-            .find(|(rid, _)| *rid == req.request_id)?;
-        let mut card = resolved(card, Some(req.response.clone()));
+            .find(|(rid, _)| rid == request_id)?;
+        let remote = self.remote.as_ref()?;
+        let waits = (remote.watched.get(id).or_else(|| remote.dormant.get(id)))
+            .is_some_and(|w| w.requests.iter().any(|(r, ..)| r == request_id));
+        let mut card = resolved(card, Some(answer));
         if let tr::ItemBody::Approval { detail: text, .. }
         | tr::ItemBody::Plan { markdown: text, .. } = &mut card
         {
@@ -102,11 +163,13 @@ impl Workspace {
             card,
             after: live.items.id_at(after)?.to_string(),
             noted: false,
+            waits,
         })
     }
 
-    pub(super) fn keep_told(&mut self, id: &str, told: Told) {
-        let Some(remote) = self.remote.as_mut() else {
+    fn keep_told(&mut self, id: &str, request_id: &str, answer: tr::AnswerResponse) {
+        let told = self.told_card(id, request_id, answer);
+        let (Some(told), Some(remote)) = (told, self.remote.as_mut()) else {
             return;
         };
         let kept = remote.told.entry(id.to_string()).or_default();
@@ -116,7 +179,7 @@ impl Workspace {
         kept.drain(..over);
     }
 
-    /// The requests of `id` answered from a device, each with the index of the item it follows,
+    /// The answered requests of `id`, each with the index of the item it follows,
     /// for those in `within`.
     pub(super) fn told_in(
         &self,

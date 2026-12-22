@@ -7427,6 +7427,100 @@ fn a_thread_read_again_says_what_was_allowed_from_the_phone() {
     });
 }
 
+/// What the person chose at the computer itself is what a phone says, whether it had the thread
+/// open or reads it afresh: "Settled by the agent" is for what nobody answered.
+#[test]
+fn a_phone_says_what_was_chosen_on_the_computer() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "ask permission first");
+        trek.wait_needs_you(cx, &id).await;
+        trek.update(cx, |ws, _| ws.start_test_remote());
+        let request = trek.request(cx, &id);
+        let open = ask(&trek, cx, transcript_req(&id, None, None)).unwrap();
+        assert_eq!(
+            approval_state(&open.items, &request).map(|(s, _)| s),
+            Some(tr::ApprovalState::Pending)
+        );
+        trek.update(cx, |ws, cx| {
+            ws.respond(&id, &request, trek_agents::Decision::Allow, cx)
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let caught_up = ask(&trek, cx, transcript_req(&id, Some(open.seq), None)).unwrap();
+        let afresh = ask(&trek, cx, transcript_req(&id, None, None)).unwrap();
+        for read in [&caught_up, &afresh] {
+            assert_eq!(
+                approval_state(&read.items, &request).map(|(s, _)| s),
+                Some(tr::ApprovalState::Allowed)
+            );
+        }
+
+        // A plan sent back, a question answered, and an approval its agent took back.
+        let card = |rid: &str, prompt| trek_app::workspace::PendingPermission {
+            request_id: rid.into(),
+            title: "Bash".into(),
+            detail: "ls".into(),
+            prompt,
+            after_turn: false,
+            call: None,
+        };
+        let question = |text: &str, secret| trek_agents::Question {
+            question: text.into(),
+            header: String::new(),
+            options: vec![("One".into(), String::new()), ("Two".into(), String::new())],
+            multi: false,
+            secret,
+        };
+        // Longer than a phone is sent of it.
+        let long = format!("Password? {}", "x".repeat(2 << 20));
+        let typed = "hunter2";
+        trek.update(cx, |ws, _| {
+            let live = ws.live.get_mut(&id).unwrap();
+            live.ask(card(
+                "plan",
+                Some(trek_agents::Prompt::Plan("Do it".into())),
+            ));
+            live.ask(card(
+                "question",
+                Some(trek_agents::Prompt::Questions(vec![
+                    question("Which account?", false),
+                    question(&long, true),
+                ])),
+            ));
+            live.ask(card("dropped", None));
+            live.revision += 1;
+        });
+        let open = ask(&trek, cx, transcript_req(&id, None, None)).unwrap();
+        trek.update(cx, |ws, cx| {
+            ws.respond(&id, "plan", trek_agents::Decision::Deny, cx);
+            let answers = vec![
+                ("Which account?".to_string(), "work".to_string()),
+                (long.clone(), typed.to_string()),
+            ];
+            ws.answer(&id, "question", answers, cx);
+            let live = ws.live.get_mut(&id).unwrap();
+            live.permissions.retain(|p| p.request_id != "dropped");
+            live.revision += 1;
+        });
+        let caught_up = ask(&trek, cx, transcript_req(&id, Some(open.seq), None)).unwrap();
+        let afresh = ask(&trek, cx, transcript_req(&id, None, None)).unwrap();
+        for read in [&caught_up, &afresh] {
+            assert!(read.items.iter().any(|i| matches!(&i.body,
+                tr::ItemBody::Plan { request_id, state: tr::PlanState::Rejected, .. }
+                    if request_id == "plan")));
+            assert!(read.items.iter().any(|i| matches!(&i.body,
+                tr::ItemBody::Question { request_id, state: tr::QuestionState::Answered, answers: Some(a), .. }
+                    if request_id == "question" && a[0].answer == "work")));
+            assert!(!serde_json::to_string(read).unwrap().contains(typed));
+        }
+        assert_eq!(
+            approval_state(&caught_up.items, "dropped").map(|(s, _)| s),
+            Some(tr::ApprovalState::Resolved)
+        );
+        assert_eq!(approval_state(&afresh.items, "dropped"), None);
+    });
+}
+
 /// A secret typed as an answer on one device isn't read by the next.
 #[test]
 fn a_secret_answer_is_not_in_the_card_another_device_reads() {

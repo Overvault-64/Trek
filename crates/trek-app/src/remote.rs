@@ -1874,20 +1874,6 @@ impl Workspace {
         req: tr::AnswerRequest,
         cx: &mut Context<Self>,
     ) -> tr::HostResult<()> {
-        // Its card as it is now: once answered, it's gone from the thread.
-        let (id, told) = (req.thread_id.clone(), self.told_card(&req));
-        self.take_remote_answer(req, cx)?;
-        if let Some(told) = told {
-            self.keep_told(&id, told);
-        }
-        Ok(())
-    }
-
-    fn take_remote_answer(
-        &mut self,
-        req: tr::AnswerRequest,
-        cx: &mut Context<Self>,
-    ) -> tr::HostResult<()> {
         let id = req.thread_id.clone();
         if self.thread(&id).is_none() {
             return Err(tr::HostError::not_found("No such thread"));
@@ -2875,7 +2861,8 @@ impl Workspace {
                     .remote
                     .as_mut()
                     .and_then(|r| r.answered.remove(&(id.to_string(), rid.clone())));
-                let body = resolved(last.clone(), answer);
+                let body =
+                    (self.closes_as(id, rid)).unwrap_or_else(|| resolved(last.clone(), answer));
                 w.closed.retain(|(r, ..)| r != rid);
                 w.closed.push((rid.clone(), body.clone(), w.seq));
                 out.push(item_event(id, format!("r{rid}"), w.seq, None, body));
@@ -4032,8 +4019,11 @@ fn instant_ms(at: std::time::Instant) -> i64 {
     (ms + 500).div_euclid(1000) * 1000
 }
 
-/// A request answered: its card as last sent, saying how a phone answered it, or just closed
-/// when it was answered on the Mac (or the turn ended).
+/// What a device is shown of an answer typed as a secret.
+const MASKED: &str = "••••••";
+
+/// A request answered: its card as last sent, saying how it was answered, or just closed when
+/// nobody did (the agent moved on, or the turn ended).
 fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::ItemBody {
     match (&mut body, answer) {
         (
@@ -4063,7 +4053,7 @@ fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::I
                     .iter()
                     .any(|q| q.secret && q.question == qa.question)
                 {
-                    qa.answer = "••••••".into();
+                    qa.answer = MASKED.into();
                 }
             }
             *answers = Some(given);

@@ -571,10 +571,10 @@ higher seq), `at` (ms or null) and `kind`:
   `interrupted: true` goes with `failed` for a call that was cut off (0.4.84).
 - `approval.state`: `pending` · `allowed` · `allowed_for_session` · `denied` · `resolved` (the agent
   moved on by itself). `question.state`: `pending` · `answered` · `resolved`, with `answers` once
-  answered. `plan.state`: `pending` · `approved` · `rejected` · `resolved`. One answered from a
-  phone or another computer stays where it was asked, in a transcript read again too (0.4.84), until
-  Trek quits on the Mac (32 a thread at most); an answer to a secret question goes as dots. The
-  phone keeps what it answered itself when a page comes without it.
+  answered. `plan.state`: `pending` · `approved` · `rejected` · `resolved`. One answered, on the
+  Mac or from a device, says how and stays where it was asked, in a transcript read again too
+  (0.4.84), until Trek quits on the Mac (32 a thread at most); an answer to a secret question goes as
+  dots. The phone keeps what it answered itself when a page comes without it.
 - `user.images`: the number of attached images (phase 2 sends thumbnails).
 - `user.videos`: the videos the message attaches (`@clip.mov`, as the Mac's composer sends a
   file), absolute paths on the Mac that exist; the Mac plays them under the message. Fetched with
