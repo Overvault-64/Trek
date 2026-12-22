@@ -14,6 +14,7 @@ mod common;
 use common::{Trek, open, run};
 use gpui_kit::{SvgRenderer, TestAppContext, px, size};
 use serde_json::{Value, json};
+use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,6 +22,10 @@ use trek_agents::AgentEvent;
 use trek_test_fixtures::odd::{self, Odd};
 
 const DOCS: &[&str] = &[odd::ANSWER];
+
+/// How long one text may take before it counts as one that hangs Trek: far longer than any has, on
+/// a runner with more tests than processors.
+const HUNG: Duration = Duration::from_secs(60);
 
 /// The seeds of one test, each with a place to put the text it is about to try.
 struct Seeds {
@@ -60,8 +65,15 @@ impl Iterator for Seeds {
 struct Said {
     test: &'static str,
     long: bool,
-    seed: Arc<Mutex<u64>>,
-    text: Arc<Mutex<String>>,
+    at: Arc<Mutex<At>>,
+}
+
+/// The seed a test is at, since when, and its text.
+#[derive(Default)]
+struct At {
+    seed: u64,
+    since: Option<Instant>,
+    text: String,
 }
 
 impl Said {
@@ -71,17 +83,46 @@ impl Said {
             // The panic's own message holds a piece of the text.
             std::panic::set_hook(Box::new(|_| {}));
         }
-        Said {
+        let said = Said {
             test,
             long,
-            seed: Arc::default(),
-            text: Arc::default(),
-        }
+            at: Arc::default(),
+        };
+        said.limit();
+        said
+    }
+
+    /// End the program, saying where it was, when one text takes longer than `HUNG`: nothing in
+    /// the test itself would.
+    fn limit(&self) {
+        let (test, long, at) = (self.test, self.long, Arc::downgrade(&self.at));
+        std::thread::spawn(move || {
+            while let Some(at) = at.upgrade() {
+                let hung = {
+                    let at = at.lock().unwrap_or_else(|e| e.into_inner());
+                    let hung = at.since.is_some_and(|t| t.elapsed() > HUNG);
+                    hung.then(|| {
+                        let text = if long { "" } else { &at.text };
+                        format!("{test} hung at TREK_ODD_SEED={}\n{text}", at.seed)
+                    })
+                };
+                if let Some(hung) = hung {
+                    // Not `println!`: a test's own output is held back until it ends.
+                    let _ = std::io::stdout().write_all(hung.as_bytes());
+                    std::process::exit(101);
+                }
+                drop(at);
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
     }
 
     fn start(&self, seed: u64) {
-        *self.seed.lock().unwrap() = seed;
-        self.text.lock().unwrap().clear();
+        *self.at.lock().unwrap() = At {
+            seed,
+            since: Some(Instant::now()),
+            text: String::new(),
+        };
         if let Some(folder) = std::env::var_os("TREK_ODD_AT") {
             let file = std::path::Path::new(&folder).join(self.test);
             std::fs::write(file, seed.to_string()).expect("the folder TREK_ODD_AT names");
@@ -89,19 +130,19 @@ impl Said {
     }
 
     fn add(&self, what: &str, text: &str) {
-        *self.text.lock().unwrap() += &format!("{what}: {text:?}\n");
+        self.at.lock().unwrap().text += &format!("{what}: {text:?}\n");
     }
 
     /// `test`, saying what it was at when it failed.
     fn watch<R>(&self, test: impl FnOnce() -> R) -> R {
         catch_unwind(AssertUnwindSafe(test)).unwrap_or_else(|_| {
-            let seed = self.seed.lock().unwrap();
-            let failed = format!("{} failed at TREK_ODD_SEED={seed}", self.test);
+            let at = self.at.lock().unwrap();
+            let failed = format!("{} failed at TREK_ODD_SEED={}", self.test, at.seed);
             if self.long {
                 println!("{failed}");
                 panic!();
             }
-            panic!("{failed}\n{}", self.text.lock().unwrap());
+            panic!("{failed}\n{}", at.text);
         })
     }
 }
