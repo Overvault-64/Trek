@@ -725,8 +725,10 @@ jobs:
   # when every job passed or was skipped for this change. Branch protection (and an agent about to
   # merge) needs only this one.
   result:
-    # A Linux-only run (the label `ci:linux`) is named so, and is not the check a merge waits for.
-    name: CI result${{ needs.plan.outputs.scope == 'linux' && ' (Linux only)' || '' }}
+    # A Linux-only run (the label `ci:linux`) is named so, and is not the check a merge waits for. A run
+    # started by another label skips this job, and a skipped job still leaves a check under its name
+    # (which counts as passed), so that run uses a name of its own and never leaves a "CI result".
+    name: ${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'ci:linux') && 'CI result (label change)' || format('CI result{0}', needs.plan.outputs.scope == 'linux' && ' (Linux only)' || '') }}
     if: ${{ always() && !(contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && github.event.label.name != 'ci:linux') }}
     needs: [plan, audit, scripts-macos, scripts-windows, scripts-linux, test, test-app, test-windows,
             test-windows-app, test-linux, test-linux-app, packages-linux, doc-linux, lint, lint-windows, lint-linux,

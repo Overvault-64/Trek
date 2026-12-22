@@ -193,8 +193,14 @@ class Plan(unittest.TestCase):
         # The label going on or off starts a run; another label's run has a group of its own (it
         # cancels no run), a name that says so, a skipped Plan job and no summing-up job.
         self.assertIn('types: [opened, synchronize, reopened, labeled, unlabeled]', text)
-        self.assertEqual(text.count("github.event.label.name != 'ci:linux'"), 4)
-        self.assertIn("name: CI result${{ needs.plan.outputs.scope == 'linux' && ' (Linux only)' || '' }}", text)
+        self.assertEqual(text.count("github.event.label.name != 'ci:linux'"), 5)
+        self.assertIn("(Linux only)", text)
+        # A skipped job still leaves a check under its name, and a skipped "CI result" counts as passed:
+        # the summing-up job's name must give another name to a run started by another label.
+        name_line = [l for l in text.splitlines() if l.startswith('    name: ${{') and "CI result" in l]
+        self.assertEqual(len(name_line), 1)
+        self.assertIn("'CI result (label change)'", name_line[0])
+        self.assertIn("github.event.label.name != 'ci:linux'", name_line[0])
         self.assertIn("'Label change: nothing to test'", text)
         # No macOS or Windows script job in a Linux-only run.
         self.assertEqual(text.count("needs.plan.outputs.scope != 'linux'"), 2)

@@ -41,7 +41,9 @@ The first job, **Plan** (`script/ci-plan.py`, tests in `script/tests/ci-plan.py`
   skips every job). Such a run is **never proof**: its record's scope is `linux`, its summing-up check is
   named **CI result (Linux only)** (not the one `main` requires), the gate (`script/ci-gate.py`) takes
   no such run, and `./bin/agent-cli merge` refuses a pull request that carries the label or whose newest
-  run was one. Take the label off, let the full run finish, then merge.
+  run was one. Take the label off, let the full run finish, then merge. A skipped job still leaves a
+  check under its name and GitHub counts a skipped check as passed, so the summing-up job of another
+  label's run is named **CI result (label change)**: no such run ever leaves a check named "CI result".
 
 Jobs the plan leaves out are skipped and report as passed under their own names. **CI result** is the
 one check that sums the run up: it fails when any job failed or was cancelled. It is the check to require
