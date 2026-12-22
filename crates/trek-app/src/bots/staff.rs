@@ -27,7 +27,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
-use trek_core::bots::{Bot, Platform};
+use trek_core::bots::{Bot, Platform, Status};
 use trek_core::staff::bus::{self, ALL, LEAD_ROLE, LeadStage, Member, ROLES, Request, Stage, Task};
 use trek_core::staff::trail::{Entry, Kind};
 use trek_core::store::{Item, ToolStatus};
@@ -253,7 +253,9 @@ impl BotsView {
                                         .text_color(color)
                                         .child(words),
                                 )
-                                .when(waiting > 0, |el| el.child(count_badge(waiting, true, cx))),
+                                .when(waiting > 0, |el| {
+                                    el.child(count_badge(waiting, Status::NeedsYou, false, cx))
+                                }),
                         ),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1874,6 +1876,8 @@ impl BotsView {
                                 this.fields.staff_role.update(cx, |s, cx| {
                                     s.set_value(now.clone(), window, cx);
                                     s.focus(window, cx);
+                                    // Typing takes the place of the name it had.
+                                    s.select_all(window, cx);
                                 });
                                 cx.notify();
                             });

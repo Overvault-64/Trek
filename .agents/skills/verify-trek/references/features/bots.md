@@ -4,11 +4,11 @@
 
 Bots is a screen under Study: a message page for bots, Trek's own and other platforms', in one list. You give a bot a task in its chat and it does it. A Telegram bot is a way in to one of Trek's bots: you write to it on your phone, the Trek bot does the work on this computer, and the answer comes back in the chat.
 
-**The list** (left, `bot-list`): every bot, newest activity first, with a search box (`bot-list` › Search).
+**The list** (left, `bot-list`): what needs you first, then what's at work, then the rest by newest activity, with a search box (`bot-list` › Search).
 
 - Each row (`bot-row-<id>`) shows the bot's character, its name and role, the time of its newest line, that line (or what it's doing), and a count of what's new (`bot-count`).
-- The count is ember only when the bot needs you; otherwise it's the ink.
-- What it's doing is said in words: **Working**, **Needs you** (ember), **Finished** (emerald), **On a timer** (the chip shows when, "weekdays 08:30"), and **Paused** only when the user paused it. An idle bot shows its role and newest line, no state word.
+- The count is ember when the bot needs you, red when that's because its work failed (the row then says "It couldn't finish"), and otherwise the ink.
+- What it's doing is said in words: **Working**, **Needs you** (ember), **Finished** (emerald), **On a timer** (the chip shows when, "Every day at 08:30"), and **Paused** only when the user paused it. An idle bot shows its role and newest line, no state word. At work, its row says the step it's at ("Read notes.md"); needing you, what it asks for.
 - The sidebar's Bots row shows a count of the bots that need you.
 - **In a narrow window**, or with a tool docked beside Bots, the list and a page don't both fit (under 680 points for the two). The page then has all of the room, and **Bots** (`bot-list-open`) first in its header shows the list in its place, until something in it is picked. Rows of buttons wrap, and a bot's state is under its name.
 
@@ -21,19 +21,23 @@ Bots is a screen under Study: a message page for bots, Trek's own and other plat
 
 **The chat** (right, `bot-chat`):
 
-- The header (`bot-header`) has the character, name and role (and platform for others), the state chip (`bot-state-<word>`), **New thread** for Trek bots (`bot-new-chat`), and **⋯** for settings (`bot-settings-open`). Clicking the name opens settings too.
+- The header (`bot-header`) has the name and role (and platform for others), the state chip (`bot-state-<word>`; while the character on the composer says the same, the header leaves it out and those words carry this id), **New thread** for Trek bots (`bot-new-chat`), and **⋯** for settings (`bot-settings-open`). Clicking the name opens settings too.
 - Messages (`bot-messages`) are grouped by day. A chat opens at its newest message and follows new ones there; scrolled up, it stays where you are.
   - Your messages sit on the right, in the ink.
-  - **A Trek bot's chat is its threads:** each task shows what you asked, the steps it took as a ticked list (a turning loader on the one at work), its answer, and a card for how it ended (`bot-result-<thread>`): "Publish the notes to the site · Needs you" with **Review**, "Finished in 1m 14s" with **Open**, "Failed", or paused at a usage limit. Review and Open open the thread.
+  - **A Trek bot's chat is its threads:** each task shows what you asked, the steps it took as a ticked list (a turning loader on the one at work, an ember dot on one that waits for you, and what it said on the way as a quiet line) and its answer. Once it's done the steps fold into one line that opens (`bot-steps-<thread>#<n>`), and under the answer (`bot-answer-<thread>#<n>`) are **Copy** (`bot-copy-…`), the files it wrote (`bot-file-…`: a document opens, anything else is shown in its folder) and the model.
+  - An older thread that needs you, failed or is paused has a card of its own (`bot-result-<thread>`).
   - A Trek bot's answer is drawn as any thread's answer (markdown), because it comes from Trek's own agent.
   - Another platform's bot's words are plain text, always. What a Telegram bot said is what Trek sent as it (a Trek bot's answer, or your own words), so it's drawn as an answer.
   - A Trek bot's thread that a chat app started says so over its first ask ("From Telegram · Trek Helper").
+- **The character on the composer** (`bot-now`) says what the bot is doing, in one place whichever bot is picked and however far back the chat is scrolled: "Thinking" or the step it's at, in blue, with a clock (`bot-now-clock`) and **Stop** (`bot-stop`); what it needs from you, with **Review**; a short command it asks to run, whole (`bot-now-command`), with **Allow** and **Deny** (`bot-allow`, `bot-deny`) in its place, where the window is wide enough to show all of it; "Finished in 1m 14s", with a check and a glad moment if you were looking; or why it couldn't finish, with **Try again** (`bot-again`). Its words are `bot-result-<thread>`; Review and Open thread (`bot-open-<thread>`, last in the row, always in the same place) open the thread. For another platform's bot it says who else is waiting for a reply. An empty chat has none: its character is there already, big.
+- New rows fade in and the ones around them slide. A chat just opened, or given another width, is drawn in place. As a task ends its steps close up into their line and the answer stays put. In the list, a row slides to its new place. Reduce motion puts everything where it's going at once.
+- What's typed and attached waits with its bot, group or staff while another is picked.
 - **The composer** (`bot-composer`, text field `bot-message-input`) reads "Ask <name>" ("Write as <name>" for a Telegram bot, "Run <name> with a note" for a Grok Bot routine). A Telegram bot with no chat yet has no composer: its page shows how to pair.
   - A Trek bot's has the agent, model and effort picker (`bot-model`): agent › model submenus and an effort list, as the thread composer draws them. Picking changes the bot's next thread and moves its newest one.
   - Other bots show their platform and model (`bot-platform`).
   - Send is `bot-send`; attach is `bot-attach`.
   - A Trek bot's message goes on in its newest thread. With New thread on, it starts a new one. It never goes on in a chat app's thread: what you type in Trek isn't answered on someone's phone.
-- An empty chat shows the bot, big, and what to do (`bot-hello`).
+- An empty chat shows the bot, big, and what to do (`bot-hello`). A Trek bot's offers what to ask it first (`bot-first-ask#<n>`): a press starts it in the composer, and sends nothing.
 
 **Something changed outside Trek** (`docs/ground-worker.md`, "What Trek checks its own files by"): a phone, a bot, more access for a bot, a permission rule or a thread's level that Trek didn't write itself waits for the owner. Nothing is shown otherwise.
 
@@ -115,9 +119,11 @@ Bots is a screen under Study: a message page for bots, Trek's own and other plat
 2. Change any of them, and pick the agent it runs on (`hire-agent`). Optionally give it a schedule (`hire-schedule`).
 3. Press **Make <name>** (`hire-go`).
 
+Picked, a kind's form takes the cards' place; **Pick another kind** (`hire-roles-all`) brings them back.
+
 **Connect** (`hire-connect`, or `bots-empty-connect`; `bot-add-flow`) adds a bot from another platform: pick the platform, paste its credential, check it, pick what to add. MausBot takes no credential: **Connect to MausBot** (`add-check`), then the code MausBot shows beside Allow (`add-mausbot-allow`, `add-mausbot-code`) until the person presses Allow there, then its bots.
 
-**No bots yet** (`bots-empty`): all eight characters in a row that shrinks with the window, "A bot is a thread with a standing job.", New bot and Connect a bot.
+**No bots yet** (`bots-empty`): all eight characters in a row that shrinks with the window, "Give a bot a job, and it keeps doing it.", four to begin with (`bots-start-<brief|researcher|docs|reviewer>`, which open New bot with that kind picked), All kinds of bots (`bots-empty-add`) and Connect a bot.
 
 ### Platforms
 

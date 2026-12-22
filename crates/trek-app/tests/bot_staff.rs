@@ -947,10 +947,11 @@ fn a_bots_role_can_be_named_in_the_owners_words() {
         trek.press(cx, "up");
         trek.press(cx, "enter");
         trek.render(cx);
+        // Typed at once, it takes the place of the name it had.
+        trek.type_text(cx, "Bees and hives");
         trek.click(cx, "staff-role-typed");
         trek.render(cx);
         assert!(trek.visible(cx, "staff-role-typed"), "it's still picked");
-        trek.type_text(cx, "Bees and hives");
         trek.click(cx, "staff-role-use");
         trek.render(cx);
         assert!(trek.visible(cx, ("staff-role", 1usize)));
