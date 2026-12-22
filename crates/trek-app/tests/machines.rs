@@ -658,6 +658,65 @@ fn machines_json_keeps_what_reconnecting_needs_and_survives_a_bad_entry() {
     });
 }
 
+/// Trek reads the machines paired before as it starts: whatever one of them is called, and
+/// whatever else is wrong with the file, it opens with those it can read listed.
+#[test]
+fn trek_opens_with_its_machines_listed_whatever_their_addresses_hold() {
+    run(async |cx| {
+        let entry = |id: &str, route: String| machines::MachineEntry {
+            paired: trek_remote::client::Paired {
+                device_id: "this-mac".into(),
+                token: format!("token-{id}"),
+                fingerprint: "ab".repeat(32),
+                host: tr::HostInfo {
+                    id: id.into(),
+                    name: format!("Machine {id}"),
+                    version: "0.4.7".into(),
+                },
+                routes: vec![route],
+                features: vec![tr::feature::MACHINES.into()],
+            },
+            name: format!("Machine {id}"),
+            last_seen: Some(5),
+            projects: Default::default(),
+            sent: vec![],
+            started: Default::default(),
+        };
+        // Names of machines in other scripts, with the letter at each place near the start. The
+        // port is one nobody answers on.
+        let names: Vec<String> = ["ü", "本", "🏠"]
+            .iter()
+            .flat_map(|c| (0..9).map(move |n| format!("{}{c}.invalid:9", "a".repeat(n))))
+            .collect();
+        let mut saved: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| entry(&format!("m{i}"), name.clone()))
+            .collect();
+        saved.push(entry("damaged", "10.0.0.2:9".into()));
+        machines::save("this-mac", &saved).unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(machines::machines_file()).unwrap())
+                .unwrap();
+        value["machines"][names.len()]["paired"] = serde_json::json!(7);
+        std::fs::write(machines::machines_file(), value.to_string()).unwrap();
+
+        let trek = open(cx);
+        let listed = trek.read(cx, |ws, _| {
+            ws.machines
+                .list
+                .iter()
+                .map(|m| m.id().to_string())
+                .collect::<Vec<_>>()
+        });
+        let whole: Vec<String> = (0..names.len()).map(|i| format!("m{i}")).collect();
+        assert_eq!(listed, whole);
+        machines_page(&trek, cx);
+        assert!(trek.visible(cx, format!("machine-row-m{}", names.len() - 1)));
+        assert!(!trek.visible(cx, "machine-row-damaged"));
+    });
+}
+
 #[test]
 fn a_machines_items_become_the_thread_views_and_requests_its_cards() {
     let item = |id: &str, body: tr::ItemBody| tr::Item {
