@@ -128,18 +128,27 @@ fn eyes(t: f32, seed: u32, calm: bool) -> (Pose, f32) {
     let h = scramble(slot as u32, seed);
     // Each starts on a beat, where a breath draws the portrait anyway.
     let beats = |bits: u32, n: u32| (h >> bits & 0xff) % n;
-    let blink = beats(0, if calm { 7 } else { 10 }) as f32 * CALM;
-    let mut script = vec![(blink, blink + SHUT, Pose::Blink)];
-    if h >> 24 & 3 == 0 {
-        script.push((blink + 0.29, blink + 0.29 + SHUT, Pose::Blink));
-    }
     // In beats: how many of four stretches have a glance, and how long it holds.
     let (often, hold) = if calm {
         (0, 4 + beats(16, 3))
     } else {
         (1, 1 + beats(16, 3))
     };
-    if h >> 26 & 3 <= often {
+    let glance = h >> 26 & 3 <= often;
+    let blink = if calm {
+        // In a row standing calm the blinks are all there is to see. On the beat, and early in
+        // the stretch, two or three of the row would shut their eyes in the same frame: so each
+        // falls somewhere inside its beat, anywhere in a stretch with no glance to leave room for.
+        let within = (scramble(h, 5) & 0xff) as f32 / 256. * 0.9;
+        (beats(0, if glance { 7 } else { 15 }) as f32 + within) * CALM
+    } else {
+        beats(0, 10) as f32 * CALM
+    };
+    let mut script = vec![(blink, blink + SHUT, Pose::Blink)];
+    if h >> 24 & 3 == 0 {
+        script.push((blink + 0.29, blink + 0.29 + SHUT, Pose::Blink));
+    }
+    if glance {
         let side = if h >> 28 & 1 == 0 {
             Pose::Left
         } else {
@@ -748,6 +757,29 @@ mod tests {
             assert!((8..=40).contains(&glances), "{glances}");
             assert!(blinks > 80, "{blinks}");
         }
+    }
+
+    #[test]
+    fn a_row_standing_together_does_not_blink_in_step() {
+        // When each of a row of eight next shuts its eyes, stretch by stretch.
+        let (mut together, mut pairs) = (0, 0);
+        for slot in 0..400 {
+            let from = slot as f32 * 6.4;
+            let starts: Vec<f32> = (1..=8)
+                .map(|seed| {
+                    let (pose, until) = eyes(from + 0.01, seed, true);
+                    if pose == Pose::Blink { 0. } else { until }
+                })
+                .collect();
+            for (i, a) in starts.iter().enumerate() {
+                for b in &starts[i + 1..] {
+                    pairs += 1;
+                    together += usize::from((a - b).abs() < 1. / 60.);
+                }
+            }
+        }
+        // On the beat it was one pair in seven.
+        assert!(together * 100 < pairs, "{together} of {pairs}");
     }
 
     #[test]
