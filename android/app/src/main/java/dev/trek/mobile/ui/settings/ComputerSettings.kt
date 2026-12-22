@@ -100,12 +100,12 @@ private fun FormScope.settings(
     }
     section(
         "Composer",
-        "Steer slips your message in at the agent's next step. Queue holds it until the turn ends. For messages sent on the Mac; this phone has its own in Settings › Threads.", key = "composer",
+        "Steer slips your message in at the agent's next step. Queue holds it until the turn ends. This phone follows it too, unless you pick otherwise in the composer.", key = "composer",
     ) {
         row("follow-up") {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(FOLLOW_UP, style = TrekType.body, color = Trek.colors.label)
-                Segments(SendMode.entries.map { it to it.label }, s.follow_up, FOLLOW_UP) { set(SettingsChange(followUp = it)) }
+                Text("Messages sent while an agent works", style = TrekType.body, color = Trek.colors.label)
+                Segments(SendMode.entries.map { it to it.label }, s.follow_up, label = null) { set(SettingsChange(followUp = it)) }
             }
         }
     }
@@ -149,7 +149,7 @@ private fun FormScope.settings(
         }
     }
     section("Notifications on the Mac", "When a turn finishes or an agent is waiting for your approval.", key = "alerts") {
-        picker("Alerts", NotifyMode.entries.reversed().map { it to it.label }, s.notifications, key = "alerts", tag = "alerts") { set(SettingsChange(notifications = it)) }
+        picker("Alerts", listOf(NotifyMode.banner_and_sound, NotifyMode.banner, NotifyMode.sound, NotifyMode.off).map { it to it.label }, s.notifications, key = "alerts", tag = "alerts") { set(SettingsChange(notifications = it)) }
     }
     section("Appearance on the Mac", "This phone's own theme is under Appearance.", key = "theme") {
         row("theme") {
@@ -157,8 +157,6 @@ private fun FormScope.settings(
         }
     }
 }
-
-private const val FOLLOW_UP = "Messages sent while an agent works"
 
 /** What's set is always there to be shown, also when the list doesn't have it. */
 private fun <T> List<Pair<T, String>>.orHaving(value: T, words: String) = if (any { it.first == value }) this else this + (value to words)
