@@ -110,16 +110,15 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
     val small by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > with(density) { 36.dp.toPx() } } }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    var pulled by remember { mutableStateOf(false) }
-    LaunchedEffect(held.loading) { if (!held.loading) pulled = false }
+    var pulled by rememberPulled(held.loading)
     val pull = rememberPullToRefreshState()
 
     Box(Modifier.fillMaxSize().background(c.window)) {
         ArtBackdrop(ArtSurface.PANE, 300.dp)
         PullToRefreshBox(
-            isRefreshing = pulled && held.loading, onRefresh = { host?.let { pulled = true; model.notes.load(it.hostId) } }, state = pull,
+            isRefreshing = pulled, onRefresh = { pulled = true; host?.let { model.notes.load(it.hostId) } }, state = pull,
             indicator = {
-                PullToRefreshDefaults.Indicator(pull, pulled && held.loading, Modifier.align(Alignment.TopCenter).padding(top = top), containerColor = c.raised, color = c.text)
+                PullToRefreshDefaults.Indicator(pull, pulled, Modifier.align(Alignment.TopCenter).padding(top = top), containerColor = c.raised, color = c.text)
             },
             modifier = Modifier.fillMaxSize(),
         ) {
