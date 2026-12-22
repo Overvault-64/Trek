@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn for Trek: tinted where it's drawn. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- A door, open on its right where the arrow leaves it. -->
+    <path android:pathData="M14.2,8.6V5.6A2.1,2.1 0 0,0 12.1,3.5H5.6A2.1,2.1 0 0,0 3.5,5.6V18.4A2.1,2.1 0 0,0 5.6,20.5H12.1A2.1,2.1 0 0,0 14.2,18.4V15.4" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M9.4,12H20.8" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M17.3,8.5L20.8,12L17.3,15.5" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>
