@@ -926,6 +926,7 @@ pub fn strip_sending(
                         .top_0()
                         .left_0()
                         .size_full()
+                        .rounded(radius)
                         .bg(gpui_kit::white().opacity(0.08))
                         .invisible()
                         .group_hover("att", |s| s.visible()),
@@ -1034,6 +1035,9 @@ fn file_tile(
         .relative()
         .flex_none()
         .size(size)
+        // The tile's corners, as its box only clips to a rectangle.
+        // scale: ok, less the tile's border.
+        .rounded_l(radius - px(1.))
         .overflow_hidden()
         .flex()
         .items_center()

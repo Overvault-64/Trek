@@ -491,7 +491,7 @@ impl SettingsView {
                 cx,
             ),
         };
-        out.push(ui::group(vec![reach_row], cx));
+        out.push(ui::group_below(vec![reach_row], cx));
         // Tailscale is up here, but a phone can only use it if it's in the same tailnet.
         if let Some(tailnet) = addresses
             .tailnet
@@ -920,7 +920,7 @@ impl SettingsView {
                 PHONE_APP_URL.into(),
                 cx,
             );
-            return vec![ui::group(
+            return vec![ui::group_below(
                 vec![Self::row(
                     format!("Trek {version} on {name}"),
                     "Updates come from the App Store.",
@@ -983,7 +983,13 @@ impl SettingsView {
                     crate::toast::push(window, e.as_str(), cx);
                 }
             });
-        vec![ui::group(vec![Self::row(title, line, button, cx)], cx)]
+        let rows = vec![Self::row(title, line, button, cx)];
+        // Straight under the devices paired, or (none given) under a note.
+        vec![if devices.is_empty() {
+            ui::group(rows, cx)
+        } else {
+            ui::group_below(rows, cx)
+        }]
     }
 
     /// The other machines running Trek that this one drives: each with a dot while it's reachable,
