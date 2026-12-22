@@ -116,7 +116,7 @@ fun HireBotPage(model: AppModel, nav: Nav, hostId: String) {
                         Text(r.title, style = TrekType.body, color = c.text)
                         Text(r.blurb, style = TrekType.footnote, color = c.muted)
                     }
-                    if (on) Checkmark(null, c.done)
+                    if (on) Checkmark(null, c.done, 20.dp)
                 }
             }
         }
@@ -258,7 +258,7 @@ fun ConnectBotPage(model: AppModel, nav: Nav, hostId: String, platformKey: Strin
         check?.error?.let { why ->
             section(key = "error") {
                 row("error") {
-                    Icon(painterResource(R.drawable.lucide_triangle_alert), null, tint = Trek.colors.failed, modifier = Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_exclamationmark_triangle), null, tint = Trek.colors.failed, modifier = Modifier.size(18.dp))
                     Text(why, style = TrekType.subheadline, color = Trek.colors.failed, modifier = Modifier.padding(start = 12.dp))
                 }
             }
@@ -276,8 +276,8 @@ fun ConnectBotPage(model: AppModel, nav: Nav, hostId: String, platformKey: Strin
                     }
                     if (added) Text("Added", style = TrekType.footnote, color = c.muted)
                     else Icon(
-                        painterResource(if (on) R.drawable.lucide_circle_check else R.drawable.lucide_circle), null,
-                        tint = if (on) c.done else c.muted, modifier = Modifier.size(22.dp),
+                        painterResource(if (on) R.drawable.ic_checkmark_circle_fill else R.drawable.ic_circle), null,
+                        tint = if (on) c.done else c.muted, modifier = Modifier.size(20.4.dp),
                     )
                 }
             }

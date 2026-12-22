@@ -270,7 +270,7 @@ fun FormPage(
         }
         TopGround(
             under = under, title = null, showTitle = false, below = belowHeight, ground = c.formGround, bar = true,
-            leading = { onBack?.let { GlassCircle(R.drawable.lucide_chevron_left, "Back", it, Modifier.testTag("back")) } },
+            leading = { onBack?.let { GlassCircle(R.drawable.ic_chevron_left, "Back", it, Modifier.testTag("back")) } },
             trailing = trailing,
         )
         if (!large || past) Column(
