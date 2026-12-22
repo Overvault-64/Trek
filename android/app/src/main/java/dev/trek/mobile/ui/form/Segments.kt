@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -34,14 +33,18 @@ import dev.trek.mobile.ui.Haptics
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 
-/** One of a few, side by side, as SwiftUI's segmented Picker draws them. `label`: what is picked, for a screen reader. */
+/**
+ * One of a few, side by side, as SwiftUI's segmented Picker draws them. `label`: what is
+ * picked, for a screen reader; none where words beside it say so. A finger has 48 dp, past the 32
+ * drawn: nothing here clips, or that room would go.
+ */
 @Composable
-fun <T> Segments(options: List<Pair<T, String>>, selected: T, label: String, modifier: Modifier = Modifier, onPick: (T) -> Unit) {
+fun <T> Segments(options: List<Pair<T, String>>, selected: T, label: String?, modifier: Modifier = Modifier, onPick: (T) -> Unit) {
     val c = Trek.colors
     val view = LocalView.current
     BoxWithConstraints(
-        modifier.fillMaxWidth().height(32.dp).clip(CircleShape).background(Color(0xFF767680).copy(alpha = if (c.dark) 0.24f else 0.12f))
-            .semantics { contentDescription = label },
+        modifier.fillMaxWidth().height(32.dp).background(Color(0xFF767680).copy(alpha = if (c.dark) 0.24f else 0.12f), CircleShape)
+            .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
     ) {
         val each = maxWidth / options.size
         val at = options.indexOfFirst { it.first == selected }

@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +48,7 @@ import dev.trek.mobile.ui.Nav
 import dev.trek.mobile.ui.theme.activity
 import dev.trek.mobile.ui.form.FormField
 import dev.trek.mobile.ui.form.FormPage
+import dev.trek.mobile.ui.form.LocalRowActions
 import dev.trek.mobile.ui.form.RowInsets
 import dev.trek.mobile.ui.form.Segments
 import dev.trek.mobile.ui.form.SwipeAction
@@ -192,15 +194,19 @@ private fun RuleOutcome.tint(c: TrekColors): Color = when (this) {
 
 /** A rule as the computer's list shows it: its action in its colour, what it looks at, the pattern. */
 @Composable
-private fun RuleRow(rule: Rule) {
+internal fun RuleRow(rule: Rule) {
     val c = Trek.colors
+    val swipes = LocalRowActions.current
     val tint = when (rule.action) {
         RuleVerdict.deny -> c.failed
         RuleVerdict.ask -> c.caution
         RuleVerdict.allow -> c.done
     }
     Row(
-        Modifier.fillMaxWidth().padding(RowInsets).clearAndSetSemantics { contentDescription = rule.shown },
+        Modifier.fillMaxWidth().padding(RowInsets).clearAndSetSemantics {
+            contentDescription = rule.shown
+            if (swipes.isNotEmpty()) customActions = swipes
+        },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
