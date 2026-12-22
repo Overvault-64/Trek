@@ -19,6 +19,9 @@ import kotlinx.coroutines.flow.first
 /** A row in view: its key, and how far down the list's view it starts. */
 internal data class PlacedRow(val key: String, val offset: Int)
 
+/** The rows in view at one time (none at the list's very top), and the one the list itself holds on to. */
+private class Seen(val rows: List<PlacedRow> = emptyList(), val first: String? = null)
+
 /**
  * Where the rows that were in view are now: the index of one of them, and where in the view it
  * was. The first whose neighbour is still the one it had: the row at the top may be the one that
@@ -49,6 +52,8 @@ internal fun KeptColumn(modifier: Modifier = Modifier, state: LazyListState, con
 private fun KeepPlace(list: LazyListState, content: LazyListScope.() -> Unit) {
     val keys = Keys().apply(content).keys
     fun inView() = if (list.canScrollBackward) list.layoutInfo.visibleItemsInfo.map { PlacedRow(it.key.toString(), it.offset) } else emptyList()
+    /** What's laid out is these rows, not yet (or no longer) others. */
+    fun shows(keys: List<String>) = list.layoutInfo.visibleItemsInfo.all { keys.getOrNull(it.index) == it.key.toString() }
     // What was in view as the list was left, until its rows are back.
     val left = rememberSaveable(
         list,
@@ -58,6 +63,12 @@ private fun KeepPlace(list: LazyListState, content: LazyListScope.() -> Unit) {
         ),
     ) { arrayOf(emptyList<PlacedRow>()) }
     val before = remember(list) { arrayOfNulls<List<String>>(1) }
+    // The last look at those rows: new ones can be laid out before this hears of them.
+    val seen = remember(list) { arrayOf(Seen()) }
+    fun look() = Seen(inView(), before[0]?.getOrNull(list.firstVisibleItemIndex))
+    LaunchedEffect(list) {
+        snapshotFlow { list.layoutInfo }.collect { if (before[0]?.let(::shows) == true) seen[0] = look() }
+    }
     // Once the reader scrolls, where the list was left is over. An instant jump (TalkBack, a
     // keyboard) can start and end unseen: a move while the rows and the room stay is one.
     LaunchedEffect(list) {
@@ -74,14 +85,15 @@ private fun KeepPlace(list: LazyListState, content: LazyListScope.() -> Unit) {
     }
     SideEffect {
         val had = before[0]
+        val was = if (had != null && shows(had)) look() else seen[0]
         before[0] = keys
         val scrolling = list.isScrollInProgress
         if (scrolling) left[0] = emptyList()
-        val rows = left[0].ifEmpty { if (had != null && had != keys) inView() else emptyList() }
+        val rows = left[0].ifEmpty { if (had != null && had != keys) was.rows else emptyList() }
         val (index, offset) = findPlace(rows, keys) ?: return@SideEffect
         // Under a finger the list follows its first row by itself, and scrolls on. Only when that
         // row is the one that moved is it set right, though it stops a fling.
-        if (scrolling && keys[index] == had?.getOrNull(list.firstVisibleItemIndex)) return@SideEffect
+        if (scrolling && keys[index] == was.first) return@SideEffect
         left[0] = emptyList()
         list.requestScrollToItem(index, -offset)
     }
