@@ -173,8 +173,9 @@ gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 # And to markdown, the parser under every message: three texts it panicked on, which ended Trek on
 # Windows, where a panic can't leave a window procedure. An underline after a heading that joined the
 # next one (grep's "--" between matches), a list item after one with an open fence, and an item after
-# a table cut off at a `<`. See "Trek:" in vendor/markdown/src/construct/{heading_setext.rs,
-# list_item.rs,document.rs}.
+# a table cut off at a `<`. And a title on two lines, in a link or a picture, that the text around it
+# changed as if it were its own. See "Trek:" in vendor/markdown/src/construct/{heading_setext.rs,
+# list_item.rs,document.rs,partial_whitespace.rs,gfm_autolink_literal.rs}.
 markdown = { path = "vendor/markdown" }
 # And to vt100, the terminal's screen: a wide character (Chinese, an emoji) that a narrower terminal
 # cut in half panicked at the next write over it, and the terminal stopped; and the largest counts in

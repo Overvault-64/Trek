@@ -975,8 +975,8 @@ fn a_picture_doesnt_open_the_files_it_names() {
     assert!(!paints(&svg(&format!(
         r#"<image width="24" height="24" href="{name}"/>"#
     ))));
-    // One that carries its picture with it still shows it.
-    let inner = red.replace('#', "%23").replace('"', "'");
+    // One that carries its picture with it still shows it (`<` can't stand in an attribute).
+    let inner = red.replace('"', "'").replace('<', "%3C");
     let own = format!(r#"<image width="24" height="24" href="data:image/svg+xml;utf8,{inner}"/>"#);
     assert!(paints(&svg(&own)));
 }
