@@ -62,6 +62,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="trek-signed-in" android:host="done" />
             </intent-filter>
+            <!-- OpenRouter's page, answered: a code that only the sign-in under way can use. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="trek-openrouter" android:host="callback" />
+            </intent-filter>
         </activity>
 
         <service android:name=".ui.integrations.SignInService" android:exported="false" android:foregroundServiceType="shortService" />

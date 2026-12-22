@@ -273,7 +273,7 @@ fun IntegrationPlace(model: AppModel, nav: Nav, kind: IntegrationKind) {
                 serving.forEach { h -> link(h.name, kind.summary, kind.icon, key = h.hostId) { nav.push(place(kind.page, h.hostId)) } }
             }
         }
-        else -> PlaceMissing(nav, kind.title, kind.icon, kind.about, "They run", ui.hosts) { it.needsUpdateLine(kind.title) }
+        else -> PlaceMissing(nav, kind.title, kind.icon, kind.about, "They run", ui.computers) { it.needsUpdateLine(kind.title) }
     }
 }
 

@@ -85,7 +85,7 @@ private const val REVIEW_SHOWN = 8
 fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () -> Unit, nav: Nav? = null) {
     val c = Trek.colors
     val ui by model.ui.collectAsStateWithLifecycle()
-    val hostId = model.mainHost()
+    val hostId = model.mainComputer()
     var range by rememberSaveable { mutableStateOf("today") }
     var reply by remember(hostId) { mutableStateOf<BasecampReply?>(null) }
     var failed by remember(hostId) { mutableStateOf<String?>(null) }

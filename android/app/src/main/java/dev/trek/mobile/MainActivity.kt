@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
 import dev.trek.mobile.net.PairingLink
+import dev.trek.mobile.phone.OpenRouterSignIn
 import dev.trek.mobile.ui.TrekRoot
 import dev.trek.mobile.ui.integrations.SignInTab
 import dev.trek.mobile.ui.theme.TrekTheme
@@ -59,6 +60,7 @@ class MainActivity : FragmentActivity() {
     /** A `trek://pair` link only opens the confirmation: links don't act. */
     private fun handle(intent: Intent?) {
         val data = intent?.dataString ?: return
+        if (OpenRouterSignIn.arrived(data)) return
         PairingLink.parse(data)?.let { model.offer(it) }
     }
 }

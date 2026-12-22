@@ -60,7 +60,7 @@ internal fun peakUsed(reply: UsageReply): Double? = reply.providers.flatMap { it
 @Composable
 fun UsageButton(model: AppModel) {
     val c = Trek.colors
-    val hostId = model.mainHost() ?: return
+    val hostId = model.mainComputer() ?: return
     var state by remember(hostId) { mutableStateOf<UsageState>(UsageState.Asking) }
     var asked by remember(hostId) { mutableIntStateOf(0) }
     var open by remember { mutableStateOf(false) }

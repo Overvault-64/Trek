@@ -7,6 +7,11 @@ import dev.trek.mobile.net.Fingerprint
 import dev.trek.mobile.net.PairingLink
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.net.HostLink
+import dev.trek.mobile.phone.PhoneAnswers
+import dev.trek.mobile.phone.PhoneHost
+import dev.trek.mobile.phone.PhoneModels
+import dev.trek.mobile.phone.PhoneToolCall
+import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
 import dev.trek.mobile.proto.AgentOption
@@ -33,6 +38,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
@@ -76,6 +82,8 @@ data class HostUi(
     val look: MacLook? = null,
     val lookHeard: Boolean = false,
 ) {
+    /** This phone itself, its models' own machine ([PhoneHost]), and not a computer. */
+    val isPhone: Boolean get() = hostId == PhoneHost.HOST_ID
     val encrypted: Boolean get() = transport.isEncrypted
     val fingerprintShort: String? get() = (transport as? Transport.Tls)?.pin?.short
 }
@@ -122,7 +130,10 @@ data class UiState(
     val demo: Boolean = false,
     /** Rows the list leaves out, by key: sub-agents' threads, threads opened from elsewhere. */
     val unlisted: Map<String, HostThread> = emptyMap(),
-)
+) {
+    /** The machines that are computers: this phone left out. */
+    val computers: List<HostUi> get() = hosts.filter { !it.isPhone }
+}
 
 /**
  * Every paired computer, each with a connection of its own, and their threads merged in one list.
@@ -140,6 +151,10 @@ class AppModel(
     val icons: IconStore = IconStore(null),
     /** Settings › Appearance, and the look and art it comes to. */
     val looks: LookStore = LookStore(MapPrefs()) { it == DemoHost.ID },
+    /** The models this phone calls itself; none in tests about computers. */
+    val phone: PhoneModels? = null,
+    /** The yes asked for before the user's words go to an agent. */
+    val sharing: Sharing = Sharing(MapPrefs()),
 ) {
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -279,10 +294,10 @@ class AppModel(
         val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
         val conn = connections[hostId] ?: return "That computer isn't paired any more."
         return try {
-            conn.request(ClientMessage.Send(threadId, text, mode, consult), timeoutMs = 60_000)
+            carry(hostId, conn, ClientMessage.Send(threadId, text, mode, consult), 60_000)
             null
         } catch (e: RequestFailed) {
-            "${e.message} What you typed stays here."
+            if (e.code == NOT_SENT) e.message else "${e.message} What you typed stays here."
         }
     }
 
@@ -346,10 +361,16 @@ class AppModel(
     }
 
     /**
-     * The computer the tabs read from (Basecamp, Notes, Usage): the first one connected, else the
-     * first paired.
+     * The machine Notes reads from: the first computer connected, else this phone, else the first
+     * paired.
      */
-    fun mainHost(): String? = _ui.value.hosts.let { hs -> (hs.firstOrNull { it.state is ConnectionState.Connected } ?: hs.firstOrNull())?.hostId }
+    fun mainHost(): String? = _ui.value.hosts.let { hs ->
+        // A connected computer first; this phone (always connected) when none is.
+        (hs.firstOrNull { it.state is ConnectionState.Connected && !it.isPhone } ?: hs.firstOrNull { it.isPhone } ?: hs.firstOrNull())?.hostId
+    }
+
+    /** The one for what only a computer has (Basecamp, plan usage). */
+    fun mainComputer(): String? = _ui.value.computers.let { hs -> (hs.firstOrNull { it.state is ConnectionState.Connected } ?: hs.firstOrNull())?.hostId }
 
     /** Asks a computer for something a screen reads itself. Throws [RequestFailed] with its words. */
     suspend fun ask(hostId: String, message: ClientMessage, timeoutMs: Long = 30_000): ServerMessage.Reply {
@@ -457,6 +478,35 @@ class AppModel(
         if (_ui.value.threads.none { it.key == row.key }) _ui.update { it.copy(unlisted = it.unlisted + (row.key to row)) }
     }
 
+    /** Who an agent of `hostId`'s sends to: from this phone straight there, or on from a computer. */
+    fun recipient(hostId: String, agent: AgentRef?): SharingRecipient =
+        if (hostId == PhoneHost.HOST_ID) SharingRecipient.onPhone(agent?.key, agent?.name, agent?.key?.let { phone?.servers?.ofAgent(it) }) else SharingRecipient.of(agent)
+
+    /**
+     * Runs `go` once what's about to be sent to `agent` may go: at once, or when the sheet asking
+     * says so. The composers ask before they clear, so "Not now" leaves everything as it was.
+     */
+    fun beforeSharing(hostId: String, agent: AgentRef?, go: () -> Unit) {
+        if (hostId == DemoHost.ID) return go()
+        sharing.ask(recipient(hostId, agent), hostNow(hostId)?.name ?: "your computer") { if (it) go() }
+    }
+
+    /**
+     * Sends something that may carry the user's own words: never before they've been told where those
+     * go and said yes. The screens ask first; this holds every other way in.
+     */
+    private suspend fun carry(hostId: String, conn: HostLink, message: ClientMessage, timeoutMs: Long): ServerMessage {
+        val agent = when (val w = message.sharedWith) {
+            is SharedWith.Thread -> row("$hostId:${w.threadId}")?.thread?.agent
+            is SharedWith.Agent -> _ui.value.agents[hostId].orEmpty().firstOrNull { it.key == w.key }?.let { AgentRef(it.key, it.name, it.logo) } ?: AgentRef(w.key)
+            null -> null
+        }
+        if (message.sharedWith != null && hostId != DemoHost.ID && !sharing.agreed(recipient(hostId, agent), hostNow(hostId)?.name ?: "your computer")) {
+            throw RequestFailed(SharingConsent.NOT_SENT, NOT_SENT)
+        }
+        return conn.request(message, timeoutMs)
+    }
+
     /** Stops the thread's running turn. Null when the computer took it, else its words. */
     suspend fun interrupt(key: String): String? {
         val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
@@ -496,7 +546,7 @@ class AppModel(
     ): Result<String> {
         val conn = connections[hostId] ?: return Result.failure(RequestFailed("That computer isn't paired any more."))
         return try {
-            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree, study?.key), timeoutMs = 180_000)
+            val reply = carry(hostId, conn, ClientMessage.NewThread(projectId, agent, model, text, worktree, study?.key), 180_000)
             val id = (reply as? ServerMessage.Ack)?.threadId
                 ?: return Result.failure(RequestFailed("The computer started it but didn't say where. Look for it in the list."))
             Result.success("$hostId:$id")
@@ -513,7 +563,7 @@ class AppModel(
         val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
         val conn = connections[hostId] ?: return "That computer isn't paired any more."
         return try {
-            conn.request(ClientMessage.Answer(threadId, requestId, response), timeoutMs = 60_000)
+            carry(hostId, conn, ClientMessage.Answer(threadId, requestId, response), 60_000)
             null
         } catch (e: RequestFailed) {
             if (e.code == "conflict") "It was already answered." else e.message
@@ -551,7 +601,7 @@ class AppModel(
     }
 
     /** The paired computers "Match your Mac" can follow. */
-    fun lookComputers(ui: UiState = _ui.value): List<LookComputer> = ui.hosts.map { LookComputer(it.hostId, it.name, it.lookHeard, it.look) }
+    fun lookComputers(ui: UiState = _ui.value): List<LookComputer> = ui.computers.map { LookComputer(it.hostId, it.name, it.lookHeard, it.look) }
 
     /** The computer "Match your Mac" follows; null forgets the pick. */
     fun followLookOf(hostId: String?) {
@@ -571,7 +621,9 @@ class AppModel(
         val pairings = store.all()
         _ui.update { s -> s.copy(hosts = pairings.map { it.toUi(ConnectionState.Stopped) }, loaded = true) }
         for (p in pairings) connect(p)
-        if (pairings.isEmpty() && demoFlag.on) startDemo() else if (pairings.isNotEmpty()) demoFlag.on = false
+        if (pairings.isEmpty() && demoFlag.on) return startDemo()
+        demoFlag.on = false
+        attachPhone()
     }
 
     fun connection(hostId: String): HostLink? = connections[hostId]
@@ -585,10 +637,35 @@ class AppModel(
     fun startDemo() {
         if (connections.containsKey(DemoHost.ID)) return
         demoFlag.on = true
-        val hostId = DemoHost.ID
-        lateinit var link: DemoHost
+        // The demo's own threads and nothing else, as on the iPhone.
+        forget(PhoneHost.HOST_ID)
+        _ui.update { it.copy(demo = true) }
+        attach(HostUi(DemoHost.ID, DemoHost.NAME, ConnectionState.Searching("Connecting…"), Transport.Plain, DemoHost.ADDRESS)) { DemoHost(scope, it) }
+    }
+
+    /** This phone's own machine: always there outside the demo, once the app has its models. */
+    private fun attachPhone() {
+        val models = phone ?: return
+        if (connections.containsKey(PhoneHost.HOST_ID)) return
+        attach(HostUi(PhoneHost.HOST_ID, ThisDevice.NAME, ConnectionState.Connected(PhoneHost.HOST_ID), Transport.Plain, PhoneHost.HOST_ID)) { listener ->
+            PhoneHost(models.threads, scope, listener, object : PhoneAnswers {
+                override fun agents() = models.available()
+                override fun provider(agent: String) = models.provider(agent)
+                override fun recipient(agent: String) = recipient(PhoneHost.HOST_ID, AgentRef(agent)).id
+                override fun mayShare(agent: String) = sharing.allows(recipient(PhoneHost.HOST_ID, AgentRef(agent)))
+                override suspend fun run(call: PhoneToolCall, limit: Int) = models.tools.run(call, limit)
+                override suspend fun refreshLists() = models.refreshLists()
+                override val changes = models.version.drop(1)
+            }, appVersion)
+        }
+    }
+
+    /** A machine that lives in the app: the demo's, or this phone. */
+    private fun attach(host: HostUi, make: (TrekConnection.Listener) -> HostLink) {
+        val hostId = host.hostId
+        lateinit var link: HostLink
         fun current() = connections[hostId] === link
-        link = DemoHost(scope, object : TrekConnection.Listener {
+        link = make(object : TrekConnection.Listener {
             override fun onState(state: ConnectionState) {
                 if (current()) setHost(hostId) { it.copy(state = state) }
             }
@@ -596,20 +673,14 @@ class AppModel(
                 if (!current()) return
                 setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
                 resubscribe(hostId)
-                loadSettings(hostId)
+                if (hostId != PhoneHost.HOST_ID) loadSettings(hostId)
             }
             override fun onMessage(message: ServerMessage) {
                 if (current()) received(hostId, message)
             }
         })
         connections[hostId] = link
-        _ui.update { s ->
-            s.copy(
-                hosts = s.hosts.filter { it.hostId != hostId } +
-                    HostUi(hostId, DemoHost.NAME, ConnectionState.Searching("Connecting…"), Transport.Plain, DemoHost.ADDRESS),
-                demo = true,
-            )
-        }
+        _ui.update { s -> s.copy(hosts = s.hosts.filter { it.hostId != hostId } + host) }
         link.start()
     }
 
@@ -619,6 +690,7 @@ class AppModel(
         if (connections[DemoHost.ID] == null && !_ui.value.demo) return
         forget(DemoHost.ID)
         _ui.update { it.copy(demo = false) }
+        attachPhone()
     }
 
     /** Back in front or the network changed: every connection checks itself. */
@@ -922,6 +994,8 @@ class AppModel(
     companion object {
         /** The new-thread screen's draft, beside the threads' own. */
         const val NEW_THREAD_DRAFT = "new-thread"
+        /** The code of a refusal of the user's own: they said "Not now" to where a message goes. */
+        const val NOT_SENT = "not_sent"
         private const val PLAIN_FAR = "Without the fingerprint, this phone pairs only with a computer on this network or your tailnet. " +
             "Enter the fingerprint your computer shows beside the code."
     }

@@ -16,7 +16,7 @@ import okhttp3.OkHttpClient
  * agents that come of it. Apple's on-device model has no counterpart here, and models downloaded to
  * the phone aren't built.
  */
-class PhoneModels(prefs: Prefs, box: SealedBox, http: OkHttpClient, scope: CoroutineScope) {
+class PhoneModels(prefs: Prefs, box: SealedBox, http: OkHttpClient, scope: CoroutineScope, /** The threads kept on this phone. */ val threads: PhoneStore) {
     private val _version = MutableStateFlow(0)
     /** Goes up when a key, a sign-in, a server or a list of models changes. */
     val version: StateFlow<Int> = _version.asStateFlow()
@@ -25,6 +25,7 @@ class PhoneModels(prefs: Prefs, box: SealedBox, http: OkHttpClient, scope: Corou
     val http = http.forProviders()
     val keys = PhoneKeys(box) { changed() }
     val lists = PhoneModelLists(prefs)
+    val tools = PhoneTools(http)
     val servers = CustomServers(prefs, keys, lists) { changed() }
     val huggingFace = HuggingFace(box, keys, lists, this.http, scope)
     private val chatGPT = ChatGPTService(ChatGPTVault(box, prefs), this.http, scope, changed = { accounts.reload(); changed() })
