@@ -114,7 +114,7 @@ fn who_is_on_the_staff_and_leads_it_needs_a_yes() {
         let make = |lead: &str, members: Value| json!({ "action": "set", "lead": lead, "members": members });
         let two = make(
             "Maple",
-            json!([{ "bot": "maple" }, { "bot": "Wren", "role": "ground worker" }]),
+            json!([{ "bot": "maple" }, { "bot": "Wren", "role": "everyday tasks" }]),
         );
         let (title, detail) = refused(&trek, cx, "manage_staff", two.clone()).await;
         assert_eq!(title, "Muse wants to set up the staff");

@@ -21,7 +21,7 @@ use trek_core::bots::Platform;
 use trek_core::bots::events;
 use trek_core::bots::schedule::Schedule;
 use trek_core::settings::McpServerConfig;
-use trek_core::staff::bus::{self, DIGEST};
+use trek_core::staff::bus::DIGEST;
 use trek_core::staff::digest::{self, PAGE, Pick, Reading, Report, Source};
 use trek_core::staff::drafts::Draft;
 use trek_core::staff::redact::Redactor;
@@ -846,7 +846,7 @@ impl Workspace {
     /// answered with two posts.
     #[cfg(feature = "shots")]
     pub fn digest_demo(&mut self, drafts: bool, cx: &mut Context<Self>) -> Result<(), String> {
-        use trek_core::staff::bus::Member;
+        use trek_core::staff::bus::{self, Member};
         let scout = (self.bots.bots.iter().find(|b| b.name == "Scout"))
             .map(|b| b.id.clone())
             .ok_or("run `bots staff demo` first")?;

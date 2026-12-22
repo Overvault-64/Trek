@@ -1813,6 +1813,8 @@ impl BotsView {
                 .id("staff-role-typed")
                 .test_support()
                 .gap(px(4.))
+                // A press in it writes its role; the row's own press takes the bot off the staff.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .w(px(140.))

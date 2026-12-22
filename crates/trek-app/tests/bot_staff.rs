@@ -929,3 +929,38 @@ fn the_trail_keeps_saying_it_was_changed() {
         assert!(!ok && now.paused && now.altered);
     });
 }
+
+/// A role in the owner's own words. Writing one is a press inside the bot's row, whose own press
+/// takes it off the staff.
+#[test]
+fn a_bots_role_can_be_named_in_the_owners_words() {
+    run(async |cx| {
+        let trek = open(cx);
+        let ids = staff(&trek, cx, &["Maple", "Wren"]);
+        trek.update(cx, |ws, cx| ws.open_staff(cx));
+        trek.render(cx);
+        trek.click(cx, "staff-settings");
+        trek.render(cx);
+        trek.click(cx, ("staff-role", 1usize));
+        trek.render(cx);
+        // The last one in the menu.
+        trek.press(cx, "up");
+        trek.press(cx, "enter");
+        trek.render(cx);
+        trek.click(cx, "staff-role-typed");
+        trek.render(cx);
+        assert!(trek.visible(cx, "staff-role-typed"), "it's still picked");
+        trek.type_text(cx, "Bees and hives");
+        trek.click(cx, "staff-role-use");
+        trek.render(cx);
+        assert!(trek.visible(cx, ("staff-role", 1usize)));
+        trek.click(cx, "staff-save");
+        trek.render(cx);
+        let role = trek.read(cx, |ws, _| {
+            (ws.staff().members.iter())
+                .find(|m| m.bot == ids[1])
+                .map(|m| m.role.clone())
+        });
+        assert_eq!(role.as_deref(), Some("Bees and hives"));
+    });
+}
