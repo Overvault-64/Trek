@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::eyes::{Eyes, Gaze, SIDE};
-use crate::rig::{FEET, Rig, UNITS, sstep};
+use crate::rig::{FEET, Rig, UNITS, loose, sstep};
 
 /// Everything a character can do with its body. All zero is the picture as drawn.
 ///
@@ -241,10 +241,10 @@ impl Skin {
             (FRAC_PI_2 * ((x - cx) / rx).hypot((y - cy) / ry).min(1.)).cos()
         };
         let (mx, my, mr, mh) = r.muzzle;
-        let (ear0, ear1) = (r.ears[0].weight(x, y), r.ears[1].weight(x, y));
+        let ((ear0, left), (ear1, right)) = (loose(r.ears[0], x, y), loose(r.ears[1], x, y));
         let depth = round(r.head)
             + mh * (-((x - mx).powi(2) + (y - my).powi(2)) / (2. * mr * mr)).exp()
-            - r.ear_depth * (ear0 + ear1);
+            - r.ear_depth * (left + right);
         let brow: f32 = r
             .brows
             .iter()
@@ -966,7 +966,7 @@ impl Puppet {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::rig::{FOX, KITTEN};
+    use crate::rig::{FOX, KITTEN, NAMES, rig};
 
     /// A round body with a pattern on it, so that a move shows.
     pub(crate) fn picture() -> Vec<u8> {
@@ -1020,7 +1020,11 @@ pub(crate) mod tests {
 
     #[test]
     fn nothing_moved_is_the_picture_itself() {
-        for (rig, side) in [(&FOX, 124), (&KITTEN, 204), (&FOX, 330)] {
+        let all = NAMES.iter().map(|name| (rig(name).unwrap(), 164));
+        for (rig, side) in [(&FOX, 124), (&KITTEN, 204), (&FOX, 330)]
+            .into_iter()
+            .chain(all)
+        {
             let mut puppet = puppet(rig, side);
             let mut still = vec![0; puppet.w * puppet.h * 4];
             puppet.still(&mut still);
@@ -1197,8 +1201,6 @@ pub(crate) mod tests {
 
     #[test]
     fn the_feet_stay_where_they_are() {
-        let puppet = puppet(&KITTEN, 204);
-        let skin = &puppet.skin;
         let poses = [
             Pose {
                 squash: 0.19,
@@ -1229,14 +1231,18 @@ pub(crate) mod tests {
                 ..Pose::default()
             },
         ];
-        for pose in poses {
-            let m = Motion::of(&pose);
-            for x in [150., 200., 256., 310., 360.] {
-                let (dx, dy) = skin.moved(&skin.node(x, FEET), &m);
-                assert!(
-                    dx.abs() < 0.25 && dy.abs() < 0.01,
-                    "{pose:?} moves a foot by ({dx}, {dy})"
-                );
+        for name in NAMES {
+            let puppet = puppet(rig(name).unwrap(), 204);
+            let skin = &puppet.skin;
+            for pose in &poses {
+                let m = Motion::of(pose);
+                for x in [150., 200., 256., 310., 360.] {
+                    let (dx, dy) = skin.moved(&skin.node(x, FEET), &m);
+                    assert!(
+                        dx.abs() < 0.25 && dy.abs() < 0.01,
+                        "{pose:?} moves a foot of the {name} by ({dx}, {dy})"
+                    );
+                }
             }
         }
     }

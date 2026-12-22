@@ -31,6 +31,18 @@ impl Capsule {
     }
 }
 
+/// The parts that swing together, and how much of the swing each takes: a bent ear's flap more
+/// than the ear, the lowest gill more than the top one.
+pub type Loose = &'static [(Capsule, f32)];
+
+/// How much of a swing a point takes, and how much of it is one of the parts at all.
+pub(crate) fn loose(parts: Loose, x: f32, y: f32) -> (f32, f32) {
+    parts.iter().fold((0., 0.), |(swing, there), (part, gain)| {
+        let w = part.weight(x, y);
+        (swing + gain * w, there + w)
+    })
+}
+
 /// What it wears that moves by itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Accessory {
@@ -83,7 +95,8 @@ pub struct Rig {
     pub neck: (f32, f32),
     /// The head tilts about this.
     pub pivot: (f32, f32),
-    pub ears: [Capsule; 2],
+    /// What swings late on the head, left and right: ears, gills, a tuft. Horns don't.
+    pub ears: [Loose; 2],
     /// Ears sit behind the face.
     pub ear_depth: f32,
     pub accessory: Accessory,
@@ -96,87 +109,98 @@ pub struct Rig {
     pub brows: [(f32, f32, f32, f32); 2],
 }
 
-pub const FOX: Rig = Rig {
-    head: (256., 222., 205., 165.),
-    depth: 150.,
-    muzzle: (256., 274., 62., 0.30),
-    neck: (298., 346.),
-    pivot: (256., 322.),
-    ears: [
-        Capsule {
-            base: (152., 122.),
-            tip: (104., 34.),
-            half: 46.,
-        },
-        Capsule {
-            base: (360., 122.),
-            tip: (410., 34.),
-            half: 46.,
-        },
-    ],
-    ear_depth: 0.35,
-    accessory: Accessory::Hat {
-        cx: 258.,
-        top: 25.,
-        half: 95.,
-        bottom: 125.,
-    },
-    arms: [
-        Capsule {
-            base: (142., 338.),
-            tip: (104., 408.),
-            half: 34.,
-        },
-        Capsule {
-            base: (370., 338.),
-            tip: (410., 408.),
-            half: 34.,
-        },
-    ],
-    body: (256., 420., 150., 105.),
-    hip: 430.,
-    chest: 385.,
-    brows: [(190., 166., 34., 14.), (322., 166., 34., 14.)],
-};
+const fn cap(base: (f32, f32), tip: (f32, f32), half: f32) -> Capsule {
+    Capsule { base, tip, half }
+}
 
-pub const KITTEN: Rig = Rig {
-    head: (256., 196., 215., 165.),
-    depth: 150.,
-    muzzle: (256., 252., 52., 0.22),
-    neck: (268., 338.),
-    pivot: (256., 312.),
-    ears: [
-        Capsule {
-            base: (138., 118.),
-            tip: (110., 56.),
-            half: 40.,
-        },
-        Capsule {
-            base: (382., 118.),
-            tip: (412., 58.),
-            half: 40.,
-        },
-    ],
-    ear_depth: 0.35,
-    accessory: Accessory::Tail(Capsule {
-        base: (350., 318.),
-        tip: (352., 470.),
-        half: 58.,
-    }),
-    arms: [
-        Capsule {
-            base: (92., 352.),
-            tip: (58., 408.),
-            half: 34.,
-        },
-        Capsule {
-            base: (424., 352.),
-            tip: (462., 408.),
-            half: 34.,
-        },
-    ],
-    body: (256., 415., 190., 110.),
-    hip: 430.,
-    chest: 385.,
-    brows: [(186., 152., 30., 12.), (326., 150., 30., 12.)],
-};
+/// The eight as the empty Bots page shows them, dressed.
+#[rustfmt::skip]
+mod cast {
+    use super::{Accessory, Rig, cap};
+
+    pub const KITTEN: Rig = Rig {
+        head: (256., 196., 215., 165.), depth: 150., muzzle: (256., 252., 52., 0.22), neck: (268., 338.), pivot: (256., 312.),
+        ears: [&[(cap((138., 118.), (110., 56.), 40.), 1.)], &[(cap((382., 118.), (412., 58.), 40.), 1.)]], ear_depth: 0.35,
+        accessory: Accessory::Tail(cap((350., 318.), (352., 470.), 58.)),
+        arms: [cap((92., 352.), (58., 408.), 34.), cap((424., 352.), (462., 408.), 34.)],
+        body: (256., 415., 190., 110.), hip: 430., chest: 385.,
+        brows: [(186., 152., 30., 12.), (326., 150., 30., 12.)],
+    };
+    pub const BUNNY: Rig = Rig {
+        head: (258., 270., 160., 100.), depth: 120., muzzle: (250., 305., 40., 0.15), neck: (330., 365.), pivot: (256., 340.),
+        ears: [&[(cap((168., 140.), (160., 25.), 34.), 1.)], &[(cap((300., 180.), (345., 85.), 48.), 1.), (cap((345., 88.), (395., 115.), 28.), 0.8)]], ear_depth: 0.35,
+        accessory: Accessory::None,
+        arms: [cap((115., 375.), (95., 420.), 30.), cap((397., 375.), (418., 420.), 30.)],
+        body: (256., 420., 180., 100.), hip: 435., chest: 395.,
+        brows: [(200., 232., 30., 10.), (305., 230., 30., 10.)],
+    };
+    pub const AXOLOTL: Rig = Rig {
+        head: (256., 215., 190., 130.), depth: 140., muzzle: (256., 275., 50., 0.12), neck: (300., 345.), pivot: (256., 325.),
+        ears: [&[(cap((120., 150.), (98., 100.), 22.), 0.7), (cap((80., 205.), (42., 198.), 30.), 1.), (cap((78., 272.), (52., 280.), 24.), 1.3)], &[(cap((392., 150.), (412., 105.), 22.), 0.7), (cap((432., 205.), (468., 198.), 30.), 1.), (cap((435., 270.), (460., 278.), 24.), 1.3)]], ear_depth: 0.35,
+        accessory: Accessory::None,
+        arms: [cap((100., 375.), (85., 420.), 30.), cap((412., 375.), (428., 420.), 30.)],
+        body: (256., 415., 190., 100.), hip: 435., chest: 390.,
+        brows: [(190., 185., 30., 10.), (325., 183., 30., 10.)],
+    };
+    pub const YETI: Rig = Rig {
+        head: (256., 200., 195., 150.), depth: 150., muzzle: (256., 255., 50., 0.15), neck: (275., 340.), pivot: (256., 312.),
+        ears: [&[(cap((262., 105.), (272., 42.), 75.), 1.)], &[]], ear_depth: 0.,
+        accessory: Accessory::Tail(cap((335., 335.), (338., 440.), 50.)),
+        arms: [cap((105., 360.), (95., 425.), 34.), cap((410., 360.), (420., 425.), 34.)],
+        body: (256., 415., 190., 105.), hip: 430., chest: 385.,
+        brows: [(192., 180., 34., 12.), (322., 180., 34., 12.)],
+    };
+    pub const FROG: Rig = Rig {
+        head: (256., 180., 195., 150.), depth: 150., muzzle: (256., 200., 70., 0.12), neck: (285., 330.), pivot: (256., 312.),
+        ears: [&[], &[]], ear_depth: 0.35,
+        accessory: Accessory::None,
+        arms: [cap((100., 345.), (75., 405.), 32.), cap((412., 345.), (438., 405.), 32.)],
+        body: (256., 410., 185., 105.), hip: 430., chest: 385.,
+        brows: [(173., 68., 34., 12.), (347., 70., 34., 12.)],
+    };
+    pub const BEAR: Rig = Rig {
+        head: (255., 195., 200., 160.), depth: 150., muzzle: (250., 255., 50., 0.18), neck: (288., 338.), pivot: (255., 315.),
+        ears: [&[(cap((128., 128.), (98., 70.), 44.), 1.)], &[(cap((382., 128.), (412., 70.), 44.), 1.)]], ear_depth: 0.35,
+        accessory: Accessory::None,
+        arms: [cap((88., 340.), (55., 405.), 34.), cap((423., 340.), (455., 405.), 34.)],
+        body: (255., 415., 200., 105.), hip: 430., chest: 385.,
+        brows: [(176., 150., 32., 12.), (334., 148., 32., 12.)],
+    };
+    pub const DRAGON: Rig = Rig {
+        head: (256., 180., 200., 150.), depth: 150., muzzle: (256., 235., 60., 0.22), neck: (275., 312.), pivot: (256., 300.),
+        ears: [&[], &[]], ear_depth: 0.35,
+        accessory: Accessory::None,
+        arms: [cap((105., 340.), (85., 400.), 34.), cap((405., 340.), (428., 400.), 34.)],
+        body: (256., 410., 190., 105.), hip: 430., chest: 390.,
+        brows: [(190., 135., 34., 10.), (328., 132., 34., 10.)],
+    };
+    pub const FOX: Rig = Rig {
+        head: (256., 222., 205., 165.), depth: 150., muzzle: (256., 274., 62., 0.3), neck: (298., 346.), pivot: (256., 322.),
+        ears: [&[(cap((152., 122.), (104., 34.), 46.), 1.)], &[(cap((360., 122.), (410., 34.), 46.), 1.)]], ear_depth: 0.35,
+        accessory: Accessory::Hat { cx: 258., top: 25., half: 95., bottom: 125. },
+        arms: [cap((142., 338.), (104., 408.), 34.), cap((370., 338.), (410., 408.), 34.)],
+        body: (256., 420., 150., 105.), hip: 430., chest: 385.,
+        brows: [(190., 166., 34., 14.), (322., 166., 34., 14.)],
+    };
+}
+pub use cast::*;
+
+/// Everyone who has a rig, by their names in the pictures' files.
+pub const NAMES: [&str; 8] = [
+    "kitten", "bunny", "axolotl", "yeti", "frog", "bear", "dragon", "fox",
+];
+
+/// A character's rig by its name.
+pub fn rig(name: &str) -> Option<&'static Rig> {
+    Some(match name {
+        "kitten" => &KITTEN,
+        "bunny" => &BUNNY,
+        "axolotl" => &AXOLOTL,
+        "yeti" => &YETI,
+        "frog" => &FROG,
+        "bear" => &BEAR,
+        "dragon" => &DRAGON,
+        "fox" => &FOX,
+        _ => return None,
+    })
+}

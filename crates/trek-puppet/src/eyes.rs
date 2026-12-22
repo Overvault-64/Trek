@@ -96,6 +96,11 @@ impl Eyes {
         Self::default()
     }
 
+    /// How many eyes there are to move.
+    pub fn count(&self) -> usize {
+        self.eyes.len()
+    }
+
     /// From the bytes `script/bots/` bakes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, EyeError> {
         let mut at = 0;

@@ -38,6 +38,26 @@ pub struct Temper {
     pub blink: (f32, f32),
     /// How high it hops, in its own heights.
     pub hop: f32,
+    pub greeting: Greeting,
+}
+
+/// What a character does when the pointer comes to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Greeting {
+    /// Off the floor, as high as it hops.
+    Hop,
+    /// Ears straight up and a small hop.
+    EarsUp,
+    /// As a cat does at someone it likes, head to one side.
+    SlowBlink,
+    /// A little dance on the spot, gills out.
+    Wiggle,
+    /// Head down and to the side, looking up from under its lids.
+    Shy,
+    /// One slow nod.
+    Nod,
+    /// Taller, chest out, eyes wide.
+    Puff,
 }
 
 /// Quick and curious.
@@ -58,6 +78,7 @@ pub const FOX_TEMPER: Temper = Temper {
     breath: (3.4, 0.100),
     blink: (2.6, 5.5),
     hop: 0.17,
+    greeting: Greeting::Hop,
 };
 
 /// Soft and unhurried.
@@ -78,7 +99,149 @@ pub const KITTEN_TEMPER: Temper = Temper {
     breath: (4.7, 0.088),
     blink: (3.0, 6.5),
     hop: 0.12,
+    greeting: Greeting::SlowBlink,
 };
+
+/// Alert, a little nervous: quick eyes, and long ears that swing wide and take their time.
+pub const BUNNY_TEMPER: Temper = Temper {
+    eye_reach: 0.9,
+    eye_speed: 85.,
+    head_speed: 15.,
+    head_damping: 0.62,
+    head_delay: 0.12,
+    head_gain: 0.9,
+    follow: (0.7, 0.05, 0.9),
+    tilt: 0.040,
+    body_speed: 6.,
+    ears: [(8.5, 0.24, 1.0), (7., 0.21, 1.25)],
+    accessory: (15., 0.4, 0.),
+    arms: [(15., 0.40, 0.40), (16.5, 0.42, 0.36)],
+    legs: (16., 0.45, 0.30),
+    breath: (2.9, 0.085),
+    blink: (2.2, 4.6),
+    hop: 0.15,
+    greeting: Greeting::EarsUp,
+};
+
+/// Dreamy: everything a beat late and soft, and gills that trail behind like weed in water.
+pub const AXOLOTL_TEMPER: Temper = Temper {
+    eye_reach: 0.8,
+    eye_speed: 42.,
+    head_speed: 8.,
+    head_damping: 0.85,
+    head_delay: 0.26,
+    head_gain: 0.85,
+    follow: (0.85, 0.32, 0.6),
+    tilt: 0.045,
+    body_speed: 3.6,
+    ears: [(6., 0.30, 1.1), (6.8, 0.28, 1.0)],
+    accessory: (15., 0.4, 0.),
+    arms: [(11., 0.50, 0.50), (12., 0.50, 0.46)],
+    legs: (12., 0.5, 0.5),
+    breath: (5.4, 0.095),
+    blink: (3.6, 7.5),
+    hop: 0.10,
+    greeting: Greeting::Wiggle,
+};
+
+/// Big, gentle and shy: a heavy head, a deep breath, and a tuft and a scarf that arrive last.
+pub const YETI_TEMPER: Temper = Temper {
+    eye_reach: 0.85,
+    eye_speed: 50.,
+    head_speed: 8.5,
+    head_damping: 0.82,
+    head_delay: 0.24,
+    head_gain: 0.85,
+    follow: (0.8, 0.38, 0.6),
+    tilt: 0.030,
+    body_speed: 3.8,
+    ears: [(9., 0.25, 0.9), (9., 0.25, 0.)],
+    accessory: (9., 0.26, 1.1),
+    arms: [(11., 0.50, 0.50), (12., 0.52, 0.46)],
+    legs: (12., 0.55, 0.5),
+    breath: (5.0, 0.110),
+    blink: (3.4, 7.0),
+    hop: 0.09,
+    greeting: Greeting::Shy,
+};
+
+/// Placid, then sudden: it stares, turns its eyes long before its head, and really jumps.
+pub const FROG_TEMPER: Temper = Temper {
+    eye_reach: 1.,
+    eye_speed: 60.,
+    head_speed: 9.,
+    head_damping: 0.75,
+    head_delay: 0.30,
+    head_gain: 0.7,
+    follow: (0.45, 0.40, 0.7),
+    tilt: 0.020,
+    body_speed: 4.,
+    ears: [(15., 0.4, 0.), (15., 0.4, 0.)],
+    accessory: (15., 0.4, 0.),
+    arms: [(13., 0.45, 0.40), (14.5, 0.45, 0.38)],
+    legs: (17., 0.40, 0.35),
+    breath: (4.0, 0.120),
+    blink: (4.5, 9.0),
+    hop: 0.21,
+    greeting: Greeting::Hop,
+};
+
+/// Steady and thoughtful: measured turns, small round ears that barely give.
+pub const BEAR_TEMPER: Temper = Temper {
+    eye_reach: 0.78,
+    eye_speed: 52.,
+    head_speed: 9.5,
+    head_damping: 0.80,
+    head_delay: 0.22,
+    head_gain: 0.8,
+    follow: (0.9, 0.25, 0.7),
+    tilt: 0.028,
+    body_speed: 4.2,
+    ears: [(20., 0.45, 0.35), (22., 0.45, 0.32)],
+    accessory: (15., 0.4, 0.),
+    arms: [(12., 0.50, 0.45), (13., 0.50, 0.42)],
+    legs: (13., 0.5, 0.45),
+    breath: (4.4, 0.100),
+    blink: (3.2, 6.2),
+    hop: 0.10,
+    greeting: Greeting::Nod,
+};
+
+/// Proud and sharp: the head snaps round and stops, nothing on it sways, the small arms do.
+pub const DRAGON_TEMPER: Temper = Temper {
+    eye_reach: 1.,
+    eye_speed: 70.,
+    head_speed: 14.5,
+    head_damping: 0.70,
+    head_delay: 0.15,
+    head_gain: 0.82,
+    follow: (0.65, 0.10, 0.9),
+    tilt: 0.055,
+    body_speed: 5.5,
+    ears: [(15., 0.4, 0.), (15., 0.4, 0.)],
+    accessory: (15., 0.4, 0.),
+    arms: [(17., 0.35, 0.50), (18.5, 0.36, 0.46)],
+    legs: (15., 0.45, 0.30),
+    breath: (3.8, 0.105),
+    blink: (2.8, 5.8),
+    hop: 0.13,
+    greeting: Greeting::Puff,
+};
+
+/// A character's temper by its name in the pictures' files.
+pub fn temper(name: &str) -> Option<Temper> {
+    Some(match name {
+        "kitten" => KITTEN_TEMPER,
+        "bunny" => BUNNY_TEMPER,
+        "axolotl" => AXOLOTL_TEMPER,
+        "yeti" => YETI_TEMPER,
+        "frog" => FROG_TEMPER,
+        "bear" => BEAR_TEMPER,
+        "dragon" => DRAGON_TEMPER,
+        "fox" => FOX_TEMPER,
+        _ => return None,
+    })
+}
 
 /// How far a full look turns the head, in radians.
 const YAW: f32 = 0.30;
@@ -212,10 +375,14 @@ impl Spring2 {
 }
 
 /// The same numbers every run.
-struct Dice(u64);
+pub(crate) struct Dice(u64);
 
 impl Dice {
-    fn roll(&mut self) -> f32 {
+    pub(crate) fn new(seed: u64) -> Self {
+        Dice(seed ^ 0x5bd1_e995_0000)
+    }
+
+    pub(crate) fn roll(&mut self) -> f32 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -223,7 +390,7 @@ impl Dice {
         ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
     }
 
-    fn between(&mut self, a: f32, b: f32) -> f32 {
+    pub(crate) fn between(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.roll()
     }
 }
@@ -301,22 +468,32 @@ pub struct Actor {
     pose: Pose,
 }
 
+/// Where a character's loose parts hang from.
+fn anchors(skin: &Skin) -> [Node; 6] {
+    let rig = *skin.rig();
+    let at = |(x, y): (f32, f32)| skin.node(x, y);
+    // A side with nothing loose on it follows the top of the head, and moves nothing.
+    let ear = |side: usize| {
+        let top = (rig.head.0, rig.head.1 - rig.head.3);
+        rig.ears[side].first().map_or(top, |(part, _)| part.base)
+    };
+    [
+        at(ear(0)),
+        at(ear(1)),
+        at(rig.accessory.anchor()),
+        at(rig.arms[0].base),
+        at(rig.arms[1].base),
+        at((UNITS / 2., rig.hip)),
+    ]
+}
+
 impl Actor {
     /// `seed` sets when it blinks, where its breath starts and how it drifts: give each
     /// character its own.
     pub fn new(temper: Temper, puppet: &Puppet, seed: u32) -> Self {
         let skin = puppet.skin();
-        let rig = *skin.rig();
-        let at = |(x, y): (f32, f32)| skin.node(x, y);
-        let anchors = [
-            at(rig.ears[0].base),
-            at(rig.ears[1].base),
-            at(rig.accessory.anchor()),
-            at(rig.arms[0].base),
-            at(rig.arms[1].base),
-            at((UNITS / 2., rig.hip)),
-        ];
-        let mut dice = Dice(seed as u64 ^ 0x5bd1_e995_0000);
+        let anchors = anchors(&skin);
+        let mut dice = Dice::new(seed as u64);
         let next_blink = dice.between(0.6, 2.5) as f64;
         let breath = dice.roll();
         Self {
@@ -362,6 +539,12 @@ impl Actor {
         }
     }
 
+    /// The same character goes on as it is in `puppet`, its picture made at another size.
+    pub fn fit(&mut self, puppet: &Puppet) {
+        self.skin = puppet.skin();
+        self.anchors = anchors(&self.skin);
+    }
+
     // ---- cues ---------------------------------------------------------------------------
 
     /// Attend to something else. `pace` under 1 is a slower turn.
@@ -372,6 +555,28 @@ impl Actor {
 
     pub fn blink(&mut self, after: f32, kind: Blink) {
         self.blinks.push((self.t + after as f64, kind));
+    }
+
+    /// When its blinks begin, in seconds from now: those under way (before now) and those it
+    /// was asked for, then its own next one, if it blinks by itself.
+    pub fn blinks_due(&self) -> Vec<f32> {
+        let mut due: Vec<f32> = (self.blinks.iter())
+            .map(|(at, _)| (at - self.t) as f32)
+            .collect();
+        if self.hold.blinks {
+            due.push((self.next_blink - self.t) as f32);
+        }
+        due
+    }
+
+    /// Its own next blink comes `by` seconds later.
+    pub fn put_off_blink(&mut self, by: f32) {
+        self.next_blink += by.max(0.) as f64;
+    }
+
+    /// How long after it is told to look somewhere its head starts to go.
+    pub fn head_delay(&self) -> f32 {
+        self.temper.head_delay
     }
 
     /// Hop, as high as its temper has it or `height` of its own heights.
@@ -706,7 +911,7 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rig::{FOX, KITTEN, Rig};
+    use crate::rig::{FOX, KITTEN, NAMES, Rig, rig};
     use crate::warp::tests::puppet;
 
     const FRAME: f32 = 1. / 60.;
@@ -736,7 +941,8 @@ mod tests {
 
     #[test]
     fn the_eyes_go_first_and_the_head_follows() {
-        for (temper, rig) in [(FOX_TEMPER, &FOX), (KITTEN_TEMPER, &KITTEN)] {
+        for name in NAMES {
+            let (temper, rig) = (temper(name).unwrap(), rig(name).unwrap());
             let mut actor = Actor::new(temper, &puppet(rig, 124), 3);
             actor.hold.blinks = false;
             let rest = after(&mut actor, 3.);
@@ -753,14 +959,19 @@ mod tests {
                 turned = turned.max(pose.yaw);
             }
             let (eyes, head) = (eyes.expect("the eyes went"), head.expect("the head went"));
-            assert!(eyes <= 5, "the eyes took {eyes} frames");
+            assert!(eyes <= 8, "{name}'s eyes took {eyes} frames");
             assert!(
-                head >= eyes + 8,
-                "the head started at {head}, the eyes were there at {eyes}"
+                head >= eyes + 6,
+                "{name}'s head started at {head}, the eyes were there at {eyes}"
             );
-            assert!(turned > 0.2, "the head really turns: {turned}");
-            // And once the head is there the eyes are near rest in it again.
-            assert!(actor.pose().gx < 0.5);
+            let least = 0.7 * YAW * temper.head_gain;
+            assert!(turned > least, "{name}'s head really turns: {turned}");
+            // And once the head is there the eyes are near rest in it again: nearer, the further
+            // the head turns.
+            assert!(
+                actor.pose().gx < 0.5 + 0.6 * (1. - temper.head_gain),
+                "{name}"
+            );
         }
     }
 
