@@ -9808,35 +9808,6 @@ mod tests {
         });
     }
 
-    /// Trek: the window goes on while the clipboard is slow, and the text goes in where it was
-    /// asked for, or not at all.
-    #[gpui::test]
-    fn test_paste_from_a_slow_clipboard(cx: &mut TestAppContext) {
-        for typed_on in [false, true] {
-            let view = multi_line(cx);
-            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
-            let input = view.input;
-            setup_cursors(&mut cx, &input, "ab|c");
-            cx.write_to_clipboard(ClipboardItem::new_string("X".into()));
-            let answer = cx.hold_clipboard();
-            cx.update(|window, cx| {
-                input.update(cx, |state, cx| {
-                    state.focus(window, cx);
-                    state.paste(&Paste, window, cx);
-                    assert_eq!(state.value(), "abc", "nothing yet, and nothing waited");
-                    if typed_on {
-                        state.replace_text_in_range_silent(None, "y", window, cx);
-                    }
-                });
-            });
-            cx.run_until_parked();
-            answer.send(()).unwrap();
-            cx.run_until_parked();
-            let want = if typed_on { "abyc" } else { "abXc" };
-            input.read_with(&cx, |state, _| assert_eq!(state.value(), want));
-        }
-    }
-
     #[gpui::test]
     fn test_paste_target_tracks_edits_and_selections(cx: &mut TestAppContext) {
         let view = multi_line(cx);

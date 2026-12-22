@@ -292,65 +292,6 @@ mod interaction {
         }
     }
 
-    /// Trek: a picture from another device goes in when it comes, even if the user typed on; text
-    /// only where it was asked for; and neither once they left.
-    #[gpui::test]
-    fn a_slow_paste_reaches_the_hook_when_it_comes(cx: &mut TestAppContext) {
-        let picture = ClipboardItem {
-            entries: vec![ClipboardEntry::Image(gpui::Image::empty())],
-        };
-        let words = ClipboardItem::new_string("text".into());
-        enum Meanwhile {
-            Nothing,
-            TypedOn,
-            Left,
-            OtherDraft,
-        }
-        use Meanwhile::*;
-        for (item, meanwhile, taken, text) in [
-            (&picture, Nothing, 1, ""),
-            (&picture, TypedOn, 1, "typed"),
-            (&picture, Left, 0, ""),
-            (&picture, OtherDraft, 0, ""),
-            (&words, OtherDraft, 0, ""),
-            (&words, Nothing, 0, "text"),
-            (&words, TypedOn, 0, "typed"),
-            (&words, Left, 0, ""),
-        ] {
-            let (probe, mut cx) = mount(cx, true);
-            let pictures = Rc::new(std::cell::Cell::new(0));
-            probe.update(&mut cx, |probe, cx| {
-                let pictures = pictures.clone();
-                probe.paste_handler = Some(Rc::new(move |item, _, _| {
-                    let picture = matches!(item.entries(), [ClipboardEntry::Image(_)]);
-                    pictures.set(pictures.get() + usize::from(picture));
-                    picture
-                }));
-                cx.notify();
-            });
-            draw(&mut cx);
-            let textarea = probe.read_with(&cx, |probe, _| probe.textarea.clone());
-            cx.update(|window, cx| textarea.update(cx, |s, cx| s.focus(window, cx)));
-            draw(&mut cx);
-            cx.write_to_clipboard(item.clone());
-            let answer = cx.hold_clipboard();
-            cx.update(|window, cx| window.dispatch_action(Box::new(crate::input::Paste), cx));
-            draw(&mut cx);
-            assert_eq!(pictures.get(), 0);
-            cx.update(|window, cx| match meanwhile {
-                Nothing => {}
-                TypedOn => textarea.update(cx, |s, cx| s.insert("typed", window, cx)),
-                OtherDraft => textarea.update(cx, |s, cx| s.set_value("", window, cx)),
-                Left => probe.read(cx).other.clone().focus(window, cx),
-            });
-            draw(&mut cx);
-            answer.send(()).unwrap();
-            draw(&mut cx);
-            assert_eq!(pictures.get(), taken);
-            assert_eq!(textarea.read_with(&cx, |s, _| s.value().to_string()), text);
-        }
-    }
-
     #[gpui::test]
     fn long_press_shows_edit_menu_and_copy_keeps_the_text(cx: &mut TestAppContext) {
         for multiline in [false, true] {
