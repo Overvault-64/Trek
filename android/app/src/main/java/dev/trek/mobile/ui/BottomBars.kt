@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -160,14 +161,15 @@ val LocalBottomBars = staticCompositionLocalOf { BottomBars() }
 fun rememberBottomBars(): BottomBars {
     val bars = remember { BottomBars() }
     val still = reduceMotion()
-    // As measured on the iPhone: the bar has all but closed when New thread starts down.
+    // As measured on the iPhone: New thread is most of the way in before it's down beside the count.
     LaunchedEffect(bars.folded) {
         val to = if (bars.folded) 1f else 0f
         fun way(seconds: Double): AnimationSpec<Float> = if (still) tween(1) else Fling.spring(seconds, threshold = 0.001f)
         launch { bars.fold.animateTo(to, way(0.23)) }
-        launch { bars.pill.animateTo(to, way(0.34)) }
-        if (bars.folded && !still) delay(50)
-        bars.drop.animateTo(to, way(0.37))
+        launch { bars.pill.animateTo(to, way(0.27)) }
+        // The wait keeps to the phone's own animation speed, as the springs do.
+        if (bars.folded && !still) delay((65 * (coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f)).toLong())
+        bars.drop.animateTo(to, way(0.27))
     }
     return bars
 }
