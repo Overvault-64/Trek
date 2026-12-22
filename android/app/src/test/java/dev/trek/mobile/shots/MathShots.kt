@@ -24,7 +24,7 @@ import org.robolectric.annotation.GraphicsMode
 /** The demo's whole maths answer on one tall page, light and dark (the screen shows only its end). */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w412dp-h1400dp-420dpi")
+@Config(sdk = [35], qualifiers = "w402dp-h1400dp-480dpi")
 class MathShots(private val mode: String) {
     companion object {
         @JvmStatic
