@@ -57,6 +57,8 @@ fn delete_all_data_asks_for_the_word_then_deletes_this_profile_alone() {
         write(&data.join("transcripts/t1.log"), "hello");
         write(&data.join("mobile/devices.json"), "{\"devices\":[]}");
         write(&data.join("telemetry/state.json"), "{}");
+        // One of the maintainer's test installs: the mark stays.
+        write(&data.join("telemetry/internal"), "");
         write(&data.join("logs/trek-2026-11-22.log"), "a line");
         write(&data.join("cache/videos/v1/frame.jpg"), "jpg");
         write(
@@ -125,7 +127,7 @@ fn delete_all_data_asks_for_the_word_then_deletes_this_profile_alone() {
             "notes",
             "transcripts",
             "mobile",
-            "telemetry",
+            "telemetry/state.json",
             "logs",
             "cache",
             "settings.toml",
@@ -140,6 +142,7 @@ fn delete_all_data_asks_for_the_word_then_deletes_this_profile_alone() {
             "worktrees/repo/brave-fox/src/main.rs",
             "accounts/work/.credentials.json",
             "chats/2026-11-22-120000-000/notes.md",
+            "telemetry/internal",
         ] {
             assert!(data.join(kept).exists(), "{kept} stays");
         }

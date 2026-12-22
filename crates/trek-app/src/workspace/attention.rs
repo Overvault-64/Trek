@@ -319,6 +319,16 @@ impl Workspace {
             .collect()
     }
 
+    /// A request waits for the user's answer (an approval, a question, a plan, a secret, a
+    /// purchase), here or on a machine that can be reached. A turn that failed isn't one.
+    pub fn request_waiting(&self) -> bool {
+        self.live.values().any(|l| !l.permissions.is_empty())
+            || self
+                .machines_needing_you()
+                .iter()
+                .any(|(_, why)| !matches!(why, Why::Failed(_)))
+    }
+
     /// Mark `ids` read, as opening each would: the sidebar Inbox's "Mark all read", for the
     /// finished threads it lists. Another machine's threads are read there, not from here.
     pub fn mark_read(&mut self, ids: &[String], cx: &mut gpui_kit::Context<Self>) {

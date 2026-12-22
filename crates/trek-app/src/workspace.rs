@@ -89,7 +89,7 @@ pub use mcp_accounts::AccountAsk;
 pub use media_setup::MediaSetup;
 pub use node_setup::NodeSetup;
 pub use orchestrate::{TaskState, waiting_label};
-pub use sign_in::{SignedIn, offers_sign_in, without_hint};
+pub use sign_in::{SignedIn, offers_sign_in, signed_out, without_hint};
 pub use turn_changes::{TurnRange, TurnSpans};
 pub use verification::ago;
 
@@ -3346,6 +3346,8 @@ impl Workspace {
             // What's typed and what's queued behind a turn comes back with the thread.
             this.save_unsent();
             trek_core::staff::writer::flush_within(std::time::Duration::from_secs(3));
+            // Today's counts, started on their way first thing (`privacy::quitting`).
+            crate::privacy::quit_wait();
             // Every way out ends what Trek started (the menu's Quit, the Dock, a logout): agents
             // and language servers sit in process groups of their own, which no hang-up reaches.
             this.shutdown_sessions();
@@ -8153,11 +8155,11 @@ impl Workspace {
             self.background_agents_gone(id, cx);
         }
         if let Some((took, failed)) = stopped {
-            crate::privacy::count_action(if failed {
-                "turn-failed"
+            if failed {
+                crate::privacy::count_failed_turn(stop_reason.as_deref());
             } else {
-                "turn-stopped"
-            });
+                crate::privacy::count_action("turn-stopped");
+            }
             if let Err(e) =
                 self.store
                     .record_stop_why(id, now_ms(), took, failed, stop_reason.as_deref())
@@ -11696,6 +11698,8 @@ impl Workspace {
                             this.settings.general.default_agent = a.key();
                             this.save_settings(cx);
                         }
+                        // The day's setup counts the agents found, not a guess made before.
+                        crate::privacy::tell_setup(this);
                         if std::mem::take(&mut this.detect_again) {
                             this.detect_agents(cx);
                         } else {
@@ -12066,23 +12070,10 @@ impl Workspace {
         // Probing starts the agent and opens a session in its history: not for agents the user
         // turned off, nor from an isolated (test) process, unless it's one that process installed
         // itself from a fixture registry (`registry::from_fixture`).
-        let real = trek_core::paths::real_agents();
         let ids: Vec<String> = self
-            .agents
-            .iter()
-            .filter(|a| {
-                a.availability == Availability::Ready
-                    && matches!(
-                        a.agent,
-                        AgentId::OpenCode | AgentId::Droid | AgentId::Acp(_)
-                    )
-            })
-            .filter(|a| {
-                real || matches!(&a.agent, AgentId::Acp(id) if trek_core::catalog::added_agent(id)
-                    .is_some_and(|added| trek_core::registry::from_fixture(&added)))
-            })
-            .map(|a| a.agent.key())
-            .filter(|k| !self.settings.disabled_agents.contains(k) && only.is_none_or(|o| o == k))
+            .acp_to_probe()
+            .into_iter()
+            .filter(|k| only.is_none_or(|o| o == k))
             .collect();
         for id in ids {
             let (tx, rx) = async_channel::bounded(1);
@@ -12100,12 +12091,44 @@ impl Workspace {
                 if let Ok(r) = rx.recv().await {
                     let _ = this.update(cx, |this, cx| {
                         this.acp_info.insert(id, r);
+                        // The last to answer completes the day's setup.
+                        crate::privacy::tell_setup(this);
                         cx.notify();
                     });
                 }
             });
             self.keep(task);
         }
+    }
+
+    /// The ACP agents (OpenCode, Droid and the rest) to ask what they offer, by key: installed,
+    /// ready and not turned off; in an isolated (test) process, only one it installed itself from
+    /// a fixture registry.
+    fn acp_to_probe(&self) -> Vec<String> {
+        let real = trek_core::paths::real_agents();
+        self.agents
+            .iter()
+            .filter(|a| {
+                a.availability == Availability::Ready
+                    && matches!(
+                        a.agent,
+                        AgentId::OpenCode | AgentId::Droid | AgentId::Acp(_)
+                    )
+            })
+            .filter(|a| {
+                real || matches!(&a.agent, AgentId::Acp(id) if trek_core::catalog::added_agent(id)
+                    .is_some_and(|added| trek_core::registry::from_fixture(&added)))
+            })
+            .map(|a| a.agent.key())
+            .filter(|k| !self.settings.disabled_agents.contains(k))
+            .collect()
+    }
+
+    /// An ACP agent hasn't answered yet whether it's signed in (`probe_acp_agents`).
+    pub fn acp_probes_pending(&self) -> bool {
+        self.acp_to_probe()
+            .iter()
+            .any(|k| !self.acp_info.contains_key(k))
     }
 
     /// Slash commands for an agent in `scope`'s folder: Trek's own first, then the agent's
