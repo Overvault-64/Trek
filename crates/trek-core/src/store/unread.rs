@@ -9,6 +9,9 @@ use rusqlite::{MappedRows, Row};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+/// A message's `data` where it's whole: SQLite ends a query at one it can't take apart.
+pub(super) const DATA: &str = "CASE WHEN json_valid(i.data) THEN i.data END";
+
 /// What of the user's can be missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Lost {
@@ -181,6 +184,267 @@ fn say(missing: &[(Lost, String)]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::{Item, SubLogChange, Unsent, WaitKind, WaitOutcome};
+    use crate::types::{AgentId, Effort, HandHolding, TokenUsage, UsageCost};
+    use rusqlite::params;
+    use rusqlite::types::Value as Cell;
+    use std::path::Path;
+    use trek_test_fixtures::odd::{ANSWER, Odd};
+
+    /// Every table with something of a thread's in it, and the column that says whose it is.
+    const ROWS: &[(&str, &str)] = &[
+        ("threads", "id"),
+        ("threads", "id"),
+        ("projects", "path"),
+        ("items", "thread_id"),
+        ("items", "thread_id"),
+        ("checkpoints", "thread_id"),
+        ("tool_lines", "thread_id"),
+        ("reviews", "thread_id"),
+        ("review_notes", "thread_id"),
+        ("machine_starts", "thread_id"),
+        ("wakes", "child_id"),
+        ("unsent_messages", "key"),
+        ("interrupted_turns", "thread_id"),
+        ("awaited_threads", "thread_id"),
+        ("pr_checks", "thread_id"),
+        ("sub_logs", "thread_id"),
+        ("sub_log_items", "thread_id"),
+        ("token_usage", "thread_id"),
+        ("turn_stops", "thread_id"),
+        ("waits", "thread_id"),
+    ];
+
+    /// A thread in a folder of its own, with one of everything Trek keeps for a thread. Its id.
+    fn fill(s: &Store, cwd: &Path) -> String {
+        std::fs::create_dir_all(cwd).unwrap();
+        let codex = AgentId::Codex;
+        let (effort, level) = (Effort::High, HandHolding::Auto);
+        let t = s
+            .create_thread(Some(cwd), codex.clone(), None, effort, level)
+            .unwrap();
+        let id = t.id.as_str();
+        let said = Item::User {
+            text: "badger".into(),
+            images: vec![],
+            at: Some(5),
+            resume: None,
+            aside: false,
+        };
+        let call = Item::Tool {
+            id: "c".into(),
+            title: "Bash".into(),
+            detail: "ls".into(),
+            output: String::new(),
+            status: crate::store::ToolStatus::Done,
+        };
+        let ids = [format!("{id}-1"), format!("{id}-2")];
+        s.append_items(id, [(ids[0].as_str(), &said), (ids[1].as_str(), &call)])
+            .unwrap();
+        s.add_checkpoint(id, "c", cwd, "abc").unwrap();
+        s.set_tool_lines(id, "c", Some((1, 2))).unwrap();
+        s.set_review(id, Some("{}")).unwrap();
+        s.set_review_notes(id, Some("{}")).unwrap();
+        s.set_machine_start(id, Some("{}")).unwrap();
+        s.await_report("parent", id).unwrap();
+        s.note_interrupted(id, false, None, 5).unwrap();
+        s.await_thread(id).unwrap();
+        s.set_pr_check(id, "https://github.com/a/b/pull/1", Some("{}"))
+            .unwrap();
+        let step = SubLogChange {
+            prompt: Some("p"),
+            items: &[(0, &said)],
+            dropped: 0,
+        };
+        s.save_sub_log(id, "c", step).unwrap();
+        let tokens = TokenUsage {
+            input: 7,
+            ..Default::default()
+        };
+        let cost = UsageCost {
+            usd: 0.5,
+            reported: true,
+        };
+        s.record_usage(id, 5, &codex, Some("m"), &tokens, Some(cost))
+            .unwrap();
+        s.record_stop_why(id, 5, 1, true, Some("crashed")).unwrap();
+        s.record_wait(id, 5, 6, WaitKind::Question, WaitOutcome::Answered)
+            .unwrap();
+        t.id
+    }
+
+    fn unsent(id: &str) -> Unsent {
+        Unsent {
+            key: id.into(),
+            text: "half a message".into(),
+            images: vec![],
+        }
+    }
+
+    /// The row numbered `row` of `table`, as it is on disk.
+    fn raw(s: &Store, table: &str, row: i64) -> Vec<Cell> {
+        s.with(|c| {
+            let mut st = c.prepare(&format!("SELECT * FROM {table} WHERE rowid = ?1"))?;
+            let n = st.column_count();
+            st.query_row([row], |r| (0..n).map(|i| r.get(i)).collect())
+        })
+        .unwrap_or_default()
+    }
+
+    /// Change one to three cells of one of `hurt`'s rows. Its table and number.
+    fn damage(s: &Store, hurt: &str, folder: &Path, o: &mut Odd) -> (&'static str, i64) {
+        let (table, key) = ROWS[o.below(ROWS.len())];
+        let whose = match table {
+            "projects" => folder.display().to_string(),
+            _ => hurt.to_string(),
+        };
+        let row: i64 = s
+            .with(|c| {
+                let sql = format!("SELECT MIN(rowid) FROM {table} WHERE {key} = ?1");
+                c.query_row(&sql, [whose], |r| r.get(0))
+            })
+            .unwrap();
+        let columns: Vec<String> = s
+            .with(|c| {
+                c.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?
+                    .query_map([], |r| r.get(0))?
+                    .collect()
+            })
+            .unwrap();
+        for _ in 0..1 + o.below(3) {
+            // Its number is where it is, not what's in it.
+            let column = o.one(&columns.iter().map(String::as_str).collect::<Vec<_>>());
+            if column == "pk" {
+                continue;
+            }
+            let cell = match o.below(7) {
+                0 => Cell::Null,
+                1 => Cell::Integer([0, -1, i64::MIN, i64::MAX][o.below(4)]),
+                2 => Cell::Real([0.5, f64::INFINITY, -1e300][o.below(3)]),
+                3 => Cell::Blob(vec![0xff, 0, 0xfe]),
+                4 => Cell::Text(String::new()),
+                // A message, cut off.
+                5 => Cell::Text(r#"{"kind":"user","text":"badg"#.into()),
+                _ => Cell::Text(o.text(&[ANSWER], &["{", "}", "\"", "null"])),
+            };
+            // What the table itself refuses can't be in it. (Its triggers are Trek's: a damaged
+            // disk doesn't run them.)
+            let _ = s.with(|c| {
+                c.execute_batch(
+                    "PRAGMA recursive_triggers = OFF; DROP TRIGGER IF EXISTS items_search_update;",
+                )?;
+                c.execute(
+                    &format!("UPDATE {table} SET {column} = ?2 WHERE rowid = ?1"),
+                    params![row, cell],
+                )
+            });
+        }
+        (table, row)
+    }
+
+    /// Whatever a damaged disk or another program left in one row, nothing panics, every list
+    /// has the others, and what can't be read is still there after a launch and its housekeeping.
+    #[test]
+    fn a_damaged_row_leaves_the_others_and_stays() {
+        let dir = std::env::temp_dir().join(format!("trek-rows-{}", uuid::Uuid::new_v4()));
+        let mut lost = 0;
+        for seed in 1..=600 {
+            let mut o = Odd::new(seed);
+            let s = Store::in_memory().unwrap();
+            let folders = [dir.join("hurt"), dir.join("whole")];
+            let (hurt, whole) = (fill(&s, &folders[0]), fill(&s, &folders[1]));
+            s.save_unsent_messages(&[unsent(&hurt), unsent(&whole)])
+                .unwrap();
+            let (table, row) = damage(&s, &hurt, &folders[0], &mut o);
+            let before = raw(&s, table, row);
+            let at = |what: &str| format!("{what}, seed {seed}: {table}");
+            let has = |what: &str, all: Vec<String>| {
+                assert!(all.contains(&whole), "{}", at(what));
+            };
+            let ids = |all: Vec<crate::store::Thread>| all.into_iter().map(|t| t.id).collect();
+            let firsts = |all: Vec<(String, String)>| all.into_iter().map(|r| r.0).collect();
+            let one = std::slice::from_ref(&whole);
+
+            // As a launch does, then what goes on behind it.
+            let closed = s.close_interrupted_turns();
+            assert!(closed.is_ok(), "{}", at("open turns"));
+            assert!(s.drop_orphan_side_chats().is_ok(), "{}", at("side chats"));
+            while s.backfill_search(10).expect("the index") {}
+            assert!(s.prune_search().is_ok(), "{}", at("prune"));
+
+            has("threads", ids(s.threads().unwrap()));
+            has("since", ids(s.threads_since(0).unwrap()));
+            assert!(s.archived_threads(10).is_ok(), "{}", at("archived"));
+            let projects = s.projects().unwrap();
+            let named = |p: &crate::store::Project| p.path.ends_with("whole");
+            assert!(projects.iter().any(named), "{}", at("projects"));
+            assert!(s.ensure_project(&folders[1]).is_ok(), "{}", at("a project"));
+            has("reviews", firsts(s.reviews().unwrap()));
+            has("notes", firsts(s.review_notes().unwrap()));
+            has("starts", firsts(s.machine_starts().unwrap()));
+            let held = s.held_reports().unwrap();
+            has("reports", held.into_iter().map(|r| r.1).collect());
+            let kept = s.unsent_messages().unwrap();
+            has("unsent", kept.iter().map(|m| m.key.clone()).collect());
+            let turns = s.interrupted_turns().unwrap();
+            has("cut off", turns.into_iter().map(|t| t.thread).collect());
+            let awaited = s.awaited_threads().unwrap();
+            has("awaited", awaited.into_iter().map(|a| a.0).collect());
+            let checks = s.pr_checks().unwrap();
+            has("checks", checks.into_iter().map(|c| c.0).collect());
+            let used = s.usage_between(0, 10).unwrap();
+            has("usage", used.into_iter().map(|u| u.thread_id).collect());
+            let failed = s.failed_turns(0, 10).unwrap();
+            has("failed", failed.into_iter().map(|f| f.thread_id).collect());
+            let events = s.tool_events(None, 0).unwrap();
+            has("events", events.into_iter().map(|e| e.0).collect());
+            let did = s.activity_between(0, 10).unwrap();
+            has("activity", did.into_iter().map(|a| a.0).collect());
+            has("waits", s.wait_counts().unwrap().into_keys().collect());
+            has("counts", s.usage_counts().unwrap().into_keys().collect());
+            has("stops", s.turns_stopped().unwrap().into_keys().collect());
+            let sums = s.usage_since_by_agent(0).unwrap();
+            assert!(sums.iter().any(|u| u.tokens.input >= 7), "{}", at("sums"));
+            let found = s.search("badger", 10).unwrap();
+            has("search", found.into_iter().map(|h| h.thread_id).collect());
+            assert_eq!(s.items(&whole).unwrap().len(), 2);
+            assert_eq!(s.checkpoints(&whole).unwrap().len(), 1);
+            assert_eq!(s.usage_of(one).unwrap().len(), 1);
+            assert_eq!(s.activity_of(one).unwrap().len(), 2);
+
+            // And of its own, the rest.
+            for id in [&hurt, &whole] {
+                assert!(s.items(id).is_ok() && s.last_items(id, 9).is_ok());
+                assert!(s.sub_logs(id).is_ok(), "{}", at("steps"));
+                assert!(s.tool_lines(id).is_ok(), "{}", at("lines"));
+                assert!(s.checkpoints(id).is_ok(), "{}", at("checkpoints"));
+                assert!(s.descendants(id).is_ok() && s.sub_agents(id).is_ok());
+            }
+            assert!(s.levels_on_disk().is_ok(), "{}", at("levels"));
+
+            s.save_unsent_messages(&kept).unwrap();
+            let missing = lock(&s.missing).clone();
+            if missing.is_empty() {
+                assert_eq!(s.tell_unread(), None);
+            } else {
+                lost += 1;
+                assert_eq!(raw(&s, table, row), before, "{}", at("changed"));
+                assert!(s.tell_unread().is_some(), "{}", at("said"));
+                assert_eq!(s.tell_unread(), None, "{}", at("said twice"));
+                // Nor at the next launch.
+                lock(&s.told).clear();
+                assert_eq!(s.tell_unread(), None, "{}", at("said again"));
+            }
+            if table == "threads" {
+                let left: i64 = s
+                    .with(|c| c.query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0)))
+                    .unwrap();
+                assert_eq!(left, 4, "{}", at("its messages"));
+            }
+        }
+        assert!(lost > 40, "{lost}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn whats_missing_is_said_in_a_sentence() {

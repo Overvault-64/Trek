@@ -13,6 +13,7 @@
 //!   store for long.
 
 use super::deleted::DELETED;
+use super::unread::DATA;
 use super::{Item, Store, whole};
 use crate::types::ThreadSource;
 use anyhow::Result;
@@ -127,15 +128,15 @@ fn ensure_item_triggers(conn: &Connection) -> rusqlite::Result<()> {
         return Ok(());
     }
     conn.execute_batch(&ITEM_TRIGGERS.replace("{new_body}", &body("new.data")))?;
-    let added = "instr(data, '<trek-') > 0 AND json_extract(data, '$.kind') = 'user'";
+    let added = format!("instr(i.data, '<trek-') > 0 AND json_extract({DATA}, '$.kind') = 'user'");
     conn.execute(
-        &format!("DELETE FROM item_search WHERE rowid IN (SELECT pk FROM items WHERE {added})"),
+        &format!("DELETE FROM item_search WHERE rowid IN (SELECT pk FROM items i WHERE {added})"),
         [],
     )?;
     conn.execute(
         &format!(
-            "INSERT INTO item_search (rowid, body) SELECT pk, {} FROM items WHERE {added}",
-            body("data")
+            "INSERT INTO item_search (rowid, body) SELECT pk, {} FROM items i WHERE {added}",
+            body(DATA)
         ),
         [],
     )?;
@@ -397,7 +398,7 @@ fn best_per_thread(
     let rows = st.query_map(params![query, limit, RANKED_MATCHES.max(limit * 4)], |r| {
         Ok((r.get(2)?, r.get(3)?, r.get(0)?, r.get(1)?))
     })?;
-    rows.collect()
+    whole(rows, "a search result")
 }
 
 /// bm25 scores from one index relative to its best match there, best = 1. Scores from two FTS
@@ -447,9 +448,9 @@ impl Store {
             &tx,
             "items",
             &format!(
-                "SELECT pk, {} FROM items
-                 WHERE pk > ?1 AND pk <= ?2 AND json_extract(data, '$.kind') IN ('user', 'assistant') ORDER BY pk LIMIT ?3",
-                body("data")
+                "SELECT pk, {} FROM items i
+                 WHERE pk > ?1 AND pk <= ?2 AND json_extract({DATA}, '$.kind') IN ('user', 'assistant') ORDER BY pk LIMIT ?3",
+                body(DATA)
             ),
             "item_search",
             "body",
@@ -507,8 +508,7 @@ impl Store {
                  ORDER BY bm25(title_search), t.updated_at DESC LIMIT ?4",
             )?;
             let rows = st.query_map(params![q, OPEN, CLOSE, limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
-            for row in rows {
-                let (thread_id, title, marked) = row?;
+            for (thread_id, title, marked) in whole::<_, _, Vec<_>>(rows, "a search result")? {
                 let (snippet, ranges) = parse_marked(&marked, false);
                 out.push(SearchHit { thread_id, title, position: None, item_id: None, snippet, ranges });
             }
@@ -563,10 +563,7 @@ impl Store {
                 let hit = SearchHit { thread_id: r.get(1)?, title: r.get(2)?, item_id: Some(r.get(3)?), position: Some(r.get::<_, i64>(4)? as usize), snippet, ranges };
                 Ok(((true, r.get::<_, i64>(0)?), hit))
             })?;
-            for row in rows {
-                let (key, hit) = row?;
-                hits.insert(key, hit);
-            }
+            hits.extend(whole::<_, _, Vec<_>>(rows, "a search result")?);
             let mut st = c.prepare_cached(
                 "SELECT import_search.rowid, d.thread_id, t.title, d.pos, snippet(import_search, 0, ?3, ?4, '…', 14)
                  FROM import_search JOIN import_docs d ON d.pk = import_search.rowid JOIN threads t ON t.id = d.thread_id
@@ -577,10 +574,7 @@ impl Store {
                 let hit = SearchHit { thread_id: r.get(1)?, title: r.get(2)?, item_id: None, position: Some(r.get::<_, i64>(3)? as usize), snippet, ranges };
                 Ok(((false, r.get::<_, i64>(0)?), hit))
             })?;
-            for row in rows {
-                let (key, hit) = row?;
-                hits.insert(key, hit);
-            }
+            hits.extend(whole::<_, _, Vec<_>>(rows, "a search result")?);
             out.extend(winners.iter().filter_map(|w| hits.remove(w)));
             Ok(out)
         })
@@ -630,7 +624,7 @@ impl Store {
                     updated_at: r.get(3)?,
                 })
             })?;
-            rows.collect()
+            whole(rows, "an imported thread")
         })
     }
 

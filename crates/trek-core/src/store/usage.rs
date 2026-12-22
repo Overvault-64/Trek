@@ -2,12 +2,16 @@
 //! that failed or were stopped, and the prompts and turn ends stored in transcripts. Imported history that hasn't been continued here
 //! isn't in the store; `basecamp` reads it from the agents' own files.
 
-use super::{Store, Thread};
+use super::unread::DATA;
+use super::{Lost, Store, Thread, whole};
 use crate::pricing::Spend;
 use crate::types::{AgentId, TokenUsage, UsageCost};
 use anyhow::Result;
 use rusqlite::{OptionalExtension as _, params};
 use std::collections::{HashMap, HashSet};
+
+/// A row of `token_usage`, for the log.
+const USAGE: &str = "what a turn used";
 
 /// One row per model a turn used (sub-agents on another model add rows of their own), with
 /// what it cost at API prices when that was known (`cost_reported`: the agent's own figure).
@@ -71,13 +75,15 @@ const REASON_NEAR_MS: i64 = 10 * 60_000;
 /// transcript has nearest the stop, within ten minutes. Once, as the column is added.
 pub(super) fn backfill_stop_reasons(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE turn_stops SET reason = (
-           SELECT json_extract(i.data, '$.text') FROM items i
+        &format!(
+            "UPDATE turn_stops SET reason = (
+           SELECT json_extract({DATA}, '$.text') FROM items i
            WHERE i.thread_id = turn_stops.thread_id
              AND i.created_at BETWEEN turn_stops.at - ?1 AND turn_stops.at + ?1
-             AND json_extract(i.data, '$.kind') IN ('error', 'notice')
+             AND json_extract({DATA}, '$.kind') IN ('error', 'notice')
            ORDER BY abs(i.created_at - turn_stops.at) LIMIT 1
-         ) WHERE failed = 1 AND reason IS NULL",
+         ) WHERE failed = 1 AND reason IS NULL"
+        ),
         [REASON_NEAR_MS],
     )?;
     Ok(())
@@ -363,18 +369,14 @@ impl Store {
                 None => {
                     let mut st =
                         c.prepare(&format!("SELECT {cols} FROM waits ORDER BY answered_at"))?;
-                    for r in st.query_map([], wait)? {
-                        out.push(r?);
-                    }
+                    out = whole(st.query_map([], wait)?, "a wait")?;
                 }
                 Some(ids) => {
                     let mut st = c.prepare_cached(&format!(
                         "SELECT {cols} FROM waits WHERE thread_id = ?1 ORDER BY answered_at"
                     ))?;
                     for id in ids {
-                        for r in st.query_map([id], wait)? {
-                            out.push(r?);
-                        }
+                        out.extend(whole::<_, _, Vec<_>>(st.query_map([id], wait)?, "a wait")?);
                     }
                 }
             }
@@ -390,7 +392,7 @@ impl Store {
             let rows = st.query_map([], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
             })?;
-            rows.collect()
+            whole(rows, "a count")
         })
     }
 
@@ -408,13 +410,13 @@ impl Store {
         let sql = |filter: &str| {
             format!(
                 "SELECT i.thread_id, substr(i.data, 1, 14) = '{{\"kind\":\"user\"',
-                        CASE WHEN substr(i.data, 1, 14) = '{{\"kind\":\"user\"' THEN json_extract(i.data, '$.at') END,
+                        CASE WHEN substr(i.data, 1, 14) = '{{\"kind\":\"user\"' THEN json_extract({DATA}, '$.at') END,
                         i.created_at, substr(i.data, 1, {HEAD}), substr(i.data, -{TAIL}),
-                        CASE WHEN substr(i.data, 1, 29) = '{{\"kind\":\"tool\",\"id\":\"{PR_ROW}' THEN json_extract(i.data, '$.detail') END
+                        CASE WHEN substr(i.data, 1, 29) = '{{\"kind\":\"tool\",\"id\":\"{PR_ROW}' THEN json_extract({DATA}, '$.detail') END
                  FROM items i JOIN threads t ON t.id = i.thread_id
                  WHERE {filter}
                    AND (substr(i.data, 1, 14) = '{{\"kind\":\"tool\"'
-                        OR (substr(i.data, 1, 14) = '{{\"kind\":\"user\"' AND COALESCE(json_extract(i.data, '$.aside'), 0) = 0))
+                        OR (substr(i.data, 1, 14) = '{{\"kind\":\"user\"' AND COALESCE(json_extract({DATA}, '$.aside'), 0) = 0))
                  ORDER BY i.thread_id, i.seq"
             )
         };
@@ -426,20 +428,24 @@ impl Store {
                 let mut current: Option<String> = None;
                 let mut turn_at: Option<i64> = None;
                 while let Some(r) = rows.next()? {
-                    let thread: String = r.get(0)?;
+                    let (Ok(thread), Ok(user), Ok(sent), Ok(saved), Ok(head), Ok(tail)) = (
+                        r.get::<_, String>(0),
+                        r.get::<_, bool>(1),
+                        r.get::<_, Option<i64>>(2),
+                        r.get::<_, i64>(3),
+                        r.get::<_, String>(4),
+                        r.get::<_, String>(5),
+                    ) else {
+                        continue;
+                    };
                     if current.as_deref() != Some(&thread) {
                         current = Some(thread.clone());
                         turn_at = None;
                     }
-                    if r.get::<_, bool>(1)? {
-                        if let Some(at) = r.get::<_, Option<i64>>(2)? {
-                            turn_at = Some(at);
-                        }
+                    if user {
+                        turn_at = sent.or(turn_at);
                         continue;
                     }
-                    let saved: i64 = r.get(3)?;
-                    let head: String = r.get(4)?;
-                    let tail: String = r.get(5)?;
                     let id = json_field(&head, "id").unwrap_or_default();
                     let title = json_field(&head, "title").unwrap_or_default();
                     let status = match json_field(&tail, "status").as_deref() {
@@ -488,8 +494,8 @@ impl Store {
                 None => {
                     let lines: HashMap<(String, String), (u32, u32)> = c
                         .prepare("SELECT thread_id, tool_id, added, removed FROM tool_lines")?
-                        .query_map([], line_row)?
-                        .collect::<rusqlite::Result<_>>()?;
+                        .query_map([], line_row)
+                        .and_then(|rows| whole(rows, "a tool's lines"))?;
                     let mut st = c.prepare(&sql("t.updated_at >= ?1"))?;
                     walk(&mut st.query([since])?, &lines)?;
                 }
@@ -500,8 +506,8 @@ impl Store {
                     )?;
                     for id in ids {
                         let lines: HashMap<(String, String), (u32, u32)> = lines_of
-                            .query_map([id], line_row)?
-                            .collect::<rusqlite::Result<_>>()?;
+                            .query_map([id], line_row)
+                            .and_then(|rows| whole(rows, "a tool's lines"))?;
                         walk(&mut st.query([id])?, &lines)?;
                     }
                 }
@@ -552,9 +558,7 @@ impl Store {
             ))?;
             let mut out = Vec::new();
             for id in threads {
-                for r in st.query_map([id], row)? {
-                    out.push(r?);
-                }
+                out.extend(whole::<_, _, Vec<_>>(st.query_map([id], row)?, USAGE)?);
             }
             out.sort_by_key(|r| r.at);
             Ok(out)
@@ -571,7 +575,7 @@ impl Store {
                  ) SELECT id FROM sub",
             )?;
             let rows = st.query_map([id], |r| r.get(0))?;
-            rows.collect()
+            whole(rows, "a thread's id")
         })
     }
 
@@ -633,7 +637,7 @@ impl Store {
                     reason: r.get(2)?,
                 })
             })?;
-            let rows: Vec<FailedTurn> = rows.collect::<rusqlite::Result<_>>()?;
+            let rows: Vec<FailedTurn> = whole(rows, "a turn's end")?;
             Ok(rows
                 .into_iter()
                 .filter(|f| really_failed(true, f.reason.as_deref()))
@@ -663,7 +667,7 @@ impl Store {
                 "SELECT {ROW_COLS} FROM token_usage WHERE at >= ?1 AND at < ?2 ORDER BY at"
             ))?;
             let rows = st.query_map(params![from, to], row)?;
-            rows.collect()
+            whole(rows, USAGE)
         })
     }
 
@@ -676,8 +680,7 @@ impl Store {
                 "SELECT {} FROM threads WHERE updated_at >= ?1 AND import_hidden IS NULL ORDER BY updated_at DESC",
                 Self::THREAD_COLS
             ))?;
-            let rows = st.query_map([from], Self::row_to_thread)?;
-            rows.collect()
+            self.readable(st.query([from])?, Lost::Thread, Self::row_to_thread)
         })
     }
 
@@ -704,11 +707,10 @@ impl Store {
         self.reading(|c| {
             let mut st = c.prepare(&activity_sql("t.updated_at >= ?1"))?;
             let rows = st.query_map(activity_params(from, to), activity_row)?;
-            let mut out: Vec<(String, Activity)> = rows.collect::<rusqlite::Result<_>>()?;
+            let mut out: Vec<(String, Activity)> = whole(rows, "a message")?;
             let mut st = c.prepare("SELECT thread_id, at, took_secs, failed, reason FROM turn_stops WHERE at >= ?1 AND at < ?2 ORDER BY at")?;
-            for stop in st.query_map(params![from, to], stop_row)? {
-                out.push(stop?);
-            }
+            let stops = st.query_map(params![from, to], stop_row)?;
+            out.extend(whole::<_, _, Vec<_>>(stops, "a turn's end")?);
             Ok(out)
         })
     }
@@ -722,12 +724,10 @@ impl Store {
             let mut out = vec![];
             for id in threads {
                 let (a, b, c, d, e) = activity_params(i64::MIN, i64::MAX);
-                for r in items.query_map(params![a, b, c, d, e, id], activity_row)? {
-                    out.push(r?);
-                }
-                for r in stops.query_map([id], stop_row)? {
-                    out.push(r?);
-                }
+                let said = items.query_map(params![a, b, c, d, e, id], activity_row)?;
+                out.extend(whole::<_, _, Vec<_>>(said, "a message")?);
+                let ends = stops.query_map([id], stop_row)?;
+                out.extend(whole::<_, _, Vec<_>>(ends, "a turn's end")?);
             }
             Ok(out)
         })
@@ -746,7 +746,7 @@ impl Store {
                     (r.get::<_, i64>(1)? as usize, r.get(2)?, r.get(3)?),
                 ))
             })?;
-            rows.collect()
+            whole(rows, "a count")
         })
     }
 
@@ -758,21 +758,27 @@ impl Store {
             let rows = st.query_map([], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
             })?;
-            rows.collect()
+            whole(rows, "a count")
         })
     }
 
     /// Tokens reported since `from`, summed by agent and model (and whether a cost was recorded,
-    /// and the agent's own): one row each, dated at the first report. For the Usage card.
+    /// and the agent's own): one row each, dated at the first report. For the Usage card. A report
+    /// no turn could have made (a damaged row) isn't summed: it would take its agent's others along.
     pub fn usage_since_by_agent(&self, from: i64) -> Result<Vec<UsageRow>> {
         self.reading(|c| {
             let mut st = c.prepare_cached(
-                "SELECT '', MIN(at), agent, model, SUM(input), SUM(output), SUM(cache_read), SUM(cache_write),
+                "SELECT '', MIN(at), agent, model, CAST(SUM(input) AS INTEGER), CAST(SUM(output) AS INTEGER),
+                        CAST(SUM(cache_read) AS INTEGER), CAST(SUM(cache_write) AS INTEGER),
                         CASE WHEN COUNT(cost_usd) > 0 THEN SUM(cost_usd) END, cost_reported
-                 FROM token_usage WHERE at >= ?1 GROUP BY agent, model, cost_usd IS NULL, cost_reported",
+                 FROM token_usage WHERE at >= ?1 AND typeof(at) = 'integer'
+                   AND (cost_usd IS NULL OR cost_usd BETWEEN 0 AND 1000000000)
+                   AND MIN(input, output, cache_read, cache_write) >= 0
+                   AND MAX(input, output, cache_read, cache_write) < 1000000000000000
+                 GROUP BY agent, model, cost_usd IS NULL, cost_reported",
             )?;
             let rows = st.query_map([from], row)?;
-            rows.collect()
+            whole(rows, USAGE)
         })
     }
 
@@ -876,15 +882,15 @@ fn pr_event(detail: &str) -> Option<PrEvent> {
 /// any is parsed: a long history is mostly tool output, which needn't be.
 fn activity_sql(filter: &str) -> String {
     format!(
-        "SELECT i.thread_id, json_extract(i.data, '$.kind'), json_extract(i.data, '$.at'), json_extract(i.data, '$.took_secs')
+        "SELECT i.thread_id, json_extract({DATA}, '$.kind'), json_extract({DATA}, '$.at'), json_extract({DATA}, '$.took_secs')
          FROM items i JOIN threads t ON t.id = i.thread_id
          WHERE {filter}
            AND (substr(i.data, 1, 14) = '{{\"kind\":\"user\"' OR substr(i.data, 1, 18) = '{{\"kind\":\"turn_end\"')
-           AND json_extract(i.data, '$.kind') IN ('user', 'turn_end')
-           AND COALESCE(json_extract(i.data, '$.aside'), 0) = 0
-           AND NOT (json_extract(i.data, '$.kind') = 'user' AND json_extract(i.data, '$.text') IS ?3)
-           AND NOT (json_extract(i.data, '$.kind') = 'user' AND (t.parent_id IS NOT NULL OR substr(json_extract(i.data, '$.text'), 1, ?4) = ?5))
-           AND json_extract(i.data, '$.at') >= ?1 AND json_extract(i.data, '$.at') < ?2
+           AND json_extract({DATA}, '$.kind') IN ('user', 'turn_end')
+           AND COALESCE(json_extract({DATA}, '$.aside'), 0) = 0
+           AND NOT (json_extract({DATA}, '$.kind') = 'user' AND json_extract({DATA}, '$.text') IS ?3)
+           AND NOT (json_extract({DATA}, '$.kind') = 'user' AND (t.parent_id IS NOT NULL OR substr(json_extract({DATA}, '$.text'), 1, ?4) = ?5))
+           AND json_extract({DATA}, '$.at') >= ?1 AND json_extract({DATA}, '$.at') < ?2
          ORDER BY i.thread_id, i.seq"
     )
 }

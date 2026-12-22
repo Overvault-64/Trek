@@ -151,6 +151,54 @@ fn an_unsent_message_that_cant_be_read_isnt_lost_to_the_next_save() {
     assert_eq!(s.unsent_messages().unwrap(), [unsent("thread:a")]);
 }
 
+/// A message cut off in the middle costs no more than itself what's read out of all of them.
+#[test]
+fn one_cut_off_message_leaves_usage_activity_and_search() {
+    let disk = Disk::new();
+    let s = disk.store();
+    let (hurt, whole) = (thread(&s, None, "badger"), thread(&s, None, "badger"));
+    let first = format!("{}-1", hurt.id);
+    disk.damage(
+        r#"UPDATE items SET data = '{"kind":"user","text":"badg' WHERE id = ?1"#,
+        &first,
+    );
+    // Everything is to be indexed again, as after an update that changes the index.
+    let c = Connection::open(disk.0.join("trek.sqlite")).unwrap();
+    c.execute_batch("DELETE FROM search_state WHERE key = 'version'")
+        .unwrap();
+    drop((c, s));
+    let s = disk.store();
+    let mut failed = vec![];
+    for (what, has) in [
+        (
+            "the index",
+            (0..100)
+                .try_for_each(|_| s.backfill_search(100).map(drop))
+                .is_ok(),
+        ),
+        (
+            "search",
+            s.search("badger", 5)
+                .is_ok_and(|h| h.iter().any(|h| h.thread_id == whole.id)),
+        ),
+        (
+            "activity",
+            s.activity_between(0, 10)
+                .is_ok_and(|a| a.iter().any(|a| a.0 == whole.id)),
+        ),
+        (
+            "tools",
+            s.tool_events(None, 0)
+                .is_ok_and(|a| a.iter().any(|a| a.0 == whole.id)),
+        ),
+    ] {
+        if !has {
+            failed.push(what);
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
 /// What a person deletes is gone, all of it, and stays gone: what's saved for it late goes too.
 #[test]
 fn a_deleted_thread_leaves_nothing_of_itself() {
@@ -260,4 +308,87 @@ fn a_deleted_import_leaves_its_session_and_nothing_else() {
         let n: i64 = c.query_row(sql, [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0, "{sql}");
     }
+}
+
+/// How long the store's part of a launch takes on a big database:
+///
+///   TREK_BIG=300000 cargo test -p trek-core --test damaged_rows -- --ignored --nocapture launch
+#[test]
+#[ignore = "a measurement"]
+fn a_launch_on_a_big_database() {
+    let messages: usize = std::env::var("TREK_BIG").map_or(300_000, |n| n.parse().unwrap());
+    let disk = Disk::new();
+    let s = disk.store();
+    let threads: Vec<Thread> = (0..messages / 300)
+        .map(|n| thread(&s, None, &format!("thread {n}")))
+        .collect();
+    let mut c = Connection::open(disk.0.join("trek.sqlite")).unwrap();
+    let tx = c.transaction().unwrap();
+    {
+        let mut st = tx
+            .prepare("INSERT INTO items (id, thread_id, seq, data, created_at) VALUES (?1, ?2, ?3, ?4, 5)")
+            .unwrap();
+        let filler = "words of an answer or of a tool ".repeat(20);
+        for n in 0..messages {
+            let of = &threads[n % threads.len()].id;
+            let item = match n % 10 {
+                0 => user(&format!("ask {n}"), n as i64),
+                1 | 2 => Item::Assistant {
+                    text: format!("{n} {filler}"),
+                },
+                _ => Item::Tool {
+                    id: format!("c{n}"),
+                    title: "Bash".into(),
+                    detail: "ls".into(),
+                    output: filler.clone(),
+                    status: ToolStatus::Done,
+                },
+            };
+            let data = serde_json::to_string(&item).unwrap();
+            st.execute(params![format!("i{n}"), of, 10 + n as i64, data])
+                .unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    drop((c, s));
+    let time = |what: &str, f: &mut dyn FnMut()| {
+        let mut took: Vec<f64> = (0..5)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                f();
+                t.elapsed().as_secs_f64() * 1000.
+            })
+            .collect();
+        took.sort_by(f64::total_cmp);
+        println!(
+            "{what}: {:.1} ms (of five, {:.1} to {:.1})",
+            took[2], took[0], took[4]
+        );
+    };
+    println!("{messages} messages in {} threads", threads.len());
+    time("open", &mut || drop(disk.store()));
+    let s = disk.store();
+    while s.backfill_search(1000).unwrap() {}
+    time("turns left open", &mut || {
+        drop(s.close_interrupted_turns().unwrap())
+    });
+    time("side chats", &mut || {
+        drop(s.drop_orphan_side_chats().unwrap())
+    });
+    time("threads and projects", &mut || {
+        drop((s.threads().unwrap(), s.projects().unwrap()))
+    });
+    time("one conversation", &mut || {
+        drop(s.items_with_ids(&threads[3].id).unwrap())
+    });
+    time("behind it: clean-up", &mut || s.prune_search().unwrap());
+    time("behind it: checkpoints", &mut || {
+        drop(s.stale_checkpoints(0).unwrap())
+    });
+    time("Basecamp: activity", &mut || {
+        drop(s.activity_between(0, i64::MAX).unwrap())
+    });
+    time("Basecamp: tools", &mut || {
+        drop(s.tool_events(None, 0).unwrap())
+    });
 }
