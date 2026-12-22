@@ -515,6 +515,26 @@ pub fn limited_until(
         .max()
 }
 
+/// Whether usage windows read after a limit in `scope` stopped a thread on `model` show that limit
+/// gone: the windows it's about are among them, all less than `below` percent used. Windows that
+/// don't include it say nothing of it.
+pub fn shows_room(
+    limits: &[UsageLimit],
+    scope: &LimitScope,
+    model: Option<&str>,
+    below: f32,
+) -> bool {
+    let mut about = limits
+        .iter()
+        .filter(|l| match scope {
+            LimitScope::Session | LimitScope::Weekly => window_scope(l) == *scope,
+            LimitScope::Model(name) => l.label.to_lowercase().contains(&name.to_lowercase()),
+            LimitScope::Other => applies(l, scope, model),
+        })
+        .peekable();
+    about.peek().is_some() && about.all(|l| l.percent < below)
+}
+
 /// When a limit in `scope` resets, judged by the agent's usage windows: when those used up that
 /// apply to the thread's `model` reset (`limited_until`), else the window the scope names. For a
 /// limit message without a time.
@@ -852,6 +872,25 @@ mod tests {
             resets_at: Some(resets_at),
             window: window.into(),
         }
+    }
+
+    #[test]
+    fn room_shows_only_in_the_window_the_limit_is_about() {
+        let read = [
+            window("5-hour limit", "5h", 40., 9),
+            window("Weekly limit", "7d", 100., 9),
+            window("Weekly · Fable", "7d", 0., 9),
+        ];
+        let room = |scope: LimitScope, model| shows_room(&read, &scope, Some(model), 90.);
+        assert!(room(LimitScope::Session, "claude-opus-5-5"));
+        assert!(!room(LimitScope::Weekly, "claude-opus-5-5"));
+        assert!(room(LimitScope::Model("Fable".into()), "claude-fable-5-2"));
+        // Not in the reading: nothing is known of it.
+        assert!(!room(LimitScope::Model("Opus".into()), "claude-opus-5-5"));
+        // No window named: every one that applies to the model has to have room.
+        assert!(!room(LimitScope::Other, "claude-opus-5-5"));
+        assert!(room(LimitScope::Other, "claude-fable-5-2"));
+        assert!(!shows_room(&[], &LimitScope::Other, None, 90.));
     }
 
     #[test]

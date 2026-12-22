@@ -8,11 +8,11 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-use trek_agents::{AgentStatus, LimitScope};
+use trek_agents::{AgentStatus, LimitScope, UsageLimit};
 use trek_core::google::Driver;
 use trek_core::limit::{Pause, Queued};
 use trek_core::settings::OnUsageLimit;
-use trek_core::store::{Item, now_ms};
+use trek_core::store::{Item, Thread, now_ms};
 use trek_core::{AgentId, RunState};
 
 /// Wall-clock time (unix ms) for usage limits. Tests run on a clock of their own.
@@ -120,6 +120,11 @@ fn ask_agent(
     rx
 }
 
+/// A login of `agent` by name: the account's id, or the agent's key for its normal login.
+pub(super) fn login_key(agent: &AgentId, account: Option<&str>) -> String {
+    account.map_or_else(|| agent.key(), str::to_string)
+}
+
 impl Workspace {
     pub fn now(&self) -> i64 {
         self.clock.now()
@@ -128,6 +133,12 @@ impl Workspace {
     /// `id`'s pause, if a usage limit has it paused.
     pub fn pause(&self, id: &str) -> Option<&Pause> {
         self.thread(id).and_then(|t| t.paused.as_ref())
+    }
+
+    /// Whether something holds `id` back: a usage limit, or the connection. Not a limit that has
+    /// reset since, which the user only hasn't resumed from (`Pause::cleared`).
+    pub fn held_back(&self, id: &str) -> bool {
+        self.pause(id).is_some_and(|p| !p.cleared)
     }
 
     /// When the reset is unknown, the agent's usage windows may know it (`AgentStatus::limits`).
@@ -181,6 +192,7 @@ impl Workspace {
         let auto = !held
             && !muse_stopped
             && (self.settings.general.on_usage_limit == OnUsageLimit::Resume || resuming.is_some());
+        let scope = hit.scope.clone();
         let mut fresh = Pause::new(hit.message, resets_at, hit.scope, now, auto);
         fresh.tries = tries;
         fresh.wrapped = hit.wrapped;
@@ -228,7 +240,7 @@ impl Workspace {
         if let Some(l) = self.live.get_mut(id) {
             l.revision += 1;
         }
-        self.note_account_limited(&thread.agent, thread.account.as_deref(), resets_at);
+        self.note_account_limited(&thread, &scope, resets_at);
         // The agent's usage windows may say when it resets: ask them now rather than in minutes.
         // Read whether or not the Usage card shows it.
         if let (true, Some(account)) = (unknown, &thread.account) {
@@ -280,6 +292,7 @@ impl Workspace {
         else {
             return;
         };
+        let mut said = vec![];
         if let Some(status) = self.status_on_mut(&agent, account.as_deref()) {
             for w in &windows {
                 let length = match w.scope {
@@ -293,9 +306,11 @@ impl Workspace {
                 }) {
                     l.percent = w.percent;
                     l.resets_at = w.resets_at.or(l.resets_at);
+                    said.push(l.clone());
                 }
             }
         }
+        self.lift_reset_early(&agent, account.as_deref(), &said, self.now(), cx);
         let model = self.thread(id).and_then(|t| t.model.as_deref());
         let applying = windows.into_iter().filter(|w| {
             if trek_agents::limits::is_fable_model(model) {
@@ -514,7 +529,7 @@ impl Workspace {
             .filter_map(|t| {
                 t.paused
                     .as_ref()
-                    .filter(|p| p.resets_at.is_none())
+                    .filter(|p| p.resets_at.is_none() && !p.cleared)
                     .map(|p| {
                         (
                             t.id.clone(),
@@ -544,6 +559,104 @@ impl Workspace {
         }
     }
 
+    /// The usage of `account` of `agent` came in, asked for at `asked`: it's the newest word on
+    /// the limits it covers, over what the threads paused at them were told when they stopped.
+    pub fn limits_read(
+        &mut self,
+        agent: &AgentId,
+        account: Option<&str>,
+        asked: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(limits) = self
+            .status_on(agent, account)
+            .map(|s| s.limits.clone())
+            .filter(|l| !l.is_empty())
+        else {
+            return;
+        };
+        self.limits_read_at.insert(login_key(agent, account), asked);
+        self.lift_reset_early(agent, account, &limits, asked, cx);
+    }
+
+    /// Whether a usage reading newer than `t`'s pause shows room in the window it's paused at.
+    pub(super) fn pause_outdated(&self, t: &Thread, p: &Pause) -> bool {
+        let account = t.account.as_deref();
+        let asked = self.limits_read_at.get(&login_key(&t.agent, account));
+        asked.is_some_and(|at| *at > p.since)
+            && self.status_on(&t.agent, account).is_some_and(|s| {
+                trek_agents::limits::shows_room(&s.limits, &p.scope, t.model.as_deref(), 99.5)
+            })
+    }
+
+    /// `said`, windows of `account` of `agent` as they stood at `asked`, may show limits that
+    /// reset ahead of time. The threads paused at those go as at any reset: one set to resume
+    /// does (after the usual check, `resume_when_clear`), any other offers it.
+    fn lift_reset_early(
+        &mut self,
+        agent: &AgentId,
+        account: Option<&str>,
+        said: &[UsageLimit],
+        asked: i64,
+        cx: &mut Context<Self>,
+    ) {
+        use trek_agents::limits::{applies, shows_room};
+        use trek_core::limit::RESET_BELOW;
+        if said.is_empty() {
+            return;
+        }
+        self.note_account_reset(agent, account, said, asked);
+        let now = self.now();
+        let limits = self
+            .status_on(agent, account)
+            .map(|s| s.limits.clone())
+            .unwrap_or_default();
+        let lifted: Vec<(String, i64, bool)> = self
+            .threads
+            .iter()
+            .filter(|t| t.agent == *agent && t.account.as_deref() == account)
+            .filter(|t| !self.limit_checks.contains(&t.id))
+            .filter_map(|t| {
+                let p = t.paused.as_ref().filter(|p| !p.offline)?;
+                let at = p.resets_at.filter(|at| *at > now)?;
+                let model = t.model.as_deref();
+                // Another of its windows used up holds it as well as the one it stopped at.
+                let held = limits.iter().any(|l| {
+                    l.percent >= 99.5
+                        && applies(l, &p.scope, model)
+                        && l.resets_at.is_none_or(|r| r > now)
+                });
+                (!held && p.outdated_by(asked) && shows_room(said, &p.scope, model, RESET_BELOW))
+                    .then(|| (t.id.clone(), at, p.resume))
+            })
+            .collect();
+        for (id, at, resume) in lifted {
+            // Nobody reads a bot's working thread to press Resume there: its pause just ends.
+            let bots = !resume && (self.staff().of_thread(&id).is_some() || self.event_thread(&id));
+            self.mutate_thread(&id, cx, |t| {
+                // Snoozed until the reset: that's now.
+                if t.snoozed_until == Some(at) {
+                    t.snoozed_until = None;
+                }
+                if let Some(p) = t.paused.as_mut() {
+                    p.resets_at = resume.then_some(now - trek_core::limit::RESUME_GRACE_MS);
+                    p.cleared = !resume;
+                }
+                if bots {
+                    t.paused = None;
+                }
+            });
+            if let Some(l) = self.live.get_mut(&id) {
+                l.revision += 1;
+            }
+            if !resume {
+                // Sub-agents that reported while it was paused wake it now, as at any reset.
+                self.deliver_wakes(&id, cx);
+            }
+        }
+        self.schedule_limits(cx);
+    }
+
     /// Change `id`'s pause and save it.
     pub(super) fn update_pause(
         &mut self,
@@ -571,6 +684,10 @@ impl Workspace {
                 undo: None,
             });
             return;
+        }
+        // It has reset already: there's nothing to wait for.
+        if self.pause(id).is_some_and(|p| p.cleared) {
+            return self.end_pause(id, true, cx);
         }
         self.update_pause(id, cx, |p| p.resume = true);
     }
@@ -807,6 +924,7 @@ impl Workspace {
             &t.agent,
             &t.cwd.clone().unwrap_or_else(trek_core::paths::home),
         );
+        let asked = self.now();
         let id = id.to_string();
         let task: Task<()> = cx.spawn(async move |this, cx| {
             let status = rx.recv().await.ok().flatten();
@@ -827,12 +945,17 @@ impl Workspace {
                         now,
                     )
                 });
+                let read = status.is_some();
                 if let Some(s) = status {
                     this.set_status_on(&t.agent, t.account.as_deref(), s);
                 }
                 match still {
                     Some(at) => this.update_pause(&id, cx, |p| p.resets_at = Some(at)),
                     None => this.resume_now(&id, cx),
+                }
+                // What it said goes for the others paused on the same login.
+                if read {
+                    this.limits_read(&t.agent, t.account.as_deref(), asked, cx);
                 }
                 this.schedule_limits(cx);
             });

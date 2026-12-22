@@ -371,7 +371,8 @@ Thread details, each optional and left out when there's nothing to say (older Ma
 - `pause`: the thread is paused at a usage limit, as the limit bar over its composer shows it:
   `{"resets_at":1791030000000,"resume":false,"wrapped":false}`. `resets_at` (ms, `null` when
   unknown), `resume` (it carries on by itself at the reset: "Resume at reset" was chosen), `wrapped`
-  (the agent wrapped up ahead of the limit: "Wrapped up before the limit"). Left out when it isn't
+  (the agent wrapped up ahead of the limit: "Wrapped up before the limit"), `cleared` (sent only when
+  true: the limit reset ahead of time, and `try_again`, shown as "Resume", goes on). Left out when it isn't
   paused. Its buttons are `limit_actions`, below.
 - `offline_wait`: the network failed the thread's turn and Trek is trying again by itself:
   `{"retries_at":1791030000000}` (ms, when it tries next). The offline bar, with "Try now" and

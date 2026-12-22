@@ -1078,7 +1078,7 @@ impl Workspace {
             ));
         }
         // So it would on one that's paused: hours later, when the limit resets.
-        if t.paused.is_some() {
+        if self.held_back(&t.id) {
             return Err(format!("{who} is paused at its usage limit."));
         }
         Ok(())

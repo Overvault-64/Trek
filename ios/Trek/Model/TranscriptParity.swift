@@ -47,6 +47,8 @@ nonisolated struct LimitPause: Codable, Hashable {
     var resume: Bool = false
     /// Trek stopped it ahead of the limit, rather than the limit stopping it.
     var wrapped: Bool = false
+    /// The limit reset ahead of time, and it can go on now. An older Mac doesn't say.
+    var cleared: Bool? = nil
     /// Another account of its agent with room: "Continue on <label>" (`continue_on_account`).
     var otherAccount: OtherAccount? = nil
 }

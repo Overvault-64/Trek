@@ -93,7 +93,7 @@ struct LimitBar: View {
                 Image(systemName: pause.wrapped ? "pause.circle.fill" : "clock.badge.exclamationmark.fill")
                     .foregroundStyle(Trek.caution)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(pause.wrapped ? "Wrapped up before the limit" : "Usage limit reached")
+                    Text(Self.title(pause))
                         .font(.ui(.subheadline).weight(.semibold))
                         .foregroundStyle(Trek.foreground)
                     TimelineView(.periodic(from: .now, by: 30)) { ctx in
@@ -144,7 +144,7 @@ struct LimitBar: View {
                     action("Resume at reset", strong: other == nil) { model.threadAction(thread.id, .resumeAtReset, done: "Resumes at the reset") }
                 }
             } else {
-                action("Try again", strong: true) { model.threadAction(thread.id, .tryAgain) }
+                action(pause.cleared == true ? "Resume" : "Try again", strong: true) { model.threadAction(thread.id, .tryAgain) }
             }
             if pause.resetsAt != nil, thread.snoozedUntil == nil, other == nil {
                 action(compact ? "Snooze" : "Snooze until reset", strong: false) {
@@ -169,9 +169,14 @@ struct LimitBar: View {
         .buttonStyle(CardPress())
     }
 
+    static func title(_ pause: LimitPause) -> String {
+        if pause.cleared == true { return "Usage limit reset" }
+        return pause.wrapped ? "Wrapped up before the limit" : "Usage limit reached"
+    }
+
     /// "Resumes at 4:30 PM (in 2h 14m)", "Resets 4:30 PM (in 2h 14m)", "Reset time unknown".
     static func detail(_ pause: LimitPause, now: Date) -> String {
-        guard let at = pause.resetsAt else { return "Reset time unknown" }
+        guard let at = pause.resetsAt else { return pause.cleared == true ? "Ready to go on" : "Reset time unknown" }
         let left = max(0, Int(Double(at) / 1000 - now.timeIntervalSince1970))
         let clock = When.clock(at)
         let when = left > 0 ? "\(clock) (in \(When.duration(left)))" : clock

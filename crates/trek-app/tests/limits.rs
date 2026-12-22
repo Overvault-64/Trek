@@ -1787,3 +1787,119 @@ fn swe_2_high_devin_limits_do_not_wrap_up_or_intervene() {
         assert!(wrap_up_notes(&trek, cx, &id).is_empty());
     });
 }
+
+/// The mock's usage, asked for now, says `windows`.
+fn read_usage(trek: &Trek, cx: &mut TestAppContext, windows: &[(&str, &str, f32, i64)]) {
+    skip(cx, 5);
+    trek.update(cx, |ws, cx| {
+        let now = ws.now();
+        ws.agent_status
+            .insert(mock().key(), usage(now, windows).unwrap());
+        ws.limits_read(&mock(), None, now, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// What `start_thread` from `id` answers when it refuses.
+fn refusal(trek: &Trek, cx: &mut TestAppContext, id: &str) -> Option<String> {
+    let params = serde_json::json!({ "title": "x", "prompt": "hello" });
+    trek.update(cx, |ws, cx| ws.start_agent_thread(id, &params, cx))
+        .err()
+}
+
+const DAY: i64 = 86_400_000;
+
+#[test]
+fn a_limit_that_resets_early_takes_new_work_and_offers_resume() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        let id = hit_limit(&trek, cx, "mock:limit 90m").await;
+        trek.update(cx, |ws, cx| ws.snooze_until_reset(&id, cx));
+        // No reading since: what the pause was told stands.
+        assert!(refusal(&trek, cx, &id).is_some_and(|w| w.contains("used up its 5-hour limit")));
+        // One from before it, still under way as the limit hit, says nothing of it.
+        trek.update(cx, |ws, cx| {
+            let since = ws.pause(&id).unwrap().since;
+            let now = ws.now();
+            let said = usage(now, &[("5-hour limit", "5h", 2., DAY)]).unwrap();
+            ws.agent_status.insert(mock().key(), said);
+            ws.limits_read(&mock(), None, since - 1, cx);
+        });
+        assert!(pause(&trek, cx, &id).is_some_and(|p| !p.cleared));
+        assert!(refusal(&trek, cx, &id).is_some());
+        // Nor does room in another window, or in a model's own.
+        read_usage(
+            &trek,
+            cx,
+            &[
+                ("Weekly limit", "7d", 0., DAY),
+                ("5-hour · Fable", "5h", 0., DAY),
+            ],
+        );
+        assert!(pause(&trek, cx, &id).is_some_and(|p| !p.cleared));
+        assert!(refusal(&trek, cx, &id).is_some());
+        // Nor another account's.
+        trek.update(cx, |ws, cx| {
+            let work = ws.add_account(&mock(), cx).unwrap();
+            let now = ws.now();
+            let said = usage(now, &[("5-hour limit", "5h", 0., DAY)]).unwrap();
+            ws.accounts.status.insert(work.clone(), said);
+            ws.limits_read(&mock(), Some(&work), now, cx);
+        });
+        assert!(refusal(&trek, cx, &id).is_some());
+
+        // The same window, read since, with room: it takes work, and the thread offers Resume.
+        read_usage(&trek, cx, &[("5-hour limit", "5h", 0., 5 * 3_600_000)]);
+        let p = pause(&trek, cx, &id).expect("nothing goes on by itself");
+        assert!(p.cleared && p.resets_at.is_none() && !p.resume, "{p:?}");
+        assert_eq!(said(&trek, cx, &id), ["mock:limit 90m"]);
+        assert!(trek.read(cx, |ws, _| ws.thread(&id).unwrap().snoozed_until.is_none()));
+        assert_eq!(refusal(&trek, cx, &id), None);
+        // A later reading doesn't give it a reset to wait for again.
+        read_usage(&trek, cx, &[("5-hour limit", "5h", 4., 5 * 3_600_000)]);
+        assert!(pause(&trek, cx, &id).is_some_and(|p| p.cleared && p.resets_at.is_none()));
+        lift(&trek, cx, &id);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        trek.render(cx);
+        assert!(trek.visible(cx, "limit-retry") && !trek.visible(cx, "limit-resume"));
+        trek.click(cx, "limit-retry");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert!(pause(&trek, cx, &id).is_none());
+        assert_eq!(said(&trek, cx, &id), ["mock:limit 90m", CONTINUE]);
+    });
+}
+
+#[test]
+fn a_thread_set_to_resume_does_when_its_limit_resets_early() {
+    run(async |cx| {
+        let trek = open_with(cx, |s| s.general.on_usage_limit = OnUsageLimit::Resume);
+        test_clock(&trek, cx);
+        let id = hit_limit(&trek, cx, "mock:limit 90m").await;
+        // Nearly used up may be a reading that lags; another window used up holds it as well.
+        read_usage(&trek, cx, &[("5-hour limit", "5h", 96., DAY)]);
+        assert!(pause(&trek, cx, &id).is_some_and(|p| p.resets_at.is_some_and(|at| at > 0)));
+        read_usage(
+            &trek,
+            cx,
+            &[
+                ("5-hour limit", "5h", 0., DAY),
+                ("Weekly limit", "7d", 100., DAY),
+            ],
+        );
+        assert_eq!(said(&trek, cx, &id), ["mock:limit 90m"]);
+        lift(&trek, cx, &id);
+        read_usage(
+            &trek,
+            cx,
+            &[
+                ("5-hour limit", "5h", 0., DAY),
+                ("Weekly limit", "7d", 9., DAY),
+            ],
+        );
+        skip(cx, 10);
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert!(pause(&trek, cx, &id).is_none());
+        assert_eq!(said(&trek, cx, &id), ["mock:limit 90m", CONTINUE]);
+    });
+}
