@@ -31,6 +31,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import dev.trek.mobile.proto.Note
+import dev.trek.mobile.proto.NoteReply
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -328,13 +332,53 @@ class AppModel(
             ?: throw RequestFailed("The computer answered something else. Update Trek on it.")
     }
 
+    /**
+     * A request answered with a plain `ack` (a deleted note, say): nothing comes back, only
+     * whether it went. Any other answer that isn't an error counts too.
+     */
+    suspend fun tell(hostId: String, message: ClientMessage, timeoutMs: Long = 30_000) {
+        val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+        conn.request(message, timeoutMs)
+    }
+
+    // The version of each open note that the next save is made from ("host/note" to its
+    // `modified`), and one save at a time per note: a second save sent before the first came back
+    // would be refused as a change on the computer.
+    private val noteBases = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val noteLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+
+    /** A note opened on a screen: its saves go from this version, unless one is known already. */
+    fun noteOpened(hostId: String, note: Note, fresh: Boolean) {
+        val key = "$hostId/${note.id}"
+        if (fresh) noteBases[key] = note.modified else noteBases.putIfAbsent(key, note.modified)
+    }
+
+    /**
+     * Saves a note's words over the version it was opened at (or over anything, [force]d) and
+     * returns the computer's copy. A change on the computer meanwhile is a [RequestFailed] with
+     * the code `conflict`.
+     */
+    suspend fun saveNote(hostId: String, noteId: String, body: String, force: Boolean = false): Note {
+        val key = "$hostId/$noteId"
+        return noteLocks.getOrPut(key) { Mutex() }.withLock {
+            val base = if (force) null else noteBases[key]
+            val note = ask(hostId, ClientMessage.SaveNote(noteId, body, base)).read<NoteReply>().note
+            noteBases[key] = note.modified
+            note
+        }
+    }
+
     /** A note's words left unsaved as its screen went: saved from the app's own scope. */
-    fun saveNoteLater(hostId: String, noteId: String, body: String, modified: Long) {
+    fun saveNoteLater(hostId: String, noteId: String, body: String) {
         scope.launch {
             try {
-                ask(hostId, ClientMessage.SaveNote(noteId, body, modified))
+                saveNote(hostId, noteId, body)
             } catch (e: RequestFailed) {
-                notice(e.message ?: "Couldn't save the note.")
+                val name = _ui.value.hosts.firstOrNull { it.hostId == hostId }?.name ?: "your computer"
+                notice(
+                    if (e.code == "conflict") "That note changed on $name, so your last changes to it weren't saved."
+                    else e.message ?: "Couldn't save the note.",
+                )
             }
         }
     }

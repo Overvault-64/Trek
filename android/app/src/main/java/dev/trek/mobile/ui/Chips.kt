@@ -3,6 +3,7 @@ package dev.trek.mobile.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -393,8 +394,11 @@ private fun styleHelp(style: String) = when (style) {
     else -> "They review and suggest; the agent decides."
 }
 
-/** The effort a model starts at when picked to consult: high if it has it, else its highest. */
-internal fun consultEffort(m: ModelOption): String = if ("high" in m.efforts) "high" else m.efforts.lastOrNull() ?: ""
+/**
+ * The effort a model starts at when picked to consult: high if it has it, else its highest. A model
+ * with no levels still says high: the computer reads every consultant's key with an effort.
+ */
+internal fun consultEffort(m: ModelOption): String = if ("high" in m.efforts) "high" else m.efforts.lastOrNull() ?: "high"
 
 /** "agent/model/effort", as the computer reads a consultant. */
 internal fun consultKey(agent: String, model: String, effort: String) = listOf(agent, model, effort).joinToString("/")
@@ -470,8 +474,8 @@ private fun ConsultRow(a: AgentOption, m: ModelOption, picked: String?, onToggle
     val c = Trek.colors
     var open by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Checkbox, onClick = onToggle)
-            .semantics { selected = picked != null }.padding(horizontal = 14.dp).testTag("consult-model-${a.key}-${m.id}"),
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).toggleable(value = picked != null, role = Role.Checkbox, onValueChange = { onToggle() })
+            .padding(horizontal = 14.dp).testTag("consult-model-${a.key}-${m.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(

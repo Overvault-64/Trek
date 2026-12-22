@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -86,7 +87,8 @@ fun StepsRow(block: Block.Steps, open: Boolean, onToggle: () -> Unit) {
     val turn by animateFloatAsState(if (open) 90f else 0f, tween(220), label = "chevron")
     Column(Modifier.fillMaxWidth().testTag("steps")) {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onToggle).padding(vertical = 2.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onToggle)
+                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }.padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
@@ -220,6 +222,8 @@ fun SubAgentRow(item: Item) {
         when {
             running -> CircularProgressIndicator(Modifier.size(15.dp), color = c.working, strokeWidth = 1.75.dp)
             link.state == "needs_you" -> StatusDot(StatusKind.NeedsYou)
+            link.state == "failed" -> Icon(painterResource(R.drawable.lucide_circle_x), "Failed", tint = c.failed, modifier = Modifier.size(15.dp))
+            link.state == "stopped" -> Icon(painterResource(R.drawable.lucide_square_fill), "Stopped", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(11.dp))
             else -> Icon(painterResource(R.drawable.lucide_check), "Done", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(13.dp))
         }
     }
@@ -280,6 +284,7 @@ fun ChangesCard(files: List<ChangedFile>, project: String? = null) {
                 if (label.isNotEmpty()) Row(
                     Modifier.fillMaxWidth().heightIn(min = 32.dp)
                         .clickable(role = Role.Button) { folded = if (shut) folded - folder else folded + folder }
+                        .semantics { stateDescription = if (shut) "Collapsed" else "Expanded" }
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
