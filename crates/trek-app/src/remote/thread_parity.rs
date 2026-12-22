@@ -65,7 +65,7 @@ fn compact_state(ws: &Workspace, id: &str, items: &[Item]) -> tr::CompactState {
     });
     if running && last_message == Some("/compact") {
         tr::CompactState::Running
-    } else if running || ws.pause(id).is_some() {
+    } else if running || ws.held_back(id) {
         tr::CompactState::Busy
     } else if last_message.is_none() {
         tr::CompactState::Nothing
@@ -113,7 +113,7 @@ impl Workspace {
                 if self.turn_running(id) {
                     return Err(tr::HostError::conflict("Stop the running turn to compact."));
                 }
-                if self.pause(id).is_some() {
+                if self.held_back(id) {
                     return Err(tr::HostError::conflict(
                         "The thread is paused at a usage limit.",
                     ));

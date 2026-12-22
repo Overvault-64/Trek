@@ -2309,7 +2309,9 @@ impl Workspace {
                     .filter(|p| !p.offline && t.run_state == RunState::Idle)
                     .map(|p| tr::Needs {
                         kind: tr::NeedsKind::Limit,
-                        text: if p.wrapped {
+                        text: if p.cleared {
+                            "Its usage limit has reset"
+                        } else if p.wrapped {
                             "Wrapped up before its usage limit"
                         } else {
                             "Paused at its usage limit"
@@ -2477,6 +2479,7 @@ impl Workspace {
                     resets_at: p.resets_at,
                     resume: p.resume,
                     wrapped: p.wrapped,
+                    cleared: p.cleared,
                     // "Continue on <account>": another account of its agent with room.
                     other_account: self.remote_other_account(&t.id),
                 }),

@@ -347,6 +347,34 @@ fn set_to_it_a_limit_moves_the_thread_by_itself_and_never_back_and_forth() {
     });
 }
 
+#[test]
+fn an_account_whose_limit_reset_early_is_offered_again() {
+    run(async |cx| {
+        let trek = open(cx);
+        let work = add(&trek, cx, &mock(), "Work");
+        reports(&trek, cx, &work, signed_in(10., None));
+        let id = hit_limit(&trek, cx, "mock:limit 90m").await;
+        trek.update(cx, |ws, cx| {
+            ws.continue_on_account(&id, Some(work.clone()), cx)
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert_eq!(trek.read(cx, |ws, _| ws.next_account(&id)), None);
+        let read = |trek: &Trek, cx: &mut TestAppContext, percent: f32| {
+            trek.update(cx, |ws, cx| {
+                ws.agent_status
+                    .insert(mock().key(), signed_in(percent, None));
+                ws.limits_read(&mock(), None, ws.now(), cx);
+            })
+        };
+        read(&trek, cx, 97.);
+        assert_eq!(trek.read(cx, |ws, _| ws.next_account(&id)), None);
+        read(&trek, cx, 1.);
+        assert!(trek.read(cx, |ws, _| {
+            ws.next_account(&id).is_some_and(|c| c.id.is_none())
+        }));
+    });
+}
+
 /// A limit with the setting off moves nothing: the default is the user's choice.
 #[test]
 fn the_setting_is_off_unless_turned_on() {

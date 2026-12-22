@@ -74,6 +74,9 @@ pub struct LimitPause {
     /// before the limit").
     #[serde(default)]
     pub wrapped: bool,
+    /// The limit reset ahead of time: it can go on now ("Resume", `try_again`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleared: bool,
     /// Another account of its agent with room: "Continue on <label>" (feature
     /// `continue_on_account`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

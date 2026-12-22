@@ -2503,6 +2503,7 @@ fn needs_row(
                     Some(p) if p.offline => "Offline · retrying when the connection is back".into(),
                     Some(p) => match p.resets_at {
                         Some(at) => format!("Paused until {}", crate::time::reset_clock(at, now)),
+                        None if p.cleared => "Limit reset, ready to resume".to_string(),
                         None => "Paused at its limit".to_string(),
                     },
                     None => "Paused at its limit".to_string(),

@@ -2721,6 +2721,8 @@ pub struct Workspace {
     resumes_from: i64,
     /// Threads whose agent is being asked whether its limit really reset.
     limit_checks: HashSet<String>,
+    /// When each login's usage last read was asked for (unix ms; `limits::login_key`).
+    limits_read_at: HashMap<String, i64>,
     /// Looks for the connection coming back while a thread waits for it (`watch_network`).
     network_watch: Option<Task<()>>,
     /// The waiting threads whose last look found no connection.
@@ -3244,6 +3246,7 @@ impl Workspace {
             limit_timer: None,
             resumes_from: 0,
             limit_checks: HashSet::new(),
+            limits_read_at: HashMap::new(),
             network_watch: None,
             network_down: HashSet::new(),
             usage_probe: None,
@@ -11797,6 +11800,11 @@ impl Workspace {
             Ok(st) => {
                 self.keep_snapshot(&key, usage::Snapshot::of(&st, self.now()), cx);
                 self.agent_status.insert(key, st);
+                let asked = match self.devin_loading {
+                    true => self.devin_status_at,
+                    false => self.now(),
+                };
+                self.limits_read(&devin_agent(), None, asked, cx);
             }
             // Without a status of its own, Settings keeps what Devin's ACP probe said of its login.
             Err(e) => {
@@ -11843,6 +11851,7 @@ impl Workspace {
         let key = grok_agent().key();
         match res {
             Ok(mut st) => {
+                let read = !st.limits.is_empty();
                 if let Some(old) = self.agent_status.get(&key) {
                     if st.commands.is_empty() {
                         st.commands = old.commands.clone();
@@ -11870,6 +11879,13 @@ impl Workspace {
                 self.usage_unread.remove(&key);
                 self.keep_snapshot(&key, usage::Snapshot::of(&st, self.now()), cx);
                 self.agent_status.insert(key, st);
+                if read {
+                    let asked = match self.grok_loading {
+                        true => self.grok_status_at,
+                        false => self.now(),
+                    };
+                    self.limits_read(&grok_agent(), None, asked, cx);
+                }
             }
             Err(e) => {
                 if let Some(st) = self.agent_status.get_mut(&key) {

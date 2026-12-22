@@ -967,7 +967,8 @@ impl Workspace {
     }
 
     /// Why `agent` can't take more work on `model` now: a usage limit it has used up, as its usage
-    /// windows say (those on another model don't count), or as a thread of it paused at one says.
+    /// windows say (those on another model don't count), or as a thread of it paused at one says,
+    /// unless its usage was read since and shows room there.
     pub(super) fn at_limit(
         &self,
         agent: &AgentId,
@@ -998,6 +999,8 @@ impl Workspace {
             .iter()
             .filter(|t| t.agent == *agent && t.account.as_deref() == account)
             .filter_map(|t| t.paused.as_ref().map(|p| (t, p)))
+            // Its usage, read since, shows room there: the limit reset ahead of time.
+            .filter(|(t, p)| !self.pause_outdated(t, p))
             .filter(|(t, p)| match &p.scope {
                 LimitScope::Model(_) => t
                     .model
@@ -2101,7 +2104,8 @@ impl Workspace {
             .is_some_and(|l| l.turn_started.is_none() && l.permissions.is_empty());
         free && self
             .thread(id)
-            .is_some_and(|t| t.run_state == RunState::Idle && t.paused.is_none())
+            .is_some_and(|t| t.run_state == RunState::Idle)
+            && !self.held_back(id)
             && (!self.waiting_on(id).is_empty()
                 || self.wakes.get(id).is_some_and(|w| !w.is_empty()))
     }

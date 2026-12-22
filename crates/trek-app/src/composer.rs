@@ -1719,7 +1719,7 @@ impl Composer {
             let Some(id) = ws.thread_id_in(&self.scope).map(str::to_string) else {
                 return;
             };
-            if ws.turn_running(&id) || ws.pause(&id).is_some() {
+            if ws.turn_running(&id) || ws.held_back(&id) {
                 return;
             }
             let Some(before) = ws.live.get(&id).and_then(|l| l.context).map(|c| c.0) else {
@@ -1862,7 +1862,9 @@ impl Composer {
             }
         };
         // Stopped ahead of the limit, as Trek asked, rather than by it.
-        let title = if pause.wrapped {
+        let title = if pause.cleared {
+            "Usage limit reset"
+        } else if pause.wrapped {
             "Wrapped up before the limit"
         } else {
             "Usage limit reached"
@@ -1874,6 +1876,7 @@ impl Composer {
                 when(at + trek_core::limit::RESUME_GRACE_MS)
             ),
             (Some(at), false) => format!("Resets {}", when(at)),
+            (None, _) if pause.cleared => "Ready to go on".to_string(),
             (None, _) => "Reset time unknown".to_string(),
         };
         let action = |key: &'static str, label: SharedString, strong: bool| {
@@ -1936,9 +1939,13 @@ impl Composer {
                     .into_any_element(),
             ),
             (false, _) => actions.push(
-                action("limit-retry", "Try again".into(), true)
-                    .on_click(on(|ws, id, cx| ws.end_pause(id, true, cx)))
-                    .into_any_element(),
+                action(
+                    "limit-retry",
+                    if pause.cleared { "Resume" } else { "Try again" }.into(),
+                    true,
+                )
+                .on_click(on(|ws, id, cx| ws.end_pause(id, true, cx)))
+                .into_any_element(),
             ),
         }
         if pause.resets_at.is_some() && !snoozed && !offered {

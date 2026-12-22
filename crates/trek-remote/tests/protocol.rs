@@ -1924,6 +1924,7 @@ fn a_thread_as_the_mac_shows_it_on_items_and_rows() {
             resets_at: Some(1791030000000),
             resume: true,
             wrapped: false,
+            cleared: false,
             other_account: None,
         })
     );

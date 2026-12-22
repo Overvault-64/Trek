@@ -504,6 +504,9 @@ impl Workspace {
                 (true, Some(at)) => format!("and goes on by itself in {}", until(at)),
                 (true, None) => "and goes on by itself when that resets".into(),
                 (false, Some(at)) => format!("which resets in {}", until(at)),
+                (false, None) if p.cleared => {
+                    "which has reset since, and waits to be told to go on".into()
+                }
                 (false, None) => "and waits to be told to go on".into(),
             };
             facts.push(format!("It's paused at its usage limit, {then}."));

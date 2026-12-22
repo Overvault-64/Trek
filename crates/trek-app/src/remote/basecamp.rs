@@ -195,6 +195,7 @@ impl Workspace {
                                 Some(at) => {
                                     format!("Paused until {}", crate::time::reset_clock(at, now))
                                 }
+                                None if p.cleared => "Limit reset, ready to resume".to_string(),
                                 None => "Paused at its limit".to_string(),
                             },
                             None => "Paused at its limit".to_string(),

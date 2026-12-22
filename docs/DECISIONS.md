@@ -351,7 +351,9 @@ so far, which keeps every round's brief explicit.
 **With usage limits, live activity and Basecamp.** A sub-agent that hits a usage limit pauses like any
 thread and fails to its parent with the reset ("It hit its 5-hour limit, which resets 3:27 PM"), so the
 agent can ask another model; until the reset `delegate_task` turns that agent (or that model, for a
-model's own limit) down. Resumed at the reset (from its thread, or on its own if Settings says so) it takes
+model's own limit) down. A usage reading asked for after the pause outranks the reset the pause was
+told: showing room in that same window, on the same login, it ends the refusal, resumes the threads set to
+resume (after the usual check), and gives the others a Resume button. Resumed at the reset (from its thread, or on its own if Settings says so) it takes
 its task back up: its row runs again and its answer wakes the parent. Stop or archiving the parent ends
 such a pause. A parent paused at its limit hears its sub-agents once the limit lifts, since a wake-up sent
 earlier would only meet the limit; a sub-agent's limit alerts nobody (its parent hears it). The working

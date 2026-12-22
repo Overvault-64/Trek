@@ -606,6 +606,7 @@ impl Workspace {
             self.usage_loading = true;
         }
         let folder = self.current_cwd().unwrap_or_else(trek_core::paths::home);
+        let asked = self.now();
         let rx = fetch(&agent, &folder, with_usage);
         let task = cx.spawn(async move |this, cx| {
             let res = rx
@@ -613,7 +614,7 @@ impl Workspace {
                 .await
                 .unwrap_or_else(|_| Err("the read was dropped".into()));
             let _ = this.update(cx, |this, cx| {
-                this.status_read(agent, folder, with_usage, res, cx)
+                this.status_read(agent, folder, with_usage, res, asked, cx)
             });
         });
         self.keep(task);
@@ -629,6 +630,7 @@ impl Workspace {
         folder: PathBuf,
         with_usage: bool,
         res: Result<AgentStatus, String>,
+        asked: i64,
         cx: &mut Context<Self>,
     ) {
         let key = agent.key();
@@ -672,6 +674,7 @@ impl Workspace {
                 } else if with_usage {
                     self.keep_snapshot(&key, Snapshot::of(&st, now), cx);
                     self.agent_status.insert(key.clone(), st);
+                    self.limits_read(&agent, None, asked, cx);
                 } else if let Some(old) = self.agent_status.get_mut(&key).filter(|_| had_usage) {
                     *old = AgentStatus {
                         limits: std::mem::take(&mut old.limits),
