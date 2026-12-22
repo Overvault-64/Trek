@@ -39,6 +39,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private var made = 0
     private val cards = DemoCardPlay(::append, ::replace) { tid, ms, step -> later(tid, ms, step) }
     private var vizRunning = false
+    private val uploads = DemoUploads()
 
     override fun start() {
         synchronized(lock) {
@@ -82,8 +83,8 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     }
 
     override suspend fun request(message: ClientMessage, timeoutMs: Long): ServerMessage {
-        // A computer takes a moment: so does this one.
-        delay(120)
+        // A computer takes a moment: so does this one. A piece of a file takes longer, as over Wi-Fi.
+        delay(if (message is ClientMessage.UploadPart) 370 else 120)
         return synchronized(lock) {
             if (!started) throw RequestFailed("$NAME isn't connected.")
             answer(message)
@@ -113,13 +114,17 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             defaultModel = "claude-opus-5-5", followUp = "steer")
         is ClientMessage.Send -> {
             val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+            // Files that went up first: mentioned after the words, as a computer does.
+            val text = uploads.mentioning(m.text, m.files)
             if (t.runState == dev.trek.mobile.proto.RunState.WORKING && m.mode == "queue") {
-                update(t.id) { it.copy(queued = it.queued + Queued(m.text)) }
+                update(t.id) { it.copy(queued = it.queued + Queued(text, images = m.images.size)) }
             } else {
-                append(t.id, data.user(m.text, System.currentTimeMillis()))
+                val sent = data.user(text, System.currentTimeMillis(), images = m.images.size)
+                uploads.keep(sent.id, m.images)
+                append(t.id, sent)
                 if (t.runState != dev.trek.mobile.proto.RunState.WORKING) {
                     working(t.id, "Thinking")
-                    respond(t.id, m.text)
+                    respond(t.id, text)
                 }
             }
             ack(t.id)
@@ -137,6 +142,8 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             ack(m.threadId)
         }
         is ClientMessage.Answer -> answerRequest(m)
+        is ClientMessage.UploadPart -> uploads.take(m)
+        is ClientMessage.Attachment -> uploads.attachment(m)
         is ClientMessage.Usage -> reads.usage()
         is ClientMessage.Search -> reads.search(m.query)
         is ClientMessage.SubAgent ->
@@ -422,7 +429,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ADDRESS = "demo"
         val FEATURES = listOf(
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
-            "card_actions",
+            "card_actions", "uploads", "attachment",
         )
 
         private val BETTER_TITLES = mapOf(

@@ -75,11 +75,22 @@ sealed interface ClientMessage {
      * `mode`: steer (into the running turn) or queue (after it); null takes the Mac's setting.
      * `consult`: other models to ask first (feature `consult`).
      */
-    data class Send(val threadId: String, val text: String, val mode: String?, val consult: Consult? = null) : ClientMessage {
+    data class Send(
+        val threadId: String,
+        val text: String,
+        val mode: String?,
+        val consult: Consult? = null,
+        /** Photos with it, as JPEGs in base64. */
+        val images: List<ImageUpload> = emptyList(),
+        /** Videos and files that went up first (`upload_part`), by upload id (feature `uploads`). */
+        val files: List<String> = emptyList(),
+    ) : ClientMessage {
         override fun encode(id: String?) = obj("send", id) {
             put("thread_id", threadId)
             put("text", text)
             mode?.let { put("mode", it) }
+            if (images.isNotEmpty()) put("images", buildJsonArray { images.forEach { add(it.json()) } })
+            if (files.isNotEmpty()) put("files", buildJsonArray { files.forEach { add(JsonPrimitive(it)) } })
             consult?.takeIf { it.with.isNotEmpty() }?.let { c ->
                 put("consult", buildJsonObject {
                     put("with", buildJsonArray { c.with.forEach { add(JsonPrimitive(it)) } })
@@ -87,6 +98,36 @@ sealed interface ClientMessage {
                     put("then", if (c.implement) "implement" else "report")
                 })
             }
+        }
+    }
+
+    /**
+     * A piece of a video or file going with a message (feature `uploads`): `data` is base64 of the
+     * bytes of `name` from `offset`, at most [Uploads.PIECE] of them. Answered with `upload_progress`.
+     */
+    data class UploadPart(
+        val uploadId: String, val name: String, val total: Long, val offset: Long, val data: String,
+        /** Who sends it, for the name the computer keeps it under (else it says `iPhone`). */
+        val from: String? = null,
+    ) : ClientMessage {
+        override fun encode(id: String?) = obj("upload_part", id) {
+            put("upload_id", uploadId)
+            put("name", name)
+            put("total", total)
+            put("offset", offset)
+            put("data", data)
+            from?.let { put("from", it) }
+        }
+    }
+
+    /** Image `index` of a message (a `user` item) as a JPEG that fits in `maxPx` (feature `attachment`). */
+    data class Attachment(val threadId: String, val itemId: String, val index: Int, val maxPx: Int? = null, val long: String? = null) : ClientMessage {
+        override fun encode(id: String?) = obj("attachment", id) {
+            put("thread_id", threadId)
+            put("item_id", itemId)
+            put("index", index)
+            maxPx?.let { put("max_px", it) }
+            long?.let { put("long", it) }
         }
     }
 
@@ -284,6 +325,10 @@ sealed interface ServerMessage {
         val defaultModel: String? = null,
         val followUp: String? = null,
     ) : ServerMessage
+    /** The reply to `upload_part`: how much of the file the computer has; `done` once it's all in. */
+    data class UploadProgress(override val re: String?, val uploadId: String, val received: Long, val total: Long, val done: Boolean) : ServerMessage
+    /** The reply to `attachment`: one image of a message, base64; `cut` when it's only the top of a long one. */
+    data class AttachmentImage(override val re: String?, val threadId: String, val itemId: String, val index: Int, val data: String, val cut: Boolean) : ServerMessage
     data class Unknown(val type: String, override val re: String?) : ServerMessage
     /** A reply read by the screen that asked: usage, search results, Basecamp, notes. */
     data class Reply(val type: String, override val re: String?, val raw: JsonObject) : ServerMessage {
@@ -319,6 +364,8 @@ sealed interface ServerMessage {
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
                     "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
+                    "upload_progress" -> UploadProgress(re, o.str("upload_id").orEmpty(), o.long("received") ?: 0, o.long("total") ?: 0, o.bool("done") ?: false)
+                    "attachment" -> AttachmentImage(re, o.str("thread_id").orEmpty(), o.str("item_id").orEmpty(), o.long("index")?.toInt() ?: 0, o.str("data").orEmpty(), o.bool("cut") ?: false)
                     "usage", "search_results", "basecamp", "notes", "note", "machine_info", "sub_agent",
                     "bots", "bot_check", "connections", "connection_catalog", "icon" -> Reply(type, re, o)
                     else -> Unknown(type, re)
