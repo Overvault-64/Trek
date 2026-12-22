@@ -842,7 +842,7 @@ fn sending_from_the_chat_during_a_turn_keeps_the_place() {
             position: panel.center(),
             delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
                 gpui_kit::px(0.),
-                gpui_kit::px(9000.),
+                gpui_kit::px(90000.),
             )),
             ..Default::default()
         };
