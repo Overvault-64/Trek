@@ -8188,7 +8188,7 @@ impl Workspace {
                 })
                 .unwrap_or_default();
             for rid in covered {
-                self.respond(id, &rid, Decision::Allow, cx);
+                self.settle_request(id, &rid, Decision::Allow, cx);
             }
             if self.live.get(id).is_some_and(|l| l.permissions.is_empty()) {
                 run_state = run_state.filter(|s| *s != RunState::NeedsYou);
@@ -9352,6 +9352,18 @@ impl Workspace {
             }
             d => d,
         };
+        self.tell_decision(id, request_id, decision);
+        self.settle_request(id, request_id, decision, cx);
+    }
+
+    /// `decision` on request `request_id` of a thread here goes to who asked, and its card goes.
+    fn settle_request(
+        &mut self,
+        id: &str,
+        request_id: &str,
+        decision: Decision,
+        cx: &mut Context<Self>,
+    ) {
         let mut still_waiting = false;
         let mut running = false;
         let mut settled = None;
@@ -9463,6 +9475,9 @@ impl Workspace {
                 Some(trek_agents::Prompt::Questions(q)) => Some(q.clone()),
                 _ => None,
             });
+        if let Some(questions) = &questions {
+            self.tell_answers(id, request_id, questions, &answers);
+        }
         if let (Some(questions), Some(live)) = (questions, self.live.get_mut(id)) {
             let (text, secret) = answers_text(&questions, &answers);
             if !text.is_empty() {
