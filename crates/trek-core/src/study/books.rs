@@ -280,13 +280,11 @@ fn progress_file(book_dir: &Path) -> PathBuf {
 }
 
 fn load(book_dir: &Path) -> Progress {
-    std::fs::read(progress_file(book_dir))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    crate::unread_file::read(&progress_file(book_dir), super::YOURS)
 }
 
 fn store(book_dir: &Path, progress: &Progress) -> std::io::Result<()> {
+    crate::unread_file::may_save(&progress_file(book_dir))?;
     let json = serde_json::to_vec_pretty(progress).map_err(std::io::Error::other)?;
     super::notebook::write_atomic(&progress_file(book_dir), &json)
 }

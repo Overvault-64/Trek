@@ -1342,6 +1342,9 @@ pub fn reread(r: &Request, name: impl Fn(&str) -> String) -> Vec<String> {
 
 // ---------- on disk ----------
 
+/// Whose file it is, for the user, where it can't be read (`unread_file`).
+const YOURS: &str = "your bots' staff";
+
 pub fn file() -> PathBuf {
     super::trail::dir().join("state.json")
 }
@@ -1365,6 +1368,8 @@ static WRITTEN: Mutex<Option<(PathBuf, Vec<u8>)>> = Mutex::new(None);
 /// kept hashes on this computer before (`crate::seal`), so a file without one had it deleted.
 pub fn load(sealed: bool) -> (Staff, bool) {
     super::writer::flush();
+    // Only for whether it can be read: one that can't isn't written over.
+    crate::unread_file::open(&file(), YOURS);
     let mut bytes = crate::seal::read_plain(&file());
     let hash = crate::keychain::read(&seal_account());
     let kept = match (&bytes, &hash) {
@@ -1384,7 +1389,13 @@ pub fn load(sealed: bool) -> (Staff, bool) {
         (None, _) => true,
     };
     let mut s: Staff = bytes
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .and_then(|b| {
+            let read = serde_json::from_slice(&b);
+            if read.is_err() {
+                crate::unread_file::keep(&file(), &b, YOURS);
+            }
+            read.ok()
+        })
         .unwrap_or_default();
     if !kept {
         s.doubted();
@@ -1399,6 +1410,7 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 pub fn save(staff: &Staff) -> std::io::Result<()> {
+    crate::unread_file::may_save(&file())?;
     trek_private::create_dir(&super::trail::dir())?;
     let text = serde_json::to_vec_pretty(staff).map_err(std::io::Error::other)?;
     let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());

@@ -24,10 +24,7 @@ fn file() -> PathBuf {
 }
 
 fn load_from(path: &Path) -> BTreeMap<String, Gist> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    trek_core::unread_file::read(path, "your shared links")
 }
 
 /// The gist made for thread `id`, if one was.
@@ -45,7 +42,10 @@ pub fn remember(id: &str, gist: Option<Gist>) {
     };
     let saved = serde_json::to_string_pretty(&all)
         .map_err(std::io::Error::other)
-        .and_then(|json| std::fs::write(&path, json));
+        .and_then(|json| {
+            trek_core::unread_file::may_save(&path)?;
+            std::fs::write(&path, json)
+        });
     if let Err(e) = saved {
         tracing::warn!("save {}: {e}", path.display());
     }
@@ -388,6 +388,14 @@ mod tests {
         std::fs::write(&path, serde_json::to_string(&all).unwrap()).unwrap();
         assert_eq!(load_from(&path).get("t1").map(|g| g.id.as_str()), Some("a"));
         assert!(load_from(&dir.join("missing.json")).is_empty());
+        // One that can't be read leaves the others, and the file as it was.
+        let odd = serde_json::to_string(&all)
+            .unwrap()
+            .replacen('{', "{\"t0\":7,", 1);
+        std::fs::write(&path, &odd).unwrap();
+        assert_eq!(load_from(&path), all);
+        let kept = std::fs::read_to_string(dir.join("shared-links.unread.json")).unwrap();
+        assert_eq!(kept, odd);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

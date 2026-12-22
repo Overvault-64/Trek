@@ -3,11 +3,10 @@
 //! (`super::set_secret`).
 
 use super::{Config, Message, Platform, Schedule};
-use serde::de::DeserializeOwned;
+use crate::unread_file::{self, keep, readable};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The most messages kept for one bot; older ones go first.
 const KEEP_MESSAGES: usize = 2000;
@@ -574,82 +573,24 @@ struct File {
 /// beside this one, as the next save writes over it.
 pub fn load() -> Vec<Bot> {
     let path = list_path();
-    let Ok(bytes) = std::fs::read(&path) else {
+    let Some(bytes) = unread_file::open(&path, YOURS) else {
         return vec![];
     };
     let (bots, whole) = read(&bytes);
     if !whole {
-        keep_unread(&path);
+        keep(&path, &bytes, YOURS);
     }
     bots
 }
 
-/// Where a copy of the file at `path` is kept when not all of it can be read.
-fn kept_path(path: &std::path::Path) -> PathBuf {
-    path.with_extension("unread.json")
-}
-
-/// Whether something of the user's was left out of a file read since this was last asked.
-static LEFT_OUT: AtomicBool = AtomicBool::new(false);
-
-/// What to tell the user of what was left out, once for each file it was in.
-pub fn tell_unread() -> Option<&'static str> {
-    LEFT_OUT.swap(false, Ordering::Relaxed).then_some(
-        "Trek couldn't read some of what it saved for your bots, so it isn't shown. The file is kept in Trek's bots folder as it was.",
-    )
-}
-
-/// Keep the file at `path` as it is beside it, since not all of it could be read and the next save
-/// writes over it. One copy: the last.
-pub(super) fn keep_unread(path: &std::path::Path) {
-    let kept = kept_path(path);
-    let same = std::fs::read(&kept).is_ok_and(|k| std::fs::read(path).is_ok_and(|now| now == k));
-    if same {
-        return;
-    }
-    let copied = std::fs::copy(path, &kept);
-    LEFT_OUT.store(true, Ordering::Relaxed);
-    tracing::warn!(
-        "bots: not all could be read, and the file is kept as {} ({})",
-        kept.display(),
-        copied.map_or_else(|e| e.to_string(), |n| format!("{n} bytes"))
-    );
-}
-
-/// Each entry of the list `key` in the file `text`. Where the file breaks off or stops being JSON,
-/// those before that.
-pub(super) fn entries(text: &str, key: &str) -> Vec<Value> {
-    if let Ok(file) = serde_json::from_str::<Value>(text) {
-        return file[key].as_array().cloned().unwrap_or_default();
-    }
-    let name = format!("\"{key}\"");
-    let list = text.split_once(&name).and_then(|(_, t)| t.split_once('['));
-    let mut rest = list.map_or("", |(_, t)| t);
-    let mut out = vec![];
-    loop {
-        rest = rest.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
-        let mut values = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
-        let Some(Ok(value)) = values.next() else {
-            return out;
-        };
-        rest = &rest[values.byte_offset()..];
-        out.push(value);
-    }
-}
-
-/// [`entries`], those that are a `T`.
-pub(super) fn readable<T: DeserializeOwned>(bytes: &[u8], key: &str) -> Vec<T> {
-    let all = entries(&String::from_utf8_lossy(bytes), key);
-    all.into_iter()
-        .filter_map(|v| T::deserialize(v).ok())
-        .collect()
-}
+/// Whose files these are, for the user.
+pub(super) const YOURS: &str = "your bots";
 
 /// The bots in `bytes`, and whether that's all of them.
 fn read(bytes: &[u8]) -> (Vec<Bot>, bool) {
     match serde_json::from_slice::<File>(bytes) {
         Ok(file) => (file.bots, true),
-        Err(_) => (readable(bytes, "bots"), false),
+        Err(_) => (readable(bytes, Some("bots")), false),
     }
 }
 
@@ -681,12 +622,12 @@ pub fn load_log(id: &str) -> Log {
 }
 
 fn load_log_from(path: &std::path::Path) -> Log {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Some(bytes) = unread_file::open(path, YOURS) else {
         return Log::default();
     };
     let (log, whole) = read_log(&bytes);
     if !whole {
-        keep_unread(path);
+        keep(path, &bytes, YOURS);
     }
     log
 }
@@ -699,8 +640,8 @@ fn read_log(bytes: &[u8]) -> (Log, bool) {
     let file: Value = serde_json::from_slice(bytes).unwrap_or_default();
     let map = |key: &str| file[key].as_object().cloned().unwrap_or_default();
     let log = Log {
-        messages: readable(bytes, "messages"),
-        activity: readable(bytes, "activity"),
+        messages: readable(bytes, Some("messages")),
+        activity: readable(bytes, Some("activity")),
         seen: (map("seen").into_iter())
             .filter_map(|(id, at)| Some((id, at.as_i64()?)))
             .collect(),
@@ -720,13 +661,14 @@ pub fn save_log(id: &str, log: &Log) -> std::io::Result<()> {
 pub fn remove(bots: &mut Vec<Bot>, id: &str) {
     bots.retain(|b| b.id != id);
     let _ = std::fs::remove_file(log_path(id));
-    let _ = std::fs::remove_file(kept_path(&log_path(id)));
+    unread_file::forget(&log_path(id));
     super::memory::remove(id);
     super::forget_keys(id);
     crate::desk::store::remove(id);
 }
 
 fn write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    unread_file::may_save(path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -878,38 +820,12 @@ mod tests {
                 let path = dir.join(format!("{seed}.json"));
                 std::fs::write(&path, &bytes).unwrap();
                 load_log_from(&path);
-                let copy = std::fs::read(kept_path(&path)).ok();
+                let copy = std::fs::read(unread_file::kept_path(&path, 0)).ok();
                 assert_eq!(copy, (!all).then_some(bytes), "seed {seed}");
                 kept += !all as usize;
             }
         }
         assert!(some > 500 && kept > 500, "{some} {kept}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// One copy is kept, of the file as it was last, and it's told of once if nothing changed since.
-    #[test]
-    fn a_damaged_file_is_kept_and_told_of_once() {
-        let dir = std::env::temp_dir().join(format!("trek-kept-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("a.json");
-        for bytes in ["{\"messages\":[", "{\"messages\":7}"] {
-            std::fs::write(&path, bytes).unwrap();
-            load_log_from(&path);
-            let at = std::fs::metadata(kept_path(&path))
-                .unwrap()
-                .modified()
-                .unwrap();
-            load_log_from(&path);
-            let again = std::fs::metadata(kept_path(&path))
-                .unwrap()
-                .modified()
-                .unwrap();
-            assert_eq!(at, again);
-            assert_eq!(std::fs::read_to_string(kept_path(&path)).unwrap(), bytes);
-        }
-        assert!(tell_unread().is_some());
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -3461,8 +3461,8 @@ impl Workspace {
 
     /// Something saved couldn't be read, and is missing from what's shown: say so, once.
     pub(crate) fn tell_unread(&mut self, cx: &mut Context<Self>) {
-        let bots = trek_core::bots::store::tell_unread().map(String::from);
-        for message in self.store.tell_unread().into_iter().chain(bots) {
+        let files = trek_core::unread_file::tell();
+        for message in self.store.tell_unread().into_iter().chain(files) {
             // Spawned: at launch the window hasn't subscribed yet.
             cx.spawn(async move |this, cx| {
                 let toast = WorkspaceEvent::Toast {

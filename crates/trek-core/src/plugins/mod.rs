@@ -29,6 +29,8 @@ pub const DATA_DIR_NAME: &str = "plugin-data";
 pub const MANIFEST: &str = "plugin.toml";
 /// What the user chose, in the plugins folder.
 pub const STATE_FILE: &str = "state.toml";
+/// Whose files these are, for the user, where one can't be read whole (`unread_file`).
+const YOURS: &str = "your plugins";
 /// Held while a writer reads, changes and writes `state.toml` (`State::update`). A dot file, so
 /// the folder's fingerprint doesn't see it.
 pub const LOCK_FILE: &str = ".state.toml.lock";
@@ -1194,6 +1196,12 @@ impl State {
             .write(true)
             .open(dir.join(LOCK_FILE))?;
         lock.lock()?;
+        let path = dir.join(STATE_FILE);
+        if let Some(bytes) = crate::unread_file::open(&path, YOURS)
+            && toml::from_slice::<State>(&bytes).is_err()
+        {
+            crate::unread_file::keep(&path, &bytes, YOURS);
+        }
         let mut state = State::read(dir);
         let out = f(&mut state);
         state.write(dir)?;
@@ -1208,6 +1216,7 @@ impl State {
         if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
             return Ok(());
         }
+        crate::unread_file::may_save(&path)?;
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!(".{STATE_FILE}.tmp"));
         std::fs::write(&tmp, text)?;
@@ -1401,10 +1410,7 @@ pub fn log_tail(id: &str, n: usize) -> Vec<String> {
 
 /// Plugin `id`'s own storage, a JSON object.
 pub fn storage(id: &str) -> serde_json::Map<String, Value> {
-    std::fs::read_to_string(data_dir(id).join("storage.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    crate::unread_file::read(&data_dir(id).join("storage.json"), YOURS)
 }
 
 /// Keep `value` as plugin `id`'s storage; refused past `STORAGE_LIMIT`.
@@ -1418,8 +1424,10 @@ pub fn set_storage(id: &str, value: &serde_json::Map<String, Value>) -> Result<(
         ));
     }
     let dir = data_dir(id);
+    let path = dir.join("storage.json");
+    crate::unread_file::may_save(&path).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("storage.json"), text).map_err(|e| e.to_string())
+    std::fs::write(path, text).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1904,6 +1912,11 @@ run = "reset"
         assert!(!stopped.running(&nosy.manifest) && stopped.replace.is_empty());
         stopped.write(&root).unwrap();
         assert_eq!(State::read(&root), stopped);
+        // Choices that can't be read are still there after the next change.
+        std::fs::write(root.join(STATE_FILE), "[plugins.nosy]\non = tr").unwrap();
+        State::update(&root, |s| s.stop("nosy", "x")).unwrap();
+        let kept = std::fs::read_to_string(root.join("state.unread.toml")).unwrap();
+        assert_eq!(kept, "[plugins.nosy]\non = tr");
         let _ = std::fs::remove_dir_all(root);
     }
 
