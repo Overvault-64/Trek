@@ -41,7 +41,7 @@ class AppearanceTest {
 
     @Test fun theLastWordOfHelpNeverStandsAlone() {
         assertEquals("Checked steps and\u00A0sources", "Checked steps and sources".lastTwoTogether())
-        assertEquals("Not on now", "Not on now".lastTwoTogether())
+        assertEquals("Approval", "Approval".lastTwoTogether())
         assertEquals("", "".lastTwoTogether())
     }
 

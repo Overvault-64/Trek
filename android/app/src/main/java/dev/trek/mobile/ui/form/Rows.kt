@@ -126,15 +126,24 @@ fun SettingsTile(icon: Int, tint: Color? = null) {
     }
 }
 
-/** Help under a row or a section. Its last word never stands alone on a line, as on the iPhone; what's read out and found is [text] itself. */
+/**
+ * Help under a row or a section. On two lines its last word doesn't stand alone on the second, as on
+ * the iPhone; longer help is left as it falls. What's read out and found is [text] itself.
+ */
 @Composable
-fun Prose(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) =
-    Text(text.lastTwoTogether(), style = style, color = color, modifier = modifier.semantics { this.text = AnnotatedString(text) })
+fun Prose(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+    var together by remember(text) { mutableStateOf(false) }
+    Text(
+        if (together) text.lastTwoTogether() else text, style = style, color = color,
+        onTextLayout = { if (it.lineCount == 2 && ' ' !in text.substring(it.getLineStart(1)).trim()) together = true },
+        modifier = modifier.semantics { this.text = AnnotatedString(text) },
+    )
+}
 
-/** A hard space before the last word, in more than a few words. */
+/** A hard space before the last word. */
 internal fun String.lastTwoTogether(): String {
-    val at = lastIndexOf(' ')
-    return if (at <= 0 || count { it == ' ' } < 3) this else replaceRange(at, at + 1, "\u00A0")
+    val at = trimEnd().lastIndexOf(' ')
+    return if (at <= 0) this else replaceRange(at, at + 1, "\u00A0")
 }
 
 /** A row's label: its tile, what the row is, and a line under it saying more when that helps. */
