@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -72,9 +73,10 @@ import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.NewThreadDefaults
 import dev.trek.mobile.model.StudyKind
 import dev.trek.mobile.model.needsUpdateLine
-import dev.trek.mobile.ui.integrations.serves
 import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.proto.ProjectSummary
+import dev.trek.mobile.ui.form.label
+import dev.trek.mobile.ui.integrations.serves
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 
@@ -169,15 +171,19 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
             Spacer(Modifier.weight(1f))
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(110.dp).background(Brush.radialGradient(listOf(Color(0xFFFF7A3D).copy(alpha = 0.45f), Color(0xFFFF7A3D).copy(alpha = 0f)))))
-                    Image(painterResource(trekMark()), null, Modifier.size(50.dp))
+                    // The mark's soft glow, a shadow on the iPhone: it takes no room.
+                    Image(painterResource(trekMark()), null, Modifier.size(50.dp).drawBehind {
+                        val glow = Color(0xFFFF7A3D)
+                        val r = 46.dp.toPx()
+                        drawCircle(Brush.radialGradient(0f to glow.copy(alpha = 0.22f), 0.45f to glow.copy(alpha = 0.12f), 0.75f to glow.copy(alpha = 0.035f), 1f to glow.copy(alpha = 0f), center = center, radius = r), r)
+                    })
                 }
                 Text(
                     if (study == null) "What are we building?" else "What are we studying?", style = TrekType.inter(28f, FontWeight.SemiBold).copy(letterSpacing = (-0.5).sp),
-                    color = c.text, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
+                    color = c.label, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
                 )
                 if (host != null) Text(
                     if (study == null) "Runs on ${if (onPhone) "this ${ThisDevice.NOUN}" else host.name}" else "${study.blurb}. The tutor asks on cards you answer here; it runs on ${host.name}.",

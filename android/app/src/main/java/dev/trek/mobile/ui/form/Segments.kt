@@ -22,7 +22,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -48,8 +47,8 @@ fun <T> Segments(options: List<Pair<T, String>>, selected: T, label: String, mod
         val at = options.indexOfFirst { it.first == selected }
         val x by animateDpAsState(each * at.coerceAtLeast(0), spring(dampingRatio = 0.85f, stiffness = 600f), label = "segment")
         if (at >= 0) Box(
-            Modifier.offset(x = x).width(each).fillMaxHeight().padding(2.dp).shadow(1.dp, CircleShape)
-                .background(if (c.dark) Color(0xFF636366) else Color.White, CircleShape),
+            Modifier.offset(x = x).width(each).fillMaxHeight().padding(2.dp)
+                .background(if (c.dark) Color.White.copy(alpha = 0.26f) else Color.White, CircleShape),
         )
         Row(Modifier.fillMaxSize().selectableGroup()) {
             options.forEach { (value, words) ->

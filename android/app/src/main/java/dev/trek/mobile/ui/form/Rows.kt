@@ -17,6 +17,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -104,17 +105,21 @@ val AfterSymbol = 16.dp + 24.dp + 16.dp
 /** That symbol, with the room before the words. */
 @Composable
 fun LabelSymbol(icon: Int, tint: Color) {
-    Box(Modifier.padding(end = 16.dp).width(24.dp), contentAlignment = Alignment.Center) {
+    // Drawn over its box's edges, so it makes no row higher than its words do.
+    Box(Modifier.padding(end = 16.dp).size(width = 24.dp, height = 22.dp), contentAlignment = Alignment.Center) {
         Icon(painterResource(icon), null, tint = tint, modifier = Modifier.requiredSize(25.dp))
     }
 }
+
+/** Drawn wider than the others: a little smaller, to look as they do on the iPhone. */
+private val WideInTile = setOf(R.drawable.lucide_graduation_cap, R.drawable.trek_bots)
 
 /** A row's symbol on a neutral tile: colour is kept for status, never for decoration. */
 @Composable
 fun SettingsTile(icon: Int, tint: Color? = null) {
     val c = Trek.colors
     Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), null, tint = tint ?: c.text, modifier = Modifier.size(18.dp))
+        Icon(painterResource(icon), null, tint = tint ?: c.text, modifier = Modifier.size(if (icon in WideInTile) 16.5.dp else 18.dp))
     }
 }
 
@@ -148,7 +153,7 @@ fun Checkmark(label: String?, tint: Color, size: Dp = 18.dp) = Icon(painterResou
 fun RowsScope.link(title: String, subtitle: String? = null, icon: Int? = null, key: Any? = null, tag: String? = null, value: String? = null, onClick: () -> Unit) =
     row(key, if (icon != null) AfterTile else 16.dp, onClick, tag = tag, closesAtText = true) {
         SettingsLabel(title, subtitle, icon, ink = if (value != null) Trek.colors.label else null)
-        value?.let { Text(it, style = TrekType.body, color = Trek.colors.muted, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
+        value?.let { Text(it, style = TrekType.body, color = Trek.colors.sectionName, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
         Chevron()
     }
 
@@ -263,7 +268,7 @@ fun FormField(
         keyboardActions = KeyboardActions(onDone = onDone?.let { done -> { done() } }),
         decorationBox = { inner ->
             Box(Modifier.fillMaxWidth()) {
-                if (value.isEmpty()) Text(label, style = style, color = c.placeholder, modifier = Modifier.clearAndSetSemantics {})
+                if (value.isEmpty()) Text(label, style = style, color = c.placeholder, maxLines = if (maxLines == 1) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
                 inner()
             }
         },
@@ -286,7 +291,7 @@ fun <T> RowsScope.picker(
     RowBody({ open = true }, enabled, tag, RowInsets) {
         SettingsLabel(title, subtitle, icon, enabled = enabled, ink = if (icon == null) c.label else null)
         Box(Modifier.padding(start = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     options.firstOrNull { it.first == selected }?.second.orEmpty(), style = TrekType.body, color = c.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -317,6 +322,7 @@ fun RowsScope.mainButton(title: String, busy: Boolean = false, enabled: Boolean 
         Box(
             Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()
                 .clip(CircleShape).background(if (enabled) c.text else c.text.copy(alpha = 0.4f))
+                .then(if (enabled) Modifier else Modifier.border(0.5.dp, c.glassRim, CircleShape))
                 .clickable(source, null, enabled && !busy, role = Role.Button, onClick = onClick)
                 .then(if (tag != null) Modifier.testTag(tag) else Modifier).heightIn(min = 52.dp).padding(horizontal = 20.dp),
             contentAlignment = Alignment.Center,
