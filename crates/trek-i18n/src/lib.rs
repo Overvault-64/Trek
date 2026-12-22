@@ -150,12 +150,12 @@ pub fn offered() -> bool {
 /// Trek lists, English when it lists none of them. A preferred English stops the search: someone
 /// who put English before German wants English.
 pub fn from_system<S: AsRef<str>>(preferred: impl IntoIterator<Item = S>) -> &'static Language {
-    pick(&listed(), preferred).unwrap_or_else(english)
+    pick_language(&listed(), preferred).unwrap_or_else(english)
 }
 
 /// The language of `listed` the first preferred tag names: by its whole tag (`pt-BR` is
 /// `pt-BR`, not another Portuguese), else by its base language (`de-AT` is `de`).
-fn pick<S: AsRef<str>>(
+fn pick_language<S: AsRef<str>>(
     listed: &[&'static Language],
     preferred: impl IntoIterator<Item = S>,
 ) -> Option<&'static Language> {
@@ -419,7 +419,7 @@ pub mod test {
 
 #[cfg(test)]
 mod tests {
-    use super::{Language, pick};
+    use super::{Language, pick, pick_language};
 
     fn language(code: &'static str) -> &'static Language {
         Box::leak(Box::new(Language {
@@ -438,7 +438,7 @@ mod tests {
             language("pt-PT"),
             language("de"),
         ];
-        let code = |tags: &[&str]| super::pick(&listed, tags.iter().copied()).map(|l| l.code);
+        let code = |tags: &[&str]| pick_language(&listed, tags.iter().copied()).map(|l| l.code);
         assert_eq!(code(&["pt-PT"]), Some("pt-PT"));
         assert_eq!(code(&["pt_PT.UTF-8"]), Some("pt-PT"));
         assert_eq!(code(&["pt-BR"]), Some("pt-BR"));
