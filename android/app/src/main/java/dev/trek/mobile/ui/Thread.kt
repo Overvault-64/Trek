@@ -47,7 +47,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import dev.trek.mobile.R
 import dev.trek.mobile.ui.theme.TrekType
@@ -84,7 +83,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -648,27 +646,20 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 if (side != null) GlassCircle(R.drawable.ic_xmark, "Done", side.close, Modifier.testTag("side-close"))
                 else GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back"))
             },
-            middle = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
-                    Text(
-                        t?.title?.ifEmpty { "New thread" } ?: "Thread", style = TrekType.headline, color = c.text,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                    )
-                    val sub = when {
-                        side != null -> listOfNotNull("Side chat", t?.model_label).joinToString(" · ")
-                        t?.parent_id != null -> listOfNotNull("Sub-agent", t.model_label).joinToString(" · ")
-                        else -> listOfNotNull(t?.project?.takeIf { !it.isNone }?.name?.ifEmpty { null }, t?.branch).joinToString(" · ")
-                    }
-                    if (sub.isNotEmpty()) Text(
-                        sub, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                    )
-                }
-            },
+            middleTitle = t?.title?.ifEmpty { "New thread" } ?: "Thread",
+            middleSubtitle = when {
+                side != null -> listOfNotNull("Side chat", t?.model_label).joinToString(" · ")
+                t?.parent_id != null -> listOfNotNull("Sub-agent", t.model_label).joinToString(" · ")
+                // A thread in no project says so, as the iPhone's does ("No project").
+                else -> listOfNotNull(t?.project?.name?.ifEmpty { null }, t?.branch).joinToString(" · ")
+            }.ifEmpty { null },
             trailing = {
                 // In its sheet: another side chat started. Beside a thread: Git, and its menu.
                 if (side != null) GlassCircle(R.drawable.ic_square_and_pencil, "New side chat", side.startNew, Modifier.testTag("side-new"))
                 else {
                     if (gitThread != null) GitButton(gitThread.git?.changed ?: 0, onClick = { gitOpen = true })
+                    // Apart, as the iPhone's fixed spacer keeps them: 12 between.
+                    if (gitThread != null && row != null) Spacer(Modifier.width(4.dp))
                     row?.let {
                         val plan = plans[it.hostId]?.reply?.providers?.firstOrNull { p -> p.agent.key == it.thread.agent.key }
                         ThreadMenuButton(
@@ -789,7 +780,7 @@ private fun Line(icon: Int, text: String, color: androidx.compose.ui.graphics.Co
 internal fun requestIcon(item: Item): Int = when (item.kind) {
     "approval" -> if (item.state == "denied") R.drawable.ic_xmark_circle else R.drawable.ic_checkmark_circle
     "question" -> R.drawable.ic_questionmark_bubble
-    "plan" -> if (item.state == "rejected") R.drawable.ic_arrow_uturn_left_circle else R.drawable.ic_checklist
+    "plan" -> if (item.state == "rejected") R.drawable.ic_arrow_uturn_left_circle else R.drawable.lucide_list_checks
     else -> R.drawable.ic_circle
 }
 

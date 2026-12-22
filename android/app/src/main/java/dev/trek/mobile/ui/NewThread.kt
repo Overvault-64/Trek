@@ -384,11 +384,11 @@ private fun NewThreadBody(
                             }
                         }
                         Chip(if (plan) "Plan first: on" else "Plan first: off", "plan", selected = plan, onClick = { plan = !plan }) {
-                            ChipIcon(R.drawable.ic_checklist, if (plan) c.plan else c.muted)
+                            ChipIcon(R.drawable.lucide_list_checks, if (plan) c.plan else c.muted)
                             ChipText("Plan")
                         }
                         if (project?.is_repo == true) Chip(if (worktree) "New worktree" else "Local", "worktree", onClick = { worktree = !worktree }) {
-                            ChipIcon(if (worktree) R.drawable.ic_arrow_triangle_branch else R.drawable.ic_laptopcomputer, c.text)
+                            ChipIcon(if (worktree) R.drawable.lucide_git_branch_plus else R.drawable.lucide_laptop, c.text)
                             ChipText(if (worktree) "New worktree" else "Local")
                         }
                     }

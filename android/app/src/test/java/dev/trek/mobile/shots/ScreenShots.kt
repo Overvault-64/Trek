@@ -1,6 +1,8 @@
 package dev.trek.mobile.shots
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ExperimentalTestApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -320,7 +322,13 @@ class ScreenShots(private val name: String, private val mode: String) {
         }
     }
 
-    @get:Rule val compose = createComposeRule()
+    // Basecamp's ranges are answered while the page is being drawn. By default what a page collects
+    // comes to it on whatever thread answered, and a page being drawn just then can miss it: it
+    // stayed on "Reading the trail…" with the answer there. On this clock it comes on the test's own
+    // thread, as on the main thread in the app. Not for the others: `performScrollTo` never ends on it.
+    private val clock = if (name.startsWith("basecamp-week") || name.startsWith("basecamp-all")) StandardTestDispatcher() else null
+    @OptIn(ExperimentalTestApi::class)
+    @get:Rule val compose = if (clock != null) createComposeRule(clock) else createComposeRule()
 
     private object Plain : Sealer {
         override fun seal(plain: ByteArray) = plain

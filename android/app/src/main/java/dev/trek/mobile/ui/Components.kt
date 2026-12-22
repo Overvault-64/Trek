@@ -75,6 +75,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -126,15 +127,17 @@ private fun Capsule(
 ) {
     val source = remember { MutableInteractionSource() }
     val shape = CircleShape
-    // A filled one is glass too, tinted: the same light from above, its shadow in its colour.
-    // Unavailable, its tint goes grey (iOS's), its words muted.
+    // A filled one is iOS's prominent glass: flat in its colour, top to bottom, with a brighter rim
+    // just inside its edge. Unavailable, its tint goes grey (iOS's), its words muted.
+    val ember = fill == Trek.colors.ember
     val tint = fill?.let { if (enabled) it else Trek.colors.muted.copy(alpha = if (Trek.colors.dark) 0.30f else 0.32f) }
     val base = if (tint == null) modifier.glass(shape, onCard = true)
     // Ember's shadow takes its colour; the ink's (and a greyed one's) stays a plain one.
     else modifier.shadow(5.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f),
-        spotColor = if (enabled && fill == Trek.colors.ember) tint.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.14f))
-        .clip(shape).background(Brush.verticalGradient(listOf(tint.lit(0.10f), tint)))
-        .border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.04f))), shape)
+        spotColor = if (enabled && ember) tint.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.14f))
+        .clip(shape).background(tint)
+        // Ember's rim stays warm, a brighter orange as the iPhone draws it; the others lighten.
+        .border(1.dp, if (enabled && ember) lerp(tint, Color(0xFFFFAA5A), 0.45f) else tint.lit(0.2f), shape)
     Row(
         base.heightIn(min = 50.dp).pressable(source)
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
@@ -180,6 +183,12 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
  * for most; the wide drawings fill their square side to side, so theirs is larger).
  */
 fun sym(points: Float, factor: Float = 1.2f): Dp = (points * factor).dp
+
+/**
+ * A Lucide icon's box at an iPhone point size: the iPhone's custom symbols (`TrekSymbol`) draw a
+ * Lucide unit at 4.5% of the size, so the 24-unit drawable is 1.08 times the size across.
+ */
+fun lucide(points: Float): Dp = (points * 1.08f).dp
 
 /** A bar button's symbol: 17 points at iOS's large image scale, as its toolbars draw them. */
 const val BarSymbol = 17f * 1.27f

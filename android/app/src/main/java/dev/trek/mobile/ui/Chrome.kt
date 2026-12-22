@@ -100,10 +100,16 @@ import dev.trek.mobile.model.MachineNames
 import dev.trek.mobile.model.Toast
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
+import androidx.compose.runtime.State
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import dev.trek.mobile.ui.theme.Inter
+import dev.trek.mobile.ui.form.label
+import dev.trek.mobile.ui.form.secondaryLabel
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withTimeoutOrNull
-import dev.trek.mobile.ui.form.label
 
 /** The page is behind a sheet. */
 val LocalCovered = staticCompositionLocalOf { false }
@@ -133,6 +139,9 @@ fun BoxScope.TopGround(
     art: ArtSurface? = null,
     /** Once the page scrolls: a bar of its own colour closed off by a line, not a ground that fades. */
     bar: Boolean = false,
+    /** A title of the page's own between the buttons, always shown (the thread's), and the line under it. */
+    middleTitle: String? = null,
+    middleSubtitle: String? = null,
     titleColor: Color = Trek.colors.text,
     /** The small title at the bar's start: its buttons leave no room for it in the middle. */
     titleAtStart: Boolean = false,
@@ -185,6 +194,40 @@ fun BoxScope.TopGround(
         }
         return
     }
+    if (middleTitle != null) {
+        // A title between the bar's buttons, as iOS sets an inline one with a subtitle: centred on
+        // the bar while it fits there, else from the start of the room the buttons leave (beside
+        // Back), cut short at its end.
+        val centred = remember { mutableStateOf(true) }
+        Layout(
+            content = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = leading)
+                TitleLines(middleTitle, middleSubtitle, centred)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing)
+            },
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().height(BarHeight).padding(horizontal = 16.dp),
+        ) { parts, box ->
+            val w = box.maxWidth
+            val h = box.maxHeight
+            val loose = Constraints(maxWidth = w, maxHeight = h)
+            val lead = parts[0].measure(loose)
+            val trail = parts[2].measure(loose)
+            val gap = 12.dp.roundToPx()
+            val left = if (lead.width > 0) lead.width + gap else 0
+            val right = if (trail.width > 0) trail.width + gap else 0
+            val mid = parts[1].measure(Constraints(maxWidth = (w - left - right).coerceAtLeast(0), maxHeight = h))
+            val middle = (w - mid.width) / 2
+            val fits = middle >= left && middle + mid.width <= w - right
+            centred.value = fits
+            layout(w, h) {
+                // Mirrored in right-to-left languages, as the bar's other screens are.
+                lead.placeRelative(0, (h - lead.height) / 2)
+                mid.placeRelative(if (fits) middle else left, 0)
+                trail.placeRelative(w - trail.width, (h - trail.height) / 2)
+            }
+        }
+        return
+    }
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().height(BarHeight)) {
         Row(
             Modifier.align(Alignment.CenterStart).padding(start = 16.dp),
@@ -205,6 +248,44 @@ fun BoxScope.TopGround(
             Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically, content = trailing,
         )
+    }
+}
+
+/**
+ * A bar's title and the line under it, as UIKit sets an inline title with a subtitle: the title in
+ * the look's face (Trek on iPhone's `TrekFont.styleBars`) and the system's ink; the line under it in
+ * the system's face at 12 points and its secondary grey, whatever the look (Console's isn't
+ * monospaced). Both lines centred while [centred], else from the start; the pair sits on the
+ * buttons' middle, the title's caps and the line's baseline 0.5dp below it either way.
+ */
+@Composable
+private fun TitleLines(title: String, subtitle: String?, centred: State<Boolean>) {
+    val c = Trek.colors
+    val titleStyle = TrekType.headline
+    val subStyle = TrekType.caption.copy(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = TrekType.fit(12f), lineHeight = TrekType.fit(12f) * 1.21f)
+    Layout(
+        content = {
+            Text(title, style = titleStyle, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, style = subStyle, color = c.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        modifier = Modifier.semantics(mergeDescendants = true) { heading() },
+    ) { lines, box ->
+        val placed = lines.map { it.measure(box.copy(minWidth = 0, minHeight = 0)) }
+        val w = placed.maxOf { it.width }
+        val h = box.maxHeight
+        // The title's cap height, and from its baseline to the line's (the iPhone's 15.6 at 12 points).
+        val cap = 0.727f * titleStyle.fontSize.toPx()
+        val baselines = if (placed.size == 1) listOf(h / 2f + cap / 2) else {
+            val step = 1.3f * subStyle.fontSize.toPx()
+            val top = h / 2f + 0.5.dp.toPx() - (cap + step) / 2
+            listOf(top + cap, top + cap + step)
+        }
+        layout(w, h) {
+            placed.forEachIndexed { i, line ->
+                val base = line[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: line.height
+                line.placeRelative(if (centred.value) (w - line.width) / 2 else 0, (baselines[i] - base).roundToInt())
+            }
+        }
     }
 }
 

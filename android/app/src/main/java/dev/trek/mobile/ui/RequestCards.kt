@@ -28,7 +28,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.fragment.app.FragmentActivity
 import dev.trek.mobile.R
 import dev.trek.mobile.model.CommandRisk
@@ -192,9 +192,19 @@ internal fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean =
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(painterResource(icon), null, tint = c.ember, modifier = Modifier.size(sym(14f)))
-            Text(title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
+        // On the title's first line, as the iPhone's first-baseline row: a title that wraps (large
+        // text) keeps the mark beside its start, not between its lines. The mark grows with the
+        // text, as the iPhone's does, and sits centred on its capitals.
+        val style = TrekType.inter(15f, FontWeight.SemiBold)
+        val density = LocalDensity.current
+        val mark = with(density) { (TrekType.fit(14f) * 1.2f).toDp() }
+        val capsHalf = with(density) { (style.fontSize * 0.36f).roundToPx() }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(
+                painterResource(icon), null, tint = c.ember,
+                modifier = Modifier.size(mark).alignBy { it.measuredHeight / 2 + capsHalf },
+            )
+            Text(title, style = style, color = c.text, modifier = Modifier.alignByBaseline())
         }
         content()
     }
@@ -400,7 +410,7 @@ private fun PlanCard(item: Item, agentName: String, busy: Boolean, send: (Answer
     var all by rememberSaveable(item.id) { mutableStateOf(false) }
     var revising by rememberSaveable(item.id) { mutableStateOf(false) }
     var feedback by rememberSaveable(item.id) { mutableStateOf("") }
-    CardChrome(R.drawable.ic_checklist, "$agentName's plan", "plan-card") {
+    CardChrome(R.drawable.lucide_list_checks, "$agentName's plan", "plan-card") {
         val scroll = rememberScrollState()
         val folds = all || scroll.maxValue > 0
         Box(

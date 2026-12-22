@@ -53,7 +53,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
@@ -95,39 +98,50 @@ fun ThreadChips(
     val modelName = thread.model_label?.ifEmpty { null }
         ?: agent?.models?.firstOrNull { it.id == thread.model }?.label?.ifEmpty { null }
         ?: thread.agent.name.ifEmpty { "Model" }
-    val efforts = agent?.models?.firstOrNull { it.id == thread.model }?.efforts.orEmpty()
-    val effort = thread.effort_label?.ifEmpty { null } ?: thread.effort?.let(::effortLabel)
+    // The effort in muted words, as the iPhone's chip has it whenever the thread has one.
+    val effort = thread.effort?.let(::effortLabel)
     val access = Access.of(thread.access)
+    /** The chips at [words], as the iPhone's `ThreadSettingsBar.row(words:)`: 4 all labelled, 3 Plan an
+     *  icon, 2 access's short name too ("Accept edits"), 1 the effort left out too, 0 access an icon
+     *  (the effort back). */
+    @Composable
+    fun row(words: Int) {
+        Chip("Model: $modelName${effort?.let { ", $it effort" } ?: ""}", "chip-model", onClick = { modelOpen = true }) {
+            AgentLogo(thread.agent.logo ?: thread.agent.key, 15.dp)
+            ChipWords(modelName)
+            if (effort != null && words != 1) Text(effort, style = ChipStyle, color = c.muted, maxLines = 1)
+            Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
+        }
+        if (!onPhone) AccessChip(
+            access, if (words >= 3) access.label else if (words >= 1) access.short else null,
+            fullAccessAllowed, thread.agent.name.ifEmpty { "The agent" }, onNotice,
+        ) {
+            onPrefs(ClientMessage.SetPrefs("", access = it.wire))
+        }
+        if (!onPhone) Chip(
+            if (thread.plan) "Plan mode on" else "Plan mode off", "chip-plan", selected = thread.plan,
+            onClick = { onPrefs(ClientMessage.SetPrefs("", plan = !thread.plan)) },
+        ) {
+            Icon(painterResource(R.drawable.lucide_list_checks_semibold), null, tint = if (thread.plan) c.plan else c.muted, modifier = Modifier.requiredSize(lucide(12f)))
+            if (words >= 4) ChipWords("Plan")
+        }
+        if (canConsult) {
+            val on = consult.with.isNotEmpty()
+            Chip(if (on) "Consult: on" else "Consult", "chip-consult", selected = on, onClick = { consultOpen = true }) {
+                Icon(painterResource(R.drawable.lucide_messages_square_semibold), null, tint = if (on) c.accent else c.muted, modifier = Modifier.requiredSize(lucide(12f)))
+            }
+        }
+    }
     // The row scrolls, and a scroll clips: it reaches past its room so the chips' shadows aren't cut.
     BoxWithConstraints(Modifier.bleed(ChipBleedX, ChipBleedY).fillMaxWidth()) {
-        // Narrow: Plan loses its word and access its long name; past that the row scrolls.
-        val narrow = maxWidth - ChipBleedX * 2 < 390.dp
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = ChipBleedX + 2.dp, vertical = ChipBleedY),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Chip("Model: $modelName${effort?.let { ", $it effort" } ?: ""}", "chip-model", onClick = { modelOpen = true }) {
-                AgentLogo(thread.agent.logo ?: thread.agent.key, 15.dp)
-                ChipWords(modelName)
-                if (effort != null && efforts.size > 1 && !narrow) Text(effort, style = ChipStyle, color = c.muted, maxLines = 1)
-                Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
-            }
-            if (!onPhone) AccessChip(access, narrow, fullAccessAllowed, thread.agent.name.ifEmpty { "The agent" }, onNotice) {
-                onPrefs(ClientMessage.SetPrefs("", access = it.wire))
-            }
-            if (!onPhone) Chip(
-                if (thread.plan) "Plan mode on" else "Plan mode off", "chip-plan", selected = thread.plan,
-                onClick = { onPrefs(ClientMessage.SetPrefs("", plan = !thread.plan)) },
-            ) {
-                Icon(painterResource(R.drawable.ic_checklist), null, tint = if (thread.plan) c.plan else c.muted, modifier = Modifier.size(sym(12f)))
-                if (!narrow) ChipWords("Plan")
-            }
-            if (canConsult) {
-                val on = consult.with.isNotEmpty()
-                Chip(if (on) "Consult: on" else "Consult", "chip-consult", selected = on, onClick = { consultOpen = true }) {
-                    Icon(painterResource(R.drawable.ic_person_2_wave_2), null, tint = if (on) c.accent else c.muted, modifier = Modifier.requiredSize(sym(12f, 1.85f)))
-                }
-            }
+        // All of them in the width, never cut off at the screen's edge: the words go from the plan
+        // chip, then the access chip, then the effort, before the row has to scroll.
+        val room = maxWidth - (ChipBleedX + 2.dp) * 2
+        FirstThatFits(
+            levels = 5, room = room,
+            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = ChipBleedX + 2.dp, vertical = ChipBleedY),
+        ) { level ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { row(4 - level) }
         }
     }
     if (modelOpen) ModelPickerSheet(
@@ -136,6 +150,26 @@ fun ThreadChips(
         onEffort = { onPrefs(ClientMessage.SetPrefs("", effort = it)) }, onDismiss = { modelOpen = false },
     )
     if (consultOpen) ConsultSheet(agents, consult, onConsult, onDismiss = { consultOpen = false })
+}
+
+/**
+ * The first of [levels] contents that fits in [room] (as SwiftUI's `ViewThatFits`), else the last.
+ * Each is tried unseen; only the one picked is drawn, and read by TalkBack.
+ */
+@Composable
+private fun FirstThatFits(levels: Int, room: Dp, modifier: Modifier = Modifier, content: @Composable (Int) -> Unit) {
+    SubcomposeLayout(modifier) { cons ->
+        val loose = Constraints(maxHeight = cons.maxHeight)
+        val fits = room.roundToPx()
+        val pick = (0 until levels - 1).firstOrNull { level ->
+            subcompose("try-$level") { Box(Modifier.clearAndSetSemantics {}) { content(level) } }
+                .maxOfOrNull { it.measure(loose).width }.let { it == null || it <= fits }
+        } ?: (levels - 1)
+        val shown = subcompose("shown") { content(pick) }.map { it.measure(cons.copy(minWidth = 0)) }
+        val w = shown.maxOfOrNull { it.width } ?: 0
+        val h = shown.maxOfOrNull { it.height } ?: 0
+        layout(w.coerceAtLeast(cons.minWidth), h) { shown.forEach { it.place(0, 0) } }
+    }
 }
 
 /** Asked for each time: a theme changes the font. */
@@ -170,17 +204,18 @@ private fun Chip(description: String, tag: String, selected: Boolean = false, on
     )
 }
 
-internal fun accessIcon(a: Access) = when (a) {
-    Access.Supervised -> R.drawable.ic_hand_raised
-    Access.AcceptEdits -> R.drawable.ic_pencil_line
-    Access.Auto -> R.drawable.lucide_route
-    Access.Full -> R.drawable.ic_exclamationmark_shield
+/** The access levels' Lucide icons, as the iPhone's `TrekSymbol` (the Mac's `hand_icon`): [semibold] in a chip. */
+internal fun accessIcon(a: Access, semibold: Boolean = false) = when (a) {
+    Access.Supervised -> if (semibold) R.drawable.lucide_lock_semibold else R.drawable.lucide_lock
+    Access.AcceptEdits -> if (semibold) R.drawable.lucide_file_pen_semibold else R.drawable.lucide_file_pen
+    Access.Auto -> if (semibold) R.drawable.lucide_route_semibold else R.drawable.lucide_route
+    Access.Full -> if (semibold) R.drawable.lucide_lock_open_semibold else R.drawable.lucide_lock_open
 }
 
 /** How freely the agent acts. Full access asks the phone's owner first, and only where the computer allows it. */
 @Composable
 private fun AccessChip(
-    access: Access, narrow: Boolean, allowed: Boolean, agentName: String, onNotice: (String) -> Unit, onPick: (Access) -> Unit,
+    access: Access, label: String?, allowed: Boolean, agentName: String, onNotice: (String) -> Unit, onPick: (Access) -> Unit,
 ) {
     val c = Trek.colors
     var open by remember { mutableStateOf(false) }
@@ -188,8 +223,8 @@ private fun AccessChip(
     val scope = rememberCoroutineScope()
     Box {
         Chip("Access: ${access.label}", "chip-access", onClick = { open = true }) {
-            Icon(painterResource(accessIcon(access)), null, tint = if (access == Access.Full) c.caution else c.muted, modifier = Modifier.size(sym(12f)))
-            ChipWords(if (narrow) access.short else access.label)
+            Icon(painterResource(accessIcon(access, semibold = true)), null, tint = if (access == Access.Full) c.caution else c.muted, modifier = Modifier.requiredSize(lucide(12f)))
+            if (label != null) ChipWords(label)
             Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
         }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
@@ -203,7 +238,10 @@ private fun AccessChip(
                         }
                     },
                     leadingIcon = {
-                        Symbol(if (a == access) R.drawable.ic_checkmark else accessIcon(a), 17f, if (locked) c.muted else c.text)
+                        Icon(
+                            painterResource(if (a == access) R.drawable.ic_checkmark else accessIcon(a)), null,
+                            tint = if (locked) c.muted else c.text, modifier = Modifier.requiredSize(if (a == access) sym(15f) else lucide(15f)),
+                        )
                     },
                     enabled = !locked,
                     onClick = {
