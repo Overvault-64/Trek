@@ -158,6 +158,7 @@ ends() { # what, wanted exit, the turn's last message (JSON string contents)
   input='{"session_id":"s","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"'$3'"}'
   same "$1" "$(stop "$input")" "$2"
 }
+export TREK_STOP_HOOK_NAMES= # no names but the ones a case gives: not whatever git calls whoever runs this
 ends "queued behind another build is sent back" 2 "Tests are queued behind the load check; I will pick up when they report."
 has "with how to wait" "$(cat "$WORK/said")" 'Wait in the foreground, in this same turn, in steps of about a minute: `timeout 80 gh pr checks <n> --watch --interval 20`'
 ends "waiting for the check is sent back" 2 "Waiting for the check to finish."
@@ -167,7 +168,21 @@ ends "a merge still to come is no merge" 2 "Waiting for the checks. Once #12 is 
 ends "nor is one that can happen" 2 "Waiting for the checks; once they pass it can be merged into main."
 ends "a finished merge ends the turn" 0 "---\\n**Done:** PR #300 is green and merged.\\n**Still to do:** Nothing"
 ends "and one with a build still running elsewhere" 0 "PR #300 is merged into main. The nightly is still waiting for a build runner, which is not this thread's to sit out."
-ends "a question for Toby ends the turn" 0 "The beta is built. Waiting for your go, Toby, before the stable release run."
+ends "a question for the person ends the turn" 0 "The beta is built. Waiting for your go before the stable release run."
+ends "so does one left to the maintainer" 0 "The fix is pushed. Still waiting for the checks, which only the maintainer can rerun."
+named="Robin decides on the release; still waiting for the checks."
+ends "a name the hook was never given is nobody's" 2 "$named"
+TREK_STOP_HOOK_NAMES="Sam, Robin"
+ends "a name it was given ends the turn" 0 "$named"
+TREK_STOP_HOOK_NAMES="Will"
+ends "a name is no everyday word" 2 "One watcher remains, and it will notify me when the tests finish."
+ends "but is the name as written" 0 "Will decides on the release; still waiting for the checks."
+unset TREK_STOP_HOOK_NAMES
+git init -q "$WORK/person" && git -C "$WORK/person" config user.name "Robin Vale"
+person=$("$python" -I -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$WORK/person")
+same "and so does the first name git has for the person" "$(stop '{"cwd":'"$person"',"last_assistant_message":"'"$named"'"}')" 0
+same "but not another's" "$(stop '{"cwd":'"$person"',"last_assistant_message":"Vale Street decides; still waiting for the checks."}')" 2
+export TREK_STOP_HOOK_NAMES=
 ends "so does a named blocker" 0 "Blocked on the macOS runners: none has picked the job up in 40 minutes. Still waiting for the checks."
 ends "and a report with no wait in it" 0 "I started the thread; I will report when it is done."
 same "a stop already sent back once is let go" "$(stop '{"last_assistant_message":"Waiting for the check to finish.","stop_hook_active":true}')" 0
@@ -179,6 +194,83 @@ printf '%s\n' '{"type":"user","message":{"content":"go"}}' \
 transcript=$("$python" -I -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$WORK/transcript.jsonl")
 input='{"hook_event_name":"Stop","transcript_path":'$transcript'}'
 same "without the field, the transcript's last message is read" "$(stop "$input")" 2
+
+# One wait has one owner: a session whose own helper sits the wait out may stop, when its ending
+# says so and its transcript shows that helper still out. `session` writes a transcript from the
+# lines named; `stops` is the hook's exit for an ending in that session.
+thread=11111111-2222-3333-4444-555555555555
+session() {
+  : > "$WORK/session.jsonl"
+  for line in "$@"; do
+    case "$line" in
+      start) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_start","name":"mcp__trek-orchestrate__start_thread","input":{"title":"Fix","prompt":"Fix it and wait for the checks."}}]}}' \
+        '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_start","content":[{"type":"text","text":"{\n  \"id\": \"'$thread'\",\n  \"status\": \"working\"\n}"}]}]}}' ;;
+      refused) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_start","name":"mcp__trek-orchestrate__start_thread","input":{"prompt":"Fix it."}}]}}' \
+        '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_start","is_error":true,"content":"4 sub-agents are running already (\"id\": \"'$thread'\")"}]}}' ;;
+      finished) printf '%s\n' '{"type":"user","message":{"content":"[Trek] Thread \u201cFix\u201d (Opus, thread '$thread') finished:\n\nPR #12 is green.\n\nCall read_thread for its full answer."}}' ;;
+      failed) printf '%s\n' '{"type":"user","message":{"content":"[Trek] Thread \u201cFix\u201d (Opus, thread '$thread') failed: the agent stopped."}}' ;;
+      finished-meanwhile) printf '%s\n' '{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":[{"type":"text","text":"[Trek] Thread \u201cFix\u201d (Opus, thread '$thread') finished:\n\nPR #12 is green."}]}}' ;;
+      again) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_again","name":"mcp__trek-orchestrate__send_to_thread","input":{"id":"'$thread'","prompt":"One more fix, then wait for the checks."}}]}}' \
+        '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_again","content":"Sent."}]}}' ;;
+      again-refused) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_again","name":"mcp__trek-orchestrate__send_to_thread","input":{"id":"'$thread'","prompt":"One more fix."}}]}}' \
+        '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_again","is_error":true,"content":"Its worktree folder is gone."}]}}' ;;
+      agent-ended) printf '%s\n' '{"type":"attachment","attachment":{"type":"task_status","taskId":"a1b2c3d4e5","status":"completed"}}' ;;
+      agent-done-meanwhile) printf '%s\n' '{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"<task-notification>\n<task-id>a1b2c3d4e5</task-id>\n<status>completed</status>\n</task-notification>"}}' ;;
+      agent) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_agent","name":"Agent","input":{"description":"Fix","prompt":"Fix it and wait for the checks."}}]}}' \
+        '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_agent","content":[{"type":"text","text":"Async agent launched successfully.\nagentId: a1b2c3d4e5\nThe agent is working in the background."}]}]}}' ;;
+      agent-done) printf '%s\n' '{"type":"user","message":{"content":"<task-notification>\n<task-id>a1b2c3d4e5</task-id>\n<status>completed</status>\n<summary>Agent \"Fix\" finished</summary>\n</task-notification>"}}' ;;
+      agent-again) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_message","name":"SendMessage","input":{"to":"a1b2c3d4e5","message":"One more fix."}}]}}' ;;
+      waited) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_waited","name":"Agent","input":{"description":"Review","prompt":"Review the diff.","run_in_background":false}}]}}' \
+        '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_waited","content":[{"type":"text","text":"Nothing found. agentId: f6e7d8c9b0, should a background check follow."}]}]}}' ;;
+      theirs) printf '%s\n' '{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"tool_use","id":"toolu_theirs","name":"Agent","input":{"prompt":"Watch the checks."}}]}}' \
+        '{"type":"user","isSidechain":true,"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_theirs","content":"Async agent launched successfully.\nagentId: 0f0f0f0f0f\nThe agent is working in the background."}]}}' ;;
+      cut) printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_cut","name":"mcp__trek-orchestrate__start_th' ;;
+    esac >> "$WORK/session.jsonl"
+  done
+}
+stops() { # what, wanted exit, the turn's last message, in the session last written
+  input='{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"'$3'","transcript_path":'$("$python" -I -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$WORK/session.jsonl")'}'
+  same "$1" "$(stop "$input")" "$2"
+}
+theirs="The worker thread is waiting for the checks on #12. Its finish notice starts my next turn."
+session start
+stops "a wait the session's own thread sits out ends the turn" 0 "$theirs"
+stops "and one in the recap" 0 "---\\n**Done** The thread opened #12.\\n**Still to do** The thread is waiting for CI on #12, then I merge.\\n\\n$(printf 'detail %.0s' $(seq 1 400))"
+stops "but not a wait that names no helper" 2 "Waiting for the check to finish."
+stops "nor a watcher's, with a thread out on other work" 2 "Stopped my duplicate watcher. One remains, and it will notify me when the tests finish."
+stops "nor two waits with a helper on one" 2 "The worker thread is waiting for CI on #12. I am waiting for the local build of #13."
+stops "nor the session's own, called this thread" 2 "Waiting for the checks on #13; nothing else in this thread until then."
+has "and the way out for a helper's wait is said" "$(cat "$WORK/said")" "If a sub-agent or thread you started is sitting this wait out"
+session start finished
+stops "a thread that has reported back holds no wait" 2 "$theirs"
+session start finished-meanwhile
+stops "nor one whose notice came during a turn" 2 "$theirs"
+session start failed
+stops "nor one that failed" 2 "$theirs"
+session start finished again
+stops "until it is sent more work" 0 "$theirs"
+session start finished again-refused
+stops "that it took" 2 "$theirs"
+session refused
+stops "a thread that never started holds none" 2 "$theirs"
+session agent
+stops "a background sub-agent's wait ends the turn" 0 "The sub-agent is waiting for CI on #12 and reports when it is green."
+session agent agent-done
+stops "not once it has reported back" 2 "The sub-agent is waiting for CI on #12 and reports when it is green."
+session agent agent-ended
+stops "nor once its task has ended" 2 "The sub-agent is waiting for CI on #12 and reports when it is green."
+session agent agent-done-meanwhile
+stops "nor once its notice came during a turn" 2 "The sub-agent is waiting for CI on #12 and reports when it is green."
+session agent agent-done agent-again
+stops "but again once it is sent more work" 0 "The sub-agent is waiting for CI on #12 and reports when it is green."
+session waited
+stops "a sub-agent that was waited for is not out" 2 "The sub-agent is waiting for CI on #12 and reports when it is green."
+session theirs
+stops "nor is a sub-agent's own helper this session's" 2 "The sub-agent is waiting for CI on #12 and reports when it is green."
+session cut start
+stops "a cut line in the transcript is passed over" 0 "$theirs"
+same "the words with no transcript to show a helper are sent back" "$(stop '{"last_assistant_message":"The worker thread is waiting for the checks on #12.","stop_hook_active":false}')" 2
+same "and so with a transcript that can't be read" "$(stop '{"last_assistant_message":"The worker thread is waiting for the checks on #12.","transcript_path":"'"$WORK"'/none.jsonl"}')" 2
 "$python" -I -c 'import json, sys; hooks = json.load(open(sys.argv[1]))["hooks"]; assert list(hooks) == ["Stop"] and "script/hooks/claude-stop.py" in hooks["Stop"][0]["hooks"][0]["command"]' "$ROOT/.claude/settings.json" 2>/dev/null
 same "the project's settings register this hook and nothing else" "$?" 0
 if python3 -I -c '' 2>/dev/null; then
