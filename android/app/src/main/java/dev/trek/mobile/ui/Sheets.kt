@@ -4,13 +4,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -24,11 +21,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.theme.Trek
@@ -47,15 +46,19 @@ internal val SheetGap = 8.dp
 fun FullSheet(state: SheetState, onDismiss: () -> Unit, color: Color, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val dim = dimming()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val high = maxHeight - statusBar - SheetGap
-        ModalBottomSheet(
-            onDismissRequest = onDismiss, sheetState = state, containerColor = color, dragHandle = null, contentWindowInsets = { WindowInsets(0) },
-            shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp), scrimColor = Color.Black.copy(alpha = dim),
-        ) {
-            Box(modifier.fillMaxWidth().height(high).consumeWindowInsets(WindowInsets.statusBars), content = content)
-        }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = state, containerColor = color, dragHandle = null, contentWindowInsets = { WindowInsets(0) },
+        shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp), scrimColor = Color.Black.copy(alpha = dim),
+    ) {
+        Box(modifier.fillMaxWidth().below(statusBar + SheetGap).consumeWindowInsets(WindowInsets.statusBars), content = content)
     }
+}
+
+/** All the height there is but [gap]: over the keyboard too, where a set height would push the sheet's top under the status bar. */
+private fun Modifier.below(gap: Dp) = layout { measurable, constraints ->
+    val high = (constraints.maxHeight - gap.roundToPx()).coerceAtLeast(0)
+    val sheet = measurable.measure(constraints.copy(minHeight = high, maxHeight = high))
+    layout(sheet.width, high) { sheet.place(0, 0) }
 }
 
 /** A sheet's bar: Cancel, its title, and the one thing it does. */
