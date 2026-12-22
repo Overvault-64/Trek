@@ -6,6 +6,7 @@ import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.Fingerprint
 import dev.trek.mobile.net.PairingLink
 import dev.trek.mobile.demo.DemoHost
+import dev.trek.mobile.demo.DemoStage
 import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
@@ -79,7 +80,7 @@ data class HostUi(
     val kind: MachineKind get() = MachineKind.of(platform)
     val connected: Boolean get() = state is ConnectionState.Connected
     /** It should be there and isn't. The demo coming up is neither. */
-    val isAway: Boolean get() = !connected && state != ConnectionState.Stopped && !(hostId == DemoHost.ID && state is ConnectionState.Searching)
+    val isAway: Boolean get() = !connected && state != ConnectionState.Stopped && !(hostId == DemoHost.ID && version == null)
     /** It answers, but its owner hasn't let this phone in yet. */
     val notLetIn: Boolean get() = state is ConnectionState.Refused
     val encrypted: Boolean get() = transport.isEncrypted
@@ -768,12 +769,20 @@ class AppModel(
 
     /**
      * Shows the demo: a pretend computer with invented threads, as on the iPhone. It stays on
-     * across launches until a computer is paired or the user leaves it.
+     * across launches until a computer is paired or the user leaves it. For pictures and tests it
+     * can be quiet or empty, or have a Windows computer beside it.
      */
-    fun startDemo() {
+    fun startDemo(stage: DemoStage = DemoStage.BUSY, second: Boolean = false) {
         if (connections.containsKey(DemoHost.ID)) return
         demoFlag.on = true
-        val hostId = DemoHost.ID
+        connectDemo(DemoHost.ID, DemoHost.NAME, "macos", stage)
+        if (second) connectDemo(DemoHost.PC, DemoHost.PC_NAME, "windows", stage)
+    }
+
+    /** For pictures and tests: how the demo's connection stands, once it has come up. */
+    internal fun setDemoState(state: ConnectionState) = setHost(DemoHost.ID) { it.copy(state = state) }
+
+    private fun connectDemo(hostId: String, name: String, platform: String, stage: DemoStage) {
         lateinit var link: DemoHost
         fun current() = connections[hostId] === link
         link = DemoHost(scope, object : TrekConnection.Listener {
@@ -790,12 +799,12 @@ class AppModel(
             override fun onMessage(message: ServerMessage) {
                 if (current()) received(hostId, message)
             }
-        })
+        }, hostId, name, stage)
         connections[hostId] = link
         _ui.update { s ->
             s.copy(
                 hosts = s.hosts.filter { it.hostId != hostId } +
-                    HostUi(hostId, DemoHost.NAME, ConnectionState.Searching("Connecting…"), Transport.Plain, DemoHost.ADDRESS),
+                    HostUi(hostId, name, ConnectionState.Searching("Connecting…"), Transport.Plain, DemoHost.ADDRESS, platform = platform),
                 demo = true,
             )
         }
@@ -807,6 +816,7 @@ class AppModel(
         demoFlag.on = false
         if (connections[DemoHost.ID] == null && !_ui.value.demo) return
         forget(DemoHost.ID)
+        forget(DemoHost.PC)
         _ui.update { it.copy(demo = false) }
     }
 
