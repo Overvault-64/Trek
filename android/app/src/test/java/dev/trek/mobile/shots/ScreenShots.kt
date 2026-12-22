@@ -71,7 +71,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("newthread-access", Tab.Threads, listOf(Screen.NewThread)),
             Triple("newthread-project-menu", Tab.Threads, listOf(Screen.NewThread)),
             Triple("newthread-study-menu", Tab.Threads, listOf(Screen.NewThread)),
-            Triple("newthread-study", Tab.Threads, listOf(Screen.NewStudy("learn"))),
+            Triple("newthread-study", Tab.Threads, listOf(Screen.NewStudy("learn", DemoHost.ID))),
             Triple("note", Tab.Notes, listOf(Screen.Note(DemoHost.ID, "n-1"))),
             Triple("approval", Tab.Threads, thread("t-flaky")),
             Triple("question", Tab.Threads, thread("t-ratelimit")),
