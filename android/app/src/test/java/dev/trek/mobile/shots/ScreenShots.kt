@@ -15,6 +15,7 @@ import dev.trek.mobile.demo.DemoCards
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppearanceKey
+import dev.trek.mobile.model.ArtPiece
 import dev.trek.mobile.model.MapPrefs
 import dev.trek.mobile.model.SharingRecipient
 import dev.trek.mobile.phone.PhoneModels
@@ -63,6 +64,22 @@ class ScreenShots(private val name: String, private val mode: String) {
         fun cases() = screens.flatMap { (name) -> listOf(arrayOf<Any>(name, "light"), arrayOf<Any>(name, "dark")) }
 
         private fun thread(id: String) = listOf(Screen.Thread("${DemoHost.ID}:$id"))
+
+        /**
+         * The themes, and (only with `TREK_SHOTS=all`: they're many) each text size and piece of art,
+         * on the screens the iPhone's pictures of them show. By name, what Settings › Appearance has.
+         */
+        private val drawn: Map<String, Map<String, String>> = buildMap {
+            for (look in listOf("console", "journal", "alpenglow")) for (on in listOf("page", "thread", "threads")) {
+                put("appearance-look-$look-$on", mapOf(AppearanceKey.TREK_THEME to look))
+            }
+            if (System.getenv("TREK_SHOTS") == "all") {
+                for (size in listOf("small", "medium", "xLarge", "xxLarge")) for (on in listOf("thread", "threads")) {
+                    put("appearance-text-$size-$on", mapOf(AppearanceKey.TEXT_SIZE to size))
+                }
+                for (art in ArtPiece.all) put("appearance-art-${art.spec.substringAfterLast(':').substringAfterLast('/')}", mapOf(AppearanceKey.BACKGROUND to art.spec))
+            }
+        }
 
         /** Name, tab, and the screens pushed over it. */
         val screens: List<Triple<String, Tab, List<Screen>>> = listOf(
@@ -135,11 +152,9 @@ class ScreenShots(private val name: String, private val mode: String) {
             phone("phone-chatgpt", place(Places.CHATGPT)),
             Triple("sharing", Tab.Threads, thread("t-wrap")),
             Triple("sharing-phone", Tab.Threads, emptyList()),
-            Triple("look-console", Tab.Threads, emptyList()),
-            Triple("look-journal", Tab.Threads, thread("t-markdown")),
-            Triple("look-alpenglow", Tab.Threads, emptyList()),
-            Triple("look-alpenglow-thread", Tab.Threads, thread("t-markdown")),
-        )
+        ) + drawn.map { (name, _) ->
+            Triple(name, if (name.endsWith("-page")) Tab.Settings else Tab.Threads, when { name.endsWith("-page") -> listOf(place(Places.APPEARANCE)); name.endsWith("-thread") -> thread("t-flaky"); else -> emptyList() })
+        }
 
         private fun connections(name: String, vararg pages: Screen.Place) =
             Triple(name, Tab.Settings, listOf(place(Places.CONNECTIONS)) + pages)
@@ -191,11 +206,7 @@ class ScreenShots(private val name: String, private val mode: String) {
         /** What Settings › Appearance has, for the screens that show it. */
         private val settings: Map<String, Map<String, String>> = mapOf(
             "appearance-own" to mapOf(AppearanceKey.BACKGROUND to "builtin:dawn", AppearanceKey.TEXT_SIZE to "xLarge"),
-            "look-console" to mapOf(AppearanceKey.TREK_THEME to "console"),
-            "look-journal" to mapOf(AppearanceKey.TREK_THEME to "journal"),
-            "look-alpenglow" to mapOf(AppearanceKey.TREK_THEME to "alpenglow", AppearanceKey.BACKGROUND to "builtin:paintings/matterhorn"),
-            "look-alpenglow-thread" to mapOf(AppearanceKey.TREK_THEME to "alpenglow", AppearanceKey.BACKGROUND to "builtin:paintings/matterhorn"),
-        )
+        ) + drawn
 
         private fun ComposeContentTestRule.end() {
             waitForIdle()
