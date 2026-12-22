@@ -2422,7 +2422,11 @@ impl Composer {
             }
         }
         if effect.count_down {
-            self.count_down(window, cx);
+            if self.may_send_said(window) {
+                self.count_down(window, cx);
+            } else {
+                self.voice.step(voice::Event::Cancel);
+            }
         }
         if effect.send {
             let input = self.input.clone();
@@ -2447,10 +2451,22 @@ impl Composer {
         cx.notify();
     }
 
+    /// "Send it" may send here: someone is looking, and it isn't an older message being changed,
+    /// which would take the conversation back to it.
+    fn may_send_said(&self, window: &Window) -> bool {
+        (window.is_window_active() || crate::mascot::force_active())
+            && self.editing.is_none()
+            && self.queue_edit.is_none()
+    }
+
     /// "Send it" was said: the message goes in a moment (`voice::SENDING`), unless it's stopped
     /// or changed first.
     fn count_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (take, text) = (self.voice.take, self.input.read(cx).value());
+        let now = |c: &Self, cx: &App| {
+            let s = c.input.read(cx);
+            (s.value(), s.selected_range())
+        };
+        let (take, before) = (self.voice.take, now(self, cx));
         // With reduced motion the row counts in words: drawn again for its last second.
         if crate::motion::reduced(cx) {
             self.voice_tasks.push(cx.spawn(async move |this, cx| {
@@ -2463,10 +2479,12 @@ impl Composer {
             .push(cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(voice::SENDING).await;
                 let _ = this.update_in(cx, |c, window, cx| {
+                    // The words belong to the thread they were said in.
+                    c.follow_route(window, cx);
                     if c.voice.take != take || c.voice.phase != voice::Phase::Sending {
                         return;
                     }
-                    let same = c.input.read(cx).value() == text;
+                    let same = now(c, cx) == before && c.may_send_said(window);
                     c.voice_step(
                         if same {
                             voice::Event::SendingOver
@@ -2665,7 +2683,7 @@ impl Composer {
             let s = self.input.read(cx);
             (s.value().to_string(), s.cursor())
         };
-        self.voice.sends = true;
+        self.voice.sends = self.editing.is_none() && self.queue_edit.is_none();
         self.voice_step(
             voice::Event::Started {
                 live,
@@ -2877,9 +2895,9 @@ impl Composer {
                 return;
             };
             let heard = voice::spaced(&value, at, heard);
-            let from = s.selected_range().start;
+            // At the caret, which is either end of a selection: what's selected stays.
             s.insert(heard.clone(), window, cx);
-            s.set_selected_range(from..from + heard.len(), cx);
+            s.set_selected_range(at..at + heard.len(), cx);
             s.replace(text, window, cx);
         });
         self.focus(window, cx);
@@ -5833,7 +5851,7 @@ impl Render for Composer {
             .when_some(missing, |el, (wt, id)| el.child(self.missing_worktree(&wt, id, cx)))
             .children(self.edit_banner(cx))
             .children(self.attachment_strip(cx))
-            .child(div().px(px(if self.voice.active() { look::PAD } else { look::PAD - look::INPUT_INSET })).pt(px(if is_draft || session || !self.outbox.is_empty() || self.editing.is_some() { look::PAD - 7. } else { 2. })).text_size(rems(look::TEXT)).when(self.voice.active(), |el| el.pb(px(6.))).when(self.voice.phase == voice::Phase::Sending, |el| el.pb(px(2.))).map(|el| if self.voice.active() { el.child(self.voice_preview(window, cx)) } else { el.relative().when_some(crate::themes::look(cx).prompt.clone(), |el, mark| el.pl(px(look::PROMPT)).child(look::prompt_mark(mark, if is_draft || session || !self.outbox.is_empty() || self.editing.is_some() { look::PAD - 7. } else { 2. }, cx))).child(Textarea::new(&self.input).aria_label("Message").appearance(false).text_size(rems(look::TEXT)).token(|token, _, cx| {
+            .child(div().id("composer-text").test_support().when(self.voice.phase == voice::Phase::Sending, |el| el.capture_any_mouse_down(cx.listener(|this, _, window, cx| this.voice_step(voice::Event::Cancel, window, cx)))).px(px(if self.voice.active() { look::PAD } else { look::PAD - look::INPUT_INSET })).pt(px(if is_draft || session || !self.outbox.is_empty() || self.editing.is_some() { look::PAD - 7. } else { 2. })).text_size(rems(look::TEXT)).when(self.voice.active(), |el| el.pb(px(6.))).when(self.voice.phase == voice::Phase::Sending, |el| el.pb(px(2.))).map(|el| if self.voice.active() { el.child(self.voice_preview(window, cx)) } else { el.relative().when_some(crate::themes::look(cx).prompt.clone(), |el, mark| el.pl(px(look::PROMPT)).child(look::prompt_mark(mark, if is_draft || session || !self.outbox.is_empty() || self.editing.is_some() { look::PAD - 7. } else { 2. }, cx))).child(Textarea::new(&self.input).aria_label("Message").appearance(false).text_size(rems(look::TEXT)).token(|token, _, cx| {
                 // An accepted `/` command or skill: plain blue text, no pill.
                 div().text_color(crate::palette::token(cx)).child(token.token().label().clone())
             }).on_paste({

@@ -72,7 +72,7 @@ fn rest(writer: &[Word], heard: &[Word], pairs: &[(usize, usize)]) -> Vec<Word> 
 }
 
 /// Which words of `a` and `b` are the same, in order: as few changes between them as can be.
-fn align(a: &[Word], b: &[Word]) -> Vec<(usize, usize)> {
+pub(crate) fn align(a: &[Word], b: &[Word]) -> Vec<(usize, usize)> {
     let (x, y): (Vec<String>, Vec<String>) = (
         a.iter().map(|w| plain(&w.text)).collect(),
         b.iter().map(|w| plain(&w.text)).collect(),

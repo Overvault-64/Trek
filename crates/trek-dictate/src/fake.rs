@@ -370,7 +370,7 @@ mod tests {
         crate::ensure_permission(reply);
         assert_eq!(answer.try_recv().unwrap(), Err(NONE_HERE.to_string()));
         let (heard, _) = async_channel::unbounded();
-        assert!(crate::start(heard).is_err());
+        assert!(crate::start(heard, Default::default()).is_err());
         assert_eq!(crate::mic_access(), Access::Unavailable);
     }
 
@@ -383,7 +383,7 @@ mod tests {
         assert_eq!(answer.try_recv().unwrap(), Ok(()));
         assert!(fake.mic_open(), "allowed: the mic is open for the take");
         let (heard, results) = async_channel::unbounded();
-        let mut take = crate::start(heard).unwrap();
+        let mut take = crate::start(heard, Default::default()).unwrap();
         assert!(take.live() && fake.listening());
         fake.set_level(0.5);
         assert_eq!(take.level(), 0.5);
@@ -450,7 +450,10 @@ mod tests {
         assert!(!fake.mic_open());
         fake.fail_start("Busy.");
         let (heard, _) = async_channel::unbounded();
-        assert_eq!(crate::start(heard).err(), Some("Busy.".into()));
+        assert_eq!(
+            crate::start(heard, Default::default()).err(),
+            Some("Busy.".into())
+        );
         fake.unavailable("Not here.");
         assert!(!crate::available());
         // Dropping the fake puts things back as they were: no dictation.

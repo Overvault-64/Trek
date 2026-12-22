@@ -5,10 +5,12 @@
 //! "send it".
 //!
 //! Rules, not a model, so it takes no time, works on every computer, and can't add anything: a
-//! word that comes out was said, or is a name of the project's that was (`nothing_is_added`). It
-//! would rather leave a take as it was said than guess. A command counts only said by itself,
-//! with a pause or a stop either side; "don't send it" and "add a new line" are words like any
-//! others. The raw words are kept beside the written ones, and undo brings them back.
+//! word that comes out was said, or is a name of the project's that was, and what's left out is
+//! only hesitation, what was taken back and what was asked for (`nothing_is_added`). It would
+//! rather leave a take as it was said than guess. A command counts only said by itself, with a
+//! pause or a stop either side; "don't send it" and "add a new line" are words like any others.
+//! "Send it" starts an agent, so it's held to more (`sends_from`). The raw words are kept beside
+//! the written ones, and undo brings them back.
 //!
 //! The rules know English. A take in another language goes in as its recognizer wrote it.
 
@@ -21,7 +23,8 @@ use crate::said::Said;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Written {
     pub text: String,
-    /// The take ended with "send it", said by itself: the message is to go.
+    /// The take ended with "send it", said by itself, or was only that (then `text` is empty):
+    /// the message is to go.
     pub send: bool,
 }
 
@@ -52,6 +55,10 @@ struct Tok {
 impl Tok {
     fn low(&self) -> String {
         plain(&self.core)
+    }
+    /// As it's spelled, whatever its capitals: "it's" and "its" are two words.
+    fn spelled(&self) -> String {
+        self.core.to_lowercase().replace('’', "'")
     }
     fn stops(&self) -> bool {
         self.marks.contains(['?', '!', ':']) || self.marks.contains('.') && !self.shortened()
@@ -87,20 +94,28 @@ fn write_as(said: &Said, names: &Names, sends: bool) -> Written {
         };
     }
     let mut toks = split(said);
+    // Looked for in the words as they were heard, before any is left out.
+    let send = sends.then(|| sends_from(&toks)).flatten();
+    if let Some(from) = send {
+        toks.truncate(from);
+    }
     if toks.is_empty() {
-        return Written::default();
+        return Written {
+            send: send.is_some(),
+            ..Default::default()
+        };
     }
     code(&mut toks, names);
     name(&mut toks, names);
     fillers(&mut toks);
     again(&mut toks);
-    let send = commands(&mut toks, sends);
+    commands(&mut toks);
     corrections(&mut toks, names);
     numbered(&mut toks);
     finish(&mut toks);
     Written {
         text: join(&toks),
-        send,
+        send: send.is_some(),
     }
 }
 
@@ -546,7 +561,7 @@ fn again(toks: &mut Vec<Tok>) {
     // Right twice in a row ("turn it on on startup", "what this is is a race"): a stutter only
     // with a comma or a pause between.
     const TWICE: &[&str] = &["is", "in", "on", "to", "of", "at", "for", "with"];
-    let mut words = lows(toks);
+    let mut words: Vec<String> = toks.iter().map(Tok::spelled).collect();
     let mut i = 0;
     while i + 1 < toks.len() {
         let halted = toks[i].marked() || toks[i + 1].pause.is_some_and(|p| p >= APART);
@@ -601,11 +616,10 @@ enum Command {
     Scratch,
     ScratchAll,
     List(bool),
-    Send,
 }
 
 /// What a phrase said by itself asks for. Only ways of saying it that can't be meant for the
-/// agent: "delete that" and "make it a list" may be about the work.
+/// agent: "delete that", "scratch everything" and "make it a list" may be about the work.
 fn command(words: &[String]) -> Option<Command> {
     let said: Vec<&str> = words
         .iter()
@@ -631,9 +645,7 @@ fn command(words: &[String]) -> Option<Command> {
         | "scratch that last bit"
         | "scratch the last bit"
         | "scratch the last sentence" => Command::Scratch,
-        "scratch all that" | "scratch all of that" | "scratch everything" | "scratch it all" => {
-            Command::ScratchAll
-        }
+        "scratch all that" | "scratch all of that" => Command::ScratchAll,
         "make that a list"
         | "make this a list"
         | "turn that into a list"
@@ -644,15 +656,93 @@ fn command(words: &[String]) -> Option<Command> {
         "make that a numbered list" | "turn that into a numbered list" | "number that list" => {
             Command::List(true)
         }
-        "send it" | "send that" | "send this" | "send the message" | "send message" => {
-            Command::Send
-        }
         _ => return None,
     })
 }
 
-/// Do what's asked in the take, in order; whether it ends with "send it" (where `sends`).
-fn commands(toks: &mut Vec<Tok>, sends: bool) -> bool {
+/// Where "send it" starts, when the take ends by asking for it. A message starts an agent, which
+/// can run commands, so this would rather miss one: the bare words, after a pause and a sentence
+/// that's finished and holds nothing back, or the bare words and nothing else. Where pauses aren't
+/// known only the second can be told.
+fn sends_from(toks: &[Tok]) -> Option<usize> {
+    let n = [2, 3].into_iter().find(|n| {
+        toks.len() >= *n
+            && is(
+                &lows(&toks[toks.len() - n..]).join(" "),
+                &["send it", "send message", "send the message"],
+            )
+    })?;
+    let from = toks.len() - n;
+    let (before, asked) = toks.split_at(from);
+    let (last, rest) = asked.split_last()?;
+    let halts = |t: &Tok| t.pause.is_some_and(|p| p >= APART);
+    let bare = is(&last.marks, &["", ".", "!"])
+        && !rest.iter().any(Tok::marked)
+        && !asked[1..].iter().any(halts)
+        && asked.iter().all(|t| t.open.is_empty());
+    (bare && (from == 0 || halts(&asked[0]) && finished(before))).then_some(from)
+}
+
+/// Whether what's typed already may go when a take is only "send it": it needs no full stop, but
+/// "Draft it and" and "write it but don't" go on into the words.
+pub fn may_send(typed: &str) -> bool {
+    let toks = split(&typed.into());
+    toks.last()
+        .is_some_and(|t| is(&t.marks, &["", ".", "!", "?"]))
+        && !holds_back(&toks)
+}
+
+/// The last sentence is over, and holds nothing back.
+fn finished(toks: &[Tok]) -> bool {
+    let Some(last) = toks.last().filter(|t| t.stops() && !t.marks.contains(':')) else {
+        return false;
+    };
+    let from = sentence(toks, toks.len() - 1);
+    // "Rerun the checks. Okay. … Send it": what's to go is the sentence before.
+    const POLITE: &[&str] = &[
+        "okay", "ok", "alright", "right", "yes", "yeah", "good", "great", "thanks", "please",
+        "now", "so", "um", "uh",
+    ];
+    if toks[from..].iter().all(|t| is(&t.low(), POLITE)) {
+        return finished(&toks[..from]);
+    }
+    !last.marks.contains('…') && !holds_back(toks)
+}
+
+/// The last sentence says not to, or not yet, or goes on into what comes next: "don't", "before
+/// you", "ask me first", "and", "press".
+fn holds_back(toks: &[Tok]) -> bool {
+    const HOLDS: &[&str] = &[
+        "not", "never", "no", "nor", "neither", "nothing", "without", "cannot", "dont", "wont",
+        "cant", "isnt", "stop", "hold", "wait", "before", "until", "till", "unless", "when",
+        "whenever", "once", "after", "if",
+    ];
+    const ASKS: &[[&str; 2]] = &[["ask", "me"], ["let", "me"], ["check", "with"]];
+    const INTO: &[&str] = &[
+        "say", "says", "said", "saying", "called", "reads", "read", "titled", "labeled",
+        "labelled", "named", "do", "does", "did", "just", "lets", "be", "to", "press", "click",
+        "tap", "hit", "type", "select", "choose", "pick", "then", "please",
+    ];
+    let Some(end) = toks.len().checked_sub(1) else {
+        return true;
+    };
+    let said: Vec<&Tok> = toks[sentence(toks, end)..]
+        .iter()
+        .filter(|t| !is(&t.low(), FILLERS))
+        .collect();
+    let words: Vec<String> = said.iter().map(|t| t.low()).collect();
+    let Some(last) = words.last() else {
+        return true;
+    };
+    is(last, DANGLING)
+        || is(last, INTO)
+        || words.iter().any(|w| is(w, HOLDS))
+        || said.iter().any(|t| t.spelled().ends_with("n't"))
+        || words.windows(2).any(|w| ASKS.iter().any(|a| w == a))
+}
+
+/// Do what's asked in the take, in order.
+fn commands(toks: &mut Vec<Tok>) {
     let mut i = 0;
     while i < toks.len() {
         if !apart(toks, i) || leads_on(toks, i) {
@@ -675,13 +765,6 @@ fn commands(toks: &mut Vec<Tok>, sends: bool) -> bool {
             continue;
         }
         match what {
-            Command::Send if sends && end == toks.len() && i > 0 => {
-                toks.truncate(i);
-                settle(toks);
-                return true;
-            }
-            // By itself, or with more after it, it's for the agent.
-            Command::Send => i = end,
             Command::Line | Command::Paragraph => {
                 let brk = if matches!(what, Command::Line) {
                     Break::Line
@@ -737,7 +820,6 @@ fn commands(toks: &mut Vec<Tok>, sends: bool) -> bool {
             },
         }
     }
-    false
 }
 
 /// A command may start or end at `i`: a pause there, or a stop where pauses aren't known. A
@@ -751,8 +833,8 @@ fn apart(toks: &[Tok], i: usize) -> bool {
     }
 }
 
-/// The words before `i` go on into it, pause or none: "but don't … send it", "the button should
-/// say … send message", "it's on the … next line".
+/// The words before `i` go on into it, pause or none: "but don't … scratch that", "the button
+/// should say … new line", "it's on the … next line".
 fn leads_on(toks: &[Tok], i: usize) -> bool {
     const INTO: &[&str] = &[
         "dont", "not", "never", "cant", "cannot", "wont", "didnt", "doesnt", "shouldnt", "say",
@@ -764,19 +846,9 @@ fn leads_on(toks: &[Tok], i: usize) -> bool {
         return false;
     };
     let low = before.low();
-    // "Like that … scratch that", "do it … send it" with a comma or a long wait are ended.
-    let ended = is(&low, &["that", "it", "you", "well", "do"])
-        && (before.marked() || toks.get(i).is_some_and(|t| t.pause >= Some(2. * APART)));
+    // "Like that … scratch that", "do it, … new line" are ended.
+    let ended = is(&low, &["that", "it", "you", "well", "do"]) && before.marked();
     !ended && low != "that" && (is(&low, UNFINISHED) || is(&low, INTO))
-}
-
-/// The text ends here now: with a stop, not a comma.
-fn settle(toks: &mut [Tok]) {
-    if let Some(last) = toks.last_mut()
-        && last.marks == ","
-    {
-        last.marks = ".".into();
-    }
 }
 
 /// The sentence before `i` as a list: "We need a faster start, better names, and fewer clicks".
@@ -961,6 +1033,14 @@ fn corrections(toks: &mut Vec<Tok>, names: &Names) {
         let x = sentence(toks, m - 1);
         // "I tried again. No, it still crashes": a "no" after a full stop mostly answers.
         let answers = marker.len() == 1 && toks[m - 1].stops();
+        // "Is it due Tuesday? No, Wednesday.": a question, and what it's answered.
+        if toks[m - 1].stops()
+            && is(&marker.join(" "), &["no", "actually no", "no actually"])
+            && (toks[m - 1].marks.contains('?') || asks(&toks[x..m]))
+        {
+            m += 1;
+            continue;
+        }
         match taken_back(&toks[x..m], &toks[y..end], names, answers) {
             // A bare "no" or "sorry" needs a mark after it too: "no tests" isn't one.
             Some(keep) if !waits && (marker.len() > 1 || toks[y - 1].marked()) => {
@@ -1106,12 +1186,11 @@ fn numbered(toks: &mut Vec<Tok>) {
         let until = at.get(n + 1).copied().unwrap_or(end);
         // The last word before the next one ends its thing.
         let last = until.min(toks.len()) - 1;
-        if n + 1 < at.len() {
-            if let Some(t) = toks.get_mut(last)
-                && !t.stops()
-            {
-                t.marks = ".".into();
-            }
+        if n + 1 < at.len()
+            && let Some(t) = toks.get_mut(last)
+            && !t.stops()
+        {
+            t.marks = ".".into();
         }
         toks.remove(*i);
         if let Some(t) = toks.get_mut(*i) {
@@ -1163,10 +1242,9 @@ fn finish(toks: &mut [Tok]) {
     if let Some(last) = toks.last_mut()
         && !listed
         && !bare
+        && is(&last.marks, &["", ","])
     {
-        if last.marks.is_empty() || last.marks == "," {
-            last.marks = ".".into();
-        }
+        last.marks = ".".into();
     }
     let mut from = 0;
     while from < toks.len() {
@@ -1179,25 +1257,90 @@ fn finish(toks: &mut [Tok]) {
 }
 
 /// Every word of `written` was said in `raw` (as one word or a few in a row), or is a name
-/// (`names`) or a list's number: what the tests hold every take to.
+/// (`names`) or a list's number. And every word of `raw` is there still, spelled as it was, but
+/// for hesitation and what was said twice in a row, unless the take takes something back or asks
+/// for something. What the tests hold every take to.
 #[cfg(any(test, feature = "test-support"))]
 pub fn nothing_is_added(raw: &str, written: &str, names: &Names) -> Result<(), String> {
-    let said: Vec<String> = raw
-        .split_whitespace()
-        .map(plain)
+    let toks = split(&raw.into());
+    let said: Vec<String> = lows(&toks)
+        .into_iter()
         .filter(|w| !is(w, &["", "dot"]))
         .collect();
+    let named = |w: &str| {
+        names
+            .iter()
+            .any(|n| plain(&n.shown) == w || spoken(&n.shown).concat() == w)
+    };
+    let heard = |w: &str| {
+        (0..said.len())
+            .any(|a| (1..=4).any(|n| said.get(a..a + n).is_some_and(|r| r.concat() == w)))
+    };
+    let mut from_names = 0;
     for word in written.split_whitespace() {
         let w = plain(word);
         let list = word.trim_end_matches('.').parse::<usize>().is_ok() && word.ends_with('.');
-        let named = names
-            .iter()
-            .any(|n| plain(&n.shown) == w || spoken(&n.shown).concat() == w);
-        let heard = (0..said.len())
-            .any(|a| (1..=4).any(|n| said.get(a..a + n).is_some_and(|r| r.concat() == w)));
-        if !(w.is_empty() || list || named || heard) {
+        if !(w.is_empty() || list || named(&w) || heard(&w)) {
             return Err(format!("{word:?} wasn't said in {raw:?}"));
         }
+        // A name stands for up to five words that weren't heard as it.
+        from_names += if named(&w) && !heard(&w) { 5 } else { 0 };
+    }
+    let words = lows(&toks);
+    let phrase = |p: &[&str]| words.windows(p.len()).any(|w| w == p);
+    let asked = (0..words.len())
+        .any(|i| (i + 1..=words.len().min(i + 6)).any(|end| command(&words[i..end]).is_some()));
+    let taken = TAKEBACKS.iter().any(|t| phrase(t)) || phrase(&["first"]) || phrase(&["send"]);
+    if asked || taken {
+        return Ok(());
+    }
+    let spelled: Vec<String> = toks.iter().map(Tok::spelled).collect();
+    let mut left: Vec<String> = split(&written.into()).iter().map(Tok::spelled).collect();
+    let mut lost = Vec::new();
+    for (i, word) in spelled.iter().enumerate() {
+        let twice = (1..=7).any(|n| {
+            (i.saturating_sub(n - 1)..=i).any(|a| {
+                let (x, y) = (spelled.get(a..a + n), spelled.get(a + n..a + 2 * n));
+                x.is_some() && x == y
+            }) || (0..n).any(|k| {
+                // Its other half: the words before it are the same ones.
+                let a = (i + k + 1).checked_sub(2 * n);
+                let (x, y) = (
+                    a.and_then(|a| spelled.get(a..a + n)),
+                    a.and_then(|a| spelled.get(a + n..a + 2 * n)),
+                );
+                x.is_some() && x == y
+            })
+        });
+        // "R S": letters said one by one.
+        let letters = words[i].len() == 1
+            && [(i.wrapping_sub(1), i), (i, i + 1)]
+                .into_iter()
+                .any(|(a, b)| {
+                    let (Some(a), Some(b)) = (words.get(a), words.get(b)) else {
+                        return false;
+                    };
+                    b.len() == 1 && left.iter().any(|w| plain(w).contains(&format!("{a}{b}")))
+                });
+        // Joined to the words beside it, it's in one of the written ones.
+        let place = left
+            .iter()
+            .position(|w| w == word)
+            .or_else(|| left.iter().position(|w| plain(w).contains(&words[i])));
+        match place {
+            Some(at) if left[at] == *word => {
+                left.remove(at);
+            }
+            Some(_) if words[i].len() > 1 && !twice => {}
+            _ if twice
+                || letters
+                || is(&words[i], FILLERS)
+                || is(&words[i], &["ah", "", "dot", "dash", "slash"]) => {}
+            _ => lost.push(word.clone()),
+        }
+    }
+    if lost.len() > from_names {
+        return Err(format!("{lost:?} of {raw:?} isn't in {written:?}"));
     }
     Ok(())
 }
@@ -1224,8 +1367,16 @@ mod tests {
         n
     }
 
+    /// A short pause, two ordinary ones and a long one: none changes what a take means.
+    const LONG: [f32; 4] = [0.3, 0.5, 0.7, 1.2];
+
     /// `text` with its pauses as `|` (half a second), as Apple's recognizers are heard.
     fn heard(text: &str) -> Said {
+        paused(text, 0.5)
+    }
+
+    /// The same, each pause `secs` long.
+    fn paused(text: &str, secs: f32) -> Said {
         let mut said = Said {
             pauses: Some(Vec::new()),
             ..Default::default()
@@ -1241,7 +1392,7 @@ mod tests {
             }
             if std::mem::take(&mut pause) {
                 let at = said.text.len();
-                said.pauses.get_or_insert_default().push((at, 0.5));
+                said.pauses.get_or_insert_default().push((at, secs));
             }
             said.text.push_str(w);
         }
@@ -1249,11 +1400,22 @@ mod tests {
     }
 
     fn check(cases: &[(&str, &str)]) {
-        for (raw, want) in cases {
-            let said = heard(raw);
+        for ((raw, want), secs) in cases.iter().flat_map(|c| LONG.map(|secs| (c, secs))) {
+            let said = paused(raw, secs);
             let got = write(&said, &names());
-            assert_eq!(got.text, *want, "from {raw:?}");
+            assert_eq!(got.text, *want, "from {raw:?}, {secs} s");
+            assert!(!got.send, "{raw:?}");
             nothing_is_added(&said.text, &got.text, &names()).unwrap();
+        }
+    }
+
+    /// Each goes in as it was said, and nothing is sent.
+    fn stays(raws: &[&str]) {
+        for (raw, secs) in raws.iter().flat_map(|r| LONG.map(|secs| (r, secs))) {
+            let said = paused(raw, secs);
+            let got = write(&said, &names());
+            let want = (said.text.as_str(), false);
+            assert_eq!((got.text.as_str(), got.send), want, "{raw:?}, {secs} s");
         }
     }
 
@@ -1292,7 +1454,15 @@ mod tests {
     /// Words that look like hesitation, a stutter, a correction or a command, and aren't.
     #[test]
     fn what_was_meant_is_all_there() {
-        for raw in [
+        stays(&[
+            "I think it's its own problem.",
+            "I think its it's own problem.",
+            "We were, we're sure of it.",
+            "Is it due Tuesday? No, Wednesday.",
+            "Is it due Tuesday? | Actually, no, Wednesday.",
+            "Scratch everything. | Start over with a new plan.",
+            "Scratch everything.",
+            "Scratch it all.",
             "Update the ER diagram.",
             "Set the gap to 5 mm.",
             "Turn it on on startup.",
@@ -1308,16 +1478,10 @@ mod tests {
             "The button should say | send message.",
             "The error is on the | next line.",
             "Show it when they | send it.",
-        ] {
-            let said = heard(raw);
-            let got = write(&said, &names());
-            assert_eq!((got.text.as_str(), got.send), (said.text.as_str(), false));
-        }
-        let got = write(
-            &heard("Write the email but don't, um, | send it."),
-            &names(),
-        );
-        assert!(!got.send && got.text.ends_with("send it."), "{}", got.text);
+        ]);
+        let lost = nothing_is_added("It's its own problem.", "It's own problem.", &names());
+        assert!(lost.is_err(), "a word gone is noticed");
+        assert!(nothing_is_added("Fix the old test.", "Fix the test.", &names()).is_err());
     }
 
     #[test]
@@ -1370,6 +1534,10 @@ mod tests {
             ),
             ("Use Opus, | no, Haiku.", "Use Haiku."),
             (
+                "It is due Tuesday. | No, Wednesday.",
+                "It is due Wednesday.",
+            ),
+            (
                 "Rename the preview function, | no wait, the waveform function.",
                 "Rename the waveform function.",
             ),
@@ -1378,7 +1546,7 @@ mod tests {
 
     #[test]
     fn words_that_only_look_like_a_correction_stay() {
-        for raw in [
+        stays(&[
             "I mean it, don't touch the release script.",
             "No, wait for the build before you merge.",
             "Fix it for Tuesday. | No, wait for the build.",
@@ -1389,10 +1557,7 @@ mod tests {
             "Open the settings page, | no wait, the build is still running.",
             "Did you check the first test? | No, the second test.",
             "It says no, and I mean no.",
-        ] {
-            let said = heard(raw);
-            assert_eq!(write(&said, &names()).text, said.text);
-        }
+        ]);
     }
 
     #[test]
@@ -1435,7 +1600,7 @@ mod tests {
 
     #[test]
     fn the_same_words_in_a_sentence_are_words() {
-        for raw in [
+        stays(&[
             "Add a new line at the end of the file.",
             "Build it from scratch, that is easier.",
             "When the user says send it, show a short countdown.",
@@ -1445,26 +1610,100 @@ mod tests {
             "The menu is a grid. | Make it a list.",
             "Fix the bug. | Make that a list.",
             "New line?",
+            "Rename all the composer files.",
+            "Delete the migration files.",
+        ]);
+    }
+
+    #[test]
+    fn send_it_sends_after_a_finished_sentence_and_a_pause() {
+        for (raw, want) in [
+            (
+                "Fix the failing test in the sidebar. | Send it.",
+                "Fix the failing test in the sidebar.",
+            ),
+            ("Why is it slow? | Send it", "Why is it slow?"),
+            (
+                "Um, | rename it to blue. | Send message.",
+                "Rename it to blue.",
+            ),
+            (
+                "Rerun the checks. | Okay. | Send the message.",
+                "Rerun the checks. Okay.",
+            ),
+            ("Send it.", ""),
+            ("Send message", ""),
         ] {
-            let said = heard(raw);
-            let got = write(&said, &names());
-            assert_eq!((got.text.as_str(), got.send), (said.text.as_str(), false));
+            for secs in LONG {
+                let got = write(&paused(raw, secs), &names());
+                assert_eq!((got.text.as_str(), got.send), (want, true), "{raw:?}");
+            }
+        }
+    }
+
+    /// An agent can run commands: a message nobody meant to send mustn't go.
+    #[test]
+    fn send_it_said_any_other_way_is_words() {
+        for raw in [
+            "Write it but don't actually | send it.",
+            "Write it but don't. | Send it.",
+            "Write it but don\u{2019}t. | Send it.",
+            "Write the email but don't, um, | send it.",
+            "Draft a reply to the customer | and send it.",
+            "Draft a reply to the customer. | And send it.",
+            "Draft a reply to the customer and. | Send it.",
+            "Then press | send message.",
+            "Then press. | Send message.",
+            "The button should say: | send it.",
+            "Show me the draft before you | send it.",
+            "Show me the draft before you. | Send it.",
+            "Fix the test, | send it.",
+            "Fix the test | send it.",
+            "Fix the test. Send it.",
+            "Fix the test. | Now send it.",
+            "Fix the test. | Okay, send it.",
+            "Fix the test. | Actually, send it.",
+            "Fix the test. | No, send it.",
+            "Fix the test. | Um, send it.",
+            "Fix the test. | Send that.",
+            "Fix the test. | Send | it.",
+            "Fix the test. | Send it?",
+            "Fix the test. | \"Send it.\"",
+            "Never do it by hand. | Send it.",
+            "Wait for the build. | Send it.",
+            "Draft it and ask me first. | Send it.",
+            "If the tests pass, tag it. | Send it.",
+            "Tell me when it is done. | Send it.",
+            "Hold it until Monday. | Okay. | Send it.",
+            "Okay. | Send it.",
+            "Finish the email. | Send it. | Then close the tab.",
+        ] {
+            for secs in LONG {
+                let got = write(&paused(raw, secs), &names());
+                assert!(!got.send, "{raw:?}, {secs} s");
+                assert!(got.text.to_lowercase().contains("send"), "{}", got.text);
+            }
         }
     }
 
     #[test]
-    fn send_it_sends_only_at_the_end_and_by_itself() {
-        let go = |raw: &str| write(&heard(raw), &names());
-        let sent = go("Fix the failing test in the sidebar, | send it.");
-        assert_eq!(sent.text, "Fix the failing test in the sidebar.");
-        assert!(sent.send);
-        assert!(go("Please rerun the checks. | Okay. Send it.").send);
-        assert!(!go("Fix the test then send it.").send, "no pause");
-        assert!(!go("Send it.").send, "nothing to send");
-        assert!(!go("Finish the email. | Send it. | Then close the tab.").send);
+    fn what_is_typed_goes_with_a_take_of_only_send_it() {
+        assert!(may_send("fix the test") && may_send("Is it slow?"));
+        for typed in [
+            "",
+            "Draft it and",
+            "Write it but don't",
+            "Label it:",
+            "First,",
+            "Then press",
+            "Ask me before you",
+        ] {
+            assert!(!may_send(typed), "{typed:?}");
+        }
     }
 
-    /// Where a recognizer doesn't say when words were heard (Whisper), stops are all there is.
+    /// Where a recognizer doesn't say when words were heard (Whisper), stops are all there is:
+    /// enough for a line break, not to send.
     #[test]
     fn without_pauses_a_command_needs_a_stop_either_side() {
         let go = |raw: &str| write(&raw.into(), &names());
@@ -1472,9 +1711,9 @@ mod tests {
             go("One thing. New line. Another.").text,
             "One thing.\nAnother."
         );
-        assert!(go("Fix the test. Send it.").send);
-        assert!(!go("Fix the test, send it.").send);
-        let words = write_words(&"Fix the test. Send it.".into(), &names());
+        assert!(!go("Fix the test. Send it.").send);
+        assert!(go("Send it.").send);
+        let words = write_words(&heard("Fix the test. | Send it."), &names());
         assert_eq!(words, "Fix the test. Send it.", "nothing to send there");
     }
 

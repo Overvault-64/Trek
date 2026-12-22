@@ -715,10 +715,10 @@ mod imp {
         }
 
         /// Speech settles a take's text quickly once its audio ends; the newer recognizers too,
-        /// except in a take ended before their models were loaded.
+        /// except in a take ended before their models were loaded (`listen::Take::grace`).
         pub fn grace(&self) -> std::time::Duration {
-            match self.ears {
-                Ears::Helper(_) => 3 * GRACE,
+            match &self.ears {
+                Ears::Helper(take) => take.grace(),
                 Ears::Speech(_) => GRACE,
             }
         }

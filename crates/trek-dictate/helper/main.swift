@@ -11,13 +11,15 @@
 //                                 without one (Trek starts it again with the next)
 //   trek-dictate-helper --probe   print one status line and exit
 // stdin, frames of a kind (one byte), a length (four, little-endian) and that many bytes:
-//   W {"locale":"en-US"}          get the models for this language ready
-//   S {"id":7,"locale":"en-US","rate":48000,"names":["Cargo.toml"]}   a take starts
+//   W {"locale":"en-US"}          load the models for this language, if they're on this Mac
+//   S {"id":7,"locale":"en-US","rate":48000,"names":["Cargo.toml"]}   a take starts (without
+//                                 the language's model it fails, and macOS is asked to fetch it)
 //   A 32-bit floats               its sound, one channel, as it's recorded
 //   F                             the sound is over: say the take's text
 //   X                             the take is given up
 // stdout, one JSON object a line:
-//   {"event":"status","state":"ready|fetching|language|unavailable|old|none"}
+//   {"event":"status","state":"ready|missing|fetching|unfetched|language|unavailable|old|none",
+//    "locale":"en-US"}            `language`: the recognizers don't know this one
 //   {"event":"heard","id":7,"by":"writer|spotter","final":true,"text":"…",
 //    "words":[["Open",0.12,0.40],…]}          words only with a final result
 //   {"event":"done","id":7}
@@ -41,13 +43,32 @@ func emit(_ dict: [String: Any]) {
   defer { outLock.unlock() }
   FileHandle.standardOutput.write(data)
 }
-func status(_ state: String) { emit(["event": "status", "state": state]) }
+func status(_ state: String, _ locale: String? = nil) {
+  var line = ["event": "status", "state": state]
+  line["locale"] = locale
+  emit(line)
+}
 
 /// When the last frame came, and whether a take is open: quiet for `idleLimit` with none, the
 /// helper ends, and the models' memory with it.
 final class Quiet: @unchecked Sendable {
   private let lock = NSLock()
   private var at = Date()
+  private var fetching = false
+  /// A model starts to be fetched, one at a time: the helper stays until it's in.
+  func fetch() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    if fetching { return false }
+    fetching = true
+    return true
+  }
+  func fetched() {
+    lock.lock()
+    fetching = false
+    at = Date()
+    lock.unlock()
+  }
   func now() {
     lock.lock()
     at = Date()
@@ -56,7 +77,7 @@ final class Quiet: @unchecked Sendable {
   func quietFor() -> TimeInterval {
     lock.lock()
     defer { lock.unlock() }
-    return Date().timeIntervalSince(at)
+    return fetching ? 0 : Date().timeIntervalSince(at)
   }
 }
 let quiet = Quiet()
@@ -98,14 +119,18 @@ let idleLimit: TimeInterval = 180
     static let options = SpeechAnalyzer.Options(
       priority: .userInitiated, modelRetention: .processLifetime)
 
-    /// macOS keeps the models and fetches one it lacks from Apple, once for every app.
-    static func ready(_ locale: Locale) async {
-      guard let (own, installed) = await writer(locale) else {
-        status(SpeechTranscriber.isAvailable ? "language" : "unavailable")
-        return
-      }
-      if !installed {
-        status("fetching")
+    /// The recognizers don't know this language, or can't run here.
+    static func unknown(_ name: String) {
+      status(SpeechTranscriber.isAvailable ? "language" : "unavailable", name)
+    }
+
+    /// Have macOS fetch the model this language lacks: it does so from Apple, once for every
+    /// app, and keeps it. Only for a take, so nothing is fetched before the mic is clicked.
+    static func fetch(_ own: Locale, _ name: String) {
+      guard quiet.fetch() else { return }
+      status("fetching", name)
+      Task {
+        defer { quiet.fetched() }
         do {
           if let request = try await AssetInventory.assetInstallationRequest(
             supporting: [makeWriter(own)])
@@ -113,10 +138,18 @@ let idleLimit: TimeInterval = 180
             try await request.downloadAndInstall()
           }
         } catch {
-          status("unavailable")
+          status("unfetched", name)
           return
         }
+        await ready(name)
       }
+    }
+
+    /// Load the models, where they're on this Mac.
+    static func ready(_ name: String) async {
+      let locale = Locale(identifier: name)
+      guard let (own, installed) = await writer(locale) else { return unknown(name) }
+      guard installed else { return status("missing", name) }
       // Loaded now, so the first take doesn't wait for them.
       var modules: [any SpeechModule] = [makeWriter(own)]
       if let quick = await spotter(locale) { modules.append(makeSpotter(quick)) }
@@ -125,7 +158,7 @@ let idleLimit: TimeInterval = 180
         try? await analyzer.prepareToAnalyze(in: format)
         await analyzer.cancelAndFinishNow()
       }
-      status("ready")
+      status("ready", name)
     }
   }
 
@@ -137,7 +170,7 @@ let idleLimit: TimeInterval = 180
     private let sound: AsyncStream<[Float]>.Continuation
     private var work: Task<Void, Never>?
 
-    init(id: Int, locale: Locale, rate: Double, names: [String]) {
+    init(id: Int, locale: String, rate: Double, names: [String]) {
       self.id = id
       let (stream, sound) = AsyncStream<[Float]>.makeStream()
       self.sound = sound
@@ -165,9 +198,17 @@ let idleLimit: TimeInterval = 180
     }
 
     private static func run(
-      id: Int, locale: Locale, rate: Double, names: [String], sound: AsyncStream<[Float]>
+      id: Int, locale name: String, rate: Double, names: [String], sound: AsyncStream<[Float]>
     ) async throws {
-      guard let (own, installed) = await Models.writer(locale), installed else { throw Unready() }
+      let locale = Locale(identifier: name)
+      guard let (own, installed) = await Models.writer(locale) else {
+        Models.unknown(name)
+        throw Unready()
+      }
+      guard installed else {
+        Models.fetch(own, name)
+        throw Unready()
+      }
       let writer = Models.makeWriter(own)
       var modules: [any SpeechModule] = [writer]
       var listeners = [
@@ -314,13 +355,13 @@ func readExactly(_ n: Int) -> Data? {
       quiet.now()
       switch head[0] {
       case UInt8(ascii: "W"):
-        let locale = Locale(identifier: object(body)["locale"] as? String ?? "en-US")
+        let locale = object(body)["locale"] as? String ?? "en-US"
         Task { await Models.ready(locale) }
       case UInt8(ascii: "S"):
         take?.cancel()
         let o = object(body)
         take = Take(
-          id: o["id"] as? Int ?? 0, locale: Locale(identifier: o["locale"] as? String ?? "en-US"),
+          id: o["id"] as? Int ?? 0, locale: o["locale"] as? String ?? "en-US",
           rate: o["rate"] as? Double ?? 48000, names: o["names"] as? [String] ?? [])
       case UInt8(ascii: "A"):
         take?.add(

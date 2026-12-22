@@ -55,7 +55,7 @@ fn main() {
             .expect("the helper");
         let start = Instant::now();
         let mut partials = Vec::new();
-        let mut look = |partials: &mut Vec<serde_json::Value>| {
+        let look = |partials: &mut Vec<serde_json::Value>| {
             while let Ok(h) = results.try_recv() {
                 match h {
                     Heard::Partial(s) => {

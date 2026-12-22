@@ -36,6 +36,10 @@ pub struct Name {
     plain: String,
     /// How many words it's said in: `insert_dictated` is two.
     parts: usize,
+    /// The same of a file without its ending, as it's said beside "file": `linux_input.rs` is
+    /// "linux input". Any other name's are its own.
+    stem: String,
+    stem_parts: usize,
 }
 
 /// The names to listen for.
@@ -84,6 +88,37 @@ pub fn spoken(name: &str) -> Vec<String> {
     out
 }
 
+/// Words of a name that say what it does, or which of two it is: said, they were meant.
+const TELLING: &[&str] = &[
+    "get", "set", "add", "remove", "delete", "open", "close", "start", "stop", "show", "hide",
+    "push", "pop", "read", "write", "load", "save", "min", "max", "left", "right", "first", "last",
+    "next", "prev", "previous", "begin", "end", "up", "down", "in", "out", "on", "off", "to",
+    "from", "old", "new", "send", "receive", "enable", "disable", "before", "after", "input",
+    "output", "row", "column", "is", "has", "can", "not", "no",
+];
+
+/// What turns a word into its opposite, or another.
+const TURNS: &[&str] = &[
+    "un", "dis", "de", "re", "non", "in", "im", "pre", "post", "sub",
+];
+
+/// Whether what was said (`said`) and a name (`real`) are near in letters and apart in meaning:
+/// "mute thread" and `unmute_thread`, "get value" and `set_value`.
+fn apart(said: &[String], real: &[String]) -> bool {
+    let turned = |a: &str, b: &str| {
+        TURNS
+            .iter()
+            .any(|t| a.strip_prefix(t) == Some(b) || b.strip_prefix(t) == Some(a))
+    };
+    let (a, b) = (said.concat(), real.concat());
+    a != b
+        && (turned(&a, &b)
+            || said.len() == real.len() && said.iter().zip(real).any(|(a, b)| turned(a, b))
+            || said
+                .iter()
+                .any(|w| TELLING.contains(&w.as_str()) && !real.contains(w)))
+}
+
 /// How alike two plain names are, 0 to 1: the letters that needn't change.
 pub fn alike(a: &str, b: &str) -> f32 {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
@@ -115,7 +150,8 @@ impl Kind {
     /// The words that, beside a name, say it's one.
     fn cues(self) -> &'static [&'static str] {
         match self {
-            Kind::File => &["file", "files"],
+            // Not "files": "all the composer files" are more than one.
+            Kind::File => &["file"],
             Kind::Package => &[
                 "crate",
                 "crates",
@@ -163,10 +199,16 @@ impl Names {
     /// Add a name, unless it's there already.
     pub fn add(&mut self, kind: Kind, shown: &str) {
         let shown = shown.trim();
+        let stem = match shown.rsplit_once('.') {
+            Some((stem, _)) if kind == Kind::File && !stem.is_empty() => stem,
+            _ => shown,
+        };
         let name = Name {
             kind,
             plain: plain(shown),
             parts: spoken(shown).len(),
+            stem: plain(stem),
+            stem_parts: spoken(stem).len(),
             shown: shown.to_string(),
         };
         if name.plain.len() < 2 || self.at.contains_key(shown) {
@@ -234,6 +276,7 @@ impl Names {
             return None;
         }
         let ext = ext.to_lowercase();
+        let said = spoken(stem);
         let stem = plain(stem);
         let mut best: Option<(f32, &str)> = None;
         let mut tied = false;
@@ -242,18 +285,21 @@ impl Names {
                 continue;
             };
             let e = e.to_lowercase();
-            let real = plain(s);
+            let real = &n.stem;
             // "voices.rs" beside "voice.rs", "step2.rs" beside "step1.rs": another file.
             let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
-            let another = real != stem
-                && (real.starts_with(&stem) && real != format!("{stem}s")
-                    || stem.starts_with(&real)
-                    || digits(&real) != digits(&stem));
-            let near = if another { 0. } else { alike(&real, &stem) };
+            let plural = *real == format!("{stem}s");
+            let another = *real != stem
+                && (real.starts_with(&stem) && !plural
+                    || stem.starts_with(real.as_str())
+                    || digits(real) != digits(&stem));
+            let near = if another { 0. } else { alike(real, &stem) };
+            // "login.ts" is no `logic.ts`: one letter in a short name is another name.
+            let misheard = near >= 0.85 && stem.len() >= 7 && !apart(&said, &spoken(s));
             let known = EXTENSIONS.contains(&ext.as_str());
             let score = match () {
                 _ if known && e != ext => continue,
-                _ if known && (near == 1. || (near >= 0.8 && stem.len() >= 5)) => near,
+                _ if known && (near == 1. || plural || misheard) => near,
                 // Not an extension anyone uses: misheard, if it's close to the real one.
                 _ if !known && near == 1. && alike(&e, &ext) >= 0.25 => 0.5 + alike(&e, &ext) / 2.,
                 _ => continue,
@@ -279,33 +325,55 @@ impl Names {
 
     /// The name said right before or after `cue` ("the ensure permission function", "branch
     /// better dictation"): which words of the `before` (or `after`) it took, counted from the
-    /// cue, and the name. A name one word long is left alone: "the settings file" is a file.
+    /// cue, and the name. A name one word long is left alone: "the settings file" is a file, and
+    /// a file's ending is no word of it unless it's said ("the cargo toml file"). Where two names
+    /// fit as well, it could be either: nothing.
     pub fn beside(&self, cue: &str, before: &[String], after: &[String]) -> Option<Found<'_>> {
         let cue = cue.to_lowercase();
         let mut best: Option<Found> = None;
-        for n in self.all.iter().filter(|n| n.parts > 1) {
+        let mut tied = false;
+        let named = self.all.iter().filter(|n| n.parts > 1);
+        // Each as it's said, and a file with its ending too.
+        let ways = named.flat_map(|n| {
+            let whole = (n.kind == Kind::File).then_some((n, &n.plain, n.parts, true));
+            let stem = (n.stem_parts > 1).then_some((n, &n.stem, n.stem_parts, false));
+            stem.into_iter().chain(whole)
+        });
+        for (n, name, parts, exactly) in ways {
             if !n.kind.cues().contains(&cue.as_str()) {
                 continue;
             }
-            for take in n.parts.saturating_sub(1).max(1)..=n.parts + 1 {
+            for take in parts.saturating_sub(1).max(1)..=parts + 1 {
                 let spans = [
                     (before.len() >= take).then(|| (true, &before[before.len() - take..])),
                     (after.len() >= take).then(|| (false, &after[..take])),
                 ];
                 for (is_before, words) in spans.into_iter().flatten() {
                     // Too long or too short to be near enough, whatever its letters.
-                    let (long, real) = (words.iter().map(String::len).sum(), n.plain.len());
+                    let (long, real) = (words.iter().map(String::len).sum(), name.len());
                     if usize::abs_diff(long, real) * 4 > long.max(real) {
                         continue;
                     }
                     let said = words.concat();
-                    let near = alike(&said, &n.plain);
-                    let enough = if n.plain.len() < 7 { 1. } else { 0.77 };
+                    let near = alike(&said, name);
+                    let enough = if exactly || name.len() < 7 { 1. } else { 0.77 };
                     // "the trek core crate": an article is never part of the name.
                     if near < enough || matches!(words[0].as_str(), "the" | "a" | "an" | "this") {
                         continue;
                     }
+                    let mut real = spoken(&n.shown);
+                    real.truncate(parts);
+                    if apart(words, &real) {
+                        continue;
+                    }
+                    if best
+                        .as_ref()
+                        .is_some_and(|b| near == b.near && b.shown != n.shown)
+                    {
+                        tied = true;
+                    }
                     if best.as_ref().is_none_or(|b| near > b.near) {
+                        tied = false;
                         best = Some(Found {
                             shown: &n.shown,
                             before: is_before,
@@ -316,7 +384,7 @@ impl Names {
                 }
             }
         }
-        best
+        best.filter(|_| !tied)
     }
 
     /// A name of several words said word for word, from `words`' start: for a sentence that has
@@ -458,6 +526,52 @@ mod tests {
             n.beside("crate", &words("ensure permission"), &[])
                 .is_none(),
             "a function isn't a crate"
+        );
+    }
+
+    #[test]
+    fn a_name_near_in_letters_only_is_not_the_one_said() {
+        let mut n = names();
+        for f in ["migration.rs", "logic.ts", "linux_input.rs"] {
+            n.add(Kind::File, f);
+        }
+        for f in ["unmute_thread", "disconnect_peer", "set_value"] {
+            n.add(Kind::Symbol, f);
+        }
+        let before = |cue: &str, said: &str| {
+            n.beside(cue, &words(said), &[])
+                .map(|f| f.shown.to_string())
+        };
+        for (cue, said) in [
+            ("files", "all the composer"),
+            ("file", "the composer"),
+            ("files", "migration"),
+            ("file", "the migration"),
+            ("files", "the linux input"),
+            ("function", "the mute thread"),
+            ("function", "the connect peer"),
+            ("function", "the get value"),
+        ] {
+            assert_eq!(before(cue, said), None, "{said} {cue}");
+        }
+        for (cue, said, name) in [
+            ("file", "the linux input", "linux_input.rs"),
+            ("file", "the cargo toml", "Cargo.toml"),
+            ("function", "the unmute thread", "unmute_thread"),
+            ("function", "the set values", "set_value"),
+        ] {
+            assert_eq!(before(cue, said).as_deref(), Some(name));
+        }
+        assert_eq!(n.file("login.ts"), None);
+        assert_eq!(n.file("migretion.rs"), Some("migration.rs"));
+        // Two it could be: neither.
+        n.add(Kind::File, "linux_input.ts");
+        n.add(Kind::Symbol, "sort_items_a");
+        n.add(Kind::Symbol, "sort_items_b");
+        assert!(n.beside("file", &words("the linux input"), &[]).is_none());
+        assert!(
+            n.beside("function", &words("the sort items"), &[])
+                .is_none()
         );
     }
 

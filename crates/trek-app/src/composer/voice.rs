@@ -6,8 +6,8 @@
 //! What shows and goes in is what was said as it would be written (`dictate::written`): without
 //! the "um"s, with the project's own names, and with what was asked for in words ("new line",
 //! "scratch that") done. The words as they were heard go in first, so undo brings them back. A
-//! take that ends with "send it" goes in, and the message is sent a moment later unless it's
-//! stopped (`Phase::Sending`).
+//! take that ends with a sentence, a pause and "send it" goes in, and the message is sent a
+//! moment later unless it's stopped (`Phase::Sending`).
 //!
 //! Where dictation has to get ready first (Windows' on-device engine downloading its speech model,
 //! the first time), the same row comes up while it does: what's happening and how far it's got,
@@ -42,7 +42,7 @@ pub enum Phase {
     /// ✓ was pressed: the mic is off and the last words are being settled (the ✓ spins).
     Finishing,
     /// The take ended with "send it": its text is in the composer, and the message goes in
-    /// [`SENDING`] unless it's stopped (esc, ✕, any typing).
+    /// [`SENDING`] unless it's stopped (esc, ✕, any typing, a click in the text).
     Sending,
 }
 
@@ -142,6 +142,8 @@ pub struct Voice {
     pub sends: bool,
     /// What's been said so far ends with "send it".
     pub asks_send: bool,
+    /// The window went to the back while the text settled: whoever asked isn't looking.
+    away: bool,
     /// Ticks since the text last changed, and since a voice was last heard.
     unchanged: u32,
     quiet: u32,
@@ -169,6 +171,7 @@ impl Default for Voice {
             names: Arc::default(),
             sends: false,
             asks_send: false,
+            away: false,
             unchanged: 0,
             quiet: 0,
             since: None,
@@ -216,13 +219,23 @@ impl Voice {
         if said.text != self.said.text {
             self.unchanged = 0;
         }
-        (self.interim, self.asks_send) = if self.sends {
-            let w = written::write(&said, &self.names);
-            (w.text, w.send)
-        } else {
-            (written::write_words(&said, &self.names), false)
+        let asked = self
+            .sends
+            .then(|| written::write(&said, &self.names))
+            .filter(|w| !w.send || self.may_send(&w.text));
+        (self.interim, self.asks_send) = match asked {
+            Some(w) => (w.text, w.send),
+            None => (written::write_words(&said, &self.names), false),
         };
         self.said = said;
+    }
+
+    /// The message with `text` in it may go: it's all before the caret, and what's typed there
+    /// doesn't hold it back ("Write it but don't").
+    fn may_send(&self, text: &str) -> bool {
+        let (before, after) = self.value.split_at(self.cursor);
+        let text = fitted(&self.value, self.cursor, text);
+        after.trim().is_empty() && written::may_send(&format!("{before}{text}"))
     }
 
     /// While preparing, what the row says: "Getting dictation ready: 31 of 141 MB".
@@ -331,7 +344,13 @@ impl Voice {
                 }
                 self.close(None, true)
             }
-            (Finishing, Event::GraceOver) if self.live => self.close(None, true),
+            // Not the recognizer's last word, so it goes in but isn't sent.
+            (Finishing, Event::GraceOver) if self.live => self.close(None, false),
+            // The words still go in; "send it" waits for someone to be looking.
+            (Finishing, Event::Background) => {
+                self.away = true;
+                Effect::default()
+            }
             // After ✓ a failure (often "no speech detected" once the audio ends) keeps what
             // was shown, and only says so when there's nothing.
             (Finishing, Event::Failed(why)) => {
@@ -363,11 +382,14 @@ impl Voice {
     }
 
     /// End the take with what was heard going in, and the message sent where that was asked and
-    /// `may_send`. With nothing heard it says "Nothing heard." unless `toast` says something.
-    fn close(&mut self, toast: Option<String>, may_send: bool) -> Effect {
+    /// `settled`. With nothing heard it says "Nothing heard." unless `toast` says something.
+    fn close(&mut self, toast: Option<String>, settled: bool) -> Effect {
         let heard = self.said.text.trim().to_string();
         let text = self.interim.trim().to_string();
-        let count_down = may_send && self.asks_send && !text.is_empty();
+        // A take of only "send it" sends what's typed.
+        let count_down = settled && self.asks_send && !self.away;
+        // "Scratch that" can leave nothing: undo still brings back what was said.
+        let commits = !text.is_empty() || !heard.is_empty() && !count_down;
         self.clear();
         self.phase = if count_down {
             Phase::Sending
@@ -378,8 +400,8 @@ impl Voice {
         Effect {
             end: true,
             toast: toast.or_else(|| heard.is_empty().then(|| "Nothing heard.".to_string())),
-            heard: (heard != text && !text.is_empty()).then_some(heard),
-            commit: (!text.is_empty()).then_some(text),
+            heard: (commits && heard != text).then_some(heard),
+            commit: commits.then_some(text),
             count_down,
             ..Default::default()
         }
@@ -388,7 +410,7 @@ impl Voice {
     fn clear(&mut self) {
         self.interim.clear();
         self.said = Said::default();
-        self.asks_send = false;
+        (self.asks_send, self.away) = (false, false);
         (self.unchanged, self.quiet) = (0, 0);
         self.since = None;
         self.length = Duration::ZERO;
@@ -439,6 +461,9 @@ const SMALL: &[&str] = &[
 /// What was said as it goes in at `cursor` of `value` (`spaced`): inside a sentence, without the
 /// capital and the stop it would have as one of its own.
 pub fn fitted(value: &str, cursor: usize, text: &str) -> String {
+    if text.trim().is_empty() {
+        return String::new();
+    }
     let cursor = cursor.min(value.len());
     let before = value[..cursor].trim_end_matches(' ');
     let inside = before
