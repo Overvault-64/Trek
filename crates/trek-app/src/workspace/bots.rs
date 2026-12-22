@@ -192,6 +192,7 @@ impl Workspace {
                 .filter(|b| b.platform != Platform::Trek)
                 .map(|b| b.id.clone())
                 .collect();
+            self.tell_unread(cx);
             self.bots_keys_fetch(theirs, cx);
             if self.bots.selected.is_none() {
                 self.bots.selected = self.bots.bots.first().map(|b| b.id.clone());

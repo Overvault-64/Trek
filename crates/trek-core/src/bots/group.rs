@@ -586,9 +586,7 @@ fn load_from(path: &std::path::Path) -> Vec<Group> {
         return file.groups;
     }
     super::store::keep_unread(path);
-    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    let each = file["groups"].as_array().into_iter().flatten();
-    each.filter_map(|g| Group::deserialize(g).ok()).collect()
+    super::store::readable(&bytes, "groups")
 }
 
 pub fn save(groups: &[Group]) -> std::io::Result<()> {

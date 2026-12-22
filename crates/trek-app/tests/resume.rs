@@ -1337,6 +1337,33 @@ fn a_damaged_thread_and_message_leave_the_rest_and_are_told_of_once() {
     });
 }
 
+/// A bot's log cut off by the disk keeps the messages before the cut, and the file as it was is
+/// kept beside it before the next save writes over it.
+#[test]
+fn a_damaged_bot_log_keeps_what_can_be_read_and_the_file() {
+    use trek_core::bots::{self, Author, Message};
+    let mut log = bots::store::Log::default();
+    log.add_messages((1..=3).map(|n| Message {
+        id: format!("m{n}"),
+        conversation: "c".into(),
+        author: Author::You,
+        text: format!("message {n}"),
+        at: n,
+        attachments: vec![],
+    }));
+    let path = common::data_dir().join("bots").join("damaged7.json");
+    bots::store::save_log("damaged7", &log).unwrap();
+    let whole = std::fs::read(&path).unwrap();
+    let third = String::from_utf8_lossy(&whole).find("message 3").unwrap();
+    std::fs::write(&path, &whole[..third]).unwrap();
+
+    let read = bots::store::load_log("damaged7");
+    bots::store::save_log("damaged7", &read).unwrap();
+    assert_eq!(read.messages, log.messages[..2]);
+    let kept = std::fs::read(path.with_extension("unread.json")).unwrap();
+    assert_eq!(kept, whole[..third]);
+}
+
 /// Deleting a thread takes what was typed for it and not sent, from the file too.
 #[test]
 fn a_deleted_threads_unsent_message_goes_with_it() {
