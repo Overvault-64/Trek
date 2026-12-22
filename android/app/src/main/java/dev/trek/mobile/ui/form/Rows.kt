@@ -136,7 +136,7 @@ fun Chevron() {
 
 /** The mark of what's chosen among rows, as heavy as the iPhone's. */
 @Composable
-fun Checkmark(label: String, tint: Color) = Canvas(Modifier.size(16.dp).semantics { contentDescription = label }) {
+fun Checkmark(label: String?, tint: Color) = Canvas(Modifier.size(16.dp).semantics { if (label != null) contentDescription = label }) {
     val w = 2.3.dp.toPx()
     drawPath(
         Path().apply {
@@ -253,7 +253,7 @@ fun FormField(
     if (secret) SecureScreen()
     BasicTextField(
         value, onValue,
-        modifier.fillMaxWidth().semantics { if (value.isEmpty()) contentDescription = label }.then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        modifier.fillMaxWidth().semantics { contentDescription = label }.then(if (tag != null) Modifier.testTag(tag) else Modifier),
         textStyle = style.copy(color = c.label), cursorBrush = SolidColor(c.text),
         singleLine = maxLines == 1, minLines = minLines, maxLines = maxLines,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,

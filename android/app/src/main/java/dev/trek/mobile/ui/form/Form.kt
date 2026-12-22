@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,9 +103,9 @@ class RowsScope internal constructor() {
     fun row(
         key: Any? = null, textStart: Dp = 16.dp, onClick: (() -> Unit)? = null, enabled: Boolean = true, tag: String? = null,
         padding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 15.dp), closesAtText: Boolean = false,
-        content: @Composable RowScope.() -> Unit,
+        pick: Pick? = null, content: @Composable RowScope.() -> Unit,
     ) {
-        rows += FormRow(key, textStart, false, closesAtText) { RowBody(onClick, enabled, tag, padding, content) }
+        rows += FormRow(key, textStart, false, closesAtText) { RowBody(onClick, enabled, tag, padding, pick, content) }
     }
 
     /** A row drawn by itself: no insets, no press, no fill (`listRowBackground(.clear)`) when `bare`. */
@@ -112,9 +114,12 @@ class RowsScope internal constructor() {
     }
 }
 
+/** What a row that's chosen says it is: one of several, or any of them. */
+enum class Pick { One, NotThisOne, On, Off }
+
 @Composable
 internal fun RowBody(
-    onClick: (() -> Unit)?, enabled: Boolean, tag: String?, padding: PaddingValues, content: @Composable RowScope.() -> Unit,
+    onClick: (() -> Unit)?, enabled: Boolean, tag: String?, padding: PaddingValues, pick: Pick? = null, content: @Composable RowScope.() -> Unit,
 ) {
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
@@ -123,7 +128,14 @@ internal fun RowBody(
         Modifier.fillMaxWidth().heightIn(min = 52.dp)
             // The iPhone's rows go grey under the finger, with no ripple.
             .background(if (pressed) c.text.copy(alpha = if (c.dark) 0.12f else 0.09f) else Color.Transparent)
-            .then(if (onClick != null) Modifier.clickable(source, null, enabled, role = Role.Button, onClick = onClick) else Modifier)
+            .then(
+                when {
+                    onClick == null -> Modifier
+                    pick == Pick.One || pick == Pick.NotThisOne -> Modifier.selectable(pick == Pick.One, source, null, enabled, Role.RadioButton, onClick)
+                    pick != null -> Modifier.toggleable(pick == Pick.On, source, null, enabled, Role.Checkbox) { onClick() }
+                    else -> Modifier.clickable(source, null, enabled, role = Role.Button, onClick = onClick)
+                },
+            )
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .padding(padding),
         verticalAlignment = Alignment.CenterVertically, content = content,
