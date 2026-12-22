@@ -5048,6 +5048,9 @@ impl Render for Composer {
         // Stop also ends sub-agents still at work after their parent's turn, unless there's a
         // message to send: the parent is free to take it.
         let running = own_turn || (children_working && empty);
+        // With a message to send the button does what Enter does, steering or queueing it (its
+        // tip says which), and ⌘. still stops. An edited message goes only once the turn is over.
+        let stops = running && (empty || self.editing.is_some());
         // The turn waits on the user (its own card above, or a sub-agent's): the button says so,
         // in the colour of what needs them, rather than offer Stop as if it were at work.
         let awaiting = thread.as_ref().filter(|_| own_turn).and_then(|t| {
@@ -5214,7 +5217,7 @@ impl Render for Composer {
                 .child(Icon::new(glyph).size(px(look::ICON)).text_color(ember))
                 .when(fit.awaiting_words, |el| el.child(label))
                 .into_any_element()
-        } else if running {
+        } else if stops {
             // Neutral: ember is for what needs the user and the main action, red for what failed.
             square("stop")
                 .test_support()
