@@ -454,6 +454,23 @@ looks like once. In characters, as the budget test counts them on a Mac: tool sc
 7,604 (+249), instructions 630 (unchanged), inside the budget of 8,000. Linux's snapshot says such
 a frame is named, not read, and its wait and text don't say they read one.
 
+## 2026-12-21: what list_threads answers
+
+An answer costs as much as a description, once per call, and nothing held it to a size. A thread
+that had started 200 others got 90,600 characters from `list_threads`, oldest first, so an agent
+whose client shows only the start of a long answer saw threads that ended weeks ago. It also read
+every one of their histories to answer. Now it lists what's working, waiting on the user, paused or
+failed within a day, then the last three to finish, and counts the rest; `status`, `find` and
+`limit` list them, `projects` the projects. Running sub-agents are in it too. Two hundred threads
+with little going on stay under 2,500 characters (`a_lead_with_two_hundred_threads_sees_what_is_going_on`
+in crates/trek-app/tests/lineage.rs), and no history is read.
+
+Its options cost 639 characters of schema and description (orchestrate: 12,708 to 13,347, inside
+its 13,600), which one call makes up for. `ALL_CHARS` goes from 53,000 to 54,500.
+
+Every orchestrate tool now answers in one line of JSON: the spaces and line breaks were a fifth of
+a long list.
+
 ## The budget tests
 
 - `crates/trek-app/src/workspace/prompt_budget.rs` builds the notes with `agent_notes`, the function

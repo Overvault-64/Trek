@@ -508,6 +508,13 @@ fn the_users_stop_holds_what_agents_sent_until_the_user_goes_on() {
         assert_eq!(status["messages_waiting"], 1, "{status}");
         assert_eq!(status["stopped_by_user"], true, "{status}");
         assert_eq!(status["status"], "finished", "{status}");
+        // `list_threads` says the same of it.
+        let list = trek
+            .read(cx, |ws, _| ws.list_threads(&from, &serde_json::json!({})))
+            .unwrap();
+        assert_eq!(list["threads"][0]["status"], "finished", "{list}");
+        assert_eq!(list["threads"][0]["messages_waiting"], 1, "{list}");
+        assert_eq!(list["counts"]["finished"], 1, "{list}");
         // A turn the agent takes by itself (a watcher's news) doesn't let it go.
         trek.update(cx, |ws, cx| {
             let news = AgentEvent::TextDelta("The watcher says the build broke.".into());
