@@ -34,6 +34,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
     private var made = 0
+    private var vizRunning = false
 
     override fun start() {
         synchronized(lock) {
@@ -45,7 +46,11 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             delay(150)
             listener.onState(ConnectionState.Connected(ADDRESS))
             listener.onWelcome(HostInfo(ID, data.host, "0.4.82"), ADDRESS, emptyList(), FEATURES)
-            synchronized(lock) { deliver(ServerMessage.Snapshot(data.threads.toList(), data.projects, data.agents, emptyList(), look = MacLook.of(Look.Trek, null))) }
+            synchronized(lock) {
+                // Sub-agents' threads aren't listed: they come as unlisted rows, as a computer sends them.
+                val (unlisted, listed) = data.threads.partition { it.parent_id != null }
+                deliver(ServerMessage.Snapshot(listed, data.projects, data.agents, unlisted, look = MacLook.of(Look.Trek, null)))
+            }
         }
     }
 
@@ -90,6 +95,12 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
                 ServerMessage.Transcript(null, m.threadId, true, seqOf(m.threadId), all, false)
             }
             deliver(reply)
+            // The chart still being written goes on once someone looks.
+            val viz = data.vizStream?.first
+            if (viz != null && !vizRunning && data.items[m.threadId].orEmpty().any { it.id == viz }) {
+                vizRunning = true
+                later(m.threadId, 800) { streamViz(m.threadId) }
+            }
             reply
         }
         is ClientMessage.TranscriptBefore -> ServerMessage.TranscriptPage(null, m.threadId, emptyList(), false)
@@ -108,6 +119,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         }
         is ClientMessage.Interrupt -> {
             turns.remove(m.threadId)?.forEach { it.cancel() }
+            vizRunning = false
             append(m.threadId, data.notice("Interrupted"))
             update(m.threadId) { it.copy(run_state = "idle", activity = null, working_since = null) }
             ack(m.threadId)
@@ -231,6 +243,24 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         return ack(tid)
     }
 
+    /** The visualizations thread's last answer arrives a few characters at a time, its chart drawing in as it comes. */
+    private fun streamViz(tid: String) {
+        val (iid, rest) = data.vizStream ?: return
+        val item = data.items[tid]?.firstOrNull { it.id == iid } ?: return
+        if (rest.isEmpty()) return
+        val text = item.text.orEmpty() + rest.removeAt(0)
+        val done = rest.isEmpty()
+        replace(tid, item.copy(text = text, streaming = !done))
+        if (done) {
+            data.vizStream = null
+            append(tid, data.turnEnd(9, System.currentTimeMillis()))
+            turns.remove(tid)
+            update(tid) { it.copy(run_state = "idle", activity = null, working_since = null) }
+        } else {
+            later(tid, 90) { streamViz(tid) }
+        }
+    }
+
     /** A short turn: a thought, a look around, then an answer. */
     private fun respond(tid: String, text: String, after: String? = null) {
         study.reply(tid)?.let { tutor -> return later(tid, 1_600) { finish(tid, tutor, 3) } }
@@ -305,7 +335,9 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         val i = data.threads.indexOfFirst { it.id == tid }
         if (i < 0) return
         data.threads[i] = change(data.threads[i])
-        deliver(ServerMessage.Thread(data.threads[i]))
+        // A sub-agent's row is no list's: it goes as an unlisted row.
+        val t = data.threads[i]
+        deliver(if (t.parent_id == null) ServerMessage.Thread(t) else ServerMessage.Unlisted(t))
     }
 
     private fun deliver(m: ServerMessage) = listener.onMessage(m)
