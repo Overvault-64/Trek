@@ -57,6 +57,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.fragment.app.FragmentActivity
 import dev.trek.mobile.R
 import dev.trek.mobile.model.CommandRisk
@@ -194,9 +196,19 @@ internal fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean =
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(painterResource(icon), null, tint = c.ember, modifier = Modifier.size(sym(14f)))
-            Text(title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
+        // On the title's first line, as the iPhone's first-baseline row: a title that wraps (large
+        // text) keeps the mark beside its start, not between its lines. The mark grows with the
+        // text, as the iPhone's does, and sits centred on its capitals.
+        val style = TrekType.inter(15f, FontWeight.SemiBold)
+        val density = LocalDensity.current
+        val mark = with(density) { sym(14f).value.sp.toDp() }
+        val capsHalf = with(density) { (style.fontSize * 0.36f).roundToPx() }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(
+                painterResource(icon), null, tint = c.ember,
+                modifier = Modifier.size(mark).alignBy { it.measuredHeight / 2 + capsHalf },
+            )
+            Text(title, style = style, color = c.text, modifier = Modifier.alignByBaseline())
         }
         content()
     }
