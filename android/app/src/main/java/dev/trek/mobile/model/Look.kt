@@ -36,7 +36,7 @@ data class Look(
     enum class Face(val key: String) { SANS("sans"), MONO("mono"), SERIF("serif") }
     enum class Density(val key: String) { COMPACT("compact"), REGULAR("regular"), ROOMY("roomy") }
 
-    /** [scale] is how long every animation takes against its designed time; still is none at all. */
+    /** [scale] is how long every animation takes against its designed time ([dev.trek.mobile.ui.theme.LookPace]); still is none at all. */
     enum class Motion(val key: String, val scale: Double) {
         STILL("still", 0.0), BRISK("brisk", 0.75), STANDARD("standard", 1.0), CALM("calm", 1.35)
     }

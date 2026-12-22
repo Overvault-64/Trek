@@ -5,16 +5,25 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.fragment.app.FragmentActivity
 import dev.trek.mobile.net.PairingLink
 import dev.trek.mobile.phone.OpenRouterSignIn
 import dev.trek.mobile.ui.TrekRoot
 import dev.trek.mobile.ui.integrations.SignInTab
+import dev.trek.mobile.ui.theme.LookPace
 import dev.trek.mobile.ui.theme.TrekTheme
 
 class MainActivity : FragmentActivity() {
     private val model get() = (application as TrekApp).model
 
+    /** The user is going Home or to Recents, not to a page Trek opened itself. */
+    private var leaving = false
+    /** Trek has opened something over itself, and isn't back yet. */
+    private var opened = false
+
+    @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -27,7 +36,7 @@ class MainActivity : FragmentActivity() {
         // Nor when Recents reopens a task a link first started: that link was offered then.
         val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !fromRecents) handle(intent)
-        setContent {
+        setContent(window.decorView.createLifecycleAwareWindowRecomposer(LookPace(this) { model.looks.drawn.value.look.motion }, lifecycle)) {
             TrekTheme(model.looks) {
                 TrekRoot(model)
             }
@@ -43,6 +52,8 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         SignInTab.over(this)
+        leaving = false
+        opened = false
         model.active(true)
         model.wake()
     }
@@ -52,9 +63,24 @@ class MainActivity : FragmentActivity() {
         super.onPause()
     }
 
+    /** Every page this activity opens comes through here: a link, the share sheet, a picker, a sign-in. */
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        opened = true
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    // Android calls this for Trek's own pages too.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        leaving = !opened && !SignInTab.isOpen
+    }
+
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) AppIcon.apply(this, model.looks.appearance.value.icon)
+        // Out of sight, and not under a permission's question.
+        if (leaving && !isChangingConfigurations) AppIcon.apply(this, model.looks.appearance.value.icon)
     }
 
     /** A `trek://pair` link only opens the confirmation: links don't act. */

@@ -7,7 +7,8 @@ import dev.trek.mobile.model.AppIconChoice
 
 /**
  * The app's icon on the Home screen: the one of the manifest's three aliases that's on. It's
- * changed as the user leaves the app: some launchers close an app whose icon changes under it.
+ * changed as the user leaves for Home or Recents ([MainActivity]): turning off the alias an app was
+ * opened by makes Android remove its task, with whatever is open in it.
  */
 object AppIcon {
     private fun name(context: Context, choice: AppIconChoice) = ComponentName(context.packageName, "dev.trek.mobile.${choice.alias}")
