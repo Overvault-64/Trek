@@ -51,7 +51,10 @@ internal fun KeptColumn(modifier: Modifier = Modifier, state: LazyListState, con
 @Composable
 private fun KeepPlace(list: LazyListState, content: LazyListScope.() -> Unit) {
     val keys = Keys().apply(content).keys
-    fun inView() = if (list.canScrollBackward) list.layoutInfo.visibleItemsInfo.map { PlacedRow(it.key.toString(), it.offset) } else emptyList()
+    // Without the rows behind a bar over the list (in its padding): nobody reads those.
+    fun inView() = if (list.canScrollBackward) {
+        list.layoutInfo.visibleItemsInfo.filter { it.index >= list.firstVisibleItemIndex }.map { PlacedRow(it.key.toString(), it.offset) }
+    } else emptyList()
     /** What's laid out is these rows, not yet (or no longer) others. */
     fun shows(keys: List<String>) = list.layoutInfo.visibleItemsInfo.all { keys.getOrNull(it.index) == it.key.toString() }
     // What was in view as the list was left, until its rows are back.
@@ -85,16 +88,18 @@ private fun KeepPlace(list: LazyListState, content: LazyListScope.() -> Unit) {
     }
     SideEffect {
         val had = before[0]
+        if (had == keys) return@SideEffect
         val was = if (had != null && shows(had)) look() else seen[0]
         before[0] = keys
         val scrolling = list.isScrollInProgress
         if (scrolling) left[0] = emptyList()
-        val rows = left[0].ifEmpty { if (had != null && had != keys) was.rows else emptyList() }
+        val rows = left[0].ifEmpty { if (had != null) was.rows else emptyList() }
         val (index, offset) = findPlace(rows, keys) ?: return@SideEffect
         // Under a finger the list follows its first row by itself, and scrolls on. Only when that
         // row is the one that moved is it set right, though it stops a fling.
         if (scrolling && keys[index] == was.first) return@SideEffect
-        left[0] = emptyList()
+        // Some of them may still be on their way: then where it was left holds until they're here, or the reader moves.
+        if (left[0].all { it.key in keys }) left[0] = emptyList()
         list.requestScrollToItem(index, -offset)
     }
 }
