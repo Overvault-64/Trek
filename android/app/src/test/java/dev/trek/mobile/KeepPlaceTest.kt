@@ -19,7 +19,6 @@ import dev.trek.mobile.ui.findPlace
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,7 +27,8 @@ import org.robolectric.annotation.Config
 
 /** A list that's being read keeps its rows where they are. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+// One pixel to the dp, so offsets read as written.
+@Config(sdk = [35], qualifiers = "mdpi")
 class KeepPlaceTest {
     @get:Rule val compose = createComposeRule()
 
@@ -40,7 +40,10 @@ class KeepPlaceTest {
         val states = rememberSaveableStateHolder()
         if (shown) states.SaveableStateProvider("list") {
             list = rememberLazyListState()
-            KeptColumn(state = list) { items(rows, key = { it }) { Box(Modifier.fillMaxWidth().height(50.dp)) } }
+            KeptColumn(state = list) {
+                item(key = "title") { Box(Modifier.fillMaxWidth().height(50.dp)) }
+                items(rows, key = { it }) { Box(Modifier.fillMaxWidth().height(50.dp)) }
+            }
         }
     }
 
@@ -56,9 +59,9 @@ class KeepPlaceTest {
         scroll(20)
         val before = places()
         // The row at the top of the view now comes first in the list.
-        compose.runOnIdle { rows = listOf("r21") + (rows - "r21") }
+        compose.runOnIdle { rows = listOf("r20") + (rows - "r20") }
         val after = places()
-        assertEquals(before.getValue("r22"), after.getValue("r22"))
+        assertEquals(before.getValue("r21"), after.getValue("r21"))
         assertEquals(before.getValue("r24"), after.getValue("r24"))
     }
 
@@ -76,7 +79,7 @@ class KeepPlaceTest {
         val before = places()
         compose.runOnIdle { shown = false }
         compose.waitForIdle()
-        compose.runOnIdle { rows = (1..5).map { "new$it" } + (rows - "r31") }
+        compose.runOnIdle { rows = (1..5).map { "new$it" } + (rows - "r30") }
         compose.runOnIdle { shown = true }
         compose.waitForIdle()
         assertEquals(before.getValue("r33"), places().getValue("r33"))
@@ -86,7 +89,8 @@ class KeepPlaceTest {
         start()
         compose.waitForIdle()
         compose.runOnIdle { rows = listOf("new") + rows }
-        assertTrue(places().containsKey("r1"))
+        assertEquals(0, places().getValue("title"))
+        assertEquals(50, places().getValue("new"))
     }
 
     @Test fun findsARowWhoseNeighbourStayed() {
