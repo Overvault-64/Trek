@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -169,7 +168,7 @@ internal fun StepRow(item: Item) {
             }
             Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                 when {
-                    running -> CircularProgressIndicator(Modifier.size(14.dp), color = c.working, strokeWidth = 1.75.dp)
+                    running -> Spinner(c.working, Modifier.size(15.dp))
                     failed -> Icon(painterResource(R.drawable.ic_xmark_circle), "Failed", tint = c.failed, modifier = Modifier.size(sym(11f)))
                     item.kind == "tool" -> Icon(painterResource(R.drawable.ic_checkmark), "Done", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(sym(11f)))
                 }

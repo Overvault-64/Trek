@@ -22,15 +22,6 @@ private fun JsonObjectBuilder.target(t: GitTarget) = when (t) {
     is GitTarget.Project -> put("project_id", t.id)
 }
 
-/** A thread row's git, as last read: files with changes not committed, and how far it is from its upstream. */
-@Serializable
-data class GitSummary(
-    val changed: Int = 0,
-    val ahead: Int = 0,
-    val behind: Int = 0,
-    val default_branch: String? = null,
-)
-
 /** For a worktree thread: what merging and removing it would do. */
 @Serializable
 data class WorktreeStatus(

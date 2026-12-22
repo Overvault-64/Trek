@@ -62,11 +62,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -94,24 +99,40 @@ fun Modifier.pressable(source: MutableInteractionSource, small: Boolean = false)
 fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false, solid: Boolean = false): Modifier = composed {
     val c = Trek.colors
     if (onCard) {
-        // A button on a card: the card's colour shows through, with a light shadow.
-        this.shadow(2.dp, shape, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.10f))
-            .clip(shape).background(c.glassOnCard).border(0.5.dp, c.glassRim, shape)
+        // A button on a card, as iOS's glass draws it there: lit from above (lighter at the top,
+        // a bright rim catching the light), the card's colour showing through, a soft shadow.
+        this.shadow(5.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = if (c.dark) 0.30f else 0.14f))
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(c.glassOnCard.lit(if (c.dark) 0.05f else 0.25f), c.glassOnCard)))
+            .border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.22f else 0.9f), c.glassRim)), shape)
     } else {
         this.shadow(if (c.dark) 10.dp else 8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = if (c.dark) 0.35f else 0.12f))
             .clip(shape).background(if (solid) c.glass.copy(alpha = 1f) else c.glass).border(0.5.dp, c.glassRim, shape)
     }
 }
 
+/** This colour with some white in it: glass's light from above. */
+internal fun Color.lit(amount: Float): Color = Color(
+    red + (1f - red) * amount, green + (1f - green) * amount, blue + (1f - blue) * amount, alpha + (1f - alpha) * amount,
+)
+
 /** A capsule button about 50dp tall, as Trek on iPhone draws its large buttons. */
 @Composable
 private fun Capsule(
     text: String, onClick: () -> Unit, modifier: Modifier, enabled: Boolean,
-    fill: Color?, ink: Color, weight: FontWeight, icon: Int? = null,
+    fill: Color?, ink: Color, weight: FontWeight, icon: Int? = null, short: String? = null,
 ) {
     val source = remember { MutableInteractionSource() }
     val shape = CircleShape
-    val base = if (fill != null) modifier.clip(shape).background(if (enabled) fill else Trek.colors.muted.copy(alpha = 0.2f)) else modifier.glass(shape, onCard = true)
+    // A filled one is glass too, tinted: the same light from above, its shadow in its colour.
+    // Unavailable, its tint goes grey (iOS's), its words muted.
+    val tint = fill?.let { if (enabled) it else Trek.colors.muted.copy(alpha = if (Trek.colors.dark) 0.30f else 0.32f) }
+    val base = if (tint == null) modifier.glass(shape, onCard = true)
+    // Ember's shadow takes its colour; the ink's (and a greyed one's) stays a plain one.
+    else modifier.shadow(5.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f),
+        spotColor = if (enabled && fill == Trek.colors.ember) tint.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.14f))
+        .clip(shape).background(Brush.verticalGradient(listOf(tint.lit(0.10f), tint)))
+        .border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.04f))), shape)
     Row(
         base.heightIn(min = 50.dp).pressable(source)
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
@@ -123,14 +144,24 @@ private fun Capsule(
             Icon(painterResource(it), null, tint = color, modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = TrekType.inter(17f, weight), color = color, maxLines = 1)
+        // Where the whole label doesn't fit, the short one (never cut off with an ellipsis), checked
+        // at each width as iOS's ViewThatFits does.
+        val style = TrekType.inter(17f, weight)
+        if (short == null) Text(text, style = style, color = color, maxLines = 1)
+        else {
+            val measurer = rememberTextMeasurer()
+            BoxWithConstraints(contentAlignment = Alignment.Center) {
+                val whole = measurer.measure(text, style, maxLines = 1, softWrap = false).size.width
+                Text(if (whole <= constraints.maxWidth) text else short, style = style, color = color, maxLines = 1, softWrap = false)
+            }
+        }
     }
 }
 
 /** Ember: the action on what needs you, and Send. Dark text on it in both modes. */
 @Composable
-fun EmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: Int? = null) =
-    Capsule(text, onClick, modifier, enabled, Trek.colors.ember, Trek.colors.onEmber, FontWeight.SemiBold, icon)
+fun EmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: Int? = null, short: String? = null) =
+    Capsule(text, onClick, modifier, enabled, Trek.colors.ember, Trek.colors.onEmber, FontWeight.SemiBold, icon, short)
 
 /** The screen's main button when nothing needs the user: the ink, filled. */
 @Composable
@@ -153,11 +184,14 @@ const val BarSymbol = 17f * 1.27f
 
 /** A round glass button for a bar: back, a menu, an action. 44dp, the icon in the ink. */
 @Composable
-fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f) {
+fun GlassCircle(
+    icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f,
+    enabled: Boolean = true,
+) {
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(44.dp).pressable(source, small = true).glass()
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+        modifier.size(44.dp).pressable(source, small = true).glass().alpha(if (enabled) 1f else 0.45f)
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.requiredSize(sym(BarSymbol, factor))) }
@@ -393,7 +427,8 @@ fun TrekField(
             ) {
                 leading?.let { Icon(painterResource(it), null, tint = c.muted, modifier = Modifier.size(sym(13f))) }
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text(placeholder, style = style, color = c.muted, maxLines = 1)
+                    // iOS's placeholder grey: the ink, faint.
+                    if (value.isEmpty()) Text(placeholder, style = style, color = c.text.copy(alpha = if (c.dark) 0.30f else 0.28f), maxLines = 1)
                     inner()
                 }
             }
@@ -467,4 +502,34 @@ fun DiffStat(added: Int, removed: Int, size: Float = 12f, modifier: Modifier = M
         },
         style = TrekType.mono(size), modifier = modifier.semantics { contentDescription = "$added added, $removed removed" },
     )
+}
+
+/**
+ * iOS's activity spinner: eight spokes, the newest darkest, stepping round. Under reduced motion
+ * it holds still, its spokes still reading as "under way".
+ */
+@Composable
+fun Spinner(color: Color, modifier: Modifier = Modifier.size(14.dp)) {
+    val still = reduceMotion()
+    val t = rememberInfiniteTransition(label = "spinner")
+    val turn = t.animateFloat(0f, 8f, infiniteRepeatable(tween(800, easing = androidx.compose.animation.core.LinearEasing)), label = "step")
+    androidx.compose.foundation.Canvas(modifier.semantics { contentDescription = "Running" }) {
+        // Read here, in the drawing: the spinner redraws each frame without recomposing.
+        val step = if (still) 0 else turn.value.toInt()
+        val r = size.minDimension / 2
+        val w = r * 0.24f
+        for (i in 0 until 8) {
+            // The spoke at `step` is the darkest; those behind it fade.
+            val age = (step - i + 8) % 8
+            val angle = Math.toRadians(i * 45.0 - 90.0)
+            val dx = kotlin.math.cos(angle).toFloat()
+            val dy = kotlin.math.sin(angle).toFloat()
+            drawLine(
+                color.copy(alpha = color.alpha * (1f - age * 0.11f)),
+                center + androidx.compose.ui.geometry.Offset(dx * r * 0.45f, dy * r * 0.45f),
+                center + androidx.compose.ui.geometry.Offset(dx * (r - w / 2), dy * (r - w / 2)),
+                strokeWidth = w, cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
+        }
+    }
 }

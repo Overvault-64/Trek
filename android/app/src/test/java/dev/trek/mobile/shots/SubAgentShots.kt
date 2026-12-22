@@ -3,7 +3,12 @@ package dev.trek.mobile.shots
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
@@ -52,8 +57,18 @@ class SubAgentShots(private val name: String, private val mode: String) {
         if (mode == "dark") RuntimeEnvironment.setQualifiers("+night")
         compose.setContent {
             TrekTheme {
-                Box(Modifier.fillMaxSize().background(Trek.colors.window)) {
-                    SubAgentPage(log.link, log, null, false, onDone = {}, onStop = {}, onSend = { _, _ -> })
+                // As it shows: a sheet over the dimmed thread, its top corners rounded.
+                val c = Trek.colors
+                Box(Modifier.fillMaxSize().background(c.window)) {
+                    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.32f)))
+                    Box(
+                        Modifier.fillMaxSize().padding(top = 46.dp)
+                            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                            .background(if (c.dark) c.raised else c.window),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        SubAgentPage(log.link, log, null, false, onDone = {}, onStop = {}, onSend = { _, _ -> })
+                    }
                 }
             }
         }
