@@ -4981,9 +4981,8 @@ impl Pose {
 }
 
 /// One character's loop: its length, and the hops in it (where each starts in the loop, how
-/// much of it it takes, and how high it goes as a share of the character's size). Between hops
-/// it breathes. Each character's loop differs, so they never hop all at once; the one under the
-/// pointer bounces quick and high instead.
+/// much of it it takes, and how high it goes as a share of the character's size). By itself a
+/// character only stands and breathes, each at its own pace; the one under the pointer hops.
 #[derive(Clone, Copy, Debug)]
 struct Dance {
     period: std::time::Duration,
@@ -5001,21 +5000,11 @@ impl Dance {
                 breaths: 0.,
             };
         }
-        // Lengths that share no small beat, so the row keeps finding new moments.
-        const LOOPS: [(u64, (f32, f32, f32), (f32, f32, f32)); 8] = [
-            (3700, (0.10, 0.16, 0.20), (0.27, 0.16, 0.12)),
-            (4300, (0.55, 0.15, 0.18), (0., 0., 0.)),
-            (3100, (0.30, 0.18, 0.22), (0., 0., 0.)),
-            (5300, (0.05, 0.12, 0.26), (0.62, 0.12, 0.18)),
-            (3900, (0.70, 0.17, 0.20), (0., 0., 0.)),
-            (4700, (0.38, 0.14, 0.16), (0.53, 0.14, 0.10)),
-            (3400, (0.18, 0.20, 0.24), (0., 0., 0.)),
-            (4100, (0.80, 0.15, 0.20), (0., 0., 0.)),
-        ];
-        let (ms, a, b) = LOOPS[i % LOOPS.len()];
+        // Lengths that share no small beat, so the row never breathes as one.
+        const LOOPS: [u64; 8] = [3700, 4300, 3100, 5300, 3900, 4700, 3400, 4100];
         Dance {
-            period: Duration::from_millis(ms),
-            hops: [a, b],
+            period: Duration::from_millis(LOOPS[i % LOOPS.len()]),
+            hops: [(0., 0., 0.); 2],
             breaths: 2.,
         }
     }
@@ -5895,7 +5884,7 @@ mod tests {
     }
 
     #[test]
-    fn the_lineups_characters_hop_and_come_back_to_standing() {
+    fn the_lineup_stands_and_breathes_and_hops_only_under_the_pointer() {
         for excited in [false, true] {
             for i in 0..8 {
                 let dance = super::Dance::of(i, excited);
@@ -5911,7 +5900,11 @@ mod tests {
                 let high = (0..=1000)
                     .map(|k| dance.pose(k as f32 / 1000.).lift)
                     .fold(0f32, f32::max);
-                assert!(high > 0.08, "{i} never leaves the floor");
+                if excited {
+                    assert!(high > 0.08, "{i} never leaves the floor");
+                } else {
+                    assert_eq!(high, 0., "{i} hops with nobody there");
+                }
                 // Never squashed or stretched out of shape.
                 for k in 0..=1000 {
                     let p = dance.pose(k as f32 / 1000.);
