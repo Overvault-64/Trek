@@ -247,10 +247,12 @@ private fun Nothing(host: HostUi?, now: HeldUsage, retry: () -> Unit) {
 internal fun Unavailable(icon: Int, title: String, why: String?, action: (@Composable () -> Unit)? = null) {
     val c = Trek.colors
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Symbol(icon, 48f, c.sectionName, Modifier.padding(bottom = 12.dp))
-        Text(title, style = TrekType.inter(19f, FontWeight.SemiBold), color = c.label, textAlign = TextAlign.Center)
-        if (!why.isNullOrEmpty()) Text(why, style = TrekType.inter(18f), color = c.sectionName, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
-        if (action != null) Box(Modifier.padding(top = 18.dp)) { action() }
+        Symbol(icon, 38f, c.sectionName, Modifier.padding(bottom = 21.dp))
+        Text(title, style = EmptyTitle, color = c.label, textAlign = TextAlign.Center)
+        if (!why.isNullOrEmpty()) Text(
+            why, style = EmptyWords, color = c.sectionName, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 3.dp).widthIn(max = EmptyWidth),
+        )
+        if (action != null) Box(Modifier.padding(top = 30.dp)) { action() }
     }
 }
 
