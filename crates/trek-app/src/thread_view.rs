@@ -1682,7 +1682,15 @@ impl ThreadView {
             .map(|slot| match slot {
                 Slot::Group(members) => {
                     let ix = members[0];
-                    let key: SharedString = ids[ix].clone().into();
+                    // Its own key, not its first member's: each opens and closes alone. A lone
+                    // thought opens with its group, which would only name it twice.
+                    let lone_thought =
+                        members.len() == 1 && matches!(live.items[ix], Item::Reasoning { .. });
+                    let key: SharedString = if lone_thought {
+                        ids[ix].clone().into()
+                    } else {
+                        format!("group:{}", ids[ix]).into()
+                    };
                     let mut kinds = Vec::with_capacity(members.len());
                     let mut running = false;
                     let trouble =
