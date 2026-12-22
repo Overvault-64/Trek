@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -108,7 +109,8 @@ internal fun StateColumn(state: RowState, modifier: Modifier = Modifier) {
  * muted, the reason giving way first.
  *
  * `showsProject`: left out under the project's own header. `machine` and `kind`: which computer
- * it's on, when several are paired and the list shows them all.
+ * it's on, when several are paired and the list shows them all. `insets`: the room round it, where
+ * a list spaces its rows otherwise.
  */
 @Composable
 fun ThreadRow(
@@ -117,13 +119,15 @@ fun ThreadRow(
     showsProject: Boolean = true,
     machine: String? = null,
     kind: MachineKind = MachineKind.UNKNOWN,
+    insets: PaddingValues? = null,
 ) {
     val t = row.thread
     val state = RowState.of(t)
     val compact = Trek.compact
     val pad = if (compact) 7.dp else if (state.says) 8.dp else 10.dp
     Box(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 20.dp, end = 18.dp, top = pad, bottom = pad)
+        modifier.fillMaxWidth().heightIn(min = if (insets == null) 44.dp else 0.dp)
+            .padding(insets ?: PaddingValues(start = 20.dp, end = 18.dp, top = pad, bottom = pad))
             .testTag("row-${t.id}").semantics(mergeDescendants = true) {},
         contentAlignment = Alignment.CenterStart,
     ) {

@@ -1,7 +1,11 @@
 package dev.trek.mobile
 
 import dev.trek.mobile.model.HostThread
+import dev.trek.mobile.model.HostUi
 import dev.trek.mobile.model.ThreadSections
+import dev.trek.mobile.model.UiState
+import dev.trek.mobile.net.ConnectionState
+import dev.trek.mobile.net.Transport
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.BasecampReply
 import dev.trek.mobile.proto.ClientMessage
@@ -45,6 +49,16 @@ class ListExtrasTest {
         assertEquals(listOf("z", "a", "b"), SearchMerge.merge("h", found, "parser", local).map { it.first.thread.id })
         // Typed on past what was found: the old finds go.
         assertEquals(listOf("a", "b"), SearchMerge.merge("h", found, "docs", local).map { it.first.thread.id })
+    }
+
+    @Test fun thePickedMachineIsShownElseTheFirstConnected() {
+        fun host(id: String, state: ConnectionState) = HostUi(id, id, state, Transport.Plain, "a")
+        val hosts = listOf(host("a", ConnectionState.Searching("Connecting…")), host("b", ConnectionState.Connected("x")), host("c", ConnectionState.Connected("y")))
+        assertEquals("b", UiState(hosts).selected?.hostId)
+        assertEquals("a", UiState(hosts, pickedHost = "a").selected?.hostId)
+        assertEquals("one no longer paired", "b", UiState(hosts, pickedHost = "gone").selected?.hostId)
+        assertEquals("a", UiState(hosts.take(1)).selected?.hostId)
+        assertEquals(null, UiState().selected)
     }
 
     @Test fun aSnippetsRangesCountCharactersNotUnits() {

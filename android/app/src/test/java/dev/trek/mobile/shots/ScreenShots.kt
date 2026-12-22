@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -66,6 +67,10 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("notes", Tab.Notes, emptyList()),
             Triple("settings", Tab.Settings, emptyList()),
             Triple("search", Tab.Search, emptyList()),
+            Triple("search-hits", Tab.Search, emptyList()),
+            Triple("search-scrolled", Tab.Search, emptyList()),
+            Triple("search-sub-agent", Tab.Search, emptyList()),
+            Triple("search-none", Tab.Search, emptyList()),
             Triple("newthread", Tab.Threads, listOf(Screen.NewThread)),
             Triple("newthread-model", Tab.Threads, listOf(Screen.NewThread)),
             Triple("newthread-access", Tab.Threads, listOf(Screen.NewThread)),
@@ -119,6 +124,10 @@ class ScreenShots(private val name: String, private val mode: String) {
             "newthread-access" to { onNodeWithTag("pick-access").performScrollTo().performClick() },
             "newthread-project-menu" to { onNodeWithTag("pick-project").performClick() },
             "newthread-study-menu" to { onNodeWithTag("pick-study").performClick() },
+            "search-hits" to { onNodeWithTag("search-field").performTextInput("rate") },
+            "search-scrolled" to { onNodeWithTag("search-field").performTextInput("rate"); waitForIdle(); onNodeWithTag("search-list").performTouchInput { swipeUp() } },
+            "search-sub-agent" to { onNodeWithTag("search-field").performTextInput("scroll") },
+            "search-none" to { onNodeWithTag("search-field").performTextInput("zzqqx") },
             "bots-list-end" to { end() },
             "appearance-2" to { onNodeWithTag("form-list").performScrollToKey("icon-top") },
             "appearance-3" to { onNodeWithTag("form-list").performScrollToKey("art-classic-top") },

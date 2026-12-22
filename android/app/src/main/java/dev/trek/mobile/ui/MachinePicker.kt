@@ -1,0 +1,31 @@
+package dev.trek.mobile.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import dev.trek.mobile.R
+import dev.trek.mobile.model.UiState
+import dev.trek.mobile.ui.theme.Trek
+
+/** Which paired machine the screen shows, in its bar, for screens one machine at a time. Hidden with a single one. */
+@Composable
+internal fun MachinePicker(ui: UiState, onPick: (String) -> Unit) {
+    if (ui.hosts.size < 2) return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        GlassCircle(R.drawable.ic_laptopcomputer, "Machine", { open = true }, Modifier.testTag("machine-picker"), tint = Trek.colors.muted)
+        TrekMenu(open, { open = false }) {
+            for (h in ui.hosts) CheckRow(
+                h.name, h.hostId == ui.selected?.hostId, if (h.connected) R.drawable.ic_laptopcomputer else R.drawable.ic_laptopcomputer_slash,
+            ) {
+                open = false
+                onPick(h.hostId)
+            }
+        }
+    }
+}

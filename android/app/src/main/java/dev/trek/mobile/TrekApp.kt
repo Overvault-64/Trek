@@ -35,6 +35,7 @@ class TrekApp : Application() {
             demoFlag = PrefsDemoFlag(getSharedPreferences("trek", MODE_PRIVATE)),
             icons = IconStore(File(cacheDir, "icons")),
             looks = LookStore(AppPrefs(getSharedPreferences("appearance", MODE_PRIVATE))) { it == DemoHost.ID },
+            kept = AppPrefs(getSharedPreferences("trek", MODE_PRIVATE)),
         )
         model.start()
     }

@@ -124,7 +124,16 @@ data class UiState(
     val demo: Boolean = false,
     /** Rows the list leaves out, by key: sub-agents' threads, threads opened from elsewhere. */
     val unlisted: Map<String, HostThread> = emptyMap(),
-)
+    /** The machine picked for the tabs that show one at a time, by its id. */
+    val pickedHost: String? = null,
+) {
+    /**
+     * The machine Search, Basecamp, Usage and Notes read from: the one picked, else the first
+     * connected, else the first paired.
+     */
+    val selected: HostUi?
+        get() = hosts.firstOrNull { it.hostId == pickedHost } ?: hosts.firstOrNull { it.connected } ?: hosts.firstOrNull()
+}
 
 /**
  * Every paired computer, each with a connection of its own, and their threads merged in one list.
@@ -142,8 +151,10 @@ class AppModel(
     val icons: IconStore = IconStore(null),
     /** Settings › Appearance, and the look and art it comes to. */
     val looks: LookStore = LookStore(MapPrefs()) { it == DemoHost.ID },
+    /** What's remembered between launches besides the look: the machine picked. */
+    private val kept: Prefs = MapPrefs(),
 ) {
-    private val _ui = MutableStateFlow(UiState())
+    private val _ui = MutableStateFlow(UiState(pickedHost = kept.string(PICKED_HOST)))
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
     private val connections = java.util.concurrent.ConcurrentHashMap<String, HostLink>()
@@ -345,10 +356,15 @@ class AppModel(
     }
 
     /**
-     * The computer the tabs read from (Basecamp, Notes, Usage): the first one connected, else the
-     * first paired.
+     * The computer the tabs read from (Basecamp, Notes, Usage): [UiState.selected].
      */
-    fun mainHost(): String? = _ui.value.hosts.let { hs -> (hs.firstOrNull { it.state is ConnectionState.Connected } ?: hs.firstOrNull())?.hostId }
+    fun mainHost(): String? = _ui.value.selected?.hostId
+
+    /** Picks the machine those tabs read from. */
+    fun pickMachine(hostId: String) {
+        kept.set(PICKED_HOST, hostId)
+        _ui.update { it.copy(pickedHost = hostId) }
+    }
 
     /** Asks a computer for something a screen reads itself. Throws [RequestFailed] with its words. */
     suspend fun ask(hostId: String, message: ClientMessage, timeoutMs: Long = 30_000): ServerMessage.Reply {
@@ -894,6 +910,7 @@ class AppModel(
     private fun Pairing.toUi(state: ConnectionState) = HostUi(hostId, name, state, transport, address, platform = platform)
 
     companion object {
+        private const val PICKED_HOST = "selectedHost"
         /** The new-thread screen's draft, beside the threads' own. */
         const val NEW_THREAD_DRAFT = "new-thread"
         private const val PLAIN_FAR = "Without the fingerprint, this phone pairs only with a computer on this network or your tailnet. " +

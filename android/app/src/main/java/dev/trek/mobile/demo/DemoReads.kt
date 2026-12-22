@@ -62,19 +62,23 @@ internal class DemoReads(private val data: DemoData) {
         ),
     )
 
+    /** Titles first, then what the user and the agent wrote, a few words either side of the match. */
     fun search(query: String): ServerMessage.Reply {
         val q = query.trim()
-        val hits = data.threads.mapNotNull { t ->
-            if (t.title.contains(q, true)) return@mapNotNull SearchHit(t)
-            val said = data.items[t.id].orEmpty().firstNotNullOfOrNull { i -> i.text?.takeIf { it.contains(q, true) } } ?: return@mapNotNull null
-            val line = said.replace('\n', ' ')
-            val at = line.indexOf(q, ignoreCase = true)
-            val from = (at - 30).coerceAtLeast(0)
-            val cut = (if (from > 0) "…" else "") + line.substring(from, (at + q.length + 50).coerceAtMost(line.length))
-            val start = cut.indexOf(q, ignoreCase = true)
-            SearchHit(t, cut, listOf(listOf(start, start + q.length)))
+        val (titled, rest) = data.threads.partition { it.title.contains(q, true) }
+        val said = rest.mapNotNull { t ->
+            val text = data.items[t.id].orEmpty()
+                .firstNotNullOfOrNull { i -> i.text?.takeIf { (i.kind == "user" || i.kind == "assistant") && it.contains(q, true) } } ?: return@mapNotNull null
+            val at = text.indexOf(q, ignoreCase = true)
+            val from = (at - 40).coerceAtLeast(0)
+            val to = (at + q.length + 60).coerceAtMost(text.length)
+            val lead = (if (from > 0) "…" else "") + text.substring(from, at)
+            val snippet = (lead + text.substring(at, to) + if (to < text.length) "…" else "").replace('\n', ' ')
+            // Ranges count characters, not UTF-16 units.
+            val start = lead.codePointCount(0, lead.length)
+            SearchHit(t, snippet, listOf(listOf(start, start + q.codePointCount(0, q.length))))
         }
-        return reply("search_results", SearchReply(q, hits))
+        return reply("search_results", SearchReply(q, (titled.map { SearchHit(it) } + said).take(50)))
     }
 
     fun basecamp(range: String): ServerMessage.Reply {
