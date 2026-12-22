@@ -156,7 +156,7 @@ def workspace():
         ('study', 404, 188, 'Study', 'Bring a paper or your notes. Ask an agent to teach you one idea at a time, then quiz you on it.', 'Study session types and learning goals'),
         ('basecamp', 472, 120, 'Basecamp', 'See what finished, what failed and where the tokens went. Open a total to see the threads behind it. API cost uses API rates, separate from your subscription.', 'Basecamp totals and activity by agent'),
         ('machines', 272, 184, 'Connected machines', 'Pair another computer running Trek. Start a thread there and follow it here, alongside your local work. Windows as the remote computer is untested in 0.4.81.', 'A paired computer and its threads in the sidebar'),
-        ('connections', 472, 310, 'Connections', 'Connect GitHub, Google Workspace, Microsoft 365 and more. The tools you enable are available to every agent in new sessions.', 'Apps and integrations in Connections settings'),
+        ('connections', 649, 310, 'Connections', 'Connect GitHub, Google Workspace, Microsoft 365 and more. The tools you enable are available to every agent in new sessions.', 'Apps and integrations in Connections settings'),
     ]
     return '<section class="workspace" aria-label="More desktop features">' + ''.join(
         f'''<details name="workspace" {"open" if i == 0 else ""}>

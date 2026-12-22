@@ -15,6 +15,8 @@ site/
                         (script/site/ask/content/*.md for the compare pages). Edit there, build,
                         then stamp; never edit the output by hand.
   blog/                 the weekly posts (script/site/blog makes them)
+  docs/index.html       getting started: an agent, Trek, a first thread, what "needs you" looks like
+                        (script/site/ask/content/pages/docs.html)
   privacy/index.html    docs/PRIVACY.md in plain words, and what this site itself does
   terms/index.html      the licence and terms of use in plain words (what Apache-2.0 already says)
   support/index.html    how to reach Trek, and help with Trek for iPhone and iPad (the App Store's support URL)
@@ -63,10 +65,11 @@ Four views are worth a look before a change goes out:
 - **Paper and Night.** The page follows the system's light or dark setting and has no switch of
   its own. Change the system setting, or the browser's emulation of it, to see the other theme.
 - **Without the script, and with Reduce Motion on.** Nothing is hidden waiting for the script:
-  every section is there, the window is one still capture, and the download card's systems still
-  switch (they are radio buttons). Every download link leads to the latest release.
-- **On a phone, under 720 px.** The navigation wraps onto two rows and the
-  card's main action sends the page to a computer; the installers stay under it, quieter.
+  every section is there, the window is one still capture, and the download has no system picker:
+  every system's files and every command are listed. Every download link leads to the latest release.
+- **On a phone.** The bar is one row, with its links behind Menu (a popover, so it needs no
+  script), and the closing card's main action sends the page to a computer; the installers are one
+  tap away, under "Downloads for each system".
 - **Pictures in their own proportions.** `ask.css` says `img { height: auto }`: an `img` with
   `width` and `height` attributes is otherwise drawn at the attribute's height whatever its width,
   and stretched. `script/site/test/pictures.test.mjs` checks every image on every page, in Node
@@ -149,8 +152,8 @@ names a mock agent. Check that again whenever a picture is replaced. The example
 | `mark.svg`, the icons, `favicon.*`, `apple-touch-icon.png` | The shipping mark. `mark.svg` is the only copy of its shape; `script/site/make_icons.py` draws the icons from it | The bar, the footer, the browser and the web manifest |
 
 **Trek's window on the home page** is real captures, one per state, with places in it that answer
-a click (`tw()` in `build.py`). On a phone it shows one part of the window at the app's own size,
-scrolled sideways, rather than the whole window shrunk. Keep a picture's name when replacing it and
+a click (`window()` in `tour.py`). The whole window is drawn as wide as the page has room for. Up to
+640 px it is a capture of a narrow window instead, at the app's own size. Keep a picture's name when replacing it and
 run `script/site/stamp.py`, which gives its links a new address.
 
 **The reading pages** (the blog, privacy, terms and the missing page) are the same thread as the

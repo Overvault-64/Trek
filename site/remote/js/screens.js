@@ -124,7 +124,7 @@ function statusWords(state) {
 // Nothing paired, and pairing from a link
 
 export function WelcomeScreen() {
-  return html`<div class="screen"><div class="scroll" role="main"><div class="hero">
+  return html`<div class="screen"><nav aria-label="Site"><a class="to-site" href="/">← trekdesktop.com</a></nav><div class="scroll" role="main"><div class="hero">
     <img class="mark" src="/favicon.svg" alt="" />
     <h1>Trek, from your phone</h1>
     <p>Follow every thread on your computer, answer approvals, questions and plans, and start new work while your agents keep running there.</p>
