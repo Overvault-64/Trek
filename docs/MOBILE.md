@@ -606,7 +606,7 @@ higher seq), `at` (ms or null) and `kind`:
 
 ```json
 {"id":"i40","seq":90,"at":null,"kind":"card","card":{"key":"https://github.com/o/r/pull/128","kind":"pr","phase":"conflicted","title":"Refresh sessions in the auth middleware","number":128,"url":"https://github.com/o/r/pull/128","head":"feat/session-refresh","base":"main","commits":3,"history":[{"title":"Add session refresh tests","oid":"d29f50a","author":"tobias","committed_ms":1791020000000}],"added":128,"removed":36,"checks":[{"name":"clippy","state":"pass"}],"conflicts":["src/middleware.ts","src/auth.ts"],"created_ms":1791019700000,"phase_at_ms":1791020000000,"actions":["resolve"]}}
-{"id":"i41","seq":91,"at":null,"kind":"card","card":{"key":"run-39779843418","kind":"run","phase":"checking","title":"CI","number":39779843418,"url":"https://github.com/o/r/actions/runs/39779843418","head":"main","subject":"Side chat","event":"push","stages":[{"label":"Clippy","state":"pass","started_ms":1791020000000,"ended_ms":1791020250000},{"label":"Test (Windows)","state":"running","started_ms":1791020000000}],"started_ms":1791020000000}}
+{"id":"i41","seq":91,"at":null,"kind":"card","card":{"key":"run-1234567890","kind":"run","phase":"checking","title":"CI","number":1234567890,"url":"https://github.com/o/r/actions/runs/1234567890","head":"main","subject":"Side chat","event":"push","stages":[{"label":"Clippy","state":"pass","started_ms":1791020000000,"ended_ms":1791020250000},{"label":"Test (Windows)","state":"running","started_ms":1791020000000}],"started_ms":1791020000000}}
 ```
 
 ### Actions (phone → Mac)

@@ -83,6 +83,7 @@ use trek_core::catalog::DIRECT_PROVIDERS;
 use trek_core::detect::Availability;
 use trek_core::import::{ImportedThread, Skip};
 use trek_core::settings::Settings;
+use trek_i18n::t;
 
 /// What the iOS Simulator section says where there's no Mac: Windows, Linux.
 fn simulator_needs_a_mac() -> String {
@@ -122,10 +123,11 @@ pub fn page_icon(p: SettingsPage) -> Icon {
     Icon::new(page_mark(p))
 }
 
+/// The navigation's groups, each by its catalog key (`group_title` shows it).
 const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
-    ("Project", &[SettingsPage::Project]),
+    ("settings-group-project", &[SettingsPage::Project]),
     (
-        "App",
+        "settings-group-app",
         &[
             SettingsPage::GetSetUp,
             SettingsPage::General,
@@ -137,7 +139,7 @@ const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
         ],
     ),
     (
-        "Agents",
+        "settings-group-agents",
         &[
             SettingsPage::Agents,
             SettingsPage::Models,
@@ -148,7 +150,7 @@ const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
         ],
     ),
     (
-        "Your Data",
+        "settings-group-your-data",
         &[
             SettingsPage::Passwords,
             SettingsPage::Mobile,
@@ -156,7 +158,7 @@ const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
         ],
     ),
     (
-        "Trek",
+        "settings-group-trek",
         &[
             SettingsPage::Updates,
             SettingsPage::Privacy,
@@ -164,6 +166,11 @@ const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
         ],
     ),
 ];
+
+/// A navigation group's name, in the user's language.
+fn group_title(key: &str) -> String {
+    crate::i18n::text(key)
+}
 
 /// Every settings page there is on this computer, in the order the navigation lists them, Get
 /// Set Up included whether or not it's listed now.
@@ -221,35 +228,30 @@ pub fn place_named(name: &str) -> Option<SettingsPlace> {
 }
 
 pub fn page_blurb(p: SettingsPage) -> std::borrow::Cow<'static, str> {
-    let w = crate::words::words();
     match p {
         SettingsPage::Project | SettingsPage::About => "".into(),
-        SettingsPage::GetSetUp => "What's left of setting Trek up, in any order. None of it is needed to start a thread.".into(),
-        SettingsPage::General => "What a new thread starts with, and how the composer behaves while an agent works.".into(),
-        SettingsPage::Appearance => "Theme, text size, background art and motion.".into(),
-        SettingsPage::Notifications => "How Trek tells you an agent finished or needs a decision.".into(),
-        SettingsPage::Shortcuts => "Every keyboard shortcut in Trek, each yours to change.".into(),
-        SettingsPage::Snapshots => crate::keys::localize("Screenshots you attach from the composer’s + menu or with ⌘⇧S."),
-        SettingsPage::Plugins => "Looks, companions, sounds and screens of your own: Trek as you'd have it.".into(),
-        SettingsPage::Agents => "Trek runs each vendor's own agent with the login you already have, so your subscriptions just work. Trek never reads or stores those credentials.".into(),
-        SettingsPage::Models => format!("Models beyond the subscriptions in Agents: paid by the key, or running free on {}.", w.this_computer).into(),
-        SettingsPage::Permissions => "How much each agent may do without asking.".into(),
-        SettingsPage::Skills => "Instructions your agents can load on demand. Turn a skill off and every agent stops seeing it; turn it on to bring it back.".into(),
-        SettingsPage::Connections => "Other apps your agents can use. What's on here goes to every new thread.".into(),
+        SettingsPage::GetSetUp => t!("settings-blurb-get-set-up").into(),
+        SettingsPage::General => t!("settings-blurb-general").into(),
+        SettingsPage::Appearance => t!("settings-blurb-appearance").into(),
+        SettingsPage::Notifications => t!("settings-blurb-notifications").into(),
+        SettingsPage::Shortcuts => t!("settings-blurb-shortcuts").into(),
+        SettingsPage::Snapshots => crate::keys::localize(&t!("settings-blurb-snapshots"))
+            .into_owned()
+            .into(),
+        SettingsPage::Plugins => t!("settings-blurb-plugins").into(),
+        SettingsPage::Agents => t!("settings-blurb-agents").into(),
+        SettingsPage::Models => t!("settings-blurb-models").into(),
+        SettingsPage::Permissions => t!("settings-blurb-permissions").into(),
+        SettingsPage::Skills => t!("settings-blurb-skills").into(),
+        SettingsPage::Connections => t!("settings-blurb-connections").into(),
         // Windows has no iOS Simulator, so its blurb doesn't promise one; Linux has neither it
         // nor computer use.
-        SettingsPage::Tools if crate::words::is_linux() => "Tools Trek gives your agents itself: the browser, video and sub-agents.".into(),
-        SettingsPage::Tools if crate::words::is_windows() => "Tools Trek gives your agents itself: computer use, the browser, video and sub-agents.".into(),
-        SettingsPage::Tools => "Tools Trek gives your agents itself: computer use, the iOS Simulator, the browser, video and sub-agents.".into(),
-        SettingsPage::Passwords => "Where your passwords and keys are kept. Agents use them only with your yes.".into(),
-        SettingsPage::Mobile => format!(
-            "Keep your threads going from your phone: see what every agent is doing, answer approvals and questions, and steer or start work. The agents keep running on {}.",
-            w.this_computer
-        )
-        .into(),
-        SettingsPage::Import => format!("Trek reads, and never changes, the threads other agents keep on {}, so you can browse and continue them here.", w.this_computer).into(),
-        SettingsPage::Updates => "Trek checks for signed updates, gets them ready in the background, and installs them when you restart or quit.".into(),
-        SettingsPage::Privacy => "What Trek shares with its developer, if you let it, and what it never does.".into(),
+        SettingsPage::Tools => t!("settings-blurb-tools").into(),
+        SettingsPage::Passwords => t!("settings-blurb-passwords").into(),
+        SettingsPage::Mobile => t!("settings-blurb-mobile").into(),
+        SettingsPage::Import => t!("settings-blurb-import").into(),
+        SettingsPage::Updates => t!("settings-blurb-updates").into(),
+        SettingsPage::Privacy => t!("settings-blurb-privacy").into(),
     }
 }
 
@@ -319,7 +321,7 @@ impl Render for SettingsNav {
                             .text_color(theme.foreground)
                     })
                     .child(Icon::new(IconName::ArrowLeft).size(px(15.)))
-                    .child("Back to threads")
+                    .child(t!("settings-back"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.workspace.update(cx, |ws, cx| ws.leave_settings(cx))
                     }))
@@ -346,10 +348,11 @@ impl Render for SettingsNav {
                                     .text_size(px(text::LABEL))
                                     .font_medium()
                                     .text_color(theme.muted_foreground.opacity(0.8))
-                                    .child(group),
+                                    .child(group_title(group)),
                             )
                             .children(pages.into_iter().map(|p| {
                                 let label: &'static str = p.label();
+                                let title = p.title();
                                 // Agents: how many CLI updates are out (while Trek keeps checking: with checks
                                 // off, what the last check found isn't fresh enough to badge).
                                 let badge = (p == SettingsPage::Agents)
@@ -357,7 +360,7 @@ impl Render for SettingsNav {
                                     .filter(|ws| ws.settings.updates.check_agents)
                                     .map(|ws| ws.agent_updates.pending())
                                     .filter(|n| *n > 0);
-                                ui::nav_row(label, page_icon(p), label, None, p == current, cx)
+                                ui::nav_row(label, page_icon(p), title, None, p == current, cx)
                                     .test_support()
                                     .when_some(badge, |el, n| {
                                         el.child(
@@ -3433,7 +3436,7 @@ impl Render for SettingsView {
                             div()
                                 .text_size(px(text::DISPLAY_S))
                                 .font_semibold()
-                                .child(page.label()),
+                                .child(page.title()),
                         )
                         .when(!page_blurb(page).is_empty(), |el| {
                             el.child(
@@ -3519,6 +3522,18 @@ mod tests {
         for p in super::all_pages() {
             let name = p.label().to_lowercase().replace(' ', "-");
             assert_eq!(page(&name), Some((p, None)), "{name}");
+        }
+    }
+
+    /// Each navigation group's name is in the catalog (it's asked for by key, not by `t!`).
+    #[test]
+    fn every_group_has_a_name_in_english() {
+        for (key, _) in super::NAV_GROUPS {
+            assert_ne!(
+                trek_i18n::english_text(key),
+                *key,
+                "{key} isn't in the catalog"
+            );
         }
     }
 

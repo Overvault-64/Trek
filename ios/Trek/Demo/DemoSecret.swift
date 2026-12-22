@@ -2,7 +2,7 @@ import Foundation
 
 /// The demo's thread whose agent asks for a secret, under an invented name: the Mac puts up its
 /// card, and so does this app. `-TrekDemoWithout secret_answer` plays a Mac from before a paired
-/// device could give one, and T-Book (`-TrekDemoPC YES`) is reached without encryption.
+/// device could give one, and the demo PC (`-TrekDemoPC YES`) is reached without encryption.
 enum DemoSecret {
     static let thread = "t-weather"
     static let name = "SUMMIT_WEATHER_KEY"

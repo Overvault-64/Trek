@@ -2376,13 +2376,17 @@ impl Sidebar {
                             .ghost(!in_settings)
                             .small(true)
                             .selected(in_settings)
-                            .tooltip(crate::keys::shared("Settings (⌘,)"))
+                            .tooltip(crate::keys::shared(&trek_i18n::t!("settings-open-tooltip")))
                             .child(
                                 Icon::new(IconName::Settings)
                                     .small()
                                     .text_color(theme.muted_foreground),
                             )
-                            .child(div().text_size(to_rems(text::META)).child("Settings"))
+                            .child(
+                                div()
+                                    .text_size(to_rems(text::META))
+                                    .child(trek_i18n::t!("settings-title")),
+                            )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.workspace.update(cx, |ws, cx| {
                                     ws.navigate(Route::Settings(SettingsPage::General), cx)
@@ -2440,17 +2444,8 @@ impl Sidebar {
                         .bg(color)
                         .w(relative((pct / 100.).clamp(0.0, 1.0))),
                 )
-                // Where an even pace would have it by now: a bar past this is running ahead.
                 .when_some(pace, |el, pace| {
-                    el.relative().child(
-                        div()
-                            .absolute()
-                            .top(px(-2.))
-                            .bottom(px(-2.))
-                            .left(relative(pace))
-                            .w(px(1.5))
-                            .bg(cx.theme().foreground.opacity(0.55)),
-                    )
+                    el.relative().child(crate::limit_bar::pace_mark(pace, cx))
                 })
         };
         let muted = |text: String| {
@@ -2495,26 +2490,7 @@ impl Sidebar {
                     .id(SharedString::from(row_id))
                     .test_support()
                     .gap(px(if many { 6. } else { 10. }))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(ui::agent_logo(&agent, px(16.), cx))
-                            .child(div().text_size(to_rems(text::LABEL)).font_medium().child(agent.display_name()))
-                            .when_some(label, |el, label| {
-                                el.child(
-                                    div()
-                                        .id("usage-account-name")
-                                        .tip(label.clone())
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(to_rems(text::LABEL))
-                                        .text_color(theme.muted_foreground)
-                                        .child(label),
-                                )
-                            })
-                            .child(div().flex_1())
-                            .when_some(u.plan.clone(), |el, p| el.child(div().text_size(to_rems(text::META)).text_color(theme.muted_foreground).child(p))),
-                    )
+                    .child(crate::limit_bar::provider_header(&agent, label, u.plan.clone(), cx))
                     .when(u.no_limits, |el| el.child(muted("No usage limits on this plan.".into())))
                     .when_some(u.error.clone(), |el, e| el.child(div().text_size(to_rems(text::META)).text_color(palette::caution(cx)).child(e)))
                     .when_some(u.note.clone(), |el, n| el.child(muted(n)))

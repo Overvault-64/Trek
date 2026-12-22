@@ -5,13 +5,12 @@ import UIKit
 
 /// An answer's lines wrap in full, as on the Mac: nothing in a message body is cut with "…".
 ///
-/// The case (2026-11-29, `DemoMac.wrapAnswer`, word for word): an answer with a picture and lists
+/// The case (`DemoMac.wrapAnswer`): an answer with a picture and lists
 /// of long bold lead-ins. A transcript row is measured at its width with no limit on its height
 /// (`TranscriptCell`), then laid out in exactly that height. The picture was set to fit, up to
 /// 360 pt, so it could give height up; so can a `Text`, by dropping its last lines.
 /// Laid out in a set height, the stack shared the height out between them, and the longest items
-/// lost a line each ("With no agent signed in, a pane…", "Trek's own agent recovering from
-/// empty r…") while the picture took the slack. The picture's box is its own now (`ShownPicture`).
+/// lost a line each while the picture took the slack. The picture's box is its own now (`ShownPicture`).
 @MainActor @Suite(.serialized)
 struct AnswerWrapTests {
     /// What the answer's own view measured and was laid out at.

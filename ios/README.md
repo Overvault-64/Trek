@@ -120,7 +120,7 @@ four-backtick fence holding a three-backtick one, a picture on the line after te
 has one from earlier, or `-TrekOpen t-worktree -TrekSideAsk "What does the job prune?"` to ask
 one as `/side …` does; `image`: a message's first picture full screen, e.g. `-TrekOpen t-offline`),
 `t-weather` (its agent asks for a secret, under an invented name; with `-TrekDemoWithout secret_answer` its
-Mac is too old to take one from here, and with `-TrekDemoPC YES` the one on T-Book is over an unencrypted link),
+Mac is too old to take one from here, and with `-TrekDemoPC YES` the one on the demo PC is over an unencrypted link),
 `t-huts` (a connection asks before it sends a mail; `-TrekDemoServerAsk always|form|off` for choices it keeps,
 a general form, or a Mac that takes no "always" from a phone), `-TrekDemoSubAsk risky|question|plan|secret` (what the sub-agent of `t-profile` asks, pinned in its
 parent's thread: an approval unless said), `-TrekAppearance light|dark`, `-TrekTextSize small|large|xxLarge`,
