@@ -310,6 +310,48 @@ struct PhoneHostTests {
         #expect(texts == ["one", "Answer 1", "two", "Answer 2", "three", "Answer 3"], "the first answer wasn't cut off")
     }
 
+    /// The card over the composer: what waits is in the thread's row, and can be changed, taken
+    /// back or sent at once, as on a computer.
+    @Test func whatWaitsIsInTheRowAndCanBeChangedTakenBackOrSentNow() async throws {
+        let gate = GateProvider()
+        let h = Harness()
+        h.host.provider = { _ in gate }
+        h.host.send(.newThread(projectId: "", agent: agent.key, model: nil, text: "one", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("writing") { h.rows.contains { $0.activity == "Writing" } }
+        let tid = try #require(h.rows.last?.id)
+        func waiting() -> [String]? { h.rows.last { $0.id == tid }?.queued?.map(\.text) }
+        func refused(_ id: String) -> Bool { h.heard.contains { if case .error(id, .conflict, _) = $0 { true } else { false } } }
+        let png = ImageUpload(mime: "image/png", data: Data([1, 2, 3]).base64EncodedString())
+        for text in ["two", "three", "four"] {
+            h.host.send(.send(threadId: tid, text: text, mode: .queue, images: text == "three" ? [png] : []), id: text)
+        }
+        try await h.until("all wait") { waiting() == ["two", "three", "four"] }
+        #expect(h.rows.last?.queued?.map(\.images) == [nil, 1, nil])
+        h.host.wake()
+        try await h.until("the list has them too") { h.snapshotRows.first?.queued?.count == 3 }
+
+        h.host.send(.queueAction(threadId: tid, index: 1, reset: false, text: "three", edit: "3"), id: "edit")
+        try await h.until("changed") { waiting() == ["two", "3", "four"] }
+        h.host.send(.queueAction(threadId: tid, index: 0, reset: false, text: "two", edit: nil), id: "take")
+        try await h.until("taken back") { waiting() == ["3", "four"] }
+        #expect(h.heard.contains { if case .ack("take", _, _, let text) = $0 { text == "two" } else { false } }, "its words go to the composer")
+        // The list moved on since the card was drawn: another message isn't taken in its place.
+        h.host.send(.queueAction(threadId: tid, index: 0, reset: false, text: "two", edit: nil), id: "late")
+        h.host.send(.queueSend(threadId: tid, index: 5, text: "four"), id: "none")
+        try await h.until("refused") { refused("late") && refused("none") }
+
+        h.host.send(.queueSend(threadId: tid, index: 1, text: "four"), id: "now")
+        try await h.until("four is asked") { gate.calls == 2 && waiting() == ["3"] }
+        gate.open.removeFirst()
+        gate.release()
+        try await h.until("the last is asked") { gate.calls == 3 && waiting() == nil }
+        gate.release()
+        try await h.until("idle") { h.rows.last { $0.id == tid }?.runState == .idle }
+        let asked = try await h.transcript(tid).compactMap { if case .user(let t, _, _) = $0.body { t } else { nil } }
+        #expect(asked == ["one", "four", "3"])
+    }
+
     @Test func aNewThreadKeepsItsEffortAndOnlyTheAgentAskedFor() async throws {
         let h = Harness()
         h.host.send(.newThread(projectId: "", agent: agent.key, model: nil, text: "hi", worktree: false,
@@ -446,7 +488,7 @@ struct PhoneHostTests {
 
     @Test func whatThePhoneCantDoIsntOffered() {
         // Its welcome lists only what it serves, so git, basecamp, uploads and the rest aren't drawn.
-        #expect(PhoneHost.features == ["delete", "limit_actions", "continue_on_account"])
+        #expect(PhoneHost.features == ["delete", "limit_actions", "continue_on_account", "queue_action", "queue_send"])
     }
 }
 

@@ -11,7 +11,7 @@ final class PhoneHost: Backend {
 
     static let hostId = "phone"
     /// The optional requests it serves (`MacFeature`).
-    static let features: [String] = [MacFeature.delete, .limitActions, .continueOnAccount].map(\.rawValue)
+    static let features: [String] = [MacFeature.delete, .limitActions, .continueOnAccount, .queueAction, .queueSend].map(\.rawValue)
 
     private let store: PhoneStore
     private var threads: [String: PhoneThread] = [:]
@@ -190,7 +190,25 @@ final class PhoneHost: Backend {
             // Sent while it answers: it waits for the answer to end. Steering stops the answer where
             // it is, so the message is answered next with it in view (no tools to steer between).
             pending[tid, default: []].append(Pending(text: text, images: images, recipient: recipient(threads[tid]?.summary.agent.key ?? "")))
-            if mode != .queue { turn.cancel() }
+            if mode == .queue { pushRow(tid) } else { turn.cancel() }
+        case .queueAction(let tid, let index, let reset, let text, let edit):
+            guard !reset, isWaiting(tid, index, text) else { return refuse(id, .conflict, Self.notWaiting) }
+            if let edit {
+                pending[tid]?[index].text = edit
+                ack(id)
+            } else {
+                pending[tid]?.remove(at: index)
+                deliver(.ack(re: id, threadId: nil, text: text))
+            }
+            pushRow(tid)
+        case .queueSend(let tid, let index, let text, let read):
+            guard !read, isWaiting(tid, index, text), let message = pending[tid]?.remove(at: index) else {
+                return refuse(id, .conflict, Self.notWaiting)
+            }
+            // As steering does: the answer stops where it is, and this one goes before the rest.
+            pending[tid]?.insert(message, at: 0)
+            ack(id)
+            running[tid]?.cancel()
         case .interrupt(let tid):
             ack(id)
             pending[tid] = nil
@@ -707,6 +725,7 @@ final class PhoneHost: Backend {
         // At a limit what waits is put in the thread, not sent: it would only stop there too. It's
         // answered with the rest once the user carries on.
         for m in pending.removeValue(forKey: tid) ?? [] { put(tid, text: m.text, images: m.images) }
+        pushRow(tid)
     }
 
     /// What was sent while the thread answered, next. One written for another recipient than the
@@ -719,6 +738,7 @@ final class PhoneHost: Backend {
         if let now, recipient(now.key) != message.recipient, !mayShare(now.key) {
             let words = message.text.isEmpty ? "" : "\n\n\(message.text)"
             appendItem(tid, .error("Not sent: this thread changed to \(now.name) after you wrote this, and you haven't agreed to send messages there. Send it again to be asked.\(words)"))
+            pushRow(tid)
             return next(tid)
         }
         begin(tid, text: message.text, images: message.images)
@@ -914,7 +934,26 @@ final class PhoneHost: Backend {
         change(&t)
         threads[tid] = t
         save(tid)
-        if push { deliver(.thread(t.summary)) }
+        if push { pushRow(tid) }
+    }
+
+    /// The thread's row, with what waits for its turn to end (never saved: it's held only while
+    /// Trek runs).
+    private func row(_ summary: ThreadSummary) -> ThreadSummary {
+        guard let waiting = pending[summary.id], !waiting.isEmpty else { return summary }
+        var row = summary
+        row.queued = waiting.map { QueuedMessage(text: $0.text, images: $0.images.isEmpty ? nil : $0.images.count) }
+        return row
+    }
+
+    private func pushRow(_ tid: String) {
+        if let t = threads[tid] { deliver(.thread(row(t.summary))) }
+    }
+
+    /// Whether the message at `index` is still the one the user saw there.
+    private func isWaiting(_ tid: String, _ index: Int, _ text: String) -> Bool {
+        guard let waiting = pending[tid], waiting.indices.contains(index) else { return false }
+        return waiting[index].text == text
     }
 
     @discardableResult
@@ -931,7 +970,7 @@ final class PhoneHost: Backend {
             let other = other(than: t.summary.agent.key, among: agents)
             if pause.otherAccount != other { edit(tid, push: false) { $0.summary.pause?.otherAccount = other } }
         }
-        let rows = threads.values.map(\.summary).sorted { $0.updatedAt > $1.updatedAt }
+        let rows = threads.values.map { row($0.summary) }.sorted { $0.updatedAt > $1.updatedAt }
         deliver(.snapshot(Snapshot(threads: rows, projects: [], agents: agents, fullAccess: false)))
     }
 
@@ -963,6 +1002,8 @@ final class PhoneHost: Backend {
         guard let model = agents().first(where: { $0.key == t.summary.agent.key })?.models.first(where: { $0.id == t.summary.model }) else { return t.summary.effort }
         return Self.effort(t.summary.effort, of: model)
     }
+
+    static let notWaiting = "That message isn't queued any more."
 
     static var notSaved: String { "This \(ThisDevice.noun) couldn't save the note. Is its storage full?" }
 
