@@ -182,7 +182,10 @@ impl Workspace {
         };
         self.end_sessions_of(&AgentId::Direct(id.to_string()).key(), cx);
         let id = id.to_string();
-        let delete = cx.background_spawn(async move { delete_and_look(&account) });
+        let delete = cx.background_spawn({
+            let id = id.clone();
+            async move { delete_and_look(&id, Some(&account)) }
+        });
         cx.spawn(async move |this, cx| {
             let left = delete.await;
             let _ = this.update(cx, |this, cx| {
@@ -227,12 +230,9 @@ impl Workspace {
         self.custom_checks.remove(id);
         trek_agents::forget_direct_models(id);
         self.endpoints_changed(cx);
-        let delete = cx.background_spawn(async move {
-            match account {
-                Some(account) => delete_and_look(&account),
-                None => Ok(()),
-            }
-        });
+        let swept = id.to_string();
+        let delete =
+            cx.background_spawn(async move { delete_and_look(&swept, account.as_deref()) });
         cx.spawn(async move |this, cx| {
             let left = delete.await;
             let _ = this.update(cx, |_, cx| {
@@ -363,13 +363,32 @@ impl Workspace {
     }
 }
 
-/// Delete the key saved under `account`, then look again: the store can say it deleted what is
-/// still there. What it can't remove is the error.
-fn delete_and_look(account: &str) -> Result<(), String> {
-    let deleted = secrets::delete_api_key(account);
-    match (deleted, secrets::stored_api_key_lookup(account)) {
-        (_, trek_core::keychain::Lookup::Missing) => Ok(()),
-        (Err(e), _) => Err(e.to_string()),
-        (Ok(()), _) => Err("it is still there after the delete".to_string()),
+/// Delete endpoint `id`'s key saved under `account`, then look again: the store can say it
+/// deleted what is still there. What it can't remove is the error. Where the store lists its
+/// accounts, every other key of the endpoint goes too (under an address it had before, or the
+/// bare id an earlier build used): nothing under its id is left behind.
+fn delete_and_look(id: &str, account: Option<&str>) -> Result<(), String> {
+    let mut result = Ok(());
+    if let Some(account) = account {
+        let deleted = secrets::delete_api_key(account);
+        result = match (deleted, secrets::stored_api_key_lookup(account)) {
+            (_, trek_core::keychain::Lookup::Missing) => Ok(()),
+            (Err(e), _) => Err(e.to_string()),
+            (Ok(()), _) => Err("it is still there after the delete".to_string()),
+        };
     }
+    if let Some(all) = trek_core::keychain::accounts() {
+        let prefix = format!("{id}@");
+        for other in all
+            .into_iter()
+            .filter(|a| a.starts_with(&prefix) || a == id)
+            .filter(|a| Some(a.as_str()) != account)
+        {
+            if let Err(e) = secrets::delete_api_key(&other) {
+                tracing::warn!("remove a key of {id}: {e}");
+                result = result.and(Err(e.to_string()));
+            }
+        }
+    }
+    result
 }

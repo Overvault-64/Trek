@@ -257,3 +257,45 @@ fn a_custom_endpoint_is_added_listed_used_and_removed() {
         );
     });
 }
+
+/// A key saved for an address the endpoint no longer has is not left behind when the endpoint is
+/// removed: nothing under its id stays in a store that lists what it holds.
+#[test]
+fn removing_an_endpoint_leaves_no_key_under_its_id() {
+    run(async |cx| {
+        let (port, _) = stand_in();
+        let (other_port, _) = stand_in();
+        let trek = open(cx);
+        let key = format!("test-{}", uuid::Uuid::new_v4().simple());
+        let id = trek
+            .update(cx, |ws, cx| {
+                ws.add_custom_endpoint("Stand-in", &format!("127.0.0.1:{port}"), &key, "", cx)
+            })
+            .unwrap();
+        let saved_for =
+            trek_core::custom_endpoint::key_account(&id, &format!("http://127.0.0.1:{port}/v1"));
+        let waited = saved_for.clone();
+        trek.wait(cx, "the key to be saved", move |_| {
+            trek_core::settings::secrets::stored_api_key(&waited).is_some()
+        })
+        .await;
+        // A key an earlier build saved under the bare id is swept too.
+        trek_core::settings::secrets::set_api_key(&id, &key).unwrap();
+
+        // The address is changed in the settings file, then the endpoint is removed.
+        trek.update(cx, |ws, _| {
+            ws.settings.custom_endpoints[0].base_url = format!("http://127.0.0.1:{other_port}/v1");
+            trek_core::custom_endpoint::sync(&ws.settings.custom_endpoints);
+        });
+        trek.update(cx, |ws, cx| ws.remove_custom_endpoint(&id, cx).detach());
+        let gone = id.clone();
+        trek.wait(cx, "its keys to go", move |ws| {
+            ws.custom_endpoints().is_empty()
+                && trek_core::keychain::accounts().is_some_and(|all| {
+                    !all.iter()
+                        .any(|a| a == &gone || a.starts_with(&format!("{gone}@")))
+                })
+        })
+        .await;
+    });
+}
