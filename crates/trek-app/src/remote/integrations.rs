@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use trek_core::AgentId;
-use trek_core::bots::{self, Avatar, Control, Platform, ROLES, Schedule, Status};
+use trek_core::bots::{self, Avatar, Control, Platform, Schedule, Status};
 use trek_core::mcp_accounts::{self, AppState, Family};
 use trek_core::mcp_catalog::{self, Access, Category};
 use trek_remote as tr;
@@ -255,8 +255,7 @@ impl Workspace {
                 names_bot: p != Platform::MausBot,
             })
             .collect();
-        let roles = ROLES
-            .iter()
+        let roles = bots::plain_roles()
             .map(|r| tr::BotRole {
                 key: r.key.to_string(),
                 title: r.title.to_string(),
@@ -595,6 +594,15 @@ impl Workspace {
             }
             project = Some(t.folder);
         }
+        // "Every morning…" is what the phone says of one, so left blank it does run then.
+        if let Some(r) = role {
+            if schedule.is_empty() {
+                schedule = r.schedule.to_string();
+            }
+            if routine.is_empty() {
+                routine = r.routine.to_string();
+            }
+        }
         let schedule = match schedule.is_empty() {
             true => None,
             false => Some(Schedule::parse(&schedule).map_err(bad)?),
@@ -625,6 +633,7 @@ impl Workspace {
             }),
             project,
             access: None,
+            career: false,
         };
         self.bot_add_trek(new, cx).map_err(bad)?;
         Ok(self.remote_bots(cx))

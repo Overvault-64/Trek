@@ -7,7 +7,7 @@
 //!   session" (`Outward`).
 //!   A calendar's changes are among them (docs/ground-worker.md).
 //! - **Refuse**, whoever asks: anything with mail but reading it and leaving a draft
-//!   (docs/pr-desk.md), doing or handing in school work (docs/ground-worker.md, "School"),
+//!   (docs/career.md), doing or handing in school work (docs/ground-worker.md, "School"),
 //!   submitting a job application (a bot prepares it, the owner submits it) and any change on
 //!   LinkedIn (bots draft, the owner posts).
 //! - **Unknown**: a name Trek can't read is blocked until it's classified. It fails closed: a
@@ -148,7 +148,7 @@ const JOB_WORDS: &[&str] = &[
     "candidacy",
 ];
 
-/// Why a bot does nothing with mail but read it and leave a draft (docs/pr-desk.md).
+/// Why a bot does nothing with mail but read it and leave a draft (docs/career.md).
 pub const MAIL: &str = "Bots read mail and write drafts, nothing more: sending, replying, forwarding, filing and deleting are the owner's. Leave a new draft for them instead.";
 
 /// Why a draft with something that loads from the internet isn't left.

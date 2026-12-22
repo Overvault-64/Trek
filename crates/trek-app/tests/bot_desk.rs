@@ -1,4 +1,4 @@
-//! What a Trek bot is given of its owner's professional presence (docs/pr-desk.md), end to end
+//! What the Career template gives a Trek bot of its owner's (docs/career.md), end to end
 //! through the workspace and Trek's channel, with a made-up GitHub, made-up pages and a mail
 //! server of the test's own: each part is in a bot's session only when it was given, what others
 //! wrote arrives quoted, a draft says what its sources don't, and a pull request or an unknown
