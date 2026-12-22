@@ -725,21 +725,12 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+      # JDK 21, and Gradle's caches (its distribution and the dependencies) keyed by the build files.
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
-      # Gradle's caches (its distribution and the dependencies), keyed by the build files. Every run
-      # restores them; only main and trek/android save, so pull requests don't fill the cache space
-      # that main's macOS caches need.
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: gradle-cache
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/**/gradle-wrapper.properties') }}
-          restore-keys: gradle-${{ runner.os }}-
+          cache: gradle
       # The runner image carries the Android SDK (ANDROID_HOME); the platform this app compiles
       # against is fetched if it's missing.
       - name: Android SDK
@@ -757,13 +748,6 @@ jobs:
           retention-days: 14
       - name: Debug build
         run: ./gradlew --no-daemon --console=plain assembleDebug
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/trek/android') && steps.gradle-cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
   # The one check that sums up the run: it fails when any job failed or was cancelled, and passes
   # when every job passed or was skipped for this change. Branch protection (and an agent about to
