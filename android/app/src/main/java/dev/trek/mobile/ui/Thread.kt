@@ -132,9 +132,10 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val kidFlow = remember(kidKey) { kidKey?.let(model::thread) ?: MutableStateFlow(ThreadUi()) }
     val kidState by kidFlow.collectAsStateWithLifecycle()
     val kidAgent = kidKey?.let { model.row(it)?.thread?.agent?.name?.ifEmpty { null } } ?: "A sub-agent"
-    // The sub-agent's first, under the line saying whose they are; then the thread's own.
-    val pending = (if (kidKey != null) kidState.store.pending.map { Triple(it, kidKey, kidAgent) } else emptyList()) +
-        state.store.pending.map { Triple(it, key, agent) }
+    // The thread's own requests; only when it has none, its sub-agent's, under the line saying
+    // whose they are (the iPhone's `SubAgentAsk.of`).
+    val own = state.store.pending.map { Triple(it, key, agent) }
+    val pending = own.ifEmpty { if (kidKey != null) kidState.store.pending.map { Triple(it, kidKey, kidAgent) } else emptyList() }
     // A secret is being asked for: no screenshots, and a blank preview in Recents, while any such
     // card is up (one flag for the screen, so answering one doesn't lift it from another).
     val secret = pending.any { (p, _, _) -> p.kind == "question" && p.questions.orEmpty().any { it.secret } }
@@ -145,6 +146,17 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
             onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
         }
     }
+    val t = row?.thread
+    // Sub-agents done with their task, whose threads still open.
+    val earlier = remember(ui.unlisted, t?.sub_agents, row?.hostId, host?.features) {
+        if (t == null || !serves("sub_agents")) emptyList() else {
+            val live = t.sub_agents.orEmpty().mapNotNull { it.thread_id }.toSet()
+            ui.unlisted.values.filter { it.hostId == row?.hostId && it.thread.parent_id == t.id && it.thread.id !in live }
+                .map { it.thread }.sortedByDescending { it.updated_at }
+        }
+    }
+    val strip = t != null && (t.context != null || t.cost != null || t.sub_agents.orEmpty().isNotEmpty() ||
+        t.background.orEmpty().isNotEmpty() || t.waitsInBackground || earlier.isNotEmpty())
     val armKey = pending.map { (p, owner, _) -> owner to p.id }
     val items = state.store.items.filter { !it.isPendingRequest }
     // The agent's steps fold into one row per run, as on the iPhone.
@@ -237,7 +249,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         contentPadding = PaddingValues(
                             start = 20.dp, end = 20.dp, bottom = 16.dp,
                             top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 12.dp +
-                                if (row?.thread?.context != null || row?.thread?.cost != null) 42.dp else 0.dp,
+                                if (strip) 42.dp else 0.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
@@ -380,17 +392,6 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 )
             }
         }
-        val t = row?.thread
-        // Sub-agents done with their task, whose threads still open.
-        val earlier = remember(ui.unlisted, t?.sub_agents, row?.hostId) {
-            if (t == null || !serves("sub_agents")) emptyList() else {
-                val live = t.sub_agents.orEmpty().mapNotNull { it.thread_id }.toSet()
-                ui.unlisted.values.filter { it.hostId == row?.hostId && it.thread.parent_id == t.id && it.thread.id !in live }
-                    .map { it.thread }.sortedByDescending { it.updated_at }
-            }
-        }
-        val strip = t != null && (t.context != null || t.cost != null || t.sub_agents.orEmpty().isNotEmpty() ||
-            t.background.orEmpty().isNotEmpty() || t.waitsInBackground || earlier.isNotEmpty())
         TopGround(
             under = under, title = null, showTitle = false, below = if (strip) 40.dp else 0.dp,
             leading = { GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back")) },
@@ -425,6 +426,9 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
             opens = { s -> opener(s.asLink(), s.thread_id, s.call_id, orSheet = true) != null },
             onOpen = { s -> opener(s.asLink(), s.thread_id, s.call_id, orSheet = true)?.invoke() },
             onDismiss = { workOpen = false },
+            onStop = if (serves("sub_agents")) { s ->
+                s.thread_id?.let { kid -> scope.launch { model.interrupt("${row?.hostId}:$kid")?.let(model::notice) } }
+            } else null,
         )
         Toasts(snack)
         sheet?.let { t -> SubAgentSheet(model, t, onDismiss = { sheet = null }) }

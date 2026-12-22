@@ -147,9 +147,10 @@ fun BoxScope.TopGround(
             val mid = parts[1].measure(Constraints(maxWidth = (w - left - right).coerceAtLeast(0), maxHeight = h))
             val x = ((w - mid.width) / 2).coerceIn(left, (w - right - mid.width).coerceAtLeast(left))
             layout(w, h) {
-                lead.place(0, (h - lead.height) / 2)
-                mid.place(x, (h - mid.height) / 2)
-                trail.place(w - trail.width, (h - trail.height) / 2)
+                // Mirrored in right-to-left languages, as the bar's other screens are.
+                lead.placeRelative(0, (h - lead.height) / 2)
+                mid.placeRelative(x, (h - mid.height) / 2)
+                trail.placeRelative(w - trail.width, (h - trail.height) / 2)
             }
         }
         return

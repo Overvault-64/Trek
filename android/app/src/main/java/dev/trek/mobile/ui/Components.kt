@@ -69,6 +69,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -125,7 +128,9 @@ private fun Capsule(
     // Unavailable, its tint goes grey (iOS's), its words muted.
     val tint = fill?.let { if (enabled) it else Trek.colors.muted.copy(alpha = if (Trek.colors.dark) 0.30f else 0.32f) }
     val base = if (tint == null) modifier.glass(shape, onCard = true)
-    else modifier.shadow(5.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = (if (enabled) tint else Color.Black).copy(alpha = if (enabled) 0.45f else 0.14f))
+    // Ember's shadow takes its colour; the ink's (and a greyed one's) stays a plain one.
+    else modifier.shadow(5.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f),
+        spotColor = if (enabled && fill == Trek.colors.ember) tint.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.14f))
         .clip(shape).background(Brush.verticalGradient(listOf(tint.lit(0.10f), tint)))
         .border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.04f))), shape)
     Row(
@@ -139,12 +144,17 @@ private fun Capsule(
             Icon(painterResource(it), null, tint = color, modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(8.dp))
         }
-        // Where the whole label doesn't fit, the short one (never cut off with an ellipsis).
-        var cut by remember(text) { mutableStateOf(false) }
-        Text(
-            if (cut && short != null) short else text, style = TrekType.inter(17f, weight), color = color, maxLines = 1, softWrap = false,
-            onTextLayout = { if (!cut && short != null && it.didOverflowWidth) cut = true },
-        )
+        // Where the whole label doesn't fit, the short one (never cut off with an ellipsis), checked
+        // at each width as iOS's ViewThatFits does.
+        val style = TrekType.inter(17f, weight)
+        if (short == null) Text(text, style = style, color = color, maxLines = 1)
+        else {
+            val measurer = rememberTextMeasurer()
+            BoxWithConstraints(contentAlignment = Alignment.Center) {
+                val whole = measurer.measure(text, style, maxLines = 1, softWrap = false).size.width
+                Text(if (whole <= constraints.maxWidth) text else short, style = style, color = color, maxLines = 1, softWrap = false)
+            }
+        }
     }
 }
 
@@ -174,11 +184,14 @@ const val BarSymbol = 17f * 1.27f
 
 /** A round glass button for a bar: back, a menu, an action. 44dp, the icon in the ink. */
 @Composable
-fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f) {
+fun GlassCircle(
+    icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f,
+    enabled: Boolean = true,
+) {
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(44.dp).pressable(source, small = true).glass()
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+        modifier.size(44.dp).pressable(source, small = true).glass().alpha(if (enabled) 1f else 0.45f)
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.requiredSize(sym(BarSymbol, factor))) }
@@ -498,12 +511,11 @@ fun DiffStat(added: Int, removed: Int, size: Float = 12f, modifier: Modifier = M
 @Composable
 fun Spinner(color: Color, modifier: Modifier = Modifier.size(14.dp)) {
     val still = reduceMotion()
-    val turn = if (still) 0f else {
-        val t = rememberInfiniteTransition(label = "spinner")
-        t.animateFloat(0f, 8f, infiniteRepeatable(tween(800, easing = androidx.compose.animation.core.LinearEasing)), label = "step").value
-    }
-    val step = turn.toInt()
-    androidx.compose.foundation.Canvas(modifier) {
+    val t = rememberInfiniteTransition(label = "spinner")
+    val turn = t.animateFloat(0f, 8f, infiniteRepeatable(tween(800, easing = androidx.compose.animation.core.LinearEasing)), label = "step")
+    androidx.compose.foundation.Canvas(modifier.semantics { contentDescription = "Running" }) {
+        // Read here, in the drawing: the spinner redraws each frame without recomposing.
+        val step = if (still) 0 else turn.value.toInt()
         val r = size.minDimension / 2
         val w = r * 0.24f
         for (i in 0 until 8) {

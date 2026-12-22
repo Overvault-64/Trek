@@ -164,8 +164,8 @@ fun SubAgentPage(
             ) { Text("Done", style = TrekType.body, color = c.text) }
             Text("Sub-agent", style = TrekType.headline, color = c.text, modifier = Modifier.align(Alignment.Center).semantics { heading() })
             if (log?.can_stop == true) GlassCircle(
-                R.drawable.ic_stop_fill, "Stop", { if (!sending) confirming = true },
-                Modifier.align(Alignment.CenterEnd).testTag("sub-agent-stop"),
+                R.drawable.ic_stop_fill, "Stop", { confirming = true },
+                Modifier.align(Alignment.CenterEnd).testTag("sub-agent-stop"), enabled = !sending,
             )
         }
         Column(

@@ -1,8 +1,14 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -142,6 +148,8 @@ fun AtWorkSheet(
     opens: (SubAgent) -> Boolean,
     onOpen: (SubAgent) -> Unit,
     onDismiss: () -> Unit,
+    /** Stops one at work, where its computer lets it (from its own thread). */
+    onStop: ((SubAgent) -> Unit)? = null,
 ) {
     val c = Trek.colors
     val now = rememberNow()
@@ -161,7 +169,10 @@ fun AtWorkSheet(
             }
             if (agents.isNotEmpty()) GroupSection("Sub-agents") {
                 agents.forEach { s ->
-                    AtWorkRow(s, now, if (opens(s)) { { onDismiss(); onOpen(s) } } else null)
+                    AtWorkRow(
+                        s, now, if (opens(s)) { { onDismiss(); onOpen(s) } } else null,
+                        onStop = if (onStop != null && s.thread_id != null) { { onStop(s) } } else null,
+                    )
                 }
             }
             if (earlier.isNotEmpty()) GroupSection(if (agents.isEmpty()) "Sub-agents" else "Done") {
@@ -200,12 +211,23 @@ private fun doneState(t: ThreadSummary) = when (t.runState) {
 }
 
 /** A sub-agent: its logo, what it's on, its model and how long it's been at it, and its state. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AtWorkRow(s: SubAgent, now: Long, onOpen: (() -> Unit)?) {
+private fun AtWorkRow(s: SubAgent, now: Long, onOpen: (() -> Unit)?, onStop: (() -> Unit)? = null) {
     val c = Trek.colors
+    var menu by remember { mutableStateOf(false) }
+    val stops = onStop != null && (s.state == "running" || s.state == "needs_you")
+    Box {
     Row(
         Modifier.fillMaxWidth()
-            .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Open its thread", onClick = onOpen) else Modifier)
+            .then(
+                if (onOpen != null || stops) Modifier.combinedClickable(
+                    role = Role.Button, onClickLabel = if (onOpen != null) "Open its thread" else null,
+                    onLongClickLabel = if (stops) "Stop sub-agent" else null,
+                    onLongClick = if (stops) { { menu = true } } else null,
+                    onClick = { onOpen?.invoke() },
+                ) else Modifier.semantics(mergeDescendants = true) {},
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -227,6 +249,14 @@ private fun AtWorkRow(s: SubAgent, now: Long, onOpen: (() -> Unit)?) {
             tint = c.muted.copy(alpha = if (onOpen != null) 0.7f else 0f),
             modifier = Modifier.align(Alignment.CenterVertically).size(sym(12f)),
         )
+    }
+    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.raised, shape = RoundedCornerShape(14.dp)) {
+        DropdownMenuItem(
+            text = { Text("Stop sub-agent", style = TrekType.body, color = c.failed) },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_stop_fill), null, tint = c.failed, modifier = Modifier.size(sym(15f))) },
+            onClick = { menu = false; onStop?.invoke() },
+        )
+    }
     }
 }
 
@@ -274,7 +304,13 @@ fun SubAgentAskLine(kid: ThreadSummary?, onOpen: (() -> Unit)?) {
                     Text(
                         if (name.isEmpty()) "A sub-agent" else "Sub-agent “$name", style = f, color = c.muted,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { end = kotlin.math.ceil(it.getLineRight(0)).toInt() },
+                        // Where its last letter ends: the line's right edge, or its left in a
+                        // right-to-left language (the width from there).
+                        onTextLayout = {
+                            end = if (it.layoutInput.layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl)
+                                kotlin.math.ceil(it.size.width - it.getLineLeft(0)).toInt()
+                            else kotlin.math.ceil(it.getLineRight(0)).toInt()
+                        },
                     )
                     Text(if (name.isEmpty()) " is asking" else "” is asking", style = f, color = c.muted, maxLines = 1, softWrap = false)
                 },
@@ -284,16 +320,26 @@ fun SubAgentAskLine(kid: ThreadSummary?, onOpen: (() -> Unit)?) {
                 val head = parts[0].measure(box.copy(minWidth = 0, maxWidth = (box.maxWidth - tail.width).coerceAtLeast(0)))
                 val x = (end ?: head.width).coerceAtMost(head.width)
                 layout(x + tail.width, maxOf(head.height, tail.height)) {
-                    head.place(0, 0)
-                    tail.place(x, 0)
+                    head.placeRelative(0, 0)
+                    tail.placeRelative(x, 0)
                 }
             }
         }
+        // A small capsule with a finger's worth of room around it.
         if (onOpen != null) Box(
-            Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = "Open the sub-agent's thread", onClick = onOpen)
-                .background(c.text.copy(alpha = 0.08f)).height(30.dp).padding(horizontal = 12.dp)
-                .semantics { contentDescription = "Open the sub-agent's thread" }.testTag("sub-agent-open"),
+            Modifier.minimumInteractiveComponentSize()
+                .clickable(role = Role.Button, onClick = onOpen, indication = null, interactionSource = remember { MutableInteractionSource() })
+                .clearAndSetSemantics {
+                    contentDescription = "Open the sub-agent's thread. Its request can be answered here too"
+                    role = Role.Button
+                }
+                .testTag("sub-agent-open"),
             contentAlignment = Alignment.Center,
-        ) { Text("Open it", style = TrekType.footnote.copy(fontWeight = FontWeight.SemiBold), color = c.text) }
+        ) {
+            Box(
+                Modifier.clip(RoundedCornerShape(50)).background(c.text.copy(alpha = 0.08f)).height(30.dp).padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("Open it", style = TrekType.footnote.copy(fontWeight = FontWeight.SemiBold), color = c.text) }
+        }
     }
 }
