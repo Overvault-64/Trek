@@ -544,6 +544,26 @@ fn enum_from<T: for<'de> Deserialize<'de> + Default>(s: &str) -> T {
     serde_json::from_value(serde_json::Value::String(s.into())).unwrap_or_default()
 }
 
+/// What `read` makes of each of `rows`, whose first column is an id. One it can't read is left out
+/// with a line in the log, and stays in the database as it is: the others are listed all the same.
+fn readable<T>(
+    mut rows: rusqlite::Rows,
+    what: &str,
+    read: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>,
+) -> rusqlite::Result<Vec<T>> {
+    let mut out = vec![];
+    while let Some(row) = rows.next()? {
+        match read(row) {
+            Ok(value) => out.push(value),
+            Err(_) => {
+                let id = row.get::<_, String>(0).unwrap_or_default();
+                tracing::warn!("a {what} in the database can't be read, and is left out: {id}");
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Project root for a working directory: the enclosing git repo (the main checkout, for one of
 /// Trek's own worktrees), else the folder itself.
 pub fn project_root(cwd: &Path) -> PathBuf {
@@ -876,8 +896,11 @@ impl Store {
                  FROM projects p LEFT JOIN threads t ON t.project_id = p.id AND t.archived_at IS NULL
                  GROUP BY p.id ORDER BY u DESC",
             )?;
-            let rows = st.query_map([], |r| Ok(Project::from_row(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-            rows.collect()
+            readable(st.query([])?, "project", |r| {
+                // The time may be a thread's that can't be read: that one is left out, not this.
+                let at = r.get(3).unwrap_or_default();
+                Ok(Project::from_row(r.get(0)?, r.get(1)?, r.get(2)?, at))
+            })
         })
     }
 
@@ -986,8 +1009,8 @@ impl Store {
                 "SELECT {} FROM threads WHERE archived_at IS NULL ORDER BY updated_at DESC",
                 Self::THREAD_COLS
             ))?;
-            let rows = st.query_map([], Self::row_to_thread)?;
-            rows.map(|t| Ok(self.levels.read(t?))).collect()
+            let threads = readable(st.query([])?, "thread", Self::row_to_thread)?;
+            Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
 
@@ -1002,8 +1025,8 @@ impl Store {
                  ORDER BY archived_at DESC LIMIT ?1",
                 Self::THREAD_COLS
             ))?;
-            let rows = st.query_map([limit as i64], Self::row_to_thread)?;
-            rows.map(|t| Ok(self.levels.read(t?))).collect()
+            let threads = readable(st.query([limit as i64])?, "thread", Self::row_to_thread)?;
+            Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
 
@@ -2282,6 +2305,99 @@ mod tests {
             HandHolding::Auto,
         )
         .unwrap()
+    }
+
+    /// Whatever a damaged disk or another program left in one row, Trek opens: nothing panics, and
+    /// the other threads and projects are listed.
+    #[test]
+    fn a_damaged_row_leaves_the_others_listed() {
+        use rusqlite::types::Value as Cell;
+        use trek_test_fixtures::odd::{ANSWER, Odd};
+        const ROWS: &[(&str, &str)] = &[
+            ("threads", "id"),
+            ("projects", "id"),
+            ("items", "id"),
+            ("reviews", "thread_id"),
+            ("review_notes", "thread_id"),
+            ("machine_starts", "thread_id"),
+            ("wakes", "child_id"),
+            ("unsent_messages", "key"),
+            ("awaited_threads", "thread_id"),
+        ];
+        let dir = std::env::temp_dir().join(format!("trek-rows-{}", uuid::Uuid::new_v4()));
+        for seed in 1..=300 {
+            let mut o = Odd::new(seed);
+            let s = Store::in_memory().unwrap();
+            let make = |name: &str| {
+                let cwd = dir.join(name);
+                std::fs::create_dir_all(&cwd).unwrap();
+                let project = s.ensure_project(&cwd).unwrap();
+                let t = s
+                    .create_thread(
+                        Some(&cwd),
+                        AgentId::Codex,
+                        None,
+                        Effort::High,
+                        HandHolding::Auto,
+                    )
+                    .unwrap();
+                s.append_items(&t.id, [(name, &Item::Notice { text: "n".into() })])
+                    .unwrap();
+                s.set_review(&t.id, Some("{}")).unwrap();
+                s.set_review_notes(&t.id, Some("{}")).unwrap();
+                s.set_machine_start(&t.id, Some("{}")).unwrap();
+                s.await_report("parent", &t.id).unwrap();
+                (project.id, t.id)
+            };
+            let (hurt, whole) = (make("hurt"), make("whole"));
+            let (table, key) = ROWS[o.below(ROWS.len())];
+            let columns: Vec<String> = s
+                .with(|c| {
+                    c.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?
+                        .query_map([], |r| r.get(0))?
+                        .collect()
+                })
+                .unwrap();
+            for _ in 0..1 + o.below(3) {
+                let column = &columns[o.below(columns.len())];
+                let cell = match o.below(6) {
+                    0 => Cell::Null,
+                    1 => Cell::Integer([0, -1, i64::MIN, i64::MAX][o.below(4)]),
+                    2 => Cell::Real([0.5, f64::INFINITY, -1e300][o.below(3)]),
+                    3 => Cell::Blob(vec![0xff, 0, 0xfe]),
+                    4 => Cell::Text(String::new()),
+                    _ => Cell::Text(o.text(&[ANSWER], &["{", "}", "\"", "null"])),
+                };
+                let id = match table {
+                    "projects" => &hurt.0,
+                    "items" => "hurt",
+                    _ => &hurt.1,
+                };
+                // What the table itself refuses can't be in it.
+                let _ = s.with(|c| {
+                    c.execute(
+                        &format!("UPDATE {table} SET {column} = ?2 WHERE {key} = ?1"),
+                        params![id, cell],
+                    )
+                });
+            }
+            let threads = s.threads().unwrap();
+            let projects = s.projects().unwrap();
+            assert!(threads.iter().any(|t| t.id == whole.1), "seed {seed}");
+            assert!(projects.iter().any(|p| p.id == whole.0), "seed {seed}");
+            let _ = s.archived_threads(10);
+            let _ = s.close_interrupted_turns();
+            let _ = s.items(&hurt.1);
+            let _ = s.reviews();
+            let _ = s.review_notes();
+            let _ = s.machine_starts();
+            let _ = s.held_reports();
+            let _ = s.unsent_messages();
+            let _ = s.awaited_threads();
+            let _ = s.interrupted_turns();
+            let _ = s.pr_checks();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The archived list is what the user archived, newest first: not what an import set aside,
