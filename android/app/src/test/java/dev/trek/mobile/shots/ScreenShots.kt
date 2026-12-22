@@ -24,6 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -84,7 +85,9 @@ class ScreenShots(private val name: String, private val mode: String) {
     @Test fun screen() {
         val (_, tab, start) = screens.first { it.first == name }
         val model = demo()
-        compose.setContent { TrekTheme(dark = mode == "dark") { TrekRoot(model, startTab = tab, start = start) } }
+        // Dark as the phone is set dark: the logos and backdrops have night versions too.
+        if (mode == "dark") RuntimeEnvironment.setQualifiers("+night")
+        compose.setContent { TrekTheme { TrekRoot(model, startTab = tab, start = start) } }
         // The demo answers after a moment, as a computer would; then the screen asks for its own.
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
         repeat(8) {
