@@ -90,9 +90,11 @@ data class TrekColors(
 
     /** Ember's wash behind what needs you (the Needs you block). */
     val emberWash: Color get() = ember.copy(alpha = 0.08f)
-    /** A glass surface's fill: buttons, chips, the bar and the composer float on it. */
-    // In light, the ground's own grey-white, as the iPhone's glass takes it, not a white disc.
-    val glass: Color get() = if (dark) glassTint.copy(alpha = 0.96f) else sidebar.copy(alpha = 0.94f)
+    /**
+     * A glass surface's fill: buttons, chips, the bar and the composer float on it. In light it's
+     * what it floats over, some way to white, as the iPhone's glass takes it.
+     */
+    fun glass(over: Color): Color = if (dark) glassTint.copy(alpha = 0.98f) else Color.White.copy(alpha = 0.45f).compositeOver(over).copy(alpha = 0.95f)
     /** Glass for a button on a card: lets the card's colour through, as the iPhone's material does. */
     val glassOnCard: Color get() = if (dark) text.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.65f)
     val glassRim: Color get() = text.copy(alpha = if (dark) 0.10f else 0.13f)
@@ -116,7 +118,7 @@ data class TrekColors(
                 emberInk = c(look.emberInk), onEmber = c(look.onEmber), accent = c(look.accent), onAccent = c(look.onAccent),
                 link = c(look.link),
                 // As far above the theme's raised ground as Trek's glass is above Night's.
-                glassTint = c(look.foreground).copy(alpha = 0.10f).compositeOver(raised.copy(alpha = 1f)),
+                glassTint = c(look.foreground).copy(alpha = 0.12f).compositeOver(raised.copy(alpha = 1f)),
             )
         }
 

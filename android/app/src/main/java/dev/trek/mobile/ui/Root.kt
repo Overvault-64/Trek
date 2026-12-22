@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import dev.trek.mobile.phone.PhoneHost
 import dev.trek.mobile.ui.theme.Trek
@@ -168,11 +169,12 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                 // The tabs' own lists fade out under the bars, over art too, and Send feedback does; the
                 // other pages opened over a tab go on under them. All of those stand on the lists' ground.
                 val page = pages.getValue(tab).stack.lastOrNull()
-                if (page == null || (page as? Screen.Place)?.route == Places.FEEDBACK) {
-                    BottomFade(TabBarRoom + NewThreadRoom, if (tab == Tab.Settings || page != null) Trek.colors.sidebar else Trek.colors.window)
+                val ground = if (tab == Tab.Settings || page != null) Trek.colors.sidebar else Trek.colors.window
+                if (page == null || (page as? Screen.Place)?.route == Places.FEEDBACK) BottomFade(TabBarRoom + NewThreadRoom, ground)
+                CompositionLocalProvider(LocalGlassGround provides ground) {
+                    TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
+                    NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
                 }
-                TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
-                NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
             }
         }
         Screen.Scan -> ScanScreen(

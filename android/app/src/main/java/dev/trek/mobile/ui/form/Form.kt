@@ -32,6 +32,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import dev.trek.mobile.R
 import dev.trek.mobile.ui.BarHeight
 import dev.trek.mobile.ui.GlassCircle
+import dev.trek.mobile.ui.LocalGlassGround
 import dev.trek.mobile.ui.NewThreadRoom
 import dev.trek.mobile.ui.TabBarRoom
 import dev.trek.mobile.ui.TopGround
@@ -259,7 +261,7 @@ fun FormPage(
     }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    Box(Modifier.fillMaxSize().background(c.formGround).imePadding().testTag("form-$title")) {
+    CompositionLocalProvider(LocalGlassGround provides c.formGround) { Box(Modifier.fillMaxSize().background(c.formGround).imePadding().testTag("form-$title")) {
         LazyColumn(
             Modifier.fillMaxSize().testTag("form-list"), state = list,
             contentPadding = PaddingValues(
@@ -301,5 +303,5 @@ fun FormPage(
         }
         below?.let { Box(Modifier.align(Alignment.TopCenter).padding(top = top + BarHeight).fillMaxWidth().height(belowHeight)) { it() } }
         overlay()
-    }
+    } }
 }

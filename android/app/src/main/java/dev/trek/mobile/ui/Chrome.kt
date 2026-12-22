@@ -84,6 +84,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -275,6 +276,10 @@ fun BoxScope.BottomFade(height: Dp, ground: Color = Trek.colors.window) {
     )
 }
 
+/** The same size whatever the text size: a tab bar's words don't grow on the iPhone. */
+@Composable
+private fun TextStyle.fixed(): TextStyle = LocalDensity.current.fontScale.let { copy(fontSize = fontSize / it, lineHeight = lineHeight / it) }
+
 /** A tab's symbol, in the iPhone's points. */
 private const val TabSymbol = 22.5f
 
@@ -339,16 +344,16 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
                         if (t == Tab.Threads && needsYou > 0) {
                             Text(
                                 if (needsYou > 99) "99+" else "$needsYou",
-                                style = TrekType.inter(12f, FontWeight.Medium), color = Color.White,
+                                style = TrekType.inter(12f, FontWeight.Medium).fixed(), color = Color.White,
                                 textAlign = TextAlign.Center,
                                 // The tab's own description says the count: the badge isn't read twice.
                                 modifier = Modifier.clearAndSetSemantics {}.align(Alignment.TopStart).offset(x = sym(TabSymbol, t.factor) - 3.dp, y = (-5).dp)
-                                    .clip(CircleShape).background(Badge).height(18.dp).widthIn(min = 18.dp).padding(horizontal = 4.dp).wrapContentHeight(),
+                                    .clip(CircleShape).background(Badge).height(18.dp).widthIn(min = 18.dp).padding(horizontal = 5.dp).wrapContentHeight(),
                             )
                         }
                     }
                     Spacer(Modifier.height(2.dp))
-                    Text(t.label, style = TrekType.inter(10f, if (chosen) FontWeight.SemiBold else FontWeight.Medium).copy(letterSpacing = 0.2.sp), color = c.label, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+                    Text(t.label, style = TrekType.inter(10f, if (chosen) FontWeight.SemiBold else FontWeight.Medium).copy(letterSpacing = 0.2.sp).fixed(), color = c.label, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
                 }
             }
         }

@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -97,7 +98,10 @@ fun Modifier.pressable(source: MutableInteractionSource, small: Boolean = false)
     }
 }
 
-/** Trek's glass: a light surface with a faint rim and a soft shadow, for what floats over content. `over`: what it floats over, when that isn't the lists' ground. */
+/** The ground glass floats over where it isn't the window's: a page of grouped settings. */
+val LocalGlassGround = compositionLocalOf<Color?> { null }
+
+/** Trek's glass: a light surface with a faint rim and a soft shadow, for what floats over content. `over`: what it floats over, when that isn't the page's ground. */
 fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false, solid: Boolean = false, over: Color? = null): Modifier = composed {
     val c = Trek.colors
     if (onCard) {
@@ -106,10 +110,11 @@ fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false, solid: B
         this.shadow(5.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = if (c.dark) 0.30f else 0.14f))
             .clip(shape)
             .background(Brush.verticalGradient(listOf(c.glassOnCard.lit(if (c.dark) 0.05f else 0.25f), c.glassOnCard)))
-            .border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.22f else 0.9f), c.glassRim)), shape)
+            // On a light card the rim is drawn all round: a white edge would be lost on it.
+            .border(if (c.dark) 0.75.dp else 0.5.dp, Brush.verticalGradient(listOf(if (c.dark) Color.White.copy(alpha = 0.22f) else c.glassRim, c.glassRim)), shape)
     } else {
         this.shadow(if (c.dark) 10.dp else 8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = if (c.dark) 0.35f else 0.12f))
-            .clip(shape).background(if (solid) c.glass.copy(alpha = 1f) else if (over != null && !c.dark) over.copy(alpha = 0.94f) else c.glass).border(0.5.dp, c.glassRim, shape)
+            .clip(shape).background(c.glass(over ?: LocalGlassGround.current ?: c.window).let { if (solid) it.copy(alpha = 1f) else it }).border(0.5.dp, c.glassRim, shape)
     }
 }
 
