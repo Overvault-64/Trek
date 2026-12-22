@@ -278,6 +278,9 @@ class IntegrationsTest {
         assertNull(state.poll("c"))
         why = RequestFailed("That check is over.", "bad_request")
         assertEquals("That check is over.", state.poll("c")?.error)
+        // An answer it can't read would be the same next time.
+        val odd = Integrations("h", { _, _ -> ServerMessage.decode("""{"type":"bot_check","check_id":[]}""") as ServerMessage.Reply }, { true }, backgroundScope)
+        assertNotNull(odd.poll("c")?.error)
     }
 
     @Test fun aPageClosesWithTheOneItWasOpenedFrom() {

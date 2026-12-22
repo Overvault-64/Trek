@@ -95,9 +95,9 @@ fun ConnectionsPage(model: AppModel, nav: Nav, hostId: String) {
     val busy = doing[LIST]?.busy == true
     KeepConnections(state, host.connected, list?.moving == true)
 
-    fun act(action: ConnectionAction, said: String? = null) {
+    fun act(action: ConnectionAction) {
         last = action
-        state.connect(model, LIST, action, browser, said)
+        state.connect(model, LIST, action, browser)
     }
 
     FormPage("Connections", nav::pop, subtitle = host.name, large = true) {
@@ -115,7 +115,7 @@ fun ConnectionsPage(model: AppModel, nav: Nav, hostId: String) {
                         Swipeable(
                             listOf(
                                 SwipeAction("Remove", Trek.colors.danger) { removing = r },
-                                SwipeAction(if (r.on) "Turn off" else "Turn on", Trek.colors.muted) { act(ConnectionAction.SetOn(r.name, !r.on)) },
+                                SwipeAction(if (r.on) "Turn off" else "Turn on", Trek.colors.muted) { state.connect(model, "$LIST-on-${r.name}", ConnectionAction.SetOn(r.name, !r.on), browser) },
                             ),
                         ) {
                             RowBody({ nav.push(place(Places.CONNECTION, hostId, r.name)) }, true, "server-${r.name}", RowInsets) {
@@ -145,7 +145,8 @@ fun ConnectionsPage(model: AppModel, nav: Nav, hostId: String) {
     }
     removing?.let { r ->
         Confirm("Remove ${r.title}?", "Trek forgets it, and its sign-in and keys on ${host.name}.", "Remove", { removing = null }) {
-            act(ConnectionAction.Remove(r.name), "Removed ${r.title}")
+            // By its own name, so it goes also while an account is being added.
+            state.connect(model, "$LIST-remove-${r.name}", ConnectionAction.Remove(r.name), browser, "Removed ${r.title}")
         }
     }
 }

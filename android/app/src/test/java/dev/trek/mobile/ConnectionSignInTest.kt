@@ -92,7 +92,8 @@ class ConnectionSignInTest {
                     others += m
                     ServerMessage.Reply("connections", null, wireJson.encodeToJsonElement(rows).jsonObject)
                 }
-            }, { encrypted }, scope, { "Studio" }, { state }, { serves && it == "phone_sign_in" },
+            }, { encrypted }, scope,
+            name = { "Studio" }, state = { state }, serves = { serves && it == "phone_sign_in" },
         )
     }
 

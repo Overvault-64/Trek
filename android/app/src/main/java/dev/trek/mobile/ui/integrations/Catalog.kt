@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +56,7 @@ import dev.trek.mobile.ui.form.AfterTile
 import dev.trek.mobile.ui.form.Chevron
 import dev.trek.mobile.ui.form.FormField
 import dev.trek.mobile.ui.form.FormPage
+import dev.trek.mobile.ui.form.Pick
 import dev.trek.mobile.ui.form.RowsScope
 import dev.trek.mobile.ui.form.action
 import dev.trek.mobile.ui.form.field
@@ -330,9 +330,9 @@ fun CatalogGroupPage(model: AppModel, nav: Nav, hostId: String, entryId: String)
         section(if (accounts.isEmpty()) "One sign-in for" else "Another account, for", key = "apps") {
             apps.forEach { app ->
                 val on = app.id in picked
-                row("app-${app.id}", 56.dp, { chosen = (if (on) picked - app.id else picked + app.id).toList() }, tag = "pick-${app.id}") {
+                row("app-${app.id}", 56.dp, { chosen = (if (on) picked - app.id else picked + app.id).toList() }, tag = "pick-${app.id}", pick = if (on) Pick.On else Pick.Off) {
                     Row(
-                        Modifier.fillMaxWidth().semantics { selected = on }, verticalAlignment = Alignment.CenterVertically,
+                        Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         IntegrationLogo(model, hostId, app.logo, app.id, app.name, 28.dp)

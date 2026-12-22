@@ -22,13 +22,14 @@ import dev.trek.mobile.proto.HireBot
 import dev.trek.mobile.proto.PhoneSignInReply
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.carriesSecret
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.SerializationException
 
 /** What a page asked a computer for: nothing yet, what came, and why it didn't. */
 data class Asked<T>(val value: T? = null, val failure: String? = null)
@@ -51,6 +52,8 @@ class Integrations(
     private val takesSecrets: () -> Boolean,
     /** The app's own: what a page started goes on, and is heard, when the page has gone. */
     private val scope: CoroutineScope,
+    /** Where a page's work runs: the app's main thread, as what follows an answer closes pages. */
+    private val main: () -> CoroutineContext = { EmptyCoroutineContext },
     private val name: () -> String = { "Your computer" },
     private val state: () -> ConnectionState? = { null },
     private val serves: (String) -> Boolean = { false },
@@ -72,11 +75,11 @@ class Integrations(
     /** The checks of Connect pages, by page. */
     val checks: StateFlow<Map<String, Checked>> = _checks.asStateFlow()
 
-    /** Runs `work` in the app's own scope, once at a time under `name`; what it refuses is `doing`'s error. */
+    /** Runs `work` in the app's own scope and on its main thread, once at a time under `name`; what it refuses is `doing`'s error. */
     fun start(name: String, work: suspend () -> Unit) {
         if (_doing.value[name]?.busy == true) return
         _doing.update { it + (name to Doing(busy = true)) }
-        scope.launch {
+        scope.launch(main()) {
             val error = try { work(); null } catch (e: RequestFailed) { e.message.orEmpty() }
             _doing.update { if (error == null) it - name else it + (name to Doing(error = error)) }
         }
@@ -174,13 +177,7 @@ class Integrations(
         return send(message, timeoutMs)
     }
 
-    private inline fun <reified T> read(reply: ServerMessage.Reply): T = try {
-        reply.read()
-    } catch (e: SerializationException) {
-        throw RequestFailed("The computer answered something else. Update Trek on it.", "unreadable")
-    } catch (e: IllegalArgumentException) {
-        throw RequestFailed("The computer answered something else. Update Trek on it.", "unreadable")
-    }
+    private inline fun <reified T> read(reply: ServerMessage.Reply): T = reply.read()
 }
 
 /** How long the computer's answer is waited for, as the iPhone does: something read, something done. */
