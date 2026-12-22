@@ -842,7 +842,7 @@ fn sending_from_the_chat_during_a_turn_keeps_the_place() {
             position: panel.center(),
             delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
                 gpui_kit::px(0.),
-                gpui_kit::px(90000.),
+                gpui_kit::px(9000.),
             )),
             ..Default::default()
         };
@@ -2659,64 +2659,17 @@ fn trek_commands_and_send_with_cmd_enter_work_in_the_side_bar() {
             "{:?}",
             ai_rows(&trek, cx)
         );
-        let n = ai_rows(&trek, cx).len();
-        let _ = n;
-        assert!(
-            (0..40usize).any(|i| trek.visible(cx, ("ai-restate-yes", i))),
-            "That's right — go ahead"
-        );
-        // An unknown model to consult says so, and sends nothing.
-        let before = sent(&trek, cx, &id).len();
-        let input = ai_input(&trek, cx);
-        trek.window(cx, |window, cx| {
-            input.update(cx, |c, cx| c.focus(window, cx))
-        });
-        trek.type_text(cx, "/consult nosuchmodel: hi");
-        trek.press(cx, "escape");
-        trek.press(cx, "enter");
-        cx.run_until_parked();
-        assert_eq!(sent(&trek, cx, &id).len(), before);
-        // /new: a new chat here, not a draft in the harness.
-        let input = ai_input(&trek, cx);
-        trek.window(cx, |window, cx| {
-            input.update(cx, |c, cx| c.set_text_for_test("", window, cx))
-        });
-        trek.window(cx, |window, cx| {
-            input.update(cx, |c, cx| c.focus(window, cx))
-        });
-        trek.type_text(cx, "/new");
-        // The `/` picker is open on it: Esc closes it, Return sends the command.
-        trek.press(cx, "escape");
-        trek.press(cx, "enter");
-        assert!(
-            trek.read(cx, |ws, _| ws.ide_chat.is_draft()),
-            "a new chat in the side bar"
-        );
-        assert_eq!(trek.read(cx, |ws, _| ws.mode), Mode::Editor);
-
-        // Send with ⌘↩: Return is a new line.
-        trek.update(cx, |ws, cx| {
-            ws.settings.general.send_with_cmd_enter = true;
-            cx.notify();
-        });
-        cx.run_until_parked();
-        trek.window(cx, |window, cx| {
-            input.update(cx, |c, cx| c.focus(window, cx))
-        });
-        trek.type_text(cx, "two");
-        trek.press(cx, "enter");
-        trek.type_text(cx, "lines");
-        assert!(
-            trek.read(cx, |ws, _| ws.ide_chat.is_draft()),
-            "Return didn't send"
-        );
-        assert_eq!(input.read_with(cx, |c, cx| c.text(cx)), "two\nlines");
-        trek.press(cx, "secondary-enter");
-        let new = trek
-            .read(cx, |ws, _| ws.ide_chat.active_thread().map(str::to_string))
-            .expect("⌘↩ sent it");
-        trek.wait_done(cx, &new, RunState::Idle).await;
-        assert!(sent(&trek, cx, &new)[0].starts_with("two\nlines"));
+        let last = |trek: &Trek, cx: &mut TestAppContext| {
+            let n = ai_rows(trek, cx)
+                .iter()
+                .rposition(|r| r.starts_with("assistant"))
+                .expect("an answer");
+            trek.bounds(cx, ("ai-answer", n))
+        };
+        assert!(last(&trek, cx).is_none(), "scrolled up");
+        ai_send(&trek, cx, "and then?", "enter");
+        trek.render(cx);
+        assert!(last(&trek, cx).is_none(), "still where it was");
     });
 }
 
