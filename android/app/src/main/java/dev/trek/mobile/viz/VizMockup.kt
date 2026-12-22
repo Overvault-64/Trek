@@ -27,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -171,7 +170,7 @@ private fun MockPart(node: MockNode, look: VizLook, enter: Float, stretch: Boole
                 Modifier.height(32.dp)
                     .then(
                         when {
-                            primary -> Modifier.shadow(1.dp, shape).background(color, shape)
+                            primary -> Modifier.vizShadow(0.3f, 1.5f.dp, 1.dp, 8.dp, color).background(color, shape)
                             neutral -> Modifier.border(1.dp, look.fg.copy(alpha = 0.16f), shape)
                             else -> Modifier.background(color.copy(alpha = 0.12f), shape)
                         },
@@ -213,7 +212,7 @@ private fun MockPart(node: MockNode, look: VizLook, enter: Float, stretch: Boole
                     Modifier.size(36.dp, 21.dp).background(if (on) color else look.fg.copy(alpha = 0.16f), CircleShape)
                         .semantics { contentDescription = if (on) "On" else "Off" }.padding(2.dp),
                     contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
-                ) { Box(Modifier.size(17.dp).shadow(1.dp, CircleShape).background(knob, CircleShape)) }
+                ) { Box(Modifier.size(17.dp).vizShadow(0.25f, 1.dp, 1.dp, 9.dp).background(knob, CircleShape)) }
             }
         }
         MockKind.Progress -> {
@@ -285,7 +284,8 @@ private fun MockChrome(node: MockNode, look: VizLook, enter: Float) {
             val outer = RoundedCornerShape(if (phone) 38.dp else 24.dp)
             val inner = RoundedCornerShape(if (phone) 30.dp else 14.dp)
             Box(
-                Modifier.widthIn(max = if (phone) 296.dp else 560.dp).fillMaxWidth().shadow(8.dp, outer)
+                Modifier.widthIn(max = if (phone) 296.dp else 560.dp).fillMaxWidth()
+                    .vizShadow(if (look.dark) 0.5f else 0.12f, 16.dp, 12.dp, if (phone) 38.dp else 24.dp)
                     .background(look.gap, outer)
                     .background(if (look.dark) look.fg.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.82f), outer)
                     .border(1.dp, look.fg.copy(alpha = if (look.dark) 0.16f else 0.14f), outer)
@@ -328,7 +328,7 @@ private fun MockChrome(node: MockNode, look: VizLook, enter: Float) {
             val browser = device == MockDevice.Browser
             val shape = RoundedCornerShape(11.dp)
             Column(
-                Modifier.fillMaxWidth().shadow(8.dp, shape).clip(shape).background(look.gap)
+                Modifier.fillMaxWidth().vizShadow(if (look.dark) 0.5f else 0.12f, 16.dp, 12.dp, 11.dp).clip(shape).background(look.gap)
                     .border(1.dp, look.fg.copy(alpha = if (look.dark) 0.14f else 0.12f), shape),
             ) {
                 Row(

@@ -1,5 +1,10 @@
 package dev.trek.mobile.viz
 
+import kotlin.math.asin
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -408,6 +413,26 @@ fun VizLine(content: VizContent.Line, ctx: VizContext) {
 // Donut
 
 private const val DONUT = 164f
+
+/** A ring's sector as Swift Charts cuts it: corners rounded, and a straight-sided gap to each neighbour. */
+private fun DrawScope.sector(color: Color, outer: Float, inner: Float, from: Float, sweep: Float, inset: Float, corner: Float) {
+    if (sweep <= 0f) return
+    // The shape drawn a corner's width inside, then stroked that wide with round joins.
+    val big = outer - corner
+    val small = inner + corner
+    fun trim(r: Float) = Math.toDegrees(asin(((inset + corner) / r).coerceIn(0f, 1f).toDouble())).toFloat()
+    val path = android.graphics.Path()
+    path.arcTo(center.x - big, center.y - big, center.x + big, center.y + big, from + trim(big), max(sweep - 2 * trim(big), 0.01f), true)
+    val back = max(sweep - 2 * trim(small), 0.01f)
+    path.arcTo(center.x - small, center.y - small, center.x + small, center.y + small, from + sweep / 2 + back / 2, -back, false)
+    path.close()
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    paint.color = color.toArgb()
+    paint.style = android.graphics.Paint.Style.FILL_AND_STROKE
+    paint.strokeWidth = corner * 2
+    paint.strokeJoin = android.graphics.Paint.Join.ROUND
+    drawIntoCanvas { it.nativeCanvas.drawPath(path, paint) }
+}
 private const val THICK = 19f
 
 /** A number at the donut's middle: as large as fits, down to half. */
@@ -464,14 +489,13 @@ fun VizDonut(content: VizContent.Donut, ctx: VizContext) {
                     if (total <= 0) return@Canvas
                     // The parts sweep round as the entrance plays.
                     var from = -90f
-                    val gap = Math.toDegrees((1.2f.dp.toPx() * 2 / middle).toDouble()).toFloat()
                     parts.forEachIndexed { i, part ->
                         val sweep = (part.value / total).toFloat() * 360f * ctx.enter
                         val on = picked == i
                         val grow = if (on) 3.dp.toPx() else 0f
                         val color = colors[i].copy(alpha = colors[i].alpha * if (picked == null || on) 1f else 0.4f)
-                        val less = if (parts.size > 1) min(gap, sweep * 0.5f) else 0f
-                        ring(color, middle + grow / 2, thick + grow, from + less / 2, sweep - less)
+                        if (parts.size > 1) sector(color, outer + grow, outer - thick, from, sweep, 1.2f.dp.toPx(), 1.5f.dp.toPx())
+                        else ring(color, middle + grow / 2, thick + grow, from, sweep)
                         from += sweep
                     }
                 }

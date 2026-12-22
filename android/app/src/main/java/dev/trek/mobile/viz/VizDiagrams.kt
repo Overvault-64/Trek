@@ -37,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -186,7 +185,8 @@ fun VizTimeline(content: VizContent.Timeline, ctx: VizContext) {
                     BoxWithConstraints(Modifier.weight(1f).height((rows.size * ROW_H).dp)) {
                         val w = maxWidth.value
                         Canvas(Modifier.matchParentSize()) {
-                            for (x in grid) drawRect(look.grid, Offset(x * size.width, 0f), Size(1.dp.toPx(), size.height))
+                            // The line at the far end falls outside the plot, as it does on the iPhone.
+                            for (x in grid) if (x < 1f) drawRect(look.grid, Offset(x * size.width, 0f), Size(1.dp.toPx(), size.height))
                             if (laned) {
                                 rows.forEachIndexed { r, row ->
                                     if (row.label != null && r > 0) drawRect(look.hairline, Offset(0f, (r * ROW_H).dp.toPx()), Size(size.width, 1.dp.toPx()))
@@ -420,7 +420,7 @@ fun VizFlowChart(content: VizContent.Flow, ctx: VizContext) {
                             Modifier.offset((slotW * (layout.x[v].toFloat() + 0.5f) - nodeW / 2).dp, rankTop(rank).dp)
                                 .size(nodeW.dp, nodeH.dp)
                                 .alpha(vizArrive(ctx.enter, rank, layout.ranks) * if (near(v)) 1f else 0.4f)
-                                .shadow(1.dp, shape).background(look.popover, shape)
+                                .vizShadow(if (look.dark) 0.35f else 0.06f, 1.5f.dp, 1.dp, 8.dp).background(look.popover, shape)
                                 .border(1.dp, if (on) colors[v].copy(alpha = 0.8f) else look.fg.copy(alpha = if (look.dark) 0.13f else 0.12f), shape)
                                 .drawBehind {
                                     if (toned) {

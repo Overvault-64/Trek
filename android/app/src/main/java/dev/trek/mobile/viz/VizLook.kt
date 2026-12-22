@@ -1,5 +1,11 @@
 package dev.trek.mobile.viz
 
+import kotlin.math.max
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.draw.drawBehind
+import android.graphics.BlurMaskFilter
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,7 +29,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -143,6 +148,8 @@ fun vizStyle(size: Float, color: Color, weight: FontWeight = FontWeight.Normal, 
     return with(density) {
         TextStyle(
             fontFamily = if (mono) JetBrainsMono else Inter,
+            // A slashed zero, as the iPhone's monospaced digits have.
+            fontFeatureSettings = if (mono) "zero" else null,
             fontWeight = weight,
             color = color,
             fontSize = size.dp.toSp(),
@@ -229,12 +236,23 @@ fun VizInset(
     )
 }
 
+/** SwiftUI's `shadow(color:radius:y:)` under a rounded box that is painted over it. */
+fun Modifier.vizShadow(alpha: Float, radius: Dp, y: Dp, corner: Dp, color: Color = Color.Black): Modifier = drawBehind {
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    paint.color = color.copy(alpha = alpha).toArgb()
+    // The mask's radius for a blur as wide (in standard deviations) as SwiftUI's radius.
+    paint.maskFilter = BlurMaskFilter(max((radius.toPx() - 0.5f) / 0.57735f, 0.1f), BlurMaskFilter.Blur.NORMAL)
+    drawIntoCanvas {
+        it.nativeCanvas.drawRoundRect(0f, y.toPx(), size.width, size.height + y.toPx(), corner.toPx(), corner.toPx(), paint)
+    }
+}
+
 /** A floating readout: the top layer, over the marks. */
 @Composable
 fun VizReadout(look: VizLook, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(9.dp)
     Column(
-        modifier.shadow(8.dp, shape).background(look.popover, shape)
+        modifier.vizShadow(if (look.dark) 0.45f else 0.10f, 9.dp, 5.dp, 9.dp).background(look.popover, shape)
             .border(0.75.dp, look.fg.copy(alpha = if (look.dark) 0.14f else 0.10f), shape)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),

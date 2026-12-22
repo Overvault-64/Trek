@@ -33,7 +33,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w412dp-h2200dp-420dpi")
+@Config(sdk = [35], qualifiers = "w402dp-h2200dp-480dpi")
 class VizShots(private val name: String, private val mode: String) {
     companion object {
         private fun kindOf(answer: String): String = answer.substringAfter("\"type\":\"").substringBefore('"')

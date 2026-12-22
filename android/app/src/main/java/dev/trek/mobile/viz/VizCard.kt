@@ -333,7 +333,9 @@ private fun ChartDataSwitch(showData: Boolean, look: VizLook, set: (Boolean) -> 
             val active = showData == data
             val shape = RoundedCornerShape(6.dp)
             Box(
-                Modifier.height(24.dp).clip(shape)
+                Modifier.height(24.dp)
+                    .then(if (active) Modifier.vizShadow(if (look.dark) 0.4f else 0.08f, 1.dp, 1.dp, 6.dp) else Modifier)
+                    .clip(shape)
                     .background(if (!active) Color.Transparent else if (look.dark) look.popover else look.surface)
                     .clickable(role = Role.Tab) { set(data) }
                     .semantics { selected = active }
