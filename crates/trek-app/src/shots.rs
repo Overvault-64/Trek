@@ -4682,14 +4682,11 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     // signed out, its sign-in opened in the terminal dock as Settings' Sign in opens it (the capture
     // run starts no program); then, as the probe Trek's recheck starts would find it, signed in. The
     // recheck loop is Trek's own: within seconds a toast, the dock's strip and Settings' row say so.
-    if verb == "sign-in-demo" {
+    // (`sign-in-demo claude-code|codex`, a thread whose turn failed on a lost login, is below.)
+    if verb == "sign-in-demo" && matches!(arg, "start" | "done") {
         use trek_core::AgentId;
         use trek_core::detect::{Availability, DetectedAgent};
-        let signed_out = match arg {
-            "start" => true,
-            "done" => false,
-            _ => anyhow::bail!("sign-in-demo start|done"),
-        };
+        let signed_out = arg == "start";
         ws.update(cx, |ws, cx| {
             if signed_out {
                 ws.agents.retain(|a| a.agent != AgentId::Droid);
@@ -5780,6 +5777,9 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 }
                 cx.notify();
             }
+            // A thread on Claude Code (`sign-in-demo claude-code`, or `codex`) whose turn failed
+            // because its login is gone, as the agent says it: its Sign in button. Nothing runs.
+            ("sign-in-demo", key) => ws.sign_in_demo(&trek_core::AgentId::from_key(key), cx)?,
             // A feature's permissions asked for in context, as its first use asks
             // (`ask computer-use|dictation|banners|protected-folder`; `ask off` puts it away).
             // `ask off` also gives back what the permissions really are.
