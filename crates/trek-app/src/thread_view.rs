@@ -3694,6 +3694,30 @@ impl ThreadView {
                 let turn =
                     live.is_some_and(|l| trek_core::rewind::turn_start(&l.items, ix).is_some());
                 let copy_text = text.clone();
+                // The agent's login is gone: the thread's last word offers its sign-in, in place
+                // of the line that sends the user to Settings for it. Not once it's signed in
+                // again (from Settings, say), nor on an account added beside the normal login,
+                // which this sign-in wouldn't reach: Settings has that one's.
+                let sign_in = (live.is_some_and(|l| l.items.len() == ix + 1)
+                    && (at.workspace.read(cx).thread(&at.thread))
+                        .is_none_or(|t| t.account.is_none())
+                    && crate::workspace::offers_sign_in(&at.agent, &text)
+                    && at.workspace.read(cx).agent_signed_in(&at.agent.key()) != Some(true))
+                .then(|| at.agent.clone());
+                let text = match &sign_in {
+                    Some(agent) => crate::workspace::without_hint(&text, &agent.display_name()),
+                    None => text.to_string(),
+                };
+                let sign_in = sign_in.map(|agent| {
+                    let ws = at.workspace.clone();
+                    Button::new(("error-sign-in", ix))
+                        .small()
+                        .primary()
+                        .label(format!("Sign in to {}", agent.display_name()))
+                        .on_click(move |_, _, cx| {
+                            ws.update(cx, |ws, cx| ws.sign_in_again(&agent, cx))
+                        })
+                });
                 column(
                     v_flex()
                         .group("turn-end")
@@ -3722,6 +3746,9 @@ impl ThreadView {
                         .child(
                             h_flex()
                                 .gap(px(2.))
+                                .when_some(sign_in, |el, button| {
+                                    el.child(div().pr(px(6.)).child(button))
+                                })
                                 .child(
                                     Button::new(("copy-error", ix))
                                         .ghost()

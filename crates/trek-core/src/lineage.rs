@@ -21,6 +21,22 @@ pub const MAX_PER_REQUEST: usize = 16;
 /// the work round in a loop.
 pub const MAX_HANDOFFS_IN_A_ROW: usize = 3;
 
+/// The threads `list_threads` lists unless its caller sets a limit, and the most it may set.
+pub const LIST_USUAL: usize = 30;
+pub const LIST_MOST: usize = 200;
+/// How many of the threads that finished it lists after those still going.
+pub const LIST_FINISHED: usize = 3;
+/// How long a failed thread counts as something going on.
+pub const FAILED_LATELY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Whether every word of `find` is somewhere in `texts` (any case).
+pub fn matches(find: &str, texts: &[&str]) -> bool {
+    let hay = texts.join(" ").to_lowercase();
+    find.to_lowercase()
+        .split_whitespace()
+        .all(|w| hay.contains(w))
+}
+
 /// Transcript rows for links carry ids of this form: `trek-lineage:<link>:<thread id>`.
 pub const ROW: &str = "trek-lineage:";
 

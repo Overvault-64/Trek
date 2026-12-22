@@ -860,7 +860,7 @@ pub fn passkey_ask(title: String, detail: String, site: String) -> Ask {
     }
 }
 
-/// What a held bot's `tool` would tell a site (docs/pr-desk.md): the address it opens, or what it
+/// What a held bot's `tool` would tell a site (docs/career.md): the address it opens, or what it
 /// types, either of which can have the owner's CV or mail in it. A job's plain page at a hiring
 /// site tells it nothing.
 pub fn outgoing_ask(tool: &str, args: &Value, probe: Option<&Value>) -> Option<Ask> {

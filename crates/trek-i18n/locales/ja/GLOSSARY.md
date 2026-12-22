@@ -11,11 +11,13 @@ OpenCode、Cursor、GitHub、Git、Apple、iPhone、Mac、macOS、Windows、Linu
 | thread | スレッド | |
 | agent | エージェント | |
 | turn | ターン | あなたのメッセージからエージェントの返答までの1回分。 |
-| steer | 割り込み | 次のステップでメッセージを差し込む。 |
+| steer | 途中で指示 | 次のステップでメッセージを差し込む。 |
 | queue | キュー | ターンが終わるまで保留する。 |
 | settle | 片付ける | スレッドが受信箱から外れること。 |
 | inbox | 受信箱 | |
 | composer | 入力欄 | |
+| pay per use with a key | APIキーによる従量課金 | |
+| Go to file | ファイルを開く | |
 | hand-holding | 確認レベル | エージェントが許可を求める頻度。 |
 | worktree | ワークツリー | |
 | branch, merge, commit | ブランチ、マージ、コミット | |

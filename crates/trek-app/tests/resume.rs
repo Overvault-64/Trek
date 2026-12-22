@@ -1104,7 +1104,7 @@ fn lead_and_worker(run_: &Run) -> (String, String) {
 
 /// The news of threads `id`'s agent was woken with.
 fn news(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<String> {
-    trek.items(cx, id)
+    trek.read(cx, |ws, _| ws.store.items(id).unwrap())
         .into_iter()
         .filter_map(|i| match i {
             Item::User { text, .. } if trek_core::orchestrate::is_thread_wake(&text) => Some(text),
@@ -1136,7 +1136,9 @@ fn a_started_thread_cut_off_says_so_and_its_starter_hears_once_when_picked_up() 
         drop(run_.launch(cx, |_| {}));
         let trek = run_.launch(cx, |_| {});
         quiet_for_a_while(cx).await;
-        let list = trek.read(cx, |ws, _| ws.list_threads(&lead));
+        let list = trek.read(cx, |ws, _| {
+            ws.list_threads(&lead, &serde_json::json!({})).unwrap()
+        });
         assert_eq!(list["threads"][0]["status"], "interrupted", "{list}");
         let status = trek.read(cx, |ws, _| ws.thread_status(&lead, &worker).unwrap());
         assert_eq!(status["status"], "interrupted", "{status}");

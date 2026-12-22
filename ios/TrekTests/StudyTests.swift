@@ -95,6 +95,9 @@ struct StudySessionTests {
     @Test func studyAndBotsDrawTheMacsIcons() {
         #expect(StudySessions.symbol == TrekSymbol.study && IntegrationKind.bots.symbol == TrekSymbol.bots)
         #expect(StudyKind.allCases.allSatisfy { $0.symbol == TrekSymbol.study })
+        #expect(Access.allCases.map(\.icon) == ["lucide-lock", "lucide-file-pen", "lucide-route", "lucide-lock-open"])
+        #expect(TrekSymbol.consult == "lucide-messages-square" && TrekSymbol.sideChat == "lucide-message-square")
+        #expect(Set(TrekSymbol.all).count == TrekSymbol.all.count)
         for name in TrekSymbol.all {
             let image = UIImage(named: name)
             #expect(image?.isSymbolImage == true, "\(name) is a symbol")

@@ -13,9 +13,14 @@ OpenCode, Cursor, GitHub, Git, Apple, iPhone, Mac, macOS, Windows, Linux.
 | turn | der Durchgang | Ein Lauf des Agenten von Ihrer Nachricht bis zu seiner Antwort. |
 | steer | lenken | Nachricht beim nächsten Schritt einschieben. |
 | queue | einreihen | Nachricht bis zum Ende des Durchgangs zurückhalten. |
-| settle | abschließen | Ein Thread verlässt den Eingang. |
+| settle | ablegen | Ein Thread verlässt den Eingang. |
 | inbox | der Eingang | |
 | composer | die Eingabe | Das Feld, in dem Sie schreiben. |
+| Enter key | Enter | Die Taste; nie „Eingabe“, das ist das Feld. |
+| Ctrl | Strg | Wie auf deutschen Tastaturen. |
+| plan (usage) | Abo-Kontingent | Was ein Abo an Nutzung erlaubt. |
+| compact (context) | komprimieren | |
+| live HTML | Live-HTML | |
 | hand-holding | Rückfragen | Wie oft ein Agent um Erlaubnis fragt. |
 | worktree | der Worktree | |
 | branch, merge, commit | Branch, mergen, committen | Wie in Git üblich. |

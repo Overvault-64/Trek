@@ -100,10 +100,10 @@ nonisolated enum Access: String, LenientEnum, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
-        case .supervised: "hand.raised"
-        case .autoAcceptEdits: "pencil.line"
+        case .supervised: TrekSymbol.supervised
+        case .autoAcceptEdits: TrekSymbol.edits
         case .auto: TrekSymbol.auto
-        case .fullAccess: "exclamationmark.shield"
+        case .fullAccess: TrekSymbol.fullAccess
         }
     }
 }

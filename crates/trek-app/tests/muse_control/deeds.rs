@@ -517,6 +517,12 @@ fn bots_are_messaged_and_paused_and_not_muse_itself() {
             )
         });
         assert_eq!(level, (HandHolding::Supervised, 0));
+
+        // What a role runs by itself is on the card, asked for or not.
+        let hire = json!({ "action": "hire", "role": "brief", "name": "Maple" });
+        let (_, card) = refused(&trek, cx, "manage_bot", hire).await;
+        assert!(card.contains("Runs: daily 08:30"), "{card}");
+        assert!(card.contains("List what needs me today"), "{card}");
     });
 }
 

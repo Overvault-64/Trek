@@ -326,7 +326,7 @@ struct ResolvedRequestRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: symbol).foregroundStyle(color)
+            Image(symbol: symbol).foregroundStyle(color)
             RichText(markdown: text, size: 15, style: .subheadline).lineLimit(2)
         }
         .font(.ui(.subheadline))
@@ -337,7 +337,7 @@ struct ResolvedRequestRow: View {
         switch item.body {
         case .approval(let a): a.state == .denied ? "xmark.circle" : "checkmark.circle"
         case .question: "questionmark.bubble"
-        case .plan(let p): p.state == .rejected ? "arrow.uturn.left.circle" : "checklist"
+        case .plan(let p): p.state == .rejected ? "arrow.uturn.left.circle" : TrekSymbol.plan
         default: "circle"
         }
     }

@@ -15,7 +15,10 @@ import CoreGraphics
 import Foundation
 
 /// What each is for is in `TrekSymbol` (Theme.swift), as the Mac's `Mark` (trek-app's icons.rs) has it.
-let icons = ["graduation-cap", "circle-user-round", "scroll-text", "box", "shapes", "route"]
+let icons = ["graduation-cap", "circle-user-round", "scroll-text", "box", "shapes", "route",
+             // The composer's.
+             "messages-square", "message-square", "message-square-quote", "list-checks", "lock", "lock-open", "file-pen",
+             "laptop", "git-branch-plus", "square-terminal", "chevrons-down-up"]
 /// Drawn for Trek in Lucide's manner, from the Mac app's own assets.
 let own = ["bots"]
 

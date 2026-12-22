@@ -34,7 +34,7 @@ struct MessageNotes: View {
                     .accessibilityElement(children: .combine)
                 }
                 if parts.restate {
-                    Label("Asked to restate it first", systemImage: "text.quote")
+                    Label("Asked to restate it first", symbol: TrekSymbol.restate)
                         .labelStyle(NoteLabelStyle())
                 }
             }

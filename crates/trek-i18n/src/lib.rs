@@ -32,8 +32,10 @@ pub struct Language {
     pub name: &'static str,
     /// Its name in English, for logs and the docs.
     pub english: &'static str,
-    /// Whether it's complete and offered. One that isn't is listed only with
-    /// `TREK_LANGUAGE_PREVIEW=1`, for checking work in progress.
+    /// Whether it's offered. A language may be ready only once it has every key English has
+    /// and every screen in [`SCREENS`] reads from the catalog (the catalog's tests hold it to
+    /// both). One that isn't is listed only with `TREK_LANGUAGE_PREVIEW=1`, for checking work
+    /// in progress.
     pub ready: bool,
 }
 
@@ -56,6 +58,50 @@ pub static LANGUAGES: &[Language] = &[
         name: "日本語",
         english: "Japanese",
         ready: false,
+    },
+];
+
+/// One of Trek's main screens, and whether its words come from the catalog.
+#[derive(Debug)]
+pub struct Screen {
+    pub name: &'static str,
+    pub in_catalog: bool,
+}
+
+/// Trek's main screens. Until every one reads from the catalog, a language other than English
+/// would show mostly English, so none may be ready.
+pub static SCREENS: &[Screen] = &[
+    Screen {
+        name: "Menu bar",
+        in_catalog: true,
+    },
+    Screen {
+        name: "Onboarding",
+        in_catalog: false,
+    },
+    Screen {
+        name: "Sidebar and inbox",
+        in_catalog: false,
+    },
+    Screen {
+        name: "Thread view",
+        in_catalog: false,
+    },
+    Screen {
+        name: "Composer",
+        in_catalog: false,
+    },
+    Screen {
+        name: "Command palette",
+        in_catalog: false,
+    },
+    Screen {
+        name: "Settings",
+        in_catalog: false,
+    },
+    Screen {
+        name: "Errors and notices",
+        in_catalog: false,
     },
 ];
 
@@ -104,7 +150,15 @@ pub fn offered() -> bool {
 /// Trek lists, English when it lists none of them. A preferred English stops the search: someone
 /// who put English before German wants English.
 pub fn from_system<S: AsRef<str>>(preferred: impl IntoIterator<Item = S>) -> &'static Language {
-    let listed = listed();
+    pick_language(&listed(), preferred).unwrap_or_else(english)
+}
+
+/// The language of `listed` the first preferred tag names: by its whole tag (`pt-BR` is
+/// `pt-BR`, not another Portuguese), else by its base language (`de-AT` is `de`).
+fn pick_language<S: AsRef<str>>(
+    listed: &[&'static Language],
+    preferred: impl IntoIterator<Item = S>,
+) -> Option<&'static Language> {
     for tag in preferred {
         let tag = tag
             .as_ref()
@@ -112,19 +166,24 @@ pub fn from_system<S: AsRef<str>>(preferred: impl IntoIterator<Item = S>) -> &'s
             .next()
             .unwrap_or("")
             .replace('_', "-");
-        let parts: Vec<String> = tag.split('-').map(str::to_ascii_lowercase).collect();
-        let Some(primary) = parts.first().filter(|p| !p.is_empty()) else {
+        let base = tag.split('-').next().unwrap_or("");
+        if base.is_empty() {
             continue;
+        }
+        if let Some(found) = listed.iter().find(|l| l.code.eq_ignore_ascii_case(&tag)) {
+            return Some(found);
+        }
+        let same_base = |l: &&&Language| {
+            l.code
+                .split('-')
+                .next()
+                .is_some_and(|b| b.eq_ignore_ascii_case(base))
         };
-        let code = primary.as_str();
-        if let Some(found) = listed
-            .iter()
-            .find(|l| l.code.eq_ignore_ascii_case(code) || l.code.split('-').next() == Some(code))
-        {
-            return found;
+        if let Some(found) = listed.iter().find(same_base) {
+            return Some(found);
         }
     }
-    english()
+    None
 }
 
 /// The system's preferred languages, most preferred first. A test's system prefers English,
@@ -360,7 +419,33 @@ pub mod test {
 
 #[cfg(test)]
 mod tests {
-    use super::pick;
+    use super::{Language, pick, pick_language};
+
+    fn language(code: &'static str) -> &'static Language {
+        Box::leak(Box::new(Language {
+            code,
+            name: code,
+            english: code,
+            ready: true,
+        }))
+    }
+
+    #[test]
+    fn a_system_language_matches_by_its_whole_tag_then_its_base() {
+        let listed = [
+            language("en"),
+            language("pt-BR"),
+            language("pt-PT"),
+            language("de"),
+        ];
+        let code = |tags: &[&str]| pick_language(&listed, tags.iter().copied()).map(|l| l.code);
+        assert_eq!(code(&["pt-PT"]), Some("pt-PT"));
+        assert_eq!(code(&["pt_PT.UTF-8"]), Some("pt-PT"));
+        assert_eq!(code(&["pt-BR"]), Some("pt-BR"));
+        assert_eq!(code(&["de-AT"]), Some("de"));
+        assert_eq!(code(&["xx-YY", "de-CH"]), Some("de"));
+        assert_eq!(code(&["xx", ""]), None);
+    }
 
     #[test]
     fn a_key_the_language_lacks_comes_in_english_then_as_itself() {

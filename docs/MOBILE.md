@@ -1023,8 +1023,11 @@ that button any more (it moved on meanwhile). The phone asks before it merges.
 {"type":"card_action","id":"8","thread_id":"t","key":"https://github.com/o/r/pull/128","action":"merge"}   → ack
 ```
 
-**`update_phone`** (Updating the iPhone app): the app is signed with a free Apple ID, so it can't
-update itself; the Mac builds it and installs it over USB or Wi-Fi (`ios/scripts/phone-update.sh`).
+**`update_phone`** (Updating the iPhone app): only for an app built from source; one from the App
+Store or TestFlight updates there and never asks. Signed with a free Apple ID, it can't update
+itself; the Mac builds it and installs it over USB or Wi-Fi (`ios/scripts/phone-update.sh`). The
+Mac's Settings offer that only where it's in use: the updater's LaunchAgent is installed, or a
+build was put on an iPhone from that Mac.
 The snapshot's `release` is the newest Trek the Mac knows of: a stable release its updater found
 and hasn't installed yet (it does when Trek quits), else its own version, with the first line of
 the release notes when the Mac has them (an older Mac has no `release`: the phone compares with

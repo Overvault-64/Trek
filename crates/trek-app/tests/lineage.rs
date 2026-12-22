@@ -204,14 +204,13 @@ fn an_agent_starts_a_thread_of_the_users_own() {
         );
         let read = trek.read(cx, |ws, _| ws.read_thread(&id, new)).unwrap();
         assert!(read["answer"].as_str().unwrap().contains("```rust"));
-        let list = trek.read(cx, |ws, _| ws.list_threads(&id));
+        let list = list_of(&trek, cx, &id, json!({}));
         assert_eq!(list["threads"][0]["id"].as_str(), Some(new.as_str()));
-        assert_eq!(list["threads"][0]["relation"], "started");
-        assert_eq!(
-            list["threads"][0]["link"].as_str(),
-            Some(format!("trek://thread/{new}").as_str()),
-            "a link that opens it"
-        );
+        assert_eq!(list["threads"][0]["status"], "finished");
+        assert_eq!(list["link"], "trek://thread/<id>", "a link that opens it");
+        assert!(list.get("projects").is_none(), "only when asked for");
+        let list = list_of(&trek, cx, &id, json!({ "projects": true }));
+        assert_eq!(list["projects"].as_array().map(Vec::len), Some(1));
         assert_eq!(list["this_thread"]["can_start_threads"], true);
     });
 }
@@ -604,7 +603,7 @@ fn chains_of_started_threads_go_three_deep_and_no_further() {
             .unwrap_err();
         assert!(err.contains("3 levels down"), "{err}");
         assert_eq!(
-            trek.read(cx, |ws, _| ws.list_threads(&three))["this_thread"]["can_start_threads"],
+            list_of(&trek, cx, &three, json!({}))["this_thread"]["can_start_threads"],
             false
         );
         let fourth = trek
@@ -764,13 +763,137 @@ fn an_agent_starts_a_thread_in_a_worktree_or_another_project() {
     });
 }
 
+#[test]
+fn a_lead_with_two_hundred_threads_sees_what_is_going_on() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.quiet_thread(cx);
+        let now = trek_core::store::now_ms();
+        let hour = 60 * 60 * 1000;
+        let mut add = |n: i64, state: RunState| {
+            trek.update(cx, |ws, _| {
+                let mut t = ws
+                    .store
+                    .create_thread(
+                        Some(&trek.project),
+                        mock(),
+                        None,
+                        trek_core::Effort::Medium,
+                        HandHolding::Auto,
+                    )
+                    .expect("thread");
+                t.started_by = Some(id.clone());
+                t.title = format!("Job {n}: tidy the request parser");
+                t.run_state = state;
+                t.created_at = now - (201 - n) * hour;
+                t.updated_at = t.created_at;
+                ws.store.save_thread(&t).expect("save");
+            })
+        };
+        // The oldest of them waits on the user; two failed, one of those long ago.
+        add(1, RunState::NeedsYou);
+        add(2, RunState::Failed);
+        for n in 3..=199 {
+            add(n, RunState::Idle);
+        }
+        add(200, RunState::Failed);
+        trek.update(cx, |ws, cx| ws.reload(cx));
+        let sub_agent = stored_thread(&trek, cx, |t| {
+            t.parent_id = Some(id.clone());
+            t.title = "Check the parser's tests".into();
+            t.run_state = RunState::NeedsYou;
+        });
+
+        let jobs = |v: &serde_json::Value| -> Vec<String> {
+            let rows = v["threads"].as_array().unwrap();
+            rows.iter()
+                .map(|t| {
+                    let title = t["title"].as_str().unwrap();
+                    title.split(':').next().unwrap().to_string()
+                })
+                .collect()
+        };
+        let usual = list_of(&trek, cx, &id, json!({}));
+        assert_eq!(
+            jobs(&usual),
+            [
+                "Check the parser's tests",
+                "Job 1",
+                "Job 200",
+                "Job 199",
+                "Job 198",
+                "Job 197"
+            ],
+            "waiting on the user, failed lately, then the last to finish"
+        );
+        assert_eq!(usual["threads"][0]["id"], json!(sub_agent));
+        assert_eq!(usual["threads"][0]["sub_agent"], true);
+        assert_eq!(usual["threads"][0]["status"], "waiting_for_approval");
+        assert_eq!(
+            usual["counts"],
+            json!({ "working": 0, "waiting": 1, "paused": 0, "interrupted": 0, "failed": 2, "finished": 197 })
+        );
+        assert_eq!(usual["not_listed"], 195);
+        assert!(usual.to_string().len() < 2_500, "{usual}");
+
+        // The rest, asked for.
+        let failed = list_of(&trek, cx, &id, json!({ "status": "failed" }));
+        assert_eq!(jobs(&failed), ["Job 200", "Job 2"]);
+        assert!(failed.get("not_listed").is_none());
+        let finished = list_of(&trek, cx, &id, json!({ "status": "finished" }));
+        assert_eq!(jobs(&finished).len(), lineage::LIST_USUAL);
+        assert_eq!(finished["not_listed"], 197 - lineage::LIST_USUAL);
+        let more = list_of(&trek, cx, &id, json!({ "limit": 20 }));
+        assert_eq!(jobs(&more).len(), 20);
+        assert_eq!(jobs(&more)[..6], jobs(&usual)[..]);
+        let all = list_of(&trek, cx, &id, json!({ "status": "all", "limit": 1000 }));
+        assert_eq!(jobs(&all).len(), lineage::LIST_MOST);
+        assert_eq!(all["not_listed"], 1);
+        assert_eq!(all["note"], "More match: narrow it with find.");
+        let found = list_of(&trek, cx, &id, json!({ "find": "PARSER 123" }));
+        assert_eq!(jobs(&found), ["Job 123"]);
+        assert_eq!(
+            jobs(&list_of(&trek, cx, &id, json!({ "find": "no such job" }))).len(),
+            0
+        );
+        let err = trek
+            .read(cx, |ws, _| {
+                ws.list_threads(&id, &json!({ "status": "done" }))
+            })
+            .unwrap_err();
+        assert!(err.contains("finished"), "{err}");
+        // Its own words with "live" don't bring back what ended long ago.
+        let live = list_of(&trek, cx, &id, json!({ "status": "live", "find": "job 1" }));
+        assert_eq!(jobs(&live), ["Job 1", "Job 199", "Job 198", "Job 197"]);
+        assert!(live["threads"][0]["since"].is_string(), "{live}");
+        assert_eq!(live["threads"][1]["ended"], "2h");
+        // What it doesn't list are others with those words, not every other thread.
+        let live = list_of(
+            &trek,
+            cx,
+            &id,
+            json!({ "status": "live", "find": "job 123" }),
+        );
+        assert_eq!(jobs(&live), ["Job 123"]);
+        assert!(live.get("not_listed").is_none(), "{live}");
+    });
+}
+
+/// What `list_threads` answers `id`'s agent.
+fn list_of(
+    trek: &Trek,
+    cx: &TestAppContext,
+    id: &str,
+    asked: serde_json::Value,
+) -> serde_json::Value {
+    trek.read(cx, |ws, _| ws.list_threads(id, &asked)).unwrap()
+}
+
 /// How many threads `id` started count as at work, as `list_threads` tells its agent.
 fn at_work(trek: &Trek, cx: &TestAppContext, id: &str) -> u64 {
-    trek.read(cx, |ws, _| {
-        ws.list_threads(id)["this_thread"]["working"]
-            .as_u64()
-            .unwrap()
-    })
+    list_of(trek, cx, id, json!({}))["this_thread"]["working"]
+        .as_u64()
+        .unwrap()
 }
 
 /// A thread in a worktree of its own that `mock:start-worktree-thread` started with `prompt`:
