@@ -19,6 +19,7 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.trek.mobile.demo.DemoCards
+import dev.trek.mobile.demo.DemoComposer
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.store.PairingStore
@@ -85,7 +86,14 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("snoozed-glass", "t-glass")
             shot("changes-and-pr-bar", "t-tailscale")
             shot("side-chat-existing", "t-tailscale-side")
-            shot("side-chat", "t-tailscale") { tap("side-chat") }
+            // `/side` with a question: the sheet finds the thread's side chat and asks it there.
+            shot("side-chat", "t-tailscale") {
+                tap("composer")
+                onNodeWithTag("composer").performTextInput("/side Where does the QR code get drawn?")
+                tap("send")
+                runFor(4_200)
+            }
+            // A move to Claude Code held for `t-release`'s next message ([DemoComposer.held]).
             shot("switch-preview", "t-release") { tap("switch-preview") }
 
             // Rows around messages.
@@ -157,6 +165,15 @@ class ThreadShots(private val name: String, private val mode: String) {
         fun cases() = shots.flatMap { listOf(arrayOf<Any>(it.name, "light"), arrayOf<Any>(it.name, "dark")) }
 
         private fun ComposeContentTestRule.settle() = waitForIdle()
+
+        /** Lets the demo computer's turn run on for [ms], drawing as it goes. */
+        private fun ComposeContentTestRule.runFor(ms: Long) {
+            repeat((ms / 150).toInt()) {
+                Thread.sleep(150)
+                mainClock.advanceTimeBy(250)
+            }
+            waitForIdle()
+        }
         private fun ComposeContentTestRule.tap(tag: String) = onNodeWithTag(tag, useUnmergedTree = false).performClick()
         private fun ComposeContentTestRule.first(tag: String) = onAllNodesWithTag(tag).onFirst().performClick()
         private fun ComposeContentTestRule.said(description: String) = onNodeWithContentDescription(description, substring = true).performClick()
@@ -185,12 +202,14 @@ class ThreadShots(private val name: String, private val mode: String) {
 
     @After fun stop() {
         DemoCards.held = null
+        DemoComposer.held = false
         scope.cancel()
     }
 
     @Test fun shot() {
         val shot = shots.first { it.name == name }
         DemoCards.held = name.removePrefix("card-").takeIf { name.startsWith("card-") }
+        DemoComposer.held = name == "switch-preview"
         val model = AppModel(
             PairingStore(File(Files.createTempDirectory("trek").toFile(), "p.bin"), Plain),
             OkHttpClient(), scope, "shots", { "Phone" },

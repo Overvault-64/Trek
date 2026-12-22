@@ -19,7 +19,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import dev.trek.mobile.model.CommandRules
 import dev.trek.mobile.model.ComposerRules
+import dev.trek.mobile.model.SideCommand
 import dev.trek.mobile.proto.Uploads
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.trek.mobile.proto.RunState
@@ -93,7 +95,7 @@ import dev.trek.mobile.ui.cards.TranscriptCard
  * at the bottom, and loads earlier pages when you reach the top.
  */
 @Composable
-fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
+fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (String) -> Unit = {}, side: SideChatHost? = null) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val state by model.thread(key).collectAsStateWithLifecycle()
     val row = ui.threads.firstOrNull { it.key == key } ?: ui.unlisted[key]
@@ -239,13 +241,27 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         if (serves("attachment")) MessagePictures { item, index, px, long -> model.attachment(key, item, index, px, long) } else null
     }
     val mode = ComposerRules.mode(working, picked, host?.followUp)
+    // `/side` and the menu open a side chat beside this thread, where its computer serves them and
+    // it isn't one itself (or a sub-agent).
+    val offersSide = side == null && serves("side_chat") && t?.parent_id == null
+    var sideAsk by remember(key) { mutableStateOf<String?>(null) }
+    // The `/` picker: the thread's commands that match what's typed after the slash, asked for
+    // afresh each time a slash starts the message (the agent's may have changed).
+    val commands by model.commands.collectAsStateWithLifecycle()
+    val query = CommandRules.query(text)
+    LaunchedEffect(key, query != null) { if (query != null) model.loadCommands(key) }
+    val listed = commands[key].orEmpty().let { if (offersSide) SideCommand.adding(it) else it }
+    val picks = query?.let { CommandRules.matches(listed, it) }.orEmpty()
+    var previewing by remember(key) { mutableStateOf(false) }
+    // In a sheet the bar starts at the sheet's top, not under the status bar.
+    val statusTop = if (side != null) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     val c = Trek.colors
     val under by remember { derivedStateOf { list.canScrollBackward } }
     BoxWithConstraints(Modifier.fillMaxSize().background(c.window).imePadding()) {
         // The requests may take all the room under the bar but a strip of transcript, as on the
         // iPhone; past that they scroll.
-        val cardsMax = (maxHeight - WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - BarHeight - 64.dp - ComposerRoom)
+        val cardsMax = (maxHeight - statusTop - BarHeight - 64.dp - ComposerRoom)
             .coerceAtLeast(140.dp)
         val cardsScroll = rememberScrollState()
         Column(Modifier.fillMaxSize()) {
@@ -260,7 +276,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         Modifier.fillMaxSize().testTag("transcript"), state = list,
                         contentPadding = PaddingValues(
                             start = 20.dp, end = 20.dp, bottom = 16.dp,
-                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 12.dp +
+                            top = statusTop + BarHeight + 12.dp +
                                 if (strip) 42.dp else 0.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -360,15 +376,28 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 // The newest card's chip, as the computer's composer has it; it waits while a request is pinned here.
                 if (pending.isEmpty()) CardChipRow(model, key, state.store.items, row?.thread)
                 QueuedStrip(row?.thread?.queued.orEmpty())
+                // Another agent picked: the move waits for the next message, as on the computer.
+                val switchRow = row?.thread
+                val switching = switchRow?.pending_switch
+                if (switchRow != null && switching != null && serves("switch_preview")) SwitchBar(
+                    switchRow, switching, onStay = { model.stayOnAgent(key) }, onPreview = { previewing = true },
+                )
                 val agents = ui.agents[row?.hostId].orEmpty()
                 val canConsult = host?.features?.contains("consult") == true
-                if (canConsult) ConsultLine(agents, consult) { consult = consult.copy(with = emptyList()) }
-                row?.let { r ->
-                    ThreadChips(
-                        r.thread, agents, fullAccessAllowed = r.hostId in ui.fullAccess, canConsult = canConsult,
-                        consult = consult, onConsult = { consult = it },
-                        onPrefs = { model.setPrefs(key, it) }, onNotice = model::notice,
-                    )
+                if (picks.isNotEmpty()) {
+                    CommandPicker(picks, onPick = { c ->
+                        text = "/${c.name} "
+                        model.keepDraft(key, text)
+                    })
+                } else {
+                    if (canConsult) ConsultLine(agents, consult) { consult = consult.copy(with = emptyList()) }
+                    row?.let { r ->
+                        ThreadChips(
+                            r.thread, agents, fullAccessAllowed = r.hostId in ui.fullAccess, canConsult = canConsult,
+                            consult = consult, onConsult = { consult = it },
+                            onPrefs = { model.setPrefs(key, it) }, onNotice = model::notice,
+                        )
+                    }
                 }
                 Composer(
                     text = text,
@@ -385,6 +414,19 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         val typed = text.trim()
                         val photos = attached.photos.toList()
                         val files = attached.files.toList()
+                        // `/side`: the side chat's sheet opens over the thread, with what followed the
+                        // command as the first thing asked there. Nothing goes to this thread's agent.
+                        val aside = if (offersSide) SideCommand.question(typed) else null
+                        if (aside != null) {
+                            if (photos.isNotEmpty() || files.isNotEmpty()) {
+                                model.notice("A side chat takes words only. Take the attachments off, then send /side again.")
+                                return@Composer
+                            }
+                            text = ""
+                            model.keepDraft(key, "")
+                            sideAsk = aside
+                            return@Composer
+                        }
                         val words = typed.ifEmpty {
                             Uploads.caption(photos.size, files.count { it.video }, files.count { !it.video })
                         }
@@ -428,7 +470,15 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         }
         TopGround(
             under = under, title = null, showTitle = false, below = if (strip) 40.dp else 0.dp,
-            leading = { GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back")) },
+            leading = {
+                if (side != null) GlassCircle(R.drawable.ic_xmark, "Done", side.close, Modifier.testTag("side-close"))
+                else GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back"))
+            },
+            trailing = {
+                // In its sheet: another side chat started. Beside a thread: its menu.
+                if (side != null) GlassCircle(R.drawable.ic_square_and_pencil, "New side chat", side.startNew, Modifier.testTag("side-new"))
+                else if (offersSide) ThreadMenuButton(onSideChat = { sideAsk = "" })
+            },
             middle = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
                     Text(
@@ -436,6 +486,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                     )
                     val sub = when {
+                        side != null -> listOfNotNull("Side chat", t?.model_label).joinToString(" · ")
                         t?.parent_id != null -> listOfNotNull("Sub-agent", t.model_label).joinToString(" · ")
                         else -> listOfNotNull(t?.project?.takeIf { !it.isNone }?.name?.ifEmpty { null }, t?.branch).joinToString(" · ")
                     }
@@ -451,7 +502,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         if (t != null) StatusStrip(
             t, earlier.size, onCost = { costOpen = true }, onWork = { workOpen = true },
             Modifier.align(Alignment.TopStart)
-                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 6.dp)
+                .padding(top = statusTop + BarHeight + 6.dp)
                 .padding(horizontal = 14.dp),
         )
         if (costOpen) ContextSheet(t?.context, t?.cost, onDismiss = { costOpen = false })
@@ -466,6 +517,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         )
         Toasts(snack)
         sheet?.let { t -> SubAgentSheet(model, t, onDismiss = { sheet = null }) }
+        sideAsk?.let { q -> SideChatSheet(model, key, q, onDismiss = { sideAsk = null }) }
+        if (previewing) SwitchPreviewSheet(model, key, onDismiss = { previewing = false })
     }
 }
 

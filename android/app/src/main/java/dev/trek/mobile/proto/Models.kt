@@ -86,6 +86,8 @@ data class ThreadSummary(
     val access: String? = null,
     /** Plan mode: the agent plans before it changes anything. */
     val plan: Boolean = false,
+    /** A move to another agent waits for its next message (feature `switch_preview`). */
+    val pending_switch: PendingSwitch? = null,
 ) {
     val runState: RunState get() = RunState.of(run_state)
     val sectionKind: Section get() = Section.of(section)
