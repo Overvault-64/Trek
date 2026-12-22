@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -117,6 +118,8 @@ fun SwipeRow(key: String, open: MutableState<String?>, leading: SwipeAction?, tr
     }
     // Another row opened, or the list scrolled: this one closes.
     LaunchedEffect(open.value) { if (open.value != key && offset.value != 0f) settle(0f) }
+    // Gone from the list while open, it would swallow the next tap. An update to it leaves it open.
+    DisposableEffect(key) { onDispose { if (open.value == key) open.value = null } }
     // Where the finger has it, added up here: the drawn offset follows a moment later.
     val finger = remember(key) { floatArrayOf(0f) }
     val drag = rememberDraggableState { d ->
@@ -156,7 +159,10 @@ fun SwipeRow(key: String, open: MutableState<String?>, leading: SwipeAction?, tr
     ) {
         val x = offset.value
         if (x != 0f) (if (x > 0) leading else trailing)?.let { a ->
-            Uncovered(a, with(density) { abs(x).toDp() }, if (x > 0) Side.LEADING else Side.TRAILING) { run(a) }
+            Uncovered(a, with(density) { abs(x).toDp() }, if (x > 0) Side.LEADING else Side.TRAILING) {
+                // Once: it can still be touched while the row springs shut.
+                if (open.value == key) run(a)
+            }
         }
         Box(Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }) { content() }
     }
