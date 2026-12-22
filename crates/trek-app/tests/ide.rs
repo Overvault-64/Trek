@@ -1142,6 +1142,32 @@ fn keep_and_undo_review_an_agents_changes_file_by_file() {
 }
 
 #[test]
+fn a_review_fills_in_once_a_late_checkpoint_is_in() {
+    run(async |cx| {
+        let trek = open(cx);
+        make_repo(&trek);
+        editor_on_draft(&trek, cx);
+        let id = ai_send(&trek, cx, "explain the startup", "enter");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.wait(cx, "nothing to review", |ws| {
+            ws.live[&id].git_jobs_idle() && ws.review(&id).is_none()
+        })
+        .await;
+        // The checkpoint the next turn starts from is heard of only after it ends.
+        let hold = trek.update(cx, |ws, _| ws.live.get_mut(&id).unwrap().hold_git());
+        ai_send(&trek, cx, "mock:write one.md", "enter");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert!(trek.read(cx, |ws, _| ws.review(&id).is_some()));
+        assert!(pending(&trek, cx, &id).is_empty());
+        drop(hold);
+        trek.wait(cx, "one.md pending", |ws| ws.pending_files(&id).len() == 1)
+            .await;
+        trek.render(cx);
+        assert!(trek.visible(cx, "ai-pending"), "the pending bar");
+    });
+}
+
+#[test]
 fn undo_all_asked_goes_stale_with_the_apps_clock_not_the_cpus() {
     run(async |cx| {
         let trek = open(cx);

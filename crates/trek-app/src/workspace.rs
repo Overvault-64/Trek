@@ -569,6 +569,10 @@ pub struct LiveThread {
     pub checkpointed: HashSet<String>,
     /// Messages whose checkpoint couldn't be taken, and why.
     pub checkpoint_failed: HashMap<String, String>,
+    /// Files the agent had edited by the time the checkpoint its turn started from was in, by
+    /// the turn's message: it went to the agent ahead of a slow checkpoint (`CHECKPOINT_WAIT`),
+    /// which may hold those edits already, so git can't be relied on to show them.
+    edited_first: HashMap<String, Vec<String>>,
     /// Git work for this thread (checkpoints, restoring files), done in order off the main thread.
     git_jobs: VecDeque<GitJob>,
     git_busy: bool,
@@ -576,6 +580,9 @@ pub struct LiveThread {
     git_running: Option<GitJob>,
     /// Shared with the git work under way, so deleting the thread can wait for it.
     git_guard: std::sync::Arc<GitGuard>,
+    /// What git work done is only heard of once this closes (`LiveThread::hold_git`).
+    #[cfg(any(test, feature = "test-support"))]
+    git_held: Option<async_channel::Receiver<()>>,
     /// Messages for the agent held until the git work before them is done: a turn mustn't start
     /// before files a rewind restores are back, nor, for up to `CHECKPOINT_WAIT`, before its
     /// checkpoint is taken.
@@ -623,6 +630,14 @@ pub struct LiveThread {
 }
 
 impl LiveThread {
+    /// The checkpoint of `item` is under way or queued.
+    fn taking_checkpoint(&self, item: &str) -> bool {
+        self.git_running
+            .iter()
+            .chain(&self.git_jobs)
+            .any(|j| matches!(j, GitJob::Checkpoint { item: i, .. } if i == item))
+    }
+
     /// All the git work under way and queued is checkpoints.
     fn only_checkpoints(&self) -> bool {
         self.git_running
@@ -678,6 +693,14 @@ impl LiveThread {
                 items: vec![],
             }
         });
+    }
+
+    /// Git work is done as it comes, but Trek hears of it only once what this returns is
+    /// dropped: a checkpoint of the files as they were that's in late.
+    pub fn hold_git(&mut self) -> async_channel::Sender<()> {
+        let (hold, held) = async_channel::bounded(1);
+        self.git_held = Some(held);
+        hold
     }
 }
 
@@ -9654,6 +9677,8 @@ impl Workspace {
             job.clone(),
             live.git_guard.clone(),
         );
+        #[cfg(any(test, feature = "test-support"))]
+        let held = live.git_held.clone();
         live._git = Some(cx.spawn(async move |this, cx| {
             let t = thread.clone();
             let result = cx
@@ -9666,6 +9691,10 @@ impl Workspace {
                     git_job(&store, &t, run)
                 })
                 .await;
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(held) = held {
+                let _ = held.recv().await;
+            }
             let _ = this.update(cx, |this, cx| this.git_done(&thread, job, result, cx));
         }));
         self.send_past_checkpoints(id);
@@ -9714,6 +9743,8 @@ impl Workspace {
                             items: vec![item],
                         });
                     }
+                } else if let Some(edited) = turn_changes::edited_since(&live.items, &item) {
+                    live.edited_first.insert(item, edited);
                 }
             }
             (GitJob::Checkpoint { item, .. }, Err(e)) => {
