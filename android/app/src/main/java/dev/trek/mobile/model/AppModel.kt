@@ -6,6 +6,7 @@ import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.Fingerprint
 import dev.trek.mobile.net.PairingLink
 import dev.trek.mobile.demo.DemoHost
+import dev.trek.mobile.demo.DemoStage
 import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.phone.PhoneAnswers
 import dev.trek.mobile.phone.PhoneHost
@@ -14,6 +15,7 @@ import dev.trek.mobile.phone.PhoneToolCall
 import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
+import dev.trek.mobile.proto.Access
 import dev.trek.mobile.proto.CardAction
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
@@ -29,8 +31,12 @@ import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.ProjectSummary
 import dev.trek.mobile.proto.RunState
 import dev.trek.mobile.proto.SendMode
+import dev.trek.mobile.proto.SearchReply
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.ThreadSummary
+import dev.trek.mobile.proto.SecretAsk
+import dev.trek.mobile.proto.ServerAsk
+import dev.trek.mobile.proto.ServerValue
 import dev.trek.mobile.store.Pairing
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.answeredAt
@@ -43,16 +49,13 @@ import dev.trek.mobile.proto.MachineInfoReply
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import dev.trek.mobile.proto.Note
-import dev.trek.mobile.proto.NoteReply
 import dev.trek.mobile.ui.Screen
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -81,23 +84,28 @@ data class HostUi(
     /** The computer's "New thread" defaults and its follow-up setting (steer or queue), once heard. */
     val defaultAgent: String? = null,
     val defaultModel: String? = null,
+    val defaultEffort: String? = null,
     val followUp: String? = null,
+    /** What it is ("macos", "windows", "linux"), once it has said. */
+    val platform: String? = null,
+    /** The computer lets this phone write permission rules ("Always allow…"; null: not heard yet). */
+    val phoneRules: Boolean? = null,
     /** The computer's settings this phone may see and change, once heard. */
     val settings: ComputerSettings? = null,
     /** How the computer looks, and whether it has said (its snapshot has come). */
     val look: MacLook? = null,
     val lookHeard: Boolean = false,
-    /** What it is ("macos", "windows", "linux"), once it has said. */
-    val platform: String? = null,
 ) {
-    /** This phone itself, its models' own machine ([PhoneHost]), and not a computer. */
-    val isPhone: Boolean get() = hostId == PhoneHost.HOST_ID
     val kind: MachineKind get() = MachineKind.of(platform)
     val connected: Boolean get() = state is ConnectionState.Connected
     /** It should be there and isn't. The demo coming up is neither. */
-    val isAway: Boolean get() = !connected && state != ConnectionState.Stopped && !(hostId == DemoHost.ID && state is ConnectionState.Searching)
+    val isAway: Boolean get() = !connected && state != ConnectionState.Stopped && !(hostId == DemoHost.ID && version == null)
+    /** No "New thread" while the computer can't be trusted or has refused this phone. */
+    val canStart: Boolean get() = state !is ConnectionState.IdentityChanged && state !is ConnectionState.Unauthorized
     /** It answers, but its owner hasn't let this phone in yet. */
     val notLetIn: Boolean get() = state is ConnectionState.Refused
+    /** This phone itself, its models' own machine ([PhoneHost]), and not a computer. */
+    val isPhone: Boolean get() = hostId == PhoneHost.HOST_ID
     val encrypted: Boolean get() = transport.isEncrypted
     val fingerprintShort: String? get() = (transport as? Transport.Tls)?.pin?.short
 }
@@ -144,9 +152,26 @@ data class UiState(
     val demo: Boolean = false,
     /** Rows the list leaves out, by key: sub-agents' threads, threads opened from elsewhere. */
     val unlisted: Map<String, HostThread> = emptyMap(),
+    /** The machine picked for the tabs that show one at a time, by its id. */
+    val pickedHost: String? = null,
 ) {
     /** The machines that are computers: this phone left out. */
     val computers: List<HostUi> get() = hosts.filter { !it.isPhone }
+
+    /**
+     * The machine Search and Notes read from: the one picked, else the first computer connected,
+     * else this phone (always connected), else the first paired.
+     */
+    val selected: HostUi?
+        get() = hosts.firstOrNull { it.hostId == pickedHost } ?: computers.firstOrNull { it.connected } ?: hosts.firstOrNull { it.isPhone } ?: hosts.firstOrNull()
+
+    /** The one for what only a computer has (Basecamp, plan usage): [selected] when it's a computer, else the first. */
+    val computer: HostUi? get() = selected?.takeIf { !it.isPhone } ?: computers.firstOrNull()
+}
+
+/** A thread asked for, in the words typed: null until the computer answers, then its key or why not. */
+data class Starting(val id: Long, val typed: String, val result: Result<String>? = null) {
+    val pending: Boolean get() = result == null
 }
 
 /**
@@ -165,6 +190,8 @@ class AppModel(
     val icons: IconStore = IconStore(null),
     /** Settings › Appearance, and the look and art it comes to. */
     val looks: LookStore = LookStore(MapPrefs()) { it == DemoHost.ID },
+    /** What's remembered between launches besides the look: the machine picked. */
+    private val kept: Prefs = MapPrefs(),
     /** The models this phone calls itself; none in tests about computers. */
     val phone: PhoneModels? = null,
     /** The yes asked for before the user's words go to an agent. */
@@ -179,7 +206,7 @@ class AppModel(
         _followUp.value = mode
     }
 
-    private val _ui = MutableStateFlow(UiState())
+    private val _ui = MutableStateFlow(UiState(pickedHost = kept.string(PICKED_HOST)))
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
     private val connections = java.util.concurrent.ConcurrentHashMap<String, HostLink>()
@@ -190,10 +217,17 @@ class AppModel(
 
     /** Short messages for the screen in front ("Settled", "Not sent", the computer's refusal). */
     // Held until a screen shows them: one that comes while no screen listens isn't lost.
+    private val _starting = MutableStateFlow<Starting?>(null)
+    /** The thread last asked for from the new-thread sheet, and how it went. */
+    val starting: StateFlow<Starting?> = _starting.asStateFlow()
+
     private val _notices = Channel<Toast>(16, BufferOverflow.DROP_OLDEST)
     val notices: Flow<Toast> = _notices.receiveAsFlow()
 
     private val open = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<ThreadUi>>()
+
+    /** The threads' git: status, branches, diffs and what's done with them (the Git sheet). */
+    val git = GitModel(this, scope)
 
     /** The thread a qualified key names, on whichever computer has it. */
     fun row(key: String): HostThread? = _ui.value.threads.firstOrNull { it.key == key } ?: _ui.value.unlisted[key]
@@ -204,6 +238,14 @@ class AppModel(
     /** The thread's screen came up: subscribe to its transcript (the last 200 items). */
     fun openThread(key: String) {
         val flow = open.getOrPut(key) { MutableStateFlow(ThreadUi()) }
+        subscribe(key, flow, afterSeq = null)
+    }
+
+    /** "Try again" on a thread that couldn't be loaded: asked for once more. */
+    fun retryLoad(key: String) {
+        val flow = open[key] ?: return
+        if (flow.value.store.loaded) return
+        flow.update { it.copy(error = null) }
         subscribe(key, flow, afterSeq = null)
     }
 
@@ -299,6 +341,33 @@ class AppModel(
             }
         }
         return true
+    }
+
+    /**
+     * A page sent whole kept what the reader had loaded, with items missing between it and the
+     * page (many came while the phone was away): they're asked for and put in where they stand.
+     */
+    private fun fillGap(key: String, flow: MutableStateFlow<ThreadUi>) {
+        val store = flow.value.store
+        val gap = store.gap ?: return
+        val (hostId, threadId) = split(key) ?: return
+        val conn = connections[hostId] ?: return
+        val generation = store.generation
+        scope.launch {
+            try {
+                val reply = conn.request(ClientMessage.TranscriptBefore(threadId, gap.before, limit = gap.limit), timeoutMs = 20_000)
+                if (reply is ServerMessage.TranscriptPage) flow.update { it.copy(store = it.store.fill(reply.items, generation)) }
+            } catch (e: RequestFailed) {
+                // Not checked: what was kept stays, unless it would sit across a hole.
+                flow.update { ui ->
+                    val s = ui.store
+                    val g = s.gap
+                    if (s.generation != generation || g == null) ui
+                    else if (g.missing == 0) ui.copy(store = s.copy(gap = null))
+                    else ui.copy(store = s.copy(items = s.items.dropWhile { it.id != g.before }, gap = null, more = true))
+                }
+            }
+        }
     }
 
     /** What was typed in a thread's composer and not sent: kept while the app runs. */
@@ -397,9 +466,15 @@ class AppModel(
     /** Sends each of `files` that isn't on `key`'s computer yet, one after another. Their upload ids, in order. */
     internal suspend fun upload(key: String, files: List<PickedFile>, change: suspend (String, (PickedFile) -> PickedFile) -> Unit): List<String> {
         val (hostId, _) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return uploadTo(hostId, files, change)
+    }
+
+    /** As [upload], to a computer. */
+    private suspend fun uploadTo(hostId: String, files: List<PickedFile>, change: suspend (String, (PickedFile) -> PickedFile) -> Unit): List<String> {
+        if (files.isEmpty()) return emptyList()
         val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
         // Files are the user's own too: the composers have asked by now, and without a yes nothing goes up.
-        if (hostId != DemoHost.ID && sharing.consent.value?.stands != true) throw RequestFailed(SharingConsent.NOT_SENT, NOT_SENT)
+        if (hostId != DemoHost.ID && hostId != DemoHost.PC && sharing.consent.value?.stands != true) throw RequestFailed(SharingConsent.NOT_SENT, NOT_SENT)
         val ids = mutableListOf<String>()
         for (file in files) {
             val sent = file.sent
@@ -523,21 +598,23 @@ class AppModel(
     }
 
     /**
-     * The machine Notes reads from: the first computer connected, else this phone, else the first
-     * paired.
+     * The machine Search and Notes read from: [UiState.selected].
      */
-    fun mainHost(): String? = _ui.value.hosts.let { hs ->
-        // A connected computer first; this phone (always connected) when none is.
-        (hs.firstOrNull { it.state is ConnectionState.Connected && !it.isPhone } ?: hs.firstOrNull { it.isPhone } ?: hs.firstOrNull())?.hostId
-    }
+    fun mainHost(): String? = _ui.value.selected?.hostId
 
-    /** The one for what only a computer has (Basecamp, plan usage). */
-    fun mainComputer(): String? = _ui.value.computers.let { hs -> (hs.firstOrNull { it.state is ConnectionState.Connected } ?: hs.firstOrNull())?.hostId }
+    /** The one for what only a computer has (Basecamp, plan usage): [UiState.computer]. */
+    fun mainComputer(): String? = _ui.value.computer?.hostId
+
+    /** Picks the machine those tabs read from. */
+    fun pickMachine(hostId: String) {
+        kept.set(PICKED_HOST, hostId)
+        _ui.update { it.copy(pickedHost = hostId) }
+    }
 
     /** Asks a computer for something a screen reads itself. Throws [RequestFailed] with its words. */
     suspend fun ask(hostId: String, message: ClientMessage, timeoutMs: Long = 30_000): ServerMessage.Reply {
         val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
-        return conn.request(message, timeoutMs) as? ServerMessage.Reply
+        return carry(hostId, conn, message, timeoutMs) as? ServerMessage.Reply
             ?: throw RequestFailed("The computer answered something else. Update Trek on it.", RequestFailed.UNREADABLE)
     }
 
@@ -547,34 +624,7 @@ class AppModel(
      */
     suspend fun tell(hostId: String, message: ClientMessage, timeoutMs: Long = 30_000) {
         val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
-        conn.request(message, timeoutMs)
-    }
-
-    // The version of each open note that the next save is made from ("host/note" to its
-    // `modified`), and one save at a time per note: a second save sent before the first came back
-    // would be refused as a change on the computer.
-    private val noteBases = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private val noteLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
-
-    /** A note opened on a screen: its saves go from this version, unless one is known already. */
-    fun noteOpened(hostId: String, note: Note, fresh: Boolean) {
-        val key = "$hostId/${note.id}"
-        if (fresh) noteBases[key] = note.modified else noteBases.putIfAbsent(key, note.modified)
-    }
-
-    /**
-     * Saves a note's words over the version it was opened at (or over anything, [force]d) and
-     * returns the computer's copy. A change on the computer meanwhile is a [RequestFailed] with
-     * the code `conflict`.
-     */
-    suspend fun saveNote(hostId: String, noteId: String, body: String, force: Boolean = false): Note {
-        val key = "$hostId/$noteId"
-        return noteLocks.getOrPut(key) { Mutex() }.withLock {
-            val base = if (force) null else noteBases[key]
-            val note = ask(hostId, ClientMessage.SaveNote(noteId, body, base)).read<NoteReply>().note
-            noteBases[key] = note.modified
-            note
-        }
+        carry(hostId, conn, message, timeoutMs)
     }
 
     private val integrations = java.util.concurrent.ConcurrentHashMap<String, Integrations>()
@@ -591,7 +641,7 @@ class AppModel(
 
     /** A key typed here may go to this computer: over an encrypted link, or to the demo, on this phone. */
     fun takesSecrets(hostId: String): Boolean =
-        hostId == DemoHost.ID || _ui.value.hosts.firstOrNull { it.hostId == hostId }?.encrypted == true
+        hostId == DemoHost.ID || hostId == DemoHost.PC || _ui.value.hosts.firstOrNull { it.hostId == hostId }?.encrypted == true
 
     // Said over whatever is in front: something done, or (error) something that went wrong.
     private val _closed = Channel<Pair<Screen.Place, String?>>(8, BufferOverflow.DROP_OLDEST)
@@ -619,21 +669,6 @@ class AppModel(
         }
     }
 
-    /** A note's words left unsaved as its screen went: saved from the app's own scope. */
-    fun saveNoteLater(hostId: String, noteId: String, body: String) {
-        scope.launch {
-            try {
-                saveNote(hostId, noteId, body)
-            } catch (e: RequestFailed) {
-                val name = _ui.value.hosts.firstOrNull { it.hostId == hostId }?.name ?: "your computer"
-                notice(
-                    if (e.code == "conflict") "That note changed on $name, so your last changes to it weren't saved."
-                    else e.message ?: "Couldn't save the note.",
-                )
-            }
-        }
-    }
-
     /** A thread found outside the list (a search hit): its row is kept so its screen can open. */
     fun keepRow(hostId: String, thread: ThreadSummary) {
         val row = HostThread(hostId, thread)
@@ -649,7 +684,7 @@ class AppModel(
      * says so. The composers ask before they clear, so "Not now" leaves everything as it was.
      */
     fun beforeSharing(hostId: String, agent: AgentRef?, go: () -> Unit) {
-        if (hostId == DemoHost.ID) return go()
+        if (hostId == DemoHost.ID || hostId == DemoHost.PC) return go()
         sharing.ask(recipient(hostId, agent), hostNow(hostId)?.name ?: "your computer") { if (it) go() }
     }
 
@@ -663,7 +698,7 @@ class AppModel(
             is SharedWith.Agent -> _ui.value.agents[hostId].orEmpty().firstOrNull { it.key == w.key }?.let { AgentRef(it.key, it.name, it.logo) } ?: AgentRef(w.key)
             null -> null
         }
-        if (message.sharedWith != null && hostId != DemoHost.ID && !sharing.agreed(recipient(hostId, agent), hostNow(hostId)?.name ?: "your computer")) {
+        if (message.sharedWith != null && hostId != DemoHost.ID && hostId != DemoHost.PC && !sharing.agreed(recipient(hostId, agent), hostNow(hostId)?.name ?: "your computer")) {
             throw RequestFailed(SharingConsent.NOT_SENT, NOT_SENT)
         }
         return conn.request(message, timeoutMs)
@@ -684,6 +719,73 @@ class AppModel(
             ?: throw RequestFailed("The computer answered something else. Update Trek on it.", RequestFailed.UNREADABLE)).read()
     }
 
+    // The composer's commands, side chats and a switch waiting for the next message.
+
+    private val _commands = MutableStateFlow<Map<String, List<dev.trek.mobile.proto.CommandInfo>>>(emptyMap())
+    /** Each thread's slash commands, by key, as its computer last listed them. */
+    val commands: StateFlow<Map<String, List<dev.trek.mobile.proto.CommandInfo>>> = _commands.asStateFlow()
+
+    /** Asks for a thread's slash commands again: the agent's may have changed. A refusal leaves the list as it was. */
+    fun loadCommands(key: String) {
+        val (hostId, threadId) = split(key) ?: return
+        scope.launch {
+            try {
+                val list = ask(hostId, dev.trek.mobile.proto.ListCommands(threadId)).read<dev.trek.mobile.proto.CommandsReply>().commands
+                _commands.update { it + (key to list) }
+            } catch (_: RequestFailed) {
+            }
+        }
+    }
+
+    /** Whether the computer that has thread [key] serves [feature]. */
+    fun serves(key: String, feature: String): Boolean {
+        val hostId = split(key)?.first ?: return false
+        return _ui.value.hosts.firstOrNull { it.hostId == hostId }?.features?.contains(feature) == true
+    }
+
+    /** The side chat each thread was last found with (qualified keys): its sheet opens on it at once. */
+    val sideChats = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** The newest side chat beside [parent]: its key, or null for none yet. Throws [RequestFailed] with the computer's words. */
+    suspend fun findSideChat(parent: String): String? = sideChat(parent, null)
+
+    /** Starts a side chat beside [parent] with its first message: its key. */
+    suspend fun startSideChat(parent: String, text: String): String? = sideChat(parent, text)
+
+    private suspend fun sideChat(parent: String, text: String?): String? {
+        val (hostId, threadId) = split(parent) ?: throw RequestFailed("That thread isn't here any more.")
+        val side = ask(hostId, dev.trek.mobile.proto.OpenSideChat(threadId, text)).read<dev.trek.mobile.proto.SideChatReply>().side
+        if (side == null) {
+            sideChats.remove(parent)
+            return null
+        }
+        // Its row joins the ones no list holds: the sheet's thread reads it from there, and the
+        // computer sends it again as it changes.
+        val row = HostThread(hostId, side)
+        _ui.update { it.copy(unlisted = it.unlisted + (row.key to row)) }
+        sideChats[parent] = row.key
+        return row.key
+    }
+
+    /** "Stay on …": the move waiting for the next message goes, at once here and then on the computer. */
+    fun stayOnAgent(key: String) {
+        val (hostId, threadId) = split(key) ?: return
+        patchRow(key) { it.copy(pending_switch = null) }
+        scope.launch {
+            try {
+                tell(hostId, dev.trek.mobile.proto.StayOnAgent(threadId))
+            } catch (e: RequestFailed) {
+                notice(e.message ?: "The computer didn't take that.")
+            }
+        }
+    }
+
+    /** What the next message carries to the agent it moves to. */
+    suspend fun switchPreview(key: String): dev.trek.mobile.proto.SwitchPreview {
+        val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return ask(hostId, dev.trek.mobile.proto.AskSwitchPreview(threadId)).read()
+    }
+
     /** Stops the thread's running turn. Null when the computer took it, else its words. */
     suspend fun interrupt(key: String): String? {
         val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
@@ -697,34 +799,61 @@ class AppModel(
     }
 
     /**
-     * Starts a thread in the app's own scope: once the computer has it, the new-thread draft goes,
-     * even if its screen went meanwhile (so it can't be started twice). `done` gets the key or why not.
+     * Starts a thread in the app's own scope, with what the new-thread sheet holds besides its
+     * words ([attachments] of [NEW_THREAD_DRAFT]): videos and files go up first. Once the computer
+     * has it, what was typed and attached goes, even if the sheet went meanwhile (so it can't be
+     * started twice). How it goes is in [starting], under the id this gives back.
      */
-    fun newThreadLater(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
-        done: (Result<String>) -> Unit,
-    ) {
+    fun startThread(
+        hostId: String, projectId: String, agent: String, model: String?, typed: String, worktree: Boolean, study: StudyKind? = null,
+        effort: String? = null, access: Access? = null, plan: Boolean = false,
+    ): Long {
+        val id = java.util.UUID.randomUUID().mostSignificantBits
+        val held = attachments(NEW_THREAD_DRAFT)
+        val photos = held.photos.toList()
+        val files = held.files.toList()
+        val words = typed.ifEmpty { Uploads.caption(photos.size, files.count { it.video }, files.count { !it.video }) }
+        if (files.isNotEmpty()) held.uploading = true
+        _starting.value = Starting(id, typed)
         scope.launch {
-            val result = newThread(hostId, projectId, agent, model, text, worktree, study)
-            withContext(Dispatchers.Main) {
-                result.onSuccess { keepDraft(NEW_THREAD_DRAFT, "") }
-                    .onFailure { notice(it.message ?: "Couldn't start the thread.") }
-                done(result)
+            var result = Result.failure<String>(RequestFailed("Couldn't start the thread."))
+            try {
+                result = try {
+                    val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
+                    val ids = uploadTo(hostId, files) { file, f -> withContext(Dispatchers.Main) { held.change(file, f) } }
+                    newThread(hostId, ClientMessage.NewThread(projectId, agent, model, words, worktree, study?.key, effort, access?.wire, plan, images, ids))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // A file that didn't go, or no memory for a photo: said, and the sheet is the user's again.
+                    Result.failure(e)
+                }
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                    held.uploading = false
+                    result.onSuccess {
+                        if (draft(NEW_THREAD_DRAFT).trim() == typed) {
+                            keepDraft(NEW_THREAD_DRAFT, "")
+                            _draftResets.tryEmit(NEW_THREAD_DRAFT)
+                        }
+                        held.sent(photos, files)
+                    }.onFailure { e ->
+                        // It didn't take the message: a file it names may be gone from it, so they go again.
+                        if ((e as? RequestFailed)?.code == "bad_request") files.forEach { f -> held.change(f.id) { it.copy(sent = null) } }
+                        notice(e.message ?: "Couldn't start the thread.")
+                    }
+                    _starting.update { if (it?.id == id) it.copy(result = result) else it }
+                }
             }
         }
+        return id
     }
 
-    /**
-     * Starts a thread on a computer. `projectId` "" is no project; `model` null is the agent's
-     * default. The new thread's key, or the computer's words.
-     */
-    suspend fun newThread(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
-    ): Result<String> {
+    /** Asks a computer to start a thread: its key, or the computer's words. */
+    internal suspend fun newThread(hostId: String, ask: ClientMessage.NewThread): Result<String> {
         val conn = connections[hostId] ?: return Result.failure(RequestFailed("That computer isn't paired any more."))
         return try {
-            val reply = carry(hostId, conn, ClientMessage.NewThread(projectId, agent, model, text, worktree, study?.key), 180_000)
-            val id = (reply as? ServerMessage.Ack)?.threadId
+            val id = (carry(hostId, conn, ask, 180_000) as? ServerMessage.Ack)?.threadId
                 ?: return Result.failure(RequestFailed("The computer started it but didn't say where. Look for it in the list."))
             Result.success("$hostId:$id")
         } catch (e: RequestFailed) {
@@ -760,6 +889,51 @@ class AppModel(
     }
 
     /**
+     * What a server asked, picked or filled in (`answer` null closes the card, and nothing is
+     * done). It goes now or not at all. `done` gets the refusal, or null.
+     */
+    fun answerServer(key: String, ask: ServerAsk, given: Map<String, ServerValue>?, done: (String?) -> Unit) {
+        scope.launch {
+            val refused = answer(key, ask.request_id, AnswerResponse.Server(given?.let(ask.form::answer)))
+            withContext(Dispatchers.Main) { done(refused) }
+        }
+    }
+
+    /**
+     * A secret, or none to decline. It goes now or not at all: what couldn't go stays in the
+     * card's field, and nothing waits to be sent later. `done` gets the refusal, or null.
+     */
+    fun answerSecret(key: String, ask: SecretAsk, value: String?, done: (String?) -> Unit) {
+        scope.launch {
+            val hostId = split(key)?.first
+            if (value != null && (hostId == null || !takesSecrets(hostId))) {
+                return@launch withContext(Dispatchers.Main) { done("The link isn't encrypted, so a secret can't go over it. Pair again to encrypt it.") }
+            }
+            val refused = answer(key, ask.request_id, AnswerResponse.Secret(value))
+            withContext(Dispatchers.Main) { done(refused) }
+        }
+    }
+
+    /** "Add rule and allow": `done(true)` once the request is allowed and the rule kept. */
+    fun alwaysAllow(key: String, requestId: String, pattern: String, done: (Boolean) -> Unit) {
+        scope.launch {
+            val ok = run {
+                val (hostId, threadId) = split(key) ?: return@run false
+                val conn = connections[hostId] ?: return@run false
+                try {
+                    conn.request(ClientMessage.AlwaysAllow(threadId, requestId, pattern), timeoutMs = 60_000)
+                    true
+                } catch (e: RequestFailed) {
+                    show(e.message ?: "The rule wasn't added.", error = true)
+                    false
+                }
+            }
+            if (ok) show("Rule added. It runs without asking from now on.")
+            withContext(Dispatchers.Main) { done(ok) }
+        }
+    }
+
+    /**
      * Presses one of a card's buttons on the computer, in the app's own scope. The card's next
      * update shows how it goes; a refusal shows as a notice. `done` gets the refusal, or null.
      */
@@ -784,8 +958,121 @@ class AppModel(
         _notices.trySend(Toast(text, isError))
     }
 
+    /** Each computer's Basecamp, as last told. */
+    val basecamps = Basecamps({ id, range -> ask(id, ClientMessage.Basecamp(range)).read() }, ::inBackground, ::notice)
+
+    /** Each computer's plan usage, as last told. */
+    val usages = Usages(
+        { id -> ask(id, ClientMessage.Usage).read() },
+        { id, credit -> (connections[id] ?: throw RequestFailed("That computer isn't paired any more.")).request(HomeMessage.UseReset(credit), timeoutMs = 60_000) },
+        ::inBackground, ::notice,
+    )
+
+    /** Each computer's notes. */
+    val notes = Notes(
+        { id, m -> ask(id, m) }, { id, m -> tell(id, m) },
+        { id -> _ui.value.hosts.firstOrNull { it.hostId == id }?.name ?: "your computer" },
+        reached = { id -> _ui.first { s -> s.hosts.none { it.hostId == id } || s.hosts.any { it.hostId == id && it.connected } }.hosts.any { it.hostId == id } },
+        isConnected = { id -> _ui.value.hosts.any { it.hostId == id && it.connected } },
+        lost = { id -> _ui.first { s -> s.hosts.none { it.hostId == id && it.connected } } },
+        later = ::inBackground, notice = ::notice,
+    )
+
     /** What the thread list's rows can do. */
     val actions = ThreadActions(this)
+
+    /** Runs `work` off the main thread, in the app's own scope: what the stores read, write and wait for. */
+    internal fun inBackground(work: suspend () -> Unit) {
+        scope.launch { work() }
+    }
+
+    /**
+     * Undo, retry, rewind or fork, in the app's own scope; a refusal is a notice. `done` gets, once
+     * the computer has done it, the message taken back (for the composer) and, for a fork, the new
+     * thread's key, with the message forked from waiting in its draft.
+     */
+    fun turnAction(
+        key: String, itemId: String, action: String, model: String? = null, restoreFiles: Boolean = true,
+        done: (text: String?, forked: String?) -> Unit = { _, _ -> },
+    ) {
+        val (hostId, threadId) = split(key) ?: return
+        scope.launch {
+            val reply = try {
+                val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+                carry(hostId, conn, ClientMessage.TurnAction(threadId, itemId, action, model, restoreFiles), 60_000)
+            } catch (e: RequestFailed) {
+                notice(e.message ?: "The computer didn't take that.")
+                return@launch
+            }
+            val ack = reply as? ServerMessage.Ack
+            withContext(Dispatchers.Main) {
+                if (action == "fork") {
+                    val forked = ack?.threadId?.let { "$hostId:$it" }
+                    if (forked == null) notice("Forked") else ack?.text?.let { keepDraft(forked, it) }
+                    done(null, forked)
+                } else {
+                    done(ack?.text, null)
+                }
+            }
+        }
+    }
+
+    /** What the confirmation before an undo, retry or rewind lists. Throws [RequestFailed] with the computer's words. */
+    suspend fun turnPreview(key: String, itemId: String, action: String): dev.trek.mobile.proto.TurnPreview {
+        val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return ask(hostId, ClientMessage.TurnPreview(threadId, itemId, action)).read()
+    }
+
+    /**
+     * Drop a queued follow-up (`edit` null; its words come back to [taken], for the composer) or
+     * change it. A refusal is a notice.
+     */
+    fun queueAction(key: String, index: Int, q: dev.trek.mobile.proto.Queued, edit: String? = null, taken: (String) -> Unit = {}) {
+        val (hostId, threadId) = split(key) ?: return
+        val message = ClientMessage.QueueAction(threadId, index, q.reset, q.text, if (edit != null) "edit" else "remove", edit)
+        scope.launch {
+            try {
+                val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+                val ack = carry(hostId, conn, message, 30_000) as? ServerMessage.Ack
+                withContext(Dispatchers.Main) {
+                    val text = ack?.text
+                    if (text != null) taken(text) else if (edit != null) notice("Changed")
+                }
+            } catch (e: RequestFailed) {
+                notice(e.message ?: "The computer didn't take that.")
+            }
+        }
+    }
+
+    /** Send a queued message now, rather than when its turn comes. */
+    fun queueSend(key: String, index: Int, q: dev.trek.mobile.proto.Queued) =
+        fire(key) { ClientMessage.QueueAction(it, index, false, q.text, "send") }
+
+    /** Stop a background task its agent can stop. */
+    fun stopBackground(key: String, taskId: String) = fire(key) { ClientMessage.StopBackground(it, taskId) }
+
+    /** The end of a background task's output; null when it couldn't be read. */
+    suspend fun backgroundOutput(key: String, taskId: String): dev.trek.mobile.proto.BackgroundOutput? {
+        val (hostId, threadId) = split(key) ?: return null
+        return try {
+            ask(hostId, ClientMessage.BackgroundOutput(threadId, taskId)).read()
+        } catch (e: RequestFailed) {
+            null
+        }
+    }
+
+    /** A request whose answer is only whether it went: a refusal is a notice. */
+    private fun fire(key: String, message: (threadId: String) -> ClientMessage) {
+        val (hostId, threadId) = split(key) ?: return
+        scope.launch {
+            try {
+                val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+                carry(hostId, conn, message(threadId), 30_000)
+            } catch (e: RequestFailed) {
+                notice(e.message ?: "The computer didn't take that.")
+            }
+        }
+    }
 
     private fun split(key: String): Pair<String, String>? {
         val i = key.indexOf(':')
@@ -829,20 +1116,31 @@ class AppModel(
 
     fun connection(hostId: String): HostLink? = connections[hostId]
 
+    /** What Search was last told, and by which computer: it's there again after a thread, or a turn of the phone. */
+    val searched = MutableStateFlow<Pair<String, SearchReply>?>(null)
+
     // The demo
 
     /**
      * Shows the demo: a pretend computer with invented threads, as on the iPhone. It stays on
-     * across launches until a computer is paired or the user leaves it.
+     * across launches until a computer is paired or the user leaves it. For pictures and tests it
+     * can be quiet or empty, or have a Windows computer beside it.
      */
-    fun startDemo() {
+    fun startDemo(stage: DemoStage = DemoStage.BUSY, second: Boolean = false) {
         if (connections.containsKey(DemoHost.ID)) return
         demoFlag.on = true
         // The demo's own threads and nothing else, as on the iPhone.
         forget(PhoneHost.HOST_ID)
         _ui.update { it.copy(demo = true) }
-        attach(HostUi(DemoHost.ID, DemoHost.NAME, ConnectionState.Searching("Connecting…"), Transport.Plain, DemoHost.ADDRESS, platform = "macos")) { DemoHost(scope, it) }
+        attachDemo(DemoHost.ID, DemoHost.NAME, "macos", stage)
+        if (second) attachDemo(DemoHost.PC, DemoHost.PC_NAME, "windows", stage)
     }
+
+    /** For pictures and tests: how the demo's connection stands, once it has come up. */
+    internal fun setDemoState(state: ConnectionState) = setHost(DemoHost.ID) { it.copy(state = state) }
+
+    private fun attachDemo(hostId: String, name: String, platform: String, stage: DemoStage) =
+        attach(HostUi(hostId, name, ConnectionState.Searching("Connecting…"), Transport.Plain, DemoHost.ADDRESS, platform = platform)) { DemoHost(scope, it, hostId, name, stage) }
 
     /** This phone's own machine: always there outside the demo, once the app has its models. */
     private fun attachPhone() {
@@ -893,6 +1191,7 @@ class AppModel(
         demoFlag.on = false
         if (connections[DemoHost.ID] == null && !_ui.value.demo) return
         forget(DemoHost.ID)
+        forget(DemoHost.PC)
         _ui.update { it.copy(demo = false) }
         attachPhone()
     }
@@ -952,7 +1251,9 @@ class AppModel(
             sessionApprovals = s.sessionApprovals,
             defaultAgent = s.defaultAgent,
             defaultModel = s.defaultModel?.ifEmpty { null },
+            defaultEffort = s.defaultEffort?.ifEmpty { null },
             followUp = s.followUp,
+            phoneRules = s.phoneRules ?: s.all?.phone_rules,
             settings = s.all,
         )
     }
@@ -981,11 +1282,6 @@ class AppModel(
         }
     }
 
-    /** Runs `work` on the main thread in the app's own scope: it goes on when the page that began it has gone. */
-    fun later(work: suspend () -> Unit) {
-        scope.launch(Dispatchers.Main.immediate) { work() }
-    }
-
     /** What the computer is: its threads are marked with it when several are paired. */
     private fun loadPlatform(hostId: String) {
         val conn = connections[hostId] ?: return
@@ -995,9 +1291,14 @@ class AppModel(
             val platform = runCatching { reply.read<MachineInfoReply>().platform }.getOrNull()?.ifEmpty { null } ?: return@launch
             if (connections[hostId] !== conn) return@launch
             setHost(hostId) { it.copy(platform = platform) }
-            // Kept with the pairing: its mark holds while it's away.
-            if (store.all().any { it.hostId == hostId && it.platform != platform }) store.update(hostId) { it.copy(platform = platform) }
+            // Kept with the pairing: its mark holds while it's away. A failed write only loses that.
+            runCatching { if (store.all().any { it.hostId == hostId && it.platform != platform }) store.update(hostId) { it.copy(platform = platform) } }
         }
+    }
+
+    /** Runs `work` on the main thread in the app's own scope: it goes on when the page that began it has gone. */
+    fun later(work: suspend () -> Unit) {
+        scope.launch(Dispatchers.Main.immediate) { work() }
     }
 
     private fun setHost(hostId: String, change: (HostUi) -> HostUi) {
@@ -1014,11 +1315,11 @@ class AppModel(
                     agents = s.agents + (hostId to m.agents),
                     fullAccess = if (m.fullAccess) s.fullAccess + hostId else s.fullAccess - hostId,
                     unlisted = s.unlisted.filterKeys { !it.startsWith("$hostId:") } +
-                        m.unlisted.map { HostThread(hostId, it) }.associateBy { it.key },
+                        m.unlisted.map { HostThread(hostId, it.tidied()) }.associateBy { it.key },
                 )
             }
             is ServerMessage.Thread -> {
-                val row = HostThread(hostId, m.thread)
+                val row = HostThread(hostId, m.thread.tidied())
                 val before = _ui.value.threads.firstOrNull { it.key == row.key }?.thread
                 _ui.update { s ->
                     val i = s.threads.indexOfFirst { it.key == row.key }
@@ -1032,7 +1333,7 @@ class AppModel(
             }
             // A row the list leaves out (a sub-agent's, a thread opened from elsewhere): kept apart.
             is ServerMessage.Unlisted -> _ui.update { s ->
-                val row = HostThread(hostId, m.thread)
+                val row = HostThread(hostId, m.thread.tidied())
                 s.copy(unlisted = s.unlisted + (row.key to row))
             }
             is ServerMessage.ItemUpdate -> {
@@ -1044,8 +1345,9 @@ class AppModel(
             // Rewound, or this phone fell behind: subscribe afresh, whole.
             is ServerMessage.TranscriptReset -> open["$hostId:${m.threadId}"]?.let { subscribe("$hostId:${m.threadId}", it, afterSeq = null) }
             // A `subscribe` reply, in the order it came.
-            is ServerMessage.Transcript -> open["$hostId:${m.threadId}"]?.update {
-                it.copy(store = it.store.transcript(m.reset, m.items, m.seq, m.more), error = null)
+            is ServerMessage.Transcript -> open["$hostId:${m.threadId}"]?.let { flow ->
+                flow.update { it.copy(store = it.store.transcript(m.reset, m.items, m.seq, m.more), error = null) }
+                fillGap("$hostId:${m.threadId}", flow)
             }
             else -> Unit
         }
@@ -1202,10 +1504,12 @@ class AppModel(
         // The Keystore can refuse a write: the pairing stays then, here as on disk.
         if (runCatching { store.remove(hostId) }.isFailure) return show("This ${ThisDevice.NOUN} couldn't save that. Try again.", error = true)
         integrations.remove(hostId)
+        git.forget(hostId)
         if (looks.appearance.value.lookHost == hostId) looks.set(AppearanceKey.LOOK_HOST, null)
         connections.remove(hostId)?.stop()
         // What was typed for its threads and never sent goes with the pairing.
         drafts.keys.removeAll { it.startsWith("$hostId:") }
+        searched.update { it?.takeIf { (from) -> from != hostId } }
         _ui.update { s ->
             s.copy(
                 unlisted = s.unlisted.filterKeys { !it.startsWith("$hostId:") },
@@ -1221,6 +1525,7 @@ class AppModel(
     private fun Pairing.toUi(state: ConnectionState) = HostUi(hostId, name, state, transport, address, platform = platform)
 
     companion object {
+        private const val PICKED_HOST = "selectedHost"
         /** The new-thread screen's draft, beside the threads' own. */
         const val NEW_THREAD_DRAFT = "new-thread"
         /** The code of a refusal of the user's own: they said "Not now" to where a message goes. */
@@ -1232,7 +1537,7 @@ class AppModel(
 
 /** A computer's threads as rows: one per id, whatever it sent, as the list keys its rows by them. */
 internal fun rows(hostId: String, threads: List<ThreadSummary>): List<HostThread> =
-    threads.distinctBy { it.id }.map { HostThread(hostId, it) }
+    threads.distinctBy { it.id }.map { HostThread(hostId, it.tidied()) }
 
 /** Where the phone keeps its own follow-up mode. */
 private const val FOLLOW_UP = "followUpMode"

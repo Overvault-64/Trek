@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -7,17 +8,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
@@ -34,7 +34,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,9 +64,6 @@ import dev.trek.mobile.ui.theme.TrekType
 import kotlin.math.ceil
 import kotlinx.coroutines.delay
 
-
-
-
 /** Where a row's title starts, from its leading edge: past the state column. */
 val TitleInset = 30.dp
 
@@ -97,8 +93,8 @@ internal fun StateColumn(state: RowState, modifier: Modifier = Modifier) {
             RowState.Mark.BEACON -> Breathing(mark, Modifier.size(8.dp))
             RowState.Mark.DOT -> Box(Modifier.size(8.dp).clip(CircleShape).background(mark))
             RowState.Mark.RING -> Box(Modifier.size(8.dp).border(2.dp, mark, CircleShape))
-            RowState.Mark.PIN -> Icon(painterResource(R.drawable.lucide_pin_fill), null, Modifier.size(11.dp), tint = c.muted.copy(alpha = 0.8f))
-            RowState.Mark.SNOOZED -> Icon(painterResource(R.drawable.moon_zzz), null, Modifier.size(12.dp), tint = c.muted)
+            RowState.Mark.PIN -> Symbol(R.drawable.ic_pin_fill, 10f, c.muted.copy(alpha = 0.8f))
+            RowState.Mark.SNOOZED -> Symbol(R.drawable.ic_moon_zzz, 11f, c.muted)
             RowState.Mark.NONE -> Spacer(Modifier.size(8.dp))
         }
     }
@@ -111,7 +107,8 @@ internal fun StateColumn(state: RowState, modifier: Modifier = Modifier) {
  * muted, the reason giving way first.
  *
  * `showsProject`: left out under the project's own header. `machine` and `kind`: which computer
- * it's on, when several are paired and the list shows them all.
+ * it's on, when several are paired and the list shows them all. `insets`: the room round it, where
+ * a list spaces its rows otherwise.
  */
 @Composable
 fun ThreadRow(
@@ -120,13 +117,15 @@ fun ThreadRow(
     showsProject: Boolean = true,
     machine: String? = null,
     kind: MachineKind = MachineKind.UNKNOWN,
+    insets: PaddingValues? = null,
 ) {
     val t = row.thread
     val state = RowState.of(t)
     val compact = Trek.compact
     val pad = if (compact) 7.dp else if (state.says) 8.dp else 10.dp
     Box(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 20.dp, end = 18.dp, top = pad, bottom = pad)
+        modifier.fillMaxWidth().heightIn(min = if (insets == null) 44.dp else 0.dp)
+            .padding(insets ?: PaddingValues(start = 20.dp, end = 18.dp, top = pad, bottom = pad))
             .testTag("row-${t.id}").semantics(mergeDescendants = true) {},
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -156,7 +155,7 @@ private fun TwoLines(t: ThreadSummary, state: RowState, showsProject: Boolean, m
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StateColumn(state)
-            Title(t, state, Modifier.weight(1f))
+            Title(t, state, Modifier.weight(1f).padding(end = 14.dp))
             SubAgentsPill(t.runningSubAgents)
             AgentLogo(t.agent.logo ?: t.agent.key, 18.dp, label = t.agent.name.ifEmpty { null })
         }
@@ -168,7 +167,7 @@ private fun TwoLines(t: ThreadSummary, state: RowState, showsProject: Boolean, m
 private fun OneLine(t: ThreadSummary, state: RowState, showsProject: Boolean, machine: String?, kind: MachineKind) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         StateColumn(state)
-        Title(t, state, Modifier.weight(1f))
+        Title(t, state, Modifier.weight(1f).padding(end = 14.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (showsProject) Badge(t)
             machine?.let { MachineMark(kind, 10.dp, "On $it") }
@@ -183,7 +182,7 @@ private fun CompactRow(t: ThreadSummary, state: RowState, showsProject: Boolean,
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         StateColumn(state)
         if (showsProject) Badge(t)
-        Title(t, state, Modifier.weight(1f))
+        Title(t, state, Modifier.weight(1f).padding(end = 14.dp))
         SubAgentsPill(t.runningSubAgents)
         if (state.says) {
             Text(
@@ -336,7 +335,7 @@ internal fun MachineKind.tint(): Color = when (this) {
     MachineKind.MAC, MachineKind.UNKNOWN -> Trek.colors.text.copy(alpha = 0.85f)
 }
 
-/** What a computer is, as a mark: the Apple logo, Windows' four panes, a terminal for Linux, a laptop before it has said. */
+/** What a computer is, as a mark: a laptop for a Mac or one that hasn't said, Windows' four panes, a terminal for Linux. */
 @Composable
 internal fun MachineMark(kind: MachineKind, size: Dp = 12.dp, label: String? = kind.word ?: "Computer") {
     val tint = kind.tint()
@@ -354,9 +353,8 @@ internal fun MachineMark(kind: MachineKind, size: Dp = 12.dp, label: String? = k
                     )
                 },
             )
-            MachineKind.LINUX -> Icon(painterResource(R.drawable.lucide_square_terminal), null, Modifier.size(size + 1.dp), tint = tint)
-            MachineKind.MAC -> Icon(painterResource(R.drawable.ic_laptopcomputer), null, Modifier.requiredSize(sym(size.value, 1.45f)), tint = tint)
-            MachineKind.UNKNOWN -> Icon(painterResource(R.drawable.lucide_laptop), null, Modifier.size(size + 2.dp), tint = tint)
+            MachineKind.LINUX -> Symbol(R.drawable.ic_terminal, size.value * 0.9f, tint)
+            MachineKind.MAC, MachineKind.UNKNOWN -> Symbol(R.drawable.ic_laptopcomputer, size.value * 0.9f, tint, Modifier.wrapContentSize(unbounded = true))
         }
     }
 }

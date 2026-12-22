@@ -82,7 +82,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.ComposerRules
-import dev.trek.mobile.proto.Queued
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 
@@ -109,6 +108,8 @@ fun Composer(
     uploads: Boolean = false,
     onNotice: (String) -> Unit = {},
     dictation: Dictation? = null,
+    /** Raised to bring the keyboard up (a message taken back to edit). */
+    focusRequest: Int = 0,
 ) {
     val c = Trek.colors
     val view = LocalView.current
@@ -120,6 +121,8 @@ fun Composer(
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+    // The keyboard comes up even when the field already had focus (and had put it away).
+    LaunchedEffect(focusRequest) { if (focusRequest > 0) { runCatching { focus.requestFocus() }; keyboard?.show() } }
     // Where the caret goes back to if the dictation is dropped.
     var wasFocused by remember { mutableStateOf(false) }
     val currentText by rememberUpdatedState(text)
@@ -343,23 +346,3 @@ private fun ModeChip(mode: String, onMode: (String) -> Unit) {
 private fun modeIcon(mode: String) = if (mode == "queue") R.drawable.ic_text_line_last_and_arrowtriangle_forward else R.drawable.ic_arrow_turn_down_right
 
 private fun modeFactor(mode: String) = if (mode == "queue") 1.45f else 1.2f
-
-/** Follow-ups the computer holds for after the running turn, above the composer. */
-@Composable
-fun QueuedStrip(queued: List<Queued>) {
-    if (queued.isEmpty()) return
-    val c = Trek.colors
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (q in queued) {
-            val words = q.text.ifBlank { if (q.images > 0) "A picture" else "A message" }
-            Row(
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.semantics(mergeDescendants = true) {}.testTag("queued"),
-            ) {
-                Icon(painterResource(R.drawable.ic_clock), null, tint = c.muted, modifier = Modifier.size(sym(12f)))
-                Text("Queued", color = c.muted, style = TrekType.inter(12f, FontWeight.SemiBold))
-                Text(words, color = c.text, style = TrekType.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}

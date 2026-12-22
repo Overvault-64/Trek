@@ -6,6 +6,7 @@ import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.OpenSideChat
 import dev.trek.mobile.proto.wireJson
 import java.time.Instant
 import java.time.ZoneId
@@ -271,7 +272,14 @@ val ClientMessage.sharedWith: SharedWith?
             is AnswerResponse.Approval -> null
             is AnswerResponse.Questions -> SharedWith.Thread(threadId)
             is AnswerResponse.Plan -> if (r.feedback.isNullOrBlank()) null else SharedWith.Thread(threadId)
+            is AnswerResponse.Secret -> if (r.value == null) null else SharedWith.Thread(threadId)
+            // It goes to the connection that asked, not to the agent's provider.
+            is AnswerResponse.Server -> null
         }
+        // Asked again: the conversation goes to the agent once more.
+        is ClientMessage.TurnAction -> if (action == "retry") SharedWith.Thread(threadId) else null
+        is ClientMessage.QueueAction -> if (edit != null || kind == "send") SharedWith.Thread(threadId) else null
+        is OpenSideChat -> if (text != null) SharedWith.Thread(threadId) else null
         is ClientMessage.SubAgentAction -> if (text.isNullOrEmpty()) null else SharedWith.Thread(threadId)
         else -> null
     }

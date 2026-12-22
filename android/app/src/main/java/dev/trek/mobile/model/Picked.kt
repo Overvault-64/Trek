@@ -97,6 +97,13 @@ class ComposerAttachments {
         if (i >= 0) files[i] = f(files[i])
     }
 
+    /** These went: anything picked since stays. */
+    fun sent(photos: List<PickedPhoto>, files: List<PickedFile>) {
+        this.photos.removeAll { p -> photos.any { it.id == p.id } }
+        this.files.removeAll { f -> files.any { it.id == f.id } }
+        files.forEach { it.discard() }
+    }
+
     fun clear() {
         photos.clear()
         files.forEach { it.discard() }

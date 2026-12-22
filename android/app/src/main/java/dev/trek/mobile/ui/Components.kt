@@ -61,12 +61,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -147,7 +143,7 @@ private fun Capsule(
     ) {
         val color = if (enabled) ink else Trek.colors.muted
         icon?.let {
-            Icon(painterResource(it), null, tint = color, modifier = Modifier.size(19.dp))
+            Symbol(it, 17f, color)
             Spacer(Modifier.width(8.dp))
         }
         // Where the whole label doesn't fit, the short one (never cut off with an ellipsis), checked
@@ -176,8 +172,8 @@ fun InkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
 
 /** A glass button in the ink: never competes with what needs the user. */
 @Composable
-fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color? = null, icon: Int? = null) =
-    Capsule(text, onClick, modifier, true, null, color ?: Trek.colors.text, FontWeight.Normal, icon)
+fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color? = null, icon: Int? = null, enabled: Boolean = true) =
+    Capsule(text, onClick, modifier, enabled, null, color ?: Trek.colors.text, FontWeight.Normal, icon)
 
 /**
  * An iPhone symbol's size here: its points times its drawing's factor, from the icon table (1.2
@@ -193,14 +189,16 @@ const val BarSymbol = 17f * 1.27f
 fun GlassCircle(
     icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f,
     enabled: Boolean = true,
-) = GlassCircle(label, onClick, modifier, enabled) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.requiredSize(sym(BarSymbol, factor))) }
+) = GlassCircle(label, onClick, modifier, enabled) {
+    Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.requiredSize(sym(BarSymbol, factor)))
+}
 
-/** The same, around a mark of its own. */
+/** The same, around a mark of its own; [onGlass]: one of several on a piece of glass they share. */
 @Composable
-fun GlassCircle(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, mark: @Composable () -> Unit) {
+fun GlassCircle(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, onGlass: Boolean = false, mark: @Composable () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(44.dp).pressable(source, small = true).glass().alpha(if (enabled) 1f else 0.45f)
+        modifier.size(44.dp).pressable(source, small = true).then(if (onGlass) Modifier else Modifier.glass()).alpha(if (enabled) 1f else 0.45f)
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
@@ -309,6 +307,21 @@ object AgentLogos {
         "opencode" to R.drawable.logo_opencode_dark, "openrouter" to R.drawable.logo_openrouter_dark, "pi" to R.drawable.logo_pi_dark,
         "qwen-code" to R.drawable.logo_qwen_code_dark, "xai" to R.drawable.logo_xai_dark,
     )
+
+    private val glyphs = mapOf(
+        "amp" to R.drawable.glyph_amp, "anthropic" to R.drawable.glyph_anthropic, "claude-code" to R.drawable.glyph_claude_code,
+        "codex" to R.drawable.glyph_codex, "cursor" to R.drawable.glyph_cursor, "deepseek" to R.drawable.glyph_deepseek,
+        "devin" to R.drawable.glyph_devin, "figma" to R.drawable.glyph_figma, "gemini" to R.drawable.glyph_gemini,
+        "github-copilot" to R.drawable.glyph_github_copilot, "google" to R.drawable.glyph_google, "goose" to R.drawable.glyph_goose,
+        "grok" to R.drawable.glyph_grok, "groq" to R.drawable.glyph_groq, "huggingface" to R.drawable.glyph_huggingface,
+        "kimi" to R.drawable.glyph_kimi, "lmstudio" to R.drawable.glyph_lmstudio, "mistral" to R.drawable.glyph_mistral,
+        "ollama" to R.drawable.glyph_ollama, "openai" to R.drawable.glyph_openai, "opencode" to R.drawable.glyph_opencode,
+        "openrouter" to R.drawable.glyph_openrouter, "pi" to R.drawable.glyph_pi, "qwen-code" to R.drawable.glyph_qwen_code,
+        "xai" to R.drawable.glyph_xai,
+    )
+
+    /** Its outline in one colour, as a menu's symbols are drawn. */
+    fun glyph(key: String): Int? = glyphs[name(key)]
 
     fun of(key: String, isDark: Boolean = false): Int? = name(key).let { if (isDark) dark[it] ?: known[it] else known[it] }
 }

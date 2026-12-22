@@ -88,6 +88,10 @@ object Places {
     const val APPEARANCE = "appearance"
     /** One machine: its agents, how it's reached, Unpair. */
     const val MACHINE = "machine"
+    /** Plan usage: about a computer, or the picked one's (from Basecamp). */
+    const val USAGE = "usage"
+    /** An open note, about a computer and the note: a page of Notes, so the tab bar stays under it. */
+    const val NOTE = "note"
     /** A computer's own settings this phone may change, its hand-holding levels and its permission rules. */
     const val COMPUTER = "computer-settings"
     const val HAND_HOLDING = "hand-holding"
@@ -122,6 +126,7 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
         Places.CATALOG_ENTRY -> CatalogEntryPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
         Places.CATALOG_GROUP -> CatalogGroupPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
         Places.GROUP_SET_UP -> GroupSetUpPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
+        Places.USAGE -> UsagePage(model, nav, host)
         Places.APPEARANCE -> AppearancePage(model, nav)
         Places.MACHINE -> MachinePage(model, nav, host.orEmpty())
         Places.COMPUTER -> ComputerSettingsPage(model, nav, host.orEmpty())
@@ -133,6 +138,7 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
         Places.PROVIDER -> ProviderPage(model, nav, place.arg(0).orEmpty())
         Places.SERVER -> ServerPage(model, nav, place.arg(0))
         Places.CHATGPT -> ChatGPTPage(model, nav)
+        Places.NOTE -> NoteScreen(model, host.orEmpty(), place.arg(1).orEmpty(), onBack = nav::pop, isOpen = { nav.isOpen(place) })
         else -> PushedScreen(place.route, onBack = nav::pop) {}
     }
 }
@@ -165,7 +171,7 @@ fun BasecampPlaceRows(onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
             ) {
                 Icon(painterResource(p.icon), null, tint = c.accent, modifier = Modifier.size(16.dp))
                 Text(p.title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
-                Icon(painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted, modifier = Modifier.size(12.dp))
+                Symbol(R.drawable.ic_chevron_right, 11f, c.muted)
             }
         }
     }

@@ -22,18 +22,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
-import dev.trek.mobile.model.ThreadGroups
 import dev.trek.mobile.model.StudyKind
+import dev.trek.mobile.model.ThreadGroups
 import dev.trek.mobile.model.ThreadSections
 
 /**
@@ -50,7 +51,6 @@ sealed interface Screen {
     data object EnterCode : Screen
     data object NewThread : Screen
     data class Thread(val key: String) : Screen
-    data class Note(val hostId: String, val noteId: String) : Screen
     /** A screen pushed by name ([Places]), with an optional argument (an id). */
     data class Place(val route: String, val arg: String? = null) : Screen
 }
@@ -67,6 +67,8 @@ interface Nav {
      * `through`: what it was for is done. Nothing when it has gone already.
      */
     fun close(page: Screen.Place, through: String? = null)
+    /** Whether `page` is open still, though another tab or screen may be over it. */
+    fun isOpen(page: Screen.Place): Boolean
     /** Switches tab and goes back to it (as from a result that belongs to another tab). */
     fun tab(to: Tab)
 }
@@ -103,6 +105,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                 if (screen is Screen.Place && stack.size == 1) pages.getValue(tab).push(screen) else pushScreen(screen)
             }
             override fun pop() { if (stack.size > 1) popScreen() else pages.getValue(tab).pop() }
+            override fun isOpen(page: Screen.Place) = page in stack || pages.values.any { page in it.stack }
             override fun close(page: Screen.Place, through: String?) = model.closing(page, through)
             override fun tab(to: Tab) { home(); tab = to }
         }
@@ -119,17 +122,20 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
 
     // Screens slide, and Android's predictive back drags the screen under into view while the
     // finger moves: let go past the line and the top one goes, or back out and it stays.
-    val screens = remember { SeekableTransitionState(stack.last()) }
-    LaunchedEffect(stack.last()) { screens.animateTo(stack.last()) }
-    PredictiveBackHandler(enabled = stack.size > 1) { events ->
+    // New thread is a sheet: the screen it was opened from stays, under it.
+    val sheet = stack.last().takeIf { it.isSheet }
+    val page = stack.last { !it.isSheet }
+    val screens = remember { SeekableTransitionState(page) }
+    LaunchedEffect(page) { screens.animateTo(page) }
+    PredictiveBackHandler(enabled = stack.size > 1 && sheet == null) { events ->
         // `enabled` lands a frame late: a second Back right after a pop finds nothing under.
-        val under = stack.getOrNull(stack.size - 2) ?: return@PredictiveBackHandler events.collect {}
+        val under = stack.dropLast(1).lastOrNull { !it.isSheet } ?: return@PredictiveBackHandler events.collect {}
         try {
             events.collect { screens.seekTo(it.progress, targetState = under) }
             popScreen()
         } catch (e: CancellationException) {
             // The gesture was backed out of: this coroutine is cancelled, so settle back unbound.
-            withContext(NonCancellable) { screens.animateTo(stack.last()) }
+            withContext(NonCancellable) { screens.animateTo(stack.last { !it.isSheet }) }
             throw e
         }
     }
@@ -141,7 +147,6 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
     @Composable
     fun ScreenBody(screen: Screen) = when (screen) {
         is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::popScreen, onOpen = { pushScreen(Screen.Thread(it)) })
-        is Screen.Note -> NoteScreen(model, screen.hostId, screen.noteId, onBack = ::popScreen)
         is Screen.Place -> PlaceBody(model, screen, nav)
         Screen.Home -> if (welcome) {
             WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads },
@@ -151,8 +156,11 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             val waiting = remember(listed) { ThreadGroups.waitingOnYou(listed) }
             val needsYou = waiting.size
             val working = remember(listed) { ThreadGroups.workingCount(listed) }
+            val starts = ui.hosts.any { it.canStart }
             Box(Modifier.fillMaxSize()) {
-                tabStates.SaveableStateProvider(tab.name) {
+                // Under a key: without one the next tab's page takes over the last one's nodes, and
+                // Compose 1.8 then leaves the last page's picture on the screen.
+                key(tab) { tabStates.SaveableStateProvider(tab.name) {
                     PlaceStack(model, pages.getValue(tab), nav, inFront = stack.size == 1) {
                         when (tab) {
                             Tab.Threads -> HomeScreen(
@@ -160,20 +168,23 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                                 onPairAgain = { pushScreen(Screen.Scan) },
                             )
                             Tab.Basecamp -> BasecampScreen(model, onOpen = { pushScreen(Screen.Thread(it)) }, onNewThread = { pushScreen(Screen.NewThread) }, nav = nav)
-                            Tab.Notes -> NotesScreen(model, onOpen = { h, n -> pushScreen(Screen.Note(h, n)) })
+                            Tab.Notes -> NotesScreen(model, onOpen = { h, n -> nav.push(place(Places.NOTE, h, n)) })
                             Tab.Search -> SearchScreen(model, onOpen = { pushScreen(Screen.Thread(it)) })
                             Tab.Settings -> SettingsScreen(ui, model, onScan = { pushScreen(Screen.Scan) }, nav = nav)
                         }
                     }
-                }
-                // The tabs' own lists fade out under the bars, over art too, and Send feedback does; the
-                // other pages opened over a tab go on under them. All of those stand on the lists' ground.
-                val page = pages.getValue(tab).stack.lastOrNull()
-                val ground = if (tab == Tab.Settings || page != null) Trek.colors.sidebar else Trek.colors.window
-                if (page == null || (page as? Screen.Place)?.route == Places.FEEDBACK) BottomFade(TabBarRoom + NewThreadRoom, ground)
+                } }
+                // The tabs' own lists fade out under the bars, over art too, and so do Usage and Send
+                // feedback; the other pages opened over a tab go on under them. Usage and a note stand
+                // on the window's ground, the grouped pages on the lists'.
+                val over = pages.getValue(tab).stack.lastOrNull()?.route
+                val grouped = if (over == null) tab == Tab.Settings else over != Places.USAGE && over != Places.NOTE
+                val ground = if (grouped) Trek.colors.sidebar else Trek.colors.window
+                if (over == null || over == Places.USAGE || over == Places.FEEDBACK) BottomFade(if (starts) TabBarRoom + NewThreadRoom else TabBarRoom, ground)
                 CompositionLocalProvider(LocalGlassGround provides ground) {
                     TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
-                    NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
+                    // A note's format bar is there: New thread stays out of its way.
+                    if (starts && over != Places.NOTE) NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
                 }
             }
         }
@@ -189,13 +200,8 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             title = "Pair ${screen.name} again",
         )
         Screen.EnterCode -> EnterCodeScreen(model, onBack = ::popScreen)
-        // Started: the thread takes the new-thread screen's place, if that's still on top (closed
-        // meanwhile, the thread is just in the list).
-        is Screen.NewStudy -> NewThreadScreen(
-            model, onBack = ::popScreen, onStarted = { if (stack.last() == screen) go(stack.dropLast(1) + Screen.Thread(it)) },
-            startStudy = StudyKind.of(screen.kind), startOn = screen.hostId,
-        )
-        Screen.NewThread -> NewThreadScreen(model, onBack = ::popScreen, onSetUp = { pushScreen(place(Places.PHONE_MODELS)) }, onStarted = { if (stack.last() == Screen.NewThread) go(stack.dropLast(1) + Screen.Thread(it)) })
+        // Drawn over the rest, below.
+        is Screen.NewStudy, Screen.NewThread -> Unit
     }
 
     val still = reduceMotion()
@@ -221,10 +227,23 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         Box(Modifier.fillMaxSize().then(if (arriving) Modifier else Modifier.pointerInput(Unit) {
             awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
         })) {
-            screenStates.SaveableStateProvider(screenKey(screen)) { ScreenBody(screen) }
+            screenStates.SaveableStateProvider(screenKey(screen)) {
+                CompositionLocalProvider(LocalCovered provides (sheet != null)) { ScreenBody(screen) }
+            }
         }
     }
     ShownToasts(model)
+    if (sheet != null) screenStates.SaveableStateProvider(screenKey(sheet)) {
+        // Started: the thread takes the sheet's place, if that's still up (closed meanwhile, the
+        // thread is just in the list).
+        NewThreadSheet(
+            model, onClosed = { if (stack.last() == sheet) popScreen() },
+            onStarted = { if (stack.last() == sheet) go(stack.dropLast(1) + Screen.Thread(it)) },
+            onSetUp = { pushScreen(place(Places.PHONE_MODELS)) },
+            startStudy = (sheet as? Screen.NewStudy)?.let { StudyKind.of(it.kind) },
+            startOn = (sheet as? Screen.NewStudy)?.hostId,
+        )
+    }
     }
     SharingSheet(model)
     PairingDialogs(model, ui.pairing, onPaired = { home(); tab = Tab.Threads })
@@ -233,12 +252,14 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
 /** The places at the front of what the app opens on: pages of the tab, under its bar. */
 private fun List<Screen>.places() = takeWhile { it is Screen.Place }.filterIsInstance<Screen.Place>()
 
+/** New thread comes up from the bottom, over the screen it was opened from. */
+private val Screen.isSheet get() = this is Screen.NewThread || this is Screen.NewStudy
+
 /** A screen's name for its saved state. */
 private fun screenKey(s: Screen) = when (s) {
     is Screen.Thread -> "Thread:" + s.key
     is Screen.ScanAgain -> "ScanAgain:" + s.name
     is Screen.NewStudy -> "NewStudy:" + s.kind + "/" + s.hostId
-    is Screen.Note -> "Note:" + s.hostId + "/" + s.noteId
     is Screen.Place -> "Place:" + s.route + (s.arg?.let { "/$it" } ?: "")
     else -> s.javaClass.simpleName
 }
@@ -258,7 +279,6 @@ internal val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scr
                     it.startsWith("ScanAgain:") -> Screen.ScanAgain(it.removePrefix("ScanAgain:"))
                     it.startsWith("NewStudy:") -> it.removePrefix("NewStudy:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (k, h) -> Screen.NewStudy(k, h) }
                     it.startsWith("Place:") -> it.removePrefix("Place:").split('/', limit = 2).let { p -> Screen.Place(p[0], p.getOrNull(1)) }
-                    it.startsWith("Note:") -> it.removePrefix("Note:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (h, n) -> Screen.Note(h, n) }
                     else -> null
                 }
             }

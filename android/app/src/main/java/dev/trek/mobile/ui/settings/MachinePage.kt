@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,7 +49,6 @@ import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.proto.AgentOption
-import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.Provider
 import dev.trek.mobile.ui.AgentLogo
 import dev.trek.mobile.ui.HostMark
@@ -59,8 +57,6 @@ import dev.trek.mobile.ui.Places
 import dev.trek.mobile.ui.Screen
 import dev.trek.mobile.ui.SmallLine
 import dev.trek.mobile.ui.StatusLine
-import dev.trek.mobile.ui.UsageSheet
-import dev.trek.mobile.ui.UsageState
 import dev.trek.mobile.ui.defaultModel
 import dev.trek.mobile.ui.fact
 import dev.trek.mobile.ui.form.AfterTile
@@ -81,7 +77,6 @@ import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 import dev.trek.mobile.ui.words
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 
 /**
  * One machine, the iPhone's `MachineView`: what it is and how it's doing, its agents and their
@@ -92,22 +87,12 @@ fun MachinePage(model: AppModel, nav: Nav, hostId: String) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val h = ui.hosts.firstOrNull { it.hostId == hostId } ?: return FormPage("Machine", nav::pop, inset = true) {}
     var unpairing by rememberSaveable { mutableStateOf(false) }
-    var showsUsage by rememberSaveable { mutableStateOf(false) }
-    var asked by remember(hostId) { mutableIntStateOf(0) }
-    var usage by remember(hostId) { mutableStateOf<UsageState>(UsageState.Asking) }
+    val used by model.usages.held.collectAsStateWithLifecycle()
     // Plans and what's left of them, for the agents' rows, and its settings: read when it's there.
-    LaunchedEffect(hostId, h.connected, asked) {
+    LaunchedEffect(hostId, h.connected) {
         if (!h.connected) return@LaunchedEffect
-        if (asked == 0) try { model.askSettings(hostId) } catch (_: RequestFailed) {}
-        repeat(10) {
-            usage = try { UsageState.Read(model.ask(hostId, ClientMessage.Usage, timeoutMs = 25_000).read()) } catch (e: RequestFailed) {
-                // What it said before still stands.
-                usage as? UsageState.Read ?: UsageState.Failed(e.message ?: "No answer")
-            }
-            // It's still asking some agents: again shortly.
-            if ((usage as? UsageState.Read)?.reply?.loading != true) return@LaunchedEffect
-            delay(3_000)
-        }
+        model.usages.load(hostId, quiet = true)
+        try { model.askSettings(hostId) } catch (_: RequestFailed) {}
     }
     val agents = ui.agents[hostId].orEmpty()
     val threads = remember(ui.threads, hostId) { ThreadSections.listed(ui.threads).filter { it.hostId == hostId } }
@@ -121,14 +106,11 @@ fun MachinePage(model: AppModel, nav: Nav, hostId: String) {
         if (agents.isNotEmpty()) section(
             "Agents", "The agents set up on ${h.name}, with the plan each is signed in with. Sign-ins stay on the $word.", key = "agents",
         ) {
-            val plans = (usage as? UsageState.Read)?.reply?.providers.orEmpty()
+            val plans = used[hostId]?.reply?.providers.orEmpty()
             agents.forEach { a ->
                 row(a.key, AfterTile, tag = "agent-${a.key}", oneStop = true) { Agent(a, plans.firstOrNull { it.agent.key == a.key }, isDefault = h.settings?.default_agent == a.key) }
             }
-            link("Plan usage", "Each plan's limits, and when they reset", R.drawable.ic_gauge_with_dots_needle_33percent, key = "usage", tag = "plan-usage") {
-                showsUsage = true
-                asked++
-            }
+            link("Plan usage", "Each plan's limits, and when they reset", R.drawable.ic_gauge_with_dots_needle_33percent, key = "usage", tag = "plan-usage") { nav.push(place(Places.USAGE, hostId)) }
         }
         if (!h.isDemo) connection(h, model.routes(hostId), word, retry = { model.retry(hostId) }) { nav.push(Screen.ScanAgain(h.name)) }
         section(
@@ -146,7 +128,6 @@ fun MachinePage(model: AppModel, nav: Nav, hostId: String) {
             else action("Unpair this ${ThisDevice.NOUN}", destructive = true, tag = "unpair") { unpairing = true }
         }
     }
-    if (showsUsage) UsageSheet(if (h.connected || usage is UsageState.Read) usage else UsageState.Away(h.waitingWords), h.name, onRetry = { usage = UsageState.Asking; asked++ }) { showsUsage = false }
     if (unpairing) Confirm(
         "Unpair this ${ThisDevice.NOUN}?",
         "You'll need a new code from ${h.name} to connect again. Revoke the device on it too to be sure. Other machines stay paired.",

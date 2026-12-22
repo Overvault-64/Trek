@@ -1,0 +1,13 @@
+<!-- Catppuccin Icons (Mocha), MIT: android/LICENSE-Catppuccin.txt. Made by script/file-icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path
+        android:strokeColor="#FFF9E2AF"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M0.5 12.741A0.75 0.729 0 0 0 1.25 13.47H14.75A0.75 0.729 0 0 0 15.5 12.741V11.282A0.75 0.729 0 0 0 14.75 10.553H1.25A0.75 0.729 0 0 0 0.5 11.282ZM6.5 6.906V3.259a0.75 0.729 0 0 1 0.75-0.729h1.5a0.75 0.729 0 0 1 0.75 0.729v3.647m-7.5 3.647V8.365a4.5 4.376 0 0 1 4.5-4.377m3 0A4.5 4.376 0 0 1 14 8.365v2.188"/>
+</vector>

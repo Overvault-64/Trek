@@ -161,6 +161,21 @@ class Plan(unittest.TestCase):
         out = self.plan(['android/app/src/main/java/dev/trek/mobile/MainActivity.kt'])
         self.assertEqual((out['android'], out['rust'], out['packages'], out['scope']), ('true', 'false', '', 'partial'))
 
+    def test_an_android_file_a_crate_only_shares_a_name_with_reaches_no_crate(self):
+        # trek-assets' test writes "OFL-KaTeX.txt" (a name it expects NOT to serve); that is not a read
+        # of android/OFL-KaTeX.txt, and it used to plan trek-assets and all that depends on it on Mac and Windows.
+        self.write('crates/trek-core/src/lib.rs', 'fn t() { for n in ["OFL-KaTeX.txt", "katex_main_bold.ttf"] { check(n); } }\n')
+        files = ['android/OFL-KaTeX.txt', 'android/app/src/main/assets/licenses/OFL-KaTeX.txt',
+                 'android/app/src/main/res/font/katex_main_bold.ttf', 'android/NOTICE', 'android/tools/math-assets.py']
+        out = self.plan(files)
+        self.assertEqual((out['android'], out['rust'], out['packages'], out['macos'], out['windows']),
+                         ('true', 'false', '', 'false', 'false'))
+        # Outside android/ the name still counts, as before.
+        self.assertIn('trek-core', self.plan(['other/OFL-KaTeX.txt'])['packages'])
+        # A crate that names the android path is still found.
+        self.write('crates/trek-core/src/lib.rs', 'const P: &str = "../../android/OFL-KaTeX.txt";\n')
+        self.assertIn('trek-core', self.plan(['android/OFL-KaTeX.txt'])['packages'])
+
     def test_the_android_job_runs_when_its_workflow_changes(self):
         out = self.plan(['.github/workflows/ci.yml'])
         self.assertEqual((out['android'], out['full']), ('true', 'true'))

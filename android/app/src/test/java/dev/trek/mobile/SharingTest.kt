@@ -20,6 +20,7 @@ import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.ModelOption
+import dev.trek.mobile.proto.OpenSideChat
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.proto.QA
 import dev.trek.mobile.store.PairingStore
@@ -120,7 +121,15 @@ class SharingTest {
         assertEquals(SharedWith.Thread("t"), ClientMessage.Answer("t", "q", AnswerResponse.Questions(listOf(QA("Which branch?", "main")))).sharedWith)
         assertEquals(SharedWith.Thread("t"), ClientMessage.Answer("t", "q", AnswerResponse.Plan(false, "Shorter")).sharedWith)
         assertEquals(SharedWith.Thread("t"), ClientMessage.SubAgentAction("t", "c", "message", "Try again").sharedWith)
+        // What the rows and the side chat send: asked again, a queued message changed or sent, a side chat's first words.
+        for (words in listOf(
+            ClientMessage.TurnAction("t", "i", "retry"), ClientMessage.QueueAction("t", 0, false, "old", "edit", "new"),
+            ClientMessage.QueueAction("t", 0, false, "old", "send"), OpenSideChat("t", "Why?"),
+            ClientMessage.Answer("t", "q", AnswerResponse.Secret("x")),
+        )) assertEquals(words::class.simpleName, SharedWith.Thread("t"), words.sharedWith)
         for (tap in listOf(
+            ClientMessage.TurnAction("t", "i", "undo"), ClientMessage.TurnAction("t", "i", "fork"), OpenSideChat("t"),
+            ClientMessage.QueueAction("t", 0, false, "old", "remove"), ClientMessage.Answer("t", "q", AnswerResponse.Secret(null)),
             ClientMessage.Answer("t", "q", AnswerResponse.Plan(true, null)), ClientMessage.SubAgentAction("t", "c", "stop"),
             ClientMessage.Interrupt("t"), ClientMessage.Subscribe("t"),
         )) assertNull(tap.toString(), tap.sharedWith)
@@ -213,7 +222,7 @@ class SharingTest {
         r.model.ui.first { ui -> ui.agents[PhoneHost.HOST_ID].orEmpty().isNotEmpty() }
         val before = r.web.requestCount
         suspend fun start(allow: Boolean): Result<String> {
-            val going = async { r.model.newThread(PhoneHost.HOST_ID, "", r.server.agentKey, null, "Start here", false) }
+            val going = async { r.model.newThread(PhoneHost.HOST_ID, ClientMessage.NewThread("", r.server.agentKey, null, "Start here", false)) }
             val waiting = r.model.sharing.waiting.filterNotNull().first()
             assertEquals(r.server.place, waiting.ask.recipient.server)
             assertEquals("nothing leaves before a yes", before, r.web.requestCount)

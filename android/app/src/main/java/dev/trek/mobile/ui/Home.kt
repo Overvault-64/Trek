@@ -34,18 +34,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -63,12 +59,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -78,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.ArtSurface
@@ -91,6 +91,8 @@ import dev.trek.mobile.model.ThreadGroups
 import dev.trek.mobile.model.ThreadSections
 import dev.trek.mobile.model.UiState
 import dev.trek.mobile.net.ConnectionState
+import dev.trek.mobile.ui.form.label
+import dev.trek.mobile.ui.form.sectionName
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 import kotlinx.coroutines.delay
@@ -133,11 +135,16 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
 
     val swiped = remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf<String?>(null) }
-    var snoozing by remember { mutableStateOf<HostThread?>(null) }
-    var pickingTime by remember { mutableStateOf<HostThread?>(null) }
-    var deleting by remember { mutableStateOf<DeleteAsk?>(null) }
+    // By their keys, so turning the phone keeps what was open.
+    var snoozing by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickingTime by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletes by rememberSaveable { mutableStateOf("") }
 
     val scope = rememberCoroutineScope()
+    // Every computer's plan usage, for its threads' menus.
+    val answering = ui.hosts.filter { it.connected }.map { it.hostId }
+    LaunchedEffect(answering) { for (id in answering) model.usages.load(id, quiet = true) }
     var refreshing by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val density = LocalDensity.current
@@ -154,33 +161,37 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     val sections = remember(shown) { ThreadSections.of(shown) }
     val hosts = remember(ui.hosts) { ui.hosts.associateBy { it.hostId } }
 
-    // A row left open that isn't in the list any more would swallow the next tap.
-    LaunchedEffect(shown, folded, grouping, settledOpen, showingAll) { swiped.value = null }
-
     fun toggle(name: String, on: List<String>, set: (List<String>) -> Unit) = set(if (name in on) on - name else on + name)
     fun fold(key: String) = toggle(key, folded) { folded = it }
     fun more(key: String) = toggle(key, showingAll) { showingAll = it }
 
     @Composable
     fun LazyItemScope.Row(row: HostThread, showsProject: Boolean, wash: Wash? = null) {
-        val (leading, trailing) = rowSwipes(row, model.actions) { snoozing = row }
+        val (leading, trailing) = rowSwipes(row, model.actions) { snoozing = row.key }
         // The computer's name on a row only when the list shows several.
         val host = if (ui.hosts.size > 1 && machine == null) hosts[row.hostId] else null
-        Box(Modifier.animateItem().needsWash(wash)) {
+        val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
+        Box(Modifier.animateItem().onPlaced { place[0] = it }) {
+            // The wash slides with its row, off the edge of the page.
             SwipeRow(row.key, swiped, leading, trailing) {
-                @OptIn(ExperimentalFoundationApi::class)
-                ThreadRow(
-                    row, showsProject = showsProject, machine = host?.name, kind = host?.kind ?: MachineKind.UNKNOWN,
-                    modifier = Modifier.combinedClickable(
-                        onLongClickLabel = "Thread actions",
-                        onLongClick = { menu = row.key },
-                    ) { if (swiped.value != null) swiped.value = null else onOpen(row.key) }.swipesByName(leading, trailing),
-                )
+                Box(Modifier.needsWash(wash)) {
+                    @OptIn(ExperimentalFoundationApi::class)
+                    ThreadRow(
+                        row, showsProject = showsProject, machine = host?.name, kind = host?.kind ?: MachineKind.UNKNOWN,
+                        modifier = Modifier.combinedClickable(
+                            onLongClickLabel = "Thread actions",
+                            onLongClick = { menu = row.key },
+                        ) { if (swiped.value != null) swiped.value = null else onOpen(row.key) }.swipesByName(leading, trailing),
+                    )
+                }
             }
             RowMenu(
-                row, menu == row.key, model.actions, onDismiss = { menu = null }, onPickTime = { pickingTime = row },
-                onDelete = { model.actions.delete(row, confirm = { deleting = DeleteAsk(row, it) }) },
-            )
+                row, menu == row.key, model.actions, onDismiss = { menu = null }, onPickTime = { pickingTime = row.key },
+                onDelete = { model.actions.delete(row, confirm = { deletes = it; deleting = row.key }) },
+                bounds = { place[0]?.takeIf { it.isAttached }?.let { Rect(it.positionInWindow(), it.size.toSize()) } },
+            ) {
+                Box(Modifier.needsWash(wash)) { ThreadRow(row, showsProject = showsProject, machine = host?.name, kind = host?.kind ?: MachineKind.UNKNOWN) }
+            }
         }
     }
 
@@ -216,7 +227,9 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
 
     // A refusal that came after its thread was left shows here.
     val toasts = remember { SnackbarHostState() }
-    CollectToasts(model.notices, toasts)
+    var usage by rememberSaveable { mutableStateOf(false) }
+    // Said in the sheet while it's up.
+    if (!usage) CollectToasts(model.notices, toasts)
     val pull = rememberPullToRefreshState()
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -239,7 +252,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
             },
             modifier = Modifier.fillMaxSize(),
         ) {
-            LazyColumn(
+            KeptColumn(
                 // The list starts under the bar, so a section's header is held there and not behind it.
                 Modifier.fillMaxSize().padding(top = top).testTag("thread-list"),
                 state = list,
@@ -282,7 +295,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
                         if (groups.isEmpty() && active.isEmpty() && sections.pinned.isEmpty() && needs.isEmpty() && all.isNotEmpty() &&
                             shown.isNotEmpty() && ui.hosts.any { it.connected }
                         ) item(key = "zero") {
-                            Empty(R.drawable.lucide_circle_check, "Inbox zero", "Running agents and anything that needs you will show up here.")
+                            Empty(R.drawable.ic_checkmark_circle, "Inbox zero", "Running agents and anything that needs you will show up here.")
                         }
                         section("Snoozed", sections.snoozed)
                         settled(ThreadGroups.settledGroups(shown))
@@ -297,19 +310,19 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
                 }
                 // The filter, not the inbox, is why nothing shows.
                 if (filtering && shown.isEmpty() && all.isNotEmpty()) item(key = "filtered") {
-                    Empty(R.drawable.lucide_list_filter, "No threads here", "Nothing matches the project or machine you picked.") {
+                    Empty(R.drawable.ic_line_3_horizontal_decrease, "No threads here", "Nothing matches the project or machine you picked.") {
                         QuietButton("Show every thread", { projectFilter = null; pickedMachine = null }, Modifier.testTag("show-every"))
                     }
                 }
                 if (all.isEmpty() && ui.hosts.any { it.connected }) item(key = "none") {
-                    Empty(R.drawable.lucide_messages_square, "No threads yet", "Start one here or on your computer.")
+                    Empty(R.drawable.ic_bubble_left_and_text_bubble_right, "No threads yet", "Start one here or on your computer.")
                 }
             }
         }
         TopGround(
             under = under, title = "Threads", showTitle = smallTitle, art = ArtSurface.THREAD_LIST,
             trailing = {
-                UsageButton(model)
+                UsageButton(model) { usage = true }
                 ListMenu(
                     ui, grouping, machine, projectFilter, filtering,
                     onGrouping = {
@@ -325,9 +338,10 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
         Toasts(toasts)
     }
 
-    snoozing?.let { row -> SnoozeChoice(row, model.actions, onPickTime = { pickingTime = row }, onDismiss = { snoozing = null }) }
-    pickingTime?.let { row -> SnoozePicker(row, model.actions) { pickingTime = null } }
-    deleting?.let { ask -> DeleteConfirmation(ask, onDelete = { model.actions.delete(ask.row, confirmed = true) }, onDismiss = { deleting = null }) }
+    if (usage) UsageSheet(model) { usage = false }
+    snoozing?.let(model::row)?.let { row -> SnoozeChoice(row, model.actions, onPickTime = { pickingTime = row.key }, onDismiss = { snoozing = null }) }
+    pickingTime?.let(model::row)?.let { row -> SnoozePicker(row, model.actions) { pickingTime = null } }
+    deleting?.let(model::row)?.let { row -> DeleteConfirmation(DeleteAsk(row, deletes), onDelete = { model.actions.delete(row, confirmed = true) }, onDismiss = { deleting = null }) }
 }
 
 /** Which slice of the Needs you block's wash a row stands on. */
@@ -339,7 +353,7 @@ private fun Modifier.needsWash(part: Wash?): Modifier {
     if (part == null) return this
     val top = if (part == Wash.TOP) Trek.corner(18f) else 0.dp
     val foot = if (part == Wash.BOTTOM) Trek.corner(18f) else 0.dp
-    return padding(horizontal = 12.dp).padding(top = if (part == Wash.TOP) 6.dp else 0.dp)
+    return padding(horizontal = 12.dp).padding(top = if (part == Wash.TOP) 12.dp else 0.dp)
         .clip(RoundedCornerShape(top, top, foot, foot)).background(Trek.colors.emberWash)
         .layoutOutset()
 }
@@ -393,10 +407,7 @@ private fun LazyItemScope.MoreRow(hidden: Int, wash: Wash? = null, onClick: () -
 @Composable
 private fun Chevron(folded: Boolean) {
     val turn by animateFloatAsState(if (folded) -90f else 0f, label = "fold")
-    Icon(
-        painterResource(R.drawable.lucide_chevron_down), null, tint = Trek.colors.muted.copy(alpha = 0.8f),
-        modifier = Modifier.size((TrekType.grown(12f) * 19f / 12f).dp).graphicsLayer { rotationZ = turn },
-    )
+    Symbol(R.drawable.ic_chevron_down, TrekType.grown(12f), Trek.colors.muted.copy(alpha = 0.8f), Modifier.graphicsLayer { rotationZ = turn })
 }
 
 /** A section's title, how many it holds, and its fold chevron. */
@@ -438,15 +449,15 @@ private fun ProjectHeader(g: ProjectGroup, folded: Boolean, onFold: () -> Unit) 
     Row(
         Modifier.fillMaxWidth()
             .clickable(onClickLabel = if (folded) "Shows its threads" else "Folds its threads away", onClick = onFold)
-            .padding(start = 20.dp, end = 17.dp, top = 25.dp, bottom = 11.dp)
+            .padding(start = 20.dp, end = 17.dp, top = 29.dp, bottom = 11.dp)
             .semantics(mergeDescendants = true) { heading() }.testTag("project-${g.name}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val p = g.project?.takeIf { !it.isNone }
+        val p = g.project
         if (p != null) ProjectBadge(p.hue, p.monogram, 18.dp)
         else Box(
-            Modifier.size(22.dp, 18.dp).clip(RoundedCornerShape(4.5.dp)).background(c.text.copy(alpha = 0.08f)), contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(R.drawable.lucide_message_circle), null, tint = c.muted, modifier = Modifier.size(11.dp)) }
+            Modifier.size(22.dp, 18.dp).clip(RoundedCornerShape(Trek.corner(4.5f))).background(c.text.copy(alpha = 0.08f)), contentAlignment = Alignment.Center,
+        ) { Symbol(R.drawable.ic_bubble_left, 11f, c.muted) }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 g.name, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text.copy(alpha = 0.88f), maxLines = 1,
@@ -473,17 +484,24 @@ private fun LazyItemScope.SettledLabel(g: ProjectGroup) {
     }
 }
 
+/** What an empty page says, at the size of iOS's own: its system font's 20 points in Inter, which runs wider. */
+internal val EmptyTitle get() = TrekType.inter(19f, FontWeight.Bold)
+internal val EmptyWords get() = TrekType.inter(18f).copy(lineHeight = TrekType.fit(24.5f))
+
+/** How wide those words run before they wrap. */
+internal val EmptyWidth = 334.dp
+
 /** Nothing to show, and why: a symbol, a title, a line, and perhaps a way on. */
 @Composable
 private fun Empty(icon: Int, title: String, text: String, action: @Composable () -> Unit = {}) {
     val c = Trek.colors
     Column(
-        Modifier.fillMaxWidth().padding(top = 72.dp, bottom = 24.dp, start = 32.dp, end = 32.dp).testTag("empty"),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().padding(top = 30.dp, bottom = 62.dp, start = 32.dp, end = 32.dp).testTag("empty"),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Icon(painterResource(icon), null, tint = c.muted, modifier = Modifier.size(44.dp).padding(bottom = 4.dp))
-        Text(title, style = TrekType.title3, color = c.text, textAlign = TextAlign.Center)
-        Text(text, style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center)
+        Symbol(icon, 38f, c.sectionName, Modifier.padding(bottom = 18.dp))
+        Text(title, style = EmptyTitle, color = c.label, textAlign = TextAlign.Center)
+        Text(text, style = EmptyWords, color = c.sectionName, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = EmptyWidth))
         action()
     }
 }
@@ -525,12 +543,13 @@ internal fun ConnectionBanner(h: HostUi, onRetry: () -> Unit, onPairAgain: () ->
     val searching = h.state as? ConnectionState.Searching
     val waiting = searching?.waiting == true || h.notLetIn
     Row(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(16.dp)).then(if (waiting) Modifier.clickable(onClick = onRetry) else Modifier)
+        Modifier.fillMaxWidth().glass(RoundedCornerShape(Trek.corner(16f))).then(if (waiting) Modifier.clickable(onClick = onRetry) else Modifier)
             .padding(12.dp).testTag("connection-${h.hostId}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (searching != null && !searching.waiting) CircularProgressIndicator(Modifier.size(18.dp), color = c.muted, strokeWidth = 2.dp)
-        else Icon(painterResource(if (h.notLetIn) R.drawable.lucide_message_circle_question else R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(18.dp))
+        if (searching != null && !searching.waiting) Spinner(c.muted)
+        // Body size and the words' own colour: what the iPhone's glass makes of its caution.
+        else Symbol(if (h.notLetIn) R.drawable.ic_exclamationmark_bubble else R.drawable.ic_wifi_exclamationmark, 18.5f, c.text)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(h.name, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
             Text(h.stateWords(), style = TrekType.caption, color = c.muted)
@@ -544,7 +563,7 @@ internal fun ConnectionBanner(h: HostUi, onRetry: () -> Unit, onPairAgain: () ->
 @Composable
 private fun GlassWords(text: String, onClick: () -> Unit) {
     Box(
-        Modifier.glass(CircleShape, onCard = true).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        Modifier.glass(CircleShape, onCard = true).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
     ) { Text(text, style = TrekType.inter(15f, FontWeight.SemiBold), color = Trek.colors.text, maxLines = 1) }
 }
 
@@ -555,14 +574,14 @@ private fun GlassWords(text: String, onClick: () -> Unit) {
 @Composable
 internal fun IdentityChangedCard(name: String, state: ConnectionState.IdentityChanged, onPairAgain: () -> Unit) {
     val c = Trek.colors
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(Trek.corner(20f))
     Column(
         Modifier.fillMaxWidth().clip(shape).background(c.failed.copy(alpha = 0.08f)).border(1.dp, c.failed.copy(alpha = 0.4f), shape).padding(16.dp)
             .testTag("identity-changed"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(painterResource(R.drawable.lucide_shield_alert), null, tint = c.failed, modifier = Modifier.size(20.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Symbol(R.drawable.ic_exclamationmark_shield_fill, 20.5f, c.failed)
             Text("This computer's identity changed", style = TrekType.headline, color = c.text)
         }
         Text(
@@ -597,44 +616,27 @@ private fun ListMenu(
     }
     Box {
         GlassCircle(
-            if (filtering) R.drawable.lucide_list_filter else R.drawable.lucide_ellipsis,
+            if (filtering) R.drawable.ic_line_3_horizontal_decrease else R.drawable.ic_ellipsis,
             if (filtering) "Group and filter, filtered" else "Group and filter", { open = true }, Modifier.testTag("list-menu"),
         )
         TrekMenu(open, { open = false }) {
             for (g in ThreadGrouping.entries) {
-                CheckRow(g.label, g == grouping, if (g == ThreadGrouping.PROJECT) R.drawable.lucide_folder else R.drawable.two_circles) { pick { onGrouping(g) } }
+                CheckRow(g.label, g == grouping, if (g == ThreadGrouping.PROJECT) R.drawable.ic_folder else R.drawable.ic_circle_grid_2x1) { pick { onGrouping(g) } }
             }
-            HorizontalDivider(color = c.border)
+            MenuDivider()
             if (ui.hosts.size > 1) {
                 CheckRow("All machines", machine == null) { pick { onMachine(null) } }
                 for (h in ui.hosts) CheckRow(h.name, machine == h.hostId) { pick { onMachine(h.hostId) } }
-                HorizontalDivider(color = c.border)
+                MenuDivider()
             }
             CheckRow("All projects", project == null) { pick { onProject(null) } }
             for (h in ui.hosts) for (p in ui.projects[h.hostId].orEmpty()) {
                 val id = "${h.hostId}:${p.id}"
                 CheckRow(if (ui.hosts.size > 1) "${p.name} · ${h.name}" else p.name, project == id) { pick { onProject(id) } }
             }
-            HorizontalDivider(color = c.border)
-            CheckRow("Mark all read", null, R.drawable.lucide_circle_check) { pick(onAllRead) }
-            CheckRow("New thread", null, R.drawable.lucide_plus) { pick(onNewThread) }
+            MenuDivider()
+            CheckRow("Mark all read", null, R.drawable.ic_checkmark_circle) { pick(onAllRead) }
+            CheckRow("New thread", null, R.drawable.ic_plus) { pick(onNewThread) }
         }
     }
-}
-
-/** A row of the list's menu: a tick's place, a symbol if it has one, its words. [on] null: it isn't a choice. */
-@Composable
-private fun CheckRow(text: String, on: Boolean?, icon: Int? = null, onClick: () -> Unit) {
-    val c = Trek.colors
-    DropdownMenuItem(
-        text = { Text(text, style = TrekType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(17.dp)) { if (on == true) Icon(painterResource(R.drawable.lucide_check), null, tint = c.text) }
-                if (icon != null) Icon(painterResource(icon), null, tint = c.text, modifier = Modifier.size(20.dp))
-            }
-        },
-        onClick = onClick,
-        modifier = if (on != null) Modifier.semantics { selected = on } else Modifier,
-    )
 }

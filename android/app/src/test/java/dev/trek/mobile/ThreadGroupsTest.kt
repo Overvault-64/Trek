@@ -11,6 +11,7 @@ import dev.trek.mobile.model.StatusLook
 import dev.trek.mobile.model.ThreadGroups
 import dev.trek.mobile.model.ThreadSections
 import dev.trek.mobile.model.Tone
+import dev.trek.mobile.proto.BackgroundTask
 import dev.trek.mobile.proto.ProjectRef
 import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.proto.wireJson
@@ -71,7 +72,7 @@ class ThreadGroupsTest {
     @Test fun anOlderComputersTitlesStillShow() {
         val t = row(""""background":["pnpm dev","cargo watch"]""")
         assertEquals(listOf("pnpm dev", "cargo watch"), t.backgroundWork.map { it.title })
-        assertTrue(t.backgroundWork.all { it.id.startsWith(ThreadSummary.TITLE_ONLY) && it.stoppable == null })
+        assertTrue(t.backgroundWork.all { it.id.startsWith(BackgroundTask.TITLE_ONLY) && !it.stoppable })
         assertEquals("pnpm dev +1", RowWords.reason(t))
     }
 
@@ -243,8 +244,10 @@ class ThreadGroupsTest {
     @Test fun computersByName() {
         assertEquals("MacBook Pro", MachineNames.short("Sam's MacBook Pro"))
         assertEquals("Studio", MachineNames.short("Sam’s Studio"))
-        assertEquals("W-Book", MachineNames.short("W-Book"))
+        assertEquals("Studio", MachineNames.short("Studio"))
         assertEquals("Codex isn't set up on Studio", MachineNames.naming("Studio", "Codex isn't set up on this Mac"))
+        assertEquals("\$1's disk is full. Restart \$1.", MachineNames.naming("\$1", "This PC's disk is full. Restart this computer."))
+        assertEquals("Charge this MacBook", MachineNames.naming("Studio", "Charge this MacBook"))
         assertEquals(MachineKind.MAC, MachineKind.of("macos"))
         assertEquals(MachineKind.WINDOWS, MachineKind.of("Windows"))
         assertEquals(MachineKind.UNKNOWN, MachineKind.of(null))

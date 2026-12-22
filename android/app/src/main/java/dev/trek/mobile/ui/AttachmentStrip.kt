@@ -232,13 +232,29 @@ private fun ProgressRing(fraction: Float, size: androidx.compose.ui.unit.Dp, on:
     }
 }
 
+/** The composer's +. */
+@Composable
+fun AttachButton(attached: ComposerAttachments, uploads: Boolean, enabled: Boolean, onNotice: (String) -> Unit) =
+    AttachPicker(attached, uploads, onNotice) { pick ->
+        val source = remember { MutableInteractionSource() }
+        Box(
+            Modifier.size(44.dp).pressable(source, small = true).glass()
+                .clickable(source, indication = null, role = Role.Button, enabled = enabled, onClick = pick)
+                .semantics { contentDescription = attachWords(uploads) }.testTag("attach"),
+            contentAlignment = Alignment.Center,
+        ) { Icon(painterResource(R.drawable.ic_plus), null, tint = Trek.colors.text, modifier = Modifier.size(sym(17f))) }
+    }
+
+/** What a button that attaches is called. */
+internal fun attachWords(uploads: Boolean) = if (uploads) "Attach" else "Add photos"
+
 /**
- * What the composer's + offers: photos and videos from the photo picker, files from the document
+ * What [button] offers when it's pressed: photos and videos from the photo picker, files from the document
  * picker. Without a computer that takes files (`uploads`), the photo picker alone, photos only.
  * Neither needs a storage permission.
  */
 @Composable
-fun AttachButton(attached: ComposerAttachments, uploads: Boolean, enabled: Boolean, onNotice: (String) -> Unit) {
+fun AttachPicker(attached: ComposerAttachments, uploads: Boolean, onNotice: (String) -> Unit, button: @Composable (pick: () -> Unit) -> Unit) {
     val c = Trek.colors
     // The app's, as the picks outlive the screen.
     val context = LocalContext.current.applicationContext
@@ -259,14 +275,8 @@ fun AttachButton(attached: ComposerAttachments, uploads: Boolean, enabled: Boole
     fun pickMedia() = media.launch(
         PickVisualMediaRequest(if (uploads) ActivityResultContracts.PickVisualMedia.ImageAndVideo else ActivityResultContracts.PickVisualMedia.ImageOnly),
     )
-    val source = remember { MutableInteractionSource() }
     Box {
-        Box(
-            Modifier.size(44.dp).pressable(source, small = true).glass()
-                .clickable(source, indication = null, role = Role.Button, enabled = enabled) { if (uploads) menu = true else pickMedia() }
-                .semantics { contentDescription = if (uploads) "Attach" else "Add photos" }.testTag("attach"),
-            contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(R.drawable.ic_plus), null, tint = c.text, modifier = Modifier.size(sym(17f))) }
+        button { if (uploads) menu = true else pickMedia() }
         DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
             // Files over Photos & Videos, as the iPhone's menu reads opening upwards from the +.
             DropdownMenuItem(

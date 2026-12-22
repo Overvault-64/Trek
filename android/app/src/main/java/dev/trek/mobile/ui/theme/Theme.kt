@@ -223,6 +223,9 @@ object TrekType {
 
     /** [size] points on the phone's own scale; with a text size picked in Trek, exactly those. */
     private fun sp(size: Float): TextUnit = if (step == TextSizeChoice.SYSTEM) size.sp else with(density) { size.dp.toSp() }
+    /** [points] as the text size picked takes them, for what is set by hand. */
+    fun fit(points: Float): TextUnit = sp(step.sized(points))
+
     /** The interface's face: Inter in Trek's own look. */
     fun inter(size: Float, weight: FontWeight = FontWeight.Normal, extraLine: Float = 0f) =
         face(look.uiFont, size, look.uiScale, weight, extraLine)

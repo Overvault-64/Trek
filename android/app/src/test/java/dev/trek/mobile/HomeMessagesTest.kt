@@ -1,5 +1,6 @@
 package dev.trek.mobile
 
+import dev.trek.mobile.model.peak
 import dev.trek.mobile.proto.BasecampReply
 import dev.trek.mobile.proto.HomeMessage
 import dev.trek.mobile.proto.MachineInfoReply
@@ -10,7 +11,6 @@ import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.SnoozePreset
 import dev.trek.mobile.proto.ThreadAction
 import dev.trek.mobile.proto.UsageReply
-import dev.trek.mobile.ui.peakUsed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,7 +39,7 @@ class HomeMessagesTest {
             {"agent":{"key":"goose","name":"Goose"},"no_limits":true}],"loading":true,"picked":false}""")
         assertEquals(listOf("claude-code", "goose"), m.providers.map { it.agent.key })
         assertEquals("37% left · Weekly limit", m.providers[0].summary)
-        assertEquals(63.0, peakUsed(m)!!, 0.0)
+        assertEquals(63.0, m.peak!!, 0.0)
         assertTrue(m.loading && m.providers[1].saysNoLimits)
     }
 

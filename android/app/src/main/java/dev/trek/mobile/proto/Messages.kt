@@ -158,6 +158,13 @@ sealed interface ClientMessage {
         val worktree: Boolean,
         /** A study session of this kind instead of an ordinary thread. */
         val study: String? = null,
+        val effort: String? = null,
+        /** How freely it acts (`Access.wire`); null is the computer's own default. */
+        val access: String? = null,
+        val plan: Boolean = false,
+        val images: List<ImageUpload> = emptyList(),
+        /** Videos and files the computer already has, by upload id. */
+        val files: List<String> = emptyList(),
     ) : ClientMessage {
         override fun encode(id: String?) = obj("new_thread", id) {
             put("project_id", projectId)
@@ -165,7 +172,12 @@ sealed interface ClientMessage {
             if (model != null) put("model", model)
             put("text", text)
             put("worktree", worktree)
+            if (effort != null) put("effort", effort)
+            if (access != null) put("access", access)
+            if (plan) put("plan", true)
             if (study != null) put("study", study)
+            if (images.isNotEmpty()) put("images", buildJsonArray { images.forEach { add(it.json()) } })
+            if (files.isNotEmpty()) put("files", buildJsonArray { files.forEach { add(JsonPrimitive(it)) } })
         }
     }
 
@@ -190,6 +202,14 @@ sealed interface ClientMessage {
                     put("approve", r.approve)
                     r.feedback?.takeIf { it.isNotBlank() }?.let { put("feedback", it) }
                 }
+                is AnswerResponse.Secret -> buildJsonObject {
+                    put("kind", "secret")
+                    r.value?.let { put("value", it) }
+                }
+                is AnswerResponse.Server -> buildJsonObject {
+                    put("kind", "server")
+                    r.answer?.let { put("answer", it) }
+                }
             })
         }
     }
@@ -209,6 +229,86 @@ sealed interface ClientMessage {
             put("call_id", callId)
             put("action", action)
             text?.let { put("text", it) }
+        }
+    }
+
+    /** "Add rule and allow": the computer keeps the rule, then allows the request (feature `rules`). */
+    data class AlwaysAllow(val threadId: String, val requestId: String, val pattern: String) : ClientMessage {
+        override fun encode(id: String?) = obj("always_allow", id) {
+            put("thread_id", threadId)
+            put("request_id", requestId)
+            put("pattern", pattern)
+        }
+    }
+
+    /**
+     * Undo, retry, fork or rewind (`action`), as a turn's footer and a message's actions do on the
+     * computer. `itemId`: the item that ends the turn, or one of the user's messages (rewind, and a
+     * fork from just before it). `restoreFiles` isn't sent for a fork, which changes no files.
+     */
+    data class TurnAction(
+        val threadId: String,
+        val itemId: String,
+        val action: String,
+        val model: String? = null,
+        val restoreFiles: Boolean = true,
+    ) : ClientMessage {
+        override fun encode(id: String?) = obj("turn_action", id) {
+            put("thread_id", threadId)
+            put("item_id", itemId)
+            put("action", action)
+            model?.let { put("model", it) }
+            if (action != "fork") put("restore_files", restoreFiles)
+        }
+    }
+
+    /** What the confirmation before an undo, retry or rewind lists (feature `turn_preview`). */
+    data class TurnPreview(val threadId: String, val itemId: String, val action: String) : ClientMessage {
+        override fun encode(id: String?) = obj("turn_preview", id) {
+            put("thread_id", threadId)
+            put("item_id", itemId)
+            put("action", action)
+        }
+    }
+
+    /**
+     * Drop (`remove`), change (`edit`, with [edit]), or send now (`send`) one of a thread's queued
+     * follow-ups. `index` counts among those with the same `reset`; `text` is the message as shown,
+     * so one that went out meanwhile is refused.
+     */
+    data class QueueAction(
+        val threadId: String,
+        val index: Int,
+        val reset: Boolean,
+        val text: String,
+        val kind: String,
+        val edit: String? = null,
+    ) : ClientMessage {
+        override fun encode(id: String?) = obj("queue_action", id) {
+            put("thread_id", threadId)
+            put("index", index)
+            if (reset) put("reset", true)
+            put("text", text)
+            put("action", buildJsonObject {
+                put("kind", kind)
+                edit?.let { put("text", it) }
+            })
+        }
+    }
+
+    /** The end of a background task's output (feature `background`). */
+    data class BackgroundOutput(val threadId: String, val taskId: String) : ClientMessage {
+        override fun encode(id: String?) = obj("background_output", id) {
+            put("thread_id", threadId)
+            put("task_id", taskId)
+        }
+    }
+
+    /** Stop a background task its agent can stop (feature `background`). */
+    data class StopBackground(val threadId: String, val taskId: String) : ClientMessage {
+        override fun encode(id: String?) = obj("stop_background", id) {
+            put("thread_id", threadId)
+            put("task_id", taskId)
         }
     }
 
@@ -325,12 +425,15 @@ sealed interface ServerMessage {
         /** What new threads start with on the computer, and what a message to a working thread does. */
         val defaultAgent: String? = null,
         val defaultModel: String? = null,
+        val defaultEffort: String? = null,
         val followUp: String? = null,
+        /** The computer lets this phone write permission rules (only the computer changes that). */
+        val phoneRules: Boolean? = null,
         /** All of them; null when they can't be read, which costs the page of them and nothing else. */
         val all: ComputerSettings? = null,
     ) : ServerMessage {
         companion object {
-            fun of(re: String?, s: ComputerSettings) = Settings(re, s.session_approvals, s.default_agent, s.default_model, s.follow_up.name, s)
+            fun of(re: String?, s: ComputerSettings) = Settings(re, s.session_approvals, s.default_agent, s.default_model, s.default_effort, s.follow_up.name, s.phone_rules, s)
         }
     }
     /** The reply to `upload_part`: how much of the file the computer has; `done` once it's all in. */
@@ -371,12 +474,17 @@ sealed interface ServerMessage {
                     "ack" -> Ack(re, o.str("thread_id"), o.str("text"), o)
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
-                    "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"), runCatching { wireJson.decodeFromJsonElement<ComputerSettings>(o) }.getOrNull())
+                    "settings" -> Settings(
+                        re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("default_effort"), o.str("follow_up"),
+                        o.bool("phone_rules"), runCatching { wireJson.decodeFromJsonElement<ComputerSettings>(o) }.getOrNull(),
+                    )
                     "upload_progress" -> UploadProgress(re, o.str("upload_id").orEmpty(), o.long("received") ?: 0, o.long("total") ?: 0, o.bool("done") ?: false)
                     "attachment" -> AttachmentImage(re, o.str("thread_id").orEmpty(), o.str("item_id").orEmpty(), o.long("index")?.toInt() ?: 0, o.str("data").orEmpty(), o.bool("cut") ?: false)
                     "usage", "search_results", "basecamp", "notes", "note", "machine_info", "sub_agent",
                     "bots", "bot_check", "connections", "connection_catalog", "phone_sign_in", "icon",
-                    "rules", "rule_test" -> Reply(type, re, o)
+                    "rules", "rule_test", "git_status", "git_diff", "git_branches",
+                    "commands", "side_chat", "switch_preview", "turn_preview", "background_output", "media",
+                    "note_asset", "note_image", "note_file_chunk" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }

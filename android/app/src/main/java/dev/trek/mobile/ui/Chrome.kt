@@ -10,27 +10,20 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -43,17 +36,24 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.trek.mobile.model.ArtStyle
@@ -61,6 +61,7 @@ import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.StatusLook
 import dev.trek.mobile.model.HostThread
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.LayoutDirection
@@ -68,13 +69,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -88,22 +90,23 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarVisuals
 import dev.trek.mobile.R
 import dev.trek.mobile.model.HostUi
 import dev.trek.mobile.model.MachineNames
 import dev.trek.mobile.model.Toast
-import dev.trek.mobile.net.ConnectionState
+import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.theme.TrekType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withTimeoutOrNull
-import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.form.label
-import dev.trek.mobile.ui.theme.TrekType
+
+/** The page is behind a sheet. */
+val LocalCovered = staticCompositionLocalOf { false }
 
 /** The height of a bar's row of buttons, under the status bar. */
 val BarHeight = 54.dp
@@ -130,6 +133,9 @@ fun BoxScope.TopGround(
     art: ArtSurface? = null,
     /** Once the page scrolls: a bar of its own colour closed off by a line, not a ground that fades. */
     bar: Boolean = false,
+    titleColor: Color = Trek.colors.text,
+    /** The small title at the bar's start: its buttons leave no room for it in the middle. */
+    titleAtStart: Boolean = false,
     /** A title of the page's own between the buttons, always shown (the thread's, with its subtitle). */
     middle: (@Composable () -> Unit)? = null,
 ) {
@@ -185,16 +191,19 @@ fun BoxScope.TopGround(
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = leading,
         )
         if (title != null) {
-            AnimatedVisibility(showTitle, Modifier.align(Alignment.Center).padding(horizontal = 110.dp), enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+            AnimatedVisibility(
+                showTitle, if (titleAtStart) Modifier.align(Alignment.CenterStart).padding(start = 16.dp) else Modifier.align(Alignment.Center).padding(horizontal = 110.dp),
+                enter = fadeIn(tween(150)), exit = fadeOut(tween(150)),
+            ) {
                 Text(
-                    title, style = TrekType.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    title, style = TrekType.headline, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
                 )
             }
         }
         Row(
             Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing,
+            horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically, content = trailing,
         )
     }
 }
@@ -224,7 +233,7 @@ fun PushedScreen(
         LazyColumn(
             Modifier.fillMaxSize(), state = state,
             // The tab bar and New thread stay up under a page in a tab.
-            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 32.dp),
+            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + BottomFadeLift + BottomFadeHeight),
         ) {
             if (largeTitle) item(key = "title") { LargeTitle(title) }
             content()
@@ -436,7 +445,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.widthIn(max = 170.dp).padding(start = 6.dp, end = 16.dp).semantics(mergeDescendants = true) {}.testTag("away"),
             ) {
-                Icon(painterResource(if (away.notLetIn) R.drawable.lucide_message_circle_question else R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(15.dp))
+                Symbol(if (away.notLetIn) R.drawable.ic_exclamationmark_bubble else R.drawable.ic_wifi_exclamationmark, 13f, c.caution)
                 Text(away.words, style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else if (working > 0) {
@@ -503,6 +512,8 @@ private class ToastVisuals(val toast: Toast) : SnackbarVisuals {
 /** Shows each notice for its time; a newer one takes the older one's place at once. */
 @Composable
 fun CollectToasts(notices: Flow<Toast>, host: SnackbarHostState) {
+    // Each toast reaches one screen: the sheet over this one, not the page behind it.
+    if (LocalCovered.current) return
     val view = LocalView.current
     LaunchedEffect(notices) {
         notices.collectLatest { t ->

@@ -38,7 +38,6 @@ import dev.trek.mobile.proto.wireJson
 import dev.trek.mobile.ui.arg
 import dev.trek.mobile.ui.integrations.ago
 import dev.trek.mobile.ui.integrations.from
-import dev.trek.mobile.ui.place
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
