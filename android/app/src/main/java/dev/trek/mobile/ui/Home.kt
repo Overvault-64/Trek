@@ -52,7 +52,7 @@ fun HomeScreen(ui: UiState, onSettings: () -> Unit) {
             items(notConnected, key = { "host:" + it.hostId }) { h ->
                 Banner("${h.name}: ${h.stateWords()}", Modifier.padding(bottom = 8.dp))
             }
-            val rows = ui.threads.filter { it.thread.parent_id == null }.sortedByDescending { it.thread.updated_at }
+            val rows = ui.threads.filter { it.thread.parent_id == null }.distinctBy { it.key }.sortedByDescending { it.thread.updated_at }
             if (rows.isEmpty() && notConnected.isEmpty()) {
                 item { Text("No threads yet.", color = Trek.colors.muted, modifier = Modifier.padding(16.dp)) }
             }

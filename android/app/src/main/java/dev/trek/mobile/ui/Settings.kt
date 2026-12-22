@@ -56,7 +56,8 @@ fun SettingsScreen(ui: UiState, model: AppModel, onBack: () -> Unit, onScan: () 
         Column(Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
             SectionLabel("Computers")
             for (h in ui.hosts) {
-                MachineCard(h, onUnpair = { unpairing = h }, onPairAgain = { model.unpair(h.hostId); onScan() })
+                // The old pairing stays until a new one for the same computer replaces it.
+                MachineCard(h, onUnpair = { unpairing = h }, onPairAgain = onScan, onRetry = { model.retry(h.hostId) })
                 androidx.compose.foundation.layout.Spacer(Modifier.padding(4.dp))
             }
             SectionLabel("Add a computer")
@@ -88,7 +89,7 @@ fun SettingsScreen(ui: UiState, model: AppModel, onBack: () -> Unit, onScan: () 
 }
 
 @Composable
-private fun MachineCard(h: HostUi, onUnpair: () -> Unit, onPairAgain: () -> Unit) {
+private fun MachineCard(h: HostUi, onUnpair: () -> Unit, onPairAgain: () -> Unit, onRetry: () -> Unit) {
     Card {
         Text(h.name, style = MaterialTheme.typography.titleMedium, color = Trek.colors.text)
         Text(h.stateWords(), style = MaterialTheme.typography.bodyMedium, color = if (h.state is ConnectionState.Connected) Trek.colors.done else Trek.colors.text)
@@ -105,6 +106,7 @@ private fun MachineCard(h: HostUi, onUnpair: () -> Unit, onPairAgain: () -> Unit
                 color = Trek.colors.text, style = MaterialTheme.typography.bodyMedium,
             )
             AccentButton("Pair again", onPairAgain, Modifier.fillMaxWidth())
+            QuietButton("Try again", onRetry, Modifier.fillMaxWidth().testTag("retry"))
         }
         if (s is ConnectionState.Unauthorized) {
             AccentButton("Pair again", onPairAgain, Modifier.fillMaxWidth())

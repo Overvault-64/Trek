@@ -51,6 +51,8 @@ sealed interface PairingUi {
     data class Working(val name: String, val detail: String) : PairingUi
     data class Failed(val text: String) : PairingUi
     data class Done(val name: String) : PairingUi
+    /** It paired, but this phone knew that computer with another certificate: replace it? */
+    data class Replace(val pairing: Pairing, val before: String, val now: String) : PairingUi
 }
 
 data class UiState(
@@ -116,7 +118,7 @@ class AppModel(
                 override fun onWelcome(host: HostInfo, address: String, routes: List<String>, features: List<String>) {
                     if (!current()) return
                     // Remembering the address that answered is a nicety: a failed write mustn't stop the connection.
-                    runCatching { store.update(hostId) { it.answeredAt(address, routes).copy(name = host.name) } }
+                    runCatching { store.update(hostId) { it.answeredAt(address, dialable(routes, it.transport)).copy(name = host.name) } }
                     setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
                 }
                 override fun onMessage(message: ServerMessage) {
@@ -136,7 +138,7 @@ class AppModel(
         when (m) {
             is ServerMessage.Snapshot -> _ui.update { s ->
                 s.copy(
-                    threads = s.threads.filter { it.hostId != hostId } + m.threads.map { HostThread(hostId, it) },
+                    threads = s.threads.filter { it.hostId != hostId } + rows(hostId, m.threads),
                     projects = s.projects + (hostId to m.projects),
                     agents = s.agents + (hostId to m.agents),
                 )
@@ -229,33 +231,58 @@ class AppModel(
                         hostId = host.id,
                         name = host.name,
                         address = address,
-                        routes = routes.ifEmpty { addresses },
+                        routes = dialable(routes, transport).ifEmpty { addresses },
                         transport = transport,
                         token = token,
                     )
-                    val saved = runCatching { store.save(pairing) }.isSuccess
-                    if (!saved) {
-                        pairingConnection?.stop()
-                        pairingConnection = null
-                        _ui.update { it.copy(pairing = PairingUi.Failed("This phone couldn't save the pairing. Try again.")) }
-                        return
-                    }
-                    _ui.update { s ->
-                        s.copy(
-                            hosts = s.hosts.filter { it.hostId != host.id } + pairing.toUi(ConnectionState.Searching("Connecting…")),
-                            pairing = PairingUi.Done(host.name),
-                        )
-                    }
-                    // The pairing link becomes the computer's own connection: a fresh `hello`.
+                    // The pairing link is done with either way: the computer's own connection says `hello`.
                     pairingConnection?.stop()
                     pairingConnection = null
-                    connect(pairing)
+                    val known = runCatching { store.all().firstOrNull { it.hostId == host.id } }.getOrNull()
+                    when (val v = PairingCheck.judge(link, host, transport, known)) {
+                        is PairingCheck.Verdict.Refuse -> _ui.update { it.copy(pairing = PairingUi.Failed(v.text)) }
+                        is PairingCheck.Verdict.Ask -> _ui.update {
+                            it.copy(pairing = PairingUi.Replace(pairing, v.before.transport.shortPin(), transport.shortPin()))
+                        }
+                        PairingCheck.Verdict.Keep -> keep(pairing)
+                    }
                 }
             },
         )
         pairingConnection = conn
         conn.start()
     }
+
+    /** The user chose to replace a known computer whose certificate changed. */
+    fun replace(confirm: PairingUi.Replace) {
+        if (_ui.value.pairing == confirm) keep(confirm.pairing)
+    }
+
+    private fun keep(pairing: Pairing) {
+        val saved = runCatching { store.save(pairing) }.isSuccess
+        if (!saved) {
+            _ui.update { it.copy(pairing = PairingUi.Failed("This phone couldn't save the pairing. Try again.")) }
+            return
+        }
+        _ui.update { s ->
+            s.copy(
+                hosts = s.hosts.filter { it.hostId != pairing.hostId } + pairing.toUi(ConnectionState.Searching("Connecting…")),
+                pairing = PairingUi.Done(pairing.name),
+            )
+        }
+        connect(pairing)
+    }
+
+    /** Look for a computer afresh, after "Identity changed" (which waking doesn't retry). */
+    fun retry(hostId: String) {
+        store.all().firstOrNull { it.hostId == hostId }?.let(::connect)
+    }
+
+    private fun Transport.shortPin(): String = (this as? Transport.Tls)?.pin?.short ?: "none (unencrypted)"
+
+    /** Only the routes that could be dialled over this transport. */
+    private fun dialable(routes: List<String>, transport: Transport): List<String> =
+        routes.filter { Address.url(it, transport.isEncrypted) != null }
 
     fun dismissPairing() {
         pairingConnection?.stop()
@@ -284,3 +311,7 @@ class AppModel(
             "Enter the fingerprint your computer shows beside the code."
     }
 }
+
+/** A computer's threads as rows: one per id, whatever it sent, as the list keys its rows by them. */
+internal fun rows(hostId: String, threads: List<ThreadSummary>): List<HostThread> =
+    threads.distinctBy { it.id }.map { HostThread(hostId, it) }

@@ -148,6 +148,33 @@ class PinnedPairingTest {
         assertEquals(0, server.requestCount)
     }
 
+    @Test fun aPairingToAnAddressThatCantBeDialledEndsAtOnceWithTheReason() {
+        val seen = Seen()
+        TrekConnection(
+            base = http, parent = scope,
+            auth = TrekConnection.Auth.Pair("K7Q2-9XMV", "DEV1", "Pixel"),
+            transport = Transport.Tls(CertificatePin.Full(macFp)),
+            candidates = { listOf("192.168.1.20:99999") },
+            appVersion = "0.1.0", listener = seen, timings = fast.copy(pairDeadlineMs = 60_000),
+        ).start()
+        val s = seen.waitFor { it is ConnectionState.Refused } as ConnectionState.Refused?
+        assertTrue("states: ${seen.states}", s != null)
+        assertTrue(s!!.text, s.text.contains("192.168.1.20:99999"))
+    }
+
+    @Test fun aBadAddressBesideAGoodOneIsSkipped() {
+        serve(macCert) { if (it.contains("\"hello\"")) """{"type":"welcome","re":"hello","protocol":1,"host":{"id":"h1","name":"Mac"}}""" else null }
+        val seen = Seen()
+        TrekConnection(
+            base = http, parent = scope,
+            auth = TrekConnection.Auth.Hello("DEV1", "tok"),
+            transport = Transport.Tls(CertificatePin.Full(macFp)),
+            candidates = { listOf("192.168.1.20:99999", address) },
+            appVersion = "0.1.0", listener = seen, timings = fast,
+        ).start()
+        run { val ok = seen.waitFor { it is ConnectionState.Connected } != null; assertTrue("states: ${seen.states}", ok) }
+    }
+
     @Test fun helloIsSentAndWelcomeConnects() {
         serve(macCert) { if (it.contains("\"hello\"")) """{"type":"welcome","re":"hello","protocol":1,"host":{"id":"h1","name":"Mac"}}""" else null }
         val seen = Seen()

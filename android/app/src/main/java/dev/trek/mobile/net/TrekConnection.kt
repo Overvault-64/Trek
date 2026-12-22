@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -168,8 +169,8 @@ class TrekConnection(
         attempt = 0
         starts++
         val s = starts
-        search()
         // A pairing doesn't go on looking: a mistyped or unreachable address ends it, with the reason.
+        // Set before the first search, so nothing in it can keep the deadline from being set.
         if (auth is Auth.Pair) launch {
             delay(timings.pairDeadlineMs)
             if (starts == s && !stopped && !authenticated) {
@@ -182,6 +183,7 @@ class TrekConnection(
                 )
             }
         }
+        search()
     }
 
     fun stop() = scope.launch {
@@ -243,10 +245,18 @@ class TrekConnection(
         teardown()
         generation++
         val gen = generation
-        val addresses = candidates().distinct()
+        val known = candidates().distinct()
+        // Only what can be dialled, as the iPhone's `dialable`: a typo can't stop the search.
+        val addresses = known.filter { Address.url(it, transport.isEncrypted) != null }
         if (state !is ConnectionState.Refused) setState(ConnectionState.Searching("Looking for ${name()}…"))
         if (addresses.isEmpty()) {
-            setState(ConnectionState.Searching("No address to reach ${name()} at."))
+            when {
+                known.isEmpty() -> setState(ConnectionState.Searching("No address to reach ${name()} at."))
+                auth is Auth.Pair ->
+                    halt(ConnectionState.Refused("${known.first()} isn't an address Trek can reach. Check it, and enter it as the computer shows it."))
+                // A paired computer's addresses may change (a later `welcome`): look again later.
+                else -> roundLost()
+            }
             return
         }
         for (address in addresses) dial(address, gen)
@@ -259,8 +269,13 @@ class TrekConnection(
             dials[address] = Dial(address, NoSocket, null).also { it.failure = LinkFailure.Other("Not an address") }
             return
         }
+        // OkHttp dials a socket's `ws`/`wss` URL as `http`/`https`: parsed here, never thrown later.
+        val http = if (url.startsWith("wss://")) "https://" + url.removePrefix("wss://") else "http://" + url.removePrefix("ws://")
+        val request = http.toHttpUrlOrNull()?.let { Request.Builder().url(it).build() } ?: run {
+            dials[address] = Dial(address, NoSocket, null).also { it.failure = LinkFailure.Other("Not an address") }
+            return
+        }
         val (client, trust) = PinnedClient.build(base, transport, timings.dialTimeoutMs)
-        val request = Request.Builder().url(url).build()
         lateinit var dial: Dial
         val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {

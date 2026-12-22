@@ -64,4 +64,18 @@ class ReachTest {
         }
         assertEquals("wss://8.8.8.8:7420/", dev.trek.mobile.net.Address.url("8.8.8.8:7420", encrypted = true))
     }
+
+    @Test fun anAddressIsJudgedByTheHostTheSocketWouldReach() {
+        // Read by hand, each of these looks local; dialled, each would go somewhere else, or nowhere.
+        for (a in listOf("x:y@evil.com", "studio.local@evil.com:7420", "evil.com?.local", "evil.com#.local", "evil.com/.local",
+            "evil.com\\.local:7420", "192.168.1.20:7420/path", "[fe80::1%en0]:7420", "studio .local:7420")) {
+            assertFalse(a, dev.trek.mobile.net.Address.isLocal(a))
+            assertNull(a, dev.trek.mobile.net.Address.url(a, encrypted = false))
+            assertNull(a, dev.trek.mobile.net.Address.url(a, encrypted = true))
+        }
+        // A port out of range isn't an address either.
+        assertNull(dev.trek.mobile.net.Address.url("192.168.1.20:99999", encrypted = true))
+        assertEquals("ws://[fe80::1]:7420/", dev.trek.mobile.net.Address.url("[fe80::1]:7420", encrypted = false))
+        assertEquals("ws://studio.local:7420/", dev.trek.mobile.net.Address.url("Studio.local:7420", encrypted = false))
+    }
 }

@@ -26,8 +26,9 @@ The debug app's id is `dev.trek.mobile.debug`.
 ## Pairing
 
 On the computer: Trek › Settings › Phone & Machines › Show pairing code › Trek on iPhone. The same
-`trek://pair` code pairs this app. Scan it, open it as a link, or type the address, the code and the
-short fingerprint. Nothing is sent until you confirm the fingerprint.
+`trek://pair` code pairs this app. Scan it with Scan the code inside Trek, not with the phone's camera
+app (another app could answer a `trek://` link), or type the address, the code and the short
+fingerprint. Nothing is sent until you confirm the fingerprint.
 
 To try it without your own Trek, run the isolated Trek of the verify-trek skill and start its phone
 server (`.agents/skills/verify-trek/references/features/phone-companion.md`). From the Android

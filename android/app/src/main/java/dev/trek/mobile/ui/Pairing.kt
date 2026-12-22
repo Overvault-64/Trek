@@ -73,7 +73,7 @@ fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit) {
             Card {
                 Text("On your computer", style = MaterialTheme.typography.titleSmall, color = Trek.colors.text)
                 Text(
-                    "Open Trek, then Settings › Phone & Machines › Show pairing code, and choose Trek on iPhone: the same code pairs this app.",
+                    "Open Trek, then Settings › Phone & Machines › Show pairing code, and choose Trek on iPhone: the same code pairs this app. Scan it here, with Scan the code, not with the phone's camera app.",
                     style = MaterialTheme.typography.bodyMedium, color = Trek.colors.muted,
                 )
             }
@@ -223,6 +223,25 @@ fun PairingDialogs(model: AppModel, pairing: PairingUi?, onPaired: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = { model.dismissPairing(); onPaired() }, modifier = Modifier.testTag("paired-ok")) { Text("Done") }
             },
+        )
+        is PairingUi.Replace -> AlertDialog(
+            onDismissRequest = model::dismissPairing,
+            title = { Text("Replace ${pairing.pairing.name}?") },
+            text = {
+                Text(
+                    "This phone was paired with ${pairing.pairing.name} before, with fingerprint ${pairing.before}. It now answers with " +
+                        "${pairing.now}. If you reinstalled Trek there or reset its phone settings, replace it. If not, cancel: " +
+                        "something else may be answering in its place.",
+                )
+            },
+            confirmButton = {
+                val guard = rememberTouchGuard()
+                TextButton(
+                    onClick = { if (guard.obscured) Toast.makeText(context, OBSCURED, Toast.LENGTH_LONG).show() else model.replace(pairing) },
+                    modifier = Modifier.watchObscured(guard).testTag("replace"),
+                ) { Text("Replace") }
+            },
+            dismissButton = { TextButton(onClick = model::dismissPairing) { Text("Cancel") } },
         )
     }
 }
