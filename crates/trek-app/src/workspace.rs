@@ -7474,10 +7474,12 @@ impl Workspace {
                 ) {
                     live.unheard = None;
                 }
-                // Output with no turn open: the agent woke itself (a background sub-agent finished).
+                // A turn begins, or there's output, with none open: the agent woke itself (a
+                // background sub-agent finished).
                 if matches!(
                     ev,
-                    AgentEvent::TextDelta(_)
+                    AgentEvent::TurnBegan
+                        | AgentEvent::TextDelta(_)
                         | AgentEvent::ReasoningDelta(_)
                         | AgentEvent::ToolStarted { .. }
                 ) && live.turn_started.is_none()
@@ -8005,7 +8007,7 @@ impl Workspace {
                         }
                         finished = true;
                     }
-                    AgentEvent::Mark(_) | AgentEvent::Read(_) => {}
+                    AgentEvent::Mark(_) | AgentEvent::Read(_) | AgentEvent::TurnBegan => {}
                     // Shown, and that's all: agents report trouble that ends nothing this way too
                     // (an image they couldn't read, a model change they turned down). A turn that
                     // fails says so as it completes, or its session ends (`Exited`).

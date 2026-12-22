@@ -5,8 +5,9 @@ mod common;
 
 use common::{Trek, open, run};
 use gpui_kit::TestAppContext;
+use serde_json::{Value, json};
 use std::time::Duration;
-use trek_agents::{AgentEvent, Command, STEER_GRACE};
+use trek_agents::{AgentEvent, ClaudeReplay, Command, STEER_GRACE};
 use trek_app::workspace::Workspace;
 use trek_core::store::{Item, ToolStatus};
 use trek_core::{AgentId, RunState};
@@ -400,6 +401,236 @@ fn a_message_that_waited_says_it_was_read_and_stop_takes_its_row_away() {
         trek.wait_done(cx, &id, RunState::Idle).await;
         assert!(says(&trek, cx, &id).is_empty());
         assert!(!trek.visible(cx, ("steer-row", 0usize)));
+    });
+}
+
+/// A thread of Claude Code's: fed its lines (as 2.1.354 writes them, cut to what's read), with what
+/// Trek sends it caught.
+struct Claude {
+    id: String,
+    lines: ClaudeReplay,
+    sent: async_channel::Receiver<Command>,
+}
+
+impl Claude {
+    /// Between turns, with a session that's been spoken to.
+    fn new(trek: &Trek, cx: &mut TestAppContext) -> Self {
+        let id = trek.quiet_thread(cx);
+        let (tx, sent) = async_channel::unbounded();
+        trek.update(cx, |ws, _| {
+            ws.live.entry(id.clone()).or_default().commands = Some(tx)
+        });
+        let mut claude = Claude {
+            id,
+            lines: ClaudeReplay::default(),
+            sent,
+        };
+        let first = claude.lines.prompt("Send one out.");
+        for line in [state(&first, "started"), init(), done("STARTED")] {
+            claude.lines.line(&line);
+        }
+        claude
+    }
+
+    fn says(
+        &mut self,
+        trek: &Trek,
+        cx: &mut TestAppContext,
+        lines: impl IntoIterator<Item = Value>,
+    ) {
+        for line in lines {
+            let events = self.lines.line(&line);
+            trek.update(cx, |ws, cx| ws.apply_events(&self.id, events, cx));
+        }
+    }
+
+    /// What Trek has sent since the last look.
+    fn sent(&self) -> Vec<Command> {
+        std::iter::from_fn(|| self.sent.try_recv().ok()).collect()
+    }
+
+    /// The user writes: the uuid it went to Claude with, once.
+    fn hears(&mut self, trek: &Trek, cx: &mut TestAppContext, text: &str) -> String {
+        trek.send(cx, text);
+        let mut prompts = self.sent().into_iter().filter_map(|c| match c {
+            Command::Prompt { text, .. } => Some(text),
+            _ => None,
+        });
+        let uuid = self
+            .lines
+            .prompt(&prompts.next().expect("it's sent at once"));
+        assert_eq!(prompts.next(), None, "sent twice");
+        uuid
+    }
+}
+
+fn init() -> Value {
+    json!({"type":"system","subtype":"init","session_id":"s","model":"claude-haiku-4-5"})
+}
+
+fn state(uuid: &str, state: &str) -> Value {
+    json!({"type":"command_lifecycle","command_uuid":uuid,"state":state,"session_id":"s"})
+}
+
+fn echo(uuid: &str, text: &str) -> Value {
+    json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":text}]},"session_id":"s","parent_tool_use_id":null,"uuid":uuid,"isReplay":true})
+}
+
+fn runs(id: &str, command: &str) -> Value {
+    json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":id,"name":"Bash","input":{"command":command}}]}})
+}
+
+fn ran(id: &str) -> Value {
+    json!({"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":"(Bash completed with no output)","is_error":false}]}})
+}
+
+fn answers(text: &str) -> Value {
+    json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"text","text":text}]}})
+}
+
+fn done(text: &str) -> Value {
+    json!({"type":"result","subtype":"success","is_error":false,"result":text,"session_id":"s"})
+}
+
+/// Claude Code begins a turn by itself when a sub-agent of its own writes or reports back, a
+/// background command ends or a prompt it scheduled comes due. What the user sends into it is
+/// waited for and read as in any turn, from its first moment, when there's no output yet.
+#[test]
+fn a_message_in_a_turn_the_agent_began_itself_is_read_as_in_any_other() {
+    run(async |cx| {
+        let trek = open(cx);
+        let mut claude = Claude::new(&trek, cx);
+        let id = claude.id.clone();
+        claude.says(&trek, cx, [init()]);
+        trek.read(cx, |ws, _| assert!(ws.turn_running(&id), "it's at work"));
+        let text = "Also say what 2+3 is.";
+        let uuid = claude.hears(&trek, cx, text);
+        claude.says(
+            &trek,
+            cx,
+            [state(&uuid, "queued"), runs("toolu_1", "sleep 12")],
+        );
+        pass(cx, STEER_GRACE);
+        assert_eq!(says(&trek, cx, &id), ["Waiting for sleep 12 to finish"]);
+        let asked = claude.sent();
+        assert!(
+            asked.iter().any(|c| matches!(c, Command::MakeWay)),
+            "the step wasn't asked to make way: {asked:?}"
+        );
+        assert!(row(&trek, cx, &id).steers[0].send_now);
+        trek.update(cx, |ws, cx| ws.steer_now(&id, cx)).unwrap();
+        let asked = claude.sent();
+        assert!(
+            asked.iter().any(|c| matches!(c, Command::ReadNow)),
+            "{asked:?}"
+        );
+
+        let read = [
+            ran("toolu_1"),
+            echo(&uuid, text),
+            state(&uuid, "started"),
+            runs("toolu_2", "cargo build"),
+        ];
+        claude.says(&trek, cx, read);
+        assert_eq!(says(&trek, cx, &id), ["Read"]);
+        assert!(!row(&trek, cx, &id).steers[0].send_now);
+        // The phone may still show the button, and so may the desktop for a moment.
+        claude.sent();
+        let now = tr::QueueActionRequest {
+            thread_id: id.clone(),
+            index: 0,
+            reset: false,
+            text: text.into(),
+            action: tr::QueueAction::ReadNow,
+        };
+        let err = act(&trek, cx, now).unwrap_err();
+        assert_eq!(err.message, "It's been read already.");
+        let err = trek.update(cx, |ws, cx| ws.steer_now(&id, cx)).unwrap_err();
+        assert_eq!(err, "It's been read already.");
+        pass(cx, Duration::from_secs(4));
+        assert!(says(&trek, cx, &id).is_empty(), "gone, the turn still on");
+        trek.read(cx, |ws, _| assert!(ws.turn_running(&id)));
+        let asked = claude.sent();
+        assert!(
+            !asked
+                .iter()
+                .any(|c| matches!(c, Command::MakeWay | Command::ReadNow)),
+            "{asked:?}"
+        );
+    });
+}
+
+#[test]
+fn stop_ends_a_turn_the_agent_began_itself() {
+    run(async |cx| {
+        let trek = open(cx);
+        let mut claude = Claude::new(&trek, cx);
+        let id = claude.id.clone();
+        // Pressed before there's any output, too.
+        for output in [vec![], vec![runs("toolu_1", "sleep 30")]] {
+            claude.says(&trek, cx, [init()].into_iter().chain(output));
+            claude.sent();
+            trek.update(cx, |ws, cx| ws.interrupt(&id, cx));
+            let asked = claude.sent();
+            assert!(
+                asked.iter().any(|c| matches!(c, Command::Interrupt)),
+                "{asked:?}"
+            );
+            let stopped = json!({"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_tools","session_id":"s"});
+            claude.says(&trek, cx, [stopped]);
+            trek.read(cx, |ws, _| assert!(!ws.turn_running(&id)));
+        }
+    });
+}
+
+/// Two turns of Claude's own right after each other, and a message sent between them, which crosses
+/// with the beginning of the second: it's sent once, and the thread is at work until it's answered.
+#[test]
+fn a_message_between_two_turns_the_agent_began_itself_is_answered_once() {
+    run(async |cx| {
+        let trek = open(cx);
+        let mut claude = Claude::new(&trek, cx);
+        let id = claude.id.clone();
+        claude.says(
+            &trek,
+            cx,
+            [
+                init(),
+                answers("The first is in."),
+                done("The first is in."),
+            ],
+        );
+        trek.read(cx, |ws, _| assert!(!ws.turn_running(&id)));
+        let text = "What is 2+3?";
+        let uuid = claude.hears(&trek, cx, text);
+        for line in [
+            init(),
+            state(&uuid, "queued"),
+            answers("The second is in."),
+            done("The second is in."),
+            state(&uuid, "started"),
+            init(),
+            echo(&uuid, text),
+            answers("It's 5."),
+        ] {
+            claude.says(&trek, cx, [line]);
+            trek.read(cx, |ws, _| assert!(ws.turn_running(&id)));
+        }
+        claude.says(&trek, cx, [done("It's 5.")]);
+        pass(cx, Duration::from_secs(5));
+        trek.read(cx, |ws, _| assert!(!ws.turn_running(&id)));
+        let items = trek.items(cx, &id);
+        let asked = items.iter().filter(|i| matches!(i, Item::User { .. }));
+        assert_eq!(asked.count(), 1);
+        assert!(
+            matches!(items.iter().rfind(|i| matches!(i, Item::Assistant { .. })), Some(Item::Assistant { text }) if text == "It's 5."),
+            "{items:?}"
+        );
+        let again = claude.sent();
+        assert!(
+            !again.iter().any(|c| matches!(c, Command::Prompt { .. })),
+            "{again:?}"
+        );
     });
 }
 
