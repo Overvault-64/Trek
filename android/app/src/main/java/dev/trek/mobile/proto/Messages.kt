@@ -115,6 +115,8 @@ sealed interface ClientMessage {
         val model: String?,
         val text: String,
         val worktree: Boolean,
+        /** A study session of this kind instead of an ordinary thread. */
+        val study: String? = null,
     ) : ClientMessage {
         override fun encode(id: String?) = obj("new_thread", id) {
             put("project_id", projectId)
@@ -122,6 +124,7 @@ sealed interface ClientMessage {
             if (model != null) put("model", model)
             put("text", text)
             put("worktree", worktree)
+            if (study != null) put("study", study)
         }
     }
 
@@ -286,7 +289,8 @@ sealed interface ServerMessage {
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
                     "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
-                    "usage", "search_results", "basecamp", "notes", "note", "machine_info" -> Reply(type, re, o)
+                    "usage", "search_results", "basecamp", "notes", "note", "machine_info",
+                    "bots", "bot_check", "connections", "connection_catalog", "icon" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }

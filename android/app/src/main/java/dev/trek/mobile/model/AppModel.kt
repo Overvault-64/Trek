@@ -101,6 +101,9 @@ data class ThreadUi(
     val loadingEarlier: Boolean = false,
 )
 
+/** A short message over the screen in front. */
+data class Shown(val text: String, val error: Boolean)
+
 data class UiState(
     val hosts: List<HostUi> = emptyList(),
     val threads: List<HostThread> = emptyList(),
@@ -128,6 +131,8 @@ class AppModel(
     private val deviceName: () -> String,
     /** Whether the demo was left on when the app last ran. */
     private val demoFlag: DemoFlag = DemoFlag.InMemory(),
+    /** Services' logos and bots' pictures, as the computers draw them. */
+    val icons: IconStore = IconStore(null),
 ) {
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -379,6 +384,25 @@ class AppModel(
         }
     }
 
+    private val integrations = java.util.concurrent.ConcurrentHashMap<String, Integrations>()
+
+    /** A computer's Bots and Connections, shared by the pages about them. */
+    fun integrations(hostId: String): Integrations = integrations.getOrPut(hostId) {
+        Integrations(hostId, { message, timeout -> ask(hostId, message, timeout) }, { takesSecrets(hostId) }, scope)
+    }
+
+    /** A key typed here may go to this computer: over an encrypted link, or to the demo, on this phone. */
+    fun takesSecrets(hostId: String): Boolean =
+        hostId == DemoHost.ID || _ui.value.hosts.firstOrNull { it.hostId == hostId }?.encrypted == true
+
+    // Said over whatever is in front: something done, or (error) something that went wrong.
+    private val _shown = Channel<Shown>(8, BufferOverflow.DROP_OLDEST)
+    val shown: Flow<Shown> = _shown.receiveAsFlow()
+
+    fun show(text: String, error: Boolean = false) {
+        _shown.trySend(Shown(text, error))
+    }
+
     /** A note's words left unsaved as its screen went: saved from the app's own scope. */
     fun saveNoteLater(hostId: String, noteId: String, body: String) {
         scope.launch {
@@ -417,11 +441,11 @@ class AppModel(
      * even if its screen went meanwhile (so it can't be started twice). `done` gets the key or why not.
      */
     fun newThreadLater(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean,
+        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
         done: (Result<String>) -> Unit,
     ) {
         scope.launch {
-            val result = newThread(hostId, projectId, agent, model, text, worktree)
+            val result = newThread(hostId, projectId, agent, model, text, worktree, study)
             withContext(Dispatchers.Main) {
                 result.onSuccess { keepDraft(NEW_THREAD_DRAFT, "") }
                     .onFailure { notice(it.message ?: "Couldn't start the thread.") }
@@ -435,11 +459,11 @@ class AppModel(
      * default. The new thread's key, or the computer's words.
      */
     suspend fun newThread(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean,
+        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
     ): Result<String> {
         val conn = connections[hostId] ?: return Result.failure(RequestFailed("That computer isn't paired any more."))
         return try {
-            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree), timeoutMs = 180_000)
+            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree, study?.key), timeoutMs = 180_000)
             val id = (reply as? ServerMessage.Ack)?.threadId
                 ?: return Result.failure(RequestFailed("The computer started it but didn't say where. Look for it in the list."))
             Result.success("$hostId:$id")
@@ -823,6 +847,7 @@ class AppModel(
     }
 
     private fun forget(hostId: String) {
+        integrations.remove(hostId)
         connections.remove(hostId)?.stop()
         store.remove(hostId)
         _ui.update { s ->
