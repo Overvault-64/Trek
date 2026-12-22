@@ -2701,10 +2701,10 @@ impl Workspace {
 
     fn muse_hire_deed(&self, h: &trek_core::bots::muse_tools::Hire) -> Result<Deed, String> {
         let asked = h.role.trim();
-        let role = (bots::ROLES.iter())
+        let role = bots::plain_roles()
             .find(|r| r.key.eq_ignore_ascii_case(asked) || r.title.eq_ignore_ascii_case(asked))
             .ok_or_else(|| {
-                let all: Vec<&str> = bots::ROLES.iter().map(|r| r.title).collect();
+                let all: Vec<&str> = bots::plain_roles().map(|r| r.title).collect();
                 format!("No such role. There are: {}.", all.join("; "))
             })?;
         let agent = h.agent.as_ref().map(|a| self.muse_agent(a)).transpose()?;
@@ -2720,10 +2720,12 @@ impl Workspace {
         }
         let instructions =
             (h.instructions.clone()).unwrap_or_else(|| role.instructions.to_string());
-        let (schedule, routine) = (
-            h.schedule.clone().unwrap_or_default(),
-            h.routine.clone().unwrap_or_default(),
-        );
+        // Left out, it's what the role comes with, and the card says so.
+        let or = |said: &Option<String>, usual: &str| {
+            let said = said.as_deref().unwrap_or_default().trim();
+            if said.is_empty() { usual } else { said }.to_string()
+        };
+        let (schedule, routine) = (or(&h.schedule, role.schedule), or(&h.routine, role.routine));
         let schedule_said = match schedule.is_empty() {
             true => String::new(),
             false => {
@@ -3414,7 +3416,15 @@ impl Workspace {
                 if name.is_empty() || name.starts_with('.') || !name.chars().all(ok) {
                     return Err("name is letters, digits, dots, dashes and underscores.".into());
                 }
-                let folder = format!("~/Developer/{name}");
+                // Where the user's own clones go, unless that's a folder a clone asked for from
+                // elsewhere mayn't go into (a hidden or system one, or a link to one).
+                let into = |last: Option<&str>| {
+                    let folder = trek_core::paths::clone_into(last).join(&name);
+                    trek_core::paths::tildify_for_agents(&folder)
+                };
+                let folder = Some(into(self.settings.general.clone_into.as_deref()))
+                    .filter(|f| crate::remote::machines::clone_folder(f).is_some())
+                    .unwrap_or_else(|| into(None));
                 let all = self.muse_control().is_some_and(|c| c.all_projects);
                 let shared = match all {
                     true => " It's shared with Muse, as all projects are.",

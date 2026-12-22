@@ -224,7 +224,7 @@ struct CompactChip: View {
                 dismiss()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    Image(symbol: TrekSymbol.compact)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Trek.muted)
                     Text("Compact").foregroundStyle(Trek.foreground)

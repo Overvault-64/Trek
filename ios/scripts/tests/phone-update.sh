@@ -88,7 +88,7 @@ out=$(HOME="$WORK/home" TREK_REPO="$ROOT" TREK_MAC_APP="$APP" TREK_MCP="$APP/Con
   STUB_LIST="$LIST" STUB_APPS="dev.trek.TrekMobile  Trek  0.4.26 (202612071015)" STUB_BUILT=false \
   zsh "$SCRIPT" --asked | tail -1)
 check "asked to update an app from TestFlight: says where it updates" "$out" \
-  "@failed Trek on your iPhone comes from TestFlight: update it in the TestFlight app"
+  "@failed Trek on your iPhone comes from the App Store or TestFlight: update it there"
 
 out=$(STUB_LIST="$LIST" STUB_APPS="dev.trek.TrekMobile  Trek  0.4.26 (855)" STUB_BUILT=true run --status | tail -1)
 check "an app Xcode installed is still kept current" "${out%% \(*}" "would update: Trek 0.4.27 on this Mac, 0.4.26 on the iPhone"

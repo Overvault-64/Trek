@@ -404,12 +404,7 @@ impl SettingsView {
 
     /// An app's logo as a row's mark. `filled`: the picture is the whole tile (an app icon).
     pub(super) fn logo_mark(name: &str, filled: bool, cx: &App) -> AnyElement {
-        let theme = if cx.theme().mode.is_dark() {
-            "dark"
-        } else {
-            "light"
-        };
-        let path = format!("logos/{theme}/{name}.png");
+        let path = ui::logo_file(cx.theme().mode.is_dark(), name);
         if filled {
             return Self::picture_mark(path, cx);
         }
@@ -1342,11 +1337,6 @@ impl SettingsView {
                         .text_color(cx.theme().muted_foreground),
                 ),
             _ => {
-                let theme = if cx.theme().mode.is_dark() {
-                    "dark"
-                } else {
-                    "light"
-                };
                 let whole = app == OwnApp::Paper;
                 div()
                     .size(px(24.))
@@ -1357,11 +1347,8 @@ impl SettingsView {
                     .overflow_hidden()
                     .when(!whole, |el| el.bg(cx.theme().foreground.opacity(0.06)))
                     .child(
-                        img(SharedString::from(format!(
-                            "logos/{theme}/{}.png",
-                            app.key()
-                        )))
-                        .size(px(if whole { 24. } else { 14. })),
+                        img(ui::logo_file(cx.theme().mode.is_dark(), app.key()))
+                            .size(px(if whole { 24. } else { 14. })),
                     )
             }
         }

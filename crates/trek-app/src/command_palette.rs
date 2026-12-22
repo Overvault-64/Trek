@@ -1436,13 +1436,13 @@ impl CommandPalette {
             let mut e = Entry::new(
                 c,
                 icon(crate::settings_view::page_icon(page)),
-                format!("Settings: {}", page.label()),
+                trek_i18n::t!("settings-palette-page", page = page.title()),
                 Action::Settings(page),
             );
             if page == SettingsPage::General {
                 e = e.hint(keys::hint(Id::OpenSettings));
             }
-            add(e, &crate::settings_view::page_blurb(page));
+            add(e, &settings_search(page));
         }
         add(
             Entry::new(
@@ -2134,6 +2134,18 @@ impl Render for CommandPalette {
     }
 }
 
+/// What a Settings page is found by: its name and description in the language shown, and in
+/// English.
+fn settings_search(page: SettingsPage) -> String {
+    format!(
+        "{} {} {} {}",
+        trek_i18n::english_text("settings-title"),
+        page.label(),
+        crate::settings_view::page_blurb(page),
+        crate::settings_view::page_blurb_in_english(page)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -2216,6 +2228,22 @@ mod tests {
             ["Open Term", "Open Terminals"]
         );
         assert_eq!(ranked("x", &[("Xb", ""), ("Xa", "")]), ["Xb", "Xa"]);
+    }
+
+    /// Shown in German, a page is still found by its English name and description.
+    #[test]
+    fn a_settings_page_is_found_in_either_language() {
+        trek_i18n::test::preview(true);
+        trek_i18n::set(trek_i18n::by_code("de").unwrap());
+        let page = super::SettingsPage::Appearance;
+        let label = trek_i18n::t!("settings-palette-page", page = page.title());
+        assert_eq!(label, "Einstellungen: Darstellung");
+        let search = super::settings_search(page);
+        for query in ["darstellung", "appearance", "settings", "theme"] {
+            assert!(score(query, &label, &search).is_some(), "{query}");
+        }
+        trek_i18n::set(trek_i18n::english());
+        trek_i18n::test::preview(false);
     }
 
     #[test]

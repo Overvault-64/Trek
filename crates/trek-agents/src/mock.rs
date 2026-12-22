@@ -3845,10 +3845,11 @@ impl Session {
             Ok(v) => v,
             Err(e) => return self.say(&format!("I couldn't list my threads: {e}")).await,
         };
-        let Some(last) = threads["threads"]
-            .as_array()
-            .and_then(|t| t.iter().find(|t| t["sub_agent"] != true))
-        else {
+        let Some(last) = threads["threads"].as_array().and_then(|t| {
+            // A thread it handed its work to isn't one it may message.
+            t.iter()
+                .find(|t| t["sub_agent"] != true && t["relation"] != "handed_off_to")
+        }) else {
             return self.say("I haven't started a thread to tell.").await;
         };
         params["id"] = last["id"].clone();

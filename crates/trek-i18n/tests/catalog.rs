@@ -235,6 +235,29 @@ fn platform_files_agree() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
+/// Only English is ready while a main screen still has words outside the catalog: another
+/// language would otherwise turn a system set to it into a mostly English Trek.
+#[test]
+fn no_language_but_english_is_ready_until_every_main_screen_is_in_the_catalog() {
+    let missing: Vec<_> = trek_i18n::SCREENS
+        .iter()
+        .filter(|s| !s.in_catalog)
+        .map(|s| s.name)
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let ready: Vec<_> = trek_i18n::LANGUAGES
+        .iter()
+        .filter(|l| l.ready && l.code != "en")
+        .map(|l| l.code)
+        .collect();
+    assert!(
+        ready.is_empty(),
+        "{ready:?} ready, but these screens aren't in the catalog yet: {missing:?}"
+    );
+}
+
 /// A language the picker lists has every key English has.
 #[test]
 fn listed_languages_are_complete() {

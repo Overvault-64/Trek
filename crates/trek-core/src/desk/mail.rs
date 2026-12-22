@@ -1,5 +1,5 @@
 //! What's new in a mailbox, as Trek itself asks: who wrote, the subject and when, for work that
-//! starts on an event (docs/pr-desk.md, "For the phases after this one"). No agent has a part in
+//! starts on an event (docs/career.md, "For the phases after this one"). No agent has a part in
 //! it, and the one call it makes only searches. What a message says is never asked for and never
 //! kept: a bot that's started by one reads it through its own connection, quoted.
 //!

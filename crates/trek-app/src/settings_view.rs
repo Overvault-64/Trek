@@ -228,31 +228,47 @@ pub fn place_named(name: &str) -> Option<SettingsPlace> {
 }
 
 pub fn page_blurb(p: SettingsPage) -> std::borrow::Cow<'static, str> {
-    match p {
-        SettingsPage::Project | SettingsPage::About => "".into(),
-        SettingsPage::GetSetUp => t!("settings-blurb-get-set-up").into(),
-        SettingsPage::General => t!("settings-blurb-general").into(),
-        SettingsPage::Appearance => t!("settings-blurb-appearance").into(),
-        SettingsPage::Notifications => t!("settings-blurb-notifications").into(),
-        SettingsPage::Shortcuts => t!("settings-blurb-shortcuts").into(),
-        SettingsPage::Snapshots => crate::keys::localize(&t!("settings-blurb-snapshots"))
+    blurb_key(p).map_or("".into(), |key| {
+        crate::keys::localize(&crate::i18n::text(key))
             .into_owned()
-            .into(),
-        SettingsPage::Plugins => t!("settings-blurb-plugins").into(),
-        SettingsPage::Agents => t!("settings-blurb-agents").into(),
-        SettingsPage::Models => t!("settings-blurb-models").into(),
-        SettingsPage::Permissions => t!("settings-blurb-permissions").into(),
-        SettingsPage::Skills => t!("settings-blurb-skills").into(),
-        SettingsPage::Connections => t!("settings-blurb-connections").into(),
+            .into()
+    })
+}
+
+/// A page's description line in English, whatever the language shown: search finds a page by
+/// either.
+pub fn page_blurb_in_english(p: SettingsPage) -> String {
+    blurb_key(p).map_or(String::new(), |key| {
+        crate::keys::localize(&crate::i18n::english_text(key)).into_owned()
+    })
+}
+
+/// The catalog key of a page's description line, if it has one. Its text goes through
+/// `keys::localize` (App Snapshots names a shortcut).
+fn blurb_key(p: SettingsPage) -> Option<&'static str> {
+    Some(match p {
+        SettingsPage::Project | SettingsPage::About => return None,
+        SettingsPage::GetSetUp => "settings-blurb-get-set-up",
+        SettingsPage::General => "settings-blurb-general",
+        SettingsPage::Appearance => "settings-blurb-appearance",
+        SettingsPage::Notifications => "settings-blurb-notifications",
+        SettingsPage::Shortcuts => "settings-blurb-shortcuts",
+        SettingsPage::Snapshots => "settings-blurb-snapshots",
+        SettingsPage::Plugins => "settings-blurb-plugins",
+        SettingsPage::Agents => "settings-blurb-agents",
+        SettingsPage::Models => "settings-blurb-models",
+        SettingsPage::Permissions => "settings-blurb-permissions",
+        SettingsPage::Skills => "settings-blurb-skills",
+        SettingsPage::Connections => "settings-blurb-connections",
         // Windows has no iOS Simulator, so its blurb doesn't promise one; Linux has neither it
         // nor computer use.
-        SettingsPage::Tools => t!("settings-blurb-tools").into(),
-        SettingsPage::Passwords => t!("settings-blurb-passwords").into(),
-        SettingsPage::Mobile => t!("settings-blurb-mobile").into(),
-        SettingsPage::Import => t!("settings-blurb-import").into(),
-        SettingsPage::Updates => t!("settings-blurb-updates").into(),
-        SettingsPage::Privacy => t!("settings-blurb-privacy").into(),
-    }
+        SettingsPage::Tools => "settings-blurb-tools",
+        SettingsPage::Passwords => "settings-blurb-passwords",
+        SettingsPage::Mobile => "settings-blurb-mobile",
+        SettingsPage::Import => "settings-blurb-import",
+        SettingsPage::Updates => "settings-blurb-updates",
+        SettingsPage::Privacy => "settings-blurb-privacy",
+    })
 }
 
 /// The settings navigation column, shown in place of the thread sidebar.
@@ -3522,6 +3538,21 @@ mod tests {
         for p in super::all_pages() {
             let name = p.label().to_lowercase().replace(' ', "-");
             assert_eq!(page(&name), Some((p, None)), "{name}");
+        }
+    }
+
+    /// Each page's description line is in the catalog (it's asked for by key, not by `t!`).
+    #[test]
+    fn every_page_description_is_in_english() {
+        for page in super::all_pages() {
+            if let Some(key) = super::blurb_key(page) {
+                assert_ne!(
+                    trek_i18n::english_text(key),
+                    key,
+                    "{key} isn't in the catalog"
+                );
+                assert!(!super::page_blurb_in_english(page).is_empty());
+            }
         }
     }
 

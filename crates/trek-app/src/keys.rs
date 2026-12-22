@@ -165,8 +165,10 @@ impl Stroke {
 
     fn windows_modifiers(&self) -> Vec<String> {
         let mut parts = vec![];
+        // German keyboards say Strg.
+        let ctrl = trek_i18n::t!("key-ctrl");
         for (on, name) in [
-            (self.ctrl, "Ctrl"),
+            (self.ctrl, ctrl.as_str()),
             (self.alt, "Alt"),
             (self.shift, "Shift"),
             (self.cmd, "Win"),
@@ -2485,6 +2487,21 @@ mod tests {
         ] {
             assert!(matches!(localize_for(text, true), Cow::Borrowed(t) if t == text));
         }
+    }
+
+    /// Ctrl takes its keyboard's name in the language shown.
+    #[test]
+    fn ctrl_is_strg_in_german() {
+        trek_i18n::test::preview(true);
+        trek_i18n::set(trek_i18n::by_code("de").unwrap());
+        assert_eq!(
+            localize_for("Einstellungen (⌘,)", false),
+            "Einstellungen (Strg+,)"
+        );
+        assert_eq!(localize_for("⌥⌘E", false), "Alt+Shift+E");
+        trek_i18n::set(trek_i18n::english());
+        trek_i18n::test::preview(false);
+        assert_eq!(localize_for("Settings (⌘,)", false), "Settings (Ctrl+,)");
     }
 
     #[test]

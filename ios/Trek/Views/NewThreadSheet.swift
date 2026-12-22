@@ -311,7 +311,7 @@ struct NewThreadSheet: View {
     private var planChip: some View {
         Button { withAnimation(.snappy(duration: 0.15)) { plan.toggle() } } label: {
             chip(selected: plan) {
-                Image(systemName: "checklist").font(.system(size: 13, weight: .medium))
+                Image(symbol: TrekSymbol.plan).font(.system(size: 13, weight: .medium))
                     .foregroundStyle(plan ? Trek.plan : Trek.muted)
                 Text("Plan")
             }
@@ -441,7 +441,7 @@ struct NewThreadSheet: View {
             withAnimation(.snappy(duration: 0.15)) { worktree.toggle() }
         } label: {
             chip {
-                Image(systemName: worktree ? "arrow.triangle.branch" : "laptopcomputer")
+                Image(symbol: worktree ? TrekSymbol.worktree : TrekSymbol.local)
                     .font(.system(size: 13, weight: .medium))
                 Text(worktree ? "New worktree" : "Local")
             }
