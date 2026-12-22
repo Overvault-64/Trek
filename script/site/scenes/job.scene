@@ -1,9 +1,9 @@
 # One job from the ask to the answer: the agent hands out the parts, tries the result in the
 # Browser and asks the one thing that is the person's to decide. The cues `check` and `ask` let it go
-# on; `old` lets its third helper finish.
+# on. Its helpers end at cues of their own (`routes`, `forms`, `old`), so each shows the time it took.
 say This touches the API and the web app. I'll take the web app and hand out the rest.
 delegate site:codex:API routes | Add the passkey sign-up and sign-in routes to billing-api, with tests. mock:scene @SCENES@/routes.scene
-delegate site:claude=claude-haiku-4-5:Password forms | List every screen that asks for a password. mock:scene @SCENES@/forms.scene
+delegate site:claude=Haiku 5.5:Password forms | List every screen that asks for a password. mock:scene @SCENES@/forms.scene
 dispatch site:codex=gpt-5.6-sol:Old sign-in | Run every check that signs in with a password and say what breaks. mock:scene @SCENES@/old.scene
 edit src/auth/PasskeyButton.tsx +64 -0
 edit src/routes/sign-in.tsx +18 -4

@@ -1,8 +1,9 @@
-# A thread on the second computer, from start to finish.
+# A thread on the second computer, from start to finish. It ends at the cue `load`.
 say I'll run it here, next to the staging database, and go up in steps.
 run pnpm loadtest --sign-ins 500 => 500 a minute · 0 fails · slowest 5%: 90 ms
 run pnpm loadtest --sign-ins 1000 => 1,000 a minute · 0 fails · slowest 5%: 140 ms
 run pnpm loadtest --sign-ins 2000 => 2,000 a minute · 0 fails · slowest 5%: 240 ms
 say 2,000 a minute so far, with no fails. Going to 4,000.
 run pnpm loadtest --sign-ins 4000 => 4,000 a minute · 312 fails · slowest 5%: 2.1 s
+hold @CUE@/load
 say The new sign-in holds 2,000 sign-ins a minute.\n\n| Sign-ins a minute | Fails | Slowest 5% |\n| --- | --- | --- |\n| 500 | 0 | 90 ms |\n| 1,000 | 0 | 140 ms |\n| 2,000 | 0 | 240 ms |\n| 4,000 | 312 | 2.1 s |\n\nAt 4,000 the staging database runs out of connections. The sign-in code isn't the limit.

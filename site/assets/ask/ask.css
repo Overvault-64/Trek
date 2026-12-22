@@ -918,6 +918,7 @@ html:not(.js) :is(.first-steps, .first-do) { display: none; }
 .tabstage input:checked + span { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--bd), 0 1px 2px rgb(var(--shade)/.08); }
 .tabstage input:focus-visible + span { outline: 2px solid var(--work); outline-offset: 2px; }
 .tabstage-say, .tabstage-more { display: grid; max-width: 62ch; margin: 18px auto 26px; }
+.tabstage-say p { text-wrap: balance; }
 .tabstage-more { margin: 14px auto 0; }
 :is(.tabstage-say, .tabstage-more) p { grid-area: 1 / 1; }
 .tabstage-more a { margin: 4px 12px 0; padding-block: 8px; }

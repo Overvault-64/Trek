@@ -9,8 +9,10 @@
 #   scene.sh far            on a fresh scene (after `stage`): the same, and an agent starts
 #                           the thread on the second computer (job-far, n-far)
 #   scene.sh web            turn the pictures into the site's WebP files in $S/web (windows also
-#                           at 1x, crops lossless); copy them to site/assets/img/ask/
-#   scene.sh cue NAME       let a scene go on past its `hold` (ship, check, old, ask, ios)
+#                           at 1x and with an active window's three buttons, crops lossless);
+#                           copy them to site/assets/img/ask/
+#   scene.sh cue NAME       let a scene go on past its `hold` (ship, routes, forms, check, old,
+#                           ask, ios, load)
 #   scene.sh shot NAME      the window as it is, in Paper and Night
 #   scene.sh narrow NAME    the same at 576x1000, where the chat is 359 points wide
 #   scene.sh stop           quit the test app and the demo page's server
@@ -29,6 +31,7 @@ T=$W/.agents/skills/verify-trek/scripts/trek-dev
 D=$S/demo
 CUE=$S/cue
 PORT=5199
+PY=${TREK_SITE_PYTHON:-python3}   # needs Pillow
 cd $W
 q() { "$@" >/dev/null 2>&1 || echo "FAILED: $*"; }
 shotdir() { $T status | python3 -c "import json,sys; print(json.load(sys.stdin)['runtime_dir'] + '/shot')"; }
@@ -118,11 +121,16 @@ play() { # after stage or scene: every thread to its end, with a picture at each
   # One thread asks. Its row moves to the Inbox; the note about it goes after a few seconds.
   cue ship; q $T control wait 9000
   calm; shot job-waiting
+  # The lead's first helper ends about half a minute in, so its row shows the time it took.
+  cue routes
   # The question, with a choice picked, then answered.
   answer "Cut the dashboard" 1
   calm; shot job-question; narrow n-question
   q $T control click q-send; q $T control wait 2500
   calm; shot job-answered; narrow n-answered
+  # The lead's second helper ends; the third starts, and gets its identity.
+  cue forms; q $T control wait 8000
+  q $T control models-demo site
   # The lead and the agents it started, then the page it tries in Trek's Browser.
   q $T open "title:Add passkey"
   calm; narrow n-job
@@ -147,6 +155,7 @@ machines() {
   q $T control pair-self; q $T control wait 7000
   q $T project $D/atlas
   q $T control machine-draft
+  cue load
   q $T send "Run the load test on the new sign-in mock:scene $S/scenes/load.scene" --no-wait
   q $T control wait 2500
   q $T control title "site:codex:Run the sign-in load test"
@@ -168,6 +177,7 @@ far() {
   q $T control click agent-threads-here; q $T control wait 800
   thread atlas "site:claude=claude-opus-5-5:Check sign-in under load" \
     "Check that the new sign-in holds up under load mock:scene $S/scenes/far.scene"
+  sleep 140; cue load   # the load test takes a while
   q $T control wait idle 40000
   # That thread is this app's own too: named as Codex's, then its tab here is closed.
   q $T open "title:Sign-in load test"
@@ -188,7 +198,12 @@ crop() {
 
 web() {
   mkdir -p $S/web
-  for png in $S/job-*.png(N); do
+  # The one retouch: the window's three buttons, which macOS draws grey in a window that isn't in
+  # front, come from a capture of an active Trek window in the same theme (lights.py).
+  for theme in paper night; do
+    ${=PY} $HERE/lights.py $W/site/assets/img/ask/w-b-working-$theme.webp $S/lit $S/job-*-$theme.png(N) || return 1
+  done
+  for png in $S/lit/job-*.png(N); do
     cwebp -quiet -q 92 -m 6 -sharp_yuv $png -o $S/web/${png:t:r}.webp
     cwebp -quiet -q 92 -m 6 -sharp_yuv -resize 1360 850 $png -o $S/web/${png:t:r}@1x.webp
   done
@@ -214,5 +229,5 @@ case ${1:-} in
   narrow) narrow $2 ;;
   web) web ;;
   stop) q $T stop; [[ -f $S/server.pid ]] && kill $(cat $S/server.pid) 2>/dev/null; rm -f $S/server.pid ;;
-  *) sed -n '2,16p' $0 ;;
+  *) sed -n '2,18p' $0 ;;
 esac

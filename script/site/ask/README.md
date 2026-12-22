@@ -32,7 +32,10 @@ python3 script/site/ask/build.py && python3 script/site/stamp.py site
 
 ## Where the captures come from
 
-The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated test app, never drawn or edited:
+The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated test app, never drawn. One
+thing in them is retouched: the test window is never in front, so macOS draws its three title-bar
+buttons grey, and `script/site/lights.py` puts an active window's buttons there (`scene.sh web`
+runs it; it needs Pillow, so set `TREK_SITE_PYTHON` if `python3` lacks it).
 
 - For the explorable window, stage the mock replies in the isolated shots build using
   the projects from `script/site/make_repo.py`. Before capturing, give each mock thread
@@ -49,7 +52,8 @@ The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated te
   the commands). What the agents say and do there is written in `script/site/scenes/*.scene`, which
   the scripted agent plays line by line (`mock:scene <file>`), so new demo work needs no change to
   the app. A sub-agent's title carries its identity the same way a thread's does:
-  `site:codex:<title>`, or `site:claude=claude-haiku-4-5:<title>` to name the model. The page the
+  `site:codex:<title>`, or `site:claude=claude-opus-5-5:<title>` to name the model (one the test
+  app's list doesn't have is shown as written, so `site:claude=Haiku 5.5:<title>`). The page the
   agent opens in the Browser is `scenes/sign-in.html`.
 - The first screen's window (`FIRST` in `tour.py`) is four states of that scene in order. A phone
   shows the sidebar first, then the chat at 576×1000, where it is 359 points wide. The ringed
@@ -58,8 +62,7 @@ The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated te
   phone shows a crop of each. `LATER` holds what a part gains with a later release: a sentence
   and the picture that shows it (`job-far`, from `scene.sh far`). They show only once the latest
   release, which `build.py` reads when it builds the site, is the version in `since` or a newer
-  one. An empty `since` keeps them off the page: set it when the release that carries the change
-  is out.
+  one. An empty `since` keeps them off the page.
 - `worktree-paper.webp`, `worktree-night.webp` (and `@1x`): the "New thread runs in" menu, from the
   isolated app (`trek-dev start`, a demo Git project with three changed files, `control type x`,
   `control key "backspace shift-enter shift-enter shift-enter shift-enter shift-enter"` so the empty

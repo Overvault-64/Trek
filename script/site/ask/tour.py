@@ -157,7 +157,7 @@ PARTS = [
     dict(slug="agents", tab="Agents", wide="job-browser", crop=("job-handed", 359, 286),
          title="One agent puts others to work",
          text="Give Claude Code the whole job. It hands parts to Codex and to smaller models, hears back in the same thread, then tries the result in Trek’s Browser.",
-         alt="Claude Code has handed parts of a job to GPT-5.6 Luna, Haiku 4.5 and GPT-5.6 Sol, and two have answered. Beside the chat, Trek’s Browser shows the sign-in page it opened, tried and fixed.",
+         alt="Claude Code has handed parts of a job to GPT-5.6 Luna, Haiku 5.5 and GPT-5.6 Sol, and two have answered. Beside the chat, Trek’s Browser shows the sign-in page it opened, tried and fixed.",
          links=[("How agents work together", "/features/delegation/"), ("How the Browser works", "/features/browser/")]),
     dict(slug="inbox", tab="Inbox", wide="job-inbox", crop=("job-inbox", 272, 366),
          title="One inbox for every project",
@@ -166,11 +166,11 @@ PARTS = [
          links=[("How the inbox works", "/features/inbox/")]),
 ]
 # What a part gains with a later version of Trek: a sentence, and the picture that shows it. `since`
-# is the first release that carries the change. It stays empty until that release is out, and
-# nothing of this shows before then.
+# is the first release that carries the change: nothing of this shows until the latest release is
+# that one or a newer one. An empty `since` keeps it off the page.
 LATER = {
     "machines": dict(
-        since="",
+        since="0.4.84",
         more="An agent can start threads there too, once that computer allows it, and is told when they finish.",
         wide="job-far", crop=("job-far", 359, 220),
         alt="Claude Code, on this computer, has started a load test on a paired Mac mini and reports its result in a table. The sidebar lists the Mac mini and that thread under Devices."),
