@@ -34,13 +34,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -486,8 +486,8 @@ private fun Empty(icon: Int, title: String, text: String, action: @Composable ()
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Symbol(icon, 44f, c.muted, Modifier.padding(bottom = 4.dp))
-        Text(title, style = TrekType.title3, color = c.text, textAlign = TextAlign.Center)
-        Text(text, style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center)
+        Text(title, style = TrekType.inter(19f, FontWeight.SemiBold), color = c.text, textAlign = TextAlign.Center)
+        Text(text, style = TrekType.inter(18f), color = c.muted, textAlign = TextAlign.Center)
         action()
     }
 }
@@ -533,8 +533,9 @@ internal fun ConnectionBanner(h: HostUi, onRetry: () -> Unit, onPairAgain: () ->
             .padding(12.dp).testTag("connection-${h.hostId}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (searching != null && !searching.waiting) CircularProgressIndicator(Modifier.size(18.dp), color = c.muted, strokeWidth = 2.dp)
-        else Symbol(if (h.notLetIn) R.drawable.ic_exclamationmark_bubble else R.drawable.ic_wifi_exclamationmark, 15f, c.caution)
+        if (searching != null && !searching.waiting) Spinner(c.muted)
+        // Body size and the words' own colour: what the iPhone's glass makes of its caution.
+        else Symbol(if (h.notLetIn) R.drawable.ic_exclamationmark_bubble else R.drawable.ic_wifi_exclamationmark, 17f, c.text)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(h.name, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
             Text(h.stateWords(), style = TrekType.caption, color = c.muted)
@@ -548,7 +549,7 @@ internal fun ConnectionBanner(h: HostUi, onRetry: () -> Unit, onPairAgain: () ->
 @Composable
 private fun GlassWords(text: String, onClick: () -> Unit) {
     Box(
-        Modifier.glass(CircleShape, onCard = true).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        Modifier.glass(CircleShape, onCard = true).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
     ) { Text(text, style = TrekType.inter(15f, FontWeight.SemiBold), color = Trek.colors.text, maxLines = 1) }
 }
 
@@ -565,8 +566,8 @@ internal fun IdentityChangedCard(name: String, state: ConnectionState.IdentityCh
             .testTag("identity-changed"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Symbol(R.drawable.ic_exclamationmark_shield_fill, 15f, c.failed)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(17.dp)) {
+            Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) { Symbol(R.drawable.ic_exclamationmark_shield_fill, 17f, c.failed) }
             Text("This computer's identity changed", style = TrekType.headline, color = c.text)
         }
         Text(
