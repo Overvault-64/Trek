@@ -32,10 +32,13 @@ Agents answer in whatever language the user writes to them; the setting changes 
 ## The setting
 
 Settings › General › Language: **Same as system** (the default) or a language, each listed in its
-own name. Same as system takes the first of the system's preferred languages Trek lists, else English. A change shows in every window at once and rebuilds the menu bar.
+own name. Same as system takes the first of the system's preferred languages Trek lists, matched
+by its whole tag (`pt-BR`) and else by its base language (`de-AT` is `de`), else English. A change
+shows in every window at once and rebuilds the menu bar.
 
 A language is listed when `ready` in `LANGUAGES` (`crates/trek-i18n/src/lib.rs`), which its
-tests allow only once it has every key. The row is hidden while English is the only language
+tests allow only once it has every key and every main screen (`SCREENS`) reads from the catalog.
+The row is hidden while English is the only language
 listed. `TREK_LANGUAGE_PREVIEW=1` lists every language that has a catalog, for checking a
 translation in progress.
 
@@ -71,4 +74,8 @@ Noto Devanagari installed). Layout is left to right; Fluent's bidi isolation mar
    files and a `GLOSSARY.md`.
 2. Translate each English file into a file of the same name.
 3. Check it with `TREK_LANGUAGE_PREVIEW=1`: Settings, a thread, and the longest rows for clipping.
-4. Set `ready: true` once `listed_languages_are_complete` passes.
+4. Set `ready: true` once it has every key English has (`listed_languages_are_complete`) and
+   every screen in `SCREENS` (`crates/trek-i18n/src/lib.rs`) is marked `in_catalog`. A test
+   refuses a ready language before that: with a screen still in English, a system set to the
+   language would show a mostly English Trek. Moving a screen to the catalog sets its
+   `in_catalog`.

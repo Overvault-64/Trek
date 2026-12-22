@@ -5,6 +5,8 @@
 settings-title = 設定
 settings-open-tooltip = 設定（⌘,）
 settings-back = スレッドに戻る
+settings-palette-page = 設定：{ $page }
+settings-open-page = { $page }を開く
 settings-group-project = プロジェクト
 settings-group-app = アプリ
 settings-group-agents = エージェント
@@ -42,7 +44,7 @@ settings-blurb-shortcuts = Trekのすべてのキーボードショートカッ�
 settings-blurb-snapshots = 入力欄の+メニューや⌘⇧Sで添付するスクリーンショット。
 settings-blurb-plugins = 見た目、コンパニオン、サウンド、画面を自分好みに。あなただけのTrekに。
 settings-blurb-agents = Trekは各ベンダーのエージェントを、すでにお使いのログインで実行するので、サブスクリプションがそのまま使えます。Trekがその認証情報を読み取ったり保存したりすることはありません。
-settings-blurb-models = エージェントのサブスクリプション以外のモデルです。キーごとの従量課金か、{ -this-computer }で無料で動かせます。
+settings-blurb-models = エージェントのサブスクリプション以外のモデルです。APIキーによる従量課金か、{ -this-computer }で無料で動かせます。
 settings-blurb-permissions = 各エージェントが確認なしにどこまで操作できるかを設定します。
 settings-blurb-skills = エージェントが必要に応じて読み込む指示です。スキルをオフにするとどのエージェントからも見えなくなり、オンにすると元に戻ります。
 settings-blurb-connections = エージェントが使えるほかのアプリです。ここでオンにしたものは、新しいスレッドすべてに渡されます。
@@ -60,7 +62,7 @@ settings-blurb-privacy = Trekが開発者と共有するもの（許可した場
 ## 一般
 
 settings-general-language = 言語
-settings-general-language-note = Trekのメニュー、設定、メッセージの言語です。エージェントは、あなたが書いた言語で返答します。
+settings-general-language-note = Trekのメニューと設定の言語です。エージェントは、あなたが書いた言語で返答します。
 settings-general-language-system = システムと同じ
 settings-general-language-system-is = システムと同じ（{ $language }）
 
@@ -84,7 +86,7 @@ effort-minimal = 最小
 effort-low = 低
 effort-medium = 中
 effort-high = 高
-effort-xhigh = 超高
+effort-xhigh = 非常に高い
 effort-max = 最大
 
 settings-general-composer = 入力欄
@@ -96,8 +98,8 @@ settings-general-send-command = ⌘↩ Command-Return
 settings-general-send-enter = Enter
 settings-general-send-ctrl-enter = Ctrl+Enter
 settings-general-follow-up = エージェントの作業中に送るメッセージ
-settings-general-follow-up-note = 「割り込み」は、エージェントの次のステップでメッセージを差し込みます。「キュー」は、ターンが終わるまで保留します。⌥↩で、もう一方の方法で送信します。
-settings-general-steer = 割り込み
+settings-general-follow-up-note = 「途中で指示」は、エージェントの次のステップでメッセージを差し込みます。「キュー」は、ターンが終わるまで保留します。⌥↩で、もう一方の方法で送信します。
+settings-general-steer = 途中で指示
 settings-general-queue = キュー
 settings-general-predict = 次のメッセージを予測
 settings-general-predict-what = スレッドの直近のメッセージから、次に書く内容を入力欄にグレーの文字で予測します。Tabで確定、{ $word }で1語ずつ、Escで消えます。
@@ -105,7 +107,7 @@ settings-general-predict-on-device = Appleのオンデバイスモデルが生�
 settings-general-predict-local = { $model }が生成し、{ -this-computer }上の{ $server }が提供するので、外には何も出ません。
 settings-general-predict-remote = { $model }が生成し、{ $at }の{ $server }が提供します。これは{ -this-computer }ではありません。オンにすると、スレッドの直近のメッセージと入力した内容が{ $at }に送信されます。
 settings-general-predict-none = { -this-computer }上のモデルだけが生成しますが、まだ使えるモデルがありません。{ $why }
-settings-general-compact = Claudeのコンテキストを圧縮する量
+settings-general-compact = Claudeのコンテキストの圧縮を始めるトークン数
 settings-general-compact-note = Claudeモデルは、会話がこのトークン数に近づくと要約します（1Mコンテキストのモデルでも）。オフにするとエージェントに任せます。Claude Codeで自分で設定したウィンドウが優先されます。新しいセッションに適用されます。
 settings-off = オフ
 settings-general-usage-limit = 使用量の上限に達したとき
@@ -158,8 +160,8 @@ settings-general-keep-awake = エージェントの作業中は{ -the-computer }
 settings-general-keep-awake-note = 実行中のターンがすべて終わるまでスリープを防ぎます。ディスプレイはスリープできます。
 settings-general-stay-in-tray = ウインドウを閉じてもTrekをトレイに残す
 settings-general-stay-in-tray-note = { -os.kind ->
-    [linux] エージェントは作業を続け、バナーも届きます。トレイアイコンかTrekを開くと、ウインドウが戻ります。オフのとき、またはデスクトップにトレイがないときは、作業がなくなった時点で、閉じるとTrekは終了します。
-   *[other] エージェントは作業を続け、バナーも届きます。トレイアイコンかTrekを開くと、ウインドウが戻ります。オフのときは、作業がなくなった時点で、閉じるとTrekは終了します。
+    [linux] エージェントは作業を続け、バナーも届きます。トレイアイコンかTrekを開くと、ウインドウが戻ります。オフのとき、またはデスクトップにトレイがないときは、閉じると、作業がすべて終わった時点でTrekが終了します。
+   *[other] エージェントは作業を続け、バナーも届きます。トレイアイコンかTrekを開くと、ウインドウが戻ります。オフのときは、閉じると、作業がすべて終わった時点でTrekが終了します。
 }
 settings-general-stay-in-tray-needs-icon = 「通知」で{ -tray-icon }をオンにする必要があります。
 settings-general-setup = セットアップ
