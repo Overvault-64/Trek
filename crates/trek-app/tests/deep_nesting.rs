@@ -1,12 +1,13 @@
-//! Answers nested far deeper than anyone writes: drawn whole, by a window on a stack as small as
-//! the smallest a window's thread gets.
+//! Answers nested far deeper than anyone writes, and HTML with pictures in it: drawn whole, by
+//! a window on a stack as small as the smallest a window's thread gets.
 
 mod common;
 
 use common::{Trek, open, run};
-use gpui_kit::TestAppContext;
 use gpui_kit::component::text::SelectionFormat;
+use gpui_kit::{MouseButton, TestAppContext, point, px};
 use trek_agents::AgentEvent;
+use trek_core::store::Item;
 
 /// What Windows gives a thread that asks for nothing (and iOS the main one), in a debug build,
 /// where a level takes several times the stack it takes in a release build.
@@ -204,4 +205,78 @@ fn every_word_past_the_limit_is_shown_and_copied() {
             assert_eq!(source.trim_end(), text.trim_end(), "kind {kind}");
         }
     });
+}
+
+/// The words of the answer as a drag over all of it selects them: each paragraph answers with
+/// what it drew.
+fn dragged_over(trek: &Trek, cx: &mut TestAppContext) -> String {
+    use gpui_kit::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+    let id = trek.read(cx, |ws, _| ws.current_thread().map(|t| t.id.clone()));
+    let ix = trek.item_ix(cx, &id.unwrap(), |i| matches!(i, Item::Assistant { .. }));
+    let answer = trek.bounds(cx, ("answer", ix)).expect("the answer");
+    let from = answer.origin + point(px(1.), px(1.));
+    let to = answer.bottom_right() - point(px(1.), px(1.));
+    let (button, modifiers) = (MouseButton::Left, Default::default());
+    trek.window(cx, |window, cx| {
+        for input in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                button,
+                position: from,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: to,
+                pressed_button: Some(button),
+                modifiers,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                button,
+                position: to,
+                modifiers,
+                click_count: 1,
+            }),
+        ] {
+            window.dispatch_event(input, cx);
+        }
+    });
+    trek.render(cx);
+    trek.window(cx, |window, cx| {
+        gpui_kit::base::TextSelection::selected_text(window, cx)
+    })
+}
+
+/// Blocks from HTML have no position in the text. Cells with pictures shared one layout for it, so
+/// the first was drawn with the second's pieces, of which it may have fewer.
+#[test]
+fn html_with_pictures_is_each_drawn_as_it_is() {
+    const PICTURE: &str = "<img src=\"https://example.com/a.png\" width=\"20\">";
+    let long = format!("two {PICTURE} three {PICTURE} four");
+    for text in [
+        format!("<p>one {PICTURE}</p>\n<p>{long}</p>"),
+        format!("<p>{long}</p>\n<p>one {PICTURE}</p>"),
+        format!("<p>one {PICTURE}</p>\n<ul><li>{long}</li><li>five {PICTURE}</li></ul>"),
+        format!("<blockquote><p>one {PICTURE}</p></blockquote>\n<h2>{long}</h2>"),
+        format!("<table><tr><td>one {PICTURE}</td><td>{long}</td></tr></table>"),
+        format!("<h1>one {PICTURE}</h1>\n<h2>{long}</h2>"),
+        format!("<p>one {PICTURE}</p>\n\nand\n\n<p>{long}</p>"),
+        format!("- <p>one {PICTURE}</p>\n- <p>{long}</p>"),
+    ] {
+        run(async |cx| {
+            let trek = open(cx);
+            let shown = answer(&trek, cx, &text, 1);
+            let words = |text: &str| -> Vec<String> {
+                let words = text.split(|c: char| !c.is_ascii_alphabetic());
+                (words.filter(|w| !w.is_empty()).map(str::to_string)).collect()
+            };
+            let mut want = words(&shown);
+            assert!(want.contains(&"four".to_string()), "{text}");
+            let mut got = words(&dragged_over(&trek, cx));
+            // A row of cells is dragged over by its corners: in order down the page only.
+            want.sort();
+            got.sort();
+            assert_eq!(got, want, "{text}");
+        });
+    }
 }
