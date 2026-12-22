@@ -8,7 +8,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use trek_core::AgentId;
 
+/// The most of a header its plan takes beside an account's label, which gives way first.
+const PLAN_SHARE: f32 = 0.4;
+
 /// A provider's header: its logo and name, the account's label ("Default", "Work") and its plan.
+/// One line, whatever they say: the label shortens first, then a plan too long for what's left
+/// ("ChatGPT Enterprise cbp usage based"), each with its full words as a tip.
 pub fn provider_header(
     agent: &AgentId,
     label: Option<String>,
@@ -16,34 +21,37 @@ pub fn provider_header(
     cx: &App,
 ) -> Div {
     let muted = cx.theme().muted_foreground;
+    let quiet = move |id: &'static str, size: f32, words: String| {
+        div()
+            .id(id)
+            .tip(words.clone())
+            .test_support()
+            .min_w_0()
+            .truncate()
+            .text_size(to_rems(size))
+            .text_color(muted)
+            .child(words)
+    };
+    let beside_label = label.is_some();
     h_flex()
         .gap_2()
-        .child(ui::agent_logo(agent, px(16.), cx))
+        .child(div().flex_none().child(ui::agent_logo(agent, px(16.), cx)))
         .child(
             div()
+                .flex_none()
                 .text_size(to_rems(text::LABEL))
                 .font_medium()
                 .child(agent.display_name()),
         )
         .when_some(label, |el, label| {
-            el.child(
-                div()
-                    .id("usage-account-name")
-                    .tip(label.clone())
-                    .min_w_0()
-                    .truncate()
-                    .text_size(to_rems(text::LABEL))
-                    .text_color(muted)
-                    .child(label),
-            )
+            el.child(quiet("usage-account-name", text::LABEL, label))
         })
         .child(div().flex_1())
-        .when_some(plan, |el, p| {
+        .when_some(plan, |el, plan| {
             el.child(
-                div()
-                    .text_size(to_rems(text::META))
-                    .text_color(muted)
-                    .child(p),
+                quiet("usage-account-plan", text::META, plan).when(beside_label, |el| {
+                    el.flex_none().max_w(relative(PLAN_SHARE))
+                }),
             )
         })
 }
