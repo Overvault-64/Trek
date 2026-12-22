@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -136,7 +137,10 @@ class ScreenShots(private val name: String, private val mode: String) {
             "newthread-project-menu" to { onNodeWithTag("pick-project").performClick() },
             "newthread-study-menu" to { onNodeWithTag("pick-study").performClick() },
             "search-hits" to { onNodeWithTag("search-field").performTextInput("rate") },
-            "search-scrolled" to { onNodeWithTag("search-field").performTextInput("rate"); waitForIdle(); onNodeWithTag("search-list").performTouchInput { swipeUp() } },
+            "search-scrolled" to { onNodeWithTag("search-field").performTextInput("rate")
+                // The computer's finds come after the typing pauses, and make the list long enough to scroll.
+                waitUntil(5_000) { mainClock.advanceTimeBy(100); onAllNodesWithText("sitivity", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithTag("search-list").performTouchInput { swipeUp() } },
             "search-sub-agent" to { onNodeWithTag("search-field").performTextInput("scroll") },
             "search-none" to { onNodeWithTag("search-field").performTextInput("zzqqx") },
             "bots-list-end" to { end() },
