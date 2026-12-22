@@ -1347,9 +1347,9 @@ final class MockHost: Backend {
         }
         rewritten[id] = seq[id]
 
-        // The answer whose list items the iPhone cut short with "…" (2026-11-29), word for word.
+        // An answer whose long list items, table, picture and paths all have to wrap in full.
         id = "t-wrap"
-        threads.insert(t(id, "Trek dev", "p-trek", "claude-code", "claude-opus-5-5", .idle, section: .inbox,
+        threads.insert(t(id, "Merge quick entry", "p-field", "claude-code", "claude-opus-5-5", .idle, section: .inbox,
                          branch: "main", ago: 2), at: 6)
         seq[id] = 0
         items[id] = []

@@ -19,14 +19,14 @@ extension DemoMac {
     static func card(_ state: String, now: Int64 = DemoMac.now) -> RemoteCard {
         let m: Int64 = 60_000, s: Int64 = 1000
         var pr = RemoteCard()
-        pr.key = "https://github.com/dokyit/Trek/pull/128"
+        pr.key = "https://github.com/acme/trek/pull/128"
         pr.kind = .pr
         pr.title = "Refresh sessions in the auth middleware"
         pr.number = 128
         pr.url = pr.key
         pr.head = "feat/session-refresh"
         pr.base = "main"
-        pr.repo = "dokyit/Trek"
+        pr.repo = "acme/trek"
         pr.commits = 3
         pr.history = [
             CardCommit(title: "Add session refresh tests", oid: "d29f50", author: "You", committedMs: now - 20 * s),
@@ -41,11 +41,11 @@ extension DemoMac {
         let conflicts = ["src/middleware.ts", "src/auth.ts"]
 
         var run = RemoteCard()
-        run.key = "run-39779843418"
+        run.key = "run-1234567890"
         run.kind = .run
         run.title = "CI"
-        run.number = 39_779_843_418
-        run.url = "https://github.com/dokyit/Trek/actions/runs/39779843418"
+        run.number = 1_234_567_890
+        run.url = "https://github.com/acme/trek/actions/runs/1234567890"
         run.head = "main"
         run.subject = "Side chat and AI side bar"
         run.event = "push"
@@ -62,7 +62,7 @@ extension DemoMac {
         rel.version = "0.4.28-nightly.20261030"
         rel.channel = "nightly"
         rel.head = "main"
-        rel.url = "https://github.com/dokyit/Trek/actions/workflows/release.yml"
+        rel.url = "https://github.com/acme/trek/actions/workflows/release.yml"
         rel.createdMs = now - 14 * m
         rel.phaseAtMs = now
 
@@ -158,7 +158,7 @@ extension DemoMac {
             rel.stages = [job("macOS app", .pass, took: 9 * m + 12 * s, started: rel.startedMs),
                           job("Windows build", .pass, took: 11 * m + 40 * s, started: rel.startedMs),
                           job("Publish", .pass, took: 1 * m + 31 * s, started: rel.startedMs + 11 * m + 40 * s)]
-            rel.notesUrl = "https://github.com/dokyit/Trek/releases"
+            rel.notesUrl = "https://github.com/acme/trek/releases"
             return rel
         default: // "release-failed"
             rel.phase = .failed
