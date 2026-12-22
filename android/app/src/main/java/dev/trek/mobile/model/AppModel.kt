@@ -21,6 +21,7 @@ import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.ProjectSummary
 import dev.trek.mobile.proto.RunState
+import dev.trek.mobile.proto.SearchReply
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.store.Pairing
@@ -793,6 +794,9 @@ class AppModel(
 
     fun connection(hostId: String): HostLink? = connections[hostId]
 
+    /** What Search was last told, and by which computer: it's there again after a thread, or a turn of the phone. */
+    val searched = MutableStateFlow<Pair<String, SearchReply>?>(null)
+
     // The demo
 
     /**
@@ -1120,6 +1124,7 @@ class AppModel(
         integrations.remove(hostId)
         if (looks.appearance.value.lookHost == hostId) looks.set(AppearanceKey.LOOK_HOST, null)
         connections.remove(hostId)?.stop()
+        searched.update { it?.takeIf { (from) -> from != hostId } }
         store.remove(hostId)
         _ui.update { s ->
             s.copy(

@@ -128,20 +128,21 @@ fun SearchScreen(model: AppModel, onOpen: (String) -> Unit) {
     var typed by rememberSaveable { mutableStateOf("") }
     val host = ui.selected
     val asks = host != null && "search" in host.features
-    // The machine's answer, with the machine it's from: it stays while it still fits what's typed.
-    var found by remember { mutableStateOf<Pair<String, SearchReply>?>(null) }
+    // The machine's answer, with the machine it's from: it stays while it still fits what's typed, and while a thread is open over it.
+    val found by model.searched.collectAsStateWithLifecycle()
     var asking by remember { mutableStateOf(false) }
     val q = typed.trim()
     LaunchedEffect(q, host?.hostId, asks) {
         asking = false
         if (host == null || !asks || q.length < 2) {
-            if (q.isEmpty()) found = null
+            if (q.isEmpty()) model.searched.value = null
             return@LaunchedEffect
         }
+        if (found?.let { it.first == host.hostId && it.second.query == q } == true) return@LaunchedEffect
         delay(300)
         asking = true
         try {
-            found = host.hostId to model.ask(host.hostId, ClientMessage.Search(q)).read<SearchReply>().copy(query = q)
+            model.searched.value = host.hostId to model.ask(host.hostId, ClientMessage.Search(q)).read<SearchReply>().copy(query = q)
         } catch (_: RequestFailed) {
             // What the phone matched stays.
         }
