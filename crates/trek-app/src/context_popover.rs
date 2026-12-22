@@ -1668,7 +1668,8 @@ fn row(limit: &UsageLimit, now: i64, weekly: bool) -> LimitRow {
 fn resets_in(ms: i64) -> String {
     let s = (ms / 1000).max(0);
     match s {
-        0..=59 => "under a minute".into(),
+        // Short, so it fits beside "Session limit 100%".
+        0..=59 => "<1 min".into(),
         60..=3_599 => format!("{} min", (s + 30) / 60),
         3_600..=86_399 => format!("{} hr {} min", s / 3_600, (s % 3_600) / 60),
         _ => format!("{} days", (s + 86_399) / 86_400),

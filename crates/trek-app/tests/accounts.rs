@@ -6,7 +6,7 @@
 mod common;
 
 use common::{Trek, mock, open, open_with, run, runs};
-use gpui_kit::TestAppContext;
+use gpui_kit::{TestAppContext, px};
 use std::rc::Rc;
 use trek_agents::{AgentStatus, UsageLimit};
 use trek_app::workspace::accounts::{AccountFetch, AccountState, DEFAULT_LABEL};
@@ -457,6 +457,65 @@ fn the_context_card_reads_the_chosen_account_before_the_next_message() {
         assert_eq!(reads.get(), 2, "opening the card refreshes Work");
         assert!(trek.visible(cx, "context-limit-provider"));
         assert!(trek.visible(cx, "context-limit-session"));
+    });
+}
+
+#[test]
+fn a_long_account_name_and_plan_keep_to_one_line_on_the_context_card() {
+    run(async |cx| {
+        let trek = open(cx);
+        let work = add(&trek, cx, &mock(), "Work");
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let plan = |plan: &str| AgentStatus {
+            plan: Some(plan.into()),
+            ..signed_in(30., None)
+        };
+        reports(&trek, cx, &work, plan("Plus"));
+        let read = plan("Plus");
+        let fetch: AccountFetch = Rc::new(move |_, _| {
+            let (tx, rx) = async_channel::bounded(1);
+            tx.try_send(Ok(read.clone())).unwrap();
+            rx
+        });
+        trek.update(cx, |ws, cx| {
+            ws.accounts.fetch = Some(fetch);
+            let live = ws.live.entry(id.clone()).or_default();
+            live.context = Some((100_000, 200_000));
+            live.revision += 1;
+            let mut prefs = ws.chosen_prefs_in(&Scope::Main);
+            prefs.account = Some(work.clone());
+            ws.choose_prefs_in(&Scope::Main, prefs, cx);
+        });
+        trek.render(cx);
+        trek.click(cx, "context-ring");
+        trek.render(cx);
+        let header = |trek: &Trek, cx: &mut TestAppContext| {
+            trek.bounds(cx, "context-limit-provider")
+                .expect("the header")
+        };
+        let short = header(&trek, cx);
+        let short_plan = trek.bounds(cx, "usage-account-plan").expect("the plan");
+        trek.update(cx, |ws, cx| {
+            ws.rename_account(&work, "Work account for client projects", cx)
+        });
+        trek.render(cx);
+        assert_eq!(header(&trek, cx).size, short.size, "still one line");
+        assert_eq!(
+            trek.bounds(cx, "usage-account-plan"),
+            Some(short_plan),
+            "the account gives way, not a plan that fits"
+        );
+        // A plan Trek has no short name for is spelled out from the agent's own id for it.
+        reports(&trek, cx, &work, plan("ChatGPT Enterprise cbp usage based"));
+        trek.render(cx);
+        let long = header(&trek, cx);
+        assert_eq!(long.size, short.size, "still one line");
+        let name = trek.bounds(cx, "usage-account-name").expect("the account");
+        let plan = trek.bounds(cx, "usage-account-plan").expect("the plan");
+        assert!(name.size.width > px(0.), "the account still shows");
+        assert!(name.right() <= plan.left(), "{name:?} runs into {plan:?}");
+        assert!(plan.right() <= long.right(), "{plan:?} leaves {long:?}");
     });
 }
 
