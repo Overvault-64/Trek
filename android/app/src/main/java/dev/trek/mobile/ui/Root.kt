@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -149,7 +150,9 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             val working = remember(listed) { ThreadGroups.workingCount(listed) }
             val starts = ui.hosts.any { it.canStart }
             Box(Modifier.fillMaxSize()) {
-                tabStates.SaveableStateProvider(tab.name) {
+                // Under a key: without one the next tab's page takes over the last one's nodes, and
+                // Compose 1.8 then leaves the last page's picture on the screen.
+                key(tab) { tabStates.SaveableStateProvider(tab.name) {
                     PlaceStack(model, pages.getValue(tab), nav, inFront = stack.size == 1) {
                         when (tab) {
                             Tab.Threads -> HomeScreen(
@@ -162,7 +165,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                             Tab.Settings -> SettingsScreen(ui, model, onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, nav = nav)
                         }
                     }
-                }
+                } }
                 // Art edge to edge goes on under the bar, as on the iPhone.
                 val ground = when (tab) { Tab.Threads -> ArtSurface.THREAD_LIST; Tab.Basecamp, Tab.Notes -> ArtSurface.PANE; else -> null }
                 // A note draws its own, under its format bar; New thread stays out of its way too.
