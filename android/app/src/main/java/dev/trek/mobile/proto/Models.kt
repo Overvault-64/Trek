@@ -246,8 +246,6 @@ data class Item(
     val kind: String,
     val text: String? = null,
     val images: Int? = null,
-    /** A message that isn't a prompt (a command Trek answered, a typed answer): nothing to go back to. */
-    val aside: Boolean? = null,
     val streaming: Boolean? = null,
     /** A user item that isn't a prompt (a command Trek answered, a typed answer). */
     val aside: Boolean? = null,
