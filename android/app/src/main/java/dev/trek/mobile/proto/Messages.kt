@@ -171,6 +171,77 @@ sealed interface ClientMessage {
         }
     }
 
+    /**
+     * Undo, retry, fork or rewind (`action`), as a turn's footer and a message's actions do on the
+     * computer. `itemId`: the item that ends the turn, or one of the user's messages (rewind, and a
+     * fork from just before it). `restoreFiles` isn't sent for a fork, which changes no files.
+     */
+    data class TurnAction(
+        val threadId: String,
+        val itemId: String,
+        val action: String,
+        val model: String? = null,
+        val restoreFiles: Boolean = true,
+    ) : ClientMessage {
+        override fun encode(id: String?) = obj("turn_action", id) {
+            put("thread_id", threadId)
+            put("item_id", itemId)
+            put("action", action)
+            model?.let { put("model", it) }
+            if (action != "fork") put("restore_files", restoreFiles)
+        }
+    }
+
+    /** What the confirmation before an undo, retry or rewind lists (feature `turn_preview`). */
+    data class TurnPreview(val threadId: String, val itemId: String, val action: String) : ClientMessage {
+        override fun encode(id: String?) = obj("turn_preview", id) {
+            put("thread_id", threadId)
+            put("item_id", itemId)
+            put("action", action)
+        }
+    }
+
+    /**
+     * Drop (`remove`), change (`edit`, with [edit]), or send now (`send`) one of a thread's queued
+     * follow-ups. `index` counts among those with the same `reset`; `text` is the message as shown,
+     * so one that went out meanwhile is refused.
+     */
+    data class QueueAction(
+        val threadId: String,
+        val index: Int,
+        val reset: Boolean,
+        val text: String,
+        val kind: String,
+        val edit: String? = null,
+    ) : ClientMessage {
+        override fun encode(id: String?) = obj("queue_action", id) {
+            put("thread_id", threadId)
+            put("index", index)
+            if (reset) put("reset", true)
+            put("text", text)
+            put("action", buildJsonObject {
+                put("kind", kind)
+                edit?.let { put("text", it) }
+            })
+        }
+    }
+
+    /** The end of a background task's output (feature `background`). */
+    data class BackgroundOutput(val threadId: String, val taskId: String) : ClientMessage {
+        override fun encode(id: String?) = obj("background_output", id) {
+            put("thread_id", threadId)
+            put("task_id", taskId)
+        }
+    }
+
+    /** Stop a background task its agent can stop (feature `background`). */
+    data class StopBackground(val threadId: String, val taskId: String) : ClientMessage {
+        override fun encode(id: String?) = obj("stop_background", id) {
+            put("thread_id", threadId)
+            put("task_id", taskId)
+        }
+    }
+
     data class Interrupt(val threadId: String) : ClientMessage {
         override fun encode(id: String?) = obj("interrupt", id) { put("thread_id", threadId) }
     }
@@ -308,7 +379,8 @@ sealed interface ServerMessage {
                     "pong" -> Pong(re)
                     "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
                     "usage", "search_results", "basecamp", "notes", "note", "sub_agent",
-                    "bots", "bot_check", "connections", "connection_catalog", "icon" -> Reply(type, re, o)
+                    "bots", "bot_check", "connections", "connection_catalog", "icon",
+                    "turn_preview", "background_output" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }

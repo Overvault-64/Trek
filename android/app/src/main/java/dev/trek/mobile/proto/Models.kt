@@ -76,6 +76,8 @@ data class ThreadSummary(
     val access: String? = null,
     /** Plan mode: the agent plans before it changes anything. */
     val plan: Boolean = false,
+    /** What its agent left running in the background, with what can be read and stopped (feature `background`). */
+    val background_tasks: List<BackgroundTask>? = null,
 ) {
     val runState: RunState get() = RunState.of(run_state)
     val sectionKind: Section get() = Section.of(section)
@@ -93,6 +95,41 @@ data class ThreadSummary(
 
     /** Working, or waiting on what it started: the Mac counts both as at work. */
     val atWork: Boolean get() = runState == RunState.WORKING || waitsInBackground
+
+    /**
+     * What its agent left running in the background, turn or no turn. From a computer that sends
+     * only their titles, tasks that can't be opened or stopped from here.
+     */
+    val backgroundWork: List<BackgroundTask>
+        get() = background_tasks?.takeIf { it.isNotEmpty() }
+            ?: background.orEmpty().mapIndexed { n, title -> BackgroundTask("${BackgroundTask.TITLE_ONLY}$n", "shell", title) }
+}
+
+/** Something a thread's agent runs in the background: a dev server, a watcher. */
+@Serializable
+data class BackgroundTask(
+    val id: String,
+    /** shell · monitor · other. */
+    val kind: String = "other",
+    /** The command, or what it is. */
+    val title: String = "",
+    /** The last line it printed, as last read. */
+    val line: String? = null,
+    /** When Trek first heard of it (ms). */
+    val since: Long? = null,
+    /** Its output can be read while it runs (`background_output`). */
+    val readable: Boolean = false,
+    /** The agent can stop it (`stop_background`). */
+    val stoppable: Boolean = false,
+    /** Asked to stop, not gone yet. */
+    val stopping: Boolean = false,
+) {
+    /** Known only by its title (an older computer's row): nothing to open or stop. */
+    val titleOnly: Boolean get() = id.startsWith(TITLE_ONLY)
+
+    companion object {
+        const val TITLE_ONLY = "title:"
+    }
 }
 
 @Serializable
@@ -199,6 +236,8 @@ data class Item(
     val kind: String,
     val text: String? = null,
     val images: Int? = null,
+    /** A message that isn't a prompt (a command Trek answered, a typed answer): nothing to go back to. */
+    val aside: Boolean? = null,
     val streaming: Boolean? = null,
     // tool
     val call_id: String? = null,
