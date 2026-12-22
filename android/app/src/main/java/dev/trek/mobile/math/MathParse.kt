@@ -172,7 +172,9 @@ object MathParse {
 
     /** Parse [tex] (maths mode). */
     fun parse(tex: String): List<MathNode> {
-        val p = Parser(tex.codePoints().toArray())
+        // A line's end is a space to TeX, after a backslash too (`\` then a line break is `\ `).
+        val oneLine = tex.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ')
+        val p = Parser(oneLine.codePoints().toArray())
         val out = p.list(Stop.End).toMutableList()
         // A stray `}` ends a list early: show it and carry on.
         while (p.pos < p.src.size) {

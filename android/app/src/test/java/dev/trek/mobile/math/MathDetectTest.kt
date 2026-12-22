@@ -162,6 +162,21 @@ class MathDetectTest {
     }
 
     @Test
+    fun aBackslashAtALinesEndStaysOneSpaceWhenJoined() {
+        // `\` then a line break is TeX's `\ `: joined, the backslash stays and one space follows.
+        for ((text, joined) in listOf(
+            "\$\$\na \\\nb\n\$\$" to "\$\$a \\ b\$\$",
+            "\$\$\n\\text{a\\\nb}\n\$\$" to "\$\$\\text{a\\ b}\$\$",
+            "\$\$\r\na \\\r\nb\r\n\$\$" to "\$\$a \\ b\$\$",
+            "\$\$\r\n\\text{a\\\r\nb}\r\n\$\$" to "\$\$\\text{a\\ b}\$\$",
+        )) {
+            assertEquals(text, joined, MathDetect.joinLines(text))
+            val tex = joined.removePrefix("\$\$").removeSuffix("\$\$")
+            assertTrue("$tex is shown as its source", !MathParse.hasUnknown(MathParse.parse(tex)))
+        }
+    }
+
+    @Test
     fun displayMathsInAParagraphStandsOnItsOwn() {
         assertEquals(
             listOf(Part.Words("We get"), Part.Formula("a+b", "\$\$a+b\$\$"), Part.Words("here.")),
