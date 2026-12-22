@@ -9034,9 +9034,15 @@ impl Workspace {
         }) else {
             return;
         };
-        let Some(run) = crate::pr_card::rerun_id(&card) else {
+        let runs = crate::pr_card::rerun_runs(&card);
+        if runs.is_empty() {
             return;
-        };
+        }
+        let args: Vec<Vec<String>> = runs
+            .iter()
+            .map(|run| crate::pr_card::rerun_args(&card, *run))
+            .collect();
+        let pr = card.kind == crate::pr_card::Kind::Pr;
         let dir = PathBuf::from(&card.repo_dir);
         let tid = id.to_string();
         let row = row.to_string();
@@ -9045,12 +9051,22 @@ impl Workspace {
                 .background_executor()
                 .spawn(async move {
                     let gh = trek_core::detect::which("gh")?;
-                    trek_core::procs::command(gh)
-                        .env("PATH", trek_core::detect::login_path())
-                        .current_dir(dir)
-                        .args(["run", "rerun", &run.to_string(), "--failed"])
-                        .output()
-                        .ok()
+                    // Each run in turn; the first GitHub refuses is the one said.
+                    let mut last = None;
+                    for args in args {
+                        let out = trek_core::procs::command(&gh)
+                            .env("PATH", trek_core::detect::login_path())
+                            .current_dir(&dir)
+                            .args(args)
+                            .output()
+                            .ok()?;
+                        let failed = !out.status.success();
+                        last = Some(out);
+                        if failed {
+                            break;
+                        }
+                    }
+                    last
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -9066,7 +9082,9 @@ impl Workspace {
                     return;
                 };
                 crate::pr_card::edit(live, ix, |c| {
-                    if ok {
+                    if ok && pr {
+                        crate::pr_card::rerun_queued(c);
+                    } else if ok {
                         crate::pr_card::rerun_started(c);
                     } else {
                         let why = out

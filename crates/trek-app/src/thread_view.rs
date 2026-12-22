@@ -4113,7 +4113,7 @@ impl ThreadView {
                 });
                 let rerun = match elsewhere {
                     true => offers(trek_remote::CardActionKind::Rerun),
-                    false => crate::pr_card::rerun_id(&card).is_some(),
+                    false => !crate::pr_card::rerun_runs(&card).is_empty(),
                 };
                 let rerun = rerun.then(|| {
                     let (ws, thread, row) = (ws.clone(), thread.clone(), row.clone());
