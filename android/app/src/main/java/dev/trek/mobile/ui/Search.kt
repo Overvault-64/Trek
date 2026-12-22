@@ -168,10 +168,11 @@ fun SearchScreen(model: AppModel, onOpen: (String) -> Unit) {
             }
             items(rows, key = { it.first.key }) { (row, hit) ->
                 Column {
-                    ThreadRow(row, onClick = {
+                    val host = ui.hosts.firstOrNull { it.hostId == row.hostId }
+                    ThreadRow(row, Modifier.clickable {
                         model.keepRow(row.hostId, row.thread)
                         onOpen(row.key)
-                    }, machine = machines[row.hostId])
+                    }, machine = machines[row.hostId], kind = host?.kind ?: dev.trek.mobile.model.MachineKind.UNKNOWN)
                     HitLine(row, hit, ui.threads)
                 }
             }

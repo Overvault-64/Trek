@@ -47,6 +47,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -79,7 +80,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarVisuals
 import dev.trek.mobile.R
+import dev.trek.mobile.model.HostUi
+import dev.trek.mobile.model.MachineNames
+import dev.trek.mobile.model.Toast
+import dev.trek.mobile.net.ConnectionState
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 
@@ -276,10 +286,11 @@ val NewThreadRoom = 50.dp + 10.dp
 /**
  * The glass pill over the tab bar on every tab, as on the iPhone: start a new thread, a hand
  * with how many threads wait on the user (one opens it; more, a list to pick from), and how many
- * agents are at work.
+ * agents are at work, or which computer can't be reached: beacons for work the phone can no longer
+ * see would claim more than it knows.
  */
 @Composable
-fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () -> Unit, onOpen: (String) -> Unit) {
+fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?, onClick: () -> Unit, onOpen: (String) -> Unit) {
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
     var choosing by remember { mutableStateOf(false) }
@@ -314,7 +325,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () 
                     .testTag("waiting"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(painterResource(R.drawable.lucide_hand), null, tint = c.ember, modifier = Modifier.size(16.dp))
+                Icon(painterResource(R.drawable.lucide_hand_fill), null, tint = c.emberInk, modifier = Modifier.size(16.dp))
                 Text("${waiting.size}", style = TrekType.inter(13f, FontWeight.SemiBold), color = c.emberInk, modifier = Modifier.clearAndSetSemantics {})
             }
             DropdownMenu(choosing, onDismissRequest = { choosing = false }, containerColor = c.raised) {
@@ -335,15 +346,38 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () 
                 }
             }
         }
-        if (working > 0) {
+        if (away != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.widthIn(max = 170.dp).padding(start = 6.dp, end = 16.dp).semantics(mergeDescendants = true) {}.testTag("away"),
+            ) {
+                Icon(painterResource(if (away.notLetIn) R.drawable.lucide_message_circle_question else R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(15.dp))
+                Text(away.words, style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else if (working > 0) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 6.dp, end = 16.dp).semantics(mergeDescendants = true) { contentDescription = "$working working" },
             ) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(c.working))
+                Breathing(c.working, Modifier.size(6.dp))
                 Text("$working working", style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, modifier = Modifier.clearAndSetSemantics {})
             }
         } else Spacer(Modifier.width(10.dp))
+    }
+}
+
+/** The computers that can't be reached, in the pill's words. */
+data class Away(val words: String, val notLetIn: Boolean)
+
+/** "Can't reach MacBook Pro", "Not let in yet" by one that answers, or how many are offline. */
+fun awayWords(hosts: List<HostUi>): Away? {
+    val away = hosts.filter { !it.connected && it.state != ConnectionState.Stopped }
+    val one = away.singleOrNull()
+    return when {
+        away.isEmpty() -> null
+        one == null -> Away("${away.size} machines offline", away.all { it.notLetIn })
+        one.notLetIn -> Away("Not let in yet", true)
+        else -> Away("Can't reach ${MachineNames.short(one.name)}", false)
     }
 }
 
@@ -351,21 +385,44 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () 
 private val Badge = Color(0xFFFF3B30)
 
 /**
- * Trek's toast: glass, near the top, an icon in the done or failed colour and a line or two of
- * words. Every notice in this app says something went wrong, so it carries the failed mark.
+ * Trek's toast: glass, under the bar at the top, an icon in the done or failed colour and a line
+ * or two of words.
  */
 @Composable
 fun BoxScope.Toasts(host: SnackbarHostState) {
     SnackbarHost(
         host,
-        Modifier.align(Alignment.TopCenter).padding(WindowInsets.statusBars.asPaddingValues()).padding(top = 4.dp, start = 24.dp, end = 24.dp),
+        Modifier.align(Alignment.TopCenter).padding(WindowInsets.statusBars.asPaddingValues()).padding(top = BarHeight + 4.dp, start = 24.dp, end = 24.dp),
     ) { data ->
         Row(
             Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 11.dp).testTag("toast"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(painterResource(R.drawable.lucide_circle_alert), null, tint = Trek.colors.failed, modifier = Modifier.size(18.dp))
+            val failed = (data.visuals as? ToastVisuals)?.toast?.isError ?: true
+            Icon(
+                painterResource(if (failed) R.drawable.lucide_circle_alert else R.drawable.lucide_circle_check), null,
+                tint = if (failed) Trek.colors.failed else Trek.colors.done, modifier = Modifier.size(18.dp),
+            )
             Text(data.visuals.message, style = TrekType.inter(15f, FontWeight.Medium), color = Trek.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private class ToastVisuals(val toast: Toast) : SnackbarVisuals {
+    override val message get() = toast.text
+    override val actionLabel: String? = null
+    override val withDismissAction = false
+    override val duration = SnackbarDuration.Indefinite
+}
+
+/** Shows each notice for its time; a newer one takes the older one's place at once. */
+@Composable
+fun CollectToasts(notices: Flow<Toast>, host: SnackbarHostState) {
+    val view = LocalView.current
+    LaunchedEffect(notices) {
+        notices.collectLatest { t ->
+            if (t.isError) Haptics.reject(view)
+            withTimeoutOrNull(t.ms) { host.showSnackbar(ToastVisuals(t)) }
         }
     }
 }

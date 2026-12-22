@@ -29,8 +29,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.ThreadGroups
 import dev.trek.mobile.model.ThreadSections
-import dev.trek.mobile.proto.RunState
 
 /**
  * The app's screens: a stack over the five tabs, as on the iPhone. A screen that isn't one of
@@ -114,15 +114,16 @@ fun TrekRoot(model: AppModel) {
         Screen.Home -> if (welcome) {
             WelcomeScreen(onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads })
         } else {
-            val waiting = remember(ui.threads) { ThreadSections.of(ui.threads).needsYou }
+            val listed = remember(ui.threads) { ThreadSections.listed(ui.threads) }
+            val waiting = remember(listed) { ThreadGroups.waitingOnYou(listed) }
             val needsYou = waiting.size
-            val working = remember(ui.threads) { ui.threads.count { it.thread.runState == RunState.WORKING } }
+            val working = remember(listed) { ThreadGroups.workingCount(listed) }
             Box(Modifier.fillMaxSize()) {
                 tabStates.SaveableStateProvider(tab.name) {
                     when (tab) {
                         Tab.Threads -> HomeScreen(
-                            ui, model.notices, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake,
-                            usage = { UsageButton(model) },
+                            ui, model, onOpen = { push(Screen.Thread(it)) }, onNewThread = { push(Screen.NewThread) },
+                            onPairAgain = { push(Screen.Scan) },
                         )
                         Tab.Basecamp -> BasecampScreen(model, onOpen = { push(Screen.Thread(it)) }, onNewThread = { push(Screen.NewThread) }, nav = nav)
                         Tab.Notes -> NotesScreen(model, onOpen = { h, n -> push(Screen.Note(h, n)) })
@@ -132,7 +133,7 @@ fun TrekRoot(model: AppModel) {
                 }
                 BottomFade(TabBarRoom + NewThreadRoom)
                 TabBar(tab, needsYou, onTab = { tab = it })
-                NewThreadPill(working, waiting, onClick = { push(Screen.NewThread) }, onOpen = { push(Screen.Thread(it)) })
+                NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { push(Screen.NewThread) }, onOpen = { push(Screen.Thread(it)) })
             }
         }
         Screen.Scan -> ScanScreen(

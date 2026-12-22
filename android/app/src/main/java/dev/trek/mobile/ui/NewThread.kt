@@ -79,7 +79,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
     val c = Trek.colors
     val view = LocalView.current
     val snack = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) { model.notices.collect { snack.showSnackbar(it) } }
+    CollectToasts(model.notices, snack)
 
     val hosts = ui.hosts
     var hostId by rememberSaveable { mutableStateOf<String?>(null) }

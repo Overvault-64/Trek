@@ -1,5 +1,6 @@
 package dev.trek.mobile.demo
 
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.ChangedFile
@@ -184,6 +185,15 @@ internal class DemoData(val now: Long) {
                 branch = "main", ago = 60 * 30, add = 18, del = 22),
             t("t-onboarding", "Onboarding copy pass", "p-field", "acp:cursor", "composer-2", "idle", section = "settled",
                 branch = "main", ago = 60 * 24 * 4, add = 40, del = 37),
+            // Failed, then settled: history, not something waiting on the user.
+            t("t-crash", "A crash report too long to send", "p-trek", "codex", "gpt-6-astra", "failed",
+                needs = Needs("failed", "Client error: Protocol error (invalid_argument)"), section = "settled", branch = "main", ago = 60 * 20),
+            t("t-study-ratios", "Learn · Ratios and rates", "", "claude-code", "claude-opus-5-5", "idle", section = "settled", branch = null, ago = 60 * 5),
+            t("t-study-verbs", "Quiz · French irregular verbs", "", "codex", "gpt-6-astra", "idle", section = "settled", branch = null, ago = 60 * 24 * 2),
+            t("t-glass", "Try the Liquid Glass tab bar", "p-field", "claude-code", "claude-sonnet-5-5", "idle", section = "snoozed",
+                branch = "main", ago = 50, add = 12, del = 4).copy(
+                snoozed_until = Clock.tomorrowMorning(java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())).toInstant().toEpochMilli(),
+            ),
         )
 
         // Needs approval

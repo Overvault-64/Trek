@@ -101,7 +101,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
             model.closeThread(key)
         }
     }
-    LaunchedEffect(Unit) { model.notices.collect { snack.showSnackbar(it) } }
+    CollectToasts(model.notices, snack)
     val agent = row?.thread?.agent?.name?.ifEmpty { null } ?: "The agent"
     // A sub-agent's request is read from its own transcript and answered here, as on the computer.
     val host = ui.hosts.firstOrNull { it.hostId == row?.hostId }

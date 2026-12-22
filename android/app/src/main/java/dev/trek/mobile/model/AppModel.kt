@@ -24,6 +24,9 @@ import dev.trek.mobile.store.answeredAt
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.Feature
+import dev.trek.mobile.proto.HomeMessage
+import dev.trek.mobile.proto.MachineInfoReply
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -59,7 +62,13 @@ data class HostUi(
     val defaultAgent: String? = null,
     val defaultModel: String? = null,
     val followUp: String? = null,
+    /** What it is ("macos", "windows", "linux"), once it has said. */
+    val platform: String? = null,
 ) {
+    val kind: MachineKind get() = MachineKind.of(platform)
+    val connected: Boolean get() = state is ConnectionState.Connected
+    /** It answers, but its owner hasn't let this phone in yet. */
+    val notLetIn: Boolean get() = state is ConnectionState.Refused
     val encrypted: Boolean get() = transport.isEncrypted
     val fingerprintShort: String? get() = (transport as? Transport.Tls)?.pin?.short
 }
@@ -123,10 +132,10 @@ class AppModel(
     /** Hooks other parts of the app (notifications, the thread screen) listen on. */
     val messageListeners = java.util.concurrent.CopyOnWriteArrayList<(hostId: String, ServerMessage) -> Unit>()
 
-    /** Short messages for the screen in front ("Not sent", the computer's refusal). */
+    /** Short messages for the screen in front ("Settled", "Not sent", the computer's refusal). */
     // Held until a screen shows them: one that comes while no screen listens isn't lost.
-    private val _notices = Channel<String>(16, BufferOverflow.DROP_OLDEST)
-    val notices: Flow<String> = _notices.receiveAsFlow()
+    private val _notices = Channel<Toast>(16, BufferOverflow.DROP_OLDEST)
+    val notices: Flow<Toast> = _notices.receiveAsFlow()
 
     private val open = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<ThreadUi>>()
 
@@ -308,7 +317,7 @@ class AppModel(
         }
     }
 
-    private fun patchRow(key: String, change: (ThreadSummary) -> ThreadSummary) = _ui.update { s ->
+    internal fun patchRow(key: String, change: (ThreadSummary) -> ThreadSummary) = _ui.update { s ->
         s.copy(
             threads = s.threads.map { if (it.key == key) it.copy(thread = change(it.thread)) else it },
             unlisted = s.unlisted[key]?.let { s.unlisted + (key to it.copy(thread = change(it.thread))) } ?: s.unlisted,
@@ -420,8 +429,16 @@ class AppModel(
         }
     }
 
-    fun notice(text: String) {
-        _notices.trySend(text)
+    fun notice(text: String, isError: Boolean = true) {
+        _notices.trySend(Toast(text, isError))
+    }
+
+    /** What the thread list's rows can do. */
+    val actions = ThreadActions(this)
+
+    /** Runs in the app's own scope: it goes on when the screen that asked has gone. */
+    internal fun later(work: suspend () -> Unit) {
+        scope.launch { work() }
     }
 
     private fun split(key: String): Pair<String, String>? {
@@ -468,6 +485,7 @@ class AppModel(
                 setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
                 resubscribe(hostId)
                 loadSettings(hostId)
+                loadPlatform(hostId)
             }
             override fun onMessage(message: ServerMessage) {
                 if (current()) received(hostId, message)
@@ -522,6 +540,7 @@ class AppModel(
                     setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
                     resubscribe(hostId)
                     loadSettings(hostId)
+                loadPlatform(hostId)
                 }
                 override fun onMessage(message: ServerMessage) {
                     if (current()) received(hostId, message)
@@ -547,6 +566,17 @@ class AppModel(
                     )
                 }
             }
+        }
+    }
+
+    /** What the computer is: its threads are marked with it when several are paired. */
+    private fun loadPlatform(hostId: String) {
+        val conn = connections[hostId] ?: return
+        if (_ui.value.hosts.firstOrNull { it.hostId == hostId }?.features?.contains(Feature.MACHINES) != true) return
+        scope.launch {
+            val reply = runCatching { conn.request(HomeMessage.MachineInfo, 20_000) }.getOrNull() as? ServerMessage.Reply ?: return@launch
+            val platform = runCatching { reply.read<MachineInfoReply>().platform }.getOrNull()?.ifEmpty { null } ?: return@launch
+            if (connections[hostId] === conn) setHost(hostId) { it.copy(platform = platform) }
         }
     }
 
