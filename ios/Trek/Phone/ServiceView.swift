@@ -137,12 +137,17 @@ struct ServiceView: View {
                     }
                 }
             }
-            if !a.signedIn, !a.ended {
-                Toggle("Sync with iCloud Keychain", systemImage: "icloud",
-                       isOn: Binding(get: { PhoneKeys.isSynced(a.name) }, set: { PhoneKeys.setSynced($0, for: a.name) }))
+            // OpenRouter's sign-in gives an ordinary key of the user's.
+            if !a.signedIn || provider.id == "openrouter", !a.ended {
+                if PhoneKeys.canSync(a.name) {
+                    Toggle("Sync with iCloud Keychain", systemImage: "icloud",
+                           isOn: Binding(get: { PhoneKeys.isSynced(a.name) }, set: { PhoneKeys.setSynced($0, for: a.name) }))
+                }
                 Button("Replace \(noun.capitalized)…", systemImage: "key") { replace(a) }
             }
-            if a.signedIn, !a.ended { Button("Sign In Again", systemImage: "person.crop.circle") { signIn(a.name) } }
+            if provider.signsIn, !a.ended {
+                Button(a.signedIn ? "Sign In Again" : "Sign In Instead", systemImage: "person.crop.circle") { signIn(a.name) }
+            }
             Divider()
             Button(a.signedIn ? "Sign Out…" : "Remove…", systemImage: a.signedIn ? "rectangle.portrait.and.arrow.right" : "trash", role: .destructive) { removing = a }
         }
@@ -207,7 +212,7 @@ struct ServiceView: View {
                     .onSubmit(save)
                     .accessibilityIdentifier("api-key")
                     .id(Self.form)
-                Toggle("Sync with iCloud Keychain", isOn: $sync)
+                if replacing.map(PhoneKeys.canSync) ?? true { Toggle("Sync with iCloud Keychain", isOn: $sync) }
                 Button("Save \(noun)", action: save)
                     .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
                 if saveFailed {

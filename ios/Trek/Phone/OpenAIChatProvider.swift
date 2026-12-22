@@ -99,7 +99,11 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
             let task = Task {
                 do {
                     var me = self
-                    if let renewed, let key = try await renewed(nil) { me.key = key }
+                    if let renewed {
+                        // None: signed out, or removed, since the turn began.
+                        guard let key = try await renewed(nil) else { throw SignIns.endedWords(provider.id) }
+                        me.key = key
+                    }
                     var again = renewed != nil
                     var offered = tools
                     var bytes: URLSession.AsyncBytes

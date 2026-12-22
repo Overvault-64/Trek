@@ -63,18 +63,21 @@ final class PhoneAccountBook {
 
     // MARK: Adding
 
-    /// Signs in to `p` in its own page, on the account `name` again or (nil) on one more. For one
-    /// more the page opens with nobody signed in, so it isn't the first one again. Answers with
-    /// the account signed in to; nil when none was.
+    /// Whether a service's page opens with nobody signed in: for one more account, so it isn't the
+    /// first one again, and where there are several, so it isn't whichever the browser knows.
+    static func fresh(_ accounts: Int, again: Bool) -> Bool { accounts > (again ? 1 : 0) }
+
+    /// Signs in to `p` in its own page, on the account `name` again or (nil) on one more. Answers
+    /// with the account signed in to; nil when none was.
     @discardableResult
     func signIn(_ p: PhoneProviderInfo, again name: String? = nil, label: String = "", web: WebAuthenticationSession) async -> String? {
         guard signingIn == nil else { return nil }
         signingIn = p.id
         notes[p.id] = nil
         defer { signingIn = nil }
-        let fresh = name == nil && !of(p.id).isEmpty
+        let fresh = Self.fresh(of(p.id).count, again: name != nil)
         do {
-            let done: String
+            let done: SignIns.Kept
             if let service = SignIns.service(p.id) {
                 var attempt = try SignInAttempt(service)
                 let callback = try await LoopbackSignIn.run(web: web, fresh: fresh, path: SignInAttempt.callbackPath, state: attempt.state) { port in
@@ -85,9 +88,10 @@ final class PhoneAccountBook {
             } else {
                 done = try await openRouter(again: name, fresh: fresh, web: web)
             }
+            kept(done, at: p, again: name)
             // Its models and usage are read on the page it's shown on.
-            Task { await added(done, label: label) }
-            return done
+            Task { await added(done.name, label: label) }
+            return done.name
         } catch is CancellationError {
             // Closed by the user: nothing to say.
         } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
@@ -97,16 +101,41 @@ final class PhoneAccountBook {
         return nil
     }
 
+    /// Says it when the account that came back isn't the one asked for, and ends the sign-in that
+    /// was there before.
+    func kept(_ k: SignIns.Kept, at p: PhoneProviderInfo, again: String?) {
+        let before = Set(all.map(\.name))
+        reload()
+        if k.other, let now = all.first(where: { $0.name == k.name }) {
+            let asked = all.first { $0.name == again }.map(title) ?? p.name
+            say(p.id, "You signed in to \(title(now)), so that account was \(before.contains(k.name) ? "signed in to again" : "added"). \(asked) is as it was.")
+        }
+        if again == nil, before.contains(k.name), let now = all.first(where: { $0.name == k.name }) {
+            say(p.id, "\(title(now)) was here already, so it was signed in to again.")
+        }
+        if k.pasted { say(p.id, "The earlier \(p.noun) stays in your \(p.name) account until you delete it there.") }
+        guard k.old != nil else { return }
+        Task {
+            let ended = await SignIns.revoke(k.old, provider: p.id, session: session)
+            guard ended != true, ["openrouter", "nanogpt"].contains(p.id) else { return }
+            say(p.id, "The earlier key stays in your \(p.name) account until you delete it there.")
+        }
+    }
+
+    /// What else the user can do or should know, after anything said already.
+    private func say(_ provider: String, _ words: String) {
+        let all = [advice[provider].flatMap { notes[provider] == $0 ? $0 : nil }, words].compactMap { $0 }.joined(separator: " ")
+        notes[provider] = all
+        advice[provider] = all
+    }
+
     /// OpenRouter's page hands over a key of the user's own, through Trek's site.
-    private func openRouter(again name: String?, fresh: Bool, web: WebAuthenticationSession) async throws -> String {
+    private func openRouter(again name: String?, fresh: Bool, web: WebAuthenticationSession) async throws -> SignIns.Kept {
         let request = try OpenRouterSignIn.begin()
         let callback = try await web.authenticate(using: request.url, callbackURLScheme: OpenRouterSignIn.callbackScheme,
                                                   preferredBrowserSession: fresh ? .ephemeral : nil)
         let code = try OpenRouterSignIn.code(from: callback, state: request.state).get()
-        let key = try await OpenRouterSignIn.key(code: code, verifier: request.verifier, session: session)
-        let name = name ?? AccountKey.next(for: "openrouter", taken: Set(of("openrouter").map(\.name)))
-        guard PhoneKeys.save(key, for: name) else { throw PhoneProviderError(message: "The Keychain didn't take the key. Try again.") }
-        return name
+        return try SignIns.keep(await OpenRouterSignIn.key(code: code, verifier: request.verifier, session: session), provider: "openrouter", again: name)
     }
 
     /// Keeps a pasted key: on the account `name`, on the one that already has that very key, or as
@@ -116,9 +145,23 @@ final class PhoneAccountBook {
         guard !key.isEmpty else { return nil }
         let mine = of(p.id).map(\.name)
         let place = name ?? mine.first { PhoneKeys.key($0) == key } ?? AccountKey.next(for: p.id, taken: Set(mine))
-        guard PhoneKeys.save(key, for: place, synced: synced) else { return nil }
-        SignIns.replaced(byKeyIn: place)
+        // The very key a sign-in gave is still that sign-in.
+        var old: SignInRecord?
+        let saved = SignIns.whole {
+            old = SignIns.record(place).flatMap { $0.token == key ? nil : $0 }
+            guard PhoneKeys.save(key, for: place, synced: synced) else { return false }
+            if old != nil { SignIns.forget(place) }
+            return true
+        }
+        guard saved else { return nil }
         notes[p.id] = nil
+        if let old {
+            Task {
+                guard old.live, await SignIns.revoke(old, provider: p.id, session: session) != true else { return }
+                say(p.id, SignIns.service(p.id) == nil || p.id == "nanogpt" ? "The earlier key stays in your \(p.name) account until you delete it there."
+                    : "To end the earlier sign-in at \(p.name) too, remove Trek in your account there.")
+            }
+        }
         Task { await added(place, label: label) }
         return place
     }
@@ -187,8 +230,12 @@ final class PhoneAccountBook {
     /// too, after it's gone from here.
     func remove(_ a: PhoneAccount) async {
         await SignInTokens.shared.settled(a.name)
-        let record = SignIns.record(a.name)
-        guard SignIns.forget(a.name), PhoneKeys.remove(a.name) else {
+        var record: SignInRecord?
+        let gone = SignIns.whole {
+            record = SignIns.record(a.name)
+            return SignIns.forget(a.name) && (record == nil ? PhoneKeys.remove(a.name) : SignIns.dropKey(a.name))
+        }
+        guard gone else {
             notes[a.provider] = "The Keychain kept \(title(a)). Try again."
             return
         }
@@ -201,13 +248,8 @@ final class PhoneAccountBook {
         checks[a.name] = nil
         notes[a.provider] = nil
         announce(a.name)
-        guard let record, record.ended != true, let service = SignIns.service(a.provider) else { return }
-        let done = BackgroundWork.begin("\(service.name) sign-out")
-        defer { done() }
-        if await !service.revoke(record, session: session) {
-            let words = "Signed out on this \(ThisDevice.noun). To end it at \(service.name) too, remove Trek in your account there."
-            notes[a.provider] = words
-            advice[a.provider] = words
+        if await SignIns.revoke(record, provider: a.provider, session: session) == false, let service = SignIns.service(a.provider) {
+            say(a.provider, "Signed out on this \(ThisDevice.noun). To end it at \(service.name) too, remove Trek in your account there.")
         }
     }
 

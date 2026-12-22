@@ -131,8 +131,7 @@ final class PhoneHost: Backend {
         limitsObserver = nil
     }
 
-    /// Threads from before ChatGPT could have several accounts stay on the one they've been on, and
-    /// those of an account signed in to anew go on with it.
+    /// Threads from before ChatGPT could have several accounts stay on the one they've been on.
     private func pinAccounts() {
         var now: [String: String] = [:]
         for (tid, t) in threads where PhoneAgents.isChatGPT(t.summary.agent.key) {
@@ -490,8 +489,7 @@ final class PhoneHost: Backend {
             let words = switch AccountKey.base(agentKey) {
             case PhoneAgents.onDevice: "Apple Intelligence isn't available on this \(ThisDevice.noun) right now."
             case PhoneAgents.local: "No local model is ready on this \(ThisDevice.noun). Download one in Settings › \(ThisDevice.name)."
-            case PhoneAgents.chatGPT: ChatGPTService.signedOut.message
-            default: "\(t.summary.agent.name) isn't set up on this \(ThisDevice.noun) any more. Add it again in Settings › \(ThisDevice.name)."
+            default: gone(agentKey, t.summary.agent.name)
             }
             appendItem(tid, .error(words))
             settle(tid, failed: true)
@@ -515,6 +513,18 @@ final class PhoneHost: Backend {
         }
     }
 
+    /// Why a thread's account answers nothing: signed out, or not here any more. Another one of the
+    /// same service is never used in its place: the user picks it.
+    private func gone(_ agent: String, _ name: String) -> String {
+        if PhoneAgents.signedOut(agent) {
+            return PhoneAgents.isChatGPT(agent) ? ChatGPTService.signedOut.message : SignIns.endedWords(AccountKey.base(String(agent.dropFirst(7)))).message
+        }
+        guard agents().contains(where: { AccountKey.base($0.key) == AccountKey.base(agent) }) else {
+            return "\(name) isn't set up on this \(ThisDevice.noun) any more. Add it again in Settings › \(ThisDevice.name)."
+        }
+        return "The \(name) account this thread was on isn't on this \(ThisDevice.noun) any more. Pick another in the model menu to carry on."
+    }
+
     /// A turn: the provider answers; when it calls tools they run and it answers again with what
     /// they said, until it answers without calling any (or `maxRounds`).
     private func run(_ tid: String, agent: String, provider: PhoneProvider, model: String, effort: String?, messages: [PhoneMessage], tools: [PhoneToolSpec], started: Date) async {
@@ -527,6 +537,11 @@ final class PhoneHost: Backend {
         var capped = false
         rounds: while true {
             rounds += 1
+            // Its account was signed out or removed as tools ran: nothing more is asked with it.
+            if rounds > 1, self.provider(agent) == nil {
+                failure = gone(agent, threads[tid]?.summary.agent.name ?? "This model")
+                break
+            }
             // After the last round of tools, one more answer with none to call: it reads what
             // they said.
             let final = rounds > Self.maxRounds

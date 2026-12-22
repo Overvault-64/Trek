@@ -6,8 +6,8 @@ import Foundation
 // moves it.
 
 /// How an account is told from another of the same service: after a `#`, in the agent's key and in
-/// the name its key, token and model list are kept under. The first has none, so what was saved
-/// before there could be several is the first account as it stands.
+/// the name its key, token and model list are kept under. One saved before there could be several
+/// has none and stays as it is; no other is ever given its name.
 nonisolated enum AccountKey {
     static let mark: Character = "#"
 
@@ -21,10 +21,10 @@ nonisolated enum AccountKey {
         key.firstIndex(of: mark).map { String(key[key.index(after: $0)...]) }
     }
 
-    /// The name for one more account of `provider`: the plain one while it's free, else a new slot
-    /// (made from the time, so names sort oldest first).
+    /// The name for one more account of `provider`: a slot nobody had (made from the time, so names
+    /// sort oldest first). Not the plain name when it's free: an account removed from here, or
+    /// another device's synced key, had that one, and its threads aren't this account's.
     static func next(for provider: String, taken: Set<String>, now: Date = Date()) -> String {
-        guard taken.contains(where: { base($0) == provider }) else { return provider }
         let time = String(Int(now.timeIntervalSince1970 * 1000), radix: 36)
         while true {
             let name = "\(provider)\(mark)\(time)\(String(Int.random(in: 36 ..< 1296), radix: 36))"
@@ -50,15 +50,14 @@ nonisolated struct PhoneAccount: Identifiable, Hashable, Sendable {
     var id: String { name }
     var agentKey: String { "direct:\(name)" }
 
-    /// As lists show it. One nobody named is "Default", then "Account 2" and on, as on the
-    /// computer.
+    /// As lists show it. One nobody named is called by its service, and its number where there
+    /// are several: "MiniMax", "MiniMax 2".
     func title(among all: [PhoneAccount]) -> String {
         if let label { return label }
         if let who { return who }
-        guard all.count > 1, let i = all.sorted(by: { $0.name < $1.name }).firstIndex(where: { $0.name == name }) else {
-            return signedIn ? "Signed in" : "Your key"
-        }
-        return i == 0 ? "Default" : "Account \(i + 1)"
+        let service = PhoneCatalog.provider(provider)?.name ?? provider
+        guard all.count > 1, let i = all.sorted(by: { $0.name < $1.name }).firstIndex(where: { $0.name == name }) else { return service }
+        return "\(service) \(i + 1)"
     }
 
     // MARK: Which there are

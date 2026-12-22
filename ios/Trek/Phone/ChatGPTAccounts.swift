@@ -182,10 +182,10 @@ extension PhoneAgents {
 
     /// `agent` with its account said, where it isn't: a thread doesn't change plans because
     /// another account was chosen for new ones, nor because the one it's on has to be signed in
-    /// to again. One signed in to anew under another client id is still the same account.
+    /// to again.
     nonisolated static func pinned(_ agent: String, _ vault: ChatGPTVault = ChatGPTVault()) -> String {
         guard isChatGPT(agent) else { return agent }
-        return AccountKey.slot(agent).map { chatGPT(vault.current($0)) } ?? vault.chosen().map(chatGPT) ?? agent
+        return AccountKey.slot(agent) != nil ? agent : vault.chosen().map(chatGPT) ?? agent
     }
 
     /// An agent for each account that can run, the one in use first.

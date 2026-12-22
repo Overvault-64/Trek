@@ -145,6 +145,15 @@ nonisolated enum PhoneAgents {
     /// Whether `agent` is a ChatGPT plan on this phone, whichever account's.
     static func isChatGPT(_ agent: String?) -> Bool { agent.map(AccountKey.base) == chatGPT }
 
+    /// Whether `agent`'s account is on this phone and has to be signed in to again.
+    static func signedOut(_ agent: String) -> Bool {
+        if isChatGPT(agent) {
+            let vault = ChatGPTVault()
+            return AccountKey.slot(agent).map { vault.account($0) != nil } ?? true
+        }
+        return PhoneCatalog.provider(agent: agent) != nil && SignIns.record(String(agent.dropFirst(7)))?.ended == true
+    }
+
     /// What answers for `agent`.
     static func provider(for agent: String) -> PhoneProvider? {
         if isChatGPT(agent) { return chatGPTProvider(agent) }

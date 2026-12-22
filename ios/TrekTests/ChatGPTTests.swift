@@ -188,6 +188,28 @@ struct ChatGPTTests {
         vault.forget("issued")
     }
 
+    /// One login, two workspaces: OpenAI's answer doesn't say which one an account is.
+    @Test func aRemovedAccountsThreadsGoToNoOtherAccountOfTheSameLogin() async throws {
+        let host = Self.place(), vault = Self.vault(), issuer = try Issuer(), service = Self.service(host, vault), keys = String(decoding: issuer.keys, as: UTF8.self)
+        let work = Self.account(id: "work"), own = Self.account(id: "own")
+        for a in [work, own] { vault.save(a) }
+        vault.setActive(work.id)
+        let thread = PhoneAgents.pinned(PhoneAgents.chatGPT, vault)
+        #expect(thread == PhoneAgents.chatGPT("work"))
+        vault.forget(work.id)
+        // The one that stayed, signed in to again; then one more of that login.
+        for (known, client) in [(own, "own"), (nil, "third")] as [(ChatGPTAccount?, String)] {
+            let attempt = try { var a = try ChatGPTSignIn(account: known, pending: nil, hostID: "x"); a.redirect = ChatGPTSignIn.redirect(port: 9); return a }()
+            let token = try issuer.token(Self.claims(["aud": client, "nonce": attempt.nonce], issuer: "https://\(host)"))
+            let answer = Self.json(["access_token": Self.made("access"), "id_token": token, "expires_in": 3600, "scope": ChatGPTSignIn.scopes.joined(separator: " ")])
+            StubWeb.on(host) { req, web in web.respond(body: req.url?.path() == "/jwks" ? keys : answer) }
+            let a = try await service.finish(attempt, callback: URL(string: "\(attempt.redirect)?code=c&state=\(attempt.state)&client_id=\(client)")!)
+            #expect(a.id == client && a.subject == work.subject && a.ready)
+            #expect(PhoneAgents.pinned(thread, vault) == thread, "\(client)")
+        }
+        for a in vault.accounts() { vault.forget(a.id) }
+    }
+
     @Test func aSignInWithoutPlanUseRunsNothing() {
         let v = Self.vault(), a = Self.account(plan: false)
         v.save(a)

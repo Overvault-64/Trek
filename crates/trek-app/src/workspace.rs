@@ -2354,6 +2354,8 @@ pub struct Workspace {
     /// When each command Trek ran in a terminal for setup (an agent's install or sign-in) last
     /// ended, by the command's line: Settings stops saying "Installing…" at once.
     pub setup_ended: HashMap<String, std::time::Instant>,
+    /// Agents and accounts whose sign-in was handed to a terminal, and when (`sign_in`).
+    logins_opened: HashMap<String, std::time::Instant>,
     /// Agents (`install_hint` keys) whose install ended in a terminal, to say how it went once
     /// they've been looked for again.
     installs_awaited: Vec<&'static str>,
@@ -2530,6 +2532,8 @@ pub struct Workspace {
     pub acp_info: HashMap<String, Result<AcpInfo, String>>,
     /// ACP agents currently performing an authentication flow.
     pub authenticating_agents: HashSet<String>,
+    /// The attempt under way for each of those: its number, and what stops it.
+    acp_sign_ins: HashMap<String, (u64, tokio::task::AbortHandle)>,
     /// The ACP Registry and the agents being added from it (Settings › Agents › Add agent).
     pub added_agents: AddedAgents,
     /// Node.js being set up for an agent install that runs npm, or found missing by one.
@@ -3039,6 +3043,7 @@ impl Workspace {
             direct_models: trek_agents::load_all_cached_direct_models(),
             direct_inflight: HashSet::new(),
             setup_ended: HashMap::new(),
+            logins_opened: HashMap::new(),
             installs_awaited: Vec::new(),
             login_watch: HashMap::new(),
             login_recheck: sign_in::RECHECK,
@@ -3138,6 +3143,7 @@ impl Workspace {
             grok_loading: false,
             acp_info: HashMap::new(),
             authenticating_agents: HashSet::new(),
+            acp_sign_ins: HashMap::new(),
             added_agents: AddedAgents::default(),
             node_setup: None,
             permission_ask: None,
@@ -11771,6 +11777,7 @@ impl Workspace {
 
     /// Authenticate an ACP agent (e.g. Google Antigravity, Devin, Cursor). Runs the agent's
     /// `authenticate` flow (browser OAuth or token exchange), updates `acp_info`, and notifies.
+    /// One that's under way for it is stopped: its page may have been closed, which nothing says.
     pub fn authenticate_acp_agent(
         &mut self,
         key: &str,
@@ -11783,15 +11790,27 @@ impl Workspace {
         let probe_id = key.strip_prefix("acp:").unwrap_or(key).to_string();
         let p_id = probe_id.clone();
         let (tx, rx) = async_channel::bounded(1);
-        trek_core::runtime().spawn(async move {
+        let running = trek_core::runtime().spawn(async move {
             let r = trek_agents::acp_authenticate(&p_id, method_id.as_deref())
                 .await
                 .map_err(|e| format!("{e:#}"));
             let _ = tx.send(r).await;
         });
+        let before = self.acp_sign_ins.remove(key);
+        let attempt = before.as_ref().map_or(0, |(n, _)| n + 1);
+        if let Some((_, stop)) = before {
+            stop.abort();
+        }
+        self.acp_sign_ins
+            .insert(key_str.clone(), (attempt, running.abort_handle()));
         let task = cx.spawn(async move |this, cx| {
             if let Ok(r) = rx.recv().await {
                 let _ = this.update(cx, |this, cx| {
+                    // Ended just as another was started in its place: that one says how it went.
+                    if this.acp_sign_ins.get(&key_str).map(|(n, _)| *n) != Some(attempt) {
+                        return;
+                    }
+                    this.acp_sign_ins.remove(&key_str);
                     this.authenticating_agents.remove(&key_str);
                     match &r {
                         Ok(info) => {

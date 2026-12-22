@@ -21,6 +21,14 @@ nonisolated struct SignInRecord: Codable, Equatable, Sendable {
     var client: String? = nil
     /// It ended: no token, and the row stays to sign in to again.
     var ended: Bool? = nil
+    /// Its renewal token was sent and no answer has come (`renewsOnce`): it isn't renewed with
+    /// again, and is kept only to end the sign-in with.
+    var spent: Bool? = nil
+
+    /// The service said whose it is.
+    var known: Bool { subject != nil || name != nil }
+    /// There's something of it left at the service to end.
+    var live: Bool { !token.isEmpty || refresh != nil }
 }
 
 /// What a renewal can end in besides a token.
@@ -40,6 +48,8 @@ nonisolated protocol SignInService: Sendable {
     /// Trades the code for a token and asks whose it is.
     func finish(_ attempt: SignInAttempt, code: String, session: URLSession) async throws -> SignInRecord
     func renew(_ record: SignInRecord, session: URLSession) async throws -> SignInRecord
+    /// Whether showing a renewal token a second time ends the sign-in.
+    var renewsOnce: Bool { get }
     /// Ends the sign-in at the service. False when it couldn't be, or it takes no such request
     /// (Hugging Face): then the user is told where to.
     func revoke(_ record: SignInRecord, session: URLSession) async -> Bool
@@ -51,6 +61,7 @@ nonisolated extension SignInService {
     func renew(_ record: SignInRecord, session: URLSession) async throws -> SignInRecord { throw SignInFailure.ended }
     func revoke(_ record: SignInRecord, session: URLSession) async -> Bool { false }
     func checks(_ callback: OAuthCallback) -> Bool { true }
+    var renewsOnce: Bool { false }
 
     var refused: PhoneProviderError { PhoneProviderError(message: "\(name) didn't accept the sign-in. Try again.") }
     func unanswered(_ status: Int) -> PhoneProviderError {
@@ -125,15 +136,58 @@ nonisolated enum SignIns {
         return box.remove(item)
     }
 
+    private static let turn = NSRecursiveLock()
+
+    /// A record and its key are looked at and changed in one go: a renewal that ends as the user
+    /// signs in again or out can't write over it.
+    static func whole<T>(_ body: () throws -> T) rethrows -> T { try turn.withLock(body) }
+
+    /// Puts `new` where `old` still is. False when something else is there by now.
+    static func replace(_ old: SignInRecord, with new: SignInRecord, _ name: String) throws -> Bool {
+        try whole {
+            guard record(name) == old else { return false }
+            guard write(new, name), new.token == old.token || PhoneKeys.renew(new.token, for: name) else {
+                throw PhoneProviderError(message: "The Keychain didn't take the renewed sign-in. Try again.")
+            }
+            return true
+        }
+    }
+
     /// Ends `attempt` with the callback it got and keeps the sign-in: on the account already here
     /// that it turned out to be, on `again` (the account being signed in to again), or as a new
     /// one. Answers with the account's name.
-    static func finish(_ attempt: SignInAttempt, callback: URL, again: String? = nil, session: URLSession = .accounts) async throws -> String {
+    static func finish(_ attempt: SignInAttempt, callback: URL, again: String? = nil, session: URLSession = .accounts) async throws -> Kept {
         let r = try await attempt.service.finish(attempt, code: attempt.code(callback), session: session)
-        return try keep(r, provider: attempt.service.id, again: again)
+        do {
+            return try keep(r, provider: attempt.service.id, again: again)
+        } catch {
+            _ = await attempt.service.revoke(r, session: session)
+            throw error
+        }
     }
 
-    static func keep(_ r: SignInRecord, provider: String, again: String? = nil) throws -> String {
+    /// Where a sign-in went.
+    struct Kept: Equatable, Sendable {
+        /// The account's name.
+        var name: String
+        /// Another account than the one that was to be signed in to again.
+        var other = false
+        /// The sign-in that was there before, to end at the service.
+        var old: SignInRecord? = nil
+        /// A key the user had pasted was there before.
+        var pasted = false
+    }
+
+    static func keep(_ r: SignInRecord, provider: String, again: String? = nil) throws -> Kept {
+        try whole { try put(r, provider: provider, again: again) }
+    }
+
+    private static func put(_ r: SignInRecord, provider: String, again: String?) throws -> Kept {
+        // An account whose owner is known isn't given a sign-in that may be somebody else's.
+        if let again, record(again)?.known == true, !r.known {
+            let name = PhoneCatalog.provider(provider)?.name ?? "The service"
+            throw PhoneProviderError(message: "\(name) didn't say whose account that is, so nothing was changed. Try again.")
+        }
         let taken = PhoneKeys.names().union(names()).filter { AccountKey.base($0) == provider }
         let same = taken.first { name in
             guard let old = record(name) else { return false }
@@ -146,26 +200,52 @@ nonisolated enum SignIns {
             return old.name != nil && r.name != nil && old.name != r.name
         } ?? false
         let name = same ?? (another ? nil : again) ?? AccountKey.next(for: provider, taken: taken)
-        guard write(r, name), PhoneKeys.save(r.token, for: name) else {
+        let old = record(name)
+        // A key of the user's own (OpenRouter's) that synced still does; a token is this device's,
+        // and takes no synced key's place on the others.
+        if service(provider) != nil { PhoneKeys.keepApart(name) }
+        let synced = PhoneKeys.isSynced(name), key = PhoneKeys.key(name)
+        guard write(r, name), PhoneKeys.save(r.token, for: name, synced: synced) else {
+            // As it was: what came is ended by whoever asked.
+            if let old { write(old, name) } else { forget(name) }
+            if let key, PhoneKeys.key(name) != key { PhoneKeys.save(key, for: name, synced: synced) }
             throw PhoneProviderError(message: "The Keychain didn't take the sign-in. Try again.")
         }
-        return name
+        return Kept(name: name, other: again != nil && name != again, old: old.flatMap { $0.live && $0.token != r.token ? $0 : nil },
+                    pasted: old == nil && key != nil && key != r.token)
     }
 
-    /// A key pasted in an account's place: it's no longer that sign-in.
-    static func replaced(byKeyIn name: String) { forget(name) }
+    /// Ends `old`, which isn't used here any more, at its service. Nil when there's nothing to
+    /// end or no way to ask; false when it couldn't be.
+    static func revoke(_ old: SignInRecord?, provider: String, session: URLSession) async -> Bool? {
+        guard let old, old.live, let service = service(provider) else { return nil }
+        let done = await BackgroundWork.begin("\(service.name) sign-out")
+        defer { done() }
+        return await service.revoke(old, session: session)
+    }
 
-    /// The sign-in is over: its tokens go, the account stays to sign in to again.
-    static func end(_ name: String) {
+    /// The sign-in is over: its tokens go, the account stays to sign in to again. A renewal token
+    /// that may still be good at the service stays, to end it there with; not one it `refused`.
+    static func end(_ name: String, refused: Bool = false) {
         if var r = record(name) {
             r.token = ""
-            r.refresh = nil
+            if refused || r.spent != true {
+                r.refresh = nil
+                r.spent = nil
+            }
             r.profile = nil
             r.expires = nil
             r.ended = true
             write(r, name)
         }
-        PhoneKeys.remove(name)
+        dropKey(name)
+    }
+
+    /// Removes the key of an account signed in to: never one another device syncs.
+    @discardableResult
+    static func dropKey(_ name: String) -> Bool {
+        if service(AccountKey.base(name)) != nil { PhoneKeys.keepApart(name) }
+        return PhoneKeys.remove(name)
     }
 
     static func endedWords(_ provider: String) -> PhoneProviderError {
@@ -185,14 +265,14 @@ actor SignInTokens {
     func token(_ name: String, refused: String? = nil, session: URLSession = .accounts) async throws -> String? {
         if let task = under[name] { return try await task.value }
         let provider = AccountKey.base(name)
-        guard let r = SignIns.record(name) else {
-            // A pasted key: there's nothing to renew it with.
+        guard let r = SignIns.record(name), let service = SignIns.service(provider) else {
+            // A pasted key, or OpenRouter's: there's nothing to renew it with.
             return PhoneKeys.key(name).flatMap { $0 == refused ? nil : $0 }
         }
-        guard r.ended != true, let service = SignIns.service(provider) else { throw SignIns.endedWords(provider) }
+        guard r.ended != true else { throw SignIns.endedWords(provider) }
         let left = r.expires?.timeIntervalSinceNow ?? .infinity
         if r.token != refused, left > 120 { return r.token }
-        guard r.refresh != nil else {
+        guard r.refresh != nil, r.spent != true else {
             if r.token != refused, left > 5 { return r.token }
             SignIns.end(name)
             throw SignIns.endedWords(provider)
@@ -202,27 +282,36 @@ actor SignInTokens {
             let done = await BackgroundWork.begin("\(service.name) sign-in")
             defer { done() }
             let good = r.token != refused && left > 5
-            do {
-                let new = try await service.renew(r, session: session)
-                // Signed out meanwhile: nothing comes back, and what came too late is ended too.
-                guard SignIns.record(name) == r else {
-                    if SignIns.record(name) == nil { _ = await service.revoke(new, session: session) }
-                    throw SignIns.endedWords(provider)
-                }
-                guard SignIns.write(new, name), PhoneKeys.renew(new.token, for: name) else {
-                    throw PhoneProviderError(message: "The Keychain didn't take the renewed \(service.name) sign-in. Try again.")
-                }
-                return new.token
-            } catch SignInFailure.lost where good {
-                // The renewal token may be spent: this one is used while it lasts.
-                var kept = r
-                kept.refresh = nil
-                if SignIns.record(name) == r { SignIns.write(kept, name) }
-                return r.token
-            } catch is SignInFailure {
-                if SignIns.record(name) == r { SignIns.end(name) }
+            // Marked before it's sent: closed before the answer comes, the app doesn't send the
+            // same one again when it's next opened.
+            var sent = r
+            if service.renewsOnce { sent.spent = true }
+            // Signed out, or signed in to again, meanwhile.
+            func now() throws -> String {
+                if let now = SignIns.record(name), now.ended != true { return now.token }
                 throw SignIns.endedWords(provider)
+            }
+            func end(refused: Bool = false) { SignIns.whole { if SignIns.record(name) == sent { SignIns.end(name, refused: refused) } } }
+            do {
+                if sent != r, try !SignIns.replace(r, with: sent, name) { return try now() }
+                let new = try await service.renew(r, session: session)
+                do {
+                    if try SignIns.replace(sent, with: new, name) { return new.token }
+                } catch { throw SignInFailure.lost }
+                // What came too late is ended too.
+                _ = await service.revoke(new, session: session)
+                return try now()
+            } catch SignInFailure.lost {
+                // The token in hand is used while it lasts.
+                if good, SignIns.record(name) == sent { return r.token }
+                end()
+                return try now()
+            } catch is SignInFailure {
+                end(refused: true)
+                return try now()
             } catch {
+                // Not taken: it can be sent again.
+                if sent != r { _ = try? SignIns.replace(sent, with: r, name) }
                 guard good else { throw error }
                 return r.token
             }
@@ -272,10 +361,12 @@ nonisolated private func post(_ req: URLRequest, _ name: String, session: URLSes
 
 /// Kilo's gateway (kilo.ai/docs/gateway/oauth, read 21 December 2026): "no client secret and no
 /// app review step". Trek's client is the metadata document on its site. A token lasts ten
-/// minutes; the renewal token changes at each use, and using one twice ends the sign-in.
+/// minutes; the renewal token changes at each use. "Never retry a /token request after a lost
+/// response": showing one twice ends every token of the sign-in.
 nonisolated struct KiloSignIn: SignInService {
     let id = "kilo"
     let name = "Kilo"
+    let renewsOnce = true
     static let issuer = "https://uts.kiloapps.io"
     static let gateway = "https://ai-gateway.kilo.ai"
     static let run = "kilo-gateway:inference"
@@ -346,8 +437,10 @@ nonisolated struct KiloSignIn: SignInService {
     func renew(_ r: SignInRecord, session: URLSession) async throws -> SignInRecord {
         guard let refresh = r.refresh else { throw SignInFailure.ended }
         for attempt in 0... {
-            let req = OAuthForm.request(at("\(Self.issuer)/token"), [
+            var req = OAuthForm.request(at("\(Self.issuer)/token"), [
                 ("grant_type", "refresh_token"), ("client_id", HuggingFace.clientID), ("refresh_token", refresh)])
+            // A slow answer is waited for: one given up on can't be asked for again.
+            req.timeoutInterval = 60
             let answer: (o: [String: Any], http: HTTPURLResponse)
             do { answer = try await post(req, name, session: session) } catch let e as URLError {
                 // It never left this device: nothing was spent, and it can be asked again.

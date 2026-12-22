@@ -86,8 +86,12 @@ nonisolated struct ChatGPTAccount: Codable, Equatable, Identifiable, Sendable {
     /// The account as lists show it: its email or name, and the end of its client id where
     /// another account here has the same (one person's account in two workspaces).
     func label(among all: [ChatGPTAccount]) -> String {
-        let plain = email ?? name ?? "ChatGPT account"
-        guard all.contains(where: { $0.id != id && ($0.email ?? $0.name ?? "ChatGPT account") == plain }) else { return plain }
+        guard let plain = email ?? name else {
+            // As the other services' unnamed ones: "ChatGPT", or "ChatGPT 2" where there are several.
+            guard all.count > 1, let i = all.map(\.id).sorted().firstIndex(of: id) else { return "ChatGPT" }
+            return "ChatGPT \(i + 1)"
+        }
+        guard all.contains(where: { $0.id != id && ($0.email ?? $0.name) == plain }) else { return plain }
         return "\(plain) · \(clientID.suffix(4))"
     }
 }
@@ -103,33 +107,9 @@ nonisolated struct ChatGPTVault: Sendable {
     func accounts() -> [ChatGPTAccount] { box.all(Self.prefix) }
     func account(_ id: String) -> ChatGPTAccount? { box.read(Self.prefix + id) }
     @discardableResult func save(_ a: ChatGPTAccount) -> Bool { box.write(a, Self.prefix + a.id) }
-    /// Off this device. Whose it was is kept, so signing in to it again finds its threads.
-    @discardableResult func forget(_ id: String) -> Bool {
-        if let a = account(id) { box.write(a.subject, Self.gone + id) }
-        return box.remove(Self.prefix + id)
-    }
-
-    private static let gone = "gone:", moved = "moved:"
-
-    /// `a` was signed in to. Where the same person's account was here under an earlier client id
-    /// that's gone, this is that one: its threads run on it (`current`). With several gone it
-    /// can't be told which this is, and the user picks in each thread.
-    func returned(_ a: ChatGPTAccount) {
-        box.remove(Self.gone + a.id)
-        let left = box.names(Self.gone).filter { box.read($0) == a.subject }
-        guard left.count == 1 else { return }
-        if box.write(a.id, Self.moved + left[0].dropFirst(Self.gone.count)) { box.remove(left[0]) }
-    }
-
-    /// The id the account that was `id` has now: its own, unless it was signed in to anew.
-    func current(_ id: String) -> String {
-        var now = id
-        for _ in 0 ..< 8 {
-            guard account(now) == nil, let next: String = box.read(Self.moved + now) else { break }
-            now = next
-        }
-        return now
-    }
+    /// Off this device. Signed in to again it has another client id, and OpenAI doesn't say whether
+    /// it's the same workspace: its threads wait for the user to pick an account in them.
+    @discardableResult func forget(_ id: String) -> Bool { box.remove(Self.prefix + id) }
 
     /// The account turns run on: the first signed in to or the one chosen, while it can. When it
     /// can't, none: another account's plan is never spent without the user saying so.
@@ -148,7 +128,7 @@ nonisolated struct ChatGPTVault: Sendable {
     /// The id of the account chosen, whether or not it can run now; before any was, the one there
     /// is. Nil when the one chosen is gone: nothing is put on another in its place.
     func chosen() -> String? {
-        guard let id = UserDefaults.standard.string(forKey: activeKey).map(current) else { return active()?.id ?? last()?.id }
+        guard let id = UserDefaults.standard.string(forKey: activeKey) else { return active()?.id ?? last()?.id }
         return account(id) == nil ? nil : id
     }
 
@@ -341,7 +321,6 @@ actor ChatGPTService {
                                      expires: tokens.expires, refreshAfter: tokens.refreshAfter, scopes: tokens.scopes ?? [])
         guard vault.save(account) else { throw PhoneProviderError(message: "The Keychain didn't take the sign-in. Try again.") }
         vault.pending = nil
-        vault.returned(account)
         vault.settle(account.id)
         return account
     }

@@ -11,6 +11,8 @@ use trek_remote as tr;
 
 /// Where an agent is put in, turned on and signed in on the computer.
 const WHERE: &str = "Settings › Agents & Subscriptions";
+/// How long a window opened for a terminal has to come up before the terminal is asked for.
+const WINDOW_UP: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The found agent a phone means by `key`: that one, or its maker's other one where only that is
 /// here (Google Antigravity from the registry, for Antigravity CLI).
@@ -32,12 +34,50 @@ fn meant<'a>(agents: &'a [DetectedAgent], key: &str) -> Result<&'a DetectedAgent
 }
 
 impl Workspace {
-    /// `agent_sign_in`.
+    /// `agent_sign_in`: answered once the sign-in is open here, or with why it isn't.
     pub(super) fn remote_agent_sign_in(
         &mut self,
         key: &str,
+        reply: tr::Reply<()>,
         cx: &mut Context<Self>,
-    ) -> tr::HostResult<()> {
+    ) {
+        let command = match self.start_agent_sign_in(key, cx) {
+            Ok(Some(command)) => command,
+            Ok(None) => return drop(reply.send(Ok(()))),
+            Err(e) => return drop(reply.send(Err(e))),
+        };
+        if self.main_window.is_some() {
+            cx.emit(command);
+            return drop(reply.send(Ok(())));
+        }
+        // Its terminal is the main window's, which is closed: that opens first.
+        cx.emit(WorkspaceEvent::ActivateMain);
+        let key = key.to_string();
+        cx.spawn(async move |this, cx| {
+            // A window opened just now hears nothing until it's up.
+            cx.background_executor().timer(WINDOW_UP).await;
+            let _ = this.update(cx, |this, cx| {
+                let _ = reply.send(if this.main_window.is_some() {
+                    cx.emit(command);
+                    Ok(())
+                } else {
+                    this.login_over(Some(&key));
+                    Err(tr::HostError::conflict(
+                        "Trek's window is closed on that computer. Open it there, then try again.",
+                    ))
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Starts the sign-in of the agent a phone means by `key`: what's left to run in the
+    /// terminal, if it's one of those that need it.
+    fn start_agent_sign_in(
+        &mut self,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) -> tr::HostResult<Option<WorkspaceEvent>> {
         let found = meant(&self.agents, key).map_err(tr::HostError::bad_request)?;
         let (agent, name) = (found.agent.clone(), found.name.clone());
         let key = agent.key();
@@ -48,27 +88,29 @@ impl Workspace {
         }
         // Signed in since the phone looked: nothing to start.
         if self.ready_agents_found().contains(&agent) {
-            return Ok(());
+            return Ok(None);
         }
-        if self.authenticating_agents.contains(&key) {
-            return Err(tr::HostError::conflict(format!(
-                "{name}'s sign-in is already open on this computer. Finish it there."
-            )));
-        }
+        // A page in the browser, which may have been closed: asked for again, it opens afresh.
         if matches!(agent, AgentId::Acp(_)) {
             self.authenticate_acp_agent(&key, None, cx);
-            return Ok(());
+            return Ok(None);
         }
         let Some(setup) = catalog::agent_setup(&key) else {
             return Err(tr::HostError::bad_request(format!(
                 "{name} has no sign-in to start."
             )));
         };
-        cx.emit(WorkspaceEvent::RunInTerminal {
+        // Its terminal is open already, from here or from Settings.
+        if self.login_open(&key, Some(setup.login)) {
+            return Err(tr::HostError::conflict(format!(
+                "{name}'s sign-in is already open on this computer. Finish it there."
+            )));
+        }
+        self.login_opened(&key, cx);
+        Ok(Some(WorkspaceEvent::RunInTerminal {
             command: setup.login.to_string(),
             cwd: None,
-        });
-        Ok(())
+        }))
     }
 }
 

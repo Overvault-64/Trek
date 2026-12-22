@@ -140,8 +140,9 @@ everywhere (`PlusFeature.chatGPTSplit`).
 - **Tokens** are in the Keychain, this device only: never synced, never in logs, CloudKit or on a
   paired computer. Renewed shortly before they end, once however many turns ask (a refresh token
   is good once). Signing out clears them here first, then revokes at OpenAI, and says so if OpenAI
-  couldn't be told. A client id OpenAI no longer knows is dropped, so the next sign-in registers anew;
-  the account's threads go on with it under its new id (`ChatGPTVault.returned`).
+  couldn't be told. A client id OpenAI no longer knows is dropped, so the next sign-in registers anew.
+  A client id is one person's account in one workspace, and the answer doesn't say which: threads of
+  an account that's gone wait for the user to pick one in them.
 - **Accounts**: several can be kept. A thread runs on the one it was started on; when its session
   ends nothing else takes over, so one account's plan is never spent in place of another's
   ("Accounts" below).
@@ -161,23 +162,38 @@ Keychain, this device only: the token where a key would be (`PhoneKeys`), and be
 and what renews it (`SignInRecord`). Neither is ever on a paired computer.
 
 - `SignInTokens` renews a token shortly before it ends, once however many turns ask. Kilo's last ten
-  minutes and its renewal token is good once, so a renewal whose answer was lost isn't asked for
-  again: the token there is used while it lasts, then the user signs in again.
+  minutes and its renewal token is good once ("Never retry a /token request after a lost response":
+  a second use ends the whole sign-in), so a renewal whose answer was lost isn't asked for again: the
+  token there is used while it lasts, then the user signs in again. The renewal token is kept until
+  then (`SignInRecord.spent`), only to end the sign-in at Kilo with.
+- Signing in again, or pasting a key in a sign-in's place, ends the earlier one at the service. An
+  earlier OpenRouter key can't be ended from here: the app says it stays until it's deleted there.
 - A sign-in the service ended keeps its row, to sign in to again. One the user removes is revoked at
   the service too. Where that didn't work, or there's no way to ask (Hugging Face), the app says where to
   end it.
-- Adding another account opens a browser with nobody signed in, so it isn't the first one again.
+- Adding another account opens a browser with nobody signed in, so it isn't the first one again, and so
+  does signing in again where there are several (`PhoneAccountBook.fresh`). When another account than
+  the one asked for comes back, the one asked for stays as it is and the app says so. A service that
+  doesn't say whose sign-in it is doesn't replace one whose owner is known.
+- A turn asks nothing more with an account signed out or removed since it began.
 
 ### Accounts
 
 More than one account of any service, in the computer's words (Settings › Agents): **Add another
 account**, **Rename**, **Use for New Threads**, **Sign in again**, **Remove…**.
 
-- An account is a name in the Keychain: `openrouter`, then `openrouter#<slot>` (`AccountKey`). Its
-  agent is `direct:<name>`, so the first is what it was before there could be several. A ChatGPT
+- An account is a name in the Keychain: `openrouter#<slot>` (`AccountKey`), or plain `openrouter` for
+  one saved before there could be several. A new one always gets a slot nobody had, so it never takes
+  over the threads of one that's gone, nor meets another device's synced key under the same name.
+  Where an earlier plain name has both this device's key and a synced one, the synced one is shown as
+  an account of its own, `openrouter#icloud` (`PhoneKeys.keepApart`); neither moves in the Keychain.
+  Its agent is `direct:<name>`. A ChatGPT
   account's agent is `phone:chatgpt#<client id>`; a thread from before then is pinned to the account
   in use when the app opens (`PhoneAgents.pinned`).
-- A thread stays on its account. The model picker shows a service once, with its accounts in a menu;
+- One the user didn't name, and whose service doesn't say who it is, is called by its service and
+  number: "MiniMax 2".
+- A thread stays on its account. When that's removed the thread says so and waits for the user to pick
+  another. The model picker shows a service once, with its accounts in a menu;
   picking one moves that thread alone. The default only decides where new threads start. Adding an
   account doesn't change the default.
 - Usage (`PhoneUsage.swift`) is what the service itself says, from its documented endpoint: windows

@@ -778,9 +778,48 @@ struct PhoneSharingTests {
         }
     }
 
-    /// Threads from before ChatGPT could have several accounts, and ones whose account comes back
-    /// under another id, follow it as accounts change.
-    @Test func chatGPTThreadsFollowTheirAccount() async throws {
+    /// The account a thread was on was removed: another of the same service isn't used in its place.
+    @Test func aThreadWhoseAccountIsGoneAsksWhichToCarryOnWith() async throws {
+        let two = Two(), h = Harness()
+        h.host.agents = { [two] in [two.work, two.own] }
+        h.host.mayShare = { _ in true }
+        h.host.send(.newThread(projectId: "", agent: two.work.key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("answered") { h.rows.last?.runState == .idle }
+        let tid = try #require(h.rows.last?.id), asked = h.provider.asked.count
+        h.host.agents = { [two] in [two.own] }
+        h.host.provider = { [provider = h.provider, two] in $0 == two.own.key ? provider : nil }
+        h.host.send(.send(threadId: tid, text: "more", mode: nil, images: []), id: "s")
+        try await h.until("failed") { h.rows.last { $0.id == tid }?.runState == .failed }
+        #expect(h.provider.asked.count == asked && h.rows.last { $0.id == tid }?.agent.key == two.work.key)
+        #expect(try await h.transcript(tid).contains { if case .error(let e) = $0.body { e.contains("Pick another in the model menu") } else { false } })
+        h.host.send(.setPrefs(threadId: tid, agent: two.own.key, model: nil, effort: nil, access: nil, plan: nil), id: "p")
+        h.host.send(.send(threadId: tid, text: "more", mode: nil, images: []), id: "s2")
+        try await h.until("answered") { h.provider.asked.count == asked + 1 }
+        for a in [two.work, two.own] { PhoneTally.forget(a.key) }
+    }
+
+    /// Signed out as a tool ran: the turn asks nothing more with that account.
+    @Test func aTurnStopsWhenItsAccountIsSignedOut() async throws {
+        let provider = ScriptedProvider([])
+        provider.rounds = [
+            [.toolCall(PhoneToolCall(id: "t1", name: "web_fetch", arguments: #"{"url":"https://swift.org"}"#)), .done(raw: nil, input: 1, output: 1, refused: false)],
+            [.text("Read it."), .done(raw: nil, input: 1, output: 1, refused: false)],
+        ]
+        let h = Harness(provider: provider)
+        h.host.tools = { PhoneTools.all }
+        h.host.toolRunner = { [weak h] _, _ in
+            h?.host.provider = { _ in nil }
+            return ("a page", false)
+        }
+        h.host.send(.newThread(projectId: "", agent: agent.key, model: "claude-sonnet-5-5", text: "read it", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("stopped") { h.rows.last?.runState == .failed }
+        #expect(provider.asked.count == 1)
+    }
+
+    /// Threads from before ChatGPT could have several accounts stay on the one they've been on.
+    @Test func earlierChatGPTThreadsAreOnTheAccountTheyRanOn() async throws {
         let h = Harness(), key = PhoneAgents.chatGPT
         h.host.agents = { [AgentOption(key: key, name: "ChatGPT", defaultModel: "m1", models: [ModelOption(id: "m1", label: "M1")])] }
         h.host.mayShare = { _ in true }
@@ -789,11 +828,10 @@ struct PhoneSharingTests {
                                effort: nil, access: nil, plan: false, images: []), id: "new")
         try await h.until("answered") { h.rows.last?.runState == .idle }
         let tid = try #require(h.rows.last?.id)
-        for (was, now) in [(key, PhoneAgents.chatGPT("a")), (PhoneAgents.chatGPT("a"), PhoneAgents.chatGPT("b"))] {
-            h.host.pinned = { $0 == was ? now : $0 }
-            NotificationCenter.default.post(name: PhoneKeys.changed, object: nil)
-            try await h.until("moved to \(now)") { h.snapshotRows.first { $0.id == tid }?.agent.key == now }
-        }
+        let now = PhoneAgents.chatGPT("a")
+        h.host.pinned = { $0 == key ? now : $0 }
+        NotificationCenter.default.post(name: PhoneKeys.changed, object: nil)
+        try await h.until("on \(now)") { h.snapshotRows.first { $0.id == tid }?.agent.key == now }
         PhoneTally.forget(key)
     }
 

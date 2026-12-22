@@ -21,6 +21,9 @@ pub const RECHECK: Duration = Duration::from_secs(4);
 const WATCH_FOR: Duration = Duration::from_secs(20 * 60);
 /// How long after the terminal ended it's still asked (its last read is on its way).
 const AFTER_EXIT: Duration = Duration::from_secs(30);
+/// How long a sign-in handed to a terminal counts as open when its command isn't seen to end; then
+/// it can be opened again.
+pub const OPEN_FOR: Duration = Duration::from_secs(120);
 /// How long Settings keeps saying "Signed in".
 pub const SAID_FOR: Duration = Duration::from_secs(10 * 60);
 
@@ -55,6 +58,39 @@ impl SignedIn {
 }
 
 impl Workspace {
+    /// The sign-in of `key` (an agent's, or an account's id) was handed to a terminal, from
+    /// Settings or from a phone: it counts as open for a while (`login_open`).
+    pub fn login_opened(&mut self, key: &str, cx: &mut gpui_kit::Context<Self>) {
+        self.logins_opened.insert(key.to_string(), Instant::now());
+        cx.notify();
+        // Drawn again once it stops counting.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OPEN_FOR).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    /// Whether the sign-in of `key` was opened a moment ago and `command`, where it's given,
+    /// hasn't been seen to end since (`setup_ended`), however it ended.
+    pub fn login_open(&self, key: &str, command: Option<&str>) -> bool {
+        self.logins_opened.get(key).is_some_and(|at| {
+            at.elapsed() < OPEN_FOR
+                && command
+                    .and_then(|c| self.setup_ended.get(c.trim()))
+                    .is_none_or(|end| end < at)
+        })
+    }
+
+    /// `key` is signed in, or is looked for again: its sign-in isn't waited on any more. All of
+    /// them without one.
+    pub fn login_over(&mut self, key: Option<&str>) {
+        match key {
+            Some(key) => drop(self.logins_opened.remove(key)),
+            None => self.logins_opened.clear(),
+        }
+    }
+
     /// Whether the agent keyed `key` is signed in as far as Trek knows (the same reading as
     /// Settings › Agents' account line): `None` before it's been read.
     pub fn agent_signed_in(&self, key: &str) -> Option<bool> {
@@ -96,6 +132,8 @@ impl Workspace {
             cx.notify();
             return;
         }
+        // Open wherever it was started from: onboarding's counts too.
+        self.login_opened(&key, cx);
         let running = self.login_watch.contains_key(&key);
         self.login_watch.insert(
             key.clone(),
@@ -132,6 +170,7 @@ impl Workspace {
         };
         if self.agent_signed_in(key) == Some(true) {
             self.login_watch.remove(key);
+            self.login_over(Some(key));
             let done = SignedIn {
                 command: watch.command,
                 at: Instant::now(),

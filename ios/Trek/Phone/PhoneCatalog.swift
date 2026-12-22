@@ -99,10 +99,10 @@ nonisolated enum PhoneCatalog {
                           starters: [], blurb: "Open models on your Ollama plan", pays: .plan),
         PhoneProviderInfo(id: "kilo", name: "Kilo", baseURL: StandIn.url("kilo", "https://ai-gateway.kilo.ai/api/v1"), wire: .openAIChat,
                           keyHint: "", keysPage: "https://uts.kiloapps.io/signin/apps",
-                          starters: [], blurb: "Hundreds of models on your credits", pays: .account),
+                          starters: [], blurb: "Your Kilo credits, personal or your team's", pays: .account),
         PhoneProviderInfo(id: "nanogpt", name: "NanoGPT", baseURL: StandIn.url("nanogpt", "https://api.nano-gpt.com/api/v1"), wire: .openAIChat,
                           keyHint: "sk-nano-…", keysPage: "https://nano-gpt.com/api",
-                          starters: [], blurb: "Hundreds of models on your balance", pays: .account),
+                          starters: [], blurb: "Pay as you go from a balance, with a cap if you like", pays: .account),
     ]
     private static let kimiEfforts = ["low", "high", "max"]
 
@@ -122,7 +122,7 @@ nonisolated enum PhoneCatalog {
                           detail: "Google AI Pro and Ultra include credits for the API."),
         PhoneProviderInfo(id: "openrouter", name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", wire: .openAIChat,
                           keyHint: "sk-or-…", keysPage: "https://openrouter.ai/settings/keys",
-                          starters: [], blurb: "Hundreds of models on your credits", pays: .account),
+                          starters: [], blurb: "Hundreds of models from many labs, on one account", pays: .account),
         PhoneProviderInfo(id: "deepseek", name: "DeepSeek", baseURL: "https://api.deepseek.com/v1", wire: .openAIChat,
                           keyHint: "sk-…", keysPage: "https://platform.deepseek.com/api_keys",
                           starters: [],

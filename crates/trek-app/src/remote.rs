@@ -1560,7 +1560,7 @@ impl Workspace {
                 self.remote_phone_sign_in(req, reply, cx)
             }
             tr::HostRequest::AgentSignIn { agent, reply } => {
-                let _ = reply.send(self.remote_agent_sign_in(&agent, cx));
+                self.remote_agent_sign_in(&agent, reply, cx)
             }
         }
     }

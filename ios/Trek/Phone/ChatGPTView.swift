@@ -57,7 +57,7 @@ struct ChatGPTView: View {
             .accessibilityIdentifier("chatgpt-sign-out-confirm")
         } message: { a in
             Text(a.signedIn ? "Its threads stay on this \(ThisDevice.noun). Sign in to it again, or pick another model in them, to carry on."
-                 : "It leaves this list. Its threads stay on this \(ThisDevice.noun).")
+                 : "It leaves this list. Its threads stay on this \(ThisDevice.noun); pick another model in them to carry on.")
         }
         .onAppear { accounts.reload() }
         .onDisappear { accounts.note = nil }

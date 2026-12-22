@@ -56,8 +56,8 @@ nonisolated enum OpenRouterSignIn {
         return .success(code)
     }
 
-    /// Trades the code for the user's key.
-    static func key(code: String, verifier: String, session: URLSession = .accounts) async throws -> String {
+    /// Trades the code for the user's key, and OpenRouter's id for whose it is.
+    static func key(code: String, verifier: String, session: URLSession = .accounts) async throws -> SignInRecord {
         var req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/auth/keys")!, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -69,7 +69,7 @@ nonisolated enum OpenRouterSignIn {
             let detail = ((obj?["error"] as? [String: Any])?["message"] as? String) ?? ""
             throw PhoneProviderError(message: "OpenRouter didn't give a key (\(status)). \(detail)")
         }
-        return key
+        return SignInRecord(name: nil, token: key, subject: (obj?["user_id"] as? String)?.nonEmpty)
     }
 
     /// `bytes` from the system's secure random source, base64url; throws when it gives none.
