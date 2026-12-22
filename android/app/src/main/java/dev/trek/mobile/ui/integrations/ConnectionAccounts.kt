@@ -141,10 +141,9 @@ private fun AddingRow(adding: ConnectionAdding, host: HostUi, here: Boolean, ena
         )
         if (adding.other_client != null) Text(BLOCKED, style = TrekType.footnote, color = c.muted)
         FlowRow(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            fun tap(action: ConnectionAction): () -> Unit = { if (enabled) act(action) }
-            adding.other_client?.let { GlassWord(it, tap(ConnectionAction.OtherClient(adding.key))) }
-            if (failed) GlassWord("Try again", tap(ConnectionAction.RetryAccount(adding.key)))
-            GlassWord("Cancel", tap(ConnectionAction.CancelAccount(adding.key)))
+            adding.other_client?.let { GlassWord(it, { act(ConnectionAction.OtherClient(adding.key)) }, enabled = enabled) }
+            if (failed) GlassWord("Try again", { act(ConnectionAction.RetryAccount(adding.key)) }, enabled = enabled)
+            GlassWord("Cancel", { act(ConnectionAction.CancelAccount(adding.key)) }, enabled = enabled)
         }
     }
 }

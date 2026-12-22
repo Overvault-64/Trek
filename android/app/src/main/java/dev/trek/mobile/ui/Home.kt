@@ -337,8 +337,8 @@ private enum class Wash { TOP, MIDDLE, BOTTOM }
 @Composable
 private fun Modifier.needsWash(part: Wash?): Modifier {
     if (part == null) return this
-    val top = if (part == Wash.TOP) 18.dp else 0.dp
-    val foot = if (part == Wash.BOTTOM) 18.dp else 0.dp
+    val top = if (part == Wash.TOP) Trek.corner(18f) else 0.dp
+    val foot = if (part == Wash.BOTTOM) Trek.corner(18f) else 0.dp
     return padding(horizontal = 12.dp).padding(top = if (part == Wash.TOP) 6.dp else 0.dp)
         .clip(RoundedCornerShape(top, top, foot, foot)).background(Trek.colors.emberWash)
         .layoutOutset()

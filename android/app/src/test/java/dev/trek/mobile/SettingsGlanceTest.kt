@@ -48,8 +48,8 @@ class SettingsGlanceTest {
     }
 
     @Test fun severalAreCounted() {
-        assertEquals("Connected to 2 machines", headline(mac(), mac(name = "T-Book")))
-        assertEquals("1 of 2 machines connected", headline(mac(), mac(LinkState.OFFLINE, "T-Book")))
+        assertEquals("Connected to 2 machines", headline(mac(), mac(name = "Studio")))
+        assertEquals("1 of 2 machines connected", headline(mac(), mac(LinkState.OFFLINE, "Studio")))
     }
 
     @Test fun theDemoSaysSo() {
@@ -65,8 +65,8 @@ class SettingsGlanceTest {
     }
 
     @Test fun unencryptedConnectionsAreCounted() {
-        assertEquals(0, SettingsGlance.unencrypted(listOf(mac(), mac(name = "T-Book"))))
-        assertEquals(1, SettingsGlance.unencrypted(listOf(mac(), mac(name = "T-Book", encrypted = false))))
+        assertEquals(0, SettingsGlance.unencrypted(listOf(mac(), mac(name = "Studio"))))
+        assertEquals(1, SettingsGlance.unencrypted(listOf(mac(), mac(name = "Studio", encrypted = false))))
     }
 
     @Test fun whatRunsThereIsSaidOnceItsKnown() {

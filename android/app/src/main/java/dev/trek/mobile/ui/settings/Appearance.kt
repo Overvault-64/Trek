@@ -171,7 +171,7 @@ private fun RowsScope.lookRow(look: Look, title: String, detail: String, on: Boo
                 )
                 Text(detail, style = TrekType.footnote, color = c.muted)
             }
-            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { if (on) Checkmark("Chosen", c.text) }
+            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { if (on) Checkmark(null, c.text) }
         }
     }
 }
@@ -399,7 +399,7 @@ private fun RowsScope.choice(title: String, detail: String, on: Boolean, tag: St
             Text(title, style = TrekType.body, color = c.text)
             Text(detail, style = TrekType.footnote, color = c.muted)
         }
-        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { if (on) Checkmark("Chosen", c.text) }
+        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { if (on) Checkmark(null, c.text) }
     }
 }
 

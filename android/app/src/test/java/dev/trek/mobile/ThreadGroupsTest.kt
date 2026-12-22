@@ -243,7 +243,7 @@ class ThreadGroupsTest {
     @Test fun computersByName() {
         assertEquals("MacBook Pro", MachineNames.short("Sam's MacBook Pro"))
         assertEquals("Studio", MachineNames.short("Sam’s Studio"))
-        assertEquals("T-Book", MachineNames.short("T-Book"))
+        assertEquals("W-Book", MachineNames.short("W-Book"))
         assertEquals("Codex isn't set up on Studio", MachineNames.naming("Studio", "Codex isn't set up on this Mac"))
         assertEquals(MachineKind.MAC, MachineKind.of("macos"))
         assertEquals(MachineKind.WINDOWS, MachineKind.of("Windows"))

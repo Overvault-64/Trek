@@ -50,7 +50,7 @@ object SettingsGlance {
 
     /**
      * "Connected to Sam's MacBook Pro", "Connected to 2 machines", "1 of 2 machines connected",
-     * "Connecting to T-Book…", "Can't reach T-Book", "T-Book hasn't let this phone in yet".
+     * "Connecting to Studio…", "Can't reach Studio", "Studio hasn't let this phone in yet".
      */
     fun headline(machines: List<MachineGlance>, demo: Boolean): String {
         if (demo) return "Exploring the demo"

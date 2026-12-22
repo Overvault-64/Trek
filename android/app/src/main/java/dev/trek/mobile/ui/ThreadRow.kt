@@ -318,7 +318,7 @@ internal fun SubAgentsPill(running: List<SubAgent>) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy((-4.5).dp)) {
-            for (a in logos) Box(Modifier.clip(RoundedCornerShape(4.5.dp)).background(c.window).padding(1.dp)) {
+            for (a in logos) Box(Modifier.clip(RoundedCornerShape(Trek.corner(4.5f))).background(c.window).padding(1.dp)) {
                 AgentLogo(a.logo ?: a.key, 15.dp)
             }
         }

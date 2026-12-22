@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -170,7 +169,7 @@ internal fun StepRow(item: Item) {
             }
             Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                 when {
-                    running -> CircularProgressIndicator(Modifier.size(14.dp), color = c.working, strokeWidth = 1.75.dp)
+                    running -> Spinner(c.working, Modifier.size(15.dp))
                     failed -> Icon(painterResource(R.drawable.ic_xmark_circle), "Failed", tint = c.failed, modifier = Modifier.size(sym(11f)))
                     item.kind == "tool" -> Icon(painterResource(R.drawable.ic_checkmark), "Done", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(sym(11f)))
                 }
@@ -183,7 +182,7 @@ internal fun StepRow(item: Item) {
                 val detail = item.detail.orEmpty()
                 if (detail.length > 38 || item.tool == "command") Text(detail, style = TrekType.mono(12f), color = c.text.copy(alpha = 0.85f))
                 item.output?.takeIf { it.isNotEmpty() }?.let { out ->
-                    val shape = RoundedCornerShape(10.dp)
+                    val shape = RoundedCornerShape(Trek.corner(10f))
                     Box(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.border, shape)) {
                         Text(
                             out, style = TrekType.mono(11.5f), color = if (failed) c.failed else c.muted, softWrap = false,

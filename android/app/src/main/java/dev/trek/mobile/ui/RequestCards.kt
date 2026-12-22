@@ -164,7 +164,7 @@ fun RequestCard(
 @Composable
 private fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val c = Trek.colors
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(Trek.corner(16f))
     Column(
         Modifier
             .fillMaxWidth()
@@ -213,7 +213,7 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
     CardChrome(R.drawable.ic_checkmark_shield, ApprovalWords.heading(agentName, item.request_id.orEmpty(), title), "approval-card", strong = true) {
         // The command or file in full: wrapped, monospaced. A long one folds at about seven lines.
         Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = 0.05f))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(Trek.corner(8f))).background(c.text.copy(alpha = 0.05f))
                 .fadeBottom(long && !expanded)
                 .heightIn(max = if (!long) 2000.dp else if (expanded) 300.dp else 124.dp)
                 .verticalScroll(rememberScrollState(), enabled = expanded)
@@ -309,7 +309,7 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
                 q.options.forEach { o ->
                     val on = picks[qi]?.contains(o.label) == true
                     val source = remember { MutableInteractionSource() }
-                    val shape = RoundedCornerShape(10.dp)
+                    val shape = RoundedCornerShape(Trek.corner(10f))
                     Row(
                         Modifier.fillMaxWidth().pressable(source).clip(shape)
                             .background(if (on) c.accent.copy(alpha = 0.08f) else Color.Transparent)
@@ -339,7 +339,7 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
                 }
                 TrekField(
                     typed[qi].orEmpty(), { typed[qi] = it },
-                    if (q.options.isEmpty()) "Your answer" else "Or type an answer",
+                    if (q.secret) "Type a secret answer" else "Or type an answer",
                     Modifier.testTag("answer-$qi"),
                     secret = q.secret, maxLines = if (q.secret) 1 else 4,
                 )
@@ -394,7 +394,7 @@ private fun PlanCard(item: Item, agentName: String, busy: Boolean, send: (Answer
             EmberButton(
                 "Approve and start",
                 { if (guard.obscured) onNotice(OBSCURED) else send(AnswerResponse.Plan(true, null)) },
-                Modifier.weight(1f).watchObscured(guard).testTag("approve-plan"), enabled = !busy,
+                Modifier.weight(1f).watchObscured(guard).testTag("approve-plan"), enabled = !busy, short = "Approve",
             )
         }
     }

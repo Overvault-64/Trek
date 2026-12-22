@@ -2,6 +2,7 @@ package dev.trek.mobile.ui.integrations
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +29,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -144,7 +144,7 @@ private fun CatalogSearch(query: String, onQuery: (String) -> Unit) {
     val c = Trek.colors
     Row(
         Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().height(44.dp)
-            .clip(CircleShape).background(c.text.copy(alpha = 0.07f)).padding(start = 12.dp, end = 8.dp),
+            .background(c.text.copy(alpha = 0.07f), CircleShape).padding(start = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -158,7 +158,8 @@ private fun CatalogSearch(query: String, onQuery: (String) -> Unit) {
         }
         if (query.isNotEmpty()) Icon(
             painterResource(R.drawable.ic_xmark_circle_fill), "Clear", tint = c.muted,
-            modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { onQuery("") }.padding(4.dp),
+            // Nothing here clips: a finger has 48 dp.
+            modifier = Modifier.size(28.dp).clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { onQuery("") }.padding(4.dp),
         )
     }
 }

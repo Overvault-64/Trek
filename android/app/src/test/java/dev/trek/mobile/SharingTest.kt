@@ -3,6 +3,7 @@ package dev.trek.mobile
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.MapPrefs
+import dev.trek.mobile.model.PickedFile
 import dev.trek.mobile.model.Sharing
 import dev.trek.mobile.model.SharedWith
 import dev.trek.mobile.model.SharingConsent
@@ -19,6 +20,7 @@ import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.ModelOption
+import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.proto.QA
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.Sealer
@@ -231,6 +233,26 @@ class SharingTest {
         assertNull(r.model.send(key, "And the other one", null))
         r.model.ui.first { r.web.requestCount == before + 2 && r.model.row(key)?.thread?.run_state == "idle" }
         assertNull(r.model.sharing.waiting.value)
+    }
+
+    @Test fun filesDontGoUpWithoutAYes() = rig { r ->
+        r.model.start()
+        r.model.ui.first { ui -> ui.agents[PhoneHost.HOST_ID].orEmpty().isNotEmpty() }
+        val bytes = File.createTempFile("notes", ".txt").apply { writeText("words") }
+        var started = 0
+        suspend fun up(): RequestFailed? = try {
+            r.model.upload("${PhoneHost.HOST_ID}:t", listOf(PickedFile(bytes, "notes.txt", bytes.length(), video = false))) { _, _ -> started++ }
+            null
+        } catch (e: RequestFailed) {
+            e
+        }
+        assertEquals(SharingConsent.NOT_SENT, up()?.message)
+        assertEquals("not a piece of it", 0, started)
+        // After a yes it gets as far as the machine, which on this phone takes no files.
+        r.model.sharing.ask(SharingRecipient.of(null), "Studio") {}
+        r.model.sharing.answer(r.model.sharing.waiting.value!!, allow = true)
+        assertFalse(up()?.message == SharingConsent.NOT_SENT)
+        assertTrue(started > 0)
     }
 
     @Test fun theDemoIsNeverAsked() = rig { r ->
