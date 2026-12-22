@@ -549,10 +549,13 @@ val ClientMessage.carriesSecret: Boolean
     get() = when (this) {
         is CheckBot -> secret != null
         is DoBotAction -> action is BotAction.SetKey
+        is DoPhoneSignIn -> step !is PhoneSignInStep.Cancel
         is DoConnectionAction -> action is ConnectionAction.Add || action is ConnectionAction.SetClient || action is ConnectionAction.SetValues
+        is ClientMessage.Answer -> (response as? AnswerResponse.Secret)?.value != null
         else -> false
     }
 
 /** Only asks: when no answer comes, there's nothing that may have gone through. */
 val ClientMessage.onlyReads: Boolean
-    get() = this is GetBots || this is GetConnections || this is GetConnectionCatalog || (this is CheckBot && platform == null)
+    get() = this is GetBots || this is GetGitStatus || this is GetGitDiff || this is GetGitBranches || this is GetConnections || this is GetConnectionCatalog || (this is CheckBot && platform == null) ||
+        this is ClientMessage.TurnPreview || this is ClientMessage.BackgroundOutput

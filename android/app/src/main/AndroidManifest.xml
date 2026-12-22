@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Window.setHideOverlayWindows: no other app draws over Pair or Allow. -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- While a sign-in's page is open over Trek (SignInService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- Dictation in the composer: asked for when the mic is first tapped. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -15,6 +17,15 @@
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
+    <!-- To open a sign-in in the user's browser, and not in an app that took its address. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
         </intent>
     </queries>
 
@@ -34,9 +45,20 @@
 
         <activity
             android:name=".MainActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- The links other apps open, handed to the one MainActivity: that one isn't singleTask, as
+             Trek's icon would then close a sign-in's page that's open over it. -->
+        <activity
+            android:name=".LinkActivity"
             android:exported="true"
-            android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustResize">
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
             <!-- A trek://pair link opens the "Pair with …?" confirmation, never pairs by itself. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -44,7 +66,23 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="trek" android:host="pair" />
             </intent-filter>
+            <!-- A finished sign-in's page comes back to Trek, which closes it. It carries nothing. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="trek-signed-in" android:host="done" />
+            </intent-filter>
+            <!-- OpenRouter's page, answered: a code that only the sign-in under way can use. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="trek-openrouter" android:host="callback" />
+            </intent-filter>
         </activity>
+
+        <service android:name=".ui.integrations.SignInService" android:exported="false" android:foregroundServiceType="shortService" />
 
         <!-- The app's icon on the Home screen: one of these is on (Settings › Appearance, AppIcon.kt). -->
         <activity-alias android:name=".IconNight" android:targetActivity=".MainActivity" android:exported="true"

@@ -11,6 +11,7 @@ import dev.trek.mobile.model.StatusLook
 import dev.trek.mobile.model.ThreadGroups
 import dev.trek.mobile.model.ThreadSections
 import dev.trek.mobile.model.Tone
+import dev.trek.mobile.proto.BackgroundTask
 import dev.trek.mobile.proto.ProjectRef
 import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.proto.wireJson
@@ -71,7 +72,7 @@ class ThreadGroupsTest {
     @Test fun anOlderComputersTitlesStillShow() {
         val t = row(""""background":["pnpm dev","cargo watch"]""")
         assertEquals(listOf("pnpm dev", "cargo watch"), t.backgroundWork.map { it.title })
-        assertTrue(t.backgroundWork.all { it.id.startsWith(ThreadSummary.TITLE_ONLY) && it.stoppable == null })
+        assertTrue(t.backgroundWork.all { it.id.startsWith(BackgroundTask.TITLE_ONLY) && !it.stoppable })
         assertEquals("pnpm dev +1", RowWords.reason(t))
     }
 

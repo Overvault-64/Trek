@@ -271,10 +271,10 @@ private fun SnoozeRows(row: HostThread, actions: ThreadActions, onBack: () -> Un
  * The ⋯ over an open thread: its agent, then what Trek's own thread menu does with it, as far as
  * its computer serves it. A sub-agent isn't in the list, so what moves rows around isn't offered.
  * [plan]: its agent's, where the computer shows one: its usage is behind the first row.
- * [onGone]: the thread was deleted.
+ * [onSide]: opens the side chat beside it, where there is one. [onGone]: the thread was deleted.
  */
 @Composable
-fun ThreadMenuButton(row: HostThread, actions: ThreadActions, plan: Provider?, onUsage: () -> Unit, onGone: () -> Unit) {
+fun ThreadMenuButton(row: HostThread, actions: ThreadActions, plan: Provider?, onUsage: () -> Unit, onSide: (() -> Unit)?, onGone: () -> Unit) {
     val t = row.thread
     val clipboard = LocalClipboardManager.current
     var open by remember(row.key) { mutableStateOf(false) }
@@ -303,6 +303,7 @@ fun ThreadMenuButton(row: HostThread, actions: ThreadActions, plan: Provider?, o
                     AgentLogos.glyph(key)?.let { Icon(painterResource(it), null, tint = Trek.colors.label, modifier = Modifier.size(21.dp)) } ?: AgentLogo(key, 21.dp)
                 }
                 MenuDivider()
+                if (onSide != null) MenuRow("Side chat", R.drawable.ic_bubble_left_and_bubble_right, modifier = Modifier.testTag("side-chat")) { pick(onSide) }
                 if (sub) MenuRow("Copy title", R.drawable.ic_doc_on_doc, onClick = copy)
                 else {
                     MenuGroup(

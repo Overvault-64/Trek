@@ -19,7 +19,9 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.trek.mobile.demo.DemoCards
+import dev.trek.mobile.demo.DemoComposer
 import dev.trek.mobile.demo.DemoHost
+import dev.trek.mobile.demo.DemoSwitches
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.Sealer
@@ -56,13 +58,22 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class ThreadShots(private val name: String, private val mode: String) {
-    private class Shot(val name: String, val thread: String, val act: (ComposeContentTestRule.() -> Unit)? = null)
+    /** [git]: the thread's git is read before [act], as a sheet's own reading waits for input in a test. */
+    private class Shot(
+        val name: String, val thread: String, val act: (ComposeContentTestRule.() -> Unit)? = null,
+        /** The demo's switches for it, set before it starts ([DemoSwitches]). */
+        val switches: DemoSwitches.() -> Unit = {},
+        val git: Boolean = false,
+    )
 
     companion object {
         private const val PAIRING = "crates/trek-remote/src/pairing.rs"
 
         private val shots: List<Shot> = buildList {
             fun shot(name: String, thread: String, act: (ComposeContentTestRule.() -> Unit)? = null) = add(Shot(name, thread, act))
+            fun gitShot(name: String, act: ComposeContentTestRule.() -> Unit) = add(Shot(name, "t-tailscale", act, git = true))
+            fun switched(name: String, thread: String, switches: DemoSwitches.() -> Unit, act: (ComposeContentTestRule.() -> Unit)? = null) =
+                add(Shot(name, thread, act, switches))
 
             // The transcript.
             shot("transcript-working", "t-inbox")
@@ -71,8 +82,8 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("subagents-collapsed", "t-inbox")
             shot("parity-transcript", "t-parity")
             shot("chat-no-project", "t-chat")
-            shot("streaming-answer", "t-chat")
-            shot("could-not-load", "t-chat")
+            switched("streaming-answer", "t-chat", { stream = "t-chat"; still = true })
+            switched("could-not-load", "t-chat", { noAnswer = "t-chat" })
             shot("crash-failed", "t-crash")
             shot("docs-working", "t-docs")
             shot("failed", "t-vite")
@@ -85,11 +96,18 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("snoozed-glass", "t-glass")
             shot("changes-and-pr-bar", "t-tailscale")
             shot("side-chat-existing", "t-tailscale-side")
-            shot("side-chat", "t-tailscale") { tap("side-chat") }
+            // `/side` with a question: the sheet finds the thread's side chat and asks it there.
+            shot("side-chat", "t-tailscale") {
+                tap("composer")
+                onNodeWithTag("composer").performTextInput("/side Where does the QR code get drawn?")
+                tap("send")
+                runFor(4_200)
+            }
+            // A move to Claude Code held for `t-release`'s next message ([DemoComposer.held]).
             shot("switch-preview", "t-release") { tap("switch-preview") }
 
             // Rows around messages.
-            shot("message-edit", "t-release") { first("edit-message") }
+            shot("message-edit", "t-release") { first("edit") }
             shot("message-rewind", "t-release") { first("rewind") }
             shot("turn-retry-model", "t-release") { first("retry") }
             shot("retry-models-menu", "t-release") { said("Retry with another model") }
@@ -99,11 +117,12 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("delete-confirm", "t-worktree") { said("Thread actions"); settle(); words("Delete") }
             shot("background-strip", "t-background")
             shot("background-output", "t-background") { tap("background-task") }
-            shot("background-strip-open", "t-inbox") { tap("background-strip") }
+            // One task: the strip as it is (a tap on it would open the task's output).
+            shot("background-strip-open", "t-inbox")
 
             // Sub-agents.
             shot("sub-agents-profile", "t-profile")
-            shot("subagent-needs-you", "t-profile")
+            switched("subagent-needs-you", "t-profile", { subAsk = "secret" })
             shot("subagent-thread-profile-bench", "t-profile") { row("Benchmark the scroll") }
             shot("subagent-opens-thread", "t-inbox") { row("Review the inbox section rules") }
             shot("subagent-waiting", "t-waiting")
@@ -124,14 +143,14 @@ class ThreadShots(private val name: String, private val mode: String) {
 
             // Cards that ask.
             shot("approval-destructive", "t-flaky")
-            shot("always-allow-rule", "t-flaky") { words("Always allow") }
+            shot("always-allow-rule", "t-flaky") { tap("approval-more"); settle(); tap("always-allow") }
             shot("question", "t-ratelimit")
             shot("question-several", "t-quiz")
             shot("plan", "t-settings")
             shot("secret-request", "t-weather")
             shot("server-ask-choices", "t-huts")
-            shot("server-ask-always", "t-huts")
-            shot("server-ask-form", "t-huts")
+            switched("server-ask-always", "t-huts", { serverAsk = "always" })
+            switched("server-ask-form", "t-huts", { serverAsk = "form" })
 
             // Answers.
             shot("markdown", "t-markdown")
@@ -143,10 +162,10 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("viz", "t-viz")
 
             // Git and the diff.
-            shot("git-sheet", "t-tailscale") { tap("git") }
-            shot("git-sheet-end", "t-tailscale") { tap("git"); settle(); repeat(4) { onNodeWithTag("git-list").performTouchInput { swipeUp() } } }
-            shot("diff-sheet", "t-tailscale") { scrollTo("view-diff"); tap("view-diff") }
-            shot("diff-file", "t-tailscale") { scrollTo("view-diff"); tap("view-diff"); settle(); tap("file-$PAIRING") }
+            gitShot("git-sheet") { tap("git") }
+            gitShot("git-sheet-end") { tap("git"); settle(); repeat(4) { onNodeWithTag("git-list").performTouchInput { swipeUp() } } }
+            gitShot("diff-sheet") { scrollTo("view-diff"); tap("view-diff") }
+            gitShot("diff-file") { scrollTo("view-diff"); tap("view-diff"); settle(); tap("file-$PAIRING") }
 
             // The live cards, each held in one state on the `t-card` thread.
             DemoCards.states.forEach { shot("card-$it", DemoCards.THREAD) }
@@ -157,6 +176,15 @@ class ThreadShots(private val name: String, private val mode: String) {
         fun cases() = shots.flatMap { listOf(arrayOf<Any>(it.name, "light"), arrayOf<Any>(it.name, "dark")) }
 
         private fun ComposeContentTestRule.settle() = waitForIdle()
+
+        /** Lets the demo computer's turn run on for [ms], drawing as it goes. */
+        private fun ComposeContentTestRule.runFor(ms: Long) {
+            repeat((ms / 150).toInt()) {
+                Thread.sleep(150)
+                mainClock.advanceTimeBy(250)
+            }
+            waitForIdle()
+        }
         private fun ComposeContentTestRule.tap(tag: String) = onNodeWithTag(tag, useUnmergedTree = false).performClick()
         private fun ComposeContentTestRule.first(tag: String) = onAllNodesWithTag(tag).onFirst().performClick()
         private fun ComposeContentTestRule.said(description: String) = onNodeWithContentDescription(description, substring = true).performClick()
@@ -185,12 +213,17 @@ class ThreadShots(private val name: String, private val mode: String) {
 
     @After fun stop() {
         DemoCards.held = null
+        DemoSwitches.reset()
+        DemoComposer.held = false
         scope.cancel()
     }
 
     @Test fun shot() {
         val shot = shots.first { it.name == name }
         DemoCards.held = name.removePrefix("card-").takeIf { name.startsWith("card-") }
+        DemoSwitches.reset()
+        shot.switches(DemoSwitches)
+        DemoComposer.held = name == "switch-preview"
         val model = AppModel(
             PairingStore(File(Files.createTempDirectory("trek").toFile(), "p.bin"), Plain),
             OkHttpClient(), scope, "shots", { "Phone" },
@@ -200,6 +233,12 @@ class ThreadShots(private val name: String, private val mode: String) {
         compose.setContent { TrekTheme { TrekRoot(model, startTab = Tab.Threads, start = start) } }
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
         settle(8)
+        if (shot.git) {
+            // A sheet's own effects wait for input to run in a test: its git is read before it opens.
+            val key = "${DemoHost.ID}:${shot.thread}"
+            model.git.load(key)
+            compose.waitUntil(10_000) { model.git.ui.value.run { key in status && key in branches } }
+        }
         shot.act?.let { act ->
             // A control this build doesn't have yet: the thread as it is.
             runCatching { compose.act() }.onFailure { println("thread-$name: ${it.message?.lineSequence()?.firstOrNull()}") }

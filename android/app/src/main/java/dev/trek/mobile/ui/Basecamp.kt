@@ -135,7 +135,7 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("trek", Context.MODE_PRIVATE) }
     val ui by model.ui.collectAsStateWithLifecycle()
-    val host = ui.selected
+    val host = ui.computer
     val hostId = host?.hostId
     var range by remember { mutableStateOf(prefs.getString(RANGE, null)?.takeIf { r -> RANGES.any { it.first == r } } ?: "today") }
     val all by model.basecamps.held.collectAsStateWithLifecycle()
@@ -217,10 +217,10 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
                         }.padding(start = 13.dp, end = 5.dp).testTag("mark-all-read"),
                         contentAlignment = Alignment.Center,
                     ) { Text("Mark all read", style = TrekType.body, color = c.label, maxLines = 1) }
-                    MachinePicker(ui, model::pickMachine, onGlass = true)
+                    MachinePicker(ui, model::pickMachine, onGlass = true, computersOnly = true)
                     UsageButton(model, onGlass = true, onClick = usage)
                 } else {
-                    MachinePicker(ui, model::pickMachine)
+                    MachinePicker(ui, model::pickMachine, computersOnly = true)
                     UsageButton(model, onClick = usage)
                 }
             },

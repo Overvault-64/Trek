@@ -24,6 +24,12 @@ import dev.trek.mobile.demo.DemoStage
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppearanceKey
 import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.model.MapPrefs
+import dev.trek.mobile.model.SharingRecipient
+import dev.trek.mobile.phone.PhoneModels
+import dev.trek.mobile.phone.PhoneStore
+import dev.trek.mobile.phone.SealedBox
+import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.Sealer
 import dev.trek.mobile.ui.Places
@@ -110,8 +116,18 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("steps", Tab.Threads, thread("t-inbox")),
             Triple("subagent", Tab.Threads, thread("t-profile")),
             Triple("markdown", Tab.Threads, thread("t-markdown")),
+            Triple("math", Tab.Threads, thread("t-math")),
+            Triple("viz", Tab.Threads, thread("t-viz")),
             Triple("changes", Tab.Threads, thread("t-wrap")),
             Triple("failed", Tab.Threads, thread("t-vite")),
+            // The rows around messages: confirming an undo, a queued message's menu, what runs in the background.
+            Triple("turn-confirm", Tab.Threads, thread("t-vite")),
+            Triple("queued-menu", Tab.Threads, thread("t-inbox")),
+            Triple("background", Tab.Threads, thread("t-background")),
+            Triple("background-output", Tab.Threads, thread("t-background")),
+            // A turn that restated what it was asked, and a turn's row at large type.
+            Triple("restate", Tab.Threads, thread("t-parity")),
+            Triple("failed-large", Tab.Threads, thread("t-vite")),
             // The live cards, each held in one state on the `t-card` thread ("card-" and the state).
             Triple("card-pr-creating", Tab.Threads, thread(DemoCards.THREAD)),
             Triple("card-pr-checking", Tab.Threads, thread(DemoCards.THREAD)),
@@ -140,8 +156,31 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("study-start-end", Tab.Basecamp, listOf(place(Places.STUDY))),
             Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn", DemoHost.ID))),
             Triple("study-session", Tab.Basecamp, listOf(place(Places.STUDY)) + thread("t-study-ratios")),
+            connections("connections-list"),
+            connections("connections-list-end"),
+            connections("connections-server", place(Places.CONNECTION, DemoHost.ID, "github")),
+            connections("connections-code", place(Places.CONNECTION, DemoHost.ID, "microsoft-365")),
+            connections("connections-key", place(Places.CONNECTION, DemoHost.ID, "brave-search")),
+            connections("connections-account", place(Places.ACCOUNT, DemoHost.ID, "gmail")),
+            connections("connections-account-end", place(Places.ACCOUNT, DemoHost.ID, "gmail")),
+            connections("connections-catalog", place(Places.CATALOG, DemoHost.ID)),
+            connections("connections-entry", place(Places.CATALOG, DemoHost.ID), place(Places.CATALOG_ENTRY, DemoHost.ID, "supabase")),
+            connections("connections-client", place(Places.CATALOG, DemoHost.ID), place(Places.CATALOG_ENTRY, DemoHost.ID, "google-workspace")),
             appearance("appearance-top"), appearance("appearance-2"), appearance("appearance-3"), appearance("appearance-end"),
             appearance("appearance-own"),
+            computer("computer-top"), computer("computer-2"), computer("computer-end"),
+            computer("computer-hand-holding", place(Places.HAND_HOLDING, DemoHost.ID)),
+            computer("computer-rules", place(Places.RULES, DemoHost.ID)),
+            computer("computer-rules-end", place(Places.RULES, DemoHost.ID)),
+            Triple("feedback-form", Tab.Settings, listOf(place(Places.FEEDBACK))),
+            Triple("feedback-report", Tab.Settings, listOf(place(Places.FEEDBACK))),
+            phone("phone-models"), phone("phone-models-end"),
+            phone("phone-providers", place(Places.PROVIDERS)),
+            phone("phone-provider", place(Places.PROVIDERS), place(Places.PROVIDER, "anthropic")),
+            phone("phone-server", place(Places.SERVER)),
+            phone("phone-chatgpt", place(Places.CHATGPT)),
+            Triple("sharing", Tab.Threads, thread("t-wrap")),
+            Triple("sharing-phone", Tab.Threads, emptyList()),
             Triple("look-console", Tab.Threads, emptyList()),
             Triple("look-journal", Tab.Threads, thread("t-markdown")),
             Triple("look-alpenglow", Tab.Threads, emptyList()),
@@ -149,6 +188,12 @@ class ScreenShots(private val name: String, private val mode: String) {
         )
 
         private fun note(name: String, id: String = "n-release") = Triple(name, Tab.Notes, listOf(place(Places.NOTE, DemoHost.ID, id)))
+        private fun connections(name: String, vararg pages: Screen.Place) =
+            Triple(name, Tab.Settings, listOf(place(Places.CONNECTIONS)) + pages)
+        private fun computer(name: String, vararg pages: Screen.Place) =
+            Triple(name, Tab.Settings, listOf(place(Places.COMPUTER, DemoHost.ID)) + pages)
+        private fun phone(name: String, vararg pages: Screen.Place) =
+            Triple(name, Tab.Settings, listOf(place(Places.PHONE_MODELS)) + pages)
         private fun appearance(name: String) = Triple(name, Tab.Settings, listOf(place(Places.APPEARANCE)))
         private val addBot get() = place(Places.ADD_BOT, DemoHost.ID)
         private fun bot(id: String) = place(Places.BOT, DemoHost.ID, id)
@@ -198,6 +243,17 @@ class ScreenShots(private val name: String, private val mode: String) {
             "appearance-end" to { onNodeWithTag("form-list").performScrollToKey("motion-top") },
             "appearance-own" to { onNodeWithTag("form-list").performScrollToKey("own-top") },
             "study-start-end" to { end() },
+            "phone-models-end" to { end() },
+            "computer-2" to { onNodeWithTag("form-list").performScrollToKey("interruptions-top") },
+            "computer-end" to { end() },
+            "computer-rules-end" to { end() },
+            "feedback-report" to { onNodeWithTag("feedback-summary").performClick(); end() },
+            "connections-list-end" to { end() },
+            "connections-account-end" to { end() },
+            "connections-code" to {
+                onNodeWithTag("sign-in").performClick()
+                waitUntil(5_000) { onAllNodesWithTag("sign-in-code").fetchSemanticsNodes().isNotEmpty() }
+            },
             "bots-remove" to { onNodeWithTag("remove-bot").performClick() },
             "bots-muse-end" to { end() },
             "bots-hire" to { onNodeWithTag("role-lead").performClick() },
@@ -207,6 +263,9 @@ class ScreenShots(private val name: String, private val mode: String) {
                 // The computer answers with the code in its own time.
                 waitUntil(5_000) { onAllNodesWithTag("allow-code").fetchSemanticsNodes().isNotEmpty() }
             },
+            "turn-confirm" to { onNodeWithTag("undo").performClick() },
+            "queued-menu" to { onAllNodesWithTag("queued-menu")[0].performClick() },
+            "background-output" to { onNodeWithTag("background-task").performClick() },
         )
 
         /** What happens on the computer while a screen is up, before what's done on it. */
@@ -253,10 +312,20 @@ class ScreenShots(private val name: String, private val mode: String) {
 
     @After fun stop() = scope.cancel()
 
-    private fun demo() = AppModel(
-        PairingStore(File(Files.createTempDirectory("trek").toFile(), "p.bin"), Plain),
-        OkHttpClient(), scope, "shots", { "Phone" },
-    ).also { it.startDemo(if (name.endsWith("-no-threads")) DemoStage.EMPTY else DemoStage.BUSY, second = name.endsWith("-two-machines")) }
+    private fun demo(): AppModel {
+        val dir = Files.createTempDirectory("trek").toFile()
+        val http = OkHttpClient()
+        val phone = if (!name.startsWith("phone-")) null
+        else PhoneModels(MapPrefs(), SealedBox(File(dir, "phone.bin"), Plain), http, scope, PhoneStore(File(dir, "PhoneThreads")))
+        return AppModel(PairingStore(File(dir, "p.bin"), Plain), http, scope, "shots", { "Phone" }, phone = phone)
+            .also { it.startDemo(if (name.endsWith("-no-threads")) DemoStage.EMPTY else DemoStage.BUSY, second = name.endsWith("-two-machines")) }
+    }
+
+    /** Who a sheet asks about, for the pictures of it: the demo itself is never asked. */
+    private val asked = mapOf(
+        "sharing" to (SharingRecipient.of("claude-code", "Claude Code") to DemoHost.NAME),
+        "sharing-phone" to (SharingRecipient.onPhone("direct:anthropic", "Anthropic API", null) to ThisDevice.NAME),
+    )
 
     @Test fun screen() {
         val (_, tab, start) = screens.first { it.first == name }
@@ -265,11 +334,13 @@ class ScreenShots(private val name: String, private val mode: String) {
         settings[name]?.forEach { (key, value) -> model.looks.set(key, value) }
         // Dark as the phone is set dark: the logos and backdrops have night versions too.
         if (mode == "dark") RuntimeEnvironment.setQualifiers("+night")
+        if (name.endsWith("-large")) RuntimeEnvironment.setFontScale(1.5f)
         compose.setContent { TrekTheme(model.looks) { TrekRoot(model, startTab = tab, start = start) } }
         // The demo answers after a moment, as a computer would; then the screen asks for its own.
         compose.waitUntil(10_000) { model.ui.value.run { hosts.all { h -> h.connected && (name.endsWith("-no-threads") || threads.any { it.hostId == h.hostId }) } } }
         settle(8)
         meanwhile[name]?.let { runBlocking { it(model) }; settle(2) }
+        asked[name]?.let { (who, machine) -> model.sharing.ask(who, machine) {}; settle(4) }
         acts[name]?.let { act -> compose.act(); settle(4) }
         // The whole screen, so a dialog over the app is in it too.
         captureScreenRoboImage("build/outputs/roborazzi/$name-$mode.png")

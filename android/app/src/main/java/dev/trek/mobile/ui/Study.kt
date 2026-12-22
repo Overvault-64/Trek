@@ -30,17 +30,17 @@ fun StudyScreen(model: AppModel, nav: Nav) {
     val sessions = remember(ui.threads) { StudySessions.of(ui.threads) }
     val kind = PlaceKind.Study
     if (serving.isEmpty() && sessions.isEmpty()) {
-        return PlaceMissing(nav, kind.title, kind.icon, StudySessions.ABOUT, "It runs", ui.hosts) { it.needsUpdateLine(kind.title) }
+        return PlaceMissing(nav, kind.title, kind.icon, StudySessions.ABOUT, "It runs", ui.computers) { it.needsUpdateLine(kind.title) }
     }
     val machine = serving.firstOrNull { it.connected } ?: serving.firstOrNull()
     FormPage(kind.title, nav::pop, large = true) {
-        val connected = ui.hosts.firstOrNull { it.connected }
+        val connected = ui.computers.firstOrNull { it.connected }
         section(
             "Start a session",
             when {
                 machine != null -> "The tutor asks on cards you answer here. Sessions run on ${machine.name}, in its study folder."
                 connected != null -> connected.needsUpdateLine(kind.title)
-                else -> "Sessions start once ${ui.hosts.firstOrNull()?.name ?: "your computer"} is connected."
+                else -> "Sessions start once ${ui.computers.firstOrNull()?.name ?: "your computer"} is connected."
             },
         ) {
             StudyKind.entries.forEach { k ->

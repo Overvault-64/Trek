@@ -10,10 +10,19 @@ import dev.trek.mobile.proto.AddNoteImage
 import dev.trek.mobile.proto.NoteAssetRequest
 import dev.trek.mobile.proto.NoteFileRequest
 import dev.trek.mobile.proto.AnswerResponse
+import dev.trek.mobile.proto.BackgroundOutput
+import dev.trek.mobile.proto.PreviewFile
+import dev.trek.mobile.proto.TurnPreview
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.HomeMessage
 import dev.trek.mobile.proto.HostInfo
+import dev.trek.mobile.proto.AskSwitchPreview
+import dev.trek.mobile.proto.CommandsReply
 import dev.trek.mobile.proto.Item
+import dev.trek.mobile.proto.ListCommands
+import dev.trek.mobile.proto.OpenSideChat
+import dev.trek.mobile.proto.SideChatReply
+import dev.trek.mobile.proto.StayOnAgent
 import dev.trek.mobile.proto.Queued
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.SnoozePreset
@@ -66,12 +75,17 @@ class DemoHost(
     init { stage.set(data) }
 
     private val integrations = DemoIntegrations(System.currentTimeMillis())
+    private val git = DemoGit(data, ::update, ::append)
+    private val settings = DemoSettings()
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
     private var made = 0
     private val cards = DemoCardPlay(::append, ::replace) { tid, ms, step -> later(tid, ms, step) }
     private var vizRunning = false
+    private var backgroundReads = 0
     private val uploads = DemoUploads()
+    /** Threads already left unanswered once ([DemoSwitches.noAnswer]). */
+    private val unanswered = mutableSetOf<String>()
 
     override fun start() {
         synchronized(lock) {
@@ -85,9 +99,12 @@ class DemoHost(
             listener.onWelcome(HostInfo(id, name, "0.4.82"), ADDRESS, emptyList(), FEATURES)
             synchronized(lock) {
                 // Sub-agents' threads aren't listed: they come as unlisted rows, as a computer sends them.
-                val (unlisted, listed) = data.threads.partition { it.parent_id != null }
+                // Side chats are in neither: their thread's sheet finds them.
+                val (unlisted, listed) = data.threads.filter { it.id !in data.sideOf }.partition { it.parent_id != null }
                 deliver(ServerMessage.Snapshot(listed, data.projects, data.agents, unlisted, look = MacLook.of(Look.Trek, null)))
                 cards.start()
+                // The answer being written goes on, unless a picture holds it still.
+                data.streaming?.let { (tid, _, _) -> if (!DemoSwitches.still) later(tid, 1_000) { streamAnswer() } }
             }
         }
     }
@@ -116,7 +133,7 @@ class DemoHost(
 
     override suspend fun request(message: ClientMessage, timeoutMs: Long): ServerMessage {
         // A computer takes a moment: so does this one. A piece of a file takes longer, as over Wi-Fi.
-        delay(if (message is ClientMessage.UploadPart) 370 else 120)
+        delay((if (message is ClientMessage.UploadPart) 370 else 120) + git.extraDelay(message))
         return synchronized(lock) {
             if (!started) throw RequestFailed("$name isn't connected.")
             answer(message)
@@ -125,6 +142,8 @@ class DemoHost(
 
     private fun answer(m: ClientMessage): ServerMessage = when (m) {
         is ClientMessage.Subscribe -> {
+            // A computer whose host call hangs: the first ask for this thread gets no answer.
+            if (m.threadId == DemoSwitches.noAnswer && unanswered.add(m.threadId)) throw RequestFailed("Demo didn't answer.", "timed_out")
             val all = data.items[m.threadId].orEmpty()
             val after = m.afterSeq
             val reply = if (after != null) {
@@ -142,12 +161,14 @@ class DemoHost(
             reply
         }
         is ClientMessage.TranscriptBefore -> ServerMessage.TranscriptPage(null, m.threadId, emptyList(), false)
-        is ClientMessage.Settings -> ServerMessage.Settings(null, sessionApprovals = true, defaultAgent = "claude-code",
-            defaultModel = "claude-opus-5-5", defaultEffort = "high", followUp = "steer")
         is ClientMessage.Send -> {
             val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
             // Files that went up first: mentioned after the words, as a computer does.
             val text = uploads.mentioning(m.text, m.files)
+            // A move held for this message is made now.
+            t.pending_switch?.let { p ->
+                update(t.id) { it.copy(agent = p.agent, model = p.model ?: it.model, model_label = p.model_label ?: it.model_label, pending_switch = null) }
+            }
             if (t.runState == dev.trek.mobile.proto.RunState.WORKING && m.mode == "queue") {
                 update(t.id) { it.copy(queued = it.queued + Queued(text, images = m.images.size)) }
             } else {
@@ -156,9 +177,22 @@ class DemoHost(
                 append(t.id, sent)
                 if (t.runState != dev.trek.mobile.proto.RunState.WORKING) {
                     working(t.id, "Thinking")
-                    respond(t.id, text)
+                    if (t.id in data.sideOf) answerAside(t.id) else respond(t.id, text)
                 }
             }
+            ack(t.id)
+        }
+        is ListCommands -> reads.reply("commands", CommandsReply(m.threadId, DemoComposer.commands()))
+        is OpenSideChat -> sideChat(m)
+        is AskSwitchPreview -> {
+            val t = thread(m.threadId) ?: throw RequestFailed("No such thread", "not_found")
+            val p = t.pending_switch ?: throw RequestFailed("No switch waits for its next message", "not_found")
+            reads.reply("switch_preview", DemoComposer.preview(t, p))
+        }
+        is StayOnAgent -> {
+            val t = thread(m.threadId) ?: throw RequestFailed("No such thread", "not_found")
+            if (t.pending_switch == null) throw RequestFailed("No switch waits for its next message", "conflict")
+            update(t.id) { it.copy(pending_switch = null) }
             ack(t.id)
         }
         is ClientMessage.Interrupt -> {
@@ -173,7 +207,14 @@ class DemoHost(
             cards.act(m)
             ack(m.threadId)
         }
-        is ClientMessage.Answer -> answerRequest(m)
+        is ClientMessage.Answer -> when (m.response) {
+            is AnswerResponse.Secret, is AnswerResponse.Server -> answerAsk(m)
+            else -> answerRequest(m)
+        }
+        is ClientMessage.AlwaysAllow -> {
+            // The rule is kept, and the request allowed with it.
+            answerRequest(ClientMessage.Answer(m.threadId, m.requestId, AnswerResponse.Approval("allow", read = true)))
+        }
         is ClientMessage.UploadPart -> uploads.take(m)
         is ClientMessage.Attachment -> uploads.attachment(m)
         is ClientMessage.Usage -> reads.usage()
@@ -220,8 +261,164 @@ class DemoHost(
         is NoteAssetRequest -> reads.noteAsset(m)
         is AddNoteImage -> reads.addNoteImage(m)
         is NoteFileRequest -> throw RequestFailed("That file isn't on the computer any more", "not_found")
+        is ClientMessage.TurnAction -> turnAction(m)
+        is ClientMessage.TurnPreview -> {
+            if (m.action == "fork") throw RequestFailed("A fork asks nothing first.", "bad_request")
+            reads.reply("turn_preview", TurnPreview(m.threadId, m.itemId, files = listOf(
+                PreviewFile("crates/trek-auth/src/session.rs", "revert"),
+                PreviewFile("crates/trek-auth/tests/session_cache.rs", "delete"),
+                PreviewFile("crates/trek-auth/src/cache.rs", "bring_back"),
+            )))
+        }
+        is ClientMessage.QueueAction -> queueAction(m)
+        is ClientMessage.BackgroundOutput -> {
+            backgroundReads++
+            reads.reply("background_output", BackgroundOutput(m.threadId, m.taskId, DemoTexts.backgroundOutput(m.taskId, backgroundReads)))
+        }
+        is ClientMessage.StopBackground -> {
+            update(m.threadId) { t -> t.copy(background_tasks = t.background_tasks?.map { if (it.id == m.taskId) it.copy(stopping = true) else it }) }
+            later(m.threadId, 1_200) {
+                update(m.threadId) { t ->
+                    val left = t.background_tasks.orEmpty().filter { it.id != m.taskId }
+                    t.copy(background_tasks = left.ifEmpty { null }, background = left.map { it.title }.ifEmpty { null })
+                }
+            }
+            ack(m.threadId)
+        }
         is dev.trek.mobile.proto.MediaRequest -> DemoMedia.answer(m)
-        else -> integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+        else -> git.answer(m) ?: settings.answer(m) ?: integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+    }
+
+    /**
+     * `side_chat`: the newest side chat beside the thread, or a new one started with `text`, as the
+     * computer starts one: on the thread's agent and model, asking first, in no list.
+     */
+    private fun sideChat(m: OpenSideChat): ServerMessage {
+        val parent = thread(m.threadId) ?: throw RequestFailed("No such thread", "not_found")
+        if (parent.id in data.sideOf) throw RequestFailed("A side chat has no side chat of its own", "bad_request")
+        val text = m.text ?: return reads.reply(
+            "side_chat", SideChatReply(parent.id, data.threads.lastOrNull { data.sideOf[it.id] == parent.id }),
+        )
+        val words = text.split(' ').take(7).joinToString(" ")
+        val now = System.currentTimeMillis()
+        val side = parent.copy(
+            id = "t-side-${data.sideOf.size + 1}", title = words.ifEmpty { "Side chat" }, run_state = "working", needs = null,
+            needs_thread = null, section = "settled", unseen = false, pinned = false, activity = "Thinking", working_since = now,
+            updated_at = now, additions = 0, deletions = 0, context = null, cost = null, sub_agents = null, queued = emptyList(),
+            access = "supervised", pending_switch = null,
+        )
+        data.threads.add(side)
+        data.sideOf[side.id] = parent.id
+        append(side.id, data.user(text, now))
+        answerAside(side.id)
+        return reads.reply("side_chat", SideChatReply(parent.id, side))
+    }
+
+    /** A side chat's answer: short, as a quick question's is. */
+    private fun answerAside(tid: String) {
+        later(tid, 1_200) {
+            append(tid, data.tool("search", "Search", "\"prune\" in src/"))
+            update(tid) { it.copy(activity = "Reading src/worktrees.rs") }
+        }
+        later(tid, 2_600) { finish(tid, DemoComposer.ASIDE, 3) }
+    }
+
+    /**
+     * A queued follow-up dropped, changed or sent now, as the computer does it: one that isn't
+     * where the phone saw it any more (sent meanwhile) is refused.
+     */
+    private fun queueAction(m: ClientMessage.QueueAction): ServerMessage {
+        if (m.kind == "read_now") throw RequestFailed("It's been read already.", "conflict")
+        val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+        val queued = t.queued.toMutableList()
+        val places = queued.indices.filter { queued[it].reset == (m.reset && m.kind != "send") }
+        val at = places.getOrNull(m.index)?.takeIf { queued[it].text == m.text }
+            ?: throw RequestFailed("That message isn't queued any more", "conflict")
+        var taken: String? = null
+        when (m.kind) {
+            "edit" -> queued[at] = queued[at].copy(text = m.edit.orEmpty())
+            "send" -> {
+                val q = queued.removeAt(at)
+                append(t.id, data.user(q.text, System.currentTimeMillis()))
+            }
+            else -> queued.removeAt(at).let { if (it.from == null) taken = it.text }
+        }
+        update(t.id) { it.copy(queued = queued) }
+        return ServerMessage.Ack(null, null, taken, JsonObject(emptyMap()))
+    }
+
+    /**
+     * Undo, retry, rewind or fork, as the computer does them: undo, retry and rewind cut the
+     * transcript back (to before the turn's message) and tell subscribers to load it again.
+     */
+    private fun turnAction(m: ClientMessage.TurnAction): ServerMessage {
+        val tid = m.threadId
+        val all = data.items[tid].orEmpty()
+        val i = all.indexOfFirst { it.id == m.itemId }
+        if (i < 0) throw RequestFailed("That message isn't in this thread any more.", "not_found")
+        val t = thread(tid) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+        if (m.action != "fork" && t.runState == dev.trek.mobile.proto.RunState.WORKING) {
+            throw RequestFailed("Stop the running turn to ${m.action}.", "bad_request")
+        }
+        val message = all[i].takeIf { it.kind == "user" }
+        when (m.action) {
+            "fork" -> {
+                // From a turn: everything up to its end (and what it changed). From a message: what came before it.
+                var end = if (message != null) i else i + 1
+                if (message == null && end < all.size && all[end].kind == "changes") end++
+                val id = "t-fork-${++made}"
+                val now = System.currentTimeMillis()
+                val forked = t.copy(
+                    id = id, title = "Fork of ${t.title}", run_state = "idle", needs = null, needs_thread = null, activity = null,
+                    working_since = null, section = "inbox", pinned = false, unseen = false, updated_at = now, queued = emptyList(),
+                    background = null, background_tasks = null, sub_agents = null,
+                )
+                data.threads.add(0, forked)
+                data.items[id] = all.take(end).filter { !it.isPendingRequest }.toMutableList()
+                deliver(ServerMessage.Thread(forked))
+                return ServerMessage.Ack(null, id, message?.text, JsonObject(emptyMap()))
+            }
+            "rewind" -> {
+                message ?: throw RequestFailed("Rewind from one of your messages.", "bad_request")
+                cut(tid, i)
+                rewound(tid, m.restoreFiles)
+                return ServerMessage.Ack(null, null, message.text, JsonObject(emptyMap()))
+            }
+            else -> {
+                val start = all.subList(0, i + 1).indexOfLast { it.kind == "user" }
+                if (start < 0) throw RequestFailed("This turn didn't start from a message of yours.", "bad_request")
+                val text = all[start].text.orEmpty()
+                cut(tid, start)
+                rewound(tid, m.restoreFiles)
+                if (m.action == "retry") {
+                    m.model?.let { id ->
+                        val label = data.agents.flatMap { it.models }.firstOrNull { it.id == id }?.label
+                        update(tid) { it.copy(model = id, model_label = label ?: it.model_label) }
+                    }
+                    later(tid, 300) {
+                        append(tid, data.user(text, System.currentTimeMillis()))
+                        working(tid, "Thinking")
+                        respond(tid, text)
+                    }
+                    return ack(tid)
+                }
+                return ServerMessage.Ack(null, null, text, JsonObject(emptyMap()))
+            }
+        }
+    }
+
+    /** Drops item `at` and everything after it. */
+    private fun cut(tid: String, at: Int) {
+        data.items[tid]?.let { list -> while (list.size > at) list.removeAt(list.size - 1) }
+        update(tid) { it.copy(run_state = "idle", needs = null, activity = null, working_since = null, updated_at = System.currentTimeMillis()) }
+    }
+
+    private fun rewound(tid: String, restoreFiles: Boolean) {
+        if (restoreFiles) update(tid) { it.copy(additions = it.additions?.let { n -> maxOf(0, n - 12) }, deletions = it.deletions?.let { n -> maxOf(0, n - 3) }) }
+        scope.launch {
+            delay(50)
+            synchronized(lock) { if (started) deliver(ServerMessage.TranscriptReset(tid)) }
+        }
     }
 
     /** One of an agent's own sub-agents was stopped: its row and its parent's at-work card say so. */
@@ -326,6 +523,7 @@ class DemoHost(
                 allowed = r.approve
                 item.copy(state = if (r.approve) "approved" else "rejected")
             }
+            is AnswerResponse.Secret, is AnswerResponse.Server -> return answerAsk(m)
         }
         replace(m.threadId, answered)
         val tid = m.threadId
@@ -364,6 +562,73 @@ class DemoHost(
             }
         }
         return ack(tid)
+    }
+
+    /** A secret given or not, or what a server asked picked or closed, as the computer does it. */
+    private fun answerAsk(m: ClientMessage.Answer): ServerMessage {
+        val tid = m.threadId
+        val t = thread(tid) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+        when (val r = m.response) {
+            is AnswerResponse.Secret -> {
+                val ask = t.secret?.takeIf { it.request_id == m.requestId } ?: throw RequestFailed("Already answered", "conflict")
+                replace(tid, data.notice(DemoSecret.closed(ask.name), id = "r${ask.request_id}"))
+                if (r.value != null) append(tid, data.notice(DemoSecret.saved(ask.name)))
+                update(tid) { it.copy(secret = null, needs = null) }
+                working(tid, "Thinking")
+                freeParent(tid)
+                later(tid, 1_600) {
+                    finish(tid, if (r.value != null) "The key works: all 14 huts have tomorrow's high, low and wind under their pins."
+                        else "I'll carry on without it. The pins show “No forecast” until a key is set, and nothing else changes.", 96)
+                }
+            }
+            is AnswerResponse.Server -> {
+                val ask = t.server?.takeIf { it.request_id == m.requestId } ?: throw RequestFailed("Already answered", "conflict")
+                val picked = ask.form.fields.flatMap { it.choices }.firstOrNull { c ->
+                    r.answer?.values?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == c.value } == true
+                }
+                val no = r.answer == null || picked?.no == true
+                replace(tid, data.notice(DemoServerAsk.closed(ask), id = "r${ask.request_id}"))
+                append(tid, data.notice(DemoServerAsk.said(ask, if (r.answer == null) "not answered, nothing done" else picked?.shown ?: "answered")))
+                update(tid) { it.copy(server = null, needs = null) }
+                working(tid, "Thinking")
+                later(tid, 2_000) {
+                    finish(tid, if (no) "It wasn't sent. The draft is still there if you want to change it." else "Sent. I'll watch for the hut's answer.", 41)
+                }
+            }
+            else -> Unit
+        }
+        return ack(tid)
+    }
+
+    /** A sub-agent answered: its parent no longer waits on the user. */
+    private fun freeParent(tid: String) {
+        val parent = thread(tid)?.parent_id ?: return
+        update(parent) { p ->
+            p.copy(needs = null, needs_thread = null, section = "working",
+                sub_agents = p.sub_agents?.map { if (it.thread_id == tid) it.copy(state = "running") else it })
+        }
+    }
+
+    /** The answer [DemoSwitches.stream] puts in, a few words at a time; then the next step, as the iPhone's demo does. */
+    private var step = 1
+    private fun streamAnswer() {
+        val (tid, iid, rest) = data.streaming ?: return
+        val item = data.items[tid]?.firstOrNull { it.id == iid } ?: return
+        val text = item.text.orEmpty() + (0 until minOf(4, rest.size)).joinToString("") { rest.removeAt(0) }
+        val done = rest.isEmpty()
+        replace(tid, item.copy(text = text, streaming = !done))
+        if (!done) return later(tid, 50) { streamAnswer() }
+        data.streaming = null
+        finish(tid, "That's step $step done.", 30)
+        later(tid, 2_000) {
+            step++
+            append(tid, data.user("Step $step: carry on", System.currentTimeMillis()))
+            working(tid, "Writing the answer")
+            val next = data.assistant("", streaming = true)
+            append(tid, next)
+            data.streaming = Triple(tid, data.items[tid]!!.last().id, DemoStream.tokens(DemoStream.answer(step)))
+            streamAnswer()
+        }
     }
 
     /** The visualizations thread's last answer arrives a few characters at a time, its chart drawing in as it comes. */
@@ -460,7 +725,7 @@ class DemoHost(
         data.threads[i] = change(data.threads[i])
         // A sub-agent's row is no list's: it goes as an unlisted row.
         val t = data.threads[i]
-        deliver(if (t.parent_id == null) ServerMessage.Thread(t) else ServerMessage.Unlisted(t))
+        deliver(if (t.parent_id == null && t.id !in data.sideOf) ServerMessage.Thread(t) else ServerMessage.Unlisted(t))
     }
 
     private fun deliver(m: ServerMessage) = listener.onMessage(m)
@@ -476,6 +741,8 @@ class DemoHost(
         val FEATURES = listOf(
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
             "card_actions", "uploads", "attachment", "basecamp_v2", "use_reset", "media", "note_images", "note_files",
+            "diff_viewed", "secret_answer", "server_answer", "connections", "rules", "side_chat", "switch_preview",
+            "queue_send", "turn_preview", "background",
         )
 
         private val BETTER_TITLES = mapOf(

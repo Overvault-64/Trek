@@ -11,11 +11,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.LaunchedEffect
+import dev.trek.mobile.phone.PhoneHost
+import dev.trek.mobile.model.ArtStyle
+import dev.trek.mobile.model.ArtSurface
+import dev.trek.mobile.ui.theme.Trek
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -28,14 +35,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
-import dev.trek.mobile.model.ArtStyle
-import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.StudyKind
 import dev.trek.mobile.model.ThreadGroups
 import dev.trek.mobile.model.ThreadSections
-import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 
 /**
  * The app's screens: a stack over the five tabs, as on the iPhone. A screen that isn't one of
@@ -105,12 +107,18 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                 if (screen is Screen.Place && stack.size == 1) pages.getValue(tab).push(screen) else pushScreen(screen)
             }
             override fun pop() { if (stack.size > 1) popScreen() else pages.getValue(tab).pop() }
-            override fun close(page: Screen.Place, through: String?) {
-                val left = stack.closing(page, through)
-                if (left.size < stack.size) go(left) else pages.values.forEach { it.close(page, through) }
-            }
             override fun isOpen(page: Screen.Place) = page in stack || pages.values.any { page in it.stack }
+            override fun close(page: Screen.Place, through: String?) = model.closing(page, through)
             override fun tab(to: Tab) { home(); tab = to }
+        }
+    }
+
+    // What a page started may end after the phone was turned, which made these pages anew: so the
+    // app is asked, and whichever pages are up now close it.
+    LaunchedEffect(Unit) {
+        model.closed.collect { (page, through) ->
+            val left = stack.closing(page, through)
+            if (left.size < stack.size) go(left) else pages.values.forEach { it.close(page, through) }
         }
     }
 
@@ -134,7 +142,8 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         }
     }
     // Back from Settings goes to Threads, then leaves the app, as Android's tabbed apps do.
-    val welcome = ui.loaded && ui.hosts.isEmpty()
+    // Nothing to show yet: no computer, no demo, and nothing set up on the phone itself.
+    val welcome = ui.loaded && ui.computers.isEmpty() && ui.threads.isEmpty() && ui.agents[PhoneHost.HOST_ID].isNullOrEmpty()
     BackHandler(enabled = stack.size == 1 && tab != Tab.Threads && !welcome && pages.getValue(tab).stack.isEmpty()) { tab = Tab.Threads }
 
     @Composable
@@ -142,7 +151,8 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::popScreen, onOpen = { pushScreen(Screen.Thread(it)) })
         is Screen.Place -> PlaceBody(model, screen, nav)
         Screen.Home -> if (welcome) {
-            WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads })
+            WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads },
+                onPhone = if (model.phone == null) null else { { pushScreen(place(Places.PHONE_MODELS)) } })
         } else {
             val listed = remember(ui.threads) { ThreadSections.listed(ui.threads) }
             val waiting = remember(listed) { ThreadGroups.waitingOnYou(listed) }
@@ -170,7 +180,11 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                 val ground = when (tab) { Tab.Threads -> ArtSurface.THREAD_LIST; Tab.Basecamp, Tab.Notes -> ArtSurface.PANE; else -> null }
                 // A note draws its own, under its format bar; New thread stays out of its way too.
                 val note = pages.getValue(tab).stack.lastOrNull()?.route == Places.NOTE
-                if (!note && (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL)) BottomFade(if (starts) TabBarRoom + NewThreadRoom else TabBarRoom)
+                if (!note && (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL)) {
+                    // Settings, and the pages opened over a tab, stand on the lists' own ground.
+                    val listed = tab == Tab.Settings || pages.getValue(tab).stack.isNotEmpty()
+                    BottomFade(if (starts) TabBarRoom + NewThreadRoom else TabBarRoom, if (listed) Trek.colors.sidebar else Trek.colors.window)
+                }
                 TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
                 if (starts && !note) NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
             }
@@ -226,11 +240,13 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         NewThreadSheet(
             model, onClosed = { if (stack.last() == sheet) popScreen() },
             onStarted = { if (stack.last() == sheet) go(stack.dropLast(1) + Screen.Thread(it)) },
+            onSetUp = { pushScreen(place(Places.PHONE_MODELS)) },
             startStudy = (sheet as? Screen.NewStudy)?.let { StudyKind.of(it.kind) },
             startOn = (sheet as? Screen.NewStudy)?.hostId,
         )
     }
     }
+    SharingSheet(model)
     PairingDialogs(model, ui.pairing, onPaired = { home(); tab = Tab.Threads })
 }
 

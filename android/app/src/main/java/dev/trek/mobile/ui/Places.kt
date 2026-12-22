@@ -23,17 +23,33 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.trek.mobile.ui.phone.ChatGPTPage
+import dev.trek.mobile.ui.phone.ServerPage
+import dev.trek.mobile.ui.phone.ProviderPage
+import dev.trek.mobile.ui.phone.ProvidersPage
+import dev.trek.mobile.ui.phone.PhoneModelsPage
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.ui.integrations.AccountPage
 import dev.trek.mobile.ui.integrations.AddBotPage
 import dev.trek.mobile.ui.integrations.BotPage
 import dev.trek.mobile.ui.integrations.BotsPage
+import dev.trek.mobile.ui.integrations.CatalogEntryPage
+import dev.trek.mobile.ui.integrations.CatalogGroupPage
+import dev.trek.mobile.ui.integrations.CatalogPage
 import dev.trek.mobile.ui.integrations.ConnectBotPage
+import dev.trek.mobile.ui.integrations.ConnectionPage
+import dev.trek.mobile.ui.integrations.ConnectionsPage
+import dev.trek.mobile.ui.integrations.GroupSetUpPage
 import dev.trek.mobile.ui.integrations.HireBotPage
 import dev.trek.mobile.ui.integrations.IntegrationKind
 import dev.trek.mobile.ui.integrations.IntegrationPlace
 import dev.trek.mobile.ui.integrations.MusePage
 import dev.trek.mobile.ui.settings.AppearancePage
+import dev.trek.mobile.ui.settings.ComputerSettingsPage
+import dev.trek.mobile.ui.settings.FeedbackPage
+import dev.trek.mobile.ui.settings.HandHoldingPage
+import dev.trek.mobile.ui.settings.RulesPage
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 
@@ -57,12 +73,34 @@ object Places {
     const val STUDY = "study"
     /** The computer's connections (`IntegrationPlace` from Settings). */
     const val CONNECTIONS = "connections"
+    /** One server's page, about a computer and the server. */
+    const val CONNECTION = "connection"
+    /** One account's page, about a computer and the account. */
+    const val ACCOUNT = "connection-account"
+    /** What can be connected, and one of them: a server, or an app of a group signed in to together. */
+    const val CATALOG = "catalog"
+    const val CATALOG_ENTRY = "catalog-entry"
+    const val CATALOG_GROUP = "catalog-group"
+    /** Another account where the computer has nothing to sign in as yet. */
+    const val GROUP_SET_UP = "group-set-up"
     /** Settings › Appearance. */
     const val APPEARANCE = "appearance"
     /** Plan usage: about a computer, or the picked one's (from Basecamp). */
     const val USAGE = "usage"
     /** An open note, about a computer and the note: a page of Notes, so the tab bar stays under it. */
     const val NOTE = "note"
+    /** A computer's own settings this phone may change, its hand-holding levels and its permission rules. */
+    const val COMPUTER = "computer-settings"
+    const val HAND_HOLDING = "hand-holding"
+    const val RULES = "rules"
+    /** Send feedback. */
+    const val FEEDBACK = "feedback"
+    /** This phone's own models: what's set up, the providers, one of them, a server (none: adding one), the ChatGPT plan. */
+    const val PHONE_MODELS = "phone-models"
+    const val PROVIDERS = "providers"
+    const val PROVIDER = "provider"
+    const val SERVER = "server"
+    const val CHATGPT = "chatgpt"
 }
 
 /** Draws a [Screen.Place]. A name nobody draws yet shows its bare screen, so nothing crashes. */
@@ -78,9 +116,24 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
         Places.HIRE_BOT -> HireBotPage(model, nav, host.orEmpty())
         Places.CONNECT_BOT -> ConnectBotPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
         Places.STUDY -> StudyScreen(model, nav)
-        Places.CONNECTIONS -> ConnectionsScreen(model, nav)
+        Places.CONNECTIONS -> if (host == null) IntegrationPlace(model, nav, IntegrationKind.Connections) else ConnectionsPage(model, nav, host)
+        Places.CONNECTION -> ConnectionPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
+        Places.ACCOUNT -> AccountPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
+        Places.CATALOG -> CatalogPage(model, nav, host.orEmpty())
+        Places.CATALOG_ENTRY -> CatalogEntryPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
+        Places.CATALOG_GROUP -> CatalogGroupPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
+        Places.GROUP_SET_UP -> GroupSetUpPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
         Places.USAGE -> UsagePage(model, nav, host)
         Places.APPEARANCE -> AppearancePage(model, nav)
+        Places.COMPUTER -> ComputerSettingsPage(model, nav, host.orEmpty())
+        Places.HAND_HOLDING -> HandHoldingPage(model, nav, host.orEmpty())
+        Places.RULES -> RulesPage(model, nav, host.orEmpty())
+        Places.FEEDBACK -> FeedbackPage(model, nav)
+        Places.PHONE_MODELS -> PhoneModelsPage(model, nav)
+        Places.PROVIDERS -> ProvidersPage(model, nav)
+        Places.PROVIDER -> ProviderPage(model, nav, place.arg(0).orEmpty())
+        Places.SERVER -> ServerPage(model, nav, place.arg(0))
+        Places.CHATGPT -> ChatGPTPage(model, nav)
         Places.NOTE -> NoteScreen(model, host.orEmpty(), place.arg(1).orEmpty(), onBack = nav::pop, isOpen = { nav.isOpen(place) })
         else -> PushedScreen(place.route, onBack = nav::pop) {}
     }

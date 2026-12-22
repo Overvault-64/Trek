@@ -19,9 +19,22 @@ android {
         versionName = "0.1.0"
     }
 
+    // Where Send feedback goes: a project key, which can only add events. Without one the report is
+    // copied instead. A debug build has none, whatever the shell has, unless TREK_POSTHOG_IN_DEBUG=1.
+    fun com.android.build.api.dsl.ApplicationBuildType.feedbackTo(on: Boolean) {
+        for (name in listOf("KEY", "HOST")) {
+            val value = if (on) providers.environmentVariable("TREK_POSTHOG_$name").orNull.orEmpty() else ""
+            buildConfigField("String", "POSTHOG_$name", "\"${value.filter { it.isLetterOrDigit() || it in "_-.:/" }}\"")
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            feedbackTo(providers.environmentVariable("TREK_POSTHOG_IN_DEBUG").orNull == "1")
+        }
+        release {
+            feedbackTo(true)
         }
     }
 
@@ -73,6 +86,10 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.2")
     implementation("com.google.zxing:core:3.5.3")
 
+    // QuickJS, to run the web's reader of visualization blocks (resources/viz-read.js). The newest
+    // built with this Kotlin.
+    implementation("io.github.dokar3:quickjs-kt-android:1.0.0-alpha13")
+
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     // A real TLS WebSocket server with a self-signed certificate, for the pinning tests.
@@ -85,4 +102,12 @@ dependencies {
     testImplementation("io.github.takahirom.roborazzi:roborazzi-junit-rule:1.50.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Unit tests run on the computer, so they need QuickJS built for it.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("io.github.dokar3:quickjs-kt-android"))
+            .using(module("io.github.dokar3:quickjs-kt-jvm:1.0.0-alpha13"))
+    }
 }

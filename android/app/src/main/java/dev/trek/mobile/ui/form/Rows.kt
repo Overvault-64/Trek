@@ -17,6 +17,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -30,21 +31,26 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,11 +76,11 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -93,6 +99,18 @@ import kotlinx.coroutines.launch
 
 /** Where a row's words start after its 30dp tile. */
 val AfterTile = 16.dp + 30.dp + 12.dp
+
+/** Where the words start after a plain symbol (`Label` in a list on the iPhone). */
+val AfterSymbol = 16.dp + 24.dp + 16.dp
+
+/** That symbol, with the room before the words. */
+@Composable
+fun LabelSymbol(icon: Int, tint: Color) {
+    // Drawn over its box's edges, so it makes no row higher than its words do.
+    Box(Modifier.padding(end = 16.dp).size(width = 24.dp, height = 22.dp), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), null, tint = tint, modifier = Modifier.requiredSize(25.dp))
+    }
+}
 
 /** Drawn wider than the others: a little smaller, to look as they do on the iPhone. */
 private val WideInTile = setOf(R.drawable.lucide_graduation_cap, R.drawable.trek_bots)
@@ -136,7 +154,7 @@ fun Checkmark(label: String?, tint: Color, size: Dp = 18.dp) = Icon(painterResou
 fun RowsScope.link(title: String, subtitle: String? = null, icon: Int? = null, key: Any? = null, tag: String? = null, value: String? = null, onClick: () -> Unit) =
     row(key, if (icon != null) AfterTile else 16.dp, onClick, tag = tag, closesAtText = true) {
         SettingsLabel(title, subtitle, icon, ink = if (value != null) Trek.colors.label else null)
-        value?.let { Text(it, style = TrekType.body, color = Trek.colors.muted, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
+        value?.let { Text(it, style = TrekType.body, color = Trek.colors.sectionName, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
         Chevron()
     }
 
@@ -144,11 +162,11 @@ fun RowsScope.link(title: String, subtitle: String? = null, icon: Int? = null, k
 fun RowsScope.words(text: String, key: Any? = null, color: @Composable () -> Color = { Trek.colors.muted }, style: TextStyle = TrekType.body, tag: String? = null) =
     row(key, tag = tag) { Text(text, style = style, color = color()) }
 
-/** A row that does something, in the ink (or in red, when it removes something). `busy` spins at its end. */
+/** A row that does something, in the ink (or in red, when it removes something). `busy` spins at its end; `opens`: it opens a page. */
 fun RowsScope.action(
-    title: String, destructive: Boolean = false, enabled: Boolean = true, busy: Boolean = false,
+    title: String, destructive: Boolean = false, enabled: Boolean = true, busy: Boolean = false, opens: Boolean = false,
     key: Any? = null, tag: String? = null, icon: Int? = null, label: String? = null, onClick: () -> Unit,
-) = row(key, if (icon != null) AfterTile else 16.dp, onClick, enabled && !busy, tag, closesAtText = icon != null) {
+) = row(key, if (icon != null) AfterSymbol else 16.dp, onClick, enabled && !busy, tag, closesAtText = icon != null) {
     val c = Trek.colors
     val ink = when {
         !enabled || busy -> c.placeholder
@@ -156,11 +174,10 @@ fun RowsScope.action(
         else -> c.text
     }
     icon?.let {
-        Icon(painterResource(it), null, tint = ink, modifier = Modifier.padding(horizontal = 5.dp).size(20.dp))
-        Spacer(Modifier.width(12.dp))
+        LabelSymbol(it, ink)
     }
     Text(title, style = TrekType.body, color = ink, modifier = Modifier.weight(1f).then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier))
-    if (busy) Spinner()
+    if (busy) Spinner() else if (opens) Chevron()
 }
 
 /** A page of the web, opened in the browser. */
@@ -232,7 +249,7 @@ fun Spinner(size: Dp = 20.dp, color: Color? = null) {
 fun FormField(
     label: String, value: String, onValue: (String) -> Unit, modifier: Modifier = Modifier,
     secret: Boolean = false, plain: Boolean = secret, url: Boolean = false, minLines: Int = 1, maxLines: Int = 1,
-    style: TextStyle = TrekType.body, tag: String? = null,
+    style: TextStyle = TrekType.body, tag: String? = null, email: Boolean = false, onDone: (() -> Unit)? = null,
 ) {
     val c = Trek.colors
     if (secret) SecureScreen()
@@ -245,12 +262,14 @@ fun FormField(
         keyboardOptions = when {
             secret -> KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password)
             url -> KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
+            email -> KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Email)
             plain -> KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false)
             else -> KeyboardOptions(KeyboardCapitalization.Sentences)
-        },
+        }.let { if (onDone != null) it.copy(imeAction = ImeAction.Done) else it },
+        keyboardActions = KeyboardActions(onDone = onDone?.let { done -> { done() } }),
         decorationBox = { inner ->
             Box(Modifier.fillMaxWidth()) {
-                if (value.isEmpty()) Text(label, style = style, color = c.placeholder, modifier = Modifier.clearAndSetSemantics {})
+                if (value.isEmpty()) Text(label, style = style, color = c.placeholder, maxLines = if (maxLines == 1) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
                 inner()
             }
         },
@@ -273,7 +292,7 @@ fun <T> RowsScope.picker(
     RowBody({ open = true }, enabled, tag, RowInsets) {
         SettingsLabel(title, subtitle, icon, enabled = enabled, ink = if (icon == null) c.label else null)
         Box(Modifier.padding(start = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     options.firstOrNull { it.first == selected }?.second.orEmpty(), style = TrekType.body, color = c.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -303,9 +322,10 @@ fun RowsScope.mainButton(title: String, busy: Boolean = false, enabled: Boolean 
         val source = remember { MutableInteractionSource() }
         Box(
             Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()
-                .clip(CircleShape).background(if (enabled) c.text else c.text.copy(alpha = 0.12f))
+                .clip(CircleShape).background(if (enabled) c.text else c.text.copy(alpha = 0.4f))
+                .then(if (enabled) Modifier else Modifier.border(0.5.dp, c.glassRim, CircleShape))
                 .clickable(source, null, enabled && !busy, role = Role.Button, onClick = onClick)
-                .then(if (tag != null) Modifier.testTag(tag) else Modifier).padding(horizontal = 20.dp, vertical = 15.dp),
+                .then(if (tag != null) Modifier.testTag(tag) else Modifier).heightIn(min = 52.dp).padding(horizontal = 20.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(title, style = TrekType.headline, color = if (enabled) c.window else c.muted, modifier = Modifier.alpha(if (busy) 0f else 1f))
@@ -313,12 +333,16 @@ fun RowsScope.mainButton(title: String, busy: Boolean = false, enabled: Boolean 
         }
     }
 
+/** What a swipe on this row offers, for the part of it a screen reader stops at. */
+internal val LocalRowActions = compositionLocalOf<List<CustomAccessibilityAction>> { emptyList() }
+
 /** What a swipe to the left on a row offers. */
 class SwipeAction(val title: String, val color: Color, val onClick: () -> Unit)
 
 /**
  * A row that shows its actions when swiped to the left, as the iPhone's lists do: let go past
- * halfway they stay, swiped all the way the first one is done. TalkBack has them as actions.
+ * halfway they stay, swiped all the way the first one is done. TalkBack has them as
+ * actions of the row, which takes them from [LocalRowActions]: [RowBody] does.
  */
 @Composable
 fun Swipeable(actions: List<SwipeAction>, content: @Composable () -> Unit) {
@@ -332,8 +356,7 @@ fun Swipeable(actions: List<SwipeAction>, content: @Composable () -> Unit) {
     val view = LocalView.current
     fun close() = scope.launch { x.animateTo(0f, spring(dampingRatio = 0.9f, stiffness = 500f)) }
     Box(
-        Modifier.fillMaxWidth().clipToBounds()
-            .semantics { customActions = actions.map { a -> CustomAccessibilityAction(a.title) { a.onClick(); true } } },
+        Modifier.fillMaxWidth().clipToBounds(),
     ) {
         if (x.value < 0f) Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
             actions.reversed().forEach { a ->
@@ -359,7 +382,7 @@ fun Swipeable(actions: List<SwipeAction>, content: @Composable () -> Unit) {
                 )
                 .onSizeChanged { width = it.width },
         ) {
-            content()
+            CompositionLocalProvider(LocalRowActions provides actions.map { a -> CustomAccessibilityAction(a.title) { a.onClick(); true } }, content)
             // Open, a tap on the row closes it rather than opening the row.
             if (x.value < -1f) Box(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, null) { close() })
         }

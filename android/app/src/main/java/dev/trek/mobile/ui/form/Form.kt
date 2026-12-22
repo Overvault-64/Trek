@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -129,6 +130,7 @@ internal fun RowBody(
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val swipes = LocalRowActions.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp)
             // The iPhone's rows go grey under the finger, with no ripple.
@@ -141,6 +143,7 @@ internal fun RowBody(
                     else -> Modifier.clickable(source, null, enabled, clickLabel, Role.Button, onClick = onClick)
                 },
             )
+            .then(if (swipes.isEmpty()) Modifier else Modifier.semantics(mergeDescendants = true) { customActions = swipes })
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .padding(padding),
         verticalAlignment = Alignment.CenterVertically, content = content,
@@ -193,7 +196,12 @@ class FormScope internal constructor(private val list: LazyListScope, private va
     }
 
     /** Anything between sections, as wide as the page. */
-    fun free(key: Any, content: @Composable () -> Unit) = list.item(key, "free") { content() }
+    fun free(key: Any, content: @Composable () -> Unit) {
+        // What follows is no longer the page's first section.
+        sections += 1
+        footerBefore = false
+        list.item(key, "free") { content() }
+    }
 
     @Composable
     private fun Ground(row: FormRow, first: Boolean, last: Boolean) {

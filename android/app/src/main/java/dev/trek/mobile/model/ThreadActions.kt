@@ -19,7 +19,7 @@ class ThreadActions(private val model: AppModel) {
         model.ui.value.hosts.firstOrNull { it.hostId == row.hostId }?.features?.contains(feature) == true
 
     /** Asks for `action`; once the computer took it, `done` says so. */
-    fun act(row: HostThread, action: ThreadAction, done: String? = null) = model.later {
+    fun act(row: HostThread, action: ThreadAction, done: String? = null) = model.inBackground {
         try {
             request(row, action)
             done?.let { model.notice(it, isError = false) }
@@ -53,7 +53,7 @@ class ThreadActions(private val model: AppModel) {
         val before = model.row(row.key)?.thread ?: return
         val after = before.copy(unseen = true)
         model.patchRow(row.key) { after }
-        model.later {
+        model.inBackground {
             try {
                 request(row, ThreadAction.MarkUnread)
             } catch (e: RequestFailed) {
@@ -63,14 +63,14 @@ class ThreadActions(private val model: AppModel) {
         }
     }
 
-    fun stop(row: HostThread) = model.later { model.interrupt(row.key)?.let { model.notice(it) } }
+    fun stop(row: HostThread) = model.inBackground { model.interrupt(row.key)?.let { model.notice(it) } }
 
     /**
      * Deletes a thread. The computer asks first: `confirm` gets its words (what goes with the
      * thread) on the main thread, and the thread goes only once the user agrees (`confirmed`);
      * `gone` once it has.
      */
-    fun delete(row: HostThread, confirmed: Boolean = false, confirm: (String) -> Unit = {}, gone: () -> Unit = {}) = model.later {
+    fun delete(row: HostThread, confirmed: Boolean = false, confirm: (String) -> Unit = {}, gone: () -> Unit = {}) = model.inBackground {
         try {
             request(row, ThreadAction.Delete(confirmed))
             model.notice("Deleted", isError = false)

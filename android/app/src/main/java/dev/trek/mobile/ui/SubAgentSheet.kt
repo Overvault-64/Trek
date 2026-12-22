@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -150,8 +149,8 @@ fun SubAgentPage(
     val c = Trek.colors
     val link = log?.link ?: first
     var confirming by remember { mutableStateOf(false) }
-    val scroll = rememberScrollState()
-    LaunchedEffect(log?.items?.size) { scroll.animateScrollTo(scroll.maxValue) }
+    // Only a reader at the end is kept there as the sub-agent works.
+    val scroll = rememberFollowingScroll()
     Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).imePadding().testTag("subagent-sheet")) {
         // The bar: Done, its title, and Stop where its agent can stop it.
         Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {

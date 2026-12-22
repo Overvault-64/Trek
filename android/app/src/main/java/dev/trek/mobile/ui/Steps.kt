@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -15,12 +16,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -56,6 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
@@ -116,9 +116,15 @@ fun StepsRow(block: Block.Steps, open: Boolean, onToggle: () -> Unit) {
         if (open) {
             var shown by remember(block.id) { mutableStateOf(SHOWN_AT_FIRST) }
             val hidden = (block.items.size - shown).coerceAtLeast(0)
-            Box(Modifier.padding(start = 6.dp, top = 8.dp).height(IntrinsicSize.Min)) {
-                Box(Modifier.padding(vertical = 6.dp).width(1.dp).fillMaxHeight().background(c.border))
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // The line down the side is drawn, not measured: a chart in a step can't say its height ahead.
+            Box(Modifier.padding(start = 6.dp, top = 8.dp)) {
+                Column(
+                    Modifier.drawBehind {
+                        val inset = 6.dp.toPx()
+                        drawRect(c.border, Offset(0f, inset), Size(1.dp.toPx(), (size.height - 2 * inset).coerceAtLeast(0f)))
+                    },
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     if (hidden > 0) {
                         Text(
                             if (hidden > 200) "Show 200 earlier · $hidden in all" else "Show $hidden earlier",
@@ -179,12 +185,12 @@ internal fun StepRow(item: Item) {
         }
         if (open) Column(Modifier.padding(start = 41.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (item.kind == "reasoning") {
-                Markdown(item.text.orEmpty(), color = c.muted, size = 15f)
+                Markdown(item.text.orEmpty(), color = c.muted, size = 15f, live = item.streaming == true)
             } else {
                 val detail = item.detail.orEmpty()
                 if (detail.length > 38 || item.tool == "command") Text(detail, style = TrekType.mono(12f), color = c.text.copy(alpha = 0.85f))
                 item.output?.takeIf { it.isNotEmpty() }?.let { out ->
-                    val shape = RoundedCornerShape(10.dp)
+                    val shape = RoundedCornerShape(Trek.corner(10f))
                     Box(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.border, shape)) {
                         Text(
                             out, style = TrekType.mono(11.5f), color = if (failed) c.failed else c.muted, softWrap = false,
@@ -297,10 +303,11 @@ fun FileChip(path: String, added: Int, removed: Int, modifier: Modifier = Modifi
 /**
  * The card under a finished turn when it changed files (the iPhone's `ChangesCard`): "CHANGED
  * FILES (3) · +54 / −5" with Collapse all and View diff, then the files grouped by folder, each
- * with its type's icon and the lines it gained and lost. View diff shows only with `onViewDiff`.
+ * with its type's icon and the lines it gained and lost. With [onOpen], a file's row opens its
+ * diff, and View diff the list of them (null).
  */
 @Composable
-fun ChangesCard(files: List<ChangedFile>, project: String? = null, onViewDiff: (() -> Unit)? = null) {
+fun ChangesCard(files: List<ChangedFile>, project: String? = null, onOpen: ((String?) -> Unit)? = null) {
     if (files.isEmpty()) return
     val c = Trek.colors
     val shape = RoundedCornerShape(14.dp)
@@ -325,6 +332,7 @@ fun ChangesCard(files: List<ChangedFile>, project: String? = null, onViewDiff: (
                 }
             }
             Spacer(Modifier.weight(1f).widthIn(min = 4.dp))
+            val onViewDiff = onOpen?.let { open -> { open(null) } }
             // The buttons keep their words when there's room for them, and are icons when not.
             WideOrNarrow(
                 wide = { HeaderButtons(allFolded, labelled = true, onFold = { folded = if (allFolded) emptySet() else groups.map { it.first }.toSet() }, onViewDiff) },
@@ -359,7 +367,7 @@ fun ChangesCard(files: List<ChangedFile>, project: String? = null, onViewDiff: (
                     )
                     if (!open) Text("${list.size}", style = TrekType.footnote, color = c.muted.copy(alpha = 0.7f))
                 }
-                if (open) for (f in list) ChangedRow(f, onViewDiff)
+                if (open) for (f in list) ChangedRow(f, onOpen)
             }
         }
     }
@@ -379,15 +387,15 @@ private fun HeaderButtons(allFolded: Boolean, labelled: Boolean, onFold: () -> U
             if (allFolded) R.drawable.ic_arrow_up_and_line_horizontal_and_arrow_down else R.drawable.ic_arrow_down_and_line_horizontal_and_arrow_up,
             1.24f, labelled, onFold,
         )
-        onViewDiff?.let { HeaderButton("View diff", R.drawable.ic_doc_text_magnifyingglass, 1.21f, labelled, it) }
+        onViewDiff?.let { HeaderButton("View diff", R.drawable.ic_doc_text_magnifyingglass, 1.21f, labelled, it, Modifier.testTag("view-diff")) }
     }
 }
 
 @Composable
-private fun HeaderButton(title: String, icon: Int, factor: Float, labelled: Boolean, onClick: () -> Unit) {
+private fun HeaderButton(title: String, icon: Int, factor: Float, labelled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val ink = Trek.colors.text.copy(alpha = 0.85f)
     Row(
-        Modifier.heightIn(min = 34.dp).widthIn(min = 34.dp).clickable(role = Role.Button, onClick = onClick)
+        modifier.heightIn(min = 34.dp).widthIn(min = 34.dp).clickable(role = Role.Button, onClick = onClick)
             .clearAndSetSemantics { contentDescription = title; role = Role.Button }
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
@@ -409,12 +417,17 @@ private fun WideOrNarrow(wide: @Composable () -> Unit, narrow: @Composable () ->
 }
 
 @Composable
-private fun ChangedRow(f: ChangedFile, onViewDiff: (() -> Unit)?) {
+private fun ChangedRow(f: ChangedFile, onOpen: ((String?) -> Unit)?) {
     val c = Trek.colors
     val gone = f.status == "deleted"
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 34.dp).padding(start = 30.dp, end = 8.dp)
-            .clearAndSetSemantics { contentDescription = spokenChange(f) },
+        Modifier.fillMaxWidth().heightIn(min = 34.dp)
+            .then(if (onOpen != null) Modifier.testTag("changed-${f.path}").clickable(onClickLabel = "View diff") { onOpen(f.path) } else Modifier)
+            .clearAndSetSemantics {
+                contentDescription = spokenChange(f)
+                if (onOpen != null) onClick("View diff") { onOpen(f.path); true }
+            }
+            .padding(start = 30.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FileBadge(f.path, 16.dp)
@@ -454,19 +467,6 @@ private fun spokenChange(f: ChangedFile): String {
     }
     parts.add(if (f.binary) "binary" else "${f.added} added, ${f.removed} removed")
     return parts.joinToString(", ")
-}
-
-/** "+6 / −5" in green and red, monospaced and tight; quiet (muted) where a side is zero. */
-@Composable
-fun LineCounts(added: Int, removed: Int, quiet: Boolean = true) {
-    val c = Trek.colors
-    val faint = c.muted.copy(alpha = 0.6f)
-    val style = TrekType.mono(12f).copy(fontFeatureSettings = TrekType.tabular)
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text("+$added", style = style, color = if (quiet && added == 0) faint else c.additions, maxLines = 1)
-        Text("/", style = style, color = faint, maxLines = 1)
-        Text("−$removed", style = style, color = if (quiet && removed == 0) faint else c.deletions, maxLines = 1)
-    }
 }
 
 /** How full the context is, as a ring: ink, then caution past 75%, red past 90%. */

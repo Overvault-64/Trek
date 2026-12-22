@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.trek.mobile.model.SharingConsent
 import dev.trek.mobile.BuildConfig
 import dev.trek.mobile.R
 import dev.trek.mobile.demo.DemoHost
@@ -84,14 +85,28 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
             item("header") { Header(ui) }
             item("computers") {
                 GroupSection("Computers") {
-                    if (ui.hosts.isEmpty()) {
+                    if (ui.computers.isEmpty()) {
                         Text("No computer paired yet.", style = TrekType.subheadline, color = c.muted, modifier = Modifier.padding(16.dp))
                     }
-                    ui.hosts.forEachIndexed { i, h ->
+                    ui.computers.forEachIndexed { i, h ->
                         if (i > 0) Hairline(start = 0.dp)
                         // The old pairing stays until a new one for the same computer replaces it.
                         if (h.hostId == DemoHost.ID) DemoMachine(h, onLeave = model::endDemo)
                         else Machine(h, onUnpair = { unpairing = h }, onPairAgain = { if (nav != null) nav.push(Screen.ScanAgain(h.name)) else onScan() }, onRetry = { model.retry(h.hostId) })
+                        // Its own settings, until a computer has its page here.
+                        if (nav != null && (h.hostId == DemoHost.ID || h.state is ConnectionState.Connected)) {
+                            Hairline()
+                            IconRow(R.drawable.ic_slider_horizontal_3, "Trek settings", onClick = { nav.push(place(Places.COMPUTER, h.hostId)) }, tag = "computer-settings-${h.hostId}")
+                        }
+                    }
+                    ui.hosts.firstOrNull { it.isPhone }?.let { h ->
+                        Hairline(start = 0.dp)
+                        val agents = ui.agents[h.hostId].orEmpty()
+                        IconRow(
+                            R.drawable.lucide_smartphone, h.name,
+                            "Models that run without a computer\n" + if (agents.isEmpty()) "No model set up yet" else agents.joinToString(", ") { it.name },
+                            onClick = { nav?.place(Places.PHONE_MODELS) }, tag = "this-phone",
+                        )
                     }
                 }
             }
@@ -120,6 +135,22 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
                         R.drawable.lucide_contrast, "Appearance", AppearanceWords.summary(set), onClick = { nav.place(Places.APPEARANCE) }, tag = "place-appearance",
                         trailing = { Text(Trek.drawn.look.name, style = TrekType.body, color = c.muted) },
                     )
+                }
+            }
+            if (nav != null) item("feedback") {
+                GroupSection("Privacy and feedback") {
+                    IconRow(R.drawable.ic_bubble_left, "Send feedback…", "A bug, an idea or anything else, to Trek's developer", onClick = { nav.place(Places.FEEDBACK) }, tag = "place-feedback")
+                    Hairline()
+                    val consent by model.sharing.consent.collectAsStateWithLifecycle()
+                    val stands = consent?.takeIf { it.stands }
+                    IconRow(R.drawable.ic_paperplane, "Messages to AI agents", stands?.line() ?: SharingConsent.ASKS, tag = "sharing-line")
+                    if (stands != null) {
+                        Hairline()
+                        IconRow(
+                            R.drawable.ic_arrow_uturn_backward, "Withdraw permission", "Nothing more is sent until you allow it again", tint = c.failed,
+                            onClick = { model.sharing.withdraw(); model.notice("Trek will ask before your next message") }, tag = "sharing-withdraw",
+                        )
+                    }
                 }
             }
             item("about") {
@@ -152,7 +183,7 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
 @Composable
 private fun Header(ui: UiState) {
     val c = Trek.colors
-    val connected = ui.hosts.count { it.state is ConnectionState.Connected }
+    val connected = ui.computers.count { it.state is ConnectionState.Connected }
     Row(
         Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.raised).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -168,10 +199,10 @@ private fun Header(ui: UiState) {
                 StatusDot(if (connected > 0) StatusKind.DoneUnseen else StatusKind.Idle)
                 Text(
                     when {
-                        ui.hosts.isEmpty() -> "Not paired yet"
+                        ui.computers.isEmpty() -> "Not paired yet"
                         connected == 0 -> "Not connected"
-                        connected == 1 && ui.hosts.size == 1 -> "Connected to ${ui.hosts[0].name}"
-                        else -> "Connected to $connected of ${ui.hosts.size} computers"
+                        connected == 1 && ui.computers.size == 1 -> "Connected to ${ui.computers[0].name}"
+                        else -> "Connected to $connected of ${ui.computers.size} computers"
                     },
                     style = TrekType.subheadline, color = c.muted,
                 )

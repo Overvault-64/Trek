@@ -12,11 +12,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import dev.trek.mobile.math.MathDetect
 
 /** Markdown's blocks, as the computer's transcript and the iPhone read them. */
 sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Paragraph(val text: String) : MdBlock
+    /** Display maths: a formula of its own, and the source it was written as. */
+    data class Math(val tex: String, val source: String) : MdBlock
     /** `---`, `***` or `___` on a line of its own. */
     data object Rule : MdBlock
     data class Listed(val list: MdList) : MdBlock
@@ -323,6 +326,15 @@ object MarkdownParser {
                         body.add(lines[i].literal(line.indent))
                         i++
                     }
+                    if (closed && nests(fence.info, body)) {
+                        // A ```json fence inside the block: what closed was that one, so the
+                        // block's own closing line is still to come.
+                        var j = i
+                        while (j < lines.size && lines[j].isBlank) j++
+                        if (j < lines.size && fenceCloses(lines[j].text, fence)) i = j + 1
+                        // A page's inner fence isn't part of the page.
+                        if (firstWord(fence.info) == "trek-html") repeat(body.indexOfFirst { it.isNotBlank() } + 1) { body.removeAt(0) }
+                    }
                     out.add(MdBlock.Code(fence.info, body.joinToString("\n"), closed))
                     continue
                 }
@@ -499,14 +511,40 @@ object MarkdownParser {
         if (lines.size > 1) {
             // Pictures on the line after some text, with no blank line between: drawn under it.
             MediaLink.images(joined(listOf(lines.last())))?.let {
-                return listOf(MdBlock.Paragraph(joined(lines.dropLast(1))), MdBlock.Images(it))
+                return words(joined(lines.dropLast(1))) + MdBlock.Images(it)
             }
         }
-        return listOf(MdBlock.Paragraph(joined(lines)))
+        return words(joined(lines))
     }
 
-    /** `src`'s blocks. */
-    fun blocks(src: String): List<MdBlock> = Parser().blocks(src.split('\n').map { Line.of(it) }, open = true)
+    /** A paragraph's text: display maths in it is set on its own, between the text around it. */
+    private fun words(text: String): List<MdBlock> {
+        val parts = MathDetect.splitDisplay(text) ?: return listOf(MdBlock.Paragraph(text))
+        return parts.map {
+            when (it) {
+                is MathDetect.Part.Words -> MdBlock.Paragraph(it.text)
+                is MathDetect.Part.Formula -> MdBlock.Math(it.tex, it.source)
+            }
+        }
+    }
+
+    /** A fence's first word: what kind of block it is. */
+    fun firstWord(info: String): String = info.trim().split(Regex("\\s+")).first()
+
+    /**
+     * A `trek-viz` or `trek-html` block whose first line opens another fence (```json): read
+     * without it, but its closing line comes twice.
+     */
+    private fun nests(info: String, body: List<String>): Boolean {
+        val kind = firstWord(info)
+        if (kind != "trek-viz" && kind != "trek-html") return false
+        val first = body.firstOrNull { it.isNotBlank() }?.trimStart() ?: return false
+        return (first.startsWith("```") || first.startsWith("~~~")) && first.any { it.isLetter() }
+    }
+
+    /** `src`'s blocks. A formula written over several lines is read as one line, so it stays whole. */
+    fun blocks(src: String): List<MdBlock> =
+        Parser().blocks(MathDetect.joinLines(src.replace("\r\n", "\n")).split('\n').map { Line.of(it) }, open = true)
 
     /** Lines that start with "|": a table when the second is a separator row, else null. */
     fun table(run: List<String>): MdBlock.Table? {

@@ -75,8 +75,10 @@ import java.io.RandomAccessFile
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 
 /** What came of fetching a file a thread names. */
@@ -111,7 +113,12 @@ object ThreadFiles {
     /** The length the computer said each file is, for a card to show before it's here. */
     val sizes = mutableStateMapOf<String, Long>()
 
-    private val locks = HashMap<String, Mutex>()
+    /** Downloads outlive the card that started them: scrolled away and back, it shows how far
+     *  they've got, as the iPhone's do. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Downloads running now, by file (touched on the main thread only). */
+    private val running = HashMap<String, Deferred<FileOutcome>>()
 
     private fun dir(cache: File) = File(cache, "thread-files").apply { mkdirs() }
 
@@ -130,20 +137,31 @@ object ThreadFiles {
 
     /** `path` from the cache, else from the thread's computer. With `upTo`, a file the computer says
      *  is bigger stops after its first piece. */
-    suspend fun fetch(cache: File, media: ThreadMedia, path: String, upTo: Long? = null): FileOutcome {
-        val key = key(media, path)
-        val lock = synchronized(locks) { locks.getOrPut(key) { Mutex() } }
-        return lock.withLock {
+    suspend fun fetch(cache: File, media: ThreadMedia, path: String, upTo: Long? = null): FileOutcome =
+        withContext(Dispatchers.Main.immediate) {
+            val key = key(media, path)
             val final = File(dir(cache), name(key, path))
-            if (final.isFile) return@withLock FileOutcome.Here(final)
-            if (!media.served) return@withLock FileOutcome.OnComputer
-            try {
-                download(media, path, key, final, upTo)
-            } finally {
-                progress.remove(key)
+            if (final.isFile) return@withContext FileOutcome.Here(final)
+            running[key]?.let { task ->
+                val got = task.await()
+                // One that stopped at the size limit doesn't answer a fetch that has none.
+                return@withContext if (got is FileOutcome.Large && upTo == null) fetch(cache, media, path) else got
             }
+            if (!media.served) return@withContext FileOutcome.OnComputer
+            val task = scope.async {
+                try {
+                    download(media, path, key, final, upTo)
+                } catch (e: java.io.IOException) {
+                    // A full disk, or the cache cleared under it.
+                    FileOutcome.Failed("Couldn't keep it on this phone")
+                } finally {
+                    running.remove(key)
+                    progress.remove(key)
+                }
+            }
+            running[key] = task
+            task.await()
         }
-    }
 
     private suspend fun download(media: ThreadMedia, path: String, key: String, final: File, upTo: Long?): FileOutcome {
         val part = File(final.path + ".part")
@@ -157,6 +175,7 @@ object ThreadFiles {
                 if (e.code == "bad_request" && offset > 0 && !restarted) {
                     // What a stopped download left is longer than the file is now: start again, once.
                     restarted = true
+                    total = null
                     part.delete()
                     continue
                 }

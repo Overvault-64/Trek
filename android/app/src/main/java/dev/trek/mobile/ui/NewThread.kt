@@ -91,12 +91,15 @@ import dev.trek.mobile.model.ModelNaming
 import dev.trek.mobile.model.NewThreadStart
 import dev.trek.mobile.model.StudyKind
 import dev.trek.mobile.model.needsUpdateLine
-import dev.trek.mobile.net.ConnectionState
+import dev.trek.mobile.phone.PhoneAgents
+import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.proto.Access
+import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.placeholder
 import dev.trek.mobile.ui.integrations.serves
+import dev.trek.mobile.ui.phone.ChatGPTPlanRow
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 import dev.trek.mobile.ui.theme.activity
@@ -115,7 +118,7 @@ private const val LARGE_TEXT = 1.6f
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) -> Unit, startStudy: StudyKind? = null, startOn: String? = null) {
+fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) -> Unit, onSetUp: () -> Unit, startStudy: StudyKind? = null, startOn: String? = null) {
     val c = Trek.colors
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -135,7 +138,7 @@ fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) ->
     }
     FullSheet(sheet, ::closed, c.window, Modifier.testTag("new-thread-sheet")) {
         NewThreadBody(
-            model, focus, activity, startStudy, startOn,
+            model, focus, activity, startStudy, startOn, onSetUp,
             // Whatever cuts the slide short (a finger on the sheet), what follows it still happens.
             onClose = { scope.launch { try { sheet.hide() } finally { closed() } } },
             onStarted = { scope.launch { try { sheet.hide() } finally { onStarted(it) } } },
@@ -145,7 +148,7 @@ fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) ->
 
 @Composable
 private fun NewThreadBody(
-    model: AppModel, focus: FocusRequester, activity: FragmentActivity?, startStudy: StudyKind?, startOn: String?, onClose: () -> Unit, onStarted: (String) -> Unit,
+    model: AppModel, focus: FocusRequester, activity: FragmentActivity?, startStudy: StudyKind?, startOn: String?, onSetUp: () -> Unit, onClose: () -> Unit, onStarted: (String) -> Unit,
 ) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val c = Trek.colors
@@ -156,12 +159,15 @@ private fun NewThreadBody(
 
     val hosts = ui.hosts
     var hostId by rememberSaveable { mutableStateOf(startOn) }
-    val host = hosts.firstOrNull { it.hostId == hostId }
-        ?: hosts.firstOrNull { it.state is ConnectionState.Connected } ?: hosts.firstOrNull()
-    // The computer it opened on stays its computer: one dropping off mustn't move it.
+    val host = hosts.firstOrNull { it.hostId == hostId } ?: ui.selected
+    // The machine it opened on stays its machine: one dropping off mustn't move it.
     LaunchedEffect(host?.hostId) { if (hostId == null) hostId = host?.hostId }
     val projects = host?.let { ui.projects[it.hostId] }.orEmpty()
     val agents = host?.let { ui.agents[it.hostId] }.orEmpty()
+    // Threads on this phone have no folder, tools or plan mode of their own.
+    val onPhone = host?.isPhone == true
+    // This phone has no model yet: setting one up is the way to start.
+    val needsModel = onPhone && agents.isEmpty()
 
     // Null: not picked here, so the first project. "": no project.
     var projectId by rememberSaveable(host?.hostId) { mutableStateOf<String?>(null) }
@@ -219,6 +225,7 @@ private fun NewThreadBody(
 
     val blocker = when {
         host == null -> "No machine is paired."
+        needsModel -> "Set up a model first."
         !host.connected -> "${host.name} isn't connected. Start the thread once it is."
         agent == null -> "${host.name} hasn't listed its agents yet."
         noStudyHere -> host.needsUpdateLine("Study")
@@ -230,21 +237,25 @@ private fun NewThreadBody(
         val h = host ?: return
         val a = agent ?: return
         if (!canStart || busy) return
-        Haptics.confirm(view)
-        // Started from the app's own scope: once the computer has it the draft goes, even if this
-        // sheet was closed meanwhile.
-        asked = model.startThread(
-            hostId = h.hostId,
-            projectId = if (study != null) "" else project?.id ?: "",
-            agent = a.key,
-            model = runs?.id,
-            typed = text.trim(),
-            worktree = study == null && worktree && project?.is_repo == true,
-            study = study,
-            effort = now.effort,
-            access = access.takeIf { study == null },
-            plan = plan && study == null,
-        )
+        // Asked before anything goes; "Not now" leaves the sheet as it is.
+        model.beforeSharing(h.hostId, AgentRef(a.key, a.name, a.logo)) {
+            if (asked != null || attached.uploading) return@beforeSharing
+            Haptics.confirm(view)
+            // Started from the app's own scope: once the computer has it the draft goes, even if this
+            // sheet was closed meanwhile.
+            asked = model.startThread(
+                hostId = h.hostId,
+                projectId = if (study != null) "" else project?.id ?: "",
+                agent = a.key,
+                model = runs?.id,
+                typed = text.trim(),
+                worktree = study == null && !onPhone && worktree && project?.is_repo == true,
+                study = study,
+                effort = now.effort,
+                access = access.takeIf { study == null && !onPhone },
+                plan = plan && study == null && !onPhone,
+            )
+        }
     }
 
     val hint = study?.placeholder ?: if (LocalDensity.current.fontScale >= LARGE_TEXT) "The task" else "Describe the task"
@@ -264,10 +275,16 @@ private fun NewThreadBody(
                 )
             }
             if (host != null) Text(
-                if (study == null) "Runs on ${host.name}" else "${study.blurb}. The tutor asks on cards you answer here; it runs on ${host.name}.",
+                if (study == null) "Runs on ${if (onPhone) "this ${ThisDevice.NOUN}" else host.name}" else "${study.blurb}. The tutor asks on cards you answer here; it runs on ${host.name}.",
                 style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center,
             )
-            blocker?.let {
+            val phone = model.phone
+            if (phone != null && onPhone && study == null && agent?.key == PhoneAgents.CHATGPT) {
+                val limits by phone.accounts.state.collectAsStateWithLifecycle()
+                ChatGPTPlanRow(limits.limited, compact = true)
+            }
+            if (needsModel) EmberButton("Set up a model on this ${ThisDevice.NOUN}", onSetUp, Modifier.testTag("set-up-model"), icon = R.drawable.ic_key)
+            else blocker?.let {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Symbol(if (noStudyHere) R.drawable.ic_arrow_down_circle else R.drawable.ic_wifi_exclamationmark, 13f, c.caution)
                     Text(it, style = TrekType.footnote, color = c.caution, textAlign = TextAlign.Center, modifier = Modifier.testTag("cant-start"))
@@ -312,7 +329,7 @@ private fun NewThreadBody(
                     ) { close ->
                         for (h in hosts) CheckRow(h.kind.word?.let { "${h.name} · $it" } ?: h.name, h.hostId == host.hostId) { hostId = h.hostId; close() }
                     }
-                    MenuChip(
+                    if (!onPhone) MenuChip(
                         "Study: ${study?.label ?: "off"}", "pick-study", selected = study != null,
                         label = {
                             ChipIcon(R.drawable.lucide_graduation_cap, if (study != null) c.accent else c.muted)
@@ -324,7 +341,7 @@ private fun NewThreadBody(
                     }
                     // A session works in the learner's study folder: no project, access, plan or
                     // worktree to pick, as on the computer's Study screen.
-                    if (host != null && study == null) MenuChip(
+                    if (host != null && study == null && !onPhone) MenuChip(
                         "Project: ${project?.name ?: "No project"}", "pick-project",
                         label = {
                             if (project != null) {
@@ -345,7 +362,7 @@ private fun NewThreadBody(
                         now.effort?.let { ChipText(effortLabel(it), c.muted) }
                         Symbol(R.drawable.ic_chevron_down, 9f, c.muted)
                     }
-                    if (study == null) {
+                    if (study == null && !onPhone) {
                         MenuChip(
                             "Access: ${access?.label ?: "Default"}", "pick-access",
                             label = {

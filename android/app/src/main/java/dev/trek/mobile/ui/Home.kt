@@ -353,8 +353,8 @@ private enum class Wash { TOP, MIDDLE, BOTTOM }
 @Composable
 private fun Modifier.needsWash(part: Wash?): Modifier {
     if (part == null) return this
-    val top = if (part == Wash.TOP) 18.dp else 0.dp
-    val foot = if (part == Wash.BOTTOM) 18.dp else 0.dp
+    val top = if (part == Wash.TOP) Trek.corner(18f) else 0.dp
+    val foot = if (part == Wash.BOTTOM) Trek.corner(18f) else 0.dp
     return padding(horizontal = 12.dp).padding(top = if (part == Wash.TOP) 12.dp else 0.dp)
         .clip(RoundedCornerShape(top, top, foot, foot)).background(Trek.colors.emberWash)
         .layoutOutset()
@@ -458,7 +458,7 @@ private fun ProjectHeader(g: ProjectGroup, folded: Boolean, onFold: () -> Unit) 
         val p = g.project
         if (p != null) ProjectBadge(p.hue, p.monogram, 18.dp)
         else Box(
-            Modifier.size(22.dp, 18.dp).clip(RoundedCornerShape(4.5.dp)).background(c.text.copy(alpha = 0.08f)), contentAlignment = Alignment.Center,
+            Modifier.size(22.dp, 18.dp).clip(RoundedCornerShape(Trek.corner(4.5f))).background(c.text.copy(alpha = 0.08f)), contentAlignment = Alignment.Center,
         ) { Symbol(R.drawable.ic_bubble_left, 11f, c.muted) }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -545,7 +545,7 @@ internal fun ConnectionBanner(h: HostUi, onRetry: () -> Unit, onPairAgain: () ->
     val searching = h.state as? ConnectionState.Searching
     val waiting = searching?.waiting == true || h.notLetIn
     Row(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(16.dp)).then(if (waiting) Modifier.clickable(onClick = onRetry) else Modifier)
+        Modifier.fillMaxWidth().glass(RoundedCornerShape(Trek.corner(16f))).then(if (waiting) Modifier.clickable(onClick = onRetry) else Modifier)
             .padding(12.dp).testTag("connection-${h.hostId}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -576,7 +576,7 @@ private fun GlassWords(text: String, onClick: () -> Unit) {
 @Composable
 internal fun IdentityChangedCard(name: String, state: ConnectionState.IdentityChanged, onPairAgain: () -> Unit) {
     val c = Trek.colors
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(Trek.corner(20f))
     Column(
         Modifier.fillMaxWidth().clip(shape).background(c.failed.copy(alpha = 0.08f)).border(1.dp, c.failed.copy(alpha = 0.4f), shape).padding(16.dp)
             .testTag("identity-changed"),

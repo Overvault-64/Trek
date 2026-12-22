@@ -47,22 +47,6 @@ data class SubAgent(
     val running: Boolean get() = state == "running" || state == "needs_you"
 }
 
-/** Something a thread's agent runs in the background: a dev server, a watcher. */
-@Serializable
-data class BackgroundTask(
-    val id: String,
-    /** shell, monitor or other. */
-    val kind: String = "other",
-    val title: String = "",
-    /** The last line it printed, as last read. */
-    val line: String? = null,
-    /** When Trek first heard of it (ms). */
-    val since: Long? = null,
-    val readable: Boolean? = null,
-    val stoppable: Boolean? = null,
-    val stopping: Boolean? = null,
-)
-
 /** A turn cut off when Trek closed, as the computer's offer to resume it has it. */
 @Serializable
 data class CutShort(
@@ -114,6 +98,8 @@ data class ThreadSummary(
     val pinned: Boolean = false,
     val branch: String? = null,
     val worktree: Boolean = false,
+    /** In a worktree: the branch it started from and merges into ([branch] is the worktree's). */
+    val base: String? = null,
     val activity: String? = null,
     val step: String? = null,
     val working_since: Long? = null,
@@ -129,7 +115,7 @@ data class ThreadSummary(
     val parent_id: String? = null,
     val effort: String? = null,
     val effort_label: String? = null,
-    /** `background` in full: each task's last line, and whether it can be stopped. */
+    /** `background` in full: each task's last line, and what can be read and stopped (feature `background`). */
     val background_tasks: List<BackgroundTask>? = null,
     /** Its last turn was cut off when Trek closed, and that isn't dealt with yet. */
     val cut_short: CutShort? = null,
@@ -144,6 +130,12 @@ data class ThreadSummary(
     val access: String? = null,
     /** Plan mode: the agent plans before it changes anything. */
     val plan: Boolean = false,
+    /** It waits for a secret its agent asked for (feature `secret_answer`). */
+    val secret: SecretAsk? = null,
+    /** A server its agent called asks the person something first (feature `server_answer`). */
+    val server: ServerAsk? = null,
+    /** A move to another agent waits for its next message (feature `switch_preview`). */
+    val pending_switch: PendingSwitch? = null,
 ) {
     val runState: RunState get() = RunState.of(run_state)
     val sectionKind: Section get() = Section.of(section)
@@ -171,7 +163,7 @@ data class ThreadSummary(
      */
     val backgroundWork: List<BackgroundTask>
         get() = background_tasks?.takeIf { it.isNotEmpty() }
-            ?: background.orEmpty().mapIndexed { n, title -> BackgroundTask(id = "$TITLE_ONLY$n", kind = "shell", title = title) }
+            ?: background.orEmpty().mapIndexed { n, title -> BackgroundTask("${BackgroundTask.TITLE_ONLY}$n", "shell", title) }
 
     /** Something of its own still runs in the background. */
     val runsInBackground: Boolean get() = !background_tasks.isNullOrEmpty() || !background.isNullOrEmpty()
@@ -182,6 +174,29 @@ data class ThreadSummary(
     /** Kept out of the quiet threads: it waits, works, has something running, or was cut short. */
     val isActive: Boolean
         get() = waitsOnYou || atWork || runningSubAgents.isNotEmpty() || runsInBackground || cut_short != null
+}
+
+/** Something a thread's agent runs in the background: a dev server, a watcher. */
+@Serializable
+data class BackgroundTask(
+    val id: String,
+    /** shell · monitor · other. */
+    val kind: String = "other",
+    /** The command, or what it is. */
+    val title: String = "",
+    /** The last line it printed, as last read. */
+    val line: String? = null,
+    /** When Trek first heard of it (ms). */
+    val since: Long? = null,
+    /** Its output can be read while it runs (`background_output`). */
+    val readable: Boolean = false,
+    /** The agent can stop it (`stop_background`). */
+    val stoppable: Boolean = false,
+    /** Asked to stop, not gone yet. */
+    val stopping: Boolean = false,
+) {
+    /** Known only by its title (an older computer's row): nothing to open or stop. */
+    val titleOnly: Boolean get() = id.startsWith(TITLE_ONLY)
 
     companion object {
         /** The id of a task known only by its title. */
@@ -318,6 +333,8 @@ data class Item(
     /** An approval asked about every time: by a rule of the user's ("…"), or by Trek itself. */
     val asked_by: String? = null,
     val asked_by_trek: Boolean? = null,
+    /** The rule an approval's "Always allow…" would add (feature `rules`). */
+    val always_allow: RuleDraft? = null,
     // turn_end, limit, handoff
     val took_secs: Int? = null,
     val resets_at: Long? = null,
@@ -355,6 +372,13 @@ sealed interface AnswerResponse {
     data class Approval(val decision: String, val read: Boolean) : AnswerResponse
     data class Questions(val answers: List<QA>) : AnswerResponse
     data class Plan(val approve: Boolean, val feedback: String?) : AnswerResponse
+    /** A secret the agent asked for; null declines. It goes only over an encrypted link. */
+    class Secret(val value: String?) : AnswerResponse {
+        // Never in a log line or a test's failure.
+        override fun toString() = "Secret(…)"
+    }
+    /** What was picked or filled in on a server's card, by the server's names; null closes it. */
+    data class Server(val answer: kotlinx.serialization.json.JsonObject?) : AnswerResponse
 }
 
 /**

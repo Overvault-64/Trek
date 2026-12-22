@@ -271,14 +271,13 @@ val BottomFadeLift = 10.dp
  * reads between the pill and the tab bar.
  */
 @Composable
-fun BoxScope.BottomFade(height: Dp) {
-    val c = Trek.colors
+fun BoxScope.BottomFade(height: Dp, ground: Color = Trek.colors.window) {
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val total = nav + height + BottomFadeLift + BottomFadeHeight
     val f = BottomFadeHeight / total
     Box(
         Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(total)
-            .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.55f * f to c.window.copy(alpha = 0.75f), f to c.window, 1f to c.window)),
+            .background(Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.55f * f to ground.copy(alpha = 0.75f), f to ground, 1f to ground)),
     )
 }
 

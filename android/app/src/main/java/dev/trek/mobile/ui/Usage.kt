@@ -88,7 +88,7 @@ private const val LARGE_TEXT = 1.6f
 fun UsageButton(model: AppModel, onGlass: Boolean = false, onClick: () -> Unit) {
     val c = Trek.colors
     val ui by model.ui.collectAsStateWithLifecycle()
-    val host = ui.selected ?: return
+    val host = ui.computer ?: return
     val held by model.usages.held.collectAsStateWithLifecycle()
     // Read quietly when it comes up, and again once the computer is back.
     LaunchedEffect(host.hostId, host.connected) { if (host.connected) model.usages.load(host.hostId, quiet = true) }
@@ -149,7 +149,7 @@ private fun Modifier.inView(state: SheetState): Modifier {
 private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, inView: Modifier = Modifier, onClose: () -> Unit) {
     val c = Trek.colors
     val ui by model.ui.collectAsStateWithLifecycle()
-    val host = if (hostId != null) ui.hosts.firstOrNull { it.hostId == hostId } else ui.selected
+    val host = if (hostId != null) ui.hosts.firstOrNull { it.hostId == hostId } else ui.computer
     val all by model.usages.held.collectAsStateWithLifecycle()
     val now = host?.let { all[it.hostId] } ?: HeldUsage()
     val providers = now.reply?.providers.orEmpty()
@@ -208,7 +208,7 @@ private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, inView: 
                 else GlassCircle(R.drawable.ic_chevron_left, "Back", onClose, Modifier.testTag("back"))
             },
             trailing = {
-                if (hostId == null) MachinePicker(ui, model::pickMachine)
+                if (hostId == null) MachinePicker(ui, model::pickMachine, computersOnly = true)
                 if (now.asking) Box(Modifier.size(44.dp).glass(), contentAlignment = Alignment.Center) { Spinner() }
             },
             middle = {

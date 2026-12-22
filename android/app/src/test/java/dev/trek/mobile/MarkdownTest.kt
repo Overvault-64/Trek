@@ -28,6 +28,22 @@ class MarkdownTest {
     private fun blocks(s: String) = MarkdownParser.blocks(s)
     private fun list(b: MdBlock) = (b as MdBlock.Listed).list
 
+    /** The paragraph's text, and the links in it with what they read. */
+    private fun links(src: String): Pair<String, List<Pair<String, String>>> {
+        val para = blocks(src).single() as MdBlock.Paragraph
+        val text = MarkdownParser.inline(para.text, SpanStyle(), SpanStyle())
+        return text.text to text.getLinkAnnotations(0, text.length).map {
+            text.text.substring(it.start, it.end) to (it.item as androidx.compose.ui.text.LinkAnnotation.Url).url
+        }
+    }
+
+    @Test fun aLinkTitleOverTwoLinesIsStillALink() {
+        // The first line ends in a space: the lines join with one, and the link stays whole.
+        val want = "See the long title here" to listOf("the long title" to "https://example.com")
+        assertEquals(want, links("See [the long \ntitle](https://example.com) here"))
+        assertEquals(want, links("See [the long \r\ntitle](https://example.com) here"))
+    }
+
     @Test fun taskListsAreBoxesNotText() {
         val l = list(blocks("- [x] Tests for a rotated token\n- [X] A benchmark\n- [ ] A note in `CHANGELOG.md`").single())
         assertEquals(listOf(true, true, false), l.items.map { it.task })

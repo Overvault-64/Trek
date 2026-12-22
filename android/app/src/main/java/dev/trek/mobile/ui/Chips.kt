@@ -85,6 +85,8 @@ fun ThreadChips(
     onConsult: (Consult) -> Unit,
     onPrefs: (ClientMessage.SetPrefs) -> Unit,
     onNotice: (String) -> Unit,
+    /** Threads on this phone have no folder, tools or plan mode of their own. */
+    onPhone: Boolean = false,
 ) {
     val c = Trek.colors
     var modelOpen by remember { mutableStateOf(false) }
@@ -110,10 +112,10 @@ fun ThreadChips(
                 if (effort != null && efforts.size > 1 && !narrow) Text(effort, style = ChipStyle, color = c.muted, maxLines = 1)
                 Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
             }
-            AccessChip(access, narrow, fullAccessAllowed, thread.agent.name.ifEmpty { "The agent" }, onNotice) {
+            if (!onPhone) AccessChip(access, narrow, fullAccessAllowed, thread.agent.name.ifEmpty { "The agent" }, onNotice) {
                 onPrefs(ClientMessage.SetPrefs("", access = it.wire))
             }
-            Chip(
+            if (!onPhone) Chip(
                 if (thread.plan) "Plan mode on" else "Plan mode off", "chip-plan", selected = thread.plan,
                 onClick = { onPrefs(ClientMessage.SetPrefs("", plan = !thread.plan)) },
             ) {
@@ -136,7 +138,8 @@ fun ThreadChips(
     if (consultOpen) ConsultSheet(agents, consult, onConsult, onDismiss = { consultOpen = false })
 }
 
-private val ChipStyle = TrekType.inter(13f, FontWeight.Medium)
+/** Asked for each time: a theme changes the font. */
+private val ChipStyle get() = TrekType.inter(13f, FontWeight.Medium)
 
 @Composable
 private fun ChipWords(text: String) =
