@@ -387,6 +387,7 @@ impl JobKind {
                     || sub == "watch" && args.iter().any(|a| a.split(' ').any(|w| w == "test"))
             }
             "go" | "swift" => sub == "test",
+            "make" | "gradle" | "gradlew" | "ninja" => matches!(sub, "test" | "check"),
             "xcodebuild" => given("test"),
             "pytest" | "jest" | "vitest" | "rspec" | "phpunit" => true,
             _ => matches!(script, "test" | "tests"),
@@ -402,6 +403,9 @@ impl JobKind {
         match (program, sub) {
             ("gh", "run") => return Some(JobKind::Checks),
             ("gh", "pr") if args.get(1) == Some(&"checks") => return Some(JobKind::Checks),
+            ("make" | "gradle" | "gradlew", "dev" | "serve" | "run" | "start") => {
+                return Some(JobKind::DevServer);
+            }
             ("cargo", "build" | "check" | "clippy")
             | ("go" | "swift" | "docker" | "vite" | "next", "build")
             | ("xcodebuild" | "make" | "gradlew" | "gradle" | "ninja", _) => {
@@ -502,9 +506,10 @@ fn commands(line: &str) -> Vec<Vec<String>> {
                         .is_some_and(|(k, _)| k.chars().all(|c| c.is_alphanumeric() || c == '_'))
                         || wrapped
                             && (w.starts_with('-')
-                                || w.trim_end_matches(['s', 'm', 'h'])
-                                    .chars()
-                                    .all(|c| c.is_ascii_digit())
+                                || w.starts_with(|c: char| c.is_ascii_digit())
+                                    && w.trim_end_matches(['s', 'm', 'h'])
+                                        .chars()
+                                        .all(|c| c.is_ascii_digit())
                                 || std::mem::take(&mut lock))
                 }
             };
@@ -1284,6 +1289,11 @@ mod tests {
             ("sleep 5 && ./deploy.sh", "1 command"),
             ("zsh -lc 'cd ~/app && npm run dev'", "Dev server"),
             ("nice -n 10 timeout 90 cargo build --release", "Build"),
+            ("nohup sh -c 'npm run dev'", "Dev server"),
+            ("timeout 90s sh -c 'cargo test'", "Test run"),
+            ("make", "Build"),
+            ("make dev", "Dev server"),
+            ("./gradlew test", "Test run"),
             // The agent's own words for it.
             ("Wait for the release build", "Wait for the release build"),
         ] {

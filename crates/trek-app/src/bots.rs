@@ -992,14 +992,20 @@ impl BotsView {
         // Named, but nowhere to look: it would never start.
         let empty = |typed: &str| trek_core::bots::events::names(typed).is_empty();
         let named = !(empty(&people) && empty(&about));
-        let offers = self.workspace.read(cx).bot_connections_offered();
-        let inbox = (offers.iter())
+        let ws = self.workspace.read(cx);
+        let picked = (ws.bot_connections_offered().iter())
             .filter(|o| (o.kind).is_some_and(|(id, _)| id == trek_core::desk::mail::KIND))
-            .any(|o| hiring.access.has(self.workspace.read(cx).conn(&o.name)));
-        if mail && named && !inbox {
+            .any(|o| hiring.access.has(ws.conn(&o.name)));
+        if mail && named && ws.mailboxes_in(&hiring.access).is_empty() {
+            let why = match picked {
+                // Not signed in yet, or its search is switched off.
+                true => {
+                    "Trek can't look in that inbox yet: open it in Settings › Connections first, or leave out whose emails start it."
+                }
+                false => "Pick the inbox it looks in, or leave out whose emails start it.",
+            };
             if let Some(h) = self.hiring.as_mut() {
-                h.error =
-                    Some("Pick the inbox it looks in, or leave out whose emails start it.".into());
+                h.error = Some(why.into());
             }
             cx.notify();
             return;

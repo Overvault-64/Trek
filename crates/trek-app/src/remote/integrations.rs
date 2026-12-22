@@ -594,11 +594,9 @@ impl Workspace {
             }
             project = Some(t.folder);
         }
-        // "Every morning…" is what the phone says of one, so left blank it does run then.
+        // Its schedule isn't taken from the role: the phone says that left empty, the bot works
+        // when it's messaged. What it does when it runs is kept for when one is set.
         if let Some(r) = role {
-            if schedule.is_empty() {
-                schedule = r.schedule.to_string();
-            }
             if routine.is_empty() {
                 routine = r.routine.to_string();
             }

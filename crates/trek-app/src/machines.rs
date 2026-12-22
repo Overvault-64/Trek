@@ -607,6 +607,12 @@ impl Machines {
         self.reachable_row(id).map_or(&[], |row| &row.background)
     }
 
+    /// `background`, each with its kind and since when. Empty from a machine too old to say.
+    pub fn background_tasks(&self, id: &str) -> &[tr::BackgroundTask] {
+        self.reachable_row(id)
+            .map_or(&[], |row| &row.background_tasks)
+    }
+
     /// How long machine thread `id`'s turn has run, while it works there.
     pub fn working_for(&self, id: &str) -> Option<Duration> {
         let row = self

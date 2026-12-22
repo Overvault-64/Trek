@@ -430,8 +430,14 @@ impl Workspace {
             return;
         }
         let anew = !w.same(&before);
-        if anew && !w.renamed(&before, on) {
-            w.afresh(now_ms());
+        if anew {
+            if w.renamed(&before, on) {
+                // What came since the last look, not in the day before it, which an old name was
+                // looked for in already and a new one mustn't be.
+                w.from = w.looked.unwrap_or(w.from).max(w.from);
+            } else {
+                w.afresh(now_ms());
+            }
         }
         self.bots_save();
         if anew {

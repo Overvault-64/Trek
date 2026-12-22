@@ -3696,8 +3696,11 @@ impl ThreadView {
                 let copy_text = text.clone();
                 // The agent's login is gone: the thread's last word offers its sign-in, in place
                 // of the line that sends the user to Settings for it. Not once it's signed in
-                // again (from Settings, say).
+                // again (from Settings, say), nor on an account added beside the normal login,
+                // which this sign-in wouldn't reach: Settings has that one's.
                 let sign_in = (live.is_some_and(|l| l.items.len() == ix + 1)
+                    && (at.workspace.read(cx).thread(&at.thread))
+                        .is_none_or(|t| t.account.is_none())
                     && crate::workspace::offers_sign_in(&at.agent, &text)
                     && at.workspace.read(cx).agent_signed_in(&at.agent.key()) != Some(true))
                 .then(|| at.agent.clone());

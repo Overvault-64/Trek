@@ -849,6 +849,7 @@ fn a_lead_with_two_hundred_threads_sees_what_is_going_on() {
         let all = list_of(&trek, cx, &id, json!({ "status": "all", "limit": 1000 }));
         assert_eq!(jobs(&all).len(), lineage::LIST_MOST);
         assert_eq!(all["not_listed"], 1);
+        assert_eq!(all["note"], "More match: narrow it with find.");
         let found = list_of(&trek, cx, &id, json!({ "find": "PARSER 123" }));
         assert_eq!(jobs(&found), ["Job 123"]);
         assert_eq!(
@@ -866,6 +867,15 @@ fn a_lead_with_two_hundred_threads_sees_what_is_going_on() {
         assert_eq!(jobs(&live), ["Job 1", "Job 199", "Job 198", "Job 197"]);
         assert!(live["threads"][0]["since"].is_string(), "{live}");
         assert_eq!(live["threads"][1]["ended"], "2h");
+        // What it doesn't list are others with those words, not every other thread.
+        let live = list_of(
+            &trek,
+            cx,
+            &id,
+            json!({ "status": "live", "find": "job 123" }),
+        );
+        assert_eq!(jobs(&live), ["Job 123"]);
+        assert!(live.get("not_listed").is_none(), "{live}");
     });
 }
 

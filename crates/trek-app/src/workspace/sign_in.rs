@@ -242,7 +242,23 @@ impl Workspace {
         } else {
             Availability::Ready
         };
+        self.claude_on_added_accounts();
         cx.notify();
+    }
+
+    /// Claude Code is asked about the user's normal login alone (`detect::claude_signed_in`). With
+    /// an account added beside it, a "no" doesn't mean Claude Code can't answer: it stays ready,
+    /// and a thread on a login that's gone says so itself.
+    pub(super) fn claude_on_added_accounts(&mut self) {
+        if !self.has_accounts(&AgentId::ClaudeCode) {
+            return;
+        }
+        for found in &mut self.agents {
+            if found.agent == AgentId::ClaudeCode && found.availability == Availability::NeedsLogin
+            {
+                found.availability = Availability::Ready;
+            }
+        }
     }
 
     /// A failed turn's **Sign in**: the agent's own sign-in, in a terminal as Settings runs it,

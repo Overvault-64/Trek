@@ -493,8 +493,9 @@ pub struct Choice {
 }
 
 /// The ways to start, as `agents` (what the last look found) and `free_ready` (OpenRouter has a
-/// key) have them: Claude's plan, ChatGPT's plan, or free.
-pub fn choices(agents: &[DetectedAgent], free_ready: bool) -> Vec<Choice> {
+/// key) have them: Claude's plan, ChatGPT's plan, or free. `off`: the agents turned off in
+/// Settings, by key.
+pub fn choices(agents: &[DetectedAgent], free_ready: bool, off: &[String]) -> Vec<Choice> {
     let found = |agent: &AgentId| {
         agents
             .iter()
@@ -503,6 +504,11 @@ pub fn choices(agents: &[DetectedAgent], free_ready: bool) -> Vec<Choice> {
     };
     let plan = |id, go, agent: AgentId, title, plan: &str, app: &str| {
         let (mark, action, needs) = match found(&agent) {
+            Availability::Ready if off.contains(&agent.key()) => (
+                Some("Turned off"),
+                Some("Turn on"),
+                format!("Uses your {plan} through {app}."),
+            ),
             Availability::Ready => (
                 Some("Signed in"),
                 None,
@@ -705,67 +711,69 @@ fn choices_card(ws: &Entity<Workspace>, cx: &App) -> AnyElement {
     let muted = theme.muted_foreground;
     let free_ready = w.ready_agents_found().contains(&free_agent());
     let others_open = w.connect_others;
-    let rows = choices(&w.agents, free_ready).into_iter().map(|c| {
-        let lead = if c.agent == free_agent() {
-            Icon::new(crate::assets::Lucide::Gift)
-                .size(px(18.))
-                .text_color(muted)
-                .into_any_element()
-        } else {
-            crate::ui::agent_logo(&c.agent, px(22.), cx)
-        };
-        let button = c.action.map(|label| {
-            let (ws, agent) = (ws.clone(), c.agent.clone());
-            Button::new(c.go)
-                .small()
-                .outline()
-                .label(label)
-                .on_click(move |_, _, cx| {
-                    ws.update(cx, |ws, cx| ws.connect_agent(agent.clone(), cx))
-                })
+    let rows = choices(&w.agents, free_ready, &w.settings.disabled_agents)
+        .into_iter()
+        .map(|c| {
+            let lead = if c.agent == free_agent() {
+                Icon::new(crate::assets::Lucide::Gift)
+                    .size(px(18.))
+                    .text_color(muted)
+                    .into_any_element()
+            } else {
+                crate::ui::agent_logo(&c.agent, px(22.), cx)
+            };
+            let button = c.action.map(|label| {
+                let (ws, agent) = (ws.clone(), c.agent.clone());
+                Button::new(c.go)
+                    .small()
+                    .outline()
+                    .label(label)
+                    .on_click(move |_, _, cx| {
+                        ws.update(cx, |ws, cx| ws.connect_agent(agent.clone(), cx))
+                    })
+            });
+            h_flex()
+                .id(c.id)
+                .test_support()
+                .items_center()
+                .gap(px(12.))
+                .px(px(16.))
+                .py(px(12.))
+                .border_t_1()
+                .border_color(look::hairline(cx))
+                .child(div().w(px(24.)).flex().justify_center().child(lead))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(
+                            h_flex()
+                                .gap(px(8.))
+                                .items_baseline()
+                                .child(
+                                    div()
+                                        .text_size(px(text::TITLE))
+                                        .font_medium()
+                                        .child(c.title),
+                                )
+                                .children(c.mark.map(|mark| {
+                                    div()
+                                        .text_size(px(text::LABEL))
+                                        .text_color(muted)
+                                        .child(mark)
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(text::BODY))
+                                .line_height(relative(1.45))
+                                .text_color(muted)
+                                .child(c.needs),
+                        ),
+                )
+                .children(button)
         });
-        h_flex()
-            .id(c.id)
-            .test_support()
-            .items_center()
-            .gap(px(12.))
-            .px(px(16.))
-            .py(px(12.))
-            .border_t_1()
-            .border_color(look::hairline(cx))
-            .child(div().w(px(24.)).flex().justify_center().child(lead))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .items_baseline()
-                            .child(
-                                div()
-                                    .text_size(px(text::TITLE))
-                                    .font_medium()
-                                    .child(c.title),
-                            )
-                            .children(c.mark.map(|mark| {
-                                div()
-                                    .text_size(px(text::LABEL))
-                                    .text_color(muted)
-                                    .child(mark)
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(text::BODY))
-                            .line_height(relative(1.45))
-                            .text_color(muted)
-                            .child(c.needs),
-                    ),
-            )
-            .children(button)
-    });
     let link = |id: &'static str, label: &'static str, place: SettingsPlace| {
         let ws = ws.clone();
         Button::new(id)
@@ -1040,7 +1048,7 @@ mod tests {
             models: vec![],
             install_hint: None,
         };
-        let fresh = choices(&[], false);
+        let fresh = choices(&[], false, &[]);
         let titles: Vec<&str> = fresh.iter().map(|c| c.title).collect();
         assert_eq!(
             titles,
@@ -1073,11 +1081,20 @@ mod tests {
                 found(AgentId::Codex, Availability::Ready),
             ],
             true,
+            &[],
         );
         assert_eq!(here[0].mark, Some("Installed, not signed in"));
         assert_eq!(here[0].action, Some("Sign in"));
         assert_eq!(here[1].mark, Some("Signed in"));
         assert_eq!(here[1].action, None);
+        // Signed in but turned off in Settings: there's something to press.
+        let off = choices(
+            &[found(AgentId::Codex, Availability::Ready)],
+            false,
+            &[AgentId::Codex.key()],
+        );
+        assert_eq!(off[1].mark, Some("Turned off"));
+        assert_eq!(off[1].action, Some("Turn on"));
         assert_eq!(here[2].mark, Some("Ready"));
         assert_eq!(here[2].action, None);
         assert_eq!(

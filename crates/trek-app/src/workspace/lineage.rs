@@ -867,11 +867,12 @@ impl Workspace {
         // Asked for by status or words: how many more fit. Otherwise: how many there are besides.
         let rest = match want {
             Some(_) => found - listed,
-            None => started.len() - listed,
+            None => started.iter().filter(|(_, t)| named(t)).count() - listed,
         };
         if rest > 0 {
             v["not_listed"] = json!(rest);
             v["note"] = json!(match want {
+                Some(_) if listed == lineage::LIST_MOST => "More match: narrow it with find.",
                 Some(_) => "More match: raise limit, or narrow it with find.",
                 None => "The others ended earlier or didn't fit: status, find or limit lists them.",
             });

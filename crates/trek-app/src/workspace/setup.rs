@@ -205,6 +205,21 @@ impl Workspace {
             self.start_free(cx);
             return;
         }
+        // Turned off in Settings: choosing it here turns it on again.
+        if self.settings.disabled_agents.contains(&agent.key()) {
+            self.settings.disabled_agents.retain(|k| *k != agent.key());
+            self.save_settings(cx);
+            if self.ready_agents_found().contains(&agent) {
+                self.connect = Some(Connect {
+                    agent,
+                    stage: Stage::SigningIn,
+                    line: String::new(),
+                    url: None,
+                });
+                self.connected(false, cx);
+                return;
+            }
+        }
         let Some(setup) = trek_core::catalog::agent_setup(&agent.key()) else {
             return;
         };
@@ -367,10 +382,13 @@ impl Workspace {
                                 let _ = match saved.await {
                                     Ok(()) => this.update(cx, |ws, cx| ws.started_free(model, cx)),
                                     Err(e) => this.update(cx, |ws, cx| {
-                                        ws.connect_failed(
-                                            format!("Trek couldn't keep the key: {e}"),
-                                            cx,
-                                        )
+                                        // Not another agent's setup, started since a Cancel.
+                                        if ws.starting_free() {
+                                            ws.connect_failed(
+                                                format!("Trek couldn't keep the key: {e}"),
+                                                cx,
+                                            )
+                                        }
                                     }),
                                 };
                             })
@@ -383,12 +401,23 @@ impl Workspace {
         }));
     }
 
+    /// The panel is setting up "Start free".
+    fn starting_free(&self) -> bool {
+        (self.connect.as_ref()).is_some_and(|c| c.agent == crate::setup::free_agent())
+    }
+
     /// "Start free" is done: OpenRouter's key is kept, and new threads start on `model`, a free
-    /// one, as does the one being written.
+    /// one, as does the one being written. After a Cancel that came as the key was being kept, the
+    /// key stays and nothing else changes.
     fn started_free(&mut self, model: String, cx: &mut Context<Self>) {
+        if !self.starting_free() {
+            cx.notify();
+            return;
+        }
         self.connect = None;
         self.connect_task = None;
         let agent = crate::setup::free_agent();
+        self.settings.disabled_agents.retain(|k| *k != agent.key());
         // The side chat and the editor's chat too: nothing could answer them before either.
         for p in [
             &mut self.draft_prefs,
@@ -478,6 +507,8 @@ impl Workspace {
         }
         if !rehearsed && self.settings.general.default_agent != agent.key() {
             self.settings.general.default_agent = agent.key();
+            // The model was the agent's before it (Start free's, say).
+            self.settings.general.default_model = None;
             self.save_settings(cx);
         }
         cx.emit(WorkspaceEvent::Toast {

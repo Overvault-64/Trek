@@ -108,7 +108,7 @@ fn the_phone_makes_pauses_and_removes_a_trek_bot() {
             "its schedule, parsed as the Mac's field parses it"
         );
 
-        // "Each morning, …" runs then, left blank.
+        // Left blank it works when it's messaged, as the phone's form says, whatever the role.
         let made = ask(&trek, cx, |reply| tr::HostRequest::BotHire {
             req: tr::BotHireRequest {
                 role_key: "brief".into(),
@@ -119,10 +119,10 @@ fn the_phone_makes_pauses_and_removes_a_trek_bot() {
         })
         .unwrap();
         let maple = made.bots.iter().find(|b| b.name == "Maple").expect("made");
-        assert_eq!(maple.words, "On a timer");
+        assert_ne!(maple.words, "On a timer");
         let routine = trek.read(cx, |ws, _| {
             let t = ws.bot(&maple.id).and_then(|b| b.trek.clone()).unwrap();
-            assert!(t.schedule.is_some());
+            assert!(t.schedule.is_none());
             t.routine
         });
         assert_eq!(routine, "List what needs me today, most urgent first.");

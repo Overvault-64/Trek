@@ -678,9 +678,14 @@ impl Workspace {
     /// and none where the owner switched searching off.
     pub fn bot_mailboxes(&self, id: &str) -> Vec<String> {
         let given = (self.bot(id)).and_then(|b| b.trek.as_ref()?.access.as_ref());
-        let Some(access) = given.filter(|_| self.staff().lead.as_deref() != Some(id)) else {
-            return vec![];
-        };
+        match given.filter(|_| self.staff().lead.as_deref() != Some(id)) {
+            Some(access) => self.mailboxes_in(access),
+            None => vec![],
+        }
+    }
+
+    /// The mailboxes among what `access` gives that Trek can look in: on, and with their search.
+    pub fn mailboxes_in(&self, access: &trek_core::bots::access::Access) -> Vec<String> {
         (self.settings.tools.mcp_servers.iter())
             .filter(|s| s.is_http() && self.for_agents(s))
             .filter(|s| self.connection_kind(&s.name) == Some(mail::KIND))

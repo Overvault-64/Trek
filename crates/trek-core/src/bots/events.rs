@@ -149,11 +149,33 @@ impl Rule {
 const NAMES: usize = 20;
 const LONGEST_NAME: usize = 100;
 
+/// `typed` between its commas, semicolons and lines. One inside quotes parts nothing:
+/// `"Orr, Maya" <maya@alder.example>` is one sender.
+fn apart(typed: &str) -> Vec<&str> {
+    let mut out = vec![];
+    for line in typed.lines() {
+        let (mut start, mut quoted) = (0, false);
+        for (at, c) in line.char_indices() {
+            match c {
+                // A quote nobody closes is a mark like any other.
+                '"' => quoted = !quoted && line[at + 1..].contains('"'),
+                ',' | ';' if !quoted => {
+                    out.push(&line[start..at]);
+                    start = at + 1;
+                }
+                _ => {}
+            }
+        }
+        out.push(&line[start..]);
+    }
+    out
+}
+
 /// The names in what the owner typed: one between commas, or a line each. Of one pasted from an
 /// email ("Maya Orr <maya@alder.example>") only the address counts, which is hers alone.
 pub fn names(typed: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
-    for one in typed.split([',', ';', '\n']) {
+    for one in apart(typed) {
         let address = (one.split_once('<'))
             .and_then(|(_, rest)| rest.split_once('>'))
             .map(|(address, _)| address)
@@ -649,18 +671,24 @@ fn looks_like_a_domain(who: &str) -> bool {
     parts.len() > 1 && parts.iter().all(plain)
 }
 
-/// Whether `l` is from `who`: an address, a domain ("alder.example", with or without an @), or
-/// the name they write under. A name is the sender's own word for themselves.
+/// Whether `l` is from `who`: an address (a name before it doesn't count), a domain
+/// ("alder.example", with or without an @ or *@), or the name they write under. A name is the
+/// sender's own word for themselves.
 fn is_from(l: &Letter, who: &str) -> bool {
     let who = who.trim().to_lowercase();
+    let who = who
+        .split_whitespace()
+        .find(|w| w.contains('@'))
+        .unwrap_or(&who);
+    let who = who.strip_prefix('*').unwrap_or(who);
     let (_, host) = l.from.split_once('@').unwrap_or(("", &l.from));
     let at = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
     match who.split_once('@') {
         Some(("", domain)) => at(domain),
         Some(_) => l.from == who,
         // Anyone can call themselves "alder.example".
-        None if looks_like_a_domain(&who) => at(&who),
-        None => has(&words(&l.name), &who),
+        None if looks_like_a_domain(who) => at(who),
+        None => has(&words(&l.name), who),
     }
 }
 
@@ -1343,6 +1371,8 @@ mod tests {
         for w in [
             named("maya@post.alder.example", ""),
             named("MAYA@Post.Alder.example", ""),
+            named("Maya Orr maya@post.alder.example", ""),
+            named("*@alder.example", ""),
             named("alder.example", ""),
             named("@alder.example", ""),
             named("someone else, maya orr", ""),
@@ -1426,6 +1456,10 @@ mod tests {
         assert_eq!(
             names("Maya Orr <maya@alder.example>, a <b> c"),
             ["maya@alder.example", "a <b> c"]
+        );
+        assert_eq!(
+            names("\"Orr, Maya\" <maya@alder.example>, Sam; 5\" pipe, rent"),
+            ["maya@alder.example", "Sam", "5\" pipe", "rent"]
         );
         let many: Vec<String> = (0..50).map(|n| format!("n{n}")).collect();
         assert_eq!(names(&many.join(",")).len(), NAMES);

@@ -1075,15 +1075,28 @@ impl Sidebar {
             })
             .collect();
         let jobs = if crate::machines::is_remote(&t.id) {
-            ws.machines
-                .background(&t.id)
-                .iter()
-                .map(|title| Job {
-                    title: title.clone(),
-                    kind: trek_agents::BackgroundKind::Shell,
-                    elapsed: None,
-                })
-                .collect()
+            let tasks = ws.machines.background_tasks(&t.id);
+            if tasks.is_empty() {
+                // An older Trek there gives the titles alone.
+                ws.machines
+                    .background(&t.id)
+                    .iter()
+                    .map(|title| Job {
+                        title: title.clone(),
+                        kind: trek_agents::BackgroundKind::Shell,
+                        elapsed: None,
+                    })
+                    .collect()
+            } else {
+                crate::machines::background_of(tasks, &[])
+                    .into_iter()
+                    .map(|b| Job {
+                        elapsed: Some(b.started.elapsed()),
+                        title: b.task.title,
+                        kind: b.task.kind,
+                    })
+                    .collect()
+            }
         } else {
             ws.live
                 .get(&t.id)

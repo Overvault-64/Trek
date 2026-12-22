@@ -11497,6 +11497,7 @@ impl Workspace {
                 let _ =
                     this.update(cx, |this, cx| {
                         this.agents = agents;
+                        this.claude_on_added_accounts();
                         this.keyed_providers = keyed;
                         this.detecting = false;
                         if this.agents.iter().any(|a| {
