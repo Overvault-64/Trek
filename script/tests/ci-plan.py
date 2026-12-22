@@ -157,6 +157,50 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.plan(['docs/a.md'], labels=['ci:full'])['scope'], 'full')
         self.assertEqual(self.plan(['docs/a.md'], labels=['live'])['scope'], 'partial')
 
+    def test_the_linux_label_plans_the_same_crates_on_linux_alone(self):
+        for files in (['crates/trek-app/src/lib.rs'], ['crates/trek-core/src/lib.rs'], ['crates/trek-parity/src/lib.rs'],
+                      ['crates/trek-app/src/lib.rs', 'script/tests/ci-plan.py'], ['Cargo.lock']):
+            plain = self.plan(files)
+            out = self.plan(files, labels=['ci:linux'])
+            self.assertEqual(out['packages'], plain['packages'], files)
+            self.assertEqual(self.platforms(out), {'linux'}, files)
+            self.assertEqual((out['scope'], out['full']), ('linux', 'false'), files)
+            self.assertEqual((out['macos'], out['windows']), ('false', 'false'), files)
+            self.assertEqual(out['rust'], 'true')
+            for key in ('app', 'others', 'selected', 'scripts', 'audit', 'arm'):
+                self.assertEqual(out[key], plain[key], (key, files))
+        # Nothing to build: nothing runs, on any platform.
+        out = self.plan(['docs/a.md'], labels=['ci:linux'])
+        self.assertEqual((out['packages'], out['rust'], out['scope']), ('', 'false', 'linux'))
+        self.assertEqual(self.platforms(out), set())
+
+    def test_without_the_linux_label_the_plan_is_what_it_was(self):
+        # Other labels, and the label on anything but a pull request, change nothing.
+        for files in (['crates/trek-app/src/lib.rs'], ['crates/trek-core/src/lib.rs'], ['Cargo.lock'], ['docs/a.md']):
+            plain = self.plan(files)
+            self.assertEqual(self.plan(files, labels=['live', 'ci:other']), plain, files)
+            self.assertNotEqual(plain['scope'], 'linux')
+        self.assertEqual(self.plan([], event='push', labels=['ci:linux'])['scope'], 'full')
+        self.assertEqual(self.plan([], event='workflow_dispatch', labels=['ci:linux'])['scope'], 'full')
+
+    def test_the_full_label_wins_over_the_linux_label(self):
+        out = self.plan(['docs/a.md'], labels=['ci:linux', 'ci:full'])
+        self.assertEqual(out['scope'], 'full')
+        self.assertEqual(self.platforms(out), {'macos', 'windows', 'linux'})
+
+    def test_the_workflow_follows_the_linux_label_and_no_other(self):
+        text = open(os.path.join(ROOT, '.github', 'workflows', 'ci.yml'), encoding='utf-8').read()
+        # The label going on or off starts a run; another label's run has a group of its own (it
+        # cancels no run), a name that says so, a skipped Plan job and no summing-up job.
+        self.assertIn('types: [opened, synchronize, reopened, labeled, unlabeled]', text)
+        self.assertEqual(text.count("github.event.label.name != 'ci:linux'"), 4)
+        self.assertIn("name: CI result${{ needs.plan.outputs.scope == 'linux' && ' (Linux only)' || '' }}", text)
+        self.assertIn("'Label change: nothing to test'", text)
+        # No macOS or Windows script job in a Linux-only run.
+        self.assertEqual(text.count("needs.plan.outputs.scope != 'linux'"), 2)
+        # The plan reads the label, whatever the other jobs do with the platforms.
+        self.assertIn('LABEL_LINUX', open(os.path.join(ROOT, 'script', 'ci-plan.py'), encoding='utf-8').read())
+
     def test_a_file_whose_readers_are_unknown_runs_the_full_suite(self):
         out = self.plan(['plugins/trail-notes/plugin.toml'])
         self.assertEqual(out['scope'], 'full')

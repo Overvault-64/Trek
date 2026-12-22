@@ -34,6 +34,15 @@ The first job, **Plan** (`script/ci-plan.py`, tests in `script/tests/ci-plan.py`
   (`Scripts (…)`). There are no path filters on the triggers: a push to main of the docs alone runs
   the Plan job and nothing else.
 
+- **A pull request labelled `ci:linux`** (and not `ci:full`, which wins): the same crates, on Linux only:
+  tests, Clippy, doc tests, the Linux script tests and the checks that need no build. No macOS, no
+  Windows. It is for trying one branch while the Mac queue is long. Adding or removing the label starts a
+  run (another label's run is named "Label change", has a group of its own so it cancels nothing, and
+  skips every job). Such a run is **never proof**: its record's scope is `linux`, its summing-up check is
+  named **CI result (Linux only)** (not the one `main` requires), the gate (`script/ci-gate.py`) takes
+  no such run, and `./bin/agent-cli merge` refuses a pull request that carries the label or whose newest
+  run was one. Take the label off, let the full run finish, then merge.
+
 Jobs the plan leaves out are skipped and report as passed under their own names. **CI result** is the
 one check that sums the run up: it fails when any job failed or was cancelled. It is the check to require
 on `main` and the one an agent waits for before merging (`gh pr checks <n> --watch --interval 120`).

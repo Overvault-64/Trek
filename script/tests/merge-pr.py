@@ -182,6 +182,7 @@ class FakeGh:
         self.live = [{'id': 200 + i, 'status': 'completed', 'conclusion': 'success', 'created_at': f'2026-11-28T0{i}:00:00Z'}
                      for i in range(len(live))]
         self.live_jobs = {200 + i: jobs for i, jobs in enumerate(live)}
+        self.ci_jobs = {}
         self.merged = None
         # What GitHub answers each time it's asked; the last answer repeats.
         self.mergeable = [('MERGEABLE', 'CLEAN')]
@@ -207,7 +208,7 @@ class FakeGh:
         return self.ci if workflow == 'ci.yml' else self.live
 
     def jobs(self, run_id):
-        return self.live_jobs[run_id]
+        return self.live_jobs[run_id] if run_id in self.live_jobs else self.ci_jobs.get(run_id, [])
 
 
 class MergePr(unittest.TestCase):
@@ -305,6 +306,35 @@ class MergePr(unittest.TestCase):
             self.assertFalse(self.verdict(gh), order)
         # No CI run at all on an app change.
         self.assertFalse(self.verdict(FakeGh(['crates/trek-app/src/lib.rs'], ci=(), live=[LIVE_OK])))
+
+    def test_a_linux_only_run_is_never_proof_for_a_merge(self):
+        # The label on the pull request: refused whatever the run says.
+        gh = self.passed()
+        gh.pr_data['labels'] = [{'name': 'live'}, {'name': 'ci:linux'}]
+        ok, why = merge.verdict(7, gh, ROOT, delay=0)
+        self.assertFalse(ok)
+        self.assertTrue(any('Linux only' in line and 'never proof' in line for line in why), why)
+        # Another label alone changes nothing.
+        gh = self.passed()
+        gh.pr_data['labels'] = [{'name': 'live'}]
+        self.assertTrue(self.verdict(gh))
+        # The label taken off but the newest run on the head still the Linux-only one.
+        gh = self.passed()
+        gh.ci_jobs[100] = [{'name': 'Plan', 'conclusion': 'success'}, {'name': 'CI result (Linux only)', 'conclusion': 'success'}]
+        ok, why = merge.verdict(7, gh, ROOT, delay=0)
+        self.assertFalse(ok)
+        self.assertTrue(any('Linux-only run' in line for line in why), why)
+        # A full run's summing-up job is named "CI result".
+        gh = self.passed()
+        gh.ci_jobs[100] = [{'name': 'Plan', 'conclusion': 'success'}, {'name': 'CI result', 'conclusion': 'success'}]
+        self.assertTrue(self.verdict(gh))
+
+    def test_a_run_made_by_another_label_is_not_the_newest_run(self):
+        # Labelling `live` starts a CI run that tests nothing ("Label change"): it must not hide the passed one.
+        gh = self.passed()
+        gh.ci.append({'id': 150, 'status': 'completed', 'conclusion': 'skipped', 'created_at': '2026-11-28T05:00:00Z',
+                      'display_title': 'Label change: nothing to test'})
+        self.assertTrue(self.verdict(gh))
 
     def test_a_draft_or_closed_pull_request_does_not_merge(self):
         gh = FakeGh(['docs/CI.md'])
