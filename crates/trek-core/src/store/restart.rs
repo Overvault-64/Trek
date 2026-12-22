@@ -1,7 +1,7 @@
 //! What a restart leaves for the next launch: the turns it cut off (`crate::interrupted`), and
 //! messages not sent yet, which otherwise live only in the composer and go with the process.
 
-use super::{Item, Store};
+use super::{Item, Lost, Store, whole};
 use crate::interrupted::Interrupted;
 use anyhow::Result;
 use rusqlite::params;
@@ -60,7 +60,7 @@ impl Store {
                     tries: r.get(4)?,
                 })
             })?;
-            rows.collect()
+            whole(rows, "a turn cut off")
         })
     }
 
@@ -121,7 +121,7 @@ impl Store {
         self.with(|c| {
             let mut st = c.prepare("SELECT thread_id, told FROM awaited_threads ORDER BY rowid")?;
             let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            rows.collect()
+            whole(rows, "a thread waited for")
         })
     }
 
@@ -129,15 +129,14 @@ impl Store {
     pub fn unsent_messages(&self) -> Result<Vec<Unsent>> {
         self.with(|c| {
             let mut st = c.prepare("SELECT key, text, images FROM unsent_messages ORDER BY key")?;
-            let rows = st.query_map([], |r| {
+            self.readable(st.query([])?, Lost::Message, |r| {
                 let images: String = r.get(2)?;
                 Ok(Unsent {
                     key: r.get(0)?,
                     text: r.get(1)?,
                     images: serde_json::from_str(&images).unwrap_or_default(),
                 })
-            })?;
-            rows.collect()
+            })
         })
     }
 
@@ -165,7 +164,7 @@ impl Store {
                 "SELECT data FROM items WHERE thread_id = ?1 AND instr(data, ?2) AND instr(data, ?3) ORDER BY seq",
             )?;
             let rows = st.query_map(params![thread, tool, word], |r| r.get(0))?;
-            rows.collect()
+            whole(rows, "a message")
         })?;
         Ok(rows
             .iter()

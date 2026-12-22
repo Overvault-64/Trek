@@ -4,6 +4,7 @@
 use super::{Scope, Workspace, WorkspaceEvent};
 use crate::diff_review::{Draft, LineAnchor, Notes};
 use gpui_kit::Context;
+use trek_core::store::Lost;
 
 impl Workspace {
     /// A diff's comments go to `scope`'s chat as one message (a new chat's first, if it's on a
@@ -70,6 +71,8 @@ impl Workspace {
                     key.as_str()
                 };
                 tracing::warn!("the review notes of {whose} can't be read, and are left out");
+                self.store
+                    .left_out(Lost::Comments, whose, "they aren't what Trek saves");
                 continue;
             };
             if !key.starts_with("dir:") && self.thread(&key).is_none() {

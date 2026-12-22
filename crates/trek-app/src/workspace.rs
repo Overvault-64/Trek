@@ -2962,6 +2962,7 @@ impl Workspace {
             trek_core::update::blocker(),
             windows,
         ));
+        launch_toasts.extend(this.store.tell_unread());
         if !launch_toasts.is_empty() || !launch_actions.is_empty() {
             // Spawned so they land after the window has subscribed to workspace events.
             cx.spawn(async move |this, cx| {
@@ -3453,6 +3454,21 @@ impl Workspace {
         self.projects = self.store.projects().unwrap_or_default();
         self.fetch_projects_in_the_cloud(cx);
         cx.notify();
+    }
+
+    /// Something saved couldn't be read, and is missing from what's shown: say so, once.
+    pub(crate) fn tell_unread(&mut self, cx: &mut Context<Self>) {
+        if let Some(message) = self.store.tell_unread() {
+            // Spawned: at launch the window hasn't subscribed yet.
+            cx.spawn(async move |this, cx| {
+                let toast = WorkspaceEvent::Toast {
+                    message,
+                    undo: None,
+                };
+                let _ = this.update(cx, |_, cx| cx.emit(toast));
+            })
+            .detach();
+        }
     }
 
     /// Read what the list couldn't say of projects whose files are only in the cloud, each on a
@@ -4993,6 +5009,7 @@ impl Workspace {
                     return;
                 };
                 live.loading = false;
+                this.tell_unread(cx);
                 // Deleted while it was read: nothing is left to show it in.
                 if this.thread(&id).is_none() {
                     return;
@@ -5065,6 +5082,8 @@ impl Workspace {
         live.keep_sub_logs(self.store.sub_logs(id).unwrap_or_default());
         live.items.mark_edited(0);
         let rows = self.store.items_with_ids(id).unwrap_or_default();
+        self.tell_unread(cx);
+        let live = self.live.entry(id.to_string()).or_default();
         if !rows.is_empty() {
             live.items = Transcript::stored(rows);
             // Turns saved before Trek marked their ends have none: the last one gets its end

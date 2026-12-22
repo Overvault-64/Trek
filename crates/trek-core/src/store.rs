@@ -10,12 +10,15 @@ mod pr_checks;
 mod restart;
 mod search;
 mod sub_logs;
+mod unread;
 mod usage;
 
 pub use adopted::AdoptedWorktree;
 pub use restart::Unsent;
 pub use search::{INDEX_MAX_BYTES, ImportedToIndex, SearchHit, fts_query};
 pub use sub_logs::{StoredSubLog, SubLogChange};
+pub use unread::Lost;
+use unread::whole;
 pub use usage::{
     Activity, FailedTurn, PR_ROW, PrEvent, ToolEvent, ToolKind, UsageRow, Wait, WaitKind,
     WaitOutcome,
@@ -502,6 +505,9 @@ pub struct Store {
     import_level: Arc<Mutex<HandHolding>>,
     /// What Trek's own list says threads may run at (`keep_levels`).
     levels: levels::Levels,
+    /// The user's things in here that couldn't be read, and those they were told of (`unread`).
+    missing: unread::Missing,
+    told: unread::Missing,
 }
 
 const SCHEMA: &str = r#"
@@ -542,26 +548,6 @@ fn enum_str<T: Serialize>(v: &T) -> String {
 
 fn enum_from<T: for<'de> Deserialize<'de> + Default>(s: &str) -> T {
     serde_json::from_value(serde_json::Value::String(s.into())).unwrap_or_default()
-}
-
-/// What `read` makes of each of `rows`, whose first column is an id. One it can't read is left out
-/// with a line in the log, and stays in the database as it is: the others are listed all the same.
-fn readable<T>(
-    mut rows: rusqlite::Rows,
-    what: &str,
-    read: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>,
-) -> rusqlite::Result<Vec<T>> {
-    let mut out = vec![];
-    while let Some(row) = rows.next()? {
-        match read(row) {
-            Ok(value) => out.push(value),
-            Err(_) => {
-                let id = row.get::<_, String>(0).unwrap_or_default();
-                tracing::warn!("a {what} in the database can't be read, and is left out: {id}");
-            }
-        }
-    }
-    Ok(out)
 }
 
 /// Project root for a working directory: the enclosing git repo (the main checkout, for one of
@@ -692,7 +678,7 @@ fn project_in(c: &Connection, path: &Path) -> rusqlite::Result<Project> {
                 r.get(0)?,
                 r.get(1)?,
                 r.get(2)?,
-                r.get(3)?,
+                r.get(3).unwrap_or_default(),
             ))
         },
     )
@@ -703,6 +689,7 @@ fn project_in(c: &Connection, path: &Path) -> rusqlite::Result<Project> {
 /// keeping their order and timestamps. Tables from before `id` had a default are rebuilt with
 /// their ids and keys unchanged.
 fn migrate_items(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::types::Value as Cell;
     let exists = conn
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'items'")?
         .exists([])?;
@@ -732,7 +719,8 @@ fn migrate_items(conn: &Connection) -> rusqlite::Result<()> {
         )?;
         let mut rows = read.query([])?;
         while let Some(r) = rows.next()? {
-            let (thread, seq, data, at): (String, i64, String, i64) =
+            // Whatever a row has goes along: one that can't be read mustn't keep the rest closed.
+            let (thread, seq, data, at): (Cell, Cell, Cell, Cell) =
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
             write.execute(params![crate::transcript::new_id(), thread, seq, data, at])?;
         }
@@ -847,6 +835,8 @@ impl Store {
             logs: None,
             import_level: Arc::new(Mutex::new(HandHolding::Supervised)),
             levels: Default::default(),
+            missing: Default::default(),
+            told: Default::default(),
         })
     }
 
@@ -896,7 +886,7 @@ impl Store {
                  FROM projects p LEFT JOIN threads t ON t.project_id = p.id AND t.archived_at IS NULL
                  GROUP BY p.id ORDER BY u DESC",
             )?;
-            readable(st.query([])?, "project", |r| {
+            self.readable(st.query([])?, Lost::Project, |r| {
                 // The time may be a thread's that can't be read: that one is left out, not this.
                 let at = r.get(3).unwrap_or_default();
                 Ok(Project::from_row(r.get(0)?, r.get(1)?, r.get(2)?, at))
@@ -1009,7 +999,7 @@ impl Store {
                 "SELECT {} FROM threads WHERE archived_at IS NULL ORDER BY updated_at DESC",
                 Self::THREAD_COLS
             ))?;
-            let threads = readable(st.query([])?, "thread", Self::row_to_thread)?;
+            let threads = self.readable(st.query([])?, Lost::Thread, Self::row_to_thread)?;
             Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
@@ -1025,7 +1015,8 @@ impl Store {
                  ORDER BY archived_at DESC LIMIT ?1",
                 Self::THREAD_COLS
             ))?;
-            let threads = readable(st.query([limit as i64])?, "thread", Self::row_to_thread)?;
+            let threads =
+                self.readable(st.query([limit as i64])?, Lost::Thread, Self::row_to_thread)?;
             Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
@@ -1037,8 +1028,8 @@ impl Store {
                 "SELECT {} FROM threads WHERE parent_id = ?1 ORDER BY created_at",
                 Self::THREAD_COLS
             ))?;
-            let rows = st.query_map([parent], Self::row_to_thread)?;
-            rows.map(|t| Ok(self.levels.read(t?))).collect()
+            let threads = self.readable(st.query([parent])?, Lost::Thread, Self::row_to_thread)?;
+            Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
 
@@ -1286,9 +1277,16 @@ impl Store {
                 params![enum_str(&RunState::Working), enum_str(&RunState::NeedsYou)],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
-            rows.collect()
+            whole(rows, "a thread")
         })?;
+        let mut closed = Vec::with_capacity(open.len());
         for (id, waiting, sub_agent) in &open {
+            // One that can't be read stays as it is: its turn can't be marked over, and would be
+            // closed again at every launch.
+            if let Err(e) = self.thread(id) {
+                tracing::warn!("the turn {id} was in stays open: {}", unread::kind(&e));
+                continue;
+            }
             let rows = self.items_with_ids(id)?;
             // What a card was asking: the call still marked running as it went up.
             let asked = rows.iter().rev().find_map(|(_, i)| match i {
@@ -1333,8 +1331,9 @@ impl Store {
             if !sub_agent {
                 self.note_interrupted(id, *waiting, asked.as_deref(), now_ms())?;
             }
+            closed.push(id.clone());
         }
-        Ok(open.into_iter().map(|(id, ..)| id).collect())
+        Ok(closed)
     }
 
     /// Agent session ids of Trek's own threads, archived ones included, of imported threads that
@@ -1347,7 +1346,7 @@ impl Store {
                 "SELECT native_id FROM threads WHERE native_id IS NOT NULL AND (source = 'trek' OR (source IN ('claude-code', 'codex', 'opencode') AND agent <> source)) UNION SELECT native_id FROM retired_sessions",
             )?;
             let rows = st.query_map([], |r| r.get::<_, String>(0))?;
-            rows.collect()
+            whole(rows, "an agent session's id")
         })
     }
 
@@ -1397,8 +1396,7 @@ impl Store {
                     r.get::<_, Option<String>>(2)?,
                 ))
             })?;
-            Ok(rows
-                .collect::<rusqlite::Result<Vec<_>>>()?
+            Ok(whole::<_, _, Vec<_>>(rows, "a sub-agent's report")?
                 .into_iter()
                 .map(|(p, c, r)| (p, c, r.and_then(|j| serde_json::from_str(&j).ok())))
                 .collect())
@@ -1456,8 +1454,12 @@ impl Store {
                 params![imp.source.key(), imp.native_id],
                 Self::row_to_thread,
             )
-            .optional()?;
-        let Some(mut t) = existing else {
+            .optional();
+        // The session's own row can't be read: it stays, and the other sessions come in.
+        if existing.as_ref().is_err_and(unread::is_of_a_value) {
+            return Ok(out);
+        }
+        let Some(mut t) = existing? else {
             if imp.skip.is_none() {
                 Self::save_thread_in(c, &levels.write(&Self::new_imported(c, imp, level)?))?;
                 out.added = true;
@@ -1608,7 +1610,7 @@ impl Store {
             let rows = st.query_map(params![source.key(), crate::import::REMOVED], |r| {
                 r.get::<_, String>(0)
             })?;
-            rows.collect()
+            whole(rows, "an agent session's id")
         })
     }
 
@@ -1659,8 +1661,8 @@ impl Store {
                  WHERE source = ?1 AND native_id IS NOT NULL AND archived_at IS NULL AND pinned_at IS NULL
                    AND NOT EXISTS (SELECT 1 FROM items WHERE items.thread_id = threads.id)",
             )?;
-            st.query_map([source.key()], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?
+            let rows = st.query_map([source.key()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            whole(rows, "an imported thread")?
         };
         let now = now_ms();
         let mut hidden = 0;
@@ -1819,13 +1821,17 @@ impl Store {
         self.with(|c| {
             let mut st =
                 c.prepare_cached("SELECT id, data FROM items WHERE thread_id = ?1 ORDER BY seq")?;
-            let rows = st.query_map([thread_id], |r| {
+            let rows = self.readable(st.query([thread_id])?, Lost::Message, |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             })?;
-            Ok(rows
-                .filter_map(|r| r.ok())
-                .filter_map(|(id, data)| Some((id, serde_json::from_str(&data).ok()?)))
-                .collect())
+            let read = |(id, data): (String, String)| match serde_json::from_str(&data) {
+                Ok(item) => Some((id, item)),
+                Err(_) => {
+                    self.left_out(Lost::Message, &id, "it isn't one Trek knows");
+                    None
+                }
+            };
+            Ok(rows.into_iter().filter_map(read).collect())
         })
     }
 
@@ -1976,10 +1982,8 @@ impl Store {
     pub fn reviews(&self) -> Result<Vec<(String, String)>> {
         self.with(|c| {
             let mut st = c.prepare("SELECT thread_id, data FROM reviews")?;
-            let rows = st
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok(rows)
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            whole(rows, "a review")
         })
     }
 
@@ -2002,10 +2006,8 @@ impl Store {
     pub fn review_notes(&self) -> Result<Vec<(String, String)>> {
         self.with(|c| {
             let mut st = c.prepare("SELECT thread_id, data FROM review_notes")?;
-            let rows = st
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok(rows)
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            whole(rows, "a review's comments")
         })
     }
 
@@ -2025,14 +2027,13 @@ impl Store {
 
     /// Threads another computer's agent started here, with what came with each (the app's own
     /// data: how deep in that agent's chain of started threads, and that computer's rules). Kept
-    /// when the thread is deleted: threads it started or handed off to still hold to them.
+    /// when the thread is deleted: threads it started or handed off to still hold to them. What
+    /// can't be read is there too, empty: the thread isn't to pass for one started here.
     pub fn machine_starts(&self) -> Result<Vec<(String, String)>> {
         self.with(|c| {
             let mut st = c.prepare("SELECT thread_id, data FROM machine_starts")?;
-            let rows = st
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok(rows)
+            let rows = st.query_map([], |r| Ok((r.get(0)?, unread::or_empty(r, 1)?)))?;
+            whole(rows, "what came with a thread")
         })
     }
 
@@ -2042,7 +2043,7 @@ impl Store {
             Ok(c.query_row(
                 "SELECT data FROM machine_starts WHERE thread_id = ?1",
                 [thread_id],
-                |r| r.get(0),
+                |r| unread::or_empty(r, 0),
             )
             .optional()?)
         })
@@ -2138,7 +2139,7 @@ impl Store {
             let rows = st.query_map([thread_id], |r| {
                 Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?)))
             })?;
-            rows.collect()
+            whole(rows, "a tool's lines")
         })
     }
 
@@ -2159,7 +2160,7 @@ impl Store {
         self.with(|c| {
             let mut st = c.prepare_cached("SELECT item_id, repo, sha, created_at FROM checkpoints WHERE thread_id = ?1 ORDER BY created_at, item_id")?;
             let rows = st.query_map([thread_id], Checkpoint::from_row)?;
-            rows.collect()
+            whole(rows, "a checkpoint")
         })
     }
 
