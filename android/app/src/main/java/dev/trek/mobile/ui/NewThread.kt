@@ -1,5 +1,7 @@
 package dev.trek.mobile.ui
 
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -45,14 +47,18 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -70,6 +76,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.R
@@ -221,17 +229,7 @@ private fun NewThreadBody(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Box(Modifier.size(50.dp), contentAlignment = Alignment.Center) {
-                Image(
-                    painterResource(trekMark()), null,
-                    Modifier.size(50.dp).drawWithContent {
-                        // Its glow spreads past the mark without taking room.
-                        val r = 55.dp.toPx()
-                        drawCircle(Brush.radialGradient(listOf(Glow.copy(alpha = 0.3f), Glow.copy(alpha = 0f)), center, r), r, center)
-                        drawContent()
-                    },
-                )
-            }
+            GlowingMark()
             AnimatedContent(study == null, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(200)) }, label = "question") { building ->
                 Text(
                     if (building) "What are we building?" else "What are we studying?",
@@ -360,7 +358,7 @@ private fun NewThreadBody(
         }
     }
     Box(Modifier.fillMaxSize().padding(top = 10.dp)) {
-        TopGround(under = false, title = if (study == null) "New thread" else "Study", showTitle = true, leading = {
+        TopGround(under = false, title = if (study == null) "New thread" else "Study", showTitle = true, titleColor = c.label, leading = {
             GlassCircle(R.drawable.ic_xmark, "Close", onClose, Modifier.testTag("back"))
         })
         Toasts(snack)
@@ -375,6 +373,27 @@ private fun NewThreadBody(
 }
 
 private val Glow = Color(0xFFFF7A3D)
+
+/** Trek's mark with the iPhone's ember shadow (18 wide, 0.45 strong): the mark's own shape, blurred. */
+@Composable
+private fun GlowingMark() {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val mark = trekMark()
+    val glow = remember(mark, density.density) {
+        val side = with(density) { 50.dp.roundToPx() }
+        val shape = checkNotNull(ContextCompat.getDrawable(context, mark)).toBitmap(side, side)
+        // A mask filter's blur is 0.577 of its radius, plus a half.
+        val blur = Paint().apply { maskFilter = BlurMaskFilter((with(density) { 18.dp.toPx() } - 0.5f) / 0.57735f, BlurMaskFilter.Blur.NORMAL) }
+        val at = IntArray(2)
+        shape.extractAlpha(blur, at).asImageBitmap() to Offset(at[0].toFloat(), at[1].toFloat())
+    }
+    Image(
+        painterResource(mark), null,
+        // It spreads past the mark without taking room.
+        Modifier.size(50.dp).drawBehind { drawImage(glow.first, glow.second, alpha = 0.45f, colorFilter = ColorFilter.tint(Glow)) },
+    )
+}
 
 /** What scrolls past the end fades out before the send button. */
 private fun Modifier.fadingEnd() = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {

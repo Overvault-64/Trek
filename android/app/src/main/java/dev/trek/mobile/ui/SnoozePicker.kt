@@ -132,7 +132,7 @@ private fun DayAndTime(date: LocalDate, time: LocalTime, onDate: (LocalDate) -> 
         Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 32.dp, end = 21.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Picks a month and year") { wheels = !wheels }.padding(8.dp).testTag("snooze-month"),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.5.dp),
             ) {
                 Text(month.format(DateTimeFormatter.ofPattern("LLLL yyyy", locale)), style = TrekType.headline, color = c.label)
                 Symbol(R.drawable.ic_chevron_right, 14f, c.label, Modifier.graphicsLayer { rotationZ = turn })

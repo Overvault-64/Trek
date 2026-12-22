@@ -35,14 +35,18 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
-import dev.trek.mobile.ui.form.destructive
 import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.sectionName
 import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.theme.TrekColors
 import dev.trek.mobile.ui.theme.TrekType
+
+/** Red words on an alert's grey capsule, as the iPhone tunes its red for them. */
+private val TrekColors.alertRed: Color get() = if (dark) Color(0xFFFF6C70) else Color(0xFFEA292D)
 
 /**
  * The iPhone's alert: a glass card in the middle of the dimmed page, with what's asked, what it
@@ -68,10 +72,10 @@ fun TrekAlert(title: String, message: String, confirm: String, onConfirm: () -> 
                 .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 16.dp),
         ) {
             Text(title, style = TrekType.headline, color = c.label, modifier = Modifier.padding(horizontal = 14.dp).semantics { heading() })
-            Text(message, style = TrekType.subheadline, color = c.sectionName, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp))
+            Text(message, style = TrekType.subheadline.copy(lineHeight = 20.sp), color = c.sectionName, modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 8.dp))
             Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Choice("Cancel", c.label, Modifier.weight(1f).testTag("alert-cancel"), onDismiss)
-                Choice(confirm, if (destructive) c.destructive else c.label, Modifier.weight(1f).testTag("alert-confirm")) { onDismiss(); onConfirm() }
+                Choice(confirm, if (destructive) c.alertRed else c.label, Modifier.weight(1f).testTag("alert-confirm")) { onDismiss(); onConfirm() }
             }
         }
     }
@@ -82,7 +86,7 @@ private fun Choice(text: String, color: Color, modifier: Modifier, onClick: () -
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     Box(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(Trek.colors.label.copy(alpha = if (pressed) 0.24f else 0.15f))
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(Trek.colors.label.copy(alpha = (if (Trek.colors.dark) 0.15f else 0.19f) + if (pressed) 0.09f else 0f))
             .clickable(source, null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Text(text, style = TrekType.inter(17f, FontWeight.Medium), color = color, maxLines = 1) }

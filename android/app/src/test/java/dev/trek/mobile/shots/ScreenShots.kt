@@ -1,5 +1,6 @@
 package dev.trek.mobile.shots
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -113,8 +114,8 @@ class ScreenShots(private val name: String, private val mode: String) {
 
         /** What's done on a screen once it's up, before its picture: by name, for those that need it. */
         private val acts: Map<String, ComposeContentTestRule.() -> Unit> = mapOf(
-            "newthread-model" to { onNodeWithTag("pick-agent").performClick() },
-            "newthread-access" to { onNodeWithTag("worktree").performScrollTo() },
+            "newthread-model" to { onNodeWithTag("pick-agent").performScrollTo().performClick(); waitForIdle(); onNodeWithTag("model-sheet").assertIsDisplayed() },
+            "newthread-access" to { onNodeWithTag("pick-access").performScrollTo().performClick() },
             "newthread-project-menu" to { onNodeWithTag("pick-project").performClick() },
             "newthread-study-menu" to { onNodeWithTag("pick-study").performClick() },
             "bots-list-end" to { end() },

@@ -446,7 +446,7 @@ private fun ProjectHeader(g: ProjectGroup, folded: Boolean, onFold: () -> Unit) 
             .semantics(mergeDescendants = true) { heading() }.testTag("project-${g.name}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val p = g.project?.takeIf { !it.isNone }
+        val p = g.project
         if (p != null) ProjectBadge(p.hue, p.monogram, 18.dp)
         else Box(
             Modifier.size(22.dp, 18.dp).clip(RoundedCornerShape(4.5.dp)).background(c.text.copy(alpha = 0.08f)), contentAlignment = Alignment.Center,

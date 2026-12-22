@@ -117,6 +117,7 @@ fun BoxScope.TopGround(
     art: ArtSurface? = null,
     /** Once the page scrolls: a bar of its own colour closed off by a line, not a ground that fades. */
     bar: Boolean = false,
+    titleColor: Color = Trek.colors.text,
 ) {
     val over = art != null && artStyle(art) == ArtStyle.FULL
     val c = Trek.colors
@@ -142,14 +143,14 @@ fun BoxScope.TopGround(
         if (title != null) {
             AnimatedVisibility(showTitle, Modifier.align(Alignment.Center).padding(horizontal = 110.dp), enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
                 Text(
-                    title, style = TrekType.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    title, style = TrekType.headline, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
                 )
             }
         }
         Row(
             Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing,
+            horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically, content = trailing,
         )
     }
 }

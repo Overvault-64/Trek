@@ -239,7 +239,7 @@ internal class DemoData(val now: Long) {
                 branch = "main", ago = 1),
             // A thread in no project: its chat folder has no git.
             t("t-chat", "What's a good name for the cat?", "", "claude-code", "claude-opus-5-5", "idle", section = "inbox",
-                branch = null, ago = 5),
+                branch = null, ago = 5).copy(project = ProjectRef("", "No project", 272, "··")),
             // An agent asking several things at once: taller than the screen, it scrolls.
             t("t-quiz", "Set up the release pipeline", "p-api", "claude-code", "claude-opus-5-5", "needs-you",
                 needs = Needs("question", "Which CI should run the release?"), section = "inbox", unseen = true,
