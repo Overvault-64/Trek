@@ -471,6 +471,58 @@ fn a_pick_with_the_caret_gone_from_the_token_replaces_nothing() {
     });
 }
 
+/// In a paragraph the prompt wraps, Home and End go to the ends of the line shown, a second press
+/// on to the paragraph's; Up on the first line goes to the start and sets the column there, so
+/// Down lands at the start of the next line, not back where Up began.
+#[test]
+fn home_end_and_the_arrows_follow_the_lines_shown() {
+    run(async |cx| {
+        let trek = open(cx);
+        let said = "the quick brown fox jumps over the lazy dog ".repeat(12);
+        let said = said.trim_end();
+        trek.type_text(cx, said);
+        trek.render(cx);
+        let caret = |trek: &Trek, cx: &gpui_kit::TestAppContext| trek.composer_caret(cx);
+        assert_eq!(caret(&trek, cx), said.len());
+
+        trek.press(cx, "home");
+        let last_line = caret(&trek, cx);
+        assert!(0 < last_line && last_line < said.len(), "{last_line}");
+        trek.press(cx, "home");
+        assert_eq!(caret(&trek, cx), 0, "a second Home: the paragraph's start");
+
+        trek.press(cx, "end");
+        let first_line = caret(&trek, cx);
+        assert!(0 < first_line && first_line < said.len(), "{first_line}");
+        trek.press(cx, "end");
+        assert_eq!(
+            caret(&trek, cx),
+            said.len(),
+            "a second End: the paragraph's end"
+        );
+
+        trek.press(cx, "home");
+        trek.press(cx, "home");
+        assert_eq!(caret(&trek, cx), 0);
+        for _ in 0..5 {
+            trek.press(cx, "right");
+        }
+        trek.press(cx, "up");
+        assert_eq!(caret(&trek, cx), 0);
+        trek.press(cx, "down");
+        let second_line = caret(&trek, cx);
+        assert!(second_line > 5, "{second_line}");
+        // From the start of a line shown, Home goes on to the paragraph's; from inside it, it
+        // would stop at the line's.
+        trek.press(cx, "home");
+        assert_eq!(
+            caret(&trek, cx),
+            0,
+            "Down landed at {second_line}, not at the start of the line"
+        );
+    });
+}
+
 /// A picker with no rows has nothing for Enter to pick: `echo $HOME` or `thanks @bob` sends.
 #[test]
 fn enter_sends_when_the_picker_has_no_rows() {

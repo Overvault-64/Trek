@@ -173,18 +173,29 @@ impl<M: InputModeKind> InputBaseState<M> {
         line_end_affinity: bool,
         move_lines: isize,
     ) -> (usize, bool) {
-        if self.last_layout.is_some() {
-            let wrap_row = self
-                .display_map
-                .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity)
-                .row;
-            // The rows, not the offsets: in a line out of view the target can be the offset itself.
-            let (current, target) = self.display_rows_of_move(wrap_row, move_lines);
-            if current == target {
-                return (if move_lines < 0 { 0 } else { self.text.len() }, false);
-            }
-        }
-        self.vertical_target(offset, column_anchor, line_end_affinity, move_lines)
+        self.edge_of_move(offset, line_end_affinity, move_lines)
+            .map(|edge| (edge, false))
+            .unwrap_or_else(|| {
+                self.vertical_target(offset, column_anchor, line_end_affinity, move_lines)
+            })
+    }
+
+    /// The document edge a vertical move from `offset` reaches when there is no further visual
+    /// row that way, else `None`.
+    fn edge_of_move(
+        &self,
+        offset: usize,
+        line_end_affinity: bool,
+        move_lines: isize,
+    ) -> Option<usize> {
+        self.last_layout.as_ref()?;
+        let wrap_row = self
+            .display_map
+            .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity)
+            .row;
+        // The rows, not the offsets: in a line out of view the target can be the offset itself.
+        let (current, target) = self.display_rows_of_move(wrap_row, move_lines);
+        (current == target).then(|| if move_lines < 0 { 0 } else { self.text.len() })
     }
 
     /// The display row `wrap_row` is on, and the one `move_lines` away, kept within the text.
@@ -279,10 +290,13 @@ impl<M: InputModeKind> InputBaseState<M> {
                         affinity,
                     )
                 };
+                // Trek: an edge reached for want of a row sets the column the next move keeps.
+                if let Some(edge) = s.edge_of_move(effective, affinity, move_lines) {
+                    return (edge, s.preferred_column_for(edge), false);
+                }
                 let anchor =
                     anchor.or_else(|| s.preferred_column_for_with_affinity(effective, affinity));
-                let (offset, affinity) =
-                    s.vertical_target_or_edge(effective, anchor, affinity, move_lines);
+                let (offset, affinity) = s.vertical_target(effective, anchor, affinity, move_lines);
                 (offset, anchor, affinity)
             },
             Some(direction),

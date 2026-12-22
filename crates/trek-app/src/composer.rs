@@ -2233,6 +2233,12 @@ impl Composer {
         self.input.read(cx).value().to_string()
     }
 
+    /// Where the caret is in the prompt's text, in bytes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn caret(&self, cx: &App) -> usize {
+        self.input.read(cx).cursor()
+    }
+
     /// Whether the prompt has the keys (the capture build's `plugin-keys`).
     #[cfg(feature = "shots")]
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
