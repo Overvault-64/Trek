@@ -57,6 +57,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -292,12 +294,20 @@ internal fun EffortPicker(efforts: List<String>, chosen: String?, modifier: Modi
                                 .background(if (bar <= i) (if (on) c.text else c.muted.copy(alpha = 0.8f)) else c.muted.copy(alpha = 0.22f)),
                         )
                     }
-                    Text(
-                        effortLabel(e), style = TrekType.inter(if (efforts.size > 4) 11.5f else 13f, if (on) FontWeight.SemiBold else FontWeight.Medium),
-                        color = if (on) c.text else c.muted, maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics {},
+                    EffortWords(
+                        effortLabel(e), TrekType.inter(if (efforts.size > 4) 11.5f else 13f, if (on) FontWeight.SemiBold else FontWeight.Medium),
+                        if (on) c.text else c.muted,
                     )
                 }
             }
         }
     }
+}
+
+/** An effort's name under its bars, drawn smaller where large text would cut it. */
+@Composable
+private fun EffortWords(words: String, style: TextStyle, color: Color) = BoxWithConstraints(Modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+    val wide = rememberTextMeasurer().measure(words, style, softWrap = false, maxLines = 1).size.width
+    val k = (constraints.maxWidth / wide.coerceAtLeast(1).toFloat()).coerceIn(0.5f, 1f)
+    Text(words, style = style.copy(fontSize = style.fontSize * k), color = color, maxLines = 1, softWrap = false)
 }

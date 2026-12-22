@@ -305,6 +305,21 @@ object AgentLogos {
         "qwen-code" to R.drawable.logo_qwen_code_dark, "xai" to R.drawable.logo_xai_dark,
     )
 
+    private val glyphs = mapOf(
+        "amp" to R.drawable.glyph_amp, "anthropic" to R.drawable.glyph_anthropic, "claude-code" to R.drawable.glyph_claude_code,
+        "codex" to R.drawable.glyph_codex, "cursor" to R.drawable.glyph_cursor, "deepseek" to R.drawable.glyph_deepseek,
+        "devin" to R.drawable.glyph_devin, "figma" to R.drawable.glyph_figma, "gemini" to R.drawable.glyph_gemini,
+        "github-copilot" to R.drawable.glyph_github_copilot, "google" to R.drawable.glyph_google, "goose" to R.drawable.glyph_goose,
+        "grok" to R.drawable.glyph_grok, "groq" to R.drawable.glyph_groq, "huggingface" to R.drawable.glyph_huggingface,
+        "kimi" to R.drawable.glyph_kimi, "lmstudio" to R.drawable.glyph_lmstudio, "mistral" to R.drawable.glyph_mistral,
+        "ollama" to R.drawable.glyph_ollama, "openai" to R.drawable.glyph_openai, "opencode" to R.drawable.glyph_opencode,
+        "openrouter" to R.drawable.glyph_openrouter, "pi" to R.drawable.glyph_pi, "qwen-code" to R.drawable.glyph_qwen_code,
+        "xai" to R.drawable.glyph_xai,
+    )
+
+    /** Its outline in one colour, as a menu's symbols are drawn. */
+    fun glyph(key: String): Int? = glyphs[name(key)]
+
     fun of(key: String, isDark: Boolean = false): Int? = name(key).let { if (isDark) dark[it] ?: known[it] else known[it] }
 }
 

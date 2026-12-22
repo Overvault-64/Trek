@@ -14,6 +14,8 @@ import dev.trek.mobile.proto.CardAction
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.Consult
+import dev.trek.mobile.proto.ImageUpload
+import dev.trek.mobile.proto.Uploads
 import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.ProjectSummary
@@ -136,8 +138,10 @@ data class UiState(
         get() = hosts.firstOrNull { it.hostId == pickedHost } ?: hosts.firstOrNull { it.connected } ?: hosts.firstOrNull()
 }
 
-/** A thread asked for: null until the computer answers, then its key or why not. */
-data class Starting(val id: Long, val result: Result<String>? = null)
+/** A thread asked for, in the words typed: null until the computer answers, then its key or why not. */
+data class Starting(val id: Long, val typed: String, val result: Result<String>? = null) {
+    val pending: Boolean get() = result == null
+}
 
 /**
  * Every paired computer, each with a connection of its own, and their threads merged in one list.
@@ -284,6 +288,14 @@ class AppModel(
     /** What was typed in a thread's composer and not sent: kept while the app runs. */
 
     private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** What a thread's composer holds besides its words: one per thread while the app runs, as its draft. */
+    private val attached = java.util.concurrent.ConcurrentHashMap<String, ComposerAttachments>()
+    fun attachments(key: String): ComposerAttachments = attached.getOrPut(key) { ComposerAttachments() }
+
+    private val _draftResets = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 16)
+    /** A thread's draft changed behind its screen (by its key): a composer showing it reads it again. */
+    val draftResets: kotlinx.coroutines.flow.SharedFlow<String> = _draftResets
     fun draft(key: String): String = drafts[key].orEmpty()
     fun keepDraft(key: String, text: String) {
         if (text.isEmpty()) drafts.remove(key) else drafts[key] = text
@@ -293,15 +305,143 @@ class AppModel(
      * Sends a message to a thread: `mode` steer (into the running turn) or queue (after it), null
      * on an idle thread. Null when the computer took it, else its words.
      */
-    suspend fun send(key: String, text: String, mode: String?, consult: Consult? = null): String? {
-        val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
-        val conn = connections[hostId] ?: return "That computer isn't paired any more."
+    suspend fun send(
+        key: String, text: String, mode: String?, consult: Consult? = null,
+        images: List<ImageUpload> = emptyList(), files: List<String> = emptyList(),
+    ): String? = sendFor(key, text, mode, consult, images, files)?.message?.let { "$it What you typed stays here." }
+
+    /** As [send], with the refusal itself (its code says whether a file it names was gone). */
+    private suspend fun sendFor(
+        key: String, text: String, mode: String?, consult: Consult?, images: List<ImageUpload>, files: List<String>,
+    ): RequestFailed? {
+        val (hostId, threadId) = split(key) ?: return RequestFailed("That thread isn't here any more.")
+        val conn = connections[hostId] ?: return RequestFailed("That computer isn't paired any more.")
         return try {
-            conn.request(ClientMessage.Send(threadId, text, mode, consult), timeoutMs = 60_000)
+            // Photos make a message bigger and slower to take.
+            conn.request(ClientMessage.Send(threadId, text, mode, consult, images, files), timeoutMs = if (images.isEmpty() && files.isEmpty()) 60_000 else 120_000)
             null
         } catch (e: RequestFailed) {
-            "${e.message} What you typed stays here."
+            e
         }
+    }
+
+    /**
+     * Sends a message whose videos and files go up first (feature `uploads`), in the app's own
+     * scope, with the thread's composer locked meanwhile: each file that isn't on the thread's
+     * computer yet goes a piece at a time, its tile showing how far it got; then the message names
+     * them. Once it's gone the composer empties (its words too, if they're still those typed);
+     * if it didn't, all stays, and a refusal is said. `done` gets the refusal, or null.
+     */
+    fun sendWithFiles(
+        key: String, text: String, typed: String, mode: String?, consult: Consult?, photos: List<PickedPhoto>, files: List<PickedFile>,
+        done: (String?) -> Unit,
+    ) {
+        val composer = attachments(key)
+        composer.uploading = true
+        scope.launch {
+            var failed: Pair<String, Boolean>? = "The message didn't go." to false
+            try {
+                failed = try {
+                    val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
+                    val ids = upload(key, files) { id, f -> withContext(Dispatchers.Main) { composer.change(id, f) } }
+                    sendFor(key, text, mode, consult, images, ids)?.let { (it.message ?: "The computer didn't take that.") to (it.code == "bad_request") }
+                } catch (e: RequestFailed) {
+                    (e.message ?: "A file didn't go.") to false
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // Out of memory or anything else: said, and the composer is the user's again.
+                    "The message didn't go: ${e.message ?: e.javaClass.simpleName}" to false
+                }
+            } finally {
+                // Whatever happened, the composer doesn't stay locked.
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                    composer.uploading = false
+                    val result = failed
+                    if (result == null) {
+                        if (draft(key).trim() == typed) {
+                            keepDraft(key, "")
+                            _draftResets.tryEmit(key)
+                        }
+                        composer.clear()
+                    } else {
+                        // The computer didn't take the message: a file it names may be gone from it, so
+                        // they go again next time.
+                        if (result.second) files.forEach { f -> composer.change(f.id) { it.copy(sent = null) } }
+                        notice(result.first)
+                    }
+                    done(result?.first)
+                }
+            }
+        }
+    }
+
+    /** Sends each of `files` that isn't on `key`'s computer yet, one after another. Their upload ids, in order. */
+    private suspend fun upload(key: String, files: List<PickedFile>, change: suspend (String, (PickedFile) -> PickedFile) -> Unit): List<String> {
+        val (hostId, _) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return uploadTo(hostId, files, change)
+    }
+
+    /** As [upload], to a computer. */
+    private suspend fun uploadTo(hostId: String, files: List<PickedFile>, change: suspend (String, (PickedFile) -> PickedFile) -> Unit): List<String> {
+        if (files.isEmpty()) return emptyList()
+        val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+        val ids = mutableListOf<String>()
+        for (file in files) {
+            val sent = file.sent
+            if (sent != null && sent.first == hostId) {
+                ids.add(sent.second)
+                continue
+            }
+            change(file.id) { it.copy(progress = 0.0) }
+            try {
+                val id = uploadOne(conn, file) { fraction -> change(file.id) { it.copy(progress = fraction) } }
+                change(file.id) { it.copy(progress = null, sent = hostId to id) }
+                ids.add(id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                change(file.id) { it.copy(progress = null) }
+                throw e as? RequestFailed ?: RequestFailed("Couldn't read ${file.name}")
+            }
+        }
+        return ids
+    }
+
+    /** One file, a piece at a time: each waits for the computer to have the one before, so a refusal stops it there. */
+    private suspend fun uploadOne(conn: HostLink, file: PickedFile, progress: suspend (Double) -> Unit): String {
+        val id = java.util.UUID.randomUUID().toString()
+        val total = file.file.length()
+        Uploads.tooBig(file.name, total)?.let { throw RequestFailed(it) }
+        for ((offset, length) in Uploads.pieces(total)) {
+            val data = withContext(Dispatchers.IO) { file.piece(offset, length) }
+            when (val reply = conn.request(ClientMessage.UploadPart(id, file.name, total, offset, data, from = Uploads.FROM), timeoutMs = 120_000)) {
+                is ServerMessage.UploadProgress -> {
+                    progress(reply.received.toDouble() / maxOf(1L, reply.total))
+                    if (reply.done) return id
+                }
+                else -> throw RequestFailed("The computer answered something else while ${file.name} was going up")
+            }
+        }
+        throw RequestFailed("The computer didn't say it had all of ${file.name}")
+    }
+
+    /** Image `index` of message `itemId` in thread `key`, as the computer sends it, kept while the app runs. */
+    suspend fun attachment(key: String, itemId: String, index: Int, maxPx: Int, long: String): android.graphics.Bitmap? {
+        val cacheKey = "$key/$itemId/$index@$maxPx/$long"
+        pictures.get(cacheKey)?.let { return it }
+        val (hostId, threadId) = split(key) ?: return null
+        val conn = connections[hostId] ?: return null
+        val reply = runCatching { conn.request(ClientMessage.Attachment(threadId, itemId, index, maxPx, long), timeoutMs = 60_000) }.getOrNull()
+        val image = (reply as? ServerMessage.AttachmentImage)?.let { withContext(Dispatchers.Default) { Picking.decode(it.data) } } ?: return null
+        pictures.put(cacheKey, image)
+        return image
+    }
+
+    /** Messages' pictures, by thread, item, index and size. */
+    // 64 MB of pixels, as on the iPhone; each picture is under 24 MB as decoded (Picking.decode).
+    private val pictures = object : android.util.LruCache<String, android.graphics.Bitmap>(64 shl 20) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
     }
 
     /**
@@ -309,14 +449,19 @@ class AppModel(
      * words go back in the draft, ahead of anything typed since (as on the iPhone), and the notice
      * says why. `done` gets the refusal, or null.
      */
-    fun sendLater(key: String, text: String, mode: String?, consult: Consult? = null, done: (String?) -> Unit) {
+    fun sendLater(key: String, text: String, mode: String?, consult: Consult? = null, photos: List<PickedPhoto> = emptyList(), done: (String?) -> Unit) {
         scope.launch {
-            val failed = send(key, text, mode, consult)
+            // Photos as they go: smaller JPEGs, made off the main thread.
+            val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
+            val failed = send(key, text, mode, consult, images)
             // On the main thread, in step with the typing it merges with.
             withContext(Dispatchers.Main) {
                 if (failed != null) {
                     val typed = draft(key)
                     keepDraft(key, if (typed.isBlank()) text else text + "\n" + typed)
+                    // Its photos too, ahead of any picked since.
+                    attachments(key).photos.addAll(0, photos)
+                    _draftResets.tryEmit(key)
                     notice(failed)
                 }
                 done(failed)
@@ -482,38 +627,61 @@ class AppModel(
     }
 
     /**
-     * Starts a thread in the app's own scope: once the computer has it, the new-thread draft goes,
-     * even if its screen went meanwhile (so it can't be started twice). How it goes is in [starting], under the id this gives back.
+     * Starts a thread in the app's own scope, with what the new-thread sheet holds besides its
+     * words ([attachments] of [NEW_THREAD_DRAFT]): videos and files go up first. Once the computer
+     * has it, what was typed and attached goes, even if the sheet went meanwhile (so it can't be
+     * started twice). How it goes is in [starting], under the id this gives back.
      */
     fun startThread(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
+        hostId: String, projectId: String, agent: String, model: String?, typed: String, worktree: Boolean, study: StudyKind? = null,
         effort: String? = null, access: Access? = null, plan: Boolean = false,
     ): Long {
         val id = java.util.UUID.randomUUID().mostSignificantBits
-        _starting.value = Starting(id)
+        val held = attachments(NEW_THREAD_DRAFT)
+        val photos = held.photos.toList()
+        val files = held.files.toList()
+        val words = typed.ifEmpty { Uploads.caption(photos.size, files.count { it.video }, files.count { !it.video }) }
+        if (files.isNotEmpty()) held.uploading = true
+        _starting.value = Starting(id, typed)
         scope.launch {
-            val result = newThread(hostId, projectId, agent, model, text, worktree, study, effort, access, plan)
-            withContext(Dispatchers.Main) {
-                result.onSuccess { keepDraft(NEW_THREAD_DRAFT, "") }
-                    .onFailure { notice(it.message ?: "Couldn't start the thread.") }
-                _starting.update { if (it?.id == id) it.copy(result = result) else it }
+            var result = Result.failure<String>(RequestFailed("Couldn't start the thread."))
+            try {
+                result = try {
+                    val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
+                    val ids = uploadTo(hostId, files) { file, f -> withContext(Dispatchers.Main) { held.change(file, f) } }
+                    newThread(hostId, ClientMessage.NewThread(projectId, agent, model, words, worktree, study?.key, effort, access?.wire, plan, images, ids))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // A file that didn't go, or no memory for a photo: said, and the sheet is the user's again.
+                    Result.failure(e)
+                }
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                    held.uploading = false
+                    result.onSuccess {
+                        if (draft(NEW_THREAD_DRAFT).trim() == typed) {
+                            keepDraft(NEW_THREAD_DRAFT, "")
+                            _draftResets.tryEmit(NEW_THREAD_DRAFT)
+                        }
+                        held.sent(photos, files)
+                    }.onFailure { e ->
+                        // It didn't take the message: a file it names may be gone from it, so they go again.
+                        if ((e as? RequestFailed)?.code == "bad_request") files.forEach { f -> held.change(f.id) { it.copy(sent = null) } }
+                        notice(e.message ?: "Couldn't start the thread.")
+                    }
+                    _starting.update { if (it?.id == id) it.copy(result = result) else it }
+                }
             }
         }
         return id
     }
 
-    /**
-     * Starts a thread on a computer. `projectId` "" is no project; `model` null is the agent's
-     * default. The new thread's key, or the computer's words.
-     */
-    suspend fun newThread(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
-        effort: String? = null, access: Access? = null, plan: Boolean = false,
-    ): Result<String> {
+    /** Asks a computer to start a thread: its key, or the computer's words. */
+    private suspend fun newThread(hostId: String, ask: ClientMessage.NewThread): Result<String> {
         val conn = connections[hostId] ?: return Result.failure(RequestFailed("That computer isn't paired any more."))
         return try {
-            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree, study?.key, effort, access?.wire, plan), timeoutMs = 180_000)
-            val id = (reply as? ServerMessage.Ack)?.threadId
+            val id = (conn.request(ask, timeoutMs = 180_000) as? ServerMessage.Ack)?.threadId
                 ?: return Result.failure(RequestFailed("The computer started it but didn't say where. Look for it in the list."))
             Result.success("$hostId:$id")
         } catch (e: RequestFailed) {
