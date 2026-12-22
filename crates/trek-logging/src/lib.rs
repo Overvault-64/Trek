@@ -72,6 +72,8 @@ const MAX_SENTRY_ERRORS: usize = 20;
 thread_local! {
     /// The panic hook is logging its panic, which Sentry's own hook has reported already.
     static IN_PANIC_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The last panic here that was to be caught, as its note would have said it.
+    static CAUGHT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Hand `tracing` warnings (as breadcrumbs) and errors (as events) to Sentry, or stop: only while
@@ -230,9 +232,7 @@ fn install_panic_hook() {
         tracing::error!("panic on thread '{thread}' at {location}: {message}\n{backtrace}");
         IN_PANIC_HOOK.set(false);
         let data_dir = trek_core::paths::data_dir();
-        if !follows_a_panic(&message) {
-            write_crash_note(&data_dir, &format!("{location}: {message}"));
-        }
+        note_panic(&data_dir, &location, &message, trek_caught::on_purpose());
         write_crash_report(
             &data_dir,
             CrashReport {
@@ -246,6 +246,26 @@ fn install_panic_hook() {
         );
         default(info);
     }));
+    trek_caught::quiet_repeats();
+}
+
+/// Leave the crash note, unless the panic is one Trek catches `on_purpose`: it goes on, so
+/// there's nothing to tell. If that one couldn't be unwound after all, Trek is ending, and the
+/// note says what went wrong.
+fn note_panic(data_dir: &Path, location: &str, message: &str, on_purpose: bool) {
+    if follows_a_panic(message) {
+        if let Some(first) = CAUGHT.take() {
+            write_crash_note(data_dir, &first);
+        }
+        return;
+    }
+    let what = format!("{location}: {message}");
+    if on_purpose {
+        CAUGHT.set(Some(what));
+    } else {
+        CAUGHT.set(None);
+        write_crash_note(data_dir, &what);
+    }
 }
 
 /// Whether this panic is only the runtime's word that the one before it couldn't be unwound (it
@@ -967,6 +987,61 @@ pub mod tests {
         assert!(follows_a_panic("panic in a function that cannot unwind"));
         assert!(follows_a_panic("panic in a destructor during cleanup"));
         assert!(!follows_a_panic("Cannot push to non-parent"));
+    }
+
+    #[test]
+    fn a_caught_panic_leaves_a_note_only_if_it_ends_trek_after_all() {
+        let dir = scratch();
+        note_panic(&dir, "src/x.rs:3", "caught", true);
+        assert_eq!(take_crash_note(&dir), None);
+        note_panic(&dir, "core", "panic in a function that cannot unwind", true);
+        let note = take_crash_note(&dir).unwrap();
+        assert!(note.contains("src/x.rs:3: caught"), "{note}");
+        // One that wasn't to be caught has left its note already.
+        note_panic(&dir, "src/y.rs:4", "not caught", false);
+        note_panic(
+            &dir,
+            "core",
+            "panic in a function that cannot unwind",
+            false,
+        );
+        let note = take_crash_note(&dir).unwrap();
+        assert!(note.contains("src/y.rs:4: not caught"), "{note}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The whole hook, in a process of its own as the hook is the process's: this test again,
+    /// with the folder to leave things in.
+    #[test]
+    fn a_caught_panic_is_reported_once_and_is_no_crash() {
+        const DIR: &str = "TREK_TEST_PANIC_DIR";
+        if let Some(dir) = std::env::var_os(DIR).map(PathBuf::from) {
+            trek_core::paths::isolate(dir.clone());
+            install_panic_hook();
+            for _ in 0..3 {
+                assert!(trek_caught::caught(|| panic!("a parser bug")).is_err());
+            }
+            assert_eq!(take_crash_note(&dir), None);
+            assert_eq!(crash_reports(&dir).len(), 1);
+            assert!(std::panic::catch_unwind(|| panic!("a real one")).is_err());
+            assert!(take_crash_note(&dir).unwrap().contains("a real one"));
+            assert_eq!(crash_reports(&dir).len(), 2);
+            return;
+        }
+        let dir = scratch();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg("tests::a_caught_panic_is_reported_once_and_is_no_crash")
+            .env(DIR, &dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

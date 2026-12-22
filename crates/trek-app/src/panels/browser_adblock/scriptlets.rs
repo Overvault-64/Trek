@@ -402,7 +402,7 @@ pub fn redirect_resources(release: &Path) -> Vec<adblock::resources::Resource> {
         return vec![];
     }
     // The crate's reader stops on a file it expects and doesn't find: none of that reaches Trek.
-    std::panic::catch_unwind(|| {
+    trek_caught::caught(|| {
         adblock::resources::resource_assembler::assemble_web_accessible_resources(&war, &map)
     })
     .unwrap_or_default()

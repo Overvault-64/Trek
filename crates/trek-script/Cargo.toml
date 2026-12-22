@@ -9,4 +9,5 @@ description = "Part of the Trek app: the `script` tool, a sandboxed JavaScript p
 rquickjs = { version = "0.14", features = ["futures"] }
 async-trait = "0.1"
 serde_json.workspace = true
+trek-caught.workspace = true
 tokio = { workspace = true }

@@ -3291,6 +3291,7 @@ dependencies = [
  "smallvec",
  "smol",
  "tracing",
+ "trek-caught",
  "unicode-segmentation",
  "web-time",
  "windows 0.58.0",
@@ -10602,6 +10603,7 @@ dependencies = [
  "trek-apple",
  "trek-assets",
  "trek-brand",
+ "trek-caught",
  "trek-core",
  "trek-dictate",
  "trek-format",
@@ -10693,6 +10695,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "trek-caught"
+version = "0.4.82"
+
+[[package]]
 name = "trek-core"
 version = "0.4.82"
 dependencies = [
@@ -10725,6 +10731,7 @@ dependencies = [
  "tracing",
  "trash",
  "trek-apple",
+ "trek-caught",
  "trek-job",
  "trek-private",
  "trek-test-fixtures",
@@ -10860,6 +10867,7 @@ dependencies = [
  "tracing",
  "tracing-log",
  "tracing-subscriber",
+ "trek-caught",
  "trek-core",
 ]
 
@@ -11057,6 +11065,7 @@ dependencies = [
  "rquickjs",
  "serde_json",
  "tokio",
+ "trek-caught",
 ]
 
 [[package]]
@@ -11088,6 +11097,7 @@ dependencies = [
  "tokio",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
+ "trek-caught",
  "trek-core",
  "trek-logging",
  "uuid",

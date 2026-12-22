@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::hash::{Hash as _, Hasher as _};
 use std::io::{BufWriter, Write as _};
-use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -195,7 +194,7 @@ pub(crate) fn run_blocking(
         unhandled: Vec::new(),
     }));
 
-    let ran = std::panic::catch_unwind(AssertUnwindSafe(|| {
+    let ran = trek_caught::caught(|| {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -213,7 +212,7 @@ pub(crate) fn run_blocking(
             timers: RefCell::new(HashMap::new()),
         });
         rt.block_on(engine(&code, env, &limits, deadline, &cancel))
-    }));
+    });
     // Whatever stopped the program, nothing it started may outlive it.
     cancel.cancel();
     let (engine_error, detached) = match ran {
@@ -280,7 +279,7 @@ fn finish(
     let out = std::mem::replace(&mut st.out, Output::new(0));
     // Counts and the log path survive even a bug in putting the text together.
     let (printed, truncated_bytes, error) =
-        match std::panic::catch_unwind(AssertUnwindSafe(|| out.finish(log_path.as_deref()))) {
+        match trek_caught::caught(|| out.finish(log_path.as_deref())) {
             Ok((printed, dropped)) => (printed, dropped, error),
             Err(panic) => (String::new(), 0, error.or(Some(panic_error(panic)))),
         };

@@ -4,10 +4,10 @@
 //! https://github.com/zed-industries/zed/blob/main/crates/gpui/examples/input.rs
 use gpui::TextAlign;
 use gpui::{
-    Action, App, AppContext, Bounds, ClipboardItem, Context, Edges, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollHandle, ScrollWheelEvent, SharedString, Styled as _, Subscription,
+    Action, App, AppContext, Bounds, ClipboardItem, ClipboardRead, Context, Edges, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, Point, Render, ScrollHandle, ScrollWheelEvent, SharedString, Styled as _, Subscription,
     UTF16Selection, Window, actions, div, point, prelude::FluentBuilder as _, px,
 };
 use ropey::{Rope, RopeSlice};
@@ -329,7 +329,7 @@ impl ColumnarPoint {
 /// `Paste` action ran so a clipboard read that resolves later can tell
 /// whether it still applies. See [`InputBaseState::paste_target`].
 #[derive(Debug, PartialEq)]
-struct PasteTarget {
+pub struct PasteTarget {
     document_revision: u64,
     selections: Vec<CursorSelection>,
 }
@@ -2691,44 +2691,49 @@ impl<M: InputModeKind> InputBaseState<M> {
         if !self.is_editable() {
             return;
         }
-        if let Some(clipboard) = cx.read_from_clipboard() {
-            self.insert_clipboard(clipboard, window, cx);
-            return;
-        }
-        // The synchronous read is empty on platforms whose clipboard is
-        // asynchronous and permission-gated (the web), so fall back to the
-        // real read. It has to start here, still inside the user activation
-        // that dispatched `Paste`, or the browser refuses the read.
-        let read = cx.read_from_clipboard_async();
-        let target = self.paste_target();
-        cx.spawn_in(window, async move |this, cx| match read.await {
-            Ok(Some(clipboard)) => {
-                this.update_in(cx, |this, window, cx| {
-                    // The read can sit behind a permission prompt for as
-                    // long as the user likes. If they edited, moved the
-                    // caret or left the input meanwhile, the paste would
-                    // land where they no longer mean it to; drop it, as the
-                    // browser's own paste event only reaches the focused
-                    // input too.
-                    if this.is_editable()
-                        && this.focus_handle.is_focused(window)
-                        && this.paste_target() == target
-                    {
-                        this.insert_clipboard(clipboard, window, cx);
-                    }
-                })
-                .ok();
+        // Trek: `read_clipboard`, which never holds the window. On the web
+        // the read has to start here, still inside the user activation that
+        // dispatched `Paste`, or the browser refuses it.
+        let read = match cx.read_clipboard() {
+            ClipboardRead::Now(clipboard) => {
+                if let Some(clipboard) = clipboard {
+                    self.insert_clipboard(clipboard, window, cx);
+                }
+                return;
             }
-            Ok(None) => {}
-            Err(error) => tracing::warn!("failed to read the clipboard for paste: {error}"),
+            ClipboardRead::Later(read) => read,
+        };
+        let target = self.paste_target();
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(clipboard) = read.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                // The read can sit behind a permission prompt, or another
+                // device, for as long as it likes. If they edited, moved the
+                // caret or left the input meanwhile, the paste would
+                // land where they no longer mean it to; drop it, as the
+                // browser's own paste event only reaches the focused
+                // input too.
+                if this.takes_late_paste(window) && this.paste_target() == target {
+                    this.insert_clipboard(clipboard, window, cx);
+                }
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// Trek: whether what was pasted here a while ago may still go in, its
+    /// place ([`Self::paste_target`]) aside.
+    pub fn takes_late_paste(&self, window: &Window) -> bool {
+        self.is_editable() && self.focus_handle.is_focused(window)
     }
 
     /// Where a paste would go right now: the document as edited so far and
     /// the selections it would replace. Two equal targets mean an edit made
     /// for one still applies to the other.
-    fn paste_target(&self) -> PasteTarget {
+    pub fn paste_target(&self) -> PasteTarget {
         PasteTarget {
             document_revision: self.document_revision,
             selections: self.selections.iter().copied().collect(),
@@ -2740,7 +2745,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// the counts match on a multi-line one. A clipboard without text (an
     /// image, say) is left alone rather than replacing the selection with
     /// nothing.
-    fn insert_clipboard(
+    pub fn insert_clipboard(
         &mut self,
         clipboard: ClipboardItem,
         window: &mut Window,
@@ -9786,6 +9791,35 @@ mod tests {
                 assert_eq!(state.selected_range(), 0..11);
             });
         });
+    }
+
+    /// Trek: the window goes on while the clipboard is slow, and the text goes in where it was
+    /// asked for, or not at all.
+    #[gpui::test]
+    fn test_paste_from_a_slow_clipboard(cx: &mut TestAppContext) {
+        for typed_on in [false, true] {
+            let view = multi_line(cx);
+            let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+            let input = view.input;
+            setup_cursors(&mut cx, &input, "ab|c");
+            cx.write_to_clipboard(ClipboardItem::new_string("X".into()));
+            let answer = cx.hold_clipboard();
+            cx.update(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.focus(window, cx);
+                    state.paste(&Paste, window, cx);
+                    assert_eq!(state.value(), "abc", "nothing yet, and nothing waited");
+                    if typed_on {
+                        state.replace_text_in_range_silent(None, "y", window, cx);
+                    }
+                });
+            });
+            cx.run_until_parked();
+            answer.send(()).unwrap();
+            cx.run_until_parked();
+            let want = if typed_on { "abyc" } else { "abXc" };
+            input.read_with(&cx, |state, _| assert_eq!(state.value(), want));
+        }
     }
 
     #[gpui::test]

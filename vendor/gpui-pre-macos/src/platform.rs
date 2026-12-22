@@ -29,11 +29,11 @@ use ctor::ctor;
 use dispatch2::DispatchQueue;
 use futures::channel::oneshot;
 use gpui::{
-    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
-    ForegroundExecutor, KeyContext, Keymap, Menu, MenuItem, OsMenu, OwnedMenu, PathPromptOptions,
-    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, Result, SystemMenuType, Task, ThermalState, WindowAppearance, WindowKind,
-    WindowParams, popup::PopupNotSupportedError,
+    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, ClipboardReadError,
+    ClipboardReads, CursorStyle, ForegroundExecutor, KeyContext, Keymap, Menu, MenuItem, OsMenu,
+    OwnedMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Result, SystemMenuType, Task,
+    ThermalState, WindowAppearance, WindowKind, WindowParams, popup::PopupNotSupportedError,
 };
 use gpui_util::{ResultExt, new_std_command};
 use itertools::Itertools;
@@ -183,6 +183,7 @@ pub(crate) struct MacPlatformState {
     renderer_context: renderer::Context,
     headless: bool,
     general_pasteboard: Pasteboard,
+    clipboard_reads: ClipboardReads,
     find_pasteboard: Pasteboard,
     reopen: Option<Box<dyn FnMut()>>,
     on_keyboard_layout_change: Option<Box<dyn FnMut()>>,
@@ -233,6 +234,7 @@ impl MacPlatform {
             foreground_executor: ForegroundExecutor::new(dispatcher),
             renderer_context: renderer::Context::default(),
             general_pasteboard: Pasteboard::general(),
+            clipboard_reads: ClipboardReads::default(),
             find_pasteboard: Pasteboard::find(),
             reopen: None,
             quit: None,
@@ -1160,6 +1162,22 @@ impl Platform for MacPlatform {
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         let state = self.0.lock();
         state.general_pasteboard.read()
+    }
+
+    /// Trek: off the main thread. The app or device that copied something hands it over only
+    /// now, and AppKit waits for it. The change count doesn't: the pasteboard server has it.
+    fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
+        let (reads, stamp, executor) = {
+            let state = self.0.lock();
+            (
+                state.clipboard_reads.clone(),
+                state.general_pasteboard.change_count(),
+                state.background_executor.clone(),
+            )
+        };
+        reads.read(stamp, &executor, || {
+            objc::rc::autoreleasepool(|| Pasteboard::general().read())
+        })
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {

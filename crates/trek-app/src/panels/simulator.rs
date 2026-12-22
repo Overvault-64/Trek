@@ -1678,9 +1678,12 @@ impl SimulatorPanel {
         }
         if m.secondary() {
             if k.key == "v" {
-                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    self.queue_text(&text, cx);
-                }
+                crate::clipboard::text_in(self, window, cx, |this, text, window, cx| {
+                    // Slow to come, and the keys may have gone elsewhere since.
+                    if let Some(text) = text.filter(|_| this.focus.is_focused(window)) {
+                        this.queue_text(&text, cx);
+                    }
+                });
                 cx.stop_propagation();
             }
             return; // other ⌘ shortcuts stay with Trek

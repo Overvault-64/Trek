@@ -37,9 +37,7 @@ pub(crate) fn parse(source: &str, cx: &mut NodeContext) -> Result<ParsedDocument
 /// in the URLs it found; one the parser didn't take as a link's (it sat in code, say) is read
 /// again unmasked.
 pub fn parse_lenient(source: &str, options: &ParseOptions) -> Result<Node, SharedString> {
-    let parse = |text: &str| {
-        to_mdast(text, options).map_err(|e| SharedString::from(e.to_string()))
-    };
+    let parse = |text: &str| to_mdast(text, options).map_err(|e| SharedString::from(e.to_string()));
     let mut skip = vec![];
     // Each pass skips at least one more destination, so this ends.
     loop {
@@ -71,8 +69,7 @@ fn to_mdast(text: &str, options: &ParseOptions) -> Result<Node, markdown::messag
 
 /// What `parse` makes of `text`, or `text` as one plain paragraph if it panics.
 pub fn or_plain<E>(text: &str, parse: impl FnOnce() -> Result<Node, E>) -> Result<Node, E> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(parse))
-        .unwrap_or_else(|_| Ok(plain(text)))
+    trek_caught::caught(parse).unwrap_or_else(|_| Ok(plain(text)))
 }
 
 /// `text` as one paragraph with no markup.
@@ -101,9 +98,7 @@ fn plain(text: &str) -> Node {
 
 /// Put the whitespace back in each link's and image's URL that holds a masked destination.
 fn unmask_urls(node: &mut Node, regions: &[lenient_links::Masked], claimed: &mut [bool]) {
-    let span = node
-        .position()
-        .map(|p| p.start.offset..p.end.offset);
+    let span = node.position().map(|p| p.start.offset..p.end.offset);
     let after_children = node
         .children()
         .and_then(|c| c.last())
@@ -293,12 +288,20 @@ fn inline_html_mark(name: &str, tag: &str) -> Option<TextMark> {
         // Trek: coloured text and highlights, as notes write them:
         // `<span style="color: #e5484d">`, `<font color="red">`, `<mark style="background: …">`.
         "span" | "font" => {
-            let color = tag_attr(tag, "color").or_else(|| tag_style(tag, "color")).and_then(|v| super::html::parse_mark_color(&v));
-            let background = tag_style(tag, "background-color").or_else(|| tag_style(tag, "background")).and_then(|v| super::html::parse_mark_color(&v));
+            let color = tag_attr(tag, "color")
+                .or_else(|| tag_style(tag, "color"))
+                .and_then(|v| super::html::parse_mark_color(&v));
+            let background = tag_style(tag, "background-color")
+                .or_else(|| tag_style(tag, "background"))
+                .and_then(|v| super::html::parse_mark_color(&v));
             if color.is_none() && background.is_none() {
                 return None;
             }
-            TextMark { color, highlight: background, ..Default::default() }
+            TextMark {
+                color,
+                highlight: background,
+                ..Default::default()
+            }
         }
         "mark" => {
             let background = tag_attr(tag, "color")
@@ -306,7 +309,11 @@ fn inline_html_mark(name: &str, tag: &str) -> Option<TextMark> {
                 .or_else(|| tag_style(tag, "background"))
                 .and_then(|v| super::html::parse_mark_color(&v))
                 .unwrap_or_else(|| gpui::hsla(50. / 360., 0.95, 0.6, 0.35));
-            TextMark { highlight: Some(background), color: tag_style(tag, "color").and_then(|v| super::html::parse_mark_color(&v)), ..Default::default() }
+            TextMark {
+                highlight: Some(background),
+                color: tag_style(tag, "color").and_then(|v| super::html::parse_mark_color(&v)),
+                ..Default::default()
+            }
         }
         _ => return None,
     })
@@ -336,7 +343,9 @@ fn tag_attr(tag: &str, name: &str) -> Option<String> {
             };
             let end = match quote {
                 Some(q) => body.find(q)?,
-                None => body.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(body.len()),
+                None => body
+                    .find(|c: char| c.is_whitespace() || c == '>')
+                    .unwrap_or(body.len()),
             };
             return Some(body[..end].trim().to_string());
         }
