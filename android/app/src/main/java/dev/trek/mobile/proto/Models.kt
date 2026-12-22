@@ -88,6 +88,10 @@ data class ThreadSummary(
     val access: String? = null,
     /** Plan mode: the agent plans before it changes anything. */
     val plan: Boolean = false,
+    /** It waits for a secret its agent asked for (feature `secret_answer`). */
+    val secret: SecretAsk? = null,
+    /** A server its agent called asks the person something first (feature `server_answer`). */
+    val server: ServerAsk? = null,
 ) {
     val runState: RunState get() = RunState.of(run_state)
     val sectionKind: Section get() = Section.of(section)
@@ -233,6 +237,8 @@ data class Item(
     /** An approval asked about every time: by a rule of the user's ("…"), or by Trek itself. */
     val asked_by: String? = null,
     val asked_by_trek: Boolean? = null,
+    /** The rule an approval's "Always allow…" would add (feature `rules`). */
+    val always_allow: RuleDraft? = null,
     // turn_end, limit, handoff
     val took_secs: Int? = null,
     val resets_at: Long? = null,
@@ -270,6 +276,13 @@ sealed interface AnswerResponse {
     data class Approval(val decision: String, val read: Boolean) : AnswerResponse
     data class Questions(val answers: List<QA>) : AnswerResponse
     data class Plan(val approve: Boolean, val feedback: String?) : AnswerResponse
+    /** A secret the agent asked for; null declines. It goes only over an encrypted link. */
+    class Secret(val value: String?) : AnswerResponse {
+        // Never in a log line or a test's failure.
+        override fun toString() = "Secret(…)"
+    }
+    /** What was picked or filled in on a server's card, by the server's names; null closes it. */
+    data class Server(val answer: kotlinx.serialization.json.JsonObject?) : AnswerResponse
 }
 
 /**

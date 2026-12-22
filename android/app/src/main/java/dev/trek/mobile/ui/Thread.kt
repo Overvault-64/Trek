@@ -81,6 +81,9 @@ import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.Block
 import dev.trek.mobile.model.ThreadUi
 import dev.trek.mobile.proto.ChangedFile
+import dev.trek.mobile.model.SecretWords
+import dev.trek.mobile.model.ServerAskWords
+import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.proto.Consult
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.SubAgentLink
@@ -141,12 +144,23 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val kidState by kidFlow.collectAsStateWithLifecycle()
     val kidAgent = kidKey?.let { model.row(it)?.thread?.agent?.name?.ifEmpty { null } } ?: "A sub-agent"
     // The thread's own requests; only when it has none, its sub-agent's, under the line saying
-    // whose they are (the iPhone's `SubAgentAsk.of`).
+    // whose they are (the iPhone's `SubAgentAsk.of`). A secret or a server's question comes on the
+    // row, not in the transcript: either counts as the thread's own request too.
+    val ownSecret = row?.thread?.secret
+    val ownServer = ServerAskWords.of(row?.thread)
     val own = state.store.pending.map { Triple(it, key, agent) }
-    val pending = own.ifEmpty { if (kidKey != null) kidState.store.pending.map { Triple(it, kidKey, kidAgent) } else emptyList() }
+    val kidRow = kidKey?.let { model.row(it)?.thread }
+    val ownAsks = own.isNotEmpty() || ownSecret != null || ownServer != null
+    val pending = if (ownAsks || kidKey == null) own else kidState.store.pending.map { Triple(it, kidKey, kidAgent) }
+    // The secret and server question pinned here: the thread's own, or its sub-agent's when it has none.
+    val askOwner = if (ownAsks || kidKey == null) key else kidKey
+    val askAgent = if (askOwner == key) agent else kidAgent
+    val upSecret = if (askOwner == key) ownSecret else kidRow?.secret
+    val upServer = if (askOwner == key) ownServer else ServerAskWords.of(kidRow)
+    val kidAsks = askOwner != key && (pending.isNotEmpty() || upSecret != null || upServer != null)
     // A secret is being asked for: no screenshots, and a blank preview in Recents, while any such
     // card is up (one flag for the screen, so answering one doesn't lift it from another).
-    val secret = pending.any { (p, _, _) -> p.kind == "question" && p.questions.orEmpty().any { it.secret } }
+    val secret = upSecret != null || pending.any { (p, _, _) -> p.kind == "question" && p.questions.orEmpty().any { it.secret } }
     if (secret) {
         val activity = LocalContext.current as? android.app.Activity
         DisposableEffect(activity) {
@@ -166,7 +180,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val strip = t != null && (t.context != null || t.cost != null || t.sub_agents.orEmpty().isNotEmpty() ||
         t.background.orEmpty().isNotEmpty() || t.waitsInBackground || earlier.isNotEmpty())
     val armKey = pending.map { (p, owner, _) -> owner to p.id }
-    val items = state.store.items.filter { !it.isPendingRequest }
+    // The notices that say to answer on the computer give their place to the cards.
+    val items = ServerAskWords.shown(SecretWords.shown(state.store.items.filter { !it.isPendingRequest }, ownSecret), ownServer)
     // The agent's steps fold into one row per run, as on the iPhone.
     val blocks = remember(items) { Block.build(items) }
     // A run the reader opened or closed stays so; otherwise only the last one opens, while it works.
@@ -255,10 +270,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    state.error != null && !state.store.loaded -> Text(
-                        "Couldn't load this thread. ${state.error}", color = c.text, style = TrekType.subheadline,
-                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                    )
+                    state.error != null && !state.store.loaded -> CouldNotLoad(state.error.orEmpty()) { model.retryLoad(key) }
                     !state.store.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), color = c.muted, strokeWidth = 2.5.dp)
                     else -> LazyColumn(
                         Modifier.fillMaxSize().testTag("transcript"), state = list,
@@ -339,7 +351,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                     .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (pending.isNotEmpty()) {
+                val asking = pending.isNotEmpty() || upSecret != null || upServer != null
+                if (asking) {
                     Column(
                         Modifier.fillMaxWidth().heightIn(max = cardsMax)
                             // A cut edge fades while there's more that way, so it reads as "scroll".
@@ -349,6 +362,32 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         var asked = false
+                        // A sub-agent's requests: whose they are, and the way into its thread, over them.
+                        if (kidAsks && kidKey != null) {
+                            asked = true
+                            SubAgentAskLine(kidRow, onOpen = if (serves("sub_agents")) { { onOpen(kidKey) } } else null)
+                        }
+                        val machine = host?.name ?: "your computer"
+                        val connected = host?.state is ConnectionState.Connected
+                        upServer?.let { ask ->
+                            key(askOwner, "server", ask.request_id) {
+                                ServerAskCard(ask, machine, connected) { given, done ->
+                                    model.answerServer(askOwner, ask, given, done)
+                                }
+                            }
+                        }
+                        upSecret?.let { ask ->
+                            key(askOwner, "secret", ask.request_id) {
+                                SecretCard(
+                                    ask, askAgent, machine, connected,
+                                    served = ask.request_id.isNotEmpty() && serves("secret_answer"),
+                                    encrypted = row?.hostId?.let(model::takesSecrets) == true,
+                                    answer = { value, done -> model.answerSecret(askOwner, ask, value, done) },
+                                    stop = { scope.launch { model.interrupt(askOwner)?.let(model::notice) } },
+                                    pairAgain = { model.notice("Pair again from Settings to encrypt the link to $machine.") },
+                                )
+                            }
+                        }
                         for ((p, owner, who) in pending) {
                             // A sub-agent's requests: whose they are, and the way into its thread, over them.
                             if (owner == kidKey && !asked) {
@@ -362,13 +401,15 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                     answer = { r, done -> model.answerLater(owner, p.request_id.orEmpty(), r, done) },
                                     onNotice = model::notice,
                                     arm = armKey,
+                                    rulesServed = serves("rules"), phoneRules = host?.phoneRules,
+                                    alwaysAllow = { pattern, done -> model.alwaysAllow(owner, p.request_id.orEmpty(), pattern, done) },
                                 )
                             }
                         }
                     }
                 }
                 // The newest card's chip, as the computer's composer has it; it waits while a request is pinned here.
-                if (pending.isEmpty()) CardChipRow(model, key, state.store.items, row?.thread)
+                if (!asking) CardChipRow(model, key, state.store.items, row?.thread)
                 QueuedStrip(row?.thread?.queued.orEmpty())
                 val agents = ui.agents[row?.hostId].orEmpty()
                 val canConsult = host?.features?.contains("consult") == true
@@ -391,7 +432,14 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                     attached = attached,
                     uploads = serves("uploads"),
                     onNotice = model::notice,
-                    onSend = {
+                    onSend = send@{
+                        // Words can't go while a secret is asked for: they may be the secret,
+                        // typed in the wrong place. They stay here.
+                        upSecret?.let { ask ->
+                            val takes = ask.request_id.isNotEmpty() && serves("secret_answer")
+                            model.notice(if (takes) SecretWords.IN_CARD else SecretWords.noMessage(ask.name, askAgent))
+                            return@send
+                        }
                         val typed = text.trim()
                         val photos = attached.photos.toList()
                         val files = attached.files.toList()

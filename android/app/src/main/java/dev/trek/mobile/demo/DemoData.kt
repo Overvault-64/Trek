@@ -13,6 +13,8 @@ import dev.trek.mobile.proto.ProjectSummary
 import dev.trek.mobile.proto.Question
 import dev.trek.mobile.proto.QuestionOption
 import dev.trek.mobile.proto.Queued
+import dev.trek.mobile.proto.RuleDraft
+import dev.trek.mobile.proto.SecretAsk
 import dev.trek.mobile.proto.SubAgent
 import dev.trek.mobile.proto.SubAgentLink
 import dev.trek.mobile.proto.ThreadSummary
@@ -55,6 +57,9 @@ internal class DemoData(val now: Long) {
 
     /** The visualizations thread's last answer, still being written: its item and what's left of it. */
     var vizStream: Pair<String, MutableList<String>>? = null
+
+    /** The answer [DemoSwitches.stream] is writing: its thread, its item and what's left of it. */
+    var streaming: Triple<String, String, MutableList<String>>? = null
 
     fun nextSeq(): Long = ++seq
     fun nextId(prefix: String = "i"): String = "$prefix${++ids}"
@@ -190,11 +195,12 @@ internal class DemoData(val now: Long) {
                 needs = Needs("plan", "Plan ready: 5 steps"), section = "inbox", unseen = true, branch = "develop", ago = 14),
             // Its agent asks for a secret, which the computer asks for in a card of its own.
             t(SECRET_THREAD, "Hut forecasts on the trail map", "p-mobile", "claude-code", "claude-opus-5-5", "needs-you",
-                needs = Needs("question", "Needs $SECRET_NAME. Enter it on this Mac."), section = "inbox",
-                branch = "feat/hut-weather", worktree = true, ago = 18, add = 37, del = 2),
+                needs = Needs("question", DemoSecret.waiting(SECRET_NAME)), section = "inbox",
+                branch = "feat/hut-weather", worktree = true, ago = 18, add = 37, del = 2).copy(secret = DemoSecret.ask),
             // A connection asks before it sends something.
             t(SERVER_THREAD, "Book the huts for July", "p-mobile", "claude-code", "claude-opus-5-5", "needs-you",
-                needs = Needs("question", SERVER_WAITING), section = "inbox", branch = null, ago = 21),
+                needs = Needs("question", DemoServerAsk.waiting()), section = "inbox", branch = null, ago = 21)
+                .copy(server = DemoServerAsk.ask()),
             t("t-vite", "Upgrade to Vite 7", "p-atlas", "opencode", "kimi-k3", "failed",
                 needs = Needs("failed", "Build failed: 3 type errors"), section = "inbox", branch = "chore/vite-7",
                 worktree = true, ago = 31, add = 120, del = 96),
@@ -292,7 +298,8 @@ internal class DemoData(val now: Long) {
         add(id, tool("edit", "Write", "db/migrations/0042_add_streak_days.sql", added = 24, removed = 0))
         add(id, tool("edit", "Edit", "src/models/user.rs", added = 14, removed = 2))
         add(id, assistant("Both edits are in. Migration 0042 is written but not applied, so I'd like to run `./migrate` on the development database. It applies 0042 and nothing else."))
-        add(id, Item("rr-flaky", kind = "approval", request_id = "r-flaky", title = "Run command", detail = "./migrate", state = "pending"))
+        add(id, Item("rr-flaky", kind = "approval", request_id = "r-flaky", title = "Run command", detail = "./migrate", state = "pending",
+            always_allow = RuleDraft("command", "./migrate")))
 
         // Question
         id = "t-ratelimit"
@@ -320,13 +327,13 @@ internal class DemoData(val now: Long) {
         add(id, tool("edit", "Write", "app/weather/forecast.ts", added = 29, removed = 0))
         add(id, tool("edit", "Edit", "app/map/HutPin.tsx", added = 8, removed = 2))
         add(id, assistant("The pins have room for tomorrow's high, low and wind. The forecast service wants a key with every request, so I'm asking you for it. It stays in a private file and never goes into the repository."))
-        add(id, notice("Needs $SECRET_NAME. Enter it on this Mac.", id = "rsecret-demo-1"))
+        add(id, notice(DemoSecret.waiting(SECRET_NAME), id = "r${DemoSecret.ask.request_id}"))
 
         // A connection asks before it sends something
         id = SERVER_THREAD
         add(id, user("Ask Glacier Hut for two bunks, 18 to 20 July.", now - 22 * m))
         add(id, assistant("The hut takes bookings by mail. I've written it, and Gmail asks you before it goes."))
-        add(id, notice(SERVER_WAITING, id = "rtrek-server-ask-1"))
+        add(id, notice(DemoServerAsk.waiting(), id = "r${DemoServerAsk.REQUEST}"))
 
         // Plan
         id = "t-settings"
@@ -447,6 +454,7 @@ internal class DemoData(val now: Long) {
         add(id, user("Our new cat is grey with one white paw. Suggest a few names.", now - 6 * m))
         add(id, assistant("A few that suit a grey cat with one white paw: **Sock**, **Pewter**, **Mitt**, **Smoke** and **Earl Grey**."))
         add(id, turnEnd(6))
+        if (DemoSwitches.stream == id) streamInto(id)
 
         id = "t-quiz"
         add(id, user("Set up a release pipeline for the API: build, test, tag and publish.", now - 3 * m))
@@ -541,8 +549,32 @@ internal class DemoData(val now: Long) {
         add(id, user("Benchmark scrolling a 3,000-item transcript before and after caching row heights. Report frames dropped per second.", now - 4 * m), timed = false)
         add(id, tool("read", "Read", "crates/trek-app/benches/transcript_scroll.rs"), timed = false)
         add(id, assistant("The bench exists already. I'll run it on the current build first, for the baseline."), timed = false)
-        add(id, Item("rr-bench", kind = "approval", request_id = "r-bench", title = "Run command",
-            detail = "cargo bench -p trek-app --bench transcript_scroll", state = "pending"), timed = false)
+        // What it asks, for its parent's thread to show: an approval, or (DemoSwitches.subAsk) one
+        // that looks destructive, a question, a plan or a secret.
+        when (DemoSwitches.subAsk) {
+            "risky" -> add(id, Item("rr-bench", kind = "approval", request_id = "r-bench", title = "Run command",
+                detail = "rm -rf target/criterion && cargo bench -p trek-app --bench transcript_scroll", state = "pending"), timed = false)
+            "question" -> {
+                add(id, Item("rr-bench", kind = "question", request_id = "r-bench", state = "pending", questions = listOf(
+                    Question("Baseline", "Which build is the baseline?", listOf(
+                        QuestionOption("main", "What's released now"),
+                        QuestionOption("This branch, before the cache", "Isolates the change itself"),
+                    )),
+                )), timed = false)
+                needs(id, "t-profile", Needs("question", "Which build is the baseline?"))
+            }
+            "plan" -> {
+                add(id, Item("rr-bench", kind = "plan", request_id = "r-bench", state = "pending",
+                    markdown = "## Benchmark the scroll path\n\n1. Build `main` and this branch in release\n2. Run `transcript_scroll` five times on each\n3. Report dropped frames per second, with the spread"), timed = false)
+                needs(id, "t-profile", Needs("plan", "Plan ready: 3 steps"))
+            }
+            "secret" -> {
+                add(id, notice(DemoSecret.waiting(DemoSecret.SUB_NAME), id = "r${DemoSecret.subAsk.request_id}"), timed = false)
+                needs(id, "t-profile", Needs("question", DemoSecret.waiting(DemoSecret.SUB_NAME)), DemoSecret.subAsk)
+            }
+            else -> add(id, Item("rr-bench", kind = "approval", request_id = "r-bench", title = "Run command",
+                detail = "cargo bench -p trek-app --bench transcript_scroll", state = "pending"), timed = false)
+        }
 
         id = "t-tailscale-scout"
         add(id, user("How does pairing.rs choose the address it puts in the QR code?", now - 30 * m), timed = false)
@@ -554,6 +586,26 @@ internal class DemoData(val now: Long) {
         add(id, user("Try the Liquid Glass tab bar on the main screen and tell me how it looks with the map behind it.", now - 52 * m), timed = false)
         add(id, assistant("It reads well over the map in light mode. In dark mode the labels lose contrast over the satellite layer; a slightly stronger tint fixes it."), timed = false)
         add(id, turnEnd(95), timed = false)
+    }
+
+    /** A sub-agent asks something other than an approval: it and its parent say so. */
+    private fun needs(kid: String, parent: String, needs: Needs, secret: SecretAsk? = null) {
+        val k = threads.indexOfFirst { it.id == kid }
+        threads[k] = threads[k].copy(needs = needs, secret = secret)
+        val p = threads.indexOfFirst { it.id == parent }
+        threads[p] = threads[p].copy(needs = Needs(needs.kind, "Sub-agent needs you"))
+    }
+
+    /** The answer being written into `tid` ([DemoSwitches.stream]): its message, and the answer part-way. */
+    private fun streamInto(tid: String) {
+        val text = DemoStream.answer(1)
+        val shown = DemoStream.held(text)
+        add(tid, user("Step 1: carry on", now))
+        val item = assistant(text.substring(0, shown), streaming = true)
+        add(tid, item)
+        streaming = Triple(tid, item.id, DemoStream.tokens(text.substring(shown)))
+        val i = threads.indexOfFirst { it.id == tid }
+        threads[i] = threads[i].copy(run_state = "working", activity = "Writing the answer", working_since = now, section = "working")
     }
 
     /** A thread whose agent started two threads and then handed its work to a fresh one, and those threads. */
@@ -611,8 +663,7 @@ internal class DemoData(val now: Long) {
         const val SECRET_NAME = "SUMMIT_WEATHER_KEY"
 
         /** The thread where a connection asks before it sends a message. */
-        const val SERVER_THREAD = "t-huts"
-        const val SERVER_WAITING = "Gmail asks before “send message”. Answer it on this Mac."
+        const val SERVER_THREAD = DemoServerAsk.THREAD
 
         /** Every thread, in the order the iPhone's demo keeps them. */
         private val ORDER = listOf(

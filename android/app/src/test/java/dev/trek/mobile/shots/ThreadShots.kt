@@ -20,6 +20,7 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.trek.mobile.demo.DemoCards
 import dev.trek.mobile.demo.DemoHost
+import dev.trek.mobile.demo.DemoSwitches
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.Sealer
@@ -57,7 +58,12 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class ThreadShots(private val name: String, private val mode: String) {
     /** [git]: the thread's git is read before [act], as a sheet's own reading waits for input in a test. */
-    private class Shot(val name: String, val thread: String, val act: (ComposeContentTestRule.() -> Unit)? = null, val git: Boolean = false)
+    private class Shot(
+        val name: String, val thread: String, val act: (ComposeContentTestRule.() -> Unit)? = null,
+        /** The demo's switches for it, set before it starts ([DemoSwitches]). */
+        val switches: DemoSwitches.() -> Unit = {},
+        val git: Boolean = false,
+    )
 
     companion object {
         private const val PAIRING = "crates/trek-remote/src/pairing.rs"
@@ -65,6 +71,8 @@ class ThreadShots(private val name: String, private val mode: String) {
         private val shots: List<Shot> = buildList {
             fun shot(name: String, thread: String, act: (ComposeContentTestRule.() -> Unit)? = null) = add(Shot(name, thread, act))
             fun gitShot(name: String, act: ComposeContentTestRule.() -> Unit) = add(Shot(name, "t-tailscale", act, git = true))
+            fun switched(name: String, thread: String, switches: DemoSwitches.() -> Unit, act: (ComposeContentTestRule.() -> Unit)? = null) =
+                add(Shot(name, thread, act, switches))
 
             // The transcript.
             shot("transcript-working", "t-inbox")
@@ -73,8 +81,8 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("subagents-collapsed", "t-inbox")
             shot("parity-transcript", "t-parity")
             shot("chat-no-project", "t-chat")
-            shot("streaming-answer", "t-chat")
-            shot("could-not-load", "t-chat")
+            switched("streaming-answer", "t-chat", { stream = "t-chat"; still = true })
+            switched("could-not-load", "t-chat", { noAnswer = "t-chat" })
             shot("crash-failed", "t-crash")
             shot("docs-working", "t-docs")
             shot("failed", "t-vite")
@@ -105,7 +113,7 @@ class ThreadShots(private val name: String, private val mode: String) {
 
             // Sub-agents.
             shot("sub-agents-profile", "t-profile")
-            shot("subagent-needs-you", "t-profile")
+            switched("subagent-needs-you", "t-profile", { subAsk = "secret" })
             shot("subagent-thread-profile-bench", "t-profile") { row("Benchmark the scroll") }
             shot("subagent-opens-thread", "t-inbox") { row("Review the inbox section rules") }
             shot("subagent-waiting", "t-waiting")
@@ -126,14 +134,14 @@ class ThreadShots(private val name: String, private val mode: String) {
 
             // Cards that ask.
             shot("approval-destructive", "t-flaky")
-            shot("always-allow-rule", "t-flaky") { words("Always allow") }
+            shot("always-allow-rule", "t-flaky") { tap("approval-more"); settle(); tap("always-allow") }
             shot("question", "t-ratelimit")
             shot("question-several", "t-quiz")
             shot("plan", "t-settings")
             shot("secret-request", "t-weather")
             shot("server-ask-choices", "t-huts")
-            shot("server-ask-always", "t-huts")
-            shot("server-ask-form", "t-huts")
+            switched("server-ask-always", "t-huts", { serverAsk = "always" })
+            switched("server-ask-form", "t-huts", { serverAsk = "form" })
 
             // Answers.
             shot("markdown", "t-markdown")
@@ -187,12 +195,15 @@ class ThreadShots(private val name: String, private val mode: String) {
 
     @After fun stop() {
         DemoCards.held = null
+        DemoSwitches.reset()
         scope.cancel()
     }
 
     @Test fun shot() {
         val shot = shots.first { it.name == name }
         DemoCards.held = name.removePrefix("card-").takeIf { name.startsWith("card-") }
+        DemoSwitches.reset()
+        shot.switches(DemoSwitches)
         val model = AppModel(
             PairingStore(File(Files.createTempDirectory("trek").toFile(), "p.bin"), Plain),
             OkHttpClient(), scope, "shots", { "Phone" },

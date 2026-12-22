@@ -36,6 +36,8 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private val cards = DemoCardPlay(::append, ::replace) { tid, ms, step -> later(tid, ms, step) }
     private var vizRunning = false
     private val uploads = DemoUploads()
+    /** Threads already left unanswered once ([DemoSwitches.noAnswer]). */
+    private val unanswered = mutableSetOf<String>()
 
     override fun start() {
         synchronized(lock) {
@@ -52,6 +54,8 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
                 val (unlisted, listed) = data.threads.partition { it.parent_id != null }
                 deliver(ServerMessage.Snapshot(listed, data.projects, data.agents, unlisted))
                 cards.start()
+                // The answer being written goes on, unless a picture holds it still.
+                data.streaming?.let { (tid, _, _) -> if (!DemoSwitches.still) later(tid, 1_000) { streamAnswer() } }
             }
         }
     }
@@ -89,6 +93,8 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
 
     private fun answer(m: ClientMessage): ServerMessage = when (m) {
         is ClientMessage.Subscribe -> {
+            // A computer whose host call hangs: the first ask for this thread gets no answer.
+            if (m.threadId == DemoSwitches.noAnswer && unanswered.add(m.threadId)) throw RequestFailed("Demo didn't answer.", "timed_out")
             val all = data.items[m.threadId].orEmpty()
             val after = m.afterSeq
             val reply = if (after != null) {
@@ -107,7 +113,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         }
         is ClientMessage.TranscriptBefore -> ServerMessage.TranscriptPage(null, m.threadId, emptyList(), false)
         is ClientMessage.Settings -> ServerMessage.Settings(null, sessionApprovals = true, defaultAgent = "claude-code",
-            defaultModel = "claude-opus-5-5", followUp = "steer")
+            defaultModel = "claude-opus-5-5", followUp = "steer", phoneRules = true)
         is ClientMessage.Send -> {
             val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
             // Files that went up first: mentioned after the words, as a computer does.
@@ -137,7 +143,14 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             cards.act(m)
             ack(m.threadId)
         }
-        is ClientMessage.Answer -> answerRequest(m)
+        is ClientMessage.Answer -> when (m.response) {
+            is AnswerResponse.Secret, is AnswerResponse.Server -> answerAsk(m)
+            else -> answerRequest(m)
+        }
+        is ClientMessage.AlwaysAllow -> {
+            // The rule is kept, and the request allowed with it.
+            answerRequest(ClientMessage.Answer(m.threadId, m.requestId, AnswerResponse.Approval("allow", read = true)))
+        }
         is ClientMessage.UploadPart -> uploads.take(m)
         is ClientMessage.Attachment -> uploads.attachment(m)
         is ClientMessage.Usage -> reads.usage()
@@ -232,6 +245,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
                 allowed = r.approve
                 item.copy(state = if (r.approve) "approved" else "rejected")
             }
+            is AnswerResponse.Secret, is AnswerResponse.Server -> return answerAsk(m)
         }
         replace(m.threadId, answered)
         val tid = m.threadId
@@ -270,6 +284,73 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             }
         }
         return ack(tid)
+    }
+
+    /** A secret given or not, or what a server asked picked or closed, as the computer does it. */
+    private fun answerAsk(m: ClientMessage.Answer): ServerMessage {
+        val tid = m.threadId
+        val t = thread(tid) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+        when (val r = m.response) {
+            is AnswerResponse.Secret -> {
+                val ask = t.secret?.takeIf { it.request_id == m.requestId } ?: throw RequestFailed("Already answered", "conflict")
+                replace(tid, data.notice(DemoSecret.closed(ask.name), id = "r${ask.request_id}"))
+                if (r.value != null) append(tid, data.notice(DemoSecret.saved(ask.name)))
+                update(tid) { it.copy(secret = null, needs = null) }
+                working(tid, "Thinking")
+                freeParent(tid)
+                later(tid, 1_600) {
+                    finish(tid, if (r.value != null) "The key works: all 14 huts have tomorrow's high, low and wind under their pins."
+                        else "I'll carry on without it. The pins show “No forecast” until a key is set, and nothing else changes.", 96)
+                }
+            }
+            is AnswerResponse.Server -> {
+                val ask = t.server?.takeIf { it.request_id == m.requestId } ?: throw RequestFailed("Already answered", "conflict")
+                val picked = ask.form.fields.flatMap { it.choices }.firstOrNull { c ->
+                    r.answer?.values?.any { (it as? kotlinx.serialization.json.JsonPrimitive)?.content == c.value } == true
+                }
+                val no = r.answer == null || picked?.no == true
+                replace(tid, data.notice(DemoServerAsk.closed(ask), id = "r${ask.request_id}"))
+                append(tid, data.notice(DemoServerAsk.said(ask, if (r.answer == null) "not answered, nothing done" else picked?.shown ?: "answered")))
+                update(tid) { it.copy(server = null, needs = null) }
+                working(tid, "Thinking")
+                later(tid, 2_000) {
+                    finish(tid, if (no) "It wasn't sent. The draft is still there if you want to change it." else "Sent. I'll watch for the hut's answer.", 41)
+                }
+            }
+            else -> Unit
+        }
+        return ack(tid)
+    }
+
+    /** A sub-agent answered: its parent no longer waits on the user. */
+    private fun freeParent(tid: String) {
+        val parent = thread(tid)?.parent_id ?: return
+        update(parent) { p ->
+            p.copy(needs = null, needs_thread = null, section = "working",
+                sub_agents = p.sub_agents?.map { if (it.thread_id == tid) it.copy(state = "running") else it })
+        }
+    }
+
+    /** The answer [DemoSwitches.stream] puts in, a few words at a time; then the next step, as the iPhone's demo does. */
+    private var step = 1
+    private fun streamAnswer() {
+        val (tid, iid, rest) = data.streaming ?: return
+        val item = data.items[tid]?.firstOrNull { it.id == iid } ?: return
+        val text = item.text.orEmpty() + (0 until minOf(4, rest.size)).joinToString("") { rest.removeAt(0) }
+        val done = rest.isEmpty()
+        replace(tid, item.copy(text = text, streaming = !done))
+        if (!done) return later(tid, 50) { streamAnswer() }
+        data.streaming = null
+        finish(tid, "That's step $step done.", 30)
+        later(tid, 2_000) {
+            step++
+            append(tid, data.user("Step $step: carry on", System.currentTimeMillis()))
+            working(tid, "Writing the answer")
+            val next = data.assistant("", streaming = true)
+            append(tid, next)
+            data.streaming = Triple(tid, data.items[tid]!!.last().id, DemoStream.tokens(DemoStream.answer(step)))
+            streamAnswer()
+        }
     }
 
     /** The visualizations thread's last answer arrives a few characters at a time, its chart drawing in as it comes. */
@@ -375,6 +456,9 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "card_actions", "uploads", "attachment", "diff_viewed")
+        val FEATURES = listOf(
+            "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "card_actions", "uploads", "attachment",
+            "diff_viewed", "secret_answer", "server_answer", "rules",
+        )
     }
 }
