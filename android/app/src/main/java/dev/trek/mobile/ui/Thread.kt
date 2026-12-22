@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.Block
 import dev.trek.mobile.model.ThreadUi
+import dev.trek.mobile.proto.ChangedFile
 import dev.trek.mobile.proto.Consult
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.SubAgentLink
@@ -116,6 +117,9 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     // A sub-agent opens where the computer lets it: one with a thread of its own in that thread,
     // one of the agent's own in a sheet over this one (the iPhone's `open(subAgent:)`).
     var sheet by remember(key) { mutableStateOf<SubAgentTarget?>(null) }
+    // The Git sheet, and a turn's changed files with the one opened first (null: the list).
+    var gitOpen by remember(key) { mutableStateOf(false) }
+    var diff by remember(key) { mutableStateOf<Pair<List<ChangedFile>, String?>?>(null) }
     fun serves(f: String) = host?.features?.contains(f) == true
     fun opener(link: SubAgentLink?, kid: String?, call: String?, orSheet: Boolean = false): (() -> Unit)? {
         val r = row ?: return null
@@ -263,7 +267,13 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                 )
                                 is Block.One -> when {
                                     b.item.sub_agent != null -> SubAgentRow(b.item, onOpen = opener(b.item.sub_agent, null, b.item.call_id))
-                                    b.item.kind == "changes" -> ChangesCard(b.item.files.orEmpty(), row?.thread?.project?.takeIf { !it.isNone }?.name)
+                                    b.item.kind == "changes" -> ChangesCard(
+                                        b.item.files.orEmpty(), row?.thread?.project?.takeIf { !it.isNone }?.name,
+                                        // In the card's order: by folder.
+                                        onOpen = { path ->
+                                            diff = b.item.files.orEmpty().groupBy { it.path.substringBeforeLast('/', "") }.toSortedMap().values.flatten() to path
+                                        },
+                                    )
                                     else -> TranscriptItem(b.item)
                                 }
                             }
@@ -373,9 +383,12 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
             }
         }
         val t = row?.thread
+        val gitThread = t?.takeIf { model.git.offers(key, it) }
+        // The title keeps clear of the Git button.
+        val gitRoom = when { gitThread == null -> 0.dp; (gitThread.git?.changed ?: 0) > 0 -> 88.dp; else -> 52.dp }
         TopGround(under = under, title = null, showTitle = false, below = if (t?.context != null || t?.cost != null) 40.dp else 0.dp, leading = {
             GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back"))
-            Column(Modifier.padding(start = 4.dp, end = 64.dp)) {
+            Column(Modifier.padding(start = 4.dp, end = 64.dp + gitRoom)) {
                 Text(
                     t?.title?.ifEmpty { "New thread" } ?: "Thread", style = TrekType.headline, color = c.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
@@ -386,6 +399,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 }
                 if (sub.isNotEmpty()) Text(sub, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }, trailing = {
+            if (gitThread != null) GitButton(gitThread.git?.changed ?: 0, onClick = { gitOpen = true })
         })
         // How full the context is and what it costs, under the bar.
         var costOpen by remember(key) { mutableStateOf(false) }
@@ -397,6 +412,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         if (costOpen) ContextSheet(t?.context, t?.cost, onDismiss = { costOpen = false })
         Toasts(snack)
         sheet?.let { t -> SubAgentSheet(model, t, onDismiss = { sheet = null }) }
+        if (gitOpen) GitSheet(model, key, onDismiss = { gitOpen = false })
+        diff?.let { (files, path) -> DiffSheet(model, key, files, path, onDismiss = { diff = null }) }
     }
 }
 

@@ -54,6 +54,10 @@ data class ThreadSummary(
     val pinned: Boolean = false,
     val branch: String? = null,
     val worktree: Boolean = false,
+    /** In a worktree: the branch it started from and merges into ([branch] is the worktree's). */
+    val base: String? = null,
+    /** Its folder's git, as last read; none for a thread in no project. */
+    val git: GitSummary? = null,
     val activity: String? = null,
     val step: String? = null,
     val working_since: Long? = null,
