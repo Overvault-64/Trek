@@ -1,6 +1,6 @@
 /* trekdesktop.com: everything the page does with script. All of it is extra: without this file the
-   page reads the same, the download keys still switch (they are radio buttons), and every link
-   still goes to the latest release.
+   page reads the same, every system's downloads and commands are listed, and every link still
+   goes to the latest release.
 
    1. The download card: picks the visitor's system, keeps every card on the page on the same key,
       slides the thumb, copies commands, points each file at the latest release once GitHub's API
@@ -53,12 +53,12 @@
     const forced = (new URLSearchParams(location.search).get("os") || "").toLowerCase();
     if (forced.startsWith("win")) return { key: "win", build: "win-setup" };
     if (forced === "linux") return { key: "linux", build: "linux-appimage" };
-    if (forced.startsWith("mac")) return { key: "mac", build: "mac-arm" };
     if (forced === "cli") return { key: "cli", build: null };
     const ua = navigator.userAgent || "";
     const data = navigator.userAgentData;
     const platform = (data && data.platform) || navigator.platform || "";
     const touchMac = /Mac/i.test(platform) && navigator.maxTouchPoints > 1;
+    if (forced.startsWith("mac") && (touchMac || !/Mac/i.test(platform))) return { key: "mac", build: "mac-arm" };
     if ((data && data.mobile) || /iPhone|iPad|iPod|Android/i.test(ua) || touchMac) return { key: "mac", build: null, mobile: true };
     if (/Win/i.test(platform) || /Windows/i.test(ua)) return { key: "win", build: "win-setup" };
     if (/Mac/i.test(platform) || /Macintosh/i.test(ua)) {
@@ -124,21 +124,18 @@
     }
   }
 
-  // Keep all commands readable without script. With script the opening shows
-  // one at a time, in the space occupied by the native installer.
+  // The opening shows one command at a time. The menu is in the page from the start, so nothing
+  // moves when this runs.
   const commands = document.querySelector("#get .get-cmds");
   if (commands) {
-    const methods = ["Homebrew", "npm", "Shell", "PowerShell"];
     const rows = all("li", commands);
-    const menu = document.createElement("select");
-    menu.setAttribute("aria-label", "Install method");
-    methods.forEach((name, index) => menu.add(new Option(name, String(index))));
+    const menu = commands.previousElementSibling;
     const display = () => rows.forEach((row, i) => { row.hidden = i !== menu.selectedIndex; });
     menu.onchange = display;
     const platform = navigator.userAgentData?.platform || navigator.platform || "";
     menu.selectedIndex = /Win/i.test(platform) ? 3 : /Linux|X11/i.test(platform) ? 2 : 0;
-    commands.before(menu);
     display();
+    commands.classList.add("is-set");
   }
 
   const sets = all("[data-get]");
@@ -160,10 +157,17 @@
   }
 
   // Saying yes: a download, a copied command or a sent link clears the one thing that waited.
-  function yes() {
-    for (const el of all("[data-wait]")) el.textContent = "Ready to install";
+  function yes(word = "Ready to install") {
+    for (const el of all("[data-wait]")) el.textContent = word;
     for (const el of all(".ask-card")) el.classList.add("is-done");
     for (const el of all("[data-inbox-n]")) el.textContent = "0";
+  }
+
+  // Where the browser refuses the clipboard, the command is left selected.
+  async function copy(b) {
+    try { await navigator.clipboard.writeText(b.dataset.copy); return true; } catch (_) { /* refused */ }
+    getSelection().selectAllChildren(b.parentElement.querySelector("code"));
+    try { return document.execCommand("copy"); } catch (_) { return false; }
   }
 
   for (const set of sets) {
@@ -175,15 +179,14 @@
       if (e.target.closest("a[data-build]")) { yes(); return; }
       const b = e.target.closest(".copy");
       if (!b) return;
-      try {
-        await navigator.clipboard.writeText(b.dataset.copy);
-        b.classList.add("is-done");
-        if (said) said.textContent = "Copied";
-        yes();
-        setTimeout(() => { b.classList.remove("is-done"); if (said) said.textContent = ""; }, 1600);
-      } catch (_) {
-        if (said) said.textContent = "Couldn’t copy. Select the text instead.";
-      }
+      const done = await copy(b);
+      // Said beside the button, and to a screen reader.
+      b.dataset.said = done ? "Copied" : "Not copied";
+      if (said) said.textContent = done ? "Copied" : "Couldn’t copy. The command is selected.";
+      b.classList.toggle("is-done", done);
+      if (done) yes();
+      clearTimeout(b.timer);
+      b.timer = setTimeout(() => { b.classList.remove("is-done"); delete b.dataset.said; if (said) said.textContent = ""; }, 2000);
     });
     thumb(set);
   }
@@ -198,9 +201,16 @@
       b.addEventListener("click", async () => {
         const url = location.origin + location.pathname;
         try {
-          if (navigator.share) { await navigator.share({ title: document.title, url }); yes(); }
-          else { await navigator.clipboard.writeText(url); b.querySelector("span").textContent = "Link copied"; if (said) said.textContent = "Link copied"; yes(); }
+          if (navigator.share) { await navigator.share({ title: document.title, url }); yes("Sent"); }
+          else { await navigator.clipboard.writeText(url); b.querySelector("span").textContent = "Link copied"; if (said) said.textContent = "Link copied"; yes("Link copied"); }
         } catch (_) { /* closed without sharing */ }
+      });
+      // Everything else in the card is one tap away.
+      const more = set.querySelector("[data-more]");
+      more.hidden = false;
+      more.addEventListener("click", () => {
+        more.setAttribute("aria-expanded", String(set.classList.toggle("is-open")));
+        thumb(set);
       });
     }
   }
@@ -392,7 +402,6 @@
   }
   for (const app of all(".explorer")) {
     const screen = app.querySelector(".screen");
-    const viewport = app.querySelector(".viewport");
     const views = all("[data-view]", app);
     const theme = app.querySelector(".theme");
     const narrow = matchMedia("(max-width:640px)");
@@ -411,18 +420,15 @@
     const rows = all("picture[data-shot]", screen).filter(p => p.dataset.shot !== "applied");
     const tabs = {tour:[277,189], changes:[469,176], split:[648,206]};
     const billing = {migrate:[277,181], working:[461,187]};
-    const offsets = {split:0, tour:365, changes:365, working:365, migrate:895, applied:365};
-    function frame(name) {
-      viewport.scrollLeft = !narrow.matches && viewport.clientWidth < 800 ? offsets[name] : 0;
-      viewport.scrollTop = 0;
-    }
     function spot(name, x, y, width, height, label) {
       const button = document.createElement("button");
       button.type = "button";
       button.setAttribute("aria-label", label);
-      const unit = (n, size) => narrow.matches ? 100 * n / size + "%" : n + "px";
+      // A share of the capture, which is drawn as wide as the page has room for.
+      const [w, h] = narrow.matches ? [359, 487] : [1360, 850];
+      const unit = (n, size) => 100 * n / size + "%";
       Object.assign(button.style, {
-        left: unit(x, 359), top: unit(y, 487), width: unit(width, 359), height: unit(height, 487)
+        left: unit(x, w), top: unit(y, h), width: unit(width, w), height: unit(height, h)
       });
       button.onclick = () => select(name, button.matches(":focus-visible"));
       screen.append(button);
@@ -443,7 +449,6 @@
       } else {
         desktopControls(name, waiting);
       }
-      frame(name);
       if (keyboard) views.find(b => b.dataset.view === (name === "applied" ? "migrate" : name))?.focus({preventScroll:true});
     }
     function desktopControls(name, waiting) {
@@ -477,7 +482,6 @@
       };
     }
     select("split");
-    new ResizeObserver(() => frame(app.dataset.current)).observe(viewport);
   }
 
   for (const stage of all(".stage")) {
@@ -506,6 +510,22 @@
   }
 
   /* ---- 3. the page ---- */
+  // Code or a table that scrolls sideways can be reached and scrolled from the keyboard, for as
+  // long as there is something to scroll.
+  if ("ResizeObserver" in window) {
+    const sizes = new ResizeObserver((entries) => {
+      for (const { target: el } of entries) {
+        const scrolls = el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible";
+        if (scrolls === el.hasAttribute("tabindex")) continue;
+        if (scrolls) {
+          el.tabIndex = 0;
+          el.setAttribute("role", "group");
+          el.setAttribute("aria-label", el.matches("pre") ? "Code, scrolls sideways" : "Table, scrolls sideways");
+        } else for (const name of ["tabindex", "role", "aria-label"]) el.removeAttribute(name);
+      }
+    });
+    for (const el of all(".prose pre, .table, .table-scroll, .mx-hub")) sizes.observe(el);
+  }
   // A change of system theme repaints at once: nothing fades through a mix of both. Turning
   // transitions off also cuts short any that the change has already started.
   let retheme = 0;
