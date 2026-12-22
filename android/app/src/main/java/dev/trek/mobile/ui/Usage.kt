@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -34,13 +35,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -117,7 +121,21 @@ fun UsageSheet(model: AppModel, hostId: String? = null, onDismiss: () -> Unit) {
     val state = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
     FullSheet(state, onDismiss, Trek.colors.window, Modifier.testTag("usage-sheet")) {
-        UsageBody(model, hostId, sheet = true) { scope.launch { state.hide(); onDismiss() } }
+        UsageBody(model, hostId, sheet = true, inView = Modifier.inView(state)) { scope.launch { state.hide(); onDismiss() } }
+    }
+}
+
+/** As tall as the part of a [FullSheet] that's in view, which grows as it's dragged up: what's centred in it is centred there. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Modifier.inView(state: SheetState): Modifier {
+    val over = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + SheetGap
+    return layout { measurable, room ->
+        // Before the sheet has its place there's nothing to read.
+        val top = runCatching { state.requireOffset() }.getOrNull()?.roundToInt() ?: over.roundToPx()
+        val height = (room.maxHeight + over.roundToPx() - top).coerceIn(0, room.maxHeight)
+        val placed = measurable.measure(room.copy(minHeight = height, maxHeight = height))
+        layout(placed.width, placed.height) { placed.place(0, 0) }
     }
 }
 
@@ -128,7 +146,7 @@ fun UsageSheet(model: AppModel, hostId: String? = null, onDismiss: () -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, onClose: () -> Unit) {
+private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, inView: Modifier = Modifier, onClose: () -> Unit) {
     val c = Trek.colors
     val ui by model.ui.collectAsStateWithLifecycle()
     val host = if (hostId != null) ui.hosts.firstOrNull { it.hostId == hostId } else ui.selected
@@ -145,16 +163,15 @@ private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, onClose:
     val small by remember { derivedStateOf { scroll.value > with(density) { 36.dp.toPx() } } }
     val top = if (sheet) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (sheet) 24.dp else TabBarRoom + NewThreadRoom + 32.dp
-    var pulled by remember { mutableStateOf(false) }
-    LaunchedEffect(now.loading) { if (!now.loading) pulled = false }
+    var pulled by rememberPulled(now.loading)
     val pull = rememberPullToRefreshState()
     val asking = now.asking && providers.isNotEmpty()
 
     Box(Modifier.fillMaxSize().background(c.window)) {
         PullToRefreshBox(
-            isRefreshing = pulled && now.loading, onRefresh = { host?.let { pulled = true; model.usages.load(it.hostId) } }, state = pull,
+            isRefreshing = pulled, onRefresh = { pulled = true; host?.let { model.usages.load(it.hostId) } }, state = pull,
             indicator = {
-                PullToRefreshDefaults.Indicator(pull, pulled && now.loading, Modifier.align(Alignment.TopCenter).padding(top = top), containerColor = c.raised, color = c.text)
+                PullToRefreshDefaults.Indicator(pull, pulled, Modifier.align(Alignment.TopCenter).padding(top = top), containerColor = c.raised, color = c.text)
             },
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -170,7 +187,9 @@ private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, onClose:
                     )
                 }
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (host != null) for (p in providers) ProviderCard(p, if (Feature.USE_RESET in host.features) now.spending else null) { model.usages.use(host.hostId, it) }
+                    if (host != null) for (p in providers) key(host.hostId, p.agent.key) {
+                        ProviderCard(p, if (Feature.USE_RESET in host.features) now.spending else null) { model.usages.use(host.hostId, it) }
+                    }
                     if (providers.isNotEmpty()) Text(
                         if (now.reply?.picked == true) "The providers you picked for the Usage card on your computer. Change them there."
                         else "The providers on your computer's Usage card, picked by Trek. Choose others there.",
@@ -179,7 +198,7 @@ private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, onClose:
                 }
             }
         }
-        if (providers.isEmpty()) Box(Modifier.fillMaxSize().padding(top = top + BarHeight, bottom = bottom, start = 32.dp, end = 32.dp), contentAlignment = Alignment.Center) {
+        if (providers.isEmpty()) Box(inView.fillMaxSize().padding(top = top + BarHeight, bottom = bottom, start = 32.dp, end = 32.dp), contentAlignment = Alignment.Center) {
             Nothing(host, now) { host?.let { model.usages.load(it.hostId) } }
         }
         TopGround(
@@ -316,7 +335,8 @@ private fun LimitRow(l: Limit) {
 @Composable
 private fun ResetCredits(resets: List<ResetCredit>, spending: Set<String>, onUse: (ResetCredit) -> Unit) {
     val c = Trek.colors
-    var confirming by remember { mutableStateOf<ResetCredit?>(null) }
+    // By its id: the question is still there after a turn of the phone, and gone once the credit is.
+    var confirming by rememberSaveable { mutableStateOf<String?>(null) }
     Column(
         Modifier.fillMaxWidth().border(0.75.dp, c.border, RoundedCornerShape(14.dp)).padding(12.dp).testTag("resets"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -335,13 +355,13 @@ private fun ResetCredits(resets: List<ResetCredit>, spending: Set<String>, onUse
             val source = remember { MutableInteractionSource() }
             Box(
                 Modifier.heightIn(min = 30.dp).widthIn(min = 60.dp).pressable(source).clip(CircleShape).background(c.text.copy(alpha = 0.07f))
-                    .clickable(source, null, enabled = !busy, role = Role.Button) { confirming = r }
+                    .clickable(source, null, enabled = !busy, role = Role.Button) { confirming = r.id }
                     .padding(horizontal = 12.dp, vertical = 4.dp).testTag("use-reset"),
                 contentAlignment = Alignment.Center,
             ) { if (busy) Spinner(16.dp) else Text("Use reset", style = TrekType.body, color = c.text, maxLines = 1) }
         }
     }
-    confirming?.let { r ->
+    resets.firstOrNull { it.id == confirming }?.let { r ->
         Confirm(
             "Use “${r.title}”?", "Your rate limits reset right away. The credit is spent and can't be returned.", "Use reset",
             onDismiss = { confirming = null },

@@ -228,7 +228,11 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         list.scrollBy((now - at).toFloat())
     }
 
+    // This thread's computer may not be the one the list's bar reads.
     val plans by model.usages.held.collectAsStateWithLifecycle()
+    LaunchedEffect(host?.hostId, host?.connected) {
+        if (host?.connected == true && plans[host.hostId]?.reply == null) model.usages.load(host.hostId, quiet = true)
+    }
     // Deleted from here: back to the list, unless the reader has left already.
     val here = remember(key) { booleanArrayOf(true) }
     DisposableEffect(key) { onDispose { here[0] = false } }
