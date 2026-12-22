@@ -84,7 +84,12 @@ private object Bubble : Shape {
  * the one thing it does. A tap beside it, or back, leaves everything as it was.
  */
 @Composable
-fun Confirm(title: String, message: String?, confirm: String, onDismiss: () -> Unit, destructive: Boolean = true, onConfirm: () -> Unit) {
+fun Confirm(title: String, message: String?, confirm: String, onDismiss: () -> Unit, destructive: Boolean = true, onConfirm: () -> Unit) =
+    Choices(title, message, listOf(confirm to onConfirm), onDismiss, destructive)
+
+/** The same bubble with several things it can do, one under the other. */
+@Composable
+fun Choices(title: String, message: String?, choices: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit, destructive: Boolean = false, tag: String = "confirming") {
     val c = Trek.colors
     val still = reduceMotion()
     val shown = remember { Animatable(if (still) 1f else 0f) }
@@ -115,7 +120,7 @@ fun Confirm(title: String, message: String?, confirm: String, onDismiss: () -> U
                     }
                     // A tap on the bubble itself does nothing.
                     .pointerInput(Unit) { detectTapGestures {} }
-                    .glass(Bubble, solid = true).semantics { paneTitle = title }.testTag("confirming")
+                    .glass(Bubble, solid = true).semantics { paneTitle = title }.testTag(tag)
                     .padding(start = 16.dp, end = 16.dp, top = Tip + 22.dp, bottom = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -123,15 +128,18 @@ fun Confirm(title: String, message: String?, confirm: String, onDismiss: () -> U
                 message?.let {
                     Text(it, style = TrekType.footnote, color = c.sectionName, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                 }
-                val source = remember { MutableInteractionSource() }
-                val pressed by source.collectIsPressedAsState()
-                Box(
-                    Modifier.padding(top = 18.dp).fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape)
-                        .background(c.label.copy(alpha = if (pressed) 0.2f else 0.12f))
-                        .clickable(source, null, role = Role.Button) { close { onDismiss(); onConfirm() } }
-                        .testTag("confirm"),
-                    contentAlignment = Alignment.Center,
-                ) { Text(confirm, style = TrekType.inter(17f, FontWeight.Medium), color = if (destructive) c.destructive else c.label) }
+                for ((i, choice) in choices.withIndex()) {
+                    val (confirm, onConfirm) = choice
+                    val source = remember { MutableInteractionSource() }
+                    val pressed by source.collectIsPressedAsState()
+                    Box(
+                        Modifier.padding(top = if (i == 0) 18.dp else 8.dp).fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape)
+                            .background(c.label.copy(alpha = if (pressed) 0.2f else 0.12f))
+                            .clickable(source, null, role = Role.Button) { close { onDismiss(); onConfirm() } }
+                            .testTag("confirm"),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(confirm, style = TrekType.inter(17f, FontWeight.Medium), color = if (destructive) c.destructive else c.label) }
+                }
             }
         }
     }

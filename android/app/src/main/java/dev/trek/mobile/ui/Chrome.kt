@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.foundation.layout.wrapContentSize
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -43,7 +44,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -62,10 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -89,7 +86,6 @@ import dev.trek.mobile.R
 import dev.trek.mobile.model.HostUi
 import dev.trek.mobile.model.MachineNames
 import dev.trek.mobile.model.Toast
-import dev.trek.mobile.net.ConnectionState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -190,7 +186,7 @@ fun PushedScreen(
         }
         TopGround(
             under = under, title = title, showTitle = small,
-            leading = { GlassCircle(R.drawable.lucide_chevron_left, "Back", onBack, Modifier.testTag("back")) },
+            leading = { GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back")) },
             trailing = trailing,
         )
     }
@@ -237,11 +233,11 @@ fun BoxScope.BottomFade(height: Dp) {
 }
 
 enum class Tab(val label: String, val icon: Int) {
-    Threads("Threads", R.drawable.lucide_messages_square),
-    Basecamp("Basecamp", R.drawable.lucide_mountain_snow),
-    Notes("Notes", R.drawable.lucide_notebook_text),
-    Settings("Settings", R.drawable.lucide_settings),
-    Search("Search", R.drawable.lucide_search),
+    Threads("Threads", R.drawable.ic_bubble_left_and_text_bubble_right_fill),
+    Basecamp("Basecamp", R.drawable.ic_mountain_2_fill),
+    Notes("Notes", R.drawable.ic_note_text),
+    Settings("Settings", R.drawable.ic_gearshape_fill),
+    Search("Search", R.drawable.ic_magnifyingglass),
 }
 
 /**
@@ -280,7 +276,7 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box {
-                        Icon(painterResource(t.icon), null, tint = c.text, modifier = Modifier.size(26.dp))
+                        Box(Modifier.size(34.dp, 27.dp), contentAlignment = Alignment.Center) { Symbol(t.icon, 22f, c.text, Modifier.wrapContentSize(unbounded = true)) }
                         if (t == Tab.Threads && needsYou > 0) {
                             Text(
                                 if (needsYou > 99) "99+" else "$needsYou",
@@ -331,7 +327,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
                 .testTag("new-thread"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(painterResource(R.drawable.lucide_plus), null, tint = c.text, modifier = Modifier.size(18.dp))
+            Symbol(R.drawable.ic_plus, 15f, c.text)
             Text("New thread", style = TrekType.inter(17f, FontWeight.Medium), color = c.text, maxLines = 1)
         }
         if (waiting.isNotEmpty()) Box {
@@ -345,7 +341,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
                     .testTag("waiting"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(painterResource(R.drawable.hand_raised), null, tint = c.emberInk, modifier = Modifier.size(16.dp))
+                Symbol(R.drawable.ic_hand_raised_fill, 13f, c.emberInk)
                 Text("${waiting.size}", style = TrekType.inter(13f, FontWeight.SemiBold), color = c.emberInk, modifier = Modifier.clearAndSetSemantics {})
             }
             DropdownMenu(choosing, onDismissRequest = { choosing = false }, containerColor = c.raised) {
@@ -371,7 +367,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.widthIn(max = 170.dp).padding(start = 6.dp, end = 16.dp).semantics(mergeDescendants = true) {}.testTag("away"),
             ) {
-                Icon(painterResource(if (away.notLetIn) R.drawable.lucide_message_circle_question else R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(15.dp))
+                Symbol(if (away.notLetIn) R.drawable.ic_exclamationmark_bubble else R.drawable.ic_wifi_exclamationmark, 13f, c.caution)
                 Text(away.words, style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } else if (working > 0) {
@@ -419,10 +415,7 @@ fun BoxScope.Toasts(host: SnackbarHostState) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val failed = (data.visuals as? ToastVisuals)?.toast?.isError ?: true
-            Icon(
-                painterResource(if (failed) R.drawable.lucide_circle_alert else R.drawable.lucide_circle_check), null,
-                tint = if (failed) Trek.colors.failed else Trek.colors.done, modifier = Modifier.size(18.dp),
-            )
+            Symbol(if (failed) R.drawable.ic_exclamationmark_circle_fill else R.drawable.ic_checkmark_circle_fill, 15f, if (failed) Trek.colors.failed else Trek.colors.done)
             Text(data.visuals.message, style = TrekType.inter(15f, FontWeight.Medium), color = Trek.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }

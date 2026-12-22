@@ -59,9 +59,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -71,7 +68,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -122,7 +118,7 @@ private fun Capsule(
     ) {
         val color = if (enabled) ink else Trek.colors.muted
         icon?.let {
-            Icon(painterResource(it), null, tint = color, modifier = Modifier.size(19.dp))
+            Symbol(it, 17f, color)
             Spacer(Modifier.width(8.dp))
         }
         Text(text, style = TrekType.inter(17f, weight), color = color, maxLines = 1)
@@ -147,7 +143,7 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 /** A round glass button for a bar: back, a menu, an action. 44dp, the icon in the ink. */
 @Composable
 fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null) =
-    GlassCircle(label, onClick, modifier) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.size(22.dp)) }
+    GlassCircle(label, onClick, modifier) { Symbol(icon, 17f, tint ?: Trek.colors.text) }
 
 /** The same, around a mark of its own. */
 @Composable
@@ -283,8 +279,8 @@ fun StatusDot(kind: StatusKind, modifier: Modifier = Modifier) {
         StatusKind.DoneUnseen -> Box(m.clip(CircleShape).background(c.done))
         StatusKind.Background -> Box(m.clip(CircleShape).background(c.working))
         StatusKind.Paused -> Box(m.clip(CircleShape).background(c.text))
-        StatusKind.Pinned -> Icon(painterResource(R.drawable.lucide_pin_fill), kind.label, modifier.size(11.dp), tint = c.muted.copy(alpha = 0.8f))
-        StatusKind.Snoozed -> Icon(painterResource(R.drawable.moon_zzz), kind.label, modifier.size(11.dp), tint = c.muted)
+        StatusKind.Pinned -> Symbol(R.drawable.ic_pin_fill, 10f, c.muted.copy(alpha = 0.8f), modifier, kind.label)
+        StatusKind.Snoozed -> Symbol(R.drawable.ic_moon_zzz, 11f, c.muted, modifier, kind.label)
         StatusKind.Idle -> Box(m)
     }
 }
@@ -341,7 +337,7 @@ fun Banner(text: String, modifier: Modifier = Modifier) {
         modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Trek.colors.surface).padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(painterResource(R.drawable.lucide_wifi_off), null, tint = Trek.colors.text, modifier = Modifier.size(16.dp))
+        Symbol(R.drawable.ic_wifi_exclamationmark, 15f, Trek.colors.text)
         Text(text, style = TrekType.subheadline, color = Trek.colors.text)
     }
 }
@@ -461,7 +457,7 @@ fun IconRow(
             subtitle?.let { Text(it, style = TrekType.footnote, color = c.muted) }
         }
         trailing?.invoke()
-        if (onClick != null) Icon(painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted.copy(alpha = 0.6f), modifier = Modifier.size(15.dp))
+        if (onClick != null) Symbol(R.drawable.ic_chevron_right, 13f, c.muted.copy(alpha = 0.6f))
     }
 }
 
