@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -248,7 +247,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
             },
             modifier = Modifier.fillMaxSize(),
         ) {
-            LazyColumn(
+            KeptColumn(
                 // The list starts under the bar, so a section's header is held there and not behind it.
                 Modifier.fillMaxSize().padding(top = top).testTag("thread-list"),
                 state = list,
