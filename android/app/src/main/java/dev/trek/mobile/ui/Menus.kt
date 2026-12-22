@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -33,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,9 +68,13 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.core.view.WindowCompat
 import dev.trek.mobile.R
 import dev.trek.mobile.ui.form.destructive
 import dev.trek.mobile.ui.form.label
@@ -160,14 +166,11 @@ internal fun AnchoredMenu(open: Boolean, onDismiss: () -> Unit, keepsKeyboard: B
     }
 }
 
-private object WholeWindow : PopupPositionProvider {
-    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
-}
-
 /**
  * A row's long-press menu, as the iPhone shows one: the page dims, the row lifts off it a little
  * smaller, and the menu opens under it (or over it, near the foot). [bounds]: the row's place in
- * the window; [row] draws it again.
+ * the window; [row] draws it again. A dialog, not a popup: Android keeps a popup's window clear of
+ * the system bars, and the row has to stand exactly over itself.
  */
 @Composable
 internal fun LiftedMenu(open: Boolean, bounds: () -> Rect?, onDismiss: () -> Unit, row: @Composable () -> Unit, menu: @Composable () -> Unit) {
@@ -180,7 +183,21 @@ internal fun LiftedMenu(open: Boolean, bounds: () -> Rect?, onDismiss: () -> Uni
     val foot = WindowInsets.navigationBars.getBottom(density)
     val dim = dimming()
     val c = Trek.colors
-    Popup(WholeWindow, onDismiss, PopupProperties(focusable = open, clippingEnabled = false)) {
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val own = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            own ?: return@SideEffect
+            // The menu dims and moves by itself.
+            own.setDimAmount(0f)
+            own.setWindowAnimations(0)
+            WindowCompat.getInsetsController(own, own.decorView).run {
+                isAppearanceLightStatusBars = !c.dark
+                isAppearanceLightNavigationBars = !c.dark
+            }
+            // While it fades away, the page under it takes the taps again.
+            if (!open) own.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            else own.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        }
         var under by remember { mutableStateOf(true) }
         Layout({
             Box(
