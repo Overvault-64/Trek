@@ -38,7 +38,6 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
@@ -666,11 +665,11 @@ class AppModel(
             PhoneHost(models.threads, scope, listener, object : PhoneAnswers {
                 override fun agents() = models.available()
                 override fun provider(agent: String) = models.provider(agent)
-                override fun recipient(agent: String) = recipient(PhoneHost.HOST_ID, AgentRef(agent)).id
-                override fun mayShare(agent: String) = sharing.allows(recipient(PhoneHost.HOST_ID, AgentRef(agent)))
+                override fun recipient(agent: String): String = recipient(PhoneHost.HOST_ID, AgentRef(agent)).id
+                override fun mayShare(agent: String): Boolean = sharing.allows(recipient(PhoneHost.HOST_ID, AgentRef(agent)))
                 override suspend fun run(call: PhoneToolCall, limit: Int) = models.tools.run(call, limit)
                 override suspend fun refreshLists() = models.refreshLists()
-                override val changes = models.version.drop(1)
+                override val changes = models.version
             }, appVersion)
         }
     }

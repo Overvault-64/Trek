@@ -94,16 +94,19 @@ class HuggingFace(
 
     /** The token to send, renewed first when it's about to run out; null when there's none. */
     suspend fun token(): String? {
-        val key = keys.key(ID) ?: return null
-        val a = account ?: return key
-        val expires = a.expires ?: return key
-        if (expires - now() >= 120_000) return key
-        val refresh = a.refresh ?: return if (expires > now()) key else throw ended()
-        // One renewal at a time, and on its own: a turn that's stopped doesn't stop it half way.
+        // One renewal at a time, and on its own: a turn that's stopped doesn't stop it half way. The
+        // account is read here too: one read before another's renewal has a refresh token that's spent.
         val task = synchronized(this) {
-            renewing ?: scope.async(start = CoroutineStart.LAZY) {
-                try { renew(a, refresh) } finally { synchronized(this@HuggingFace) { renewing = null } }
-            }.also { renewing = it }
+            renewing ?: run {
+                val key = keys.key(ID) ?: return null
+                val a = account ?: return key
+                val expires = a.expires ?: return key
+                if (expires - now() >= 120_000) return key
+                val refresh = a.refresh ?: return if (expires > now()) key else throw ended()
+                scope.async(start = CoroutineStart.LAZY) {
+                    try { renew(a, refresh) } finally { synchronized(this@HuggingFace) { renewing = null } }
+                }.also { renewing = it }
+            }
         }
         return task.await()
     }

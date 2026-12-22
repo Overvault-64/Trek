@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +23,8 @@ import dev.trek.mobile.phone.HuggingFace
 import dev.trek.mobile.phone.OpenRouterSignIn
 import dev.trek.mobile.phone.PhoneCatalog
 import dev.trek.mobile.phone.PhoneKeyCheck
+import dev.trek.mobile.phone.PhoneKeys
+import dev.trek.mobile.phone.PhoneModels
 import dev.trek.mobile.phone.PhoneProviderError
 import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.ui.AgentLogo
@@ -58,8 +61,12 @@ fun ProviderPage(model: AppModel, nav: Nav, id: String) {
     var checking by remember { mutableStateOf(false) }
     var saveFailed by remember { mutableStateOf(false) }
     var removeFailed by remember { mutableStateOf(false) }
-    var signingIn by remember { mutableStateOf(false) }
-    var signInError by remember { mutableStateOf<String?>(null) }
+    var notWhole by remember { mutableStateOf(false) }
+    val signIns by phone.signIns.collectAsStateWithLifecycle()
+    val signingIn = signIns[id]?.busy == true
+    val signInError = signIns[id]?.trouble
+    // Said once: another visit to the page starts clean. A page drawn anew while the browser was open still hears.
+    DisposableEffect(id) { onDispose { if (phone.signIns.value[id]?.busy == false) phone.signIn(id, null) } }
     val browser = signInTab(model)
     val focus = LocalFocusManager.current
 
@@ -78,18 +85,19 @@ fun ProviderPage(model: AppModel, nav: Nav, id: String) {
     }
     fun save() {
         if (typed.isBlank()) return
-        saveFailed = !phone.keys.save(typed.trim(), id)
-        if (saveFailed) return
+        notWhole = !PhoneKeys.sendable(typed.trim())
+        saveFailed = !notWhole && !phone.keys.save(typed.trim(), id)
+        if (notWhole || saveFailed) return
         typed = ""
         check = null
         focus.clearFocus()
         runCheck()
     }
     fun signIn() {
-        if (signingIn) return
-        signingIn = true
-        signInError = null
+        if (phone.signIns.value[id]?.busy == true) return
+        phone.signIn(id, PhoneModels.SignIn(true))
         model.later {
+            var trouble: String? = null
             try {
                 if (isHub) {
                     val attempt = HuggingFace.Attempt()
@@ -102,11 +110,11 @@ fun ProviderPage(model: AppModel, nav: Nav, id: String) {
                 }
                 runCheck()
             } catch (e: PhoneProviderError) {
-                signInError = e.message
+                trouble = e.message
             } catch (e: RequestFailed) {
-                signInError = e.message
+                trouble = e.message
             } finally {
-                signingIn = false
+                phone.signIn(id, trouble?.let { PhoneModels.SignIn(false, it) })
             }
         }
     }
@@ -154,6 +162,7 @@ fun ProviderPage(model: AppModel, nav: Nav, id: String) {
             ) {
                 row("api-key") { FormField(p.keyPrompt, typed, { typed = it }, Modifier.weight(1f), secret = true, tag = "api-key", onDone = ::save) }
                 action("Save $noun", enabled = typed.isNotBlank(), key = "save", tag = "save-key") { save() }
+                if (notWhole) trouble(PhoneKeys.notWhole(noun), "not-whole")
                 if (saveFailed) trouble("This phone didn't keep the $noun. Try again.", "save-failed")
                 webLink("Get a $noun at ${runCatching { URI(p.keysPage).host }.getOrNull() ?: p.keysPage}", p.keysPage, key = "get")
             }

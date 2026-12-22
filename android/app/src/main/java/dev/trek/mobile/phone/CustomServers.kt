@@ -188,6 +188,7 @@ sealed interface CustomServerCheck {
             val host = CustomServers.host(baseURL) ?: return Failed("That isn't an address Trek can read.")
             val place = CustomServers.place(baseURL) ?: host
             val mine = key.trim()
+            if (!PhoneKeys.sendable(mine)) return Failed(PhoneKeys.notWhole("key"))
             val request = Request.Builder().url("$baseURL/models").header("Accept", "application/json")
                 .apply { if (mine.isNotEmpty()) header("Authorization", "Bearer $mine") }.build()
             val heard = try { http.within(12).ask(request) } catch (e: IOException) { return Failed(words(e, place, host)) }

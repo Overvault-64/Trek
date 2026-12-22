@@ -104,6 +104,8 @@ sealed interface PhoneKeyCheck {
     companion object {
         /** `keep` says, when the answer comes, whether it still matters (the key wasn't replaced meanwhile): if not, the list isn't kept. */
         suspend fun run(p: PhoneProviderInfo, key: String, http: OkHttpClient, lists: PhoneModelLists, hub: String = HuggingFace.SITE, keep: () -> Boolean = { true }): PhoneKeyCheck {
+            // OkHttp refuses such a header, and names what's in it: it never gets that far.
+            if (!PhoneKeys.sendable(key)) return Refused(PhoneKeys.notWhole("key"))
             val anthropic = p.wire == PhoneProviderInfo.Wire.ANTHROPIC
             fun bearer(url: String) = okhttp3.Request.Builder().url(url).header("Authorization", "Bearer $key").build()
             val request = if (anthropic) okhttp3.Request.Builder().url(p.baseURL + "/v1/models").header("x-api-key", key).header("anthropic-version", "2023-06-01").build()

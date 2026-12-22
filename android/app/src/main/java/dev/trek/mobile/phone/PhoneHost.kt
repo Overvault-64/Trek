@@ -18,6 +18,7 @@ import dev.trek.mobile.proto.effortLabel
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -66,7 +67,8 @@ class PhoneHost(
     // Everything below is read and changed holding this, turns included.
     private val lock = Any()
     private val threads = LinkedHashMap<String, PhoneThread>()
-    private val subscribed = HashSet<String>()
+    /** Its own lock: a screen that closes doesn't wait for a thread being written. */
+    private val subscribed: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private lateinit var notes: PhoneNotes
     /** Each thread's turn under way: at most one a thread. */
     private val running = HashMap<String, Job>()
@@ -113,13 +115,17 @@ class PhoneHost(
     /** Back in front: what's available may have changed meanwhile. */
     override fun wake() {
         if (!ready.isCompleted) return
-        scope.launch(Dispatchers.IO) { synchronized(lock) { sendSnapshot() } }
-        readMissingLists()
+        scope.launch(Dispatchers.IO) {
+            synchronized(lock) { sendSnapshot() }
+            readMissingLists()
+        }
     }
 
-    private fun readMissingLists() = synchronized(lock) {
-        if (refreshing?.isActive == true || retired) return
-        refreshing = scope.launch { if (answers.refreshLists()) synchronized(lock) { sendSnapshot() } }
+    private fun readMissingLists() {
+        synchronized(lock) {
+            if (refreshing?.isActive == true || retired) return
+            refreshing = scope.launch { if (answers.refreshLists()) synchronized(lock) { sendSnapshot() } }
+        }
     }
 
     override fun stop() = synchronized(lock) {
@@ -134,7 +140,7 @@ class PhoneHost(
     override fun send(message: ClientMessage): Boolean {
         when (message) {
             // In step with the screens: one that opens the thread again subscribes after this.
-            is ClientMessage.Unsubscribe -> synchronized(lock) { subscribed.remove(message.threadId) }
+            is ClientMessage.Unsubscribe -> subscribed.remove(message.threadId)
             is ClientMessage.MarkSeen -> scope.launch(Dispatchers.IO) {
                 synchronized(lock) { if (threads[message.threadId]?.summary?.unseen == true) edit(message.threadId) { it.with { copy(unseen = false) } } }
             }

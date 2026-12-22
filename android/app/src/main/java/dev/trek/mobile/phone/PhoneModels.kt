@@ -29,8 +29,19 @@ class PhoneModels(prefs: Prefs, box: SealedBox, http: OkHttpClient, scope: Corou
     val tools = PhoneTools(http)
     val servers = CustomServers(prefs, keys, lists) { changed() }
     val huggingFace = HuggingFace(box, keys, lists, this.http, scope)
-    private val chatGPT = ChatGPTService(ChatGPTVault(box, prefs), this.http, scope, changed = { accounts.reload(); changed() })
+    private val chatGPT = ChatGPTService(ChatGPTVault(box, prefs), this.http, scope, changed = ::planChanged)
     val accounts: ChatGPTAccounts = ChatGPTAccounts(chatGPT, prefs, lists) { changed() }
+
+    private fun planChanged() {
+        accounts.reload()
+        changed()
+    }
+
+    /** A sign-in in the browser, by provider: it goes on, and says how it ended, when its page was drawn anew. */
+    class SignIn(val busy: Boolean, val trouble: String? = null)
+    private val _signIns = MutableStateFlow<Map<String, SignIn>>(emptyMap())
+    val signIns: StateFlow<Map<String, SignIn>> = _signIns.asStateFlow()
+    fun signIn(provider: String, now: SignIn?) = _signIns.update { if (now == null) it - provider else it + (provider to now) }
 
     fun agent(p: PhoneProviderInfo): AgentOption? {
         if (p.id == "anthropic") return PhoneAgents.anthropicAgent()
