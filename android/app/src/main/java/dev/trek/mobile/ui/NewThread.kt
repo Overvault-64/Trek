@@ -63,6 +63,9 @@ import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppModel.Companion.NEW_THREAD_DRAFT
 import dev.trek.mobile.model.NewThreadDefaults
+import dev.trek.mobile.model.StudyKind
+import dev.trek.mobile.model.needsUpdateLine
+import dev.trek.mobile.ui.integrations.serves
 import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.proto.ProjectSummary
 import dev.trek.mobile.ui.theme.Trek
@@ -74,7 +77,7 @@ import dev.trek.mobile.ui.theme.TrekType
  * thread" defaults until one is picked here) and, in a git project, a worktree or the folder itself.
  */
 @Composable
-fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> Unit) {
+fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> Unit, startStudy: StudyKind? = null) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val c = Trek.colors
     val view = LocalView.current
@@ -103,12 +106,17 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
     var worktree by rememberSaveable { mutableStateOf(true) }
     var text by rememberSaveable { mutableStateOf(model.draft(NEW_THREAD_DRAFT)) }
     var busy by remember { mutableStateOf(false) }
+    // A study session of this kind instead of a thread in a project.
+    var studyKey by rememberSaveable { mutableStateOf(startStudy?.key) }
+    val study = StudyKind.of(studyKey)
+    val noStudyHere = study != null && host != null && !host.serves("study")
 
     val connected = host?.state is ConnectionState.Connected
     val blocker = when {
         host == null -> "No computer is paired."
         !connected -> "${host.name} isn't connected. Start the thread once it is."
         agent == null -> "${host.name} hasn't listed its agents yet."
+        noStudyHere -> host.needsUpdateLine("Study")
         else -> null
     }
     val ready = blocker == null && text.isNotBlank() && !busy
@@ -124,17 +132,19 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
         // screen was closed meanwhile.
         model.newThreadLater(
             hostId = h.hostId,
-            projectId = project?.id ?: "",
+            projectId = if (study != null) "" else project?.id ?: "",
             agent = a.key,
             model = modelNow,
             text = words,
-            worktree = worktree && project?.is_repo == true,
+            worktree = study == null && worktree && project?.is_repo == true,
+            study = study,
         ) { result ->
             busy = false
             result.onSuccess(onStarted).onFailure { Haptics.reject(view) }
         }
     }
 
+    val hint = study?.placeholder ?: "Describe the task"
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
@@ -151,13 +161,16 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                     Image(painterResource(R.drawable.trek_mark), null, Modifier.size(50.dp))
                 }
                 Text(
-                    "What are we building?", style = TrekType.inter(28f, FontWeight.SemiBold).copy(letterSpacing = (-0.5).sp),
+                    if (study == null) "What are we building?" else "What are we studying?", style = TrekType.inter(28f, FontWeight.SemiBold).copy(letterSpacing = (-0.5).sp),
                     color = c.text, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
                 )
-                if (host != null) Text("Runs on ${host.name}", style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center)
+                if (host != null) Text(
+                    if (study == null) "Runs on ${host.name}" else "${study.blurb}. The tutor asks on cards you answer here; it runs on ${host.name}.",
+                    style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center,
+                )
                 blocker?.let {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(painterResource(R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(14.dp))
+                        Icon(painterResource(if (noStudyHere) R.drawable.lucide_download else R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(14.dp))
                         Text(it, style = TrekType.footnote, color = c.caution, textAlign = TextAlign.Center, modifier = Modifier.testTag("cant-start"))
                     }
                 }
@@ -170,11 +183,11 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 6.dp, end = 6.dp, top = 6.dp)) {
-                    if (text.isEmpty()) Text("Describe the task", color = c.muted, style = TrekType.body)
+                    if (text.isEmpty()) Text(hint, color = c.muted, style = TrekType.body)
                     BasicTextField(
                         text, { text = it; model.keepDraft(NEW_THREAD_DRAFT, it) },
                         // Named by the placeholder while empty; once typed, TalkBack reads the words.
-                        Modifier.fillMaxWidth().focusRequester(focus).testTag("task").semantics { if (text.isEmpty()) contentDescription = "Describe the task" },
+                        Modifier.fillMaxWidth().focusRequester(focus).testTag("task").semantics { if (text.isEmpty()) contentDescription = hint },
                         textStyle = TrekType.body.copy(color = c.text),
                         cursorBrush = SolidColor(c.text),
                         maxLines = 8,
@@ -196,7 +209,20 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                                 for (h in hosts) MenuRow(h.name, h.hostId == host.hostId) { hostId = h.hostId; close() }
                             }
                         }
-                        if (host != null) {
+                        MenuChip(
+                            "Study: ${study?.label ?: "off"}", "pick-study", selected = study != null, arrow = false,
+                            label = {
+                                Icon(painterResource(R.drawable.lucide_graduation_cap), null, tint = if (study != null) c.accent else c.muted, modifier = Modifier.size(14.dp))
+                                ChipText(study?.label ?: "Study")
+                            },
+                        ) { close ->
+                            MenuRow("Off", study == null, lead = { StudyLead(R.drawable.lucide_hammer) }) { studyKey = null; close() }
+                            for (k in StudyKind.entries) {
+                                MenuRow(k.label, study == k, tag = "study-${k.key}", lead = { StudyLead(R.drawable.lucide_graduation_cap) }) { studyKey = k.key; close() }
+                            }
+                        }
+                        // A session works in the learner's study folder: no project or worktree to pick.
+                        if (host != null && study == null) {
                             MenuChip(
                                 "Project: ${project?.name ?: "No project"}", "pick-project",
                                 label = {
@@ -244,7 +270,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                                 }
                             }
                         }
-                        if (project?.is_repo == true) {
+                        if (study == null && project?.is_repo == true) {
                             Chip(
                                 if (worktree) "Worktree: new" else "Worktree: off, works in the project's folder", "worktree",
                                 selected = worktree, onClick = { worktree = !worktree },
@@ -269,7 +295,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                 }
             }
         }
-        TopGround(under = false, title = "New thread", showTitle = true, leading = {
+        TopGround(under = false, title = if (study == null) "New thread" else "Study", showTitle = true, leading = {
             GlassCircle(R.drawable.lucide_x, "Close", onBack, Modifier.testTag("back"))
         })
         Toasts(snack)
@@ -297,15 +323,15 @@ private fun ChipText(text: String) =
 /** A chip that opens a menu of choices. */
 @Composable
 private fun MenuChip(
-    description: String, tag: String,
+    description: String, tag: String, selected: Boolean = false, arrow: Boolean = true,
     label: @Composable RowScope.() -> Unit,
     items: @Composable (close: () -> Unit) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Chip(description, tag, onClick = { open = true }) {
+        Chip(description, tag, selected, onClick = { open = true }) {
             label()
-            Icon(painterResource(R.drawable.lucide_chevron_down), null, tint = Trek.colors.muted, modifier = Modifier.size(12.dp))
+            if (arrow) Icon(painterResource(R.drawable.lucide_chevron_down), null, tint = Trek.colors.muted, modifier = Modifier.size(12.dp))
         }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = Trek.colors.raised) {
             items { open = false }
@@ -326,6 +352,9 @@ private fun MenuRow(text: String, chosen: Boolean, tag: String? = null, lead: (@
         modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
     )
 }
+
+@Composable
+private fun StudyLead(icon: Int) = Icon(painterResource(icon), null, tint = Trek.colors.text, modifier = Modifier.size(16.dp))
 
 @Composable
 private fun ProjectLead(p: ProjectSummary) = ProjectBadge(p.hue, p.monogram.ifEmpty { p.name }, 18.dp)

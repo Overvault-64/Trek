@@ -430,11 +430,11 @@ class AppModel(
      * even if its screen went meanwhile (so it can't be started twice). `done` gets the key or why not.
      */
     fun newThreadLater(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean,
+        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
         done: (Result<String>) -> Unit,
     ) {
         scope.launch {
-            val result = newThread(hostId, projectId, agent, model, text, worktree)
+            val result = newThread(hostId, projectId, agent, model, text, worktree, study)
             withContext(Dispatchers.Main) {
                 result.onSuccess { keepDraft(NEW_THREAD_DRAFT, "") }
                     .onFailure { notice(it.message ?: "Couldn't start the thread.") }
@@ -448,11 +448,11 @@ class AppModel(
      * default. The new thread's key, or the computer's words.
      */
     suspend fun newThread(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean,
+        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
     ): Result<String> {
         val conn = connections[hostId] ?: return Result.failure(RequestFailed("That computer isn't paired any more."))
         return try {
-            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree), timeoutMs = 180_000)
+            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree, study?.key), timeoutMs = 180_000)
             val id = (reply as? ServerMessage.Ack)?.threadId
                 ?: return Result.failure(RequestFailed("The computer started it but didn't say where. Look for it in the list."))
             Result.success("$hostId:$id")
