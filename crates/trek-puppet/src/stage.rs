@@ -153,7 +153,7 @@ impl Stage {
                 seat.follows = None;
                 seat.lingers = t + self.dice.between(0., 0.9) as f64;
             }
-            self.next = t + self.dice.between(4., 7.) as f64;
+            self.next = t + self.dice.between(3., 5.) as f64;
         }
         self.moving = moving;
 

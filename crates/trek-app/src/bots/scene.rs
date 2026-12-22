@@ -352,7 +352,14 @@ impl Scene {
                 // A new picture when this one would look different: a breath moves a hundredth
                 // of a pixel in a frame, and nobody sees it until it has added up.
                 (Some((Some(drawn), _)), Some(pose)) if pace.fine > 0. => {
-                    if body.puppet.apart(drawn, pose) >= pace.fine {
+                    // One that only breathes moves so slowly that twice as far is still
+                    // nothing to see, and it is half the pictures.
+                    let fine = if body.actor.busy() {
+                        pace.fine
+                    } else {
+                        2. * pace.fine
+                    };
+                    if body.puppet.apart(drawn, pose) >= fine {
                         Redo::All
                     } else if drawn.eyes() != pose.eyes() {
                         Redo::Eyes
