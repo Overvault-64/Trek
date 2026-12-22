@@ -287,6 +287,48 @@ pub struct SearchHit {
     pub ranges: Vec<Range<usize>>,
 }
 
+impl SearchHit {
+    /// Where in `text`, the message it was found in, its first matched word is.
+    pub fn find_in(&self, text: &str) -> Option<usize> {
+        let word = self.ranges.first()?;
+        // The excerpt is on one line, without emphasis (`parse_marked`), so it's looked for in
+        // the message read the same way.
+        let excerpt = self.snippet.trim_matches('…').trim();
+        let before = excerpt.as_ptr() as usize - self.snippet.as_ptr() as usize;
+        let end = text.floor_char_boundary(MAX_INDEXED_CHARS * 4);
+        let (plain, from) = as_excerpt(&text[..end]);
+        plain
+            .find(excerpt)
+            .and_then(|at| from.get(at + word.start.checked_sub(before)?).copied())
+            .or_else(|| text.find(self.snippet.get(word.clone())?))
+    }
+}
+
+/// `text` as `parse_marked` leaves an excerpt of it, and where in `text` each byte of that is
+/// from.
+fn as_excerpt(text: &str) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(text.len());
+    let mut from = Vec::with_capacity(text.len());
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
+        let ch = match ch {
+            '`' => continue,
+            '*' | '_' if chars.peek().is_some_and(|(_, next)| *next == ch) => {
+                chars.next();
+                continue;
+            }
+            c if c.is_whitespace() => match out.is_empty() || out.ends_with(' ') {
+                true => continue,
+                false => ' ',
+            },
+            c => c,
+        };
+        out.push(ch);
+        from.resize(out.len(), at);
+    }
+    (out, from)
+}
+
 /// The FTS5 query for what someone typed: every word must appear, each as a prefix, so
 /// "stad light" finds "stadium lighting". `None` when there's nothing to look for. Control
 /// characters separate words: SQLite rejects a NUL even inside quotes.
@@ -765,6 +807,23 @@ mod tests {
 
     fn marked(hit: &SearchHit) -> Vec<&str> {
         hit.ranges.iter().map(|r| &hit.snippet[r.clone()]).collect()
+    }
+
+    #[test]
+    fn a_hit_says_where_in_its_message_the_match_is() {
+        let s = Store::in_memory().unwrap();
+        let t = thread(&s, "Log");
+        let text = format!(
+            "élan\n{}the **stadium**\n\n`lights` went out\n{}",
+            "a stad line\n".repeat(300),
+            "more\n".repeat(300)
+        );
+        s.save_transcript(&t.id, &mut Transcript::unsaved(vec![user(&text)]))
+            .unwrap();
+        let hits = s.search("stadium lights", 5).unwrap();
+        let hit = hits.iter().find(|h| h.position.is_some()).unwrap();
+        assert_eq!(hit.find_in(&text), text.find("stadium"));
+        assert_eq!(hit.find_in("something else"), None);
     }
 
     fn count(s: &Store, sql: &str) -> i64 {

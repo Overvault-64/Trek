@@ -20,7 +20,7 @@ use crate::time;
 use crate::ui::Tip as _;
 use crate::ui::{self, KeyboardReachable as _};
 use crate::workspace::attention::Why;
-use crate::workspace::{ItemRef, Route, SettingsPage, UpdateStatus, Workspace, WorkspaceEvent};
+use crate::workspace::{Route, SettingsPage, UpdateStatus, Workspace, WorkspaceEvent};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariants as _;
@@ -1062,11 +1062,10 @@ impl Sidebar {
             crate::thread_window::open(self.workspace.clone(), &id, cx);
             return;
         }
-        self.workspace
-            .update(cx, |ws, cx| match hit.as_ref().and_then(ItemRef::of_hit) {
-                Some(at) => ws.open_thread_at(&id, at, cx),
-                None => ws.navigate(Route::Thread(id), cx),
-            })
+        self.workspace.update(cx, |ws, cx| match &hit {
+            Some(hit) => ws.open_hit(hit, cx),
+            None => ws.navigate(Route::Thread(id), cx),
+        })
     }
 
     /// The matching words of a content hit, on one quiet line.
