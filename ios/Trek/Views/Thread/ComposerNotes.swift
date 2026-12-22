@@ -58,8 +58,7 @@ struct CutShortBar: View {
             }
         }
         .padding(12)
-        .background(Trek.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(tint.opacity(0.35), lineWidth: 0.75))
+        .glassPanel(rim: cut.state == .resuming ? nil : tint.opacity(0.4))
     }
 
     private func action(_ title: String, strong: Bool, action: @escaping () -> Void) -> some View {
@@ -97,14 +96,16 @@ struct LimitBar: View {
                         .font(.ui(.subheadline).weight(.semibold))
                         .foregroundStyle(Trek.foreground)
                     TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                        Text(Self.detail(pause, now: ctx.date))
+                        Text(onPhone ? Self.phoneDetail(pause, account: account, now: ctx.date) : Self.detail(pause, now: ctx.date))
                             .font(.ui(.footnote))
                             .foregroundStyle(Trek.muted)
                     }
                 }
                 Spacer(minLength: 0)
             }
-            if model.serves(.limitActions, on: thread.id) {
+            if onPhone {
+                phoneActions
+            } else if model.serves(.limitActions, on: thread.id) {
                 // In the card's width: the long words where they fit, the Mac's short ones where not.
                 ViewThatFits(in: .horizontal) {
                     actions(compact: false)
@@ -120,9 +121,40 @@ struct LimitBar: View {
             }
         }
         .padding(12)
-        .background(Trek.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Trek.foreground.opacity(0.2), lineWidth: 0.75))
+        .glassPanel()
         .accessibilityElement(children: .contain)
+    }
+
+    /// A thread this phone runs itself: nothing here can wait for the reset and send by itself, so
+    /// the ways on are the ones that work now.
+    private var onPhone: Bool { model.link(for: thread.id)?.isPhone == true }
+    /// Whose limit it is, where there are several accounts.
+    private var account: String? { model.link(for: thread.id)?.agents.first { $0.key == thread.agent.key }?.account }
+
+    private var phoneActions: some View {
+        let chatGPT = PhoneAgents.isChatGPT(thread.agent.key)
+        let page = chatGPT ? ChatGPTEndpoints.usage : PhoneCatalog.provider(agent: thread.agent.key).flatMap { PhoneUsage.page($0.id) }
+        return WordFlow(spacing: 8, lineSpacing: 8) {
+            // What OpenAI asks to be first at its plan's limit.
+            if chatGPT, let page {
+                Link(destination: page) { label("Manage usage", strong: true) }.buttonStyle(CardPress())
+            }
+            if let other {
+                action("Continue on \(other.label)", strong: !chatGPT) { model.continueOnAccount(thread.id, other) }
+                    .accessibilityHint("Goes on in this thread, on that account from now")
+            }
+            action("Try again", strong: !chatGPT && other == nil) { model.threadAction(thread.id, .tryAgain) }
+            action("Switch…", strong: false, action: switchAgent)
+            if !chatGPT, let page {
+                Link(destination: page) { label("See usage", strong: false) }.buttonStyle(CardPress())
+            }
+        }
+    }
+
+    /// "Work · Resets 4:30 PM (in 2h 14m)".
+    static func phoneDetail(_ pause: LimitPause, account: String?, now: Date) -> String {
+        let past = pause.resetsAt.map { Double($0) / 1000 <= now.timeIntervalSince1970 } ?? false
+        return [account, past ? "It should be ready again" : detail(pause, now: now)].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Another account of the agent with room, where the Mac offers it: the quickest way on, and
@@ -174,6 +206,15 @@ struct LimitBar: View {
         return pause.wrapped ? "Wrapped up before the limit" : "Usage limit reached"
     }
 
+    private func label(_ title: String, strong: Bool) -> some View {
+        Text(title)
+            .font(.ui(.footnote).weight(strong ? .semibold : .medium))
+            .foregroundStyle(strong ? CardInk.onButton : Trek.foreground)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(strong ? CardInk.button : Trek.foreground.opacity(0.06), in: Capsule())
+    }
+
     /// "Resumes at 4:30 PM (in 2h 14m)", "Resets 4:30 PM (in 2h 14m)", "Reset time unknown".
     static func detail(_ pause: LimitPause, now: Date) -> String {
         guard let at = pause.resetsAt else { return pause.cleared == true ? "Ready to go on" : "Reset time unknown" }
@@ -218,8 +259,7 @@ struct OfflineBar: View {
             }
         }
         .padding(12)
-        .background(Trek.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Trek.foreground.opacity(0.2), lineWidth: 0.75))
+        .glassPanel()
         .accessibilityElement(children: .contain)
     }
 
@@ -255,11 +295,13 @@ struct FolderSharedLine: View {
             Text("Another thread is also editing this folder")
                 .lineLimit(1)
                 .truncationMode(.tail)
-            Spacer(minLength: 0)
         }
         .font(.ui(.caption))
         .foregroundStyle(Trek.muted)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .glassPill(pressed: false)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }

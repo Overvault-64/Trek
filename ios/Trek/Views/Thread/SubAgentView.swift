@@ -121,7 +121,7 @@ struct SubAgentView: View {
                 .onChange(of: watch.log?.items.count) { withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) } }
             }
             .background(Trek.background)
-            .safeAreaInset(edge: .bottom, spacing: 0) { steering }
+            .glassFoot { steering }
             .navigationTitle("Sub-agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -250,7 +250,8 @@ struct SubAgentView: View {
             Spacer(minLength: 6)
             Button("Go to thread") { dismiss() }
                 .font(.ui(.footnote).weight(.semibold))
-                .buttonStyle(.bordered)
+                .buttonStyle(.content)
+                .controlSize(.small)
                 .accessibilityIdentifier("sub-agent-to-thread")
         }
         .padding(12)
@@ -263,15 +264,14 @@ struct SubAgentView: View {
         if let log = watch.log, log.link.live, !log.gone {
             Group {
                 if log.canMessage {
-                    HStack(spacing: 8) {
-                        TextField("Message the sub-agent", text: $draft, axis: .vertical)
+                    // The composer's shape: one piece of glass, the button in its corner.
+                    HStack(alignment: .bottom, spacing: 0) {
+                        TextField(text: $draft, prompt: .hint("Message the sub-agent"), axis: .vertical) { Text("Message the sub-agent") }
                             .lineLimit(1...4)
                             .focused($writing)
                             .font(.ui(.body))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(Trek.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Trek.border, lineWidth: 0.5))
+                            .padding(.leading, 16)
+                            .padding(.vertical, 11)
                             .accessibilityIdentifier("sub-agent-message")
                         Button {
                             send()
@@ -282,22 +282,27 @@ struct SubAgentView: View {
                                 .frame(width: 34, height: 34)
                                 .background(Trek.ember, in: Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressRound)
+                        .padding(5)
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || watch.sending)
                         .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1)
                         .accessibilityLabel("Send to the sub-agent")
                     }
+                    .glassEffect(.regular, in: GlassLook.panel)
+                    .glassRim(GlassLook.panel)
                 } else if let why = log.noMessage {
                     Label(why, systemImage: "bubble.left.and.exclamationmark.bubble.right")
                         .font(.ui(.footnote))
                         .foregroundStyle(Trek.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .glassPanel()
                         .accessibilityIdentifier("sub-agent-no-message")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(.bar)
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
         }
     }
 

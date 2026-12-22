@@ -741,6 +741,25 @@ fn typing_keeps_a_session_and_starts_one_that_went() {
     });
 }
 
+/// Dictating the next message counts as typing it.
+#[test]
+fn dictation_starts_a_session_that_went() {
+    run(async |cx| {
+        let dictation = trek_app::dictate::fake::install();
+        let trek = open(cx);
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        idle_for(&trek, cx, 95);
+        assert!(!alive(&trek, cx, &id), "ended");
+        trek.click(cx, "dictate");
+        trek.render(cx);
+        assert!(!alive(&trek, cx, &id), "nothing said yet");
+        dictation.hear(trek_app::dictate::Heard::Partial("Now the".into()));
+        trek.render(cx);
+        assert!(alive(&trek, cx, &id), "started with the first words");
+    });
+}
+
 #[test]
 fn the_warm_draft_session_is_dropped_once_idle() {
     run(async |cx| {

@@ -340,13 +340,13 @@ struct VizDonut: View {
         let picked = ctx.selected.wrappedValue.flatMap { $0 < parts.count ? $0 : nil }
         let outer = diameter / 2 - 4
         // The parts sweep round as the entrance plays: an unseen filler holds the rest of the turn.
-        let filler = total * (1 - ctx.enter) / max(ctx.enter, 0.001)
+        let filler = (1 - ctx.enter) / max(ctx.enter, 0.001)
         VStack(spacing: 14) {
             ZStack {
                 Circle().strokeBorder(look.grid, lineWidth: thick).padding(4)
                 Chart {
                     ForEach(parts.indices, id: \.self) { i in
-                        SectorMark(angle: .value("Value", parts[i].value), innerRadius: .fixed(outer - thick),
+                        SectorMark(angle: .value("Value", total > 0 ? parts[i].value / total : 0), innerRadius: .fixed(outer - thick),
                                    outerRadius: .fixed(picked == i ? outer + 3 : outer), angularInset: 1.2)
                             .cornerRadius(1.5)
                             .foregroundStyle(colors[i].opacity(picked == nil || picked == i ? 1 : 0.4))
@@ -496,7 +496,7 @@ struct VizSparkline: View {
     var body: some View {
         let n = values.count
         let lo = values.min() ?? 0, hi = values.max() ?? 1
-        let pad = hi > lo ? (hi - lo) * 0.1 : 1
+        let pad = hi - lo > VizScale.least ? (hi - lo) * 0.1 : 1
         Chart {
             ForEach(0..<n, id: \.self) { i in
                 AreaMark(x: .value("i", i), yStart: .value("Base", lo - pad), yEnd: .value("v", values[i]))
@@ -660,8 +660,8 @@ struct VizHeatmap: View {
         let mn = flat.min() ?? 0, mx = flat.max() ?? 0
         // Values on both sides of zero diverge from it (two hues); otherwise one hue, light to dark.
         let diverging = mn < 0 && mx > 0
-        let reach = max(abs(mn), abs(mx), .ulpOfOne)
-        let span = max(mx - mn, .ulpOfOne)
+        let reach = max(abs(mn), abs(mx))
+        let span = mx > mn ? mx - mn : 1
         let cols = max(xLabels.count, 1)
         // Cells keep a size that can be told apart and tapped: past it the grid scrolls sideways.
         let cellW = max((width - 24 - labelW) / CGFloat(cols) - gap, 14)
@@ -786,7 +786,7 @@ struct VizTreemap: View {
     var body: some View {
         let look = ctx.look
         let total = items.reduce(0) { $0 + $1.value }
-        let biggest = max(items.map(\.value).max() ?? 1, .ulpOfOne)
+        let biggest = max(items.map(\.value).max() ?? 1, .leastNonzeroMagnitude)
         let byWeight = items.indices.sorted { items[$0].value > items[$1].value }
         GeometryReader { g in
             let tiles = VizLayout.squarify(items.map(\.value), in: CGRect(origin: .zero, size: CGSize(width: g.size.width, height: height)))

@@ -13,7 +13,8 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS interrupted_turns (
 CREATE TABLE IF NOT EXISTS unsent_messages (
   key TEXT PRIMARY KEY, text TEXT NOT NULL, images TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS done_once (key TEXT PRIMARY KEY);";
+CREATE TABLE IF NOT EXISTS done_once (key TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS awaited_threads (thread_id TEXT PRIMARY KEY, told TEXT);";
 
 /// A message in progress, kept across a restart. `key` says whose: a thread's, or a new thread's
 /// in a project (the composer's own key for it).
@@ -82,6 +83,45 @@ impl Store {
                 params![thread],
             )?;
             Ok(())
+        })
+    }
+
+    /// The agent that started `thread` waits to hear how its work goes. What it has been told of
+    /// it so far stays.
+    pub fn await_thread(&self, thread: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT OR IGNORE INTO awaited_threads (thread_id) VALUES (?1)",
+                [thread],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// What the agent that awaits `thread` was last told of it, short of its end ("paused").
+    pub fn told_of_awaited(&self, thread: &str, told: Option<&str>) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE awaited_threads SET told = ?2 WHERE thread_id = ?1",
+                params![thread, told],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn stop_awaiting(&self, thread: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM awaited_threads WHERE thread_id = ?1", [thread])?;
+            Ok(())
+        })
+    }
+
+    /// The threads whose starters wait to hear of them, with what each was last told.
+    pub fn awaited_threads(&self) -> Result<Vec<(String, Option<String>)>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT thread_id, told FROM awaited_threads ORDER BY rowid")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect()
         })
     }
 
@@ -256,5 +296,22 @@ mod tests {
         assert_eq!(s.unsent_messages().unwrap(), vec![two]);
         s.save_unsent_messages([]).unwrap();
         assert!(s.unsent_messages().unwrap().is_empty());
+    }
+
+    #[test]
+    fn awaited_threads_keep_what_was_told_of_them_until_theyre_done() {
+        let s = Store::in_memory().unwrap();
+        s.await_thread("a").unwrap();
+        s.await_thread("b").unwrap();
+        s.told_of_awaited("a", Some("paused")).unwrap();
+        // Sent another message: still the same stretch of work.
+        s.await_thread("a").unwrap();
+        assert_eq!(
+            s.awaited_threads().unwrap(),
+            [("a".into(), Some("paused".into())), ("b".into(), None)]
+        );
+        s.told_of_awaited("a", None).unwrap();
+        s.stop_awaiting("b").unwrap();
+        assert_eq!(s.awaited_threads().unwrap(), [("a".into(), None)]);
     }
 }

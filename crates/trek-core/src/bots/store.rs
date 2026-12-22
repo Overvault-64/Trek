@@ -576,15 +576,21 @@ pub fn load() -> Vec<Bot> {
     };
     let (bots, whole) = read(&bytes);
     if !whole {
-        let kept = path.with_extension("unread.json");
-        let copied = std::fs::copy(&path, &kept);
-        tracing::warn!(
-            "bots: not all could be read, and the file is kept as {} ({})",
-            kept.display(),
-            copied.map_or_else(|e| e.to_string(), |n| format!("{n} bytes"))
-        );
+        keep_unread(&path);
     }
     bots
+}
+
+/// Keep the file at `path` as it is beside it, since not all of it could be read and the next save
+/// writes over it.
+pub(super) fn keep_unread(path: &std::path::Path) {
+    let kept = path.with_extension("unread.json");
+    let copied = std::fs::copy(path, &kept);
+    tracing::warn!(
+        "bots: not all could be read, and the file is kept as {} ({})",
+        kept.display(),
+        copied.map_or_else(|e| e.to_string(), |n| format!("{n} bytes"))
+    );
 }
 
 /// The bots in `bytes`, and whether that's all of them.
@@ -620,10 +626,13 @@ pub fn avatar_path(id: &str, ext: &str) -> PathBuf {
 }
 
 pub fn load_log(id: &str) -> Log {
-    std::fs::read(log_path(id))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    let Ok(bytes) = std::fs::read(log_path(id)) else {
+        return Log::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+        tracing::warn!("bots: the log of {id} can't be read, and starts again");
+        Log::default()
+    })
 }
 
 pub fn save_log(id: &str, log: &Log) -> std::io::Result<()> {

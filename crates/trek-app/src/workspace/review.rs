@@ -220,6 +220,7 @@ impl Workspace {
     pub(super) fn restore_reviews(&mut self, cx: &mut Context<Self>) {
         for (id, data) in self.store.reviews().unwrap_or_default() {
             let Ok(saved) = serde_json::from_str::<Saved>(&data) else {
+                tracing::warn!("the review of {id} can't be read, and is left out");
                 continue;
             };
             if self.thread(&id).is_none_or(|t| t.archived_at.is_some()) {

@@ -19,6 +19,64 @@ pub const MAX_PER_REQUEST: usize = MAX_RUNNING * DISCUSS_ROUNDS;
 pub const CUT_OFF: &str = "Trek quit before it finished.";
 /// The longest answer `task_result` returns (and `delegate_task` with `wait`).
 pub const RESULT_CAP: usize = 16_000;
+
+/// The models `list_models` shows of an agent that has more than this, unless it's asked for them:
+/// a router offers hundreds, and an agent reads the whole answer each time.
+pub const MODELS_SHOWN: usize = 12;
+/// The most it shows of one agent when asked.
+pub const MODELS_LISTED: usize = 100;
+
+/// Which of an agent's `models` to show, and how many that leaves out. `find`: those matching;
+/// `asked`: the agent was asked for by name. The `default` is always among them otherwise.
+pub fn models_shown<'a>(
+    models: &'a [crate::catalog::ModelInfo],
+    default: Option<&str>,
+    find: Option<&str>,
+    asked: bool,
+) -> (Vec<&'a crate::catalog::ModelInfo>, usize) {
+    let found: Vec<_> = models
+        .iter()
+        .filter(|m| find.is_none_or(|f| crate::lineage::matches(f, &[&m.id, &m.name])))
+        .collect();
+    let most = if asked || find.is_some() {
+        MODELS_LISTED
+    } else {
+        MODELS_SHOWN
+    };
+    let total = found.len();
+    if total <= most {
+        return (found, 0);
+    }
+    let mut shown: Vec<_> = found[..most].to_vec();
+    if let Some(d) = found[most..]
+        .iter()
+        .find(|m| Some(m.id.as_str()) == default)
+    {
+        shown[most - 1] = d;
+    }
+    (shown, total - most)
+}
+
+/// The models to name to an agent that asked for `wanted`, which there isn't: those most like it
+/// first, and how many that leaves out.
+pub fn models_near<'a>(
+    models: &'a [crate::catalog::ModelInfo],
+    wanted: &str,
+) -> (Vec<&'a crate::catalog::ModelInfo>, usize) {
+    let wanted = wanted.to_lowercase();
+    let words: Vec<&str> = wanted
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut near: Vec<_> = models.iter().collect();
+    near.sort_by_key(|m| {
+        let hay = format!("{} {}", m.id, m.name).to_lowercase();
+        std::cmp::Reverse(words.iter().filter(|w| hay.contains(**w)).count())
+    });
+    near.truncate(MODELS_SHOWN);
+    let more = models.len() - near.len();
+    (near, more)
+}
 /// The longest answer in a wake-up message; `task_result` has the rest.
 pub const WAKE_CAP: usize = 2_000;
 /// The longest preview `task_status` gives.
@@ -201,8 +259,9 @@ pub struct Report {
     /// what it asks the user.
     pub outcome: Outcome,
     /// Set for a thread an agent started: how it stands (`ThreadState` keys: `finished`,
-    /// `failed`, `waiting_for_approval`; `interrupted` for one cut off on another computer, `lost`
-    /// for one whose computer was unpaired). Unset for a sub-agent.
+    /// `failed`, `waiting_for_approval`, `paused`, `interrupted` for one cut off when Trek closed;
+    /// `carried_on` after a pause; `lost` for one whose computer was unpaired). Unset for a
+    /// sub-agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
 }
@@ -288,8 +347,10 @@ pub fn wake_text(reports: &[Report]) -> String {
                 };
                 return match state.as_str() {
                     "failed" => format!("{WAKE_PREFIX}Thread {who} failed: {said}\n\nCall read_thread for more."),
+                    "paused" => format!("{WAKE_PREFIX}Thread {who} is paused at its usage limit{said}. You'll hear when it carries on."),
+                    "carried_on" => format!("{WAKE_PREFIX}Thread {who} carries on after its usage limit. You'll hear when it's done."),
                     "waiting_for_approval" => format!("{WAKE_PREFIX}Thread {who} is waiting for the user's approval: {said}\n\nOnly the user can answer it there."),
-                    "interrupted" => format!("{WAKE_PREFIX}Thread {who} was interrupted before it finished: {said}\n\nCall read_thread for what it did before it stopped."),
+                    "interrupted" => format!("{WAKE_PREFIX}Thread {who} was interrupted before it finished: {said}\n\nTrek closed on its computer while it worked. It stays stopped until the user resumes it or you message it (send_to_thread). Call read_thread for what it did before it stopped."),
                     "lost" => format!("{WAKE_PREFIX}Thread {who} can't be followed any more: {said}"),
                     _ => format!("{WAKE_PREFIX}Thread {who} finished:\n\n{said}\n\nCall read_thread for its full answer."),
                 };
@@ -321,6 +382,10 @@ pub fn wake_summary(text: &str) -> String {
             "failed"
         } else if first.contains(") is waiting for the user's approval") {
             "needs your approval"
+        } else if first.contains(") is paused at its usage limit") {
+            "paused at its usage limit"
+        } else if first.contains(") carries on after its usage limit") {
+            "carries on"
         } else if first.contains(") was interrupted before it finished") {
             "was interrupted"
         } else if first.contains(") can't be followed any more") {
@@ -879,6 +944,45 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_with_hundreds_of_models_shows_a_few_until_asked() {
+        let models: Vec<crate::catalog::ModelInfo> = (0..300)
+            .map(|n| crate::catalog::ModelInfo {
+                id: format!("maker/model-{n}"),
+                name: format!("Model {n}"),
+                efforts: vec![],
+                tier: 0,
+                fast: None,
+                context: None,
+                caps: None,
+            })
+            .collect();
+        let ids = |found: &(Vec<&crate::catalog::ModelInfo>, usize)| -> Vec<String> {
+            found.0.iter().map(|m| m.id.clone()).collect()
+        };
+        let usual = models_shown(&models, Some("maker/model-250"), None, false);
+        assert_eq!((usual.0.len(), usual.1), (MODELS_SHOWN, 300 - MODELS_SHOWN));
+        assert!(
+            ids(&usual).contains(&"maker/model-250".to_string()),
+            "its default is always there"
+        );
+        let asked = models_shown(&models, None, None, true);
+        assert_eq!(
+            (asked.0.len(), asked.1),
+            (MODELS_LISTED, 300 - MODELS_LISTED)
+        );
+        let found = models_shown(&models, None, Some("MODEL 299"), false);
+        assert_eq!(
+            (ids(&found), found.1),
+            (vec!["maker/model-299".to_string()], 0)
+        );
+        let (near, more) = models_near(&models, "model 299 turbo");
+        assert_eq!(near[0].id, "maker/model-299");
+        assert_eq!((near.len(), more), (MODELS_SHOWN, 300 - MODELS_SHOWN));
+        let few = models_shown(&models[..MODELS_SHOWN], None, None, false);
+        assert_eq!((few.0.len(), few.1), (MODELS_SHOWN, 0));
+    }
+
+    #[test]
     fn only_treks_own_server_counts_by_its_whole_name() {
         for (title, ours) in [
             ("mcp__trek-orchestrate__send_to_thread", true),
@@ -1077,6 +1181,22 @@ mod tests {
         );
         assert!(is_wake(&done) && is_thread_wake(&done));
         assert_eq!(wake_summary(&done), "Thread “Speed up the tests” finished");
+        for (state, said, how) in [
+            ("interrupted", "Halfway.", "was interrupted"),
+            (
+                "paused",
+                ", which resets at 7 PM",
+                "paused at its usage limit",
+            ),
+            ("carried_on", "", "carries on"),
+        ] {
+            let text = wake_text(&[r(state, Outcome::Done(said.into()))]);
+            assert!(is_thread_wake(&text) && text.contains(said), "{text}");
+            assert_eq!(
+                wake_summary(&text),
+                format!("Thread “Speed up the tests” {how}")
+            );
+        }
         let long = wake_text(&[r("finished", Outcome::Done("x ".repeat(5000)))]);
         assert!(
             long.len() < PREVIEW_CAP + 200,

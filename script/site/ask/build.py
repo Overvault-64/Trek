@@ -179,7 +179,10 @@ def card(n, cid=None):
     if n == "hero":
         return f"""<div class="get" data-get{idattr}>
           <fieldset class="get-os"><legend class="vh">Your system</legend>{keys}</fieldset>
-          {panes(hero=True)}<p class="vh" aria-live="polite" data-copied></p>
+          {panes(hero=True)}
+          <button type="button" class="get-share" data-share hidden>{SHARE}<span>Send this page to your computer</span></button>
+          <a class="mobile-download" href="{tour.APP_STORE}">Trek for iPhone and iPad on the App Store ↗</a>
+          <p class="vh" aria-live="polite" data-copied></p>
         </div>"""
     return f"""<div class="ask-card"{idattr}>
     <p class="ask-card-h"><b>Download Trek</b><span data-wait>Choose your system</span></p>
@@ -294,8 +297,8 @@ def faq_ld(pairs):
             "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in pairs]}
 
 
-def capture():
-    return tour.window()
+def capture(lazy=False):
+    return tour.window(lazy)
 
 
 def phone_ld():
@@ -317,7 +320,7 @@ def home():
         phone_ld(),
         faq_ld(tour.FAQ),
     ]
-    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast("#get"), tour.home(capture(), DATA["rows"], card("hero", "get"), DATA["sponsorsEnabled"]))
+    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast("#get"), tour.home(DATA["rows"], card("hero", "get"), DATA["sponsorsEnabled"], VERSION))
 
 
 # ---- the compare pages, from content/*.md ----
@@ -564,8 +567,14 @@ def blog_pages():
     return pages
 
 
+def asked_again_version():
+    """The version that asks everyone about usage data again: written once, in docs/PRIVACY.md."""
+    return re.search(r"asked again from version ([0-9.]+[0-9])", (ROOT / "docs" / "PRIVACY.md").read_text()).group(1)
+
+
 def legal(slug):
     top, body_html = (HERE / "content" / f"{slug}.html").read_text().split("\n", 1)
+    body_html = body_html.replace("{{asked_again_version}}", asked_again_version())
     m = json.loads(top)
     return read(path=m["slug"], title=m["title"], desc=m["description"], og_desc=m["og_description"],
                 ld=[crumbs(m["h1"], m["slug"])], question=m["question"], h1=m["h1"], lede=m["lede"],

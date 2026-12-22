@@ -224,7 +224,7 @@ struct GitSheet: View {
                         .foregroundStyle(canCommit ? Trek.background : Trek.muted)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.contentProminent)
                 .tint(Trek.foreground)
                 .disabled(!canCommit)
                 Button {
@@ -232,7 +232,7 @@ struct GitSheet: View {
                 } label: {
                     Label("Push", systemImage: "arrow.up.circle").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.content)
                 .disabled(busy)
             }
             .controlSize(.large)

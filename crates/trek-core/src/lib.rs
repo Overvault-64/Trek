@@ -14,6 +14,7 @@ pub mod catalog;
 pub mod changelog;
 pub mod changes;
 pub mod checkpoint;
+pub mod custom_endpoint;
 pub mod desk;
 pub mod detect;
 pub mod elevated;

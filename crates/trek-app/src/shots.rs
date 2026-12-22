@@ -3617,7 +3617,8 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
         // The terminal on screen without a shell (an isolated Trek starts none): `terminal feed
         // <text>` writes text into its screen as if the shell printed it (`\n` a new line, `\e`
         // an escape, `\a` the bell, `\\` a backslash), and `terminal link <n>` opens the n-th
-        // link on it (from 1, top to bottom) as ⌘-clicking it does.
+        // link on it (from 1, top to bottom) as ⌘-clicking it does. `terminal stop` is what's
+        // left when reading its output failed.
         let (sub, rest) = arg.split_once(' ').unwrap_or((arg, ""));
         let main = ws
             .read(cx)
@@ -3637,6 +3638,7 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             })?;
             match sub {
                 "feed" => term.update(cx, |t, cx| t.print(unescape(rest).as_bytes(), cx)),
+                "stop" => term.update(cx, |t, cx| t.stop(cx)),
                 "link" => {
                     let n: usize = rest
                         .trim()
@@ -3644,7 +3646,7 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                         .map_err(|_| anyhow::anyhow!("terminal link <n>: n counts from 1"))?;
                     term.update(cx, |t, cx| t.open_nth_link(n, window, cx))?;
                 }
-                _ => anyhow::bail!("terminal feed <text>|link <n>"),
+                _ => anyhow::bail!("terminal feed <text>|link <n>|stop"),
             }
             Ok(())
         })??;
@@ -3695,39 +3697,34 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
         return Ok(());
     }
     if verb == "predict" {
-        // The composer's predicted next message. This app looks for no model until asked:
-        // `predict stand-in [text]` answers with `text` as the next message (and finishes a
-        // sentence being typed with " and show me the result"), `predict device` asks Apple's
-        // on-device model as an installed Trek does, `predict off` neither. `predict server
+        // The composer's prediction. This app looks for no model until asked: `predict stand-in
+        // [ending]` finishes the word being typed with `ending` ("ing" unless given) and goes on
+        // " and show me the result", as a model does (only the word's end is kept), `predict
+        // device` asks Apple's on-device model as an installed Trek does, `predict off` neither. `predict server
         // <provider> <url> <model>…` stages a model server (`ollama`, `lmstudio`) answering at
         // `url` with those models, the scripted model answering in its place, so Settings can
         // be seen naming a server that isn't this computer. `predict shows <text>` and
         // `predict wrote <text>` check the grey text and the prompt's own.
         let (sub, rest) = arg.split_once(' ').unwrap_or((arg, ""));
         let rest = rest.trim();
-        let scripted = |next: String| {
+        let scripted = |ending: String| {
             trek_predict::Scripted::new(move |asked| {
-                Some(
-                    match asked
-                        .prompt
-                        .rsplit_once("Unfinished message: ")
-                        .and_then(|(_, typed)| typed.strip_suffix("\nFinished message:"))
-                    {
-                        Some(typed) => format!("{typed} and show me the result"),
-                        None => next.clone(),
-                    },
-                )
+                let typed = asked
+                    .prompt
+                    .rsplit_once("Unfinished message: ")
+                    .and_then(|(_, typed)| typed.strip_suffix("\nFinished message:"))?;
+                Some(format!("{typed}{ending} and show me the result"))
             })
         };
-        let example = "can you show me two more options like the first one?".to_string();
+        let example = "ing".to_string();
         match sub {
             "stand-in" => {
-                let next = if rest.is_empty() {
+                let ending = if rest.is_empty() {
                     example
                 } else {
                     rest.to_string()
                 };
-                let model = scripted(next);
+                let model = scripted(ending);
                 ws.update(cx, |ws, cx| {
                     ws.predicting.stand_in = Some(std::sync::Arc::new(model));
                     cx.notify();
@@ -3798,14 +3795,14 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                     } else {
                         composer.text(cx)
                     };
-                    // A command's words carry no space before or after them, and a sentence's
-                    // rest starts with one.
+                    // A command's words carry no space before or after them, and neither does
+                    // the end of a word.
                     anyhow::ensure!(is.trim() == rest, "predict {sub} {rest:?}: it's {is:?}");
                     Ok(())
                 })??;
             }
             _ => anyhow::bail!(
-                "predict stand-in [text]|device|server <provider> <url> <model>…|off|shows <text>|wrote <text>"
+                "predict stand-in [ending]|device|server <provider> <url> <model>…|off|shows <text>|wrote <text>"
             ),
         }
         cx.refresh_windows();
@@ -6489,14 +6486,20 @@ fn site_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
         let Some((agent, title)) = t.title[5..].split_once(':') else {
             continue;
         };
+        // `site:claude=claude-opus-5-5:<title>` names the model too.
+        let (agent, named) = match agent.split_once('=') {
+            Some((agent, model)) => (agent, Some(model)),
+            None => (agent, None),
+        };
         let (id, model) = match agent {
             "codex" => (AgentId::Codex, "gpt-5.6-luna"),
             "claude" => (AgentId::ClaudeCode, "claude-sonnet-5-5"),
             _ => continue,
         };
+        let model = named.unwrap_or(model).to_owned();
         t.title = title.to_owned();
         t.agent = id;
-        t.model = Some(model.to_owned());
+        t.model = Some(model);
         t.native_id = None;
         let mut items = Transcript::stored(store.items_with_ids(&t.id)?);
         if let Some(Item::User { text, .. }) = items.get_mut(0)
@@ -7583,9 +7586,9 @@ fn shop_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `privacy-demo card|totals|feedback|nokey|failed|sent`: the card asking about usage data, which a
-/// capture run never puts up by itself, the one asking someone who already shares it about usage
-/// totals (`totals`), or the feedback sheet as a build with a PostHog key draws
+/// `privacy-demo card|card-yes|card-no|feedback|nokey|failed|sent`: the card asking about usage
+/// data, which a capture run never puts up by itself, as someone new gets it or someone who said
+/// yes or no to an earlier list, or the feedback sheet as a build with a PostHog key draws
 /// it (`feedback`), one without (`nokey`), after a failed send, or once sent. Nothing is sent: a
 /// capture run is a test profile.
 fn privacy_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Result<()> {
@@ -7602,8 +7605,12 @@ fn privacy_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resu
             crate::privacy::open_card(window, cx);
             Ok(())
         }
-        "totals" => {
-            crate::privacy::open_totals_card(window, cx);
+        "card-yes" => {
+            crate::privacy::open_card_for(trek_telemetry::Consent::Yes, window, cx);
+            Ok(())
+        }
+        "card-no" => {
+            crate::privacy::open_card_for(trek_telemetry::Consent::No, window, cx);
             Ok(())
         }
         "feedback" | "nokey" | "failed" | "sent" => {

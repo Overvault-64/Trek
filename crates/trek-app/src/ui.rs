@@ -1011,16 +1011,28 @@ pub fn send_faces(cx: &App) -> tactile::Faces {
 
 /// A flat list of settings rows between hairlines (no enclosing card).
 pub fn group(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let line = cx.theme().foreground.opacity(0.07);
-    gpui_kit::component::v_flex()
-        .w_full()
+    group_rows(rows, cx)
         .border_t_1()
-        .border_color(line)
-        .children(
-            rows.into_iter()
-                .map(move |r| div().border_b_1().border_color(line).child(r)),
-        )
+        .border_color(group_line(cx))
         .into_any_element()
+}
+
+/// Rows straight under another [`group`]: that one's last line is their first, so it isn't drawn
+/// twice.
+pub fn group_below(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+    group_rows(rows, cx).into_any_element()
+}
+
+fn group_line(cx: &App) -> Hsla {
+    cx.theme().foreground.opacity(0.07)
+}
+
+fn group_rows(rows: Vec<AnyElement>, cx: &App) -> Div {
+    let line = group_line(cx);
+    gpui_kit::component::v_flex().w_full().children(
+        rows.into_iter()
+            .map(move |r| div().border_b_1().border_color(line).child(r)),
+    )
 }
 
 /// Several releases' notes, newest first, each under its version and date, in one scrolling

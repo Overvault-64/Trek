@@ -54,9 +54,15 @@ jobs:
   # Also the checks that need no build: rustfmt, and that trek-app's shards cover its targets.
   plan:
     name: Plan
+    # Reads the pull request's labels from the API (script/ci-plan.py), so a label given just after the
+    # pull request was opened, or before a push, counts.
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      scope: ${{ steps.plan.outputs.scope }}
       full: ${{ steps.plan.outputs.full }}
       packages: ${{ steps.plan.outputs.packages }}
       selected: ${{ steps.plan.outputs.selected }}
@@ -87,6 +93,8 @@ jobs:
       - name: What this run tests
         id: plan
         run: python3 script/ci-plan.py
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       # The code this run tests, for the release gate (script/ci-gate.py, docs/RELEASING.md): a pull
       # request's run tests GitHub's merge of it into main, not its head, so the tree of that merge
@@ -121,16 +129,12 @@ jobs:
     needs: plan
     if: needs.plan.outputs.audit == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, November 2026
-        with:
-          toolchain: '1.99.0'
-      - name: Install cargo-audit
-        run: cargo install --locked cargo-audit
+      # With cargo-audit's own build, pinned: seconds, and no Rust.
       - name: Audit Cargo.lock
-        run: cargo audit
+        run: python3 script/audit.py
 
   # The scripts' own tests, on each platform, when a script or what they test changed (or a full
   # run). Seconds each, with no Rust toolchain or cache.
@@ -148,7 +152,7 @@ jobs:
   scripts-macos:
     name: Scripts (macOS)
     needs: plan
-    if: needs.plan.outputs.scripts == 'true' && needs.plan.outputs.full != 'true'
+    if: needs.plan.outputs.scripts == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.scope != 'linux'
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -166,6 +170,7 @@ jobs:
           python3 script/tests/merge-pr.py
           python3 script/tests/ci-gate.py
           python3 script/tests/release-flow.py
+          python3 script/tests/audit.py
           python3 script/tests/release-notes-draft.py
           python3 script/tests/ci-plan.py
           python3 script/tests/ci-cache.py
@@ -183,7 +188,7 @@ jobs:
   scripts-windows:
     name: Scripts (Windows)
     needs: plan
-    if: needs.plan.outputs.scripts == 'true'
+    if: needs.plan.outputs.scripts == 'true' && needs.plan.outputs.scope != 'linux'
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -259,6 +264,7 @@ jobs:
           python3 script/tests/merge-pr.py
           python3 script/tests/ci-gate.py
           python3 script/tests/release-flow.py
+          python3 script/tests/audit.py
           python3 script/tests/release-notes-draft.py
           python3 script/tests/ci-plan.py
           python3 script/tests/ci-cache.py
@@ -468,6 +474,14 @@ jobs:
         run: |
           cargo test --config "$CI_PROFILE" --locked -p xim-ctext -p xim-parser -p zed-xim --lib
           cargo test --config "$CI_PROFILE" --locked -p gpui-pre-linux --lib -- x11::xim_handler
+
+      # Nor is the text view and the controls every window is made of. Where Trek's copy differs from
+      # its project's on purpose, the test says so ("Trek:").
+      # Its test support is turned on through a crate of the workspace: cargo takes no features for
+      # one outside it.
+      - name: Test (vendored gpui-base)
+        if: needs.plan.outputs.full == 'true'
+        run: cargo test --config "$CI_PROFILE" --locked -p gpui-base -p trek-assets --features trek-assets/test-support --lib
 
       - uses: ./.github/actions/rust-cache-save
         with:
@@ -713,7 +727,8 @@ jobs:
   # when every job passed or was skipped for this change. Branch protection (and an agent about to
   # merge) needs only this one.
   result:
-    name: CI result
+    # A Linux-only run (the label `ci:linux`) is named so, and is not the check a merge waits for.
+    name: CI result${{ needs.plan.outputs.scope == 'linux' && ' (Linux only)' || '' }}
     if: always()
     needs: [plan, audit, scripts-macos, scripts-windows, scripts-linux, test, test-app, test-windows,
             test-windows-app, test-linux, test-linux-app, packages-linux, doc-linux, lint, lint-windows, lint-linux,
@@ -728,6 +743,8 @@ jobs:
           python3 - <<'EOF'
           import json, os, sys
           needs = json.loads(os.environ['NEEDS'])
+          if needs.get('plan', {}).get('outputs', {}).get('scope') == 'linux':
+              print('LINUX ONLY (label ci:linux): macOS and Windows did not run. This is not a pass for a merge or a release.')
           bad = {k: v['result'] for k, v in needs.items() if v['result'] not in ('success', 'skipped')}
           for k, v in sorted(needs.items()):
               print(f"{v['result']:>9}  {k}")

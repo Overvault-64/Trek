@@ -635,6 +635,7 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                             .ghost()
                             .label("Use a key instead")
                             .on_click(move |_, _, cx| {
+                                crate::privacy::count_setup_step("link:keys");
                                 ws.update(cx, |ws, cx| {
                                     ws.cancel_connect(cx);
                                     ws.open_settings(SettingsSection::ApiKeys, cx)
@@ -706,6 +707,14 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
 /// The ways to start (`choices`), a row each with what it needs and what's here, and the other
 /// ways one click further: an API key, a model on this computer, another agent.
 fn choices_card(ws: &Entity<Workspace>, cx: &App) -> AnyElement {
+    // Counted once a run, with a yes to usage totals: how many first sessions get this far. A
+    // first session draws it behind the card asking, so it's counted once it can be.
+    static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+        && crate::privacy::count_setup_step("shown")
+    {
+        SHOWN.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let w = ws.read(cx);
     let theme = cx.theme().clone();
     let muted = theme.muted_foreground;
@@ -781,7 +790,14 @@ fn choices_card(ws: &Entity<Workspace>, cx: &App) -> AnyElement {
             .ghost()
             .xsmall()
             .label(label)
-            .on_click(move |_, _, cx| ws.update(cx, |ws, cx| ws.open_settings(place, cx)))
+            .on_click(move |_, _, cx| {
+                crate::privacy::count_setup_step(match id {
+                    "connect-keys" => "link:keys",
+                    "connect-local" => "link:local",
+                    _ => "link:agent",
+                });
+                ws.update(cx, |ws, cx| ws.open_settings(place, cx))
+            })
     };
     let toggle = {
         let ws = ws.clone();
@@ -800,6 +816,9 @@ fn choices_card(ws: &Entity<Workspace>, cx: &App) -> AnyElement {
             .on_click(move |_, _, cx| {
                 ws.update(cx, |ws, cx| {
                     ws.connect_others = !ws.connect_others;
+                    if ws.connect_others {
+                        crate::privacy::count_setup_step("other-ways");
+                    }
                     cx.notify();
                 })
             })

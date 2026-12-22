@@ -658,6 +658,65 @@ fn machines_json_keeps_what_reconnecting_needs_and_survives_a_bad_entry() {
     });
 }
 
+/// Trek reads the machines paired before as it starts: whatever one of them is called, and
+/// whatever else is wrong with the file, it opens with those it can read listed.
+#[test]
+fn trek_opens_with_its_machines_listed_whatever_their_addresses_hold() {
+    run(async |cx| {
+        let entry = |id: &str, route: String| machines::MachineEntry {
+            paired: trek_remote::client::Paired {
+                device_id: "this-mac".into(),
+                token: format!("token-{id}"),
+                fingerprint: "ab".repeat(32),
+                host: tr::HostInfo {
+                    id: id.into(),
+                    name: format!("Machine {id}"),
+                    version: "0.4.7".into(),
+                },
+                routes: vec![route],
+                features: vec![tr::feature::MACHINES.into()],
+            },
+            name: format!("Machine {id}"),
+            last_seen: Some(5),
+            projects: Default::default(),
+            sent: vec![],
+            started: Default::default(),
+        };
+        // Names of machines in other scripts, with the letter at each place near the start. The
+        // port is one nobody answers on.
+        let names: Vec<String> = ["ü", "本", "🏠"]
+            .iter()
+            .flat_map(|c| (0..9).map(move |n| format!("{}{c}.invalid:9", "a".repeat(n))))
+            .collect();
+        let mut saved: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| entry(&format!("m{i}"), name.clone()))
+            .collect();
+        saved.push(entry("damaged", "10.0.0.2:9".into()));
+        machines::save("this-mac", &saved).unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(machines::machines_file()).unwrap())
+                .unwrap();
+        value["machines"][names.len()]["paired"] = serde_json::json!(7);
+        std::fs::write(machines::machines_file(), value.to_string()).unwrap();
+
+        let trek = open(cx);
+        let listed = trek.read(cx, |ws, _| {
+            ws.machines
+                .list
+                .iter()
+                .map(|m| m.id().to_string())
+                .collect::<Vec<_>>()
+        });
+        let whole: Vec<String> = (0..names.len()).map(|i| format!("m{i}")).collect();
+        assert_eq!(listed, whole);
+        machines_page(&trek, cx);
+        assert!(trek.visible(cx, format!("machine-row-m{}", names.len() - 1)));
+        assert!(!trek.visible(cx, "machine-row-damaged"));
+    });
+}
+
 #[test]
 fn a_machines_items_become_the_thread_views_and_requests_its_cards() {
     let item = |id: &str, body: tr::ItemBody| tr::Item {
@@ -4038,7 +4097,7 @@ fn agent_threads_are_refused_plainly_when_the_machine_cant_take_them() {
         .unwrap_err();
         assert_eq!(
             err,
-            "Update Trek on Machine B: it needs Trek 0.4.83 or later to start threads for agents here. Nothing was started."
+            "Update Trek on Machine B: it needs Trek 0.4.84 or later to start threads for agents here. Nothing was started."
         );
         let listed = agent_call(&trek, cx, &caller, "list_threads", serde_json::json!({}))
             .await
@@ -4730,6 +4789,17 @@ fn a_thread_on_another_computer_tells_the_agent_that_started_it_how_it_really_en
             "{now}"
         );
 
+        let cut = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "list_threads",
+            serde_json::json!({ "status": "interrupted" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cut["threads"][0]["id"], id.as_str(), "{cut}");
+
         // A message taken there: at work from then, though no row has said so yet.
         let sent = agent_call(
             &trek,
@@ -4823,6 +4893,30 @@ fn a_thread_on_another_computer_tells_the_agent_that_started_it_how_it_really_en
         )
         .await
         .unwrap();
+        // It meets a usage limit there: told once, and nothing yet as it goes on.
+        for _ in 0..2 {
+            row_now(
+                &trek,
+                cx,
+                "machine-e",
+                tr::ThreadSummary {
+                    continued_from: Some("t-1".into()),
+                    pause: Some(tr::LimitPause::default()),
+                    ..agent_row("t-2", forged, tr::RunState::Idle, next())
+                },
+            );
+        }
+        let wake = woken(&trek, cx, 3, "the wake-up: paused").await;
+        assert!(wake.contains(") is paused at its usage limit."), "{wake}");
+        row_now(
+            &trek,
+            cx,
+            "machine-e",
+            tr::ThreadSummary {
+                continued_from: Some("t-1".into()),
+                ..agent_row("t-2", forged, tr::RunState::Working, next())
+            },
+        );
         let (reply, answer) = async_channel::unbounded();
         trek.update(cx, |ws, cx| {
             ws.handle_call(
@@ -4845,7 +4939,7 @@ fn a_thread_on_another_computer_tells_the_agent_that_started_it_how_it_really_en
         let answered = std::iter::from_fn(|| answer.try_recv().ok())
             .any(|r| matches!(r, trek_app::ipc::Reply::Done(Ok(_))));
         assert!(answered, "the waiting read is answered");
-        let wake = woken(&trek, cx, 3, "the wake-up: unpaired").await;
+        let wake = woken(&trek, cx, 4, "the wake-up: unpaired").await;
         assert!(
             wake.contains(") can't be followed any more: Machine E was unpaired from Trek."),
             "{wake}"

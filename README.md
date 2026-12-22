@@ -244,11 +244,11 @@ Trek drives each vendor's own CLI, so your subscriptions work as they do in the 
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/ollama.svg"><img src="crates/trek-assets/assets/logos/light/ollama.svg" width="36" height="36" alt=""></picture><br><sub>Ollama</sub></td>
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/lmstudio.svg"><img src="crates/trek-assets/assets/logos/light/lmstudio.svg" width="36" height="36" alt=""></picture><br><sub>LM Studio</sub></td>
     <td align="center"><sub>llama.cpp<br>MLX</sub></td>
-    <td align="center" colspan="3"></td>
+    <td align="center" colspan="3"><sub>Any OpenAI-compatible endpoint</sub></td>
   </tr>
 </table>
 
-<sub>API and local models get Trek's own tools (read, edit, write, run) behind the same approval gates.</sub>
+<sub>API and local models get Trek's own tools (read, edit, write, run) behind the same approval gates. A gateway, LiteLLM, vLLM or a model server on another computer is one more provider: add its address in Settings › Models ([docs/CUSTOM_ENDPOINTS.md](docs/CUSTOM_ENDPOINTS.md)).</sub>
 
 ## Built with
 

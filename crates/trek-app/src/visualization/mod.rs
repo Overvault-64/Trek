@@ -5,9 +5,9 @@
 //! still being written draws as far as it validates (its frame, then its marks as they arrive);
 //! a finished one always draws, with what had to be left out in one quiet line under it.
 //!
-//! Every artifact is built from the same three layers: the card (a hairline edge and the faint
-//! sheen of Trek's glass panes), an inset surface the marks sit on, and floating readouts above
-//! both. Marks wear theme and palette colours only; text always wears text colours.
+//! Every artifact is a card (a hairline edge and the faint sheen of Trek's glass panes) with its
+//! marks straight on it, no box within the box, and floating readouts above. Marks wear theme and
+//! palette colours only; text always wears text colours.
 
 mod charts;
 mod diagrams;
@@ -41,7 +41,7 @@ const SHIMMER: Duration = Duration::from_millis(1600);
 /// The width assumed before the first frame measures the real one.
 const ASSUMED_WIDTH: f32 = 620.;
 /// Below this the artifact is in a side bar: tighter type, stacked legends.
-pub(super) const NARROW: f32 = 460.;
+pub(super) const NARROW: f32 = 430.;
 
 /// The tallest a mockup grows: past it (a block that repeats itself), it scrolls in place.
 const TALLEST: f32 = 3600.;
@@ -324,9 +324,9 @@ pub struct Look {
     pub hairline: Hsla,
     /// Gridlines: a step quieter than the hairline.
     pub grid: Hsla,
-    /// The inset surface marks sit on.
+    /// An inset surface: words as they were written, and the board devices stand on.
     pub inset: Hsla,
-    /// What separates touching marks: the inset surface, opaque.
+    /// What separates touching marks: the card's own surface, opaque.
     pub gap: Hsla,
     pub popover: Hsla,
     pub mono: SharedString,
@@ -348,9 +348,9 @@ impl Look {
                 theme.muted.opacity(0.55)
             },
             gap: if dark {
-                theme.background
+                theme.background.blend(theme.foreground.opacity(0.022))
             } else {
-                theme.muted.blend(theme.background.opacity(0.45))
+                theme.background
             },
             popover: theme.popover,
             mono: theme.mono_font_family.clone(),
@@ -506,11 +506,31 @@ fn hint(text: &str) -> String {
 
 // ---------- colour ----------
 
-/// A mark's colour for its semantic tone; no tone is the accent.
+/// A chart's own colour: the theme's accent, or in Trek's own themes, which have none, the first
+/// of the series' blues.
+fn plain_mark(cx: &App) -> Hsla {
+    crate::palette::theme_accent(cx).map_or_else(|| crate::palette::series(0, cx), |a| a.accent)
+}
+
+/// The colours of one chart's marks. Where some have a tone, the rest step back to a quiet grey:
+/// the toned ones are what the chart is about.
+pub(super) fn marks(tones: impl Iterator<Item = Option<SemanticTone>>, cx: &App) -> Vec<Hsla> {
+    let tones: Vec<_> = tones.collect();
+    let picked = tones.iter().any(Option::is_some);
+    tones
+        .into_iter()
+        .map(|given| match given {
+            None if picked => cx.theme().muted_foreground.opacity(0.64),
+            given => tone(given, cx),
+        })
+        .collect()
+}
+
+/// A mark's colour for its semantic tone; no tone is the chart's own colour.
 pub(super) fn tone(tone: Option<SemanticTone>, cx: &App) -> Hsla {
     match tone.unwrap_or(SemanticTone::Accent) {
         SemanticTone::Neutral => cx.theme().muted_foreground,
-        SemanticTone::Accent => crate::palette::accent(cx),
+        SemanticTone::Accent => plain_mark(cx),
         SemanticTone::Positive => crate::palette::emerald(cx),
         SemanticTone::Warning => crate::palette::caution(cx),
         SemanticTone::Negative => crate::palette::red(cx),
@@ -518,13 +538,31 @@ pub(super) fn tone(tone: Option<SemanticTone>, cx: &App) -> Hsla {
     }
 }
 
-/// Series `ix`'s colour: its tone when it has one, else the next categorical hue — by its
-/// place in the data, so switching others off never repaints it.
-pub(super) fn series_color(given: Option<SemanticTone>, ix: usize, cx: &App) -> Hsla {
-    match given {
-        Some(t) => tone(Some(t), cx),
-        None => crate::palette::series(ix, cx),
-    }
+/// The colours of things that differ in kind: each its tone where it has one, else the next
+/// categorical hue that isn't too near a tone in use. By its place in the data, so switching
+/// others off never repaints it.
+pub(super) fn series_colors(
+    tones: impl Iterator<Item = Option<SemanticTone>>,
+    cx: &App,
+) -> Vec<Hsla> {
+    let given: Vec<Option<Hsla>> = tones.map(|t| t.map(|t| tone(Some(t), cx))).collect();
+    let hues: Vec<Hsla> = (0..6).map(|ix| crate::palette::series(ix, cx)).collect();
+    hues_beside(&given, &hues)
+}
+
+fn hues_beside(given: &[Option<Hsla>], hues: &[Hsla]) -> Vec<Hsla> {
+    let near = |a: Hsla, b: Hsla| {
+        let apart = (a.h - b.h).abs();
+        a.s > 0.25 && b.s > 0.25 && apart.min(1. - apart) < 0.06
+    };
+    let taken = |hue: &Hsla| given.iter().flatten().any(|g| near(*g, *hue));
+    let free: Vec<Hsla> = hues.iter().copied().filter(|h| !taken(h)).collect();
+    let free: &[Hsla] = if free.is_empty() { hues } else { &free };
+    let mut next = 0..;
+    given
+        .iter()
+        .map(|g| g.unwrap_or_else(|| free[next.next().unwrap_or(0) % free.len()]))
+        .collect()
 }
 
 // ---------- numbers ----------
@@ -627,13 +665,9 @@ pub(super) fn with_unit(text: String, unit: Option<&str>) -> String {
 
 // ---------- the artifact ----------
 
+/// A type's icon: the way back to it from its values.
 fn kind_icon(content: &VisualizationContent) -> Lucide {
-    kind_icon_named(content.kind())
-}
-
-/// A type's icon by its wire name; one not known (or not yet written) gets a plain chart.
-fn kind_icon_named(kind: &str) -> Lucide {
-    match kind {
+    match content.kind() {
         "bar" => Lucide::ChartBarBig,
         "line" => Lucide::ChartSpline,
         "donut" => Lucide::ChartPie,
@@ -681,15 +715,26 @@ pub fn shell(id: SharedString, look: &Look, cx: &App) -> Stateful<Div> {
         .overflow_hidden()
         // The light a glass pane catches: a bright rim and a sheen fading down from it. Windows'
         // panes are opaque, so its card has neither.
+        // Clipping is square: each keeps inside the round corners by itself.
         .when(!fluent::WINDOWS, |el| {
+            let round = fluent::surface(radius::CARD);
+            let rim = |from: Hsla, to: Hsla| {
+                div().flex_1().h_full().bg(linear_gradient(
+                    90.,
+                    linear_color_stop(from, 0.),
+                    linear_color_stop(to, 1.),
+                ))
+            };
+            let none = sheen_top.opacity(0.);
             el.child(
-                div()
+                h_flex()
                     .absolute()
                     .top_0()
-                    .left_0()
-                    .right_0()
+                    .left(px(round))
+                    .right(px(round))
                     .h(px(1.))
-                    .bg(sheen_top),
+                    .child(rim(none, sheen_top))
+                    .child(rim(sheen_top, none)),
             )
             .child(
                 div()
@@ -698,6 +743,8 @@ pub fn shell(id: SharedString, look: &Look, cx: &App) -> Stateful<Div> {
                     .left_0()
                     .right_0()
                     .h(px(64.))
+                    // scale: ok, inside the card's edge
+                    .rounded_t(px(round - 1.))
                     .bg(linear_gradient(
                         180.,
                         linear_color_stop(sheen, 0.),
@@ -748,9 +795,31 @@ pub fn header(
         })
 }
 
+/// A chart's title row: its name over its marks' left edge, and what can be done with it. The
+/// picture says what kind it is.
+fn heading(title: AnyElement, actions: AnyElement, summary: Option<AnyElement>) -> Div {
+    v_flex()
+        .w_full()
+        .gap(px(3.))
+        .pl_4()
+        .pr_3()
+        .pt(px(12.))
+        .pb(px(18.))
+        .child(
+            h_flex()
+                .w_full()
+                .items_start()
+                .gap(px(10.))
+                .child(div().flex_1().min_w_0().pt(px(3.)).child(title))
+                .child(actions),
+        )
+        .children(summary.map(|summary| div().max_w(px(640.)).pr_1().child(summary)))
+}
+
 pub fn title_text(title: impl Into<SharedString>, look: &Look) -> AnyElement {
     div()
-        .line_clamp(2)
+        .line_clamp(3)
+        .text_ellipsis()
         .text_size(px(text::TITLE))
         .line_height(relative(1.3))
         .font_semibold()
@@ -952,8 +1021,9 @@ fn artifact(
         )
         .absolute()
         .top_0()
-        .left_0()
-        .w_full()
+        // Inside the body's padding, where the chart is.
+        .left_4()
+        .right_4()
         .h(px(1.))
     };
     // While its marks are still arriving there's nothing whole to copy or tabulate yet.
@@ -969,18 +1039,19 @@ fn artifact(
         let markdown = data.as_ref().map(|d| d.markdown());
         h_flex()
             .flex_none()
-            .gap(px(2.))
-            .opacity(0.72)
+            .gap(px(1.))
+            // Quiet until the pointer is on the card: the picture comes first.
+            .opacity(if showing_data { 1. } else { 0.5 })
             .group_hover(group.clone(), |s| s.opacity(1.))
             // A table is its own data: no second view of it.
             .when(
                 data.is_some() && !matches!(viz.content, VisualizationContent::Table { .. }),
-                |el| el.child(view_switch(&frame, showing_data, cx)),
+                |el| el.child(view_switch(&frame, showing_data, kind_icon(&viz.content))),
             )
             .when_some(markdown, |el, markdown| {
                 el.child(copy_button(
                     frame.id("copy", 0),
-                    Lucide::Sheet,
+                    Lucide::Copy,
                     "Copy as Markdown table",
                     markdown,
                     "Table copied",
@@ -1026,13 +1097,7 @@ fn artifact(
     shell(SharedString::from(format!("trek-viz-{key}")), &look, cx)
         .test_support()
         .group(group.clone())
-        .child(header(
-            kind_icon(&viz.content),
-            title,
-            actions,
-            summary,
-            &look,
-        ))
+        .child(heading(title, actions, summary))
         .child(
             div()
                 // No scroll of its own: the transcript scrolls, and a box that scrolls inside
@@ -1140,7 +1205,7 @@ fn expected_height(kind: Option<&str>) -> f32 {
         Some("heatmap" | "timeline") => 170.,
         Some("donut") => 200.,
         Some("table") => 200.,
-        Some("line" | "treemap" | "flow") => 230.,
+        Some("line" | "treemap" | "flow") => 250.,
         Some("layers") => 250.,
         Some("mockup") => 320.,
         _ => 180.,
@@ -1226,16 +1291,16 @@ fn pending(
     shell(SharedString::from(format!("viz-pending-{key}")), &look, cx)
         .aria_label(label)
         .test_support()
-        .child(header(
-            kind_icon_named(kind.unwrap_or("")),
+        .child(heading(
             title,
             drawing_label(key, phase, &look),
-            summary,
-            &look,
+            Some(summary),
         ))
         .child(
             div().w_full().px_4().pb_4().child(
-                inset(&look)
+                div()
+                    .rounded(px(fluent::surface(radius::BUTTON)))
+                    .bg(look.fg.opacity(0.02))
                     .relative()
                     .overflow_hidden()
                     .w_full()
@@ -1247,55 +1312,45 @@ fn pending(
         .into_any_element()
 }
 
-/// Chart | Data: the two views of the same values, as a segmented control.
-fn view_switch(frame: &Frame, showing_data: bool, cx: &App) -> AnyElement {
+/// The way to the values behind the chart, and from them back to it.
+fn view_switch(frame: &Frame, showing_data: bool, chart: Lucide) -> AnyElement {
     let look = &frame.look;
-    let raised = cx.theme().background;
-    let segment = |label: &'static str, active: bool, data: bool| {
-        let state = frame.state();
-        div()
-            .id(frame.id(if data { "data" } else { "chart" }, 0))
-            .test_support()
-            .px(px(8.))
-            .h(px(20.))
-            .flex()
-            .items_center()
-            .rounded(px(fluent::pick(fluent::THUMB_RADIUS, radius::CONTROL)))
-            .text_size(px(text::META))
-            .cursor_pointer()
-            .when(active, |el| {
-                el.bg(raised)
-                    .text_color(look.fg)
-                    .font_medium()
-                    .shadow(vec![BoxShadow {
-                        color: gpui_kit::black().opacity(if look.dark { 0.4 } else { 0.08 }),
-                        offset: point(px(0.), px(1.)),
-                        blur_radius: px(2.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-            })
-            .when(!active, |el| {
-                el.text_color(look.muted).hover(|s| s.text_color(look.fg))
-            })
-            .on_click(move |_, _, cx| {
-                state.update(cx, |s, cx| {
-                    s.data = data;
-                    s.hover = None;
-                    cx.notify();
-                });
-                relayout(cx);
-            })
-            .child(label)
+    let (muted, hover) = (look.muted, look.fg.opacity(0.06));
+    let state = frame.state();
+    let (part, icon, tip) = if showing_data {
+        ("chart", chart, "Show the chart")
+    } else {
+        ("data", Lucide::Table2, "Show the values as a table")
     };
     h_flex()
-        .mr_1()
-        .p(px(2.))
-        .gap(px(1.))
-        .rounded(px(fluent::control(radius::BUTTON)))
-        .bg(look.fg.opacity(0.055))
-        .child(segment("Chart", !showing_data, false))
-        .child(segment("Data", showing_data, true))
+        .id(frame.id(part, 0))
+        .test_support()
+        .h(px(24.))
+        .min_w(px(24.))
+        .px(px(5.))
+        .gap(px(5.))
+        .justify_center()
+        .rounded(px(fluent::control(radius::CONTROL)))
+        .cursor_pointer()
+        .hover(|s| s.bg(hover))
+        .child(Icon::new(icon).size(px(13.)).text_color(muted))
+        .when(showing_data, |el| {
+            el.child(
+                div()
+                    .text_size(px(text::META))
+                    .text_color(muted)
+                    .child("Chart"),
+            )
+        })
+        .tip(tip)
+        .on_click(move |_, _, cx| {
+            state.update(cx, |s, cx| {
+                s.data = !showing_data;
+                s.hover = None;
+                cx.notify();
+            });
+            relayout(cx);
+        })
         .into_any_element()
 }
 
@@ -1370,7 +1425,7 @@ pub(super) fn readout(look: &Look, cx: &App) -> Div {
         .text_size(px(text::LABEL))
 }
 
-/// The inset surface marks sit on.
+/// An inset surface: words as they were written, and the board devices stand on.
 pub fn inset(look: &Look) -> Div {
     div()
         .rounded(px(fluent::surface(radius::BUTTON)))
@@ -1496,10 +1551,16 @@ pub(super) fn data_table(viz: &Visualization) -> Option<DataTable> {
             y_label,
             ..
         } => (
-            vec![
-                y_label.clone().unwrap_or_else(|| "Label".into()),
-                x_label.clone().unwrap_or_else(|| "Value".into()),
-            ],
+            // One name alone is what's measured: the bars say for themselves what they are.
+            match (y_label, x_label) {
+                (Some(label), Some(value)) => vec![label.clone(), value.clone()],
+                (one, other) => vec![
+                    "Label".into(),
+                    one.clone()
+                        .or_else(|| other.clone())
+                        .unwrap_or_else(|| "Value".into()),
+                ],
+            },
             bars.iter()
                 .map(|b| vec![text(&b.label), TableCell::Number(b.value)])
                 .collect(),
@@ -1769,8 +1830,22 @@ fn accessible_description(drawn: &Drawn) -> String {
 mod tests {
     use super::{
         Drawn, TableCell, Visualization, accessible_description, after_inner_fence, data_table,
-        fence_closed, format_exact, format_number, format_tick, ident, with_unit,
+        fence_closed, format_exact, format_number, format_tick, hues_beside, ident, with_unit,
     };
+
+    #[test]
+    fn a_tone_never_shares_its_hue_with_one_beside_it() {
+        let [blue, pink, green] = [0x5AA9FF, 0xF472B6, 0x3FCF8E].map(|c| gpui_kit::rgb(c).into());
+        let hues = [blue, pink, green];
+        assert_eq!(hues_beside(&[None; 4], &hues), [blue, pink, green, blue]);
+        // "Last week", then "This week" in the chart's own blue.
+        assert_eq!(hues_beside(&[None, Some(blue)], &hues), [pink, blue]);
+        // Grey is near nothing, and with every hue taken they're used all the same.
+        let grey = gpui_kit::rgb(0x888888).into();
+        assert_eq!(hues_beside(&[Some(grey), None], &hues), [grey, blue]);
+        let all = [Some(blue), Some(pink), Some(green), None];
+        assert_eq!(hues_beside(&all, &hues)[3], blue);
+    }
 
     #[test]
     fn a_block_keeps_its_identity_while_it_arrives() {

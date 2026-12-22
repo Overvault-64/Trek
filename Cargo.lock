@@ -3291,6 +3291,7 @@ dependencies = [
  "smallvec",
  "smol",
  "tracing",
+ "trek-caught",
  "unicode-segmentation",
  "web-time",
  "windows 0.58.0",
@@ -3470,6 +3471,7 @@ dependencies = [
  "strum",
  "taffy",
  "thiserror 2.0.21",
+ "trek-caught",
  "ttf-parser",
  "url",
  "usvg 0.46.0",
@@ -10602,6 +10604,7 @@ dependencies = [
  "trek-apple",
  "trek-assets",
  "trek-brand",
+ "trek-caught",
  "trek-core",
  "trek-dictate",
  "trek-format",
@@ -10693,6 +10696,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "trek-caught"
+version = "0.4.83"
+
+[[package]]
 name = "trek-core"
 version = "0.4.83"
 dependencies = [
@@ -10725,6 +10732,7 @@ dependencies = [
  "tracing",
  "trash",
  "trek-apple",
+ "trek-caught",
  "trek-job",
  "trek-private",
  "trek-test-fixtures",
@@ -10747,6 +10755,7 @@ dependencies = [
  "objc2-avf-audio",
  "objc2-foundation 0.3.2",
  "objc2-speech",
+ "serde_json",
  "sha2 0.11.3",
  "tracing",
  "trek-words",
@@ -10860,6 +10869,7 @@ dependencies = [
  "tracing",
  "tracing-log",
  "tracing-subscriber",
+ "trek-caught",
  "trek-core",
 ]
 
@@ -11057,6 +11067,7 @@ dependencies = [
  "rquickjs",
  "serde_json",
  "tokio",
+ "trek-caught",
 ]
 
 [[package]]
@@ -11088,6 +11099,7 @@ dependencies = [
  "tokio",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
+ "trek-caught",
  "trek-core",
  "trek-logging",
  "uuid",
@@ -11571,8 +11583,6 @@ dependencies = [
 [[package]]
 name = "vt100"
 version = "0.16.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "054ff75fb8fa83e609e685106df4faeffdf3a735d3c74ebce97ec557d5d36fd9"
 dependencies = [
  "itoa",
  "unicode-width",

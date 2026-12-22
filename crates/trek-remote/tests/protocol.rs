@@ -1132,6 +1132,18 @@ fn links_between_threads() {
         )
     );
     assert_eq!(item.body.kind(), "thread_link");
+    // One a quit cut off: `finished` to those that know no better, and the flag beside it.
+    let item = item_round_trip(
+        r#"{"id":"i8","seq":13,"at":null,"kind":"thread_link","link":"started","thread_id":"t3","title":"Fix the cache","state":"finished","interrupted":true,"open":true}"#,
+    );
+    assert!(matches!(
+        item.body,
+        ItemBody::ThreadLink {
+            state: Some(LinkedThreadState::Finished),
+            interrupted: true,
+            ..
+        }
+    ));
     // Where a thread came from: no state, and one archived since doesn't open.
     let item = item_round_trip(
         r#"{"id":"i0","seq":1,"at":null,"kind":"thread_link","link":"continued_from","thread_id":"t1","title":"Old work","open":false}"#,
@@ -1566,6 +1578,7 @@ fn parity_requests_and_replies() {
         r#"{"type":"stop_background","id":"6","thread_id":"t","task_id":"b1"}"#,
         r#"{"type":"icon","id":"7","agent":"acp:mistral-vibe"}"#,
         r#"{"type":"icon","id":"8","project_id":"p"}"#,
+        r#"{"type":"agent_sign_in","id":"10","agent":"claude-code"}"#,
     ];
     for line in requests {
         let env = client_round_trip(line);
@@ -1582,7 +1595,9 @@ fn parity_requests_and_replies() {
         .collect();
     assert_eq!(
         reads,
-        [false, false, false, false, true, true, false, true, true],
+        [
+            false, false, false, false, true, true, false, true, true, false
+        ],
         "only reads may overtake"
     );
 
@@ -1592,7 +1607,7 @@ fn parity_requests_and_replies() {
         r#"{"type":"background_output","re":"5","thread_id":"t","task_id":"b1"}"#,
         r#"{"type":"icon","re":"7","agent":"acp:mistral-vibe","hash":"0f3a","png":"iVBORw0K","template":true}"#,
         r#"{"type":"ack","re":"2","text":"and open a PR"}"#,
-        r#"{"type":"welcome","re":"1","protocol":1,"host":{"id":"h","name":"Mac","version":"0.4.0"},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","card_actions","update_phone","media","limit_actions","context_card","turn_preview","consult","resume_interrupted","uploads","side_chat","sub_agent_view","failed_checks","rules","continue_on_account","compact_offer","switch_preview","diff_viewed","machine_files","secret_answer","bots","connections","phone_sign_in","study","server_answer","queue_send","long_pictures","agent_threads"]}"#,
+        r#"{"type":"welcome","re":"1","protocol":1,"host":{"id":"h","name":"Mac","version":"0.4.0"},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","card_actions","update_phone","media","limit_actions","context_card","turn_preview","consult","resume_interrupted","uploads","side_chat","sub_agent_view","failed_checks","rules","continue_on_account","compact_offer","switch_preview","diff_viewed","machine_files","secret_answer","bots","connections","phone_sign_in","study","server_answer","queue_send","long_pictures","agent_threads","agent_sign_in"]}"#,
         r#"{"type":"usage","re":"9","providers":[{"agent":{"key":"codex","name":"Codex","logo":"codex"},"plan":"ChatGPT Pro","limits":[],
             "resets":[{"id":"rc-1","title":"Full reset (Weekly + 5 hr)","expires_at":1791030000000}]},
             {"agent":{"key":"acp:devin","name":"Devin"},"limits":[],"no_limits":true,"as_of":1791020000000,"today":"Today in Trek: 12K tokens"}],"picked":true}"#,

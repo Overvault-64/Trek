@@ -16,6 +16,8 @@ struct ThreadSettingsBar: View {
     @State private var confirmingFull = false
 
     @State private var picking = false
+    @Namespace private var growing
+    @MotionAllowed private var motion
 
     private var agent: AgentOption? { model.link(for: thread.id)?.agents.first { $0.key == thread.agent.key } }
     private var fullAccessAllowed: Bool { model.link(for: thread.id)?.fullAccessAllowed ?? false }
@@ -31,20 +33,25 @@ struct ThreadSettingsBar: View {
     var body: some View {
         // All three in the width, never cut off at the screen's edge: the words go from the
         // plan chip, then the access chip, before the row has to scroll.
-        ViewThatFits(in: .horizontal) {
-            row(words: 4)
-            row(words: 3)
-            row(words: 2)
-            row(words: 1)
-            row(words: 0)
-            ScrollView(.horizontal, showsIndicators: false) { row(words: 0) }
-                .scrollClipDisabled()
+        GlassEffectContainer(spacing: GlassLook.gap) {
+            ViewThatFits(in: .horizontal) {
+                row(words: 4)
+                row(words: 3)
+                row(words: 2)
+                row(words: 1)
+                row(words: 0)
+                ScrollView(.horizontal, showsIndicators: false) { row(words: 0) }
+                    .scrollClipDisabled()
+            }
         }
+        .animation(.glass(motion), value: plan)
+        .animation(.glass(motion), value: access)
+        .animation(.glass(motion), value: consult?.wrappedValue != nil)
         .onAppear { if Launch.sheet == "model" { picking = true } }
         .onChange(of: pickRequest) { picking = true }
         .onChange(of: consultRequest) { consulting = true }
         .sheet(isPresented: $consulting) {
-            if let consult { ConsultSheet(threadID: thread.id, consult: consult) }
+            if let consult { ConsultSheet(threadID: thread.id, consult: consult).grows(from: .consult, in: growing) }
         }
         .sheet(isPresented: $picking) {
             ModelPickerSheet(
@@ -78,6 +85,7 @@ struct ThreadSettingsBar: View {
                 plusFor: { model.plusFor($0, on: model.link(for: thread.id), starting: false) },
                 offers: model.plusOffers(on: model.link(for: thread.id), starting: false))
                 .showsPaywall()
+                .grows(from: .model, in: growing)
         }
 
     }
@@ -86,7 +94,7 @@ struct ThreadSettingsBar: View {
     /// shortened too ("Accept edits"), 1 the model's effort left out too, 0 the access chip an
     /// icon (the effort back).
     private func row(words: Int) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: GlassLook.gap) {
             modelChip(effort: words != 1)
             // A thread on this phone has no tools to gate or plan with.
             if model.link(for: thread.id)?.isPhone != true {
@@ -105,11 +113,13 @@ struct ThreadSettingsBar: View {
             picking = true
         } label: {
             chip {
-                ModelChipLabel(agentKey: thread.agent.key, agentLogo: thread.agent.logo, model: modelName, effort: effort ? thread.effort : nil)
+                ModelChipLabel(agentKey: thread.agent.key, agentLogo: thread.agent.logo, model: modelName,
+                               account: effort ? agent?.account : nil, effort: effort ? thread.effort : nil)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Model: \(modelName)\(thread.effort.map { ", effort \(Effort.label($0))" } ?? "")")
+        .growsSheet(.model, in: growing)
+        .accessibilityLabel("Model: \(modelName)\(agent?.account.map { ", account \($0)" } ?? "")\(thread.effort.map { ", effort \(Effort.label($0))" } ?? "")")
     }
 
     private func accessChip(label: String?) -> some View {
@@ -155,6 +165,7 @@ struct ThreadSettingsBar: View {
             }
         }
         .buttonStyle(.plain)
+        .growsSheet(.consult, in: growing)
         .accessibilityLabel(on ? "Consulting other models" : "Consult other models")
     }
 
@@ -181,5 +192,6 @@ struct ThreadSettingsBar: View {
             .frame(height: 30)
             .barText()
             .glassEffect(selected ? .regular.tint(Trek.foreground.opacity(0.12)).interactive() : .regular.interactive(), in: Capsule())
+            .glassRim(Capsule())
     }
 }

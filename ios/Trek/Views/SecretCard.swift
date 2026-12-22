@@ -37,7 +37,7 @@ struct SecretCard: View {
                 if !served {
                     line("\(machine) needs Trek \(SecretAsk.since) or later to take it from here.")
                     Button(action: stop) { Text("Stop the turn").frame(maxWidth: .infinity) }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.content)
                         .controlSize(.large)
                         .disabled(!connected)
                 } else if !encrypted {
@@ -131,7 +131,7 @@ struct SecretCard: View {
         .padding(.leading, 12)
         .padding(.trailing, 5)
         .frame(minHeight: 46)
-        .background(Trek.background.opacity(0.7), in: RoundedRectangle(cornerRadius: Trek.corner(10), style: .continuous))
+        .fieldGround(radius: 10)
         .overlay(RoundedRectangle(cornerRadius: Trek.corner(10), style: .continuous)
             .strokeBorder(typing ? Trek.accent.opacity(0.7) : Trek.foreground.opacity(0.12), lineWidth: 1))
         .id(fieldID)
@@ -224,11 +224,11 @@ struct SecretCard: View {
             Button(action: decline) {
                 Text("Don’t give it").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.content)
             .controlSize(.large)
             .disabled(sending || !connected)
             go()
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.contentProminent)
                 .tint(Trek.ember)
                 .controlSize(.large)
         }

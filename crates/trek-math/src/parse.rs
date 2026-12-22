@@ -189,8 +189,11 @@ enum MathFont {
 
 /// Parse `tex` (math mode).
 pub fn parse(tex: &str) -> Vec<Node> {
+    // A line's end is a space to TeX, after a backslash and in a name too. Words are drawn a line
+    // at a time, so none may hold one.
+    let tex = tex.replace(['\n', '\r'], " ");
     let mut p = Parser {
-        src: tex,
+        src: &tex,
         pos: 0,
         depth: 0,
         font: MathFont::Default,
@@ -1833,6 +1836,27 @@ mod tests {
         let _ = parse(&nested);
         let unbalanced = r"a}b";
         assert_eq!(syms(&parse(unbalanced)), "a}b");
+    }
+
+    #[test]
+    fn a_line_break_is_a_space_wherever_it_stands() {
+        let deep = "{".repeat(MAX_DEPTH + 1) + "a\nb";
+        for tex in [
+            "a \\\nb",
+            "\\text{a\\\nb}",
+            "\\ref{a\nb}",
+            "\\begin{a\nb}c\\end{a\nb}",
+            "\\text{a\r\nb}",
+            &deep,
+        ] {
+            let nodes = format!("{:?}", parse(tex));
+            assert!(
+                !nodes.contains(r"\n") && !nodes.contains(r"\r"),
+                "{tex:?}: {nodes}"
+            );
+        }
+        // `\` at a line's end is the space `\ ` is, not a name.
+        assert_eq!(parse("a\\\nb"), parse("a\\ b"));
     }
 
     #[test]

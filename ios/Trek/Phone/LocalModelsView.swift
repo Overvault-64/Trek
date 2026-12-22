@@ -12,7 +12,7 @@ struct LocalModelsView: View {
     @State private var searchFailed: String?
     /// The sizes of what was found, read as each row comes up; 0: it couldn't be read.
     @State private var hubSizes: [String: Int64] = [:]
-    @State private var connected = PhoneKeys.has(HuggingFace.id)
+    @State private var connected = PhoneAccount.of(HuggingFace.id).contains { !$0.ended }
     private var store: LocalModelStore { .shared }
     private let budget = LocalModels.memoryBudget
     /// Hugging Face's own page, opened from a model that needs an account.
@@ -38,10 +38,10 @@ struct LocalModelsView: View {
         .task(id: query) { await search() }
         .onAppear {
             store.refresh()
-            connected = PhoneKeys.has(HuggingFace.id)
+            connected = PhoneAccount.of(HuggingFace.id).contains { !$0.ended }
         }
-        .onReceive(NotificationCenter.default.publisher(for: PhoneKeys.changed)) { _ in connected = PhoneKeys.has(HuggingFace.id) }
-        .navigationDestination(item: $connecting) { ProviderKeyView(provider: $0, saved: PhoneKeys.has($0.id)) }
+        .onReceive(NotificationCenter.default.publisher(for: PhoneKeys.changed)) { _ in connected = PhoneAccount.of(HuggingFace.id).contains { !$0.ended } }
+        .navigationDestination(item: $connecting) { ServiceView(provider: $0) }
         .confirmationDialog(confirmDelete.map { "Delete \($0.name)?" } ?? "", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), titleVisibility: .visible) {
             if let m = confirmDelete {
                 Button("Delete \(LocalModels.size(store.sizes[m.id] ?? m.bytes))", role: .destructive) { store.delete(m) }

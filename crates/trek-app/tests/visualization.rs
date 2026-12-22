@@ -132,6 +132,69 @@ fn the_data_view_shows_the_values_as_a_table_and_back() {
     });
 }
 
+/// Where every element whose id starts with `prefix` is.
+fn places(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    prefix: &str,
+) -> Vec<gpui_kit::Bounds<gpui_kit::Pixels>> {
+    let ids = on_screen(trek, cx);
+    ids.iter()
+        .filter(|id| id.starts_with(prefix))
+        .filter_map(|id| trek.bounds(cx, gpui_kit::SharedString::from(id.clone())))
+        .collect()
+}
+
+#[test]
+fn small_tiles_stay_inside_the_treemap_and_are_named_under_it() {
+    run(async |cx| {
+        let trek = open(cx);
+        answered(
+            &trek,
+            cx,
+            "```trek-viz\n{\"version\":1,\"title\":\"Disk\",\"summary\":\"s\",\"type\":\"treemap\",\"items\":[{\"label\":\"target\",\"weight\":380},{\"label\":\"modules\",\"weight\":91},{\"label\":\"documents\",\"weight\":1},{\"label\":\"binaries\",\"weight\":0.5}]}\n```\n",
+        );
+        trek.render(cx);
+        let tiles = places(&trek, cx, "viz-tile-");
+        assert_eq!(tiles.len(), 4);
+        let keys = places(&trek, cx, "viz-tilekey-");
+        assert_eq!(keys.len(), 2, "the two too small for their names");
+        let lowest = tiles.iter().map(|b| b.bottom()).max().unwrap();
+        assert!(
+            keys.iter().all(|key| key.top() >= lowest),
+            "tiles end at {lowest:?}, the names start at {keys:?}"
+        );
+    });
+}
+
+#[test]
+fn stat_tiles_stand_in_even_rows() {
+    run(async |cx| {
+        let trek = open(cx);
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(560.), gpui_kit::px(900.)),
+        );
+        answered(
+            &trek,
+            cx,
+            "```trek-viz\n{\"version\":1,\"title\":\"Health\",\"summary\":\"s\",\"type\":\"stats\",\"tiles\":[{\"label\":\"a\",\"value\":\"1\"},{\"label\":\"b\",\"value\":\"2\"},{\"label\":\"c\",\"value\":\"3\"},{\"label\":\"d\",\"value\":\"4\"}]}\n```\n",
+        );
+        trek.render(cx);
+        let tiles = places(&trek, cx, "viz-stat-");
+        assert_eq!(tiles.len(), 4);
+        assert!(
+            tiles
+                .iter()
+                .all(|b| (b.size.width - tiles[0].size.width).abs() < gpui_kit::px(1.)),
+            "{tiles:?}"
+        );
+        // Four across, or two and two: never three and a stray.
+        let top = tiles.iter().filter(|b| b.top() == tiles[0].top()).count();
+        assert!(top == 4 || top == 2, "{tiles:?}");
+    });
+}
+
 #[test]
 fn a_narrow_window_still_draws_every_type() {
     run(async |cx| {

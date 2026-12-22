@@ -21,6 +21,9 @@ pub const RECHECK: Duration = Duration::from_secs(4);
 const WATCH_FOR: Duration = Duration::from_secs(20 * 60);
 /// How long after the terminal ended it's still asked (its last read is on its way).
 const AFTER_EXIT: Duration = Duration::from_secs(30);
+/// How long a sign-in handed to a terminal counts as open when its command isn't seen to end; then
+/// it can be opened again.
+pub const OPEN_FOR: Duration = Duration::from_secs(120);
 /// How long Settings keeps saying "Signed in".
 pub const SAID_FOR: Duration = Duration::from_secs(10 * 60);
 
@@ -32,6 +35,16 @@ pub struct LoginWatch {
     since: Instant,
     /// When the terminal ended, if it has.
     ended: Option<Instant>,
+}
+
+/// A sign-in that was handed to a terminal, from Settings, onboarding or a phone.
+#[derive(Debug)]
+pub(super) struct LoginOpened {
+    at: Instant,
+    /// What was last known of it: signed in or not, where it has been read, and whether it was
+    /// found ready.
+    signed_in: Option<bool>,
+    ready: bool,
 }
 
 /// An agent that's signed in now, after Trek opened its login terminal.
@@ -55,6 +68,82 @@ impl SignedIn {
 }
 
 impl Workspace {
+    /// The sign-in of `key` (an agent's, or an account's id) was handed to a terminal, from
+    /// Settings or from a phone: it counts as open for a while (`login_open`).
+    pub fn login_opened(&mut self, key: &str, cx: &mut gpui_kit::Context<Self>) {
+        let (signed_in, ready) = self.login_known(key);
+        self.logins_opened.insert(
+            key.to_string(),
+            LoginOpened {
+                at: Instant::now(),
+                signed_in,
+                ready,
+            },
+        );
+        cx.notify();
+        // Drawn again once it stops counting.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OPEN_FOR).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    /// Whether the sign-in of `key` was opened a moment ago and `command`, where it's given,
+    /// hasn't been seen to end since (`setup_ended`), however it ended.
+    pub fn login_open(&self, key: &str, command: Option<&str>) -> bool {
+        self.logins_opened.get(key).is_some_and(|opened| {
+            opened.at.elapsed() < OPEN_FOR
+                && command
+                    .and_then(|c| self.setup_ended.get(c.trim()))
+                    .is_none_or(|end| *end < opened.at)
+        })
+    }
+
+    /// The sign-in of `key` isn't waited on any more: it ended, or never opened. All of them
+    /// without one.
+    pub fn login_over(&mut self, key: Option<&str>) {
+        match key {
+            Some(key) => drop(self.logins_opened.remove(key)),
+            None => self.logins_opened.clear(),
+        }
+    }
+
+    /// Whether `key` (an agent's, or an account's id) is signed in, where that has been read, and
+    /// whether the agent was found ready.
+    fn login_known(&self, key: &str) -> (Option<bool>, bool) {
+        if let Some(status) = self.accounts.status.get(key) {
+            return (Some(status.logged_in || status.account.is_some()), false);
+        }
+        let ready = self
+            .agents
+            .iter()
+            .any(|a| a.agent.key() == key && a.availability == Availability::Ready);
+        (self.agent_signed_in(key), ready)
+    }
+
+    /// Forgets each opened sign-in once its agent or account is signed in, so that it can be
+    /// opened again if the login goes later. Looked at whenever the workspace changes: a scan, a
+    /// probe, a usage reading and a browser sign-in can each be the one to find it.
+    pub(super) fn forget_logins_that_worked(&mut self, cx: &mut gpui_kit::Context<Self>) {
+        cx.observe_self(|ws, _| {
+            let mut opened = std::mem::take(&mut ws.logins_opened);
+            opened.retain(|key, was| {
+                let (signed_in, ready) = ws.login_known(key);
+                let worked = match signed_in {
+                    Some(now) => now && was.signed_in != Some(true),
+                    // Not read since: being asked again isn't an answer, being found ready is.
+                    None => ready && !was.ready,
+                };
+                was.signed_in = signed_in.or(was.signed_in);
+                was.ready = ready;
+                !worked
+            });
+            ws.logins_opened = opened;
+        })
+        .detach();
+    }
+
     /// Whether the agent keyed `key` is signed in as far as Trek knows (the same reading as
     /// Settings › Agents' account line): `None` before it's been read.
     pub fn agent_signed_in(&self, key: &str) -> Option<bool> {
@@ -107,6 +196,8 @@ impl Workspace {
             cx.notify();
             return;
         }
+        // Open wherever it was started from: onboarding's counts too.
+        self.login_opened(&key, cx);
         let running = self.login_watch.contains_key(&key);
         self.login_watch.insert(
             key.clone(),

@@ -101,8 +101,8 @@ settings-general-follow-up = Nachrichten, während ein Agent arbeitet
 settings-general-follow-up-note = Lenken schiebt Ihre Nachricht beim nächsten Schritt des Agenten ein. Einreihen hält sie zurück, bis der Durchgang endet. ⌥↩ sendet eine Nachricht auf die andere Art.
 settings-general-steer = Lenken
 settings-general-queue = Einreihen
-settings-general-predict = Meine nächste Nachricht vorhersagen
-settings-general-predict-what = Grauer Text in der Eingabe errät aus den letzten Nachrichten des Threads, was Sie als Nächstes schreiben. Tab übernimmt ihn, { $word } ein Wort, Esc blendet ihn aus.
+settings-general-predict = Vorhersagen, was ich tippe
+settings-general-predict-what = Grauer Text in der Eingabe vervollständigt das Wort, das Sie gerade tippen, oder ergänzt einen Namen oder Befehl aus den letzten Nachrichten des Threads, und erscheint nur, wenn er wahrscheinlich stimmt. Tab übernimmt ihn, { $word } ein Wort, Esc blendet ihn aus.
 settings-general-predict-on-device = Apples Modell auf dem Gerät schreibt ihn, also verlässt nichts { -this-computer(case: "acc") }, und es kostet nichts.
 settings-general-predict-local = { $model } schreibt ihn, bereitgestellt von { $server } auf { -this-computer(case: "dat") }, also verlässt nichts das Gerät.
 settings-general-predict-remote = { $model } schreibt ihn, bereitgestellt von { $server } unter { $at }. Das ist nicht { -this-computer }: Ist dies an, gehen die letzten Nachrichten des Threads und was Sie tippen an { $at }.
@@ -174,7 +174,7 @@ settings-general-delete-all = Alle Trek-Daten löschen
 settings-general-delete-all-note = Threads, Einstellungen, Notizen, Schlüssel, Kopplungen, Protokolle und alles andere, was Trek auf diesem Computer speichert; danach wird Trek beendet. Ihre Projekte und deren Dateien bleiben. Bevor etwas gelöscht wird, zeigt Trek, was gelöscht wird und was bleibt.
 settings-general-delete-all-button = Alle Trek-Daten löschen …
 
-## Warum die Vorhersage aus ist (Allgemein › Meine nächste Nachricht vorhersagen)
+## Warum die Vorhersage aus ist (Allgemein › Vorhersagen, was ich tippe)
 
 predict-why-looking = Apples Modell auf dem Gerät wird gesucht.
 predict-why-off = Apple Intelligence ist aus: Schalten Sie es in Systemeinstellungen › Apple Intelligence & Siri ein.

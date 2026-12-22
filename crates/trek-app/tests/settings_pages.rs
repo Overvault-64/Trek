@@ -219,6 +219,40 @@ fn scroll_settings(trek: &Trek, cx: &mut TestAppContext, by: f32) {
     trek.render(cx);
 }
 
+/// No two of the page's hairlines meet: where one list of rows follows another, there's one line
+/// between them, as between any two rows.
+fn lines_stand_apart(trek: &Trek, cx: &mut TestAppContext, place: &str) {
+    let page = trek.bounds(cx, "settings-content").expect("the page");
+    let mut lines: Vec<f32> = trek.window(cx, |window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .iter()
+            // A row's or a list's line: not a card's border (it has sides) or the window's own.
+            .filter(|q| {
+                let (wide, page) = (q.bounds.size.width.0 / scale, f32::from(page.size.width));
+                q.border_widths.left.0 == 0. && wide > page / 2. && wide < page - 8.
+            })
+            .flat_map(|q| {
+                let (top, bottom) = (q.bounds.top().0 / scale, q.bounds.bottom().0 / scale);
+                let above = (q.border_widths.top.0 > 0.).then_some(top);
+                // By its upper edge, as the other is.
+                let below = q.border_widths.bottom.0 / scale;
+                let below = (below > 0.).then_some(bottom - below);
+                above.into_iter().chain(below)
+            })
+            .collect()
+    });
+    lines.sort_by(f32::total_cmp);
+    // A border with nothing inside it is painted in strips, each with the whole one's bounds.
+    lines.dedup();
+    assert!(lines.len() > 2, "{place}: the rows' lines are on show");
+    for pair in lines.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(gap > 3., "{place}: two lines {gap} apart, of {lines:?}");
+    }
+}
+
 #[test]
 fn the_pairing_codes_fingerprint_stays_inside_its_card() {
     run(async |cx| {
@@ -305,7 +339,9 @@ fn an_iphones_updates_come_from_the_app_store_unless_this_mac_builds_them() {
             ws.navigate(Route::Settings(SettingsPage::Mobile), cx)
         });
         trek.render(cx);
+        lines_stand_apart(&trek, cx, "at the top");
         scroll_settings(&trek, cx, 2000.);
+        lines_stand_apart(&trek, cx, "at the end");
         assert!(trek.visible(cx, "mobile-app-store"));
         assert!(!trek.visible(cx, "mobile-update-phone"));
 
@@ -317,6 +353,7 @@ fn an_iphones_updates_come_from_the_app_store_unless_this_mac_builds_them() {
         let here = cfg!(target_os = "macos");
         assert_eq!(trek.visible(cx, "mobile-update-phone"), here);
         assert_eq!(trek.visible(cx, "mobile-app-store"), !here);
+        lines_stand_apart(&trek, cx, "with the phone built here");
 
         // The updater's own word that the phone's app is the store's.
         std::fs::write(dir.join("store"), "").unwrap();

@@ -354,7 +354,7 @@ private struct EmptyTrekCard: View {
             Button(action: newThread) {
                 Label("New thread", systemImage: "plus").fontWeight(.semibold).foregroundStyle(Trek.background)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.contentProminent)
             .tint(Trek.foreground)
         }
         .card(padding: 18)

@@ -1,4 +1,4 @@
-# The ground worker: Apple's apps, calendars and school feeds
+# The owner's day: Apple's apps, and calendars by their address
 
 A role on the bot staff (`.agents/skills/verify-trek/references/features/bots.md`, "Staff"). A
 bot can be given the owner's contacts, calendars, reminders, school deadlines, and a way to send a
@@ -34,7 +34,7 @@ agent ── trek-mcp remote trek-calendar ──▶ Trek ──▶ Trek Bots.ap
   helper the request it captured before the card went up. Nothing is re-read from the agent.
 - **The helper**, `Trek.app/Contents/Helpers/Trek Bots.app`, holds the macOS permissions. Trek
   starts it for one request and it exits when it has answered, so it uses no memory between calls.
-- **School feeds** are fetched by Trek itself, on every system. No helper, no permission.
+- **Calendar feeds** are fetched by Trek itself, on every system. No helper, no permission.
 
 ### Why a separate helper
 
@@ -101,7 +101,10 @@ A Google account is often in Apple's Calendar too. When a bot has both, that acc
 twice. When Trek can't tell whose account a Google or Outlook calendar in Apple's Calendar is, it's
 left out.
 
-## School
+## Calendar feeds
+
+**Calendar feeds** in a bot's Access (`trek-school`): a class's, a club's, any calendar with an
+address. The rules below were written for a school's, which has the most to lose.
 
 The owner pastes the calendar address their school's system gives out. It usually has a token in
 it, so it's kept in the Keychain, never shown to the bot. Trek fetches it over HTTPS, read-only,

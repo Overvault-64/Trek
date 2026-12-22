@@ -326,15 +326,25 @@ macos = "yes"
 windows = "yes"
 linux = "no"
 live = ["dictate-demo the chain rule", "wait 300", "count voice-row 1", "count voice-confirm 1", "click voice-cancel"]
-how = { macos = "AVAudioEngine into Apple's Speech framework (on the device when it can).", windows = "On the PC: Whisper (whisper.cpp, the multilingual base model) over the default microphone as WASAPI records it, resampled to 16 kHz; the words are decoded about once a second as they come and once more after ✓. The model (141 MB) downloads from Hugging Face the first time the mic is clicked, with its progress in the voice row, resumed if interrupted and checked against its SHA-256; Settings › General › Dictation removes it. A muted or switched-off microphone, being offline and a full disk are said in words. A packaged Trek uses Windows' own online recognizer (Windows.Media.SpeechRecognition) instead, which Windows answers only with package identity; Win+H only where neither can run (a processor without AVX2), and the mic says so." }
+how = { macos = "macOS 26 and later: Apple's two on-device recognizers together, in a helper beside Trek (`trek-dictate-helper`): one shows words as they're said and is told the project's names, the other writes the final text. Before that, or where they can't run: Apple's older recognizer, which is told the names too. \"Send it\" sends after a finished sentence and a pause on macOS 26 and later, and before that only as the whole take.", windows = "On the PC: Whisper (whisper.cpp, the multilingual base model) over the default microphone as WASAPI records it, resampled to 16 kHz; the words are decoded about once a second as they come and once more after ✓. The model (141 MB) downloads from Hugging Face the first time the mic is clicked, with its progress in the voice row, resumed if interrupted and checked against its SHA-256; Settings › General › Dictation removes it. A muted or switched-off microphone, being offline and a full disk are said in words. A packaged Trek uses Windows' own online recognizer (Windows.Media.SpeechRecognition) instead, which Windows answers only with package identity; Win+H only where neither can run (a processor without AVX2), and the mic says so. \"Send it\" sends only as the whole take: Whisper doesn't say where the pauses were." }
 note = "Checked on a Windows 11 PC (i7-13700H): \"Trek can now take dictation on Windows\" from Windows' speech synthesizer comes back word for word through the engine's own passes (the test runs where the model is downloaded; the last pass takes 0.9 s over 3.6 s of speech). The isolated app downloaded the model on the first click of the mic with its progress in the voice row, opened the microphone (48 kHz stereo, resampled), put a recording's words in the composer, and Settings removed the model. A sentence played through the same laptop's speakers isn't heard at all (its Intel Smart Sound microphone array cancels the PC's own output and the room's noise), so a person tested it: speaking into the PC's microphone in the isolated app, their words (\"Hello? … Can you hear me?\") went into the composer as typed text after ✓, the model loaded in 0.12 s, and a second take ended with ✕ added nothing. Whisper is slower than Apple's on-device recognizer: the first words show a second or two after speaking starts. The model is kept in %LOCALAPPDATA% (not the roaming profile). Whisper left to itself writes some takes plainly, all lowercase without stops (a slow \"Use the chain rule to find the derivative of sine of x squared.\" came back as \"use the chain rule … squared\"): a take's last pass that comes back so is decoded again after a punctuated prompt, and an English take goes in with a capital and a closing stop, as the Mac's does. Only the last pass is prompted: given to every pass, the prompt changed takes that were right (\"Hello? Hello?\" lost its stops). The quick passes over the first words as they come went round and round on that sentence (\"Use the chain rule to use the chain rule to …\"), prompt or none, and a take over 20 s can settle such a pass into its text: a pass that hears more words than anyone says in its time is dropped. whisper.cpp's language guess includes Cantonese, which the base model doesn't have (its chance is the translate token's): a quick pass guessed it for plain English, and the take was decoded as Cantonese; that guess is no guess now. Linux: no mic button: no speech recognizer there yet. Windows' whisper model would run, but the recording would need Linux's own audio input (PipeWire or ALSA)."
-code = ["crates/trek-dictate/src/lib.rs", "crates/trek-dictate/src/windows/mod.rs", "crates/trek-dictate/src/windows/local.rs", "crates/trek-dictate/src/windows/model.rs", "crates/trek-app/src/composer.rs", "crates/trek-app/src/composer/voice.rs", "crates/trek-dictate/src/windows/hints.rs"]
-tests = ["crates/trek-dictate/src/windows/logic.rs", "crates/trek-dictate/src/windows/local.rs", "crates/trek-dictate/src/windows/model.rs", "crates/trek-dictate/src/windows/transcript.rs", "crates/trek-dictate/src/windows/audio.rs", "crates/trek-app/tests/composer.rs", "crates/trek-dictate/examples/winrt_probe.rs"]
+code = ["crates/trek-dictate/src/lib.rs", "crates/trek-dictate/src/listen.rs", "crates/trek-dictate/helper/main.swift", "crates/trek-dictate/src/fuse.rs", "crates/trek-dictate/src/written.rs", "crates/trek-dictate/src/names.rs", "crates/trek-dictate/src/windows/mod.rs", "crates/trek-dictate/src/windows/local.rs", "crates/trek-dictate/src/windows/model.rs", "crates/trek-app/src/composer.rs", "crates/trek-app/src/composer/voice.rs", "crates/trek-dictate/src/windows/hints.rs"]
+tests = ["crates/trek-dictate/src/written.rs", "crates/trek-dictate/src/fuse.rs", "crates/trek-dictate/src/listen.rs", "crates/trek-dictate/src/names.rs", "crates/trek-dictate/src/windows/logic.rs", "crates/trek-dictate/src/windows/local.rs", "crates/trek-dictate/src/windows/model.rs", "crates/trek-dictate/src/windows/transcript.rs", "crates/trek-dictate/src/windows/audio.rs", "crates/trek-app/tests/composer.rs", "crates/trek-dictate/examples/winrt_probe.rs", "crates/trek-dictate/examples/dictate_bench.rs"]
 
 [[feature.promise]]
 what = "A take comes back written, with capitals and full stops"
 windows = "crates/trek-dictate/src/windows/local.rs::a_take_comes_back_written_with_capitals_and_stops"
-untested = { macos = "Apple's recognizer is asked to punctuate (setAddsPunctuation, crates/trek-dictate/src/lib.rs); no test drives Speech, which asks the user's permission first." }
+untested = { macos = "Apple's recognizers punctuate by themselves; no test drives them, as that would ask for the user's permission. What Trek does with their text is tested (crates/trek-dictate/src/written.rs)." }
+
+[[feature.promise]]
+what = "Hesitation goes, a correction replaces what it corrects, and nothing is added"
+macos = "crates/trek-dictate/src/written.rs::hesitation_goes_and_meaning_stays"
+windows = "crates/trek-dictate/src/written.rs::hesitation_goes_and_meaning_stays"
+
+[[feature.promise]]
+what = "One undo brings back the words as they were heard"
+macos = "crates/trek-app/tests/composer.rs::undo_brings_back_the_words_as_they_were_heard"
+windows = "crates/trek-app/tests/composer.rs::undo_brings_back_the_words_as_they_were_heard"
 
 [[feature]]
 id = "study-talk"
@@ -588,15 +598,15 @@ tests = ["crates/trek-app/src/image_preview.rs"]
 [[feature]]
 id = "predicted-next-message"
 area = "Composer"
-what = "Grey text in the prompt predicts the next message, and Tab takes it"
+what = "Grey text in the prompt finishes the word being typed, or adds a name or a command the thread already has, and Tab takes it"
 macos = "yes"
 windows = "partial"
 linux = "partial"
-live = ["predict stand-in then run the tests", "route project:{project}", "pace 0", "send Show a short answer", "wait idle 30000", "wait 1500", "count prediction 1", "predict shows then run the tests", "key tab", "wait 300", "count prediction 0", "predict wrote then run the tests", "key cmd-a backspace", "wait 300", "predict off"]
+live = ["predict stand-in", "route project:{project}", "pace 0", "send Show a short answer", "wait idle 30000", "wait 1500", "count prediction 0", "type now keep zipp", "wait 1500", "count prediction 1", "predict shows ing", "key tab", "wait 300", "count prediction 0", "predict wrote now keep zipping", "key cmd-a backspace", "wait 300", "predict off"]
 how = { macos = "Apple's on-device model (FoundationModels: macOS 26 or later with Apple Intelligence on) writes it, asked through a small helper in the app bundle (crates/trek-predict/helper/main.swift), so nothing leaves the Mac and it's on by default. Without it, a model that Ollama, LM Studio or llama.cpp serves on the Mac, once turned on in Settings › General.", windows = "A model that Ollama, LM Studio or llama.cpp serves on the PC, once turned on in Settings › General; the next-word key that takes a word is Ctrl+→." }
-note = "With nothing typed and the agent's turn over, a whole next message; after a pause in typing, the rest of the sentence. Tab takes it, the next-word key a word, Esc puts it away, typing what it says keeps it. It's written from the thread's last six messages, with secrets cut as everywhere else, and a message with a secret typed in it isn't sent to the model at all. Never a hosted service: a model server's models that run elsewhere (Ollama's -cloud ones) are left out, and Settings says where a server answers when that isn't this computer; turning it on is a yes to that model and address alone. Windows and Linux: no model comes with the system that Trek can ask, so it's off until a model server runs and the user turns it on, and Settings › General says so; Windows' own on-device model (Phi Silica, on Copilot+ PCs) would make it on by default there. The iPhone app and the web remote don't have it: a phone has no Tab key, so there it would be a suggestion to tap above the keyboard (the phone has Apple's model already, PhoneProviders.swift), and the web remote would need the computer to write predictions and send them over the phone protocol as the user types."
-code = ["crates/trek-predict/src/lib.rs", "crates/trek-predict/src/prompt.rs", "crates/trek-predict/src/tidy.rs", "crates/trek-predict/src/apple.rs", "crates/trek-predict/src/local.rs", "crates/trek-predict/helper/main.swift", "crates/trek-app/src/composer/predict.rs", "crates/trek-app/src/workspace/predicting.rs", "crates/trek-app/src/settings_view/pages.rs"]
-tests = ["crates/trek-app/tests/composer.rs", "crates/trek-predict/src/prompt.rs", "crates/trek-predict/src/tidy.rs", "crates/trek-predict/src/apple.rs", "crates/trek-predict/src/local.rs"]
+note = "After a pause in typing, and only where it's likely right: the end of the word being typed when one word of the thread's last six messages (or of the message so far) starts that way, else as the model finishes it; after a space, a name, a path or a command (and up to two words more) that followed the last four words typed where the thread has them, and nothing else. Nothing for an empty prompt. Replayed over real messages (December 2026), the old whole-sentence guesses were right in full fewer than one time in a hundred; these are right about six times in seven. Tab takes it, the next-word key a word, Esc puts it away, typing what it says keeps it. The model gets the thread's last six messages, with secrets cut as everywhere else, and a message with a secret typed in it isn't sent to the model at all. Never a hosted service: a model server's models that run elsewhere (Ollama's -cloud ones) are left out, and Settings says where a server answers when that isn't this computer; turning it on is a yes to that model and address alone. Windows and Linux: no model comes with the system that Trek can ask, so it's off until a model server runs and the user turns it on, and Settings › General says so; Windows' own on-device model (Phi Silica, on Copilot+ PCs) would make it on by default there. The iPhone app and the web remote don't have it: a phone has no Tab key, so there it would be a suggestion to tap above the keyboard (the phone has Apple's model already, PhoneProviders.swift), and the web remote would need the computer to write predictions and send them over the phone protocol as the user types."
+code = ["crates/trek-predict/src/lib.rs", "crates/trek-predict/src/nearby.rs", "crates/trek-predict/src/prompt.rs", "crates/trek-predict/src/tidy.rs", "crates/trek-predict/src/apple.rs", "crates/trek-predict/src/local.rs", "crates/trek-predict/helper/main.swift", "crates/trek-predict/examples/predict_eval.rs", "crates/trek-app/src/composer/predict.rs", "crates/trek-app/src/workspace/predicting.rs", "crates/trek-app/src/settings_view/pages.rs"]
+tests = ["crates/trek-app/tests/composer.rs", "crates/trek-predict/src/nearby.rs", "crates/trek-predict/src/prompt.rs", "crates/trek-predict/src/tidy.rs", "crates/trek-predict/src/apple.rs", "crates/trek-predict/src/local.rs"]
 
 [[feature]]
 id = "sub-agents-in-thread"
@@ -1747,7 +1757,7 @@ windows = "yes"
 linux = "yes"
 live_skip = "The isolated app paired with itself has the thread as its own too, so an element count can't tell the copy that was fetched from the file at home; tests/machines/components.rs reads both and says which each picture came from."
 how = { macos = "The machine's items become the rows the same things have here (`map_items`), and their files are asked of it (`attachment`, `media`) into a folder of this launch's in the cache.", windows = "The same code: a path of a Mac's is never looked for on a PC, or a PC's on a Mac, and a fetched file's name leaves out what Windows can't have in one (its devices' names, `:`)." }
-note = "New in 0.4.83 on the side that shows the thread; the machine may be older, and what it doesn't send is left out or said in words (docs/MULTI-MACHINE.md). Shared code, tested on both CIs against loopback and scripted machines. Not yet seen between two real computers."
+note = "New in 0.4.84 on the side that shows the thread; the machine may be older, and what it doesn't send is left out or said in words (docs/MULTI-MACHINE.md). Shared code, tested on both CIs against loopback and scripted machines. Not yet seen between two real computers."
 code = ["crates/trek-app/src/machines.rs", "crates/trek-app/src/machines/parts.rs", "crates/trek-app/src/machines/media.rs", "crates/trek-app/src/there.rs", "crates/trek-app/src/remote/media.rs"]
 tests = ["crates/trek-app/tests/machines.rs", "crates/trek-app/tests/machines/components.rs", "crates/trek-app/src/machines/media.rs", "crates/trek-app/src/there.rs"]
 
@@ -2152,6 +2162,19 @@ how = { macos = "The page comes back to a port of the phone's own; what came is 
 note = "New feature `phone_sign_in`: with an older Trek the phone says to finish on the computer, as it did. Not over an unencrypted link, not from the web remote (a page can't listen on a port), never by Muse."
 code = ["crates/trek-remote/src/protocol/phone_sign_in.rs", "crates/trek-app/src/workspace/mcp_phone.rs", "crates/trek-agents/src/mcp_oauth.rs", "ios/Trek/Model/ConnectionSignIn.swift", "ios/Trek/Phone/LoopbackSignIn.swift"]
 tests = ["crates/trek-app/tests/google_accounts.rs", "crates/trek-agents/src/mcp_oauth.rs", "crates/trek-remote/tests/tls.rs", "crates/trek-remote/src/muse_policy/tests.rs", "ios/TrekTests/ConnectionSignInTests.swift"]
+
+[[feature]]
+id = "agent-sign-in-from-phone"
+area = "Agents"
+what = "Starting an agent's own sign-in (Claude Code, Antigravity, Grok, GitHub Copilot, Cursor) from the iPhone or iPad: the page or terminal opens on this computer, the person finishes it here, and the phone sees the agent once it's signed in"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route settings:agents", "wait 300", "reveal check-agent-updates", "count check-agent-updates 1"]
+how = { macos = "What Settings › Agents › Sign in does, asked for from a phone. The live check only opens the page it matches: asking needs a phone (docs/MOBILE.md).", windows = "The same code; not tried with a phone and a PC.", linux = "The same code; not tried with a phone and a Linux computer." }
+note = "New feature `agent_sign_in`: with an older Trek the phone says where to sign in on the computer. No code, address or token is sent to the phone, and Muse can't ask for it."
+code = ["crates/trek-app/src/remote/agent_sign_in.rs", "crates/trek-remote/src/protocol.rs", "ios/Trek/Phone/ComputerPlans.swift"]
+tests = ["crates/trek-app/src/remote/agent_sign_in.rs", "crates/trek-remote/src/muse_policy/tests.rs", "crates/trek-remote/tests/protocol.rs", "ios/TrekTests/PhoneAccountsTests.swift"]
 
 [[feature]]
 id = "paper"
@@ -2872,7 +2895,7 @@ linux = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_chang
 [[feature]]
 id = "staff-digest"
 area = "Notes"
-what = "The staff's product digest: on a schedule Trek reads the owner's Sentry, App Store Connect and GitHub through their connections, with reading calls only, takes out private details by rule and gives a short text to the bot with the role Marketing & R&D, after the owner's OK when that's a routine outside Trek. Posts that bot drafts wait over the requests with Copy and a button that opens the place; Trek posts none"
+what = "The staff's product digest: on a schedule Trek reads the owner's Sentry, App Store Connect and GitHub through their connections, with reading calls only, takes out private details by rule and gives a short text to the bot with the role Product digest, after the owner's OK when that's a routine outside Trek. Posts that bot drafts wait over the requests with Copy and a button that opens the place; Trek posts none"
 macos = "yes"
 windows = "yes"
 linux = "yes"
@@ -3239,7 +3262,7 @@ macos = "yes"
 windows = "n/a"
 linux = "n/a"
 live_macos = ["route bots", "wait 300", "bots demo", "wait 600", "bots day demo", "wait 800", "click bot-header", "wait 400", "reveal-in bot-settings bot-day-list", "count bot-day-row* 5", "count bot-day-needs* 0", "bots day ask", "wait 500", "reveal-in bot-settings bot-day-allow#3", "count bot-day-allow* 3+", "bots day no", "wait 500", "count bot-day-allow* 0", "reveal-in bot-settings bot-day-settings#3", "count bot-day-settings* 3+", "bots day unsigned", "wait 500", "reveal-in bot-settings bot-day-unsigned", "count bot-day-unsigned 1", "count bot-day-settings* 0", "bots day yes", "wait 500", "count bot-day-needs* 0", "click bot-settings-close", "wait 300", "bots day text", "wait permission 10000", "bots day sent 0", "approve", "wait 800", "bots day sent 1", "bots day event", "wait permission 10000", "deny", "wait 500", "bots day sent 1", "bots day clear", "wait 300"]
-how = { macos = "A helper of Trek's own inside its bundle, Trek Bots.app (crates/trek-apple), holds macOS's permissions, so no agent's command has them: it does one thing and quits, answers only a signed Trek, and macOS's prompts name Trek Bots. EventKit, the Contacts framework, and one Apple event to Messages. A copy of Trek that isn't signed says so instead of the switches.", windows = "Contacts, Calendar, Reminders and Messages are the Mac's apps: their switches aren't there. A Google or Outlook calendar is given to a bot under Connections, and school calendars work." }
+how = { macos = "A helper of Trek's own inside its bundle, Trek Bots.app (crates/trek-apple), holds macOS's permissions, so no agent's command has them: it does one thing and quits, answers only a signed Trek, and macOS's prompts name Trek Bots. EventKit, the Contacts framework, and one Apple event to Messages. A copy of Trek that isn't signed says so instead of the switches.", windows = "Contacts, Calendar, Reminders and Messages are the Mac's apps: their switches aren't there. A Google or Outlook calendar is given to a bot under Connections, and calendar feeds work." }
 note = "The isolated app and every test use a stand-in store (`trek_apple::stand_in`), never the Mac's own. A calendar account the bot has a Google or Outlook connection for is left out of Apple's, so each is reached one way."
 code = ["crates/trek-apple/src/lib.rs", "crates/trek-apple/src/main.rs", "crates/trek-core/src/ground.rs", "crates/trek-core/src/ground/elsewhere.rs", "crates/trek-core/src/permission_rules/own_apps.rs", "crates/trek-app/src/apple.rs", "crates/trek-app/src/workspace/ground.rs", "crates/trek-app/src/bots/ground.rs", "crates/trek-mcp/src/computer.rs"]
 tests = ["crates/trek-app/tests/bot_ground.rs", "crates/trek-core/src/ground/tests.rs", "crates/trek-core/src/permission_rules/own_apps.rs", "crates/trek-mcp/src/filter.rs"]
@@ -3275,7 +3298,7 @@ macos = "crates/trek-core/src/permission_rules/own_apps.rs::a_bots_command_never
 [[feature]]
 id = "bot-school"
 area = "Notes"
-what = "A Trek bot can be given school: the owner adds the calendar and assignment addresses their school gives them, the bot lists what's due and when classes are, and Trek reminds the owner a week, two days and the evening before something is due. The addresses are read only and stay in the keychain, and no bot does or hands in graded work"
+what = "A Trek bot can read calendars by their address (a class's, a club's): the owner adds each one, the bot lists what's due and what's on, and Trek reminds the owner a week, two days and the evening before something is due. The addresses are read only and stay in the keychain, and no bot does or hands in graded work"
 macos = "yes"
 windows = "yes"
 linux = "yes"
@@ -3285,13 +3308,13 @@ code = ["crates/trek-core/src/ground/feeds.rs", "crates/trek-core/src/ground/ics
 tests = ["crates/trek-app/tests/bot_ground.rs", "crates/trek-core/src/ground/feeds.rs", "crates/trek-core/src/ground/ics.rs"]
 
 [[feature.promise]]
-what = "A school calendar is read quoted, its address is never shown to the bot, and what's due is said once"
+what = "A calendar given by its address is read quoted, its address is never shown to the bot, and what's due is said once"
 macos = "crates/trek-app/tests/bot_ground.rs::a_school_calendar_is_read_quoted_and_reminds_once"
 windows = "crates/trek-app/tests/bot_ground.rs::a_school_calendar_is_read_quoted_and_reminds_once"
 linux = "crates/trek-app/tests/bot_ground.rs::a_school_calendar_is_read_quoted_and_reminds_once"
 
 [[feature.promise]]
-what = "Where Apple's apps can't be reached, only school is offered"
+what = "Where Apple's apps can't be reached, only calendar feeds are offered"
 macos = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
 windows = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
 linux = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
@@ -3365,7 +3388,7 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["route bots", "wait 300", "bots demo", "wait 600", "bots events demo", "wait 1500", "click bot-header", "wait 400", "reveal-in bot-settings bot-events", "count bot-event-on* 2+", "count bot-event-project 1", "count bot-event-mailbox 1", "count bot-event-rule 1", "count bot-event-names 1", "reveal-in bot-settings bot-events-most", "count bot-events-most 1", "bots events started 0", "bots events happen", "wait 2500", "bots events started 1", "bots events happen", "wait 1000", "bots events started 1", "reveal-in bot-settings bot-events-last", "count bot-events-last 1", "click bot-settings-close", "wait idle 10000", "bots events clear", "wait 300"]
-how = { macos = "Deadlines and clashes are read from Apple's Calendar and Reminders, as macOS allows, and from school feeds.", windows = "Deadlines and clashes are read from school feeds: Apple's Calendar and Reminders aren't there.", linux = "Deadlines and clashes are read from school feeds: Apple's Calendar and Reminders aren't there." }
+how = { macos = "Deadlines and clashes are read from Apple's Calendar and Reminders, as macOS allows, and from calendar feeds.", windows = "Deadlines and clashes are read from calendar feeds: Apple's Calendar and Reminders aren't there.", linux = "Deadlines and clashes are read from calendar feeds: Apple's Calendar and Reminders aren't there." }
 note = "The isolated app and every test use an invented Sentry, inbox, calendar and feed."
 code = ["crates/trek-core/src/bots/events.rs", "crates/trek-app/src/workspace/bot_events.rs", "crates/trek-app/src/bots/events.rs"]
 tests = ["crates/trek-core/src/bots/events.rs", "crates/trek-app/src/bots/events.rs", "crates/trek-app/tests/bot_events.rs"]

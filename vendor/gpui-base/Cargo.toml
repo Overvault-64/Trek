@@ -144,40 +144,18 @@ package = "gpui-pre-sum-tree"
 [dependencies.tracing]
 version = "0.1.41"
 
+# Trek: a panic in the Markdown parser is caught, and is no crash (`format/markdown.rs`).
+[dependencies.trek-caught]
+path = "../../crates/trek-caught"
+
 [dependencies.unicode-segmentation]
 version = "1.12.0"
 
 [dependencies.web-time]
 version = "1"
 
-[dev-dependencies.criterion]
-version = "0.5"
-
-[dev-dependencies.gpui]
-version = "=0.3.7"
-features = [
-    "test-support",
-    "bench-support",
-]
-package = "gpui-pre"
-
-[dev-dependencies.gpui_platform]
-version = "=0.3.7"
-features = [
-    "font-kit",
-    "x11",
-    "wayland",
-    "runtime_shaders",
-    "bench-support",
-]
-package = "gpui-pre-platform"
-
-[dev-dependencies.indoc]
-version = "2"
-
-[dev-dependencies.reqwest_client]
-version = "=0.3.7"
-package = "gpui-pre-reqwest-client"
+# Trek: no dev-dependencies. Cargo refuses to test a crate outside the workspace that has any, and
+# CI runs this one's tests, which need none.
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies.smol]
 version = "2"

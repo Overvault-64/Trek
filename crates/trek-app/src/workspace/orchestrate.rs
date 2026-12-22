@@ -589,7 +589,7 @@ impl Workspace {
                         .update(cx, |b, cx| b.record(&thread, &call.params, picture, cx));
                     Ok(json!({}))
                 }
-                "list_models" => Ok(self.list_models(&call.thread)),
+                "list_models" => self.list_models(&call.thread, &call.params),
                 "delegate_task" => match self.delegate(&call.thread, &call.params, cx) {
                     Ok(child) if call.params.get("wait").and_then(Value::as_bool) == Some(true) => {
                         if let Some(d) = self.delegations.get_mut(&child) {
@@ -654,23 +654,62 @@ impl Workspace {
 
     /// What `list_models` answers: every agent the user can pick in Trek right now, with its
     /// models and efforts, and where the caller stands among sub-agents.
-    pub fn list_models(&self, caller: &str) -> Value {
+    /// An agent with hundreds shows the first few, unless `asked` for it (`agent`) or for some of
+    /// them (`find`).
+    pub fn list_models(&self, caller: &str, asked: &Value) -> Result<Value, String> {
+        let said = |k: &str| {
+            (asked.get(k).and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+        let (only, find) = (said("agent"), said("find"));
         let ready = self.ready_agents();
         let cwd = self.thread(caller).and_then(|t| t.cwd.clone());
         // Google's agents on a personal plan aren't on offer: only the user may drive them.
         let (ready, held): (Vec<AgentId>, Vec<AgentId>) = ready
             .into_iter()
             .partition(|a| !google::personal(a, cwd.as_deref()));
+        // Any name delegate_task takes.
+        let only = match only {
+            Some(name) => {
+                let agent = self.resolve_agent(Some(name), &AgentId::ClaudeCode)?;
+                google::check(&agent, cwd.as_deref(), Driver::SubAgent)?;
+                Some(agent)
+            }
+            None => None,
+        };
         let agents: Vec<Value> = ready
             .iter()
-            .map(|a| {
+            .filter(|a| only.as_ref().is_none_or(|o| *a == o))
+            .filter_map(|a| {
                 let models = self.models_for(a);
-                json!({
+                let default = crate::composer::default_model(&models).map(|m| m.id.clone());
+                let (shown, more) =
+                    orch::models_shown(&models, default.as_deref(), find, only.is_some());
+                if find.is_some() && shown.is_empty() {
+                    return None;
+                }
+                let shown: Vec<Value> = shown
+                    .iter()
+                    .map(|m| {
+                        let mut v = json!({ "id": m.id, "name": m.name });
+                        if !m.efforts.is_empty() {
+                            v["efforts"] =
+                                json!(m.efforts.iter().map(|e| e.as_str()).collect::<Vec<_>>());
+                        }
+                        v
+                    })
+                    .collect();
+                let mut v = json!({
                     "agent": a.key(),
                     "name": a.display_name(),
-                    "default_model": crate::composer::default_model(&models).map(|m| m.id.clone()),
-                    "models": models.iter().map(|m| json!({ "id": m.id, "name": m.name, "efforts": m.efforts.iter().map(|e| e.as_str()).collect::<Vec<_>>() })).collect::<Vec<_>>(),
-                })
+                    "default_model": default,
+                    "models": shown,
+                });
+                if more > 0 {
+                    v["more"] = json!(more);
+                }
+                Some(v)
             })
             .collect();
         let me = self.thread(caller);
@@ -679,7 +718,7 @@ impl Workspace {
             .iter()
             .map(|a| json!({ "agent": a.key(), "name": a.display_name(), "why": google::refusal(&a.display_name(), Driver::SubAgent) }))
             .collect();
-        json!({
+        Ok(json!({
             "agents": agents,
             "not_offered": not_offered,
             "you": { "agent": me.map(|t| t.agent.key()), "model": me.and_then(|t| t.model.clone()), "effort": me.map(|t| t.effort.as_str()) },
@@ -690,7 +729,7 @@ impl Workspace {
                 "running": self.running_children(caller).len(),
                 "max_running": MAX_RUNNING,
             },
-        })
+        }))
     }
 
     /// How long a call from `caller`'s agent can wait on a sub-agent before its client gives up.
@@ -898,12 +937,18 @@ impl Workspace {
                     .map(|i| i.id.clone())
                     .or_else(|| models.is_empty().then(|| m.to_string()))
                     .ok_or_else(|| {
-                        let list: Vec<String> = models
+                        let (near, more) = orch::models_near(&models, m);
+                        let list: Vec<String> = near
                             .iter()
                             .map(|i| format!("{} ({})", i.id, i.name))
                             .collect();
+                        let rest = if more > 0 {
+                            format!(", and {more} more (list_models with agent and find)")
+                        } else {
+                            String::new()
+                        };
                         format!(
-                            "{} has no model “{m}”. Its models: {}.",
+                            "{} has no model “{m}”. Its models: {}{rest}.",
                             agent.display_name(),
                             list.join(", ")
                         )
@@ -1885,7 +1930,7 @@ impl Workspace {
         }
         // The quit ended its turn and the user will pick it up: its transcript says what's kept
         // for it, under the turn's "Interrupted" (one parked before says so already).
-        let parked: Vec<(String, (usize, usize))> = self
+        let parked: Vec<(String, (usize, usize), bool)> = self
             .parked
             .iter()
             .filter(|(p, _)| cut_off.contains(p) || waiting_parents.contains(*p))
@@ -1893,7 +1938,9 @@ impl Workspace {
                 let servers = (r.iter())
                     .filter(|r| r.thread.as_deref() == Some(orch::A_SERVER))
                     .count();
-                (p.clone(), (r.len() - servers, servers))
+                let threads =
+                    (r.iter()).all(|r| r.thread.as_deref().is_some_and(|t| t != orch::A_SERVER));
+                (p.clone(), (r.len() - servers, servers), threads)
             })
             .collect();
         for parent in &waiting_parents {
@@ -1904,7 +1951,7 @@ impl Workspace {
                 tracing::warn!("note interrupted {parent}: {e:#}");
             }
         }
-        for (parent, n) in parked {
+        for (parent, n, threads) in parked {
             self.ensure_loaded(&parent, cx);
             let agent = self
                 .thread(&parent)
@@ -1912,7 +1959,10 @@ impl Workspace {
                 .unwrap_or_default();
             if let Some(live) = self.live.get_mut(&parent) {
                 live.items.push(Item::Notice {
-                    text: parked_notice(n, &agent),
+                    text: match threads {
+                        true => threads_notice(&agent),
+                        false => parked_notice(n, &agent),
+                    },
                 });
                 live.revision += 1;
                 self.persist_items(&parent, cx);
@@ -1921,8 +1971,17 @@ impl Workspace {
         if self.wakes.is_empty() {
             return;
         }
+        // Threads cut off that go on by themselves have started by then: that they were cut off is
+        // no news (`still_news`). One that couldn't is.
+        let wait = if self.settings.general.resume_interrupted
+            && (self.wakes.values().flatten()).any(super::lineage::says_cut_off)
+        {
+            Duration::from_millis(super::limits::LAUNCH_DELAY_MS as u64) + LAUNCH_WAKE.max(GATHER)
+        } else {
+            LAUNCH_WAKE
+        };
         let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(LAUNCH_WAKE).await;
+            cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |ws, cx| {
                 let parents: Vec<String> = ws.wakes.keys().cloned().collect();
                 for p in parents {
@@ -1957,13 +2016,63 @@ impl Workspace {
 
     /// `id` had its turn cut off by the last quit with reports kept for it: a turn of the user's
     /// has ended there since, so they go out now.
+    /// Not after a turn that news of its threads started, once it has had as many as Trek allows:
+    /// the rest waits for the user's next message.
     pub(super) fn unpark_wakes(&mut self, id: &str) {
-        if let Some(reports) = self.parked.remove(id) {
+        if !self.parked.contains_key(id) || self.capped(id) {
+            return;
+        }
+        self.take_parked(id);
+    }
+
+    /// `id`'s parked reports are in line for its next wake-up.
+    fn take_parked(&mut self, id: &str) {
+        if let Some(reports) = self.parked.remove(id).filter(|r| !r.is_empty()) {
             self.wakes
                 .entry(id.to_string())
                 .or_default()
                 .extend(reports);
         }
+    }
+
+    /// Whether `id`'s transcript promises kept reports for after the user's next message there.
+    pub(super) fn promised_later(&self, id: &str) -> bool {
+        match self.live.get(id).filter(|l| l.loaded) {
+            Some(l) => still_parked(&l.items.to_vec()),
+            None => self.store.items(id).is_ok_and(|i| still_parked(&i)),
+        }
+    }
+
+    /// Say in `id`'s transcript that news of threads it started is kept for it, unless it says
+    /// so already. `capped`: because it was woken as often as Trek allows.
+    pub(super) fn say_news_kept(&mut self, id: &str, capped: bool, cx: &mut Context<Self>) {
+        self.ensure_loaded(id, cx);
+        let agent = self
+            .thread(id)
+            .map(|t| t.agent.display_name())
+            .unwrap_or_default();
+        let Some(live) = self.live.get_mut(id) else {
+            return;
+        };
+        if still_parked(&live.items.to_vec()) {
+            return;
+        }
+        let why = if capped {
+            format!(
+                "News of its threads has woken {agent} {} times since your last message. ",
+                trek_core::lineage::MAX_PER_REQUEST
+            )
+        } else {
+            String::new()
+        };
+        // What the agent says next starts below it.
+        live.streaming = None;
+        live.reasoning = None;
+        live.items.push(Item::Notice {
+            text: format!("{why}{}", threads_notice(&agent)),
+        });
+        live.revision += 1;
+        self.persist_items(id, cx);
     }
 
     /// A sub-agent of `parent` ended without news for it: if `parent` is a sub-agent itself that
@@ -2013,11 +2122,21 @@ impl Workspace {
         if busy || paused {
             return;
         }
-        let Some(reports) = self.wakes.remove(parent).filter(|r| !r.is_empty()) else {
-            return;
-        };
+        // Woken by its sub-agents past the cap on news of its threads, it hears what was kept of
+        // those too. Not what a restart kept: that waits for the user.
+        let left = self.interrupted_offer(parent).is_some_and(|o| o.open());
+        if self.parked.contains_key(parent) && !left && self.capped(parent) {
+            self.take_parked(parent);
+        }
+        let mut reports = self.wakes.remove(parent).unwrap_or_default();
         for r in &reports {
             let _ = self.store.drop_report(&r.id);
+        }
+        // What has changed since isn't news: a request answered, a thread picked up again.
+        reports.retain(|r| self.still_news(r));
+        if reports.is_empty() {
+            cx.notify();
+            return;
         }
         // Follow-ups still queued here were left by a turn that failed or stopped.
         if let Some(l) = self.live.get_mut(parent).filter(|l| !l.queued.is_empty()) {
@@ -2231,6 +2350,11 @@ impl Workspace {
         };
         (n > 0).then(|| format!("{them} {verb} with it{stop}."))
     }
+}
+
+/// The same as `parked_notice`, of threads the agent started rather than sub-agents.
+fn threads_notice(agent: &str) -> String {
+    format!("News of threads it started is kept for this thread: {agent} hears it {PARKED_UNTIL}")
 }
 
 /// How a parked notice ends.

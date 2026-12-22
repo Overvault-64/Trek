@@ -7,6 +7,8 @@ Third-party materials bundled in this repository:
   (vendor/gpui-base/LICENSE-APACHE).
 * vendor/markdown — a patched copy of markdown-rs 1.0.0 (Titus Wormer,
   github.com/wooorm/markdown-rs), MIT (vendor/markdown/license).
+* vendor/vt100 — a patched copy of vt100 0.16.2 (Jesse Luehrs, github.com/doy/vt100-rust), MIT
+  (vendor/vt100/LICENSE).
 * vendor/xim-ctext, vendor/xim-parser and vendor/zed-xim — patched copies of the X Input Method
   crates of xim-rs (Riey and contributors, github.com/Riey/xim-rs), the last in Zed's version, MIT
   (a LICENSE in each). vendor/gpui-pre-linux — a patched copy of GPUI's Linux platform (Zed

@@ -307,6 +307,31 @@ turn, permission, queue, sub-agent, git job or phone watching it, and whose rows
 keep its `LiveThread` with `loaded` false so `ensure_loaded` brings it back as it does a thread
 never opened.
 
+## Dictation
+
+Taken on 2026-12-21 on the same Mac at a load average of 6 to 16 ("after" again on 2026-12-22, at 35 to 110), with 115 recordings: 43 openly licensed ones
+of people reading and talking, and 72 lines spoken by the system's voices (accents, noise, speed, hesitation,
+corrections, file and function names, spoken commands). "Before" is `SFSpeechRecognizer` as Trek used it;
+"after" is what `dictate_bench` runs: the helper, `fuse.rs` and `written.rs`. No microphone was opened, so how
+long the microphone itself takes to start isn't in here.
+
+| What | Before | After |
+|---|---|---|
+| Words wrong, people | 14.6 % | 6.7 % |
+| Words wrong, spoken lines against what was meant | 19.2 % | 4.7 % |
+| Names written as the project does (36) | 12 | 34 |
+| Lines exactly as meant (72) | 3 | 47 |
+| First words after speech starts, median / 90th percentile | 0.74 / 0.97 s | 0.74 / 0.99 s |
+| ✓ to the final text, median / 90th percentile | 0.03 / 0.13 s | 0.09 / 0.21 s |
+
+The first words come no sooner: Apple's recognizers wait about as long for their first guess, old and new. The
+helper is started when the pointer reaches the mic (0.3 to 0.9 s) and sound from the first moment is kept for it.
+
+```sh
+script/cargo-locked build --release -p trek-dictate --example dictate_bench
+<target>/release/examples/dictate_bench <cases.json> <names.txt> <out.jsonl>   # trek-dictate-helper beside it
+```
+
 ## Reopening an idle session
 
 To give memory back, Trek ends an agent's process after 90 seconds of quiet and starts it again, on the same session, with
@@ -346,7 +371,7 @@ under load). Starting the process when the user begins to type (`Workspace::warm
 once two characters are typed, except in a slash command or an edit) takes it out of the wait for anyone who types
 for as long as the process takes to start, 0.5 to 1.2 s here, before sending (a test,
 `typing_keeps_a_session_and_starts_one_that_went` in `crates/trek-app/tests/lifecycle.rs`, holds that). A message that
-arrives with no typing before it (a pasted one, dictation, a bot's) still pays it. Memory at rest is what the idle stop
+arrives with no typing before it (a pasted one, a bot's) still pays it; the first dictated words count as typing. Memory at rest is what the idle stop
 is for, so a process is not kept for a thread that has only been looked at.
 
 An earlier benchmark with real Claude Code saw a median 6.6 s to the first token after a reopen against 3.1 s for a live

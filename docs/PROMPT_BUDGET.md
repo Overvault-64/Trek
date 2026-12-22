@@ -468,8 +468,25 @@ in crates/trek-app/tests/lineage.rs), and no history is read.
 Its options cost 639 characters of schema and description (orchestrate: 12,708 to 13,347, inside
 its 13,600), which one call makes up for. `ALL_CHARS` goes from 53,000 to 54,500.
 
+`list_models` answered with every model of every provider: 211,000 characters with a router among
+them, whose catalog alone is hundreds long. Now an agent with more than 12 shows its first 12, its
+default among them, and says how many `more` there are; `agent` lists up to 100 of one, and `find`
+those with some words in their name. Asking for a model there isn't names the 12 most like it,
+where it named them all. `delegate_task` and `start_thread` say how to pick an effort for the job
+(184 characters each, 87 before). Orchestrate's schemas: 13,347 to 13,804, budget 14,500.
+
 Every orchestrate tool now answers in one line of JSON: the spaces and line breaks were a fifth of
 a long list.
+
+## 2026-12-21: the notes ask for a finished picture
+
+Asked for a chart, a newer model draws the plainest one that will do. One sentence in the `trek-viz`
+note asks for better: the finding in the title, the type whose shape shows it, marks in order of
+size, units, and a tone on only the mark or two that are the point. The note grew by 216 characters
+(1,488 to 1,704; about 54 tokens a request), the limits a model never meets taken out to pay for some
+of it. The same ten requests were answered before and after, and drawn. The budgets go to 3,500 and
+3,950, and Codex's to 4,350. What a page needs to look finished is in the skill `trek-html`, which
+costs nothing until it's read.
 
 ## The budget tests
 
@@ -491,8 +508,8 @@ a long list.
   everything on a Mac was 76.
 - `trek_agents::claude`: `the_tools_trek_replaces_are_left_out_unless_the_setting_keeps_them` and
   `tool_search_is_forced_only_for_anthropics_own_api` hold the command line and the environment.
-- `trek_core::visualization`'s and `trek_core::artifact`'s own compactness tests now stop at 1,600
-  and 500 chars; `artifact`'s checks the skill keeps every rule the note used to carry.
+- `trek_core::visualization`'s and `trek_core::artifact`'s own compactness tests now stop at 1,750
+  and 500 chars (the first at 1,600 until 2026-12-21); `artifact`'s checks the skill keeps every rule the note used to carry.
 
 The `trek-html` note grew by 8 characters on 2026-11-26 (453 to 461): it now says "(only cdnjs
 loads unasked)", since a page loads from other hosts only once the user allows them on its card,

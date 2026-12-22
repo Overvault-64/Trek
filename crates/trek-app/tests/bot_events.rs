@@ -302,7 +302,7 @@ fn nothing_is_read_until_its_turned_on_and_only_what_the_bot_was_given() {
         });
         let members = [quill.clone(), wren].map(|bot| Member {
             bot,
-            role: "PR".into(),
+            role: "Writing".into(),
         });
         trek.update(cx, |ws, cx| ws.staff_set(&quill, members.to_vec(), cx))
             .expect("a staff");
@@ -529,7 +529,7 @@ fn a_pause_and_a_limit_stop_it() {
         });
         let members = [&wren, &quill].map(|id| Member {
             bot: id.clone(),
-            role: "PR".into(),
+            role: "Writing".into(),
         });
         trek.update(cx, |ws, cx| ws.staff_set(&wren, members.to_vec(), cx))
             .expect("a staff");
@@ -648,7 +648,7 @@ fn a_pause_of_the_staff_stops_the_others_events_too() {
         let members: Vec<Member> = (staff.iter())
             .map(|b| Member {
                 bot: b.clone(),
-                role: "PR".into(),
+                role: "Writing".into(),
             })
             .collect();
         trek.update(cx, |ws, cx| ws.staff_set(&staff[0], members, cx))
@@ -680,7 +680,7 @@ fn yesterdays_limit_holds_nobody_today() {
         });
         let members = [&wren, &quill].map(|id| Member {
             bot: id.clone(),
-            role: "PR".into(),
+            role: "Writing".into(),
         });
         trek.update(cx, |ws, cx| ws.staff_set(&wren, members.to_vec(), cx))
             .expect("a staff");
@@ -954,7 +954,7 @@ fn a_limit_stops_the_next_one_too_and_one_of_the_staffs_at_everyones() {
         give(&trek, cx, &wren, &[SENTRY]);
         let members = [&tern, &wren].map(|id| Member {
             bot: id.clone(),
-            role: "PR".into(),
+            role: "Writing".into(),
         });
         trek.update(cx, |ws, cx| ws.staff_set(&tern, members.to_vec(), cx))
             .expect("a staff");

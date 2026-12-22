@@ -21,11 +21,12 @@ struct QueuedStrip: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { n, row in
-                if n > 0 { Rectangle().fill(Trek.border).frame(height: 0.5).padding(.leading, 38) }
+                if n > 0 { PanelDivider() }
                 line(row.index, row.message)
             }
         }
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.vertical, 4)
+        .glassPanel()
         .sheet(item: $editing) { e in
             EditQueued(text: e.text, reset: e.message.reset ?? false) { text in
                 model.queueAction(threadID, index: e.index, e.message, edit: text)
@@ -120,15 +121,16 @@ struct SteersStrip: View {
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(Array(steers.enumerated()), id: \.offset) { n, s in
-                    if n > 0 { Rectangle().fill(Trek.border).frame(height: 0.5).padding(.leading, 38) }
+                    if n > 0 { PanelDivider() }
                     line(s)
                 }
             }
+            .padding(.vertical, 4)
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxHeight: Self.tallest)
         .fixedSize(horizontal: false, vertical: true)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .glassPanel()
     }
 
     private func line(_ s: Steer) -> some View {
@@ -164,6 +166,14 @@ struct SteersStrip: View {
         .padding(.trailing, 4)
         .padding(.vertical, 4)
         .frame(minHeight: 44)
+    }
+}
+
+/// Between two rows on a glass panel: the ink's own line, which shows on any ground, clear of the
+/// panel's edge.
+private struct PanelDivider: View {
+    var body: some View {
+        Rectangle().fill(Trek.foreground.opacity(0.12)).frame(height: 0.5).padding(.leading, 40).padding(.trailing, 14)
     }
 }
 

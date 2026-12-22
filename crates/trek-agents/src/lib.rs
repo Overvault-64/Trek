@@ -33,10 +33,11 @@ pub use claude::Replay as ClaudeReplay;
 /// view offers to run codex in Trek's terminal beside it.
 pub use codex::SANDBOX_SETUP_NOTICE as CODEX_SANDBOX_SETUP_NOTICE;
 pub use codex::list_models as codex_models;
+pub use direct::custom::{Check as CustomCheck, check as check_custom_endpoint};
 pub use direct::web::html_to_text;
 pub use direct::{
     KeyCheck, NeedsWorkspace, cache_direct_models, cached_direct_models, check_api_key,
-    direct_provider_models, level_would_ask, load_all_cached_direct_models,
+    direct_provider_models, forget_direct_models, level_would_ask, load_all_cached_direct_models,
 };
 /// The Direct harness's agent loop with its options exposed: a key given rather than read from
 /// the keychain, another endpoint, the tools run elsewhere (`ToolExecutor`), and an `Observer`
@@ -962,6 +963,11 @@ pub enum AgentEvent {
     /// (Trek's may be inside: a recap or notes can go around it). Claude Code and Codex say so,
     /// and Trek's own loop knows; an ACP agent only answers it.
     Read(String),
+    /// The agent has begun a turn, for a message or by itself: a sub-agent of its own wrote or
+    /// reported back, a background command ended, a prompt it had scheduled came due. Its first
+    /// output may be a while; what's sent to it from now on goes into this turn. Claude Code says
+    /// so; one that another agent begins by itself is known by its first output.
+    TurnBegan,
     /// Something the user should know that isn't an error (the transcript shows it as a note).
     Notice(String),
     /// The latest point the session can be taken back to, for `SessionConfig::resume_at`: the

@@ -223,7 +223,7 @@ pub fn tools(server: &str) -> Vec<Value> {
         SCHOOL => vec![
             tool(
                 "list_deadlines",
-                "What's due at the owner's school, the soonest first. You can plan and remind. Never do graded work, or hand anything in.",
+                "What's due in the calendars the owner gave you by address, the soonest first: school work, say. You can plan and remind. Never do graded work, or hand anything in.",
                 json!({
                     "days": { "type": "integer", "description": "How many days ahead. Left out: 30." },
                 }),
@@ -232,7 +232,7 @@ pub fn tools(server: &str) -> Vec<Value> {
             ),
             tool(
                 "list_school_events",
-                "Classes and other events from the owner's school calendars, between two times.",
+                "Classes and other events from the calendars the owner gave you by address, between two times.",
                 json!({ "from": text(WHEN), "to": text(WHEN) }),
                 &["from", "to"],
                 true,

@@ -352,7 +352,7 @@ impl SettingsView {
         ))
     }
 
-    /// General › Composer: the predicted next message. What it does, which model on this
+    /// General › Composer: the prediction after the caret. What it does, which model on this
     /// computer writes it, and with none that can, why it's off.
     fn prediction_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         use crate::workspace::predicting::Source;
@@ -1037,30 +1037,25 @@ impl SettingsView {
             && crate::permissions::status(crate::permissions::Permission::Notifications)
                 == crate::permissions::Status::Denied;
         let refused_row = refused.then(|| {
-            ui::group(
-                vec![Self::row(
-                    "Banners are turned off",
-                    crate::words::words().banners_off_note,
-                    Button::new("open-notification-settings")
-                        .small()
-                        .outline()
-                        .label("Open Settings")
-                        .on_click(|_, _, cx| {
-                            crate::permissions::open_pane(
-                                crate::permissions::Permission::Notifications,
-                                cx,
-                            )
-                        }),
-                    cx,
-                )],
+            Self::row(
+                "Banners are turned off",
+                crate::words::words().banners_off_note,
+                Button::new("open-notification-settings")
+                    .small()
+                    .outline()
+                    .label("Open Settings")
+                    .on_click(|_, _, cx| {
+                        crate::permissions::open_pane(
+                            crate::permissions::Permission::Notifications,
+                            cx,
+                        )
+                    }),
                 cx,
             )
         });
-        refused_row
-            .into_iter()
-            .chain([
+        [
             ui::group(
-                vec![
+                refused_row.into_iter().chain([
                     Self::row(
                         "Alerts",
                         "When a turn finishes or an agent is waiting for your approval.",
@@ -1088,7 +1083,7 @@ impl SettingsView {
                         .disabled(n.mode == NotifyMode::Off),
                         cx,
                     ),
-                ],
+                ]).collect(),
                 cx,
             ),
             Self::heading("Badges", cx),
@@ -1113,7 +1108,8 @@ impl SettingsView {
                 ],
                 cx,
             ),
-        ])
+        ]
+        .into_iter()
         .chain(self.push_section(s, cx))
         .collect()
     }

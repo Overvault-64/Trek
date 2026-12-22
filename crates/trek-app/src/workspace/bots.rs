@@ -7,7 +7,7 @@
 //! set on a Trek bot). What a bot sends back is kept and shown as plain text, never handed to an
 //! agent, and starts nothing.
 
-use super::{Route, Workspace, WorkspaceEvent};
+use super::{Mode, Route, Workspace, WorkspaceEvent};
 use gpui_kit::{AppContext as _, Context, Task};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -45,6 +45,19 @@ pub enum DemoEnd {
 /// A bot's conversation in the alert's tag: Bots opens on it (`crate::root`).
 pub const ALERT_PREFIX: &str = "bot:";
 
+/// What a request asks for, on a line of its own: "Run ./scripts/migrate.sh?".
+fn asked_for(request: &super::PendingPermission) -> String {
+    if request.detail.is_empty() && request.prompt.is_none() {
+        return request.title.clone();
+    }
+    let words = super::attention::Why::of_request(request).words();
+    let words = words.strip_prefix("Waiting: ").unwrap_or(&words);
+    let mut letters = words.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
 #[derive(Default)]
 pub struct BotsState {
     pub bots: Vec<Bot>,
@@ -60,6 +73,8 @@ pub struct BotsState {
     demo_threads: Vec<String>,
     /// The bot the page shows.
     pub selected: Option<String>,
+    /// The Trek bot whose chat is on screen with nothing over it, as Bots last drew.
+    pub chat_shown: Option<String>,
     /// Counts picks from anywhere (a row, an alert, the shot driver): the page leaves Add bot
     /// when it changes.
     pub picks: u64,
@@ -503,9 +518,36 @@ impl Workspace {
             self.live
                 .get(thread)
                 .and_then(|l| l.permissions.first())
-                .map(|p| p.title.clone())
+                .map(asked_for)
                 .unwrap_or_else(|| "Needs you".into()),
         )
+    }
+
+    /// The command `thread` asks to run, whole, and its request, where a yes or no is all it
+    /// takes. Anything else (an edit to look at, a question, a long command, one its agent only
+    /// described, one a rule asks about every time) is answered in the thread, where the rest of
+    /// it is.
+    pub fn bot_thread_may(&self, thread: &str) -> Option<(String, String)> {
+        let asked = &self.live.get(thread)?.permissions;
+        let [request] = asked.as_slice() else {
+            return None;
+        };
+        let call = request.call.as_ref()?;
+        let line = call.target.trim();
+        // Nothing in it that isn't seen: some letters draw as nothing.
+        let shown = |c: char| {
+            (c == ' ' || c.is_alphanumeric() || c.is_ascii_graphic())
+                && !trek_core::approval_text::hidden(c)
+        };
+        (request.prompt.is_none()
+            && !request.after_turn
+            && call.kind == trek_core::permission_rules::RuleKind::Command
+            && !call.described
+            && !line.is_empty()
+            && line.chars().count() <= 90
+            && line.chars().all(shown)
+            && self.rule_asking(thread, &request.request_id).is_none())
+        .then(|| (request.request_id.clone(), line.to_string()))
     }
 
     /// The threads that call for the user (an approval, a question, a failure), for `bot_status`.
@@ -2041,6 +2083,24 @@ impl Workspace {
         }
     }
 
+    /// The thread a bot's chat speaks about over its composer, and how it stands.
+    pub fn bot_speaks_of<'a>(&self, bot: &'a TrekBot) -> Option<(&'a String, super::ThreadState)> {
+        let threads: Vec<(&String, super::ThreadState, i64)> = (bot.threads.iter())
+            .filter_map(|id| Some((id, self.thread_state(id), self.thread(id)?.updated_at)))
+            .collect();
+        let states: Vec<_> = threads.iter().map(|(_, s, at)| (*s, *at)).collect();
+        telling(&states).map(|i| (threads[i].0, threads[i].1))
+    }
+
+    /// Whether Bots is on screen with a chat that speaks about `thread`: what came of it and what
+    /// it asks are there.
+    pub(super) fn bot_chat_shows(&self, thread: &str) -> bool {
+        matches!((self.mode, &self.route), (Mode::Agents, Route::Bots))
+            && (self.bots.chat_shown.as_deref())
+                .and_then(|id| self.bot_speaks_of(self.bot(id)?.trek.as_ref()?))
+                .is_some_and(|(told, _)| told == thread)
+    }
+
     /// The user is looking at Trek bot `id`'s chat: its finished threads are seen.
     pub fn bot_seen_threads(&mut self, id: &str, cx: &mut Context<Self>) {
         let threads = self
@@ -2454,6 +2514,16 @@ impl Workspace {
             .map(|l| l.conversation(conversation))
             .unwrap_or_default()
     }
+}
+
+/// Which of a bot's threads (each with its state and when it last changed, oldest first) its chat
+/// speaks about: one that needs the user, else one at work, else the one something happened to
+/// last.
+pub(crate) fn telling(threads: &[(super::ThreadState, i64)]) -> Option<usize> {
+    let newest = |want: super::ThreadState| threads.iter().rposition(|(s, _)| *s == want);
+    newest(super::ThreadState::NeedsApproval)
+        .or_else(|| newest(super::ThreadState::Working))
+        .or_else(|| (0..threads.len()).max_by_key(|i| threads[*i].1))
 }
 
 #[cfg(test)]

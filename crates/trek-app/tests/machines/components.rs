@@ -215,6 +215,7 @@ fn every_item_a_machine_sends_becomes_the_row_the_same_thing_has_here() {
                 title: "The other one".into(),
                 agent: None,
                 state: None,
+                interrupted: false,
                 open: true,
             },
         ),

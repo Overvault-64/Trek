@@ -68,11 +68,6 @@ nonisolated enum Fling {
 }
 
 extension AnyTransition {
-    /// Comes up from the bottom edge and fades in; goes the same way. Only a fade with Reduce Motion.
-    static func rise(_ motion: Bool) -> AnyTransition {
-        motion ? .move(edge: .bottom).combined(with: .opacity) : .opacity
-    }
-
     /// A touch of blur while it fades, so what's fading and what's under it read as one change
     /// rather than two pictures on top of each other.
     static var soften: AnyTransition {

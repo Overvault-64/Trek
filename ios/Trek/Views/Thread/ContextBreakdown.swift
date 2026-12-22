@@ -87,8 +87,7 @@ struct ContextBreakdown: View {
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 36)
             }
-            .buttonStyle(.bordered)
-            .tint(Trek.foreground)
+            .buttonStyle(.content)
             .disabled(busy || running)
             .accessibilityHint(busy ? "Waits for the turn to finish" : "Asks the agent to summarise the conversation so far")
             if busy {

@@ -31,21 +31,22 @@ struct ConfirmSheet: View {
             files
             HStack(spacing: 10) {
                 Button { dismiss() } label: {
-                    Text("Cancel").font(.ui(.body).weight(.medium)).frame(maxWidth: .infinity).frame(height: 46)
+                    Text("Cancel").font(.ui(.body).weight(.medium)).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
-                .tint(Trek.foreground)
+                .buttonStyle(.content)
                 Button {
                     let keep = restore && !(preview?.files ?? []).isEmpty
                     dismiss()
                     run(keep)
                 } label: {
-                    Text(verb).font(.ui(.body).weight(.semibold)).frame(maxWidth: .infinity).frame(height: 46)
+                    Text(verb).font(.ui(.body).weight(.semibold))
+                        .foregroundStyle(preview == nil && failed == nil ? Trek.muted : .white).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.contentProminent)
                 .tint(Trek.danger)
                 .disabled(preview == nil && failed == nil)
             }
+            .controlSize(.large)
             .padding(.top, 4)
         }
         .padding(.horizontal, 20)

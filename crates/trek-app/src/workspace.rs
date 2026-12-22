@@ -15,6 +15,7 @@ pub mod bot_staff;
 pub mod bots;
 mod browser_use;
 pub mod compact_offer;
+pub mod custom_endpoints;
 pub mod desk;
 mod diff_notes;
 mod follow_ups;
@@ -63,7 +64,7 @@ pub mod staff_digest;
 pub(crate) mod study;
 pub mod sub_agents;
 pub mod switching;
-mod turn_changes;
+pub(crate) mod turn_changes;
 pub mod unsent;
 pub mod usage;
 mod verification;
@@ -88,7 +89,7 @@ pub use mcp_accounts::AccountAsk;
 pub use media_setup::MediaSetup;
 pub use node_setup::NodeSetup;
 pub use orchestrate::{TaskState, waiting_label};
-pub use sign_in::{SignedIn, offers_sign_in, without_hint};
+pub use sign_in::{SignedIn, offers_sign_in, signed_out, without_hint};
 pub use turn_changes::{TurnRange, TurnSpans};
 pub use verification::ago;
 
@@ -281,6 +282,8 @@ impl SettingsPage {
 pub enum SettingsSection {
     ApiKeys,
     LocalModels,
+    /// Servers the user added that speak OpenAI's Chat Completions.
+    CustomEndpoints,
     PasswordManagers,
     /// What the Browser signs in with (macOS).
     WebsitePasswords,
@@ -292,7 +295,9 @@ pub enum SettingsSection {
 impl SettingsSection {
     pub fn page(self) -> SettingsPage {
         match self {
-            SettingsSection::ApiKeys | SettingsSection::LocalModels => SettingsPage::Models,
+            SettingsSection::ApiKeys
+            | SettingsSection::LocalModels
+            | SettingsSection::CustomEndpoints => SettingsPage::Models,
             SettingsSection::PasswordManagers | SettingsSection::WebsitePasswords => {
                 SettingsPage::Passwords
             }
@@ -1619,6 +1624,34 @@ impl LiveThread {
         }
     }
 
+    /// Models that hide their reasoning leave an empty "Thought" before each step. It goes as soon
+    /// as something follows it: left to the turn's end, hundreds went at once, every row after
+    /// them moved, and the transcript was suddenly shorter than what a phone had been sent, which
+    /// then had to read it again. `before`: how long it was before what just came in; it never
+    /// gets shorter than that (a phone may have been sent all of it), so one that nothing took the
+    /// place of yet stays until something does.
+    fn drop_blank_thoughts(&mut self, before: usize) {
+        // A card brought down to the end moves the rows after it up by one.
+        const MOVED: usize = 8;
+        let last = self.items.len().saturating_sub(1);
+        let mut spare = self.items.len().saturating_sub(before);
+        for ix in (before.saturating_sub(MOVED)..last).rev() {
+            if spare == 0 {
+                break;
+            }
+            if self.reasoning == Some(ix)
+                || !matches!(&self.items[ix], Item::Reasoning { text } if text.trim().is_empty())
+            {
+                continue;
+            }
+            self.items.remove(ix);
+            spare -= 1;
+            for at in [&mut self.streaming, &mut self.reasoning] {
+                *at = at.map(|p| p - usize::from(p > ix));
+            }
+        }
+    }
+
     /// One of its agent's own sub-agents called `delegate_task` (or `start_thread`, `handoff`):
     /// the row Trek makes for it has no call in this transcript to wait for.
     fn spawned_by_step(&mut self) {
@@ -2387,6 +2420,8 @@ pub struct Workspace {
     /// When each command Trek ran in a terminal for setup (an agent's install or sign-in) last
     /// ended, by the command's line: Settings stops saying "Installing…" at once.
     pub setup_ended: HashMap<String, std::time::Instant>,
+    /// Agents and accounts whose sign-in was handed to a terminal (`sign_in`).
+    logins_opened: HashMap<String, sign_in::LoginOpened>,
     /// Agents (`install_hint` keys) whose install ended in a terminal, to say how it went once
     /// they've been looked for again.
     installs_awaited: Vec<&'static str>,
@@ -2402,6 +2437,11 @@ pub struct Workspace {
     /// What asking each provider about the key just saved found: `None` while it is asked
     /// (`check_api_key`; Settings › Models and onboarding say it).
     pub key_checks: HashMap<String, Option<trek_agents::KeyCheck>>,
+    /// What the last look at each custom endpoint's models found, by its id
+    /// (`custom_endpoints::check_custom_endpoint`; Settings › Models says it).
+    pub custom_status: HashMap<String, custom_endpoints::EndpointStatus>,
+    /// Which check of each custom endpoint is the latest, so an older answer is dropped.
+    custom_checks: HashMap<String, u64>,
     /// Anthropic said its key is an organization's, so requests must name a workspace: Settings ›
     /// Models asks for the ID under the key, and only then (`anthropic_needs_workspace`).
     pub anthropic_wants_workspace: bool,
@@ -2563,6 +2603,8 @@ pub struct Workspace {
     pub acp_info: HashMap<String, Result<AcpInfo, String>>,
     /// ACP agents currently performing an authentication flow.
     pub authenticating_agents: HashSet<String>,
+    /// The attempt under way for each of those: its number, and what stops it.
+    acp_sign_ins: HashMap<String, (u64, tokio::task::AbortHandle)>,
     /// The ACP Registry and the agents being added from it (Settings › Agents › Add agent).
     pub added_agents: AddedAgents,
     /// Node.js being set up for an agent install that runs npm, or found missing by one.
@@ -2663,7 +2705,7 @@ pub struct Workspace {
     pub pending_compose: Option<(String, String, Vec<PathBuf>)>,
     /// Offer Trek's scripted mock agent (`TREK_MOCK_AGENT=1`, and in tests).
     pub mock_agent: bool,
-    /// The models that can write the composer's predicted next message (`predicting`).
+    /// The models that can write the composer's prediction (`predicting`).
     pub predicting: predicting::Predicting,
     /// Tests: run once as the next turn ends, before its end checkpoint: what the agent changes
     /// over a turn, without an agent that changes files.
@@ -2751,8 +2793,9 @@ pub struct Workspace {
     pub delegations: HashMap<String, orchestrate::Delegation>,
     /// Sub-agents' reports for parents that haven't heard them yet (kept in the store too).
     wakes: HashMap<String, Vec<trek_core::orchestrate::Report>>,
-    /// Reports for parents whose own turn the last quit cut off: the user picks those threads
-    /// up, and the reports go out once a turn of theirs has ended (kept in the store too).
+    /// Reports that wait for the user: for parents whose own turn the last quit cut off, and news
+    /// of threads for one woken as often as Trek allows since the user last wrote there. They go
+    /// out once a turn of the user's has ended there (kept in the store too).
     parked: HashMap<String, Vec<trek_core::orchestrate::Report>>,
     /// Parents about to be woken: reports that come in meanwhile go in the same message.
     gathering: HashMap<String, Task<()>>,
@@ -2760,8 +2803,9 @@ pub struct Workspace {
     /// `wait`), by that thread's id.
     thread_waiters: HashMap<String, Vec<async_channel::Sender<crate::ipc::Reply>>>,
     /// Threads an agent started whose current work it waits to hear about (`start_thread` with
-    /// `notify`, and each `send_to_thread` since): their turn's end wakes it (`lineage`).
-    awaited: HashSet<String>,
+    /// `notify`, and each `send_to_thread` since): their turn's end wakes it (`lineage`). With the
+    /// state it was last told of short of that, so it isn't told twice. Kept in the store too.
+    awaited: HashMap<String, Option<String>>,
     /// The orchestration key of the pre-warmed draft session (`warm`), until it has a thread.
     warm_ipc: Option<String>,
     /// The thread the main window's draft last became as it was sent: the terminal dock hands
@@ -3017,6 +3061,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let seal = seals::SealState::begun(sealed, &mut settings);
+        // The endpoints the user added, where `direct_provider` finds them (before the lists kept
+        // for them are read). Left alone when there are none: nothing is registered then, and a
+        // test's own workspace must not take another's away.
+        if !settings.custom_endpoints.is_empty() {
+            trek_core::custom_endpoint::sync(&settings.custom_endpoints);
+        }
         // Whatever a crash left of the secrets agents asked for.
         trek_core::session_secrets::forget_all();
         // No session runs yet: turns an earlier run left open (it quit or crashed mid-turn, or
@@ -3077,12 +3127,15 @@ impl Workspace {
             direct_models: trek_agents::load_all_cached_direct_models(),
             direct_inflight: HashSet::new(),
             setup_ended: HashMap::new(),
+            logins_opened: HashMap::new(),
             installs_awaited: Vec::new(),
             login_watch: HashMap::new(),
             login_recheck: sign_in::RECHECK,
             signed_in: HashMap::new(),
             detect_again: false,
             key_checks: HashMap::new(),
+            custom_status: HashMap::new(),
+            custom_checks: HashMap::new(),
             anthropic_wants_workspace: false,
             mcp_checks: HashMap::new(),
             mcp_sign_ins: HashMap::new(),
@@ -3176,6 +3229,7 @@ impl Workspace {
             grok_loading: false,
             acp_info: HashMap::new(),
             authenticating_agents: HashSet::new(),
+            acp_sign_ins: HashMap::new(),
             added_agents: AddedAgents::default(),
             node_setup: None,
             permission_ask: None,
@@ -3264,7 +3318,7 @@ impl Workspace {
             parked: HashMap::new(),
             gathering: HashMap::new(),
             thread_waiters: HashMap::new(),
-            awaited: HashSet::new(),
+            awaited: HashMap::new(),
             warm_ipc: None,
             draft_became: None,
             draft_machine_unfiled: None,
@@ -3292,9 +3346,11 @@ impl Workspace {
         this.restore_reviews(cx);
         this.restore_review_notes();
         this.start_ipc(cx);
+        this.forget_logins_that_worked(cx);
         // Sub-agents' reports that hadn't reached their parents: they're delivered now. Not while
         // another Trek has the data folder: they may well be on their way there.
         if alone {
+            this.restore_awaited();
             this.restore_wakes(&closed, cx);
             this.load_interrupted(cx);
         }
@@ -3318,6 +3374,8 @@ impl Workspace {
             // What's typed and what's queued behind a turn comes back with the thread.
             this.save_unsent();
             trek_core::staff::writer::flush_within(std::time::Duration::from_secs(3));
+            // Today's counts, started on their way first thing (`privacy::quitting`).
+            crate::privacy::quit_wait();
             // Every way out ends what Trek started (the menu's Quit, the Dock, a logout): agents
             // and language servers sit in process groups of their own, which no hang-up reaches.
             this.shutdown_sessions();
@@ -3639,7 +3697,8 @@ impl Workspace {
     /// Whether the user is looking at `thread`: it's in the frontmost Trek window, or (when no
     /// Trek window is frontmost) in any of them.
     pub fn viewing(&self, thread: &str, active: Option<AnyWindowHandle>) -> bool {
-        let in_main = self.main_window.is_some() && self.in_main(thread);
+        let in_main =
+            self.main_window.is_some() && (self.in_main(thread) || self.bot_chat_shows(thread));
         viewing(
             in_main,
             self.thread_windows.get(thread).copied(),
@@ -5407,6 +5466,13 @@ impl Workspace {
 
     /// Models for an agent: live data for local servers, catalog otherwise.
     pub fn models_for(&self, agent: &AgentId) -> Vec<ModelInfo> {
+        // A custom endpoint's own list, then the ids typed for it.
+        if let AgentId::Direct(p) = agent
+            && trek_core::custom_endpoint::is_custom_id(p)
+        {
+            let listed = self.direct_models.get(p).cloned().unwrap_or_default();
+            return self.with_typed_models(p, listed);
+        }
         if let AgentId::Direct(p) = agent {
             if let Some(models) = self.direct_models.get(p) {
                 if !models.is_empty() {
@@ -6002,6 +6068,16 @@ impl Workspace {
         for p in self.keyed_providers() {
             let id = AgentId::Direct(p.to_string());
             if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        // An endpoint the user added is offered once there's a model to pick on it.
+        for e in &self.settings.custom_endpoints {
+            let id = AgentId::Direct(e.id.clone());
+            if !out.contains(&id)
+                && catalog::direct_provider(&e.id).is_some()
+                && !self.models_for(&id).is_empty()
+            {
                 out.push(id);
             }
         }
@@ -6733,6 +6809,7 @@ impl Workspace {
         if let Some(item) = started {
             self.review_turn_started(&id, &item, cx);
         }
+        self.awaited_goes_on(&id, cx);
         self.mutate_thread(&id, cx, |t| {
             t.run_state = RunState::Working;
             t.settled_at = None;
@@ -6750,7 +6827,7 @@ impl Workspace {
             if (self.thread(&id))
                 .is_some_and(|t| t.notify_starter && t.started_by.as_ref() == Some(&from.thread))
             {
-                self.awaited.insert(id.clone());
+                self.await_thread(&id);
             }
             self.keep_agents_queue();
         }
@@ -7377,6 +7454,7 @@ impl Workspace {
         let mut agents_lost = false;
         {
             let live = self.live.entry(id.to_string()).or_default();
+            let rows_before = live.items.len();
             let had_agents = live.background_agents().next().is_some();
             live.last_active = Some(cx.background_executor().now());
             // When the turn ending here began, as wall time (`note_branch`).
@@ -7428,10 +7506,12 @@ impl Workspace {
                 ) {
                     live.unheard = None;
                 }
-                // Output with no turn open: the agent woke itself (a background sub-agent finished).
+                // A turn begins, or there's output, with none open: the agent woke itself (a
+                // background sub-agent finished).
                 if matches!(
                     ev,
-                    AgentEvent::TextDelta(_)
+                    AgentEvent::TurnBegan
+                        | AgentEvent::TextDelta(_)
                         | AgentEvent::ReasoningDelta(_)
                         | AgentEvent::ToolStarted { .. }
                 ) && live.turn_started.is_none()
@@ -7895,8 +7975,8 @@ impl Workspace {
                             true => "Interrupted".to_string(),
                             false => e,
                         });
-                        // Models that hide their reasoning leave empty "Thought" rows behind. Removing
-                        // them shifts positions; the rows' ids keep saves and views lined up.
+                        // An empty "Thought" row (a model that hides its reasoning) with nothing
+                        // after it yet goes too (`drop_blank_thoughts`), and any from before.
                         live.items.retain(
                             |i| !matches!(i, Item::Reasoning { text } if text.trim().is_empty()),
                         );
@@ -7959,7 +8039,7 @@ impl Workspace {
                         }
                         finished = true;
                     }
-                    AgentEvent::Mark(_) | AgentEvent::Read(_) => {}
+                    AgentEvent::Mark(_) | AgentEvent::Read(_) | AgentEvent::TurnBegan => {}
                     // Shown, and that's all: agents report trouble that ends nothing this way too
                     // (an image they couldn't read, a model change they turned down). A turn that
                     // fails says so as it completes, or its session ends (`Exited`).
@@ -8019,6 +8099,7 @@ impl Workspace {
                 }
             }
             live.place_task_rows(false);
+            live.drop_blank_thoughts(rows_before);
             live.revision += 1;
             agents_gone = had_agents
                 && !exited
@@ -8104,11 +8185,11 @@ impl Workspace {
             self.background_agents_gone(id, cx);
         }
         if let Some((took, failed)) = stopped {
-            crate::privacy::count_action(if failed {
-                "turn-failed"
+            if failed {
+                crate::privacy::count_failed_turn(stop_reason.as_deref());
             } else {
-                "turn-stopped"
-            });
+                crate::privacy::count_action("turn-stopped");
+            }
             if let Err(e) =
                 self.store
                     .record_stop_why(id, now_ms(), took, failed, stop_reason.as_deref())
@@ -10786,6 +10867,11 @@ impl Workspace {
         };
         self.split_lost(id, cx);
         self.forget_interrupted(id);
+        // Its starter could do nothing with news of it.
+        self.stop_awaiting(id);
+        if let Some(starter) = &thread.started_by {
+            self.heard(starter, id);
+        }
         trek_core::session_secrets::forget(id);
         // A sub-agent still at its task: its parent hears it was stopped, rather than wait on it.
         if self.delegations.contains_key(id) {
@@ -11568,6 +11654,9 @@ impl Workspace {
     /// for them, `paths::allow_real_agents`, does.)
     pub fn detect_agents(&mut self, cx: &mut Context<Self>) {
         if !trek_core::paths::real_agents() {
+            // Nothing of the user's own is looked for, but an endpoint on this computer is asked
+            // (`custom_endpoints::reachable`).
+            self.check_custom_endpoints(cx);
             return;
         }
         if self.detecting {
@@ -11602,6 +11691,7 @@ impl Workspace {
                         for p in this.keyed_providers() {
                             this.fetch_direct_models(p, cx);
                         }
+                        this.check_custom_endpoints(cx);
                         // Not again for the agents read since launch (`refresh_usage` at launch).
                         this.refresh_usage(cx);
                         // Opened on something that shows Devin's plan before Devin was found.
@@ -11638,6 +11728,8 @@ impl Workspace {
                             this.settings.general.default_agent = a.key();
                             this.save_settings(cx);
                         }
+                        // The day's setup counts the agents found, not a guess made before.
+                        crate::privacy::tell_setup(this);
                         if std::mem::take(&mut this.detect_again) {
                             this.detect_agents(cx);
                         } else {
@@ -11799,14 +11891,16 @@ impl Workspace {
     /// its ACP sessions report per folder and stay as they were.
     pub fn apply_devin_status(&mut self, res: anyhow::Result<AgentStatus>, cx: &mut Context<Self>) {
         let key = devin_agent().key();
+        let asked = match self.devin_loading {
+            true => self.devin_status_at,
+            false => self.now(),
+        };
         match res {
+            // Another reading, asked for later (`resume_when_clear`), got here first.
+            Ok(_) if self.read_since(&devin_agent(), None, asked) => {}
             Ok(st) => {
                 self.keep_snapshot(&key, usage::Snapshot::of(&st, self.now()), cx);
                 self.agent_status.insert(key, st);
-                let asked = match self.devin_loading {
-                    true => self.devin_status_at,
-                    false => self.now(),
-                };
                 self.limits_read(&devin_agent(), None, asked, cx);
             }
             // Without a status of its own, Settings keeps what Devin's ACP probe said of its login.
@@ -11852,7 +11946,15 @@ impl Workspace {
     /// session, and stay as they were when this report doesn't include them.
     pub fn apply_grok_status(&mut self, res: anyhow::Result<AgentStatus>, cx: &mut Context<Self>) {
         let key = grok_agent().key();
+        let asked = match self.grok_loading {
+            true => self.grok_status_at,
+            false => self.now(),
+        };
         match res {
+            // Another reading, asked for later (`resume_when_clear`), got here first.
+            Ok(_) if self.read_since(&grok_agent(), None, asked) => {
+                self.usage_unread.remove(&key);
+            }
             Ok(mut st) => {
                 let read = !st.limits.is_empty();
                 if let Some(old) = self.agent_status.get(&key) {
@@ -11883,10 +11985,6 @@ impl Workspace {
                 self.keep_snapshot(&key, usage::Snapshot::of(&st, self.now()), cx);
                 self.agent_status.insert(key, st);
                 if read {
-                    let asked = match self.grok_loading {
-                        true => self.grok_status_at,
-                        false => self.now(),
-                    };
                     self.limits_read(&grok_agent(), None, asked, cx);
                 }
             }
@@ -11925,6 +12023,7 @@ impl Workspace {
 
     /// Authenticate an ACP agent (e.g. Google Antigravity, Devin, Cursor). Runs the agent's
     /// `authenticate` flow (browser OAuth or token exchange), updates `acp_info`, and notifies.
+    /// One that's under way for it is stopped: its page may have been closed, which nothing says.
     pub fn authenticate_acp_agent(
         &mut self,
         key: &str,
@@ -11937,15 +12036,27 @@ impl Workspace {
         let probe_id = key.strip_prefix("acp:").unwrap_or(key).to_string();
         let p_id = probe_id.clone();
         let (tx, rx) = async_channel::bounded(1);
-        trek_core::runtime().spawn(async move {
+        let running = trek_core::runtime().spawn(async move {
             let r = trek_agents::acp_authenticate(&p_id, method_id.as_deref())
                 .await
                 .map_err(|e| format!("{e:#}"));
             let _ = tx.send(r).await;
         });
+        let before = self.acp_sign_ins.remove(key);
+        let attempt = before.as_ref().map_or(0, |(n, _)| n + 1);
+        if let Some((_, stop)) = before {
+            stop.abort();
+        }
+        self.acp_sign_ins
+            .insert(key_str.clone(), (attempt, running.abort_handle()));
         let task = cx.spawn(async move |this, cx| {
             if let Ok(r) = rx.recv().await {
                 let _ = this.update(cx, |this, cx| {
+                    // Ended just as another was started in its place: that one says how it went.
+                    if this.acp_sign_ins.get(&key_str).map(|(n, _)| *n) != Some(attempt) {
+                        return;
+                    }
+                    this.acp_sign_ins.remove(&key_str);
                     this.authenticating_agents.remove(&key_str);
                     match &r {
                         Ok(info) => {
@@ -11989,23 +12100,10 @@ impl Workspace {
         // Probing starts the agent and opens a session in its history: not for agents the user
         // turned off, nor from an isolated (test) process, unless it's one that process installed
         // itself from a fixture registry (`registry::from_fixture`).
-        let real = trek_core::paths::real_agents();
         let ids: Vec<String> = self
-            .agents
-            .iter()
-            .filter(|a| {
-                a.availability == Availability::Ready
-                    && matches!(
-                        a.agent,
-                        AgentId::OpenCode | AgentId::Droid | AgentId::Acp(_)
-                    )
-            })
-            .filter(|a| {
-                real || matches!(&a.agent, AgentId::Acp(id) if trek_core::catalog::added_agent(id)
-                    .is_some_and(|added| trek_core::registry::from_fixture(&added)))
-            })
-            .map(|a| a.agent.key())
-            .filter(|k| !self.settings.disabled_agents.contains(k) && only.is_none_or(|o| o == k))
+            .acp_to_probe()
+            .into_iter()
+            .filter(|k| only.is_none_or(|o| o == k))
             .collect();
         for id in ids {
             let (tx, rx) = async_channel::bounded(1);
@@ -12023,12 +12121,44 @@ impl Workspace {
                 if let Ok(r) = rx.recv().await {
                     let _ = this.update(cx, |this, cx| {
                         this.acp_info.insert(id, r);
+                        // The last to answer completes the day's setup.
+                        crate::privacy::tell_setup(this);
                         cx.notify();
                     });
                 }
             });
             self.keep(task);
         }
+    }
+
+    /// The ACP agents (OpenCode, Droid and the rest) to ask what they offer, by key: installed,
+    /// ready and not turned off; in an isolated (test) process, only one it installed itself from
+    /// a fixture registry.
+    fn acp_to_probe(&self) -> Vec<String> {
+        let real = trek_core::paths::real_agents();
+        self.agents
+            .iter()
+            .filter(|a| {
+                a.availability == Availability::Ready
+                    && matches!(
+                        a.agent,
+                        AgentId::OpenCode | AgentId::Droid | AgentId::Acp(_)
+                    )
+            })
+            .filter(|a| {
+                real || matches!(&a.agent, AgentId::Acp(id) if trek_core::catalog::added_agent(id)
+                    .is_some_and(|added| trek_core::registry::from_fixture(&added)))
+            })
+            .map(|a| a.agent.key())
+            .filter(|k| !self.settings.disabled_agents.contains(k))
+            .collect()
+    }
+
+    /// An ACP agent hasn't answered yet whether it's signed in (`probe_acp_agents`).
+    pub fn acp_probes_pending(&self) -> bool {
+        self.acp_to_probe()
+            .iter()
+            .any(|k| !self.acp_info.contains_key(k))
     }
 
     /// Slash commands for an agent in `scope`'s folder: Trek's own first, then the agent's
@@ -12381,7 +12511,9 @@ impl Workspace {
     }
 
     pub fn fetch_direct_models(&mut self, provider_id: &str, cx: &mut Context<Self>) {
-        if !trek_core::paths::real_agents() || self.direct_inflight.contains(provider_id) {
+        if !(trek_core::paths::real_agents() || custom_endpoints::reachable(provider_id))
+            || self.direct_inflight.contains(provider_id)
+        {
             return;
         }
         self.direct_inflight.insert(provider_id.to_string());
@@ -13282,7 +13414,13 @@ fn start_session(
     account: Option<trek_core::accounts::Account>,
 ) -> trek_agents::SessionHandle {
     let mock = matches!(&config.agent, AgentId::Direct(p) if catalog::is_mock(p));
-    if mock || trek_core::paths::real_agents() || std::env::var_os("TREK_LIVE_AGENT").is_some() {
+    // An endpoint on this computer is no account of the user's: a stand-in server answers for it.
+    let here = matches!(&config.agent, AgentId::Direct(p) if custom_endpoints::reachable(p));
+    if mock
+        || here
+        || trek_core::paths::real_agents()
+        || std::env::var_os("TREK_LIVE_AGENT").is_some()
+    {
         return trek_agents::start_on(config, account);
     }
     let (commands, _) = async_channel::unbounded();

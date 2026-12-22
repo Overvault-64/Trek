@@ -18,6 +18,7 @@ test-support = ["gpui-kit/test-support", "trek-core/test-support", "trek-agents/
 
 [dependencies]
 tokio.workspace = true
+trek-caught.workspace = true
 trek-core.workspace = true
 # The capture build's import demo writes a Conductor database with it (SQLite as trek-core links it):
 # Windows has no sqlite3 program to do that.
@@ -47,7 +48,7 @@ trek-brand = { path = "../trek-brand" }
 trek-job = { path = "../trek-job" }
 trek-format = { path = "../trek-format" }
 trek-dictate = { path = "../trek-dictate" }
-# The composer's predicted next message: the prompt, the on-device and local models that write it.
+# The composer's prediction: the conversation's words, the prompt, the on-device and local models.
 trek-predict = { path = "../trek-predict" }
 trek-updater = { path = "../trek-updater" }
 trek-line-breakdown = { path = "../trek-line-breakdown" }

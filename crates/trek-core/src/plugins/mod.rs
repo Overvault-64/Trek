@@ -1371,9 +1371,7 @@ pub fn log(id: &str, line: &str) {
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT)
         && let Ok(text) = std::fs::read_to_string(&path)
     {
-        let keep = &text[text.len().saturating_sub(LOG_LIMIT as usize / 2)..];
-        let keep = keep.split_once('\n').map_or(keep, |(_, rest)| rest);
-        let _ = std::fs::write(&path, keep);
+        let _ = std::fs::write(&path, last_lines(&text, LOG_LIMIT as usize / 2));
     }
     let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
     let line: String = line.chars().take(2000).collect();
@@ -1385,6 +1383,13 @@ pub fn log(id: &str, line: &str) {
     {
         let _ = writeln!(f, "{stamp} {}", line.replace('\n', " ⏎ "));
     }
+}
+
+/// The whole lines in the last `keep` bytes of `text` (all of those bytes when they hold no line's
+/// start), whatever script it's in.
+fn last_lines(text: &str, keep: usize) -> &str {
+    let end = &text[text.ceil_char_boundary(text.len().saturating_sub(keep))..];
+    end.split_once('\n').map_or(end, |(_, rest)| rest)
 }
 
 /// The last `n` lines of plugin `id`'s log.
@@ -1437,6 +1442,21 @@ mod tests {
         assert!(meets(&req("^0.4"), &v("0.4.76-beta.2")));
         assert!(meets(&req(">=0.4.55"), &v("0.4.76")));
         assert_eq!(trek_release().pre, semver::Prerelease::EMPTY);
+    }
+
+    /// A plugin's log is cut back at a line, or between two letters, in any script.
+    #[test]
+    fn a_long_log_is_cut_back_in_any_script() {
+        for letter in ["a", "ü", "本", "🏠"] {
+            let one = letter.repeat(40);
+            for keep in 0..200 {
+                assert!(one.ends_with(last_lines(&one, keep)));
+                assert!(last_lines(&one, keep).len() <= keep);
+            }
+            let lines = format!("{one}\n{one}\nlast");
+            assert_eq!(last_lines(&lines, one.len() + 6), format!("{one}\nlast"));
+        }
+        assert_eq!(last_lines("", 10), "");
     }
 
     /// Trek and `trek plugin` change the choices at once (an agent enabling the plugin it just

@@ -1,5 +1,5 @@
 //! The product digest on the Staff page (its Digest tab): what Trek reads about the owner's
-//! product, when, who gets it, and whether it waits for an OK. And the posts the marketing lead
+//! product, when, who gets it, and whether it waits for an OK. And the posts the digest's reader
 //! drafted, over the requests: the text, Copy, and a button that opens where it goes. Trek posts
 //! none of them. The rules are `trek_core::staff::{digest, drafts}`;
 //! `crate::workspace::staff_digest` does the work.
@@ -91,7 +91,7 @@ impl BotsView {
         let theme = cx.theme().clone();
         let ws = self.workspace.read(cx);
         let digest = ws.staff().digest.clone();
-        let reader = ws.staff().marketing().and_then(|b| ws.bot(b)).cloned();
+        let reader = ws.staff().digest_reader().and_then(|b| ws.bot(b)).cloned();
         let (cant, busy) = (ws.digest_cant(), ws.digest_busy());
         let offered: Vec<Source> = Source::ALL
             .into_iter()

@@ -46,11 +46,12 @@ struct CardChrome<Content: View>: View {
         }
         .padding(14)
         .background {
-            shape.fill(Trek.surface)
+            // The shadow is the shape's: on the whole card its words cast one too, over its own
+            // fill, and greyed it.
+            shape.fill(Trek.elevated).shadow(color: .black.opacity(0.1), radius: 16, y: 6)
             if wash, let tint { shape.fill(tint.opacity(0.07)) }
         }
         .overlay(shape.strokeBorder(tint.map { $0.opacity(wash ? 0.6 : 0.45) } ?? Trek.foreground.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.1), radius: 16, y: 6)
     }
 }
 
@@ -171,7 +172,7 @@ struct ApprovalCard: View {
                 } label: {
                     Text("Deny").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.content)
                 .controlSize(.large)
 
                 // A destructive-looking command gets no visual push towards Allow.
@@ -181,7 +182,7 @@ struct ApprovalCard: View {
                     } label: {
                         PrimaryLabel(title: request.sessionLabel == nil ? "Allow" : "Allow once")
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.contentProminent)
                     .tint(Trek.ember)
                     .controlSize(.large)
                     .disabled(Self.mustOpen(request, isLong: isLong, expanded: expanded))
@@ -191,7 +192,7 @@ struct ApprovalCard: View {
                     } label: {
                         Text(request.sessionLabel == nil ? "Allow" : "Allow once").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
                     .controlSize(.large)
                     .disabled(Self.mustOpen(request, isLong: isLong, expanded: expanded))
                 }
@@ -210,7 +211,9 @@ struct ApprovalCard: View {
                     } label: {
                         Image(systemName: "ellipsis").frame(width: 22, height: 22)
                     }
-                    .buttonStyle(.glass)
+                    .menuStyle(.button)
+                    .buttonStyle(.content)
+                    .tint(Trek.foreground)
                     .controlSize(.large)
                     .fixedSize()
                     .disabled(confirming)
@@ -225,7 +228,7 @@ struct ApprovalCard: View {
                 } label: {
                     Text(label).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.content)
                 .controlSize(.large)
                 .disabled(Self.mustOpen(request, isLong: isLong, expanded: expanded))
                 .accessibilityIdentifier("allow-for-longer")
@@ -355,7 +358,7 @@ struct QuestionCard: View {
                         .font(.ui(.subheadline))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
-                        .background(Trek.background.opacity(0.7), in: RoundedRectangle(cornerRadius: Trek.corner(8), style: .continuous))
+                        .fieldGround()
                         .focused($typing, equals: qi)
                         .id(fieldID(qi))
                 }
@@ -365,7 +368,7 @@ struct QuestionCard: View {
             } label: {
                 PrimaryLabel(title: "Answer")
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.contentProminent)
             .tint(Trek.ember)
             .controlSize(.large)
             .disabled(answers.count < request.questions.count)
@@ -427,7 +430,7 @@ struct PlanCard: View {
                     .lineLimit(1...4)
                     .font(.ui(.subheadline))
                     .padding(10)
-                    .background(Trek.background.opacity(0.7), in: RoundedRectangle(cornerRadius: Trek.corner(8), style: .continuous))
+                    .fieldGround()
                     .focused($writing)
                     .id("\(request.requestId)-feedback")
             } else {
@@ -444,7 +447,7 @@ struct PlanCard: View {
                         .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.6 : 1)
                         .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.content)
                 .controlSize(.large)
                 .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
                 Button {
@@ -452,7 +455,7 @@ struct PlanCard: View {
                 } label: {
                     PrimaryLabel(title: "Approve and start", short: "Approve")
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.contentProminent)
                 .tint(Trek.ember)
                 .controlSize(.large)
             }

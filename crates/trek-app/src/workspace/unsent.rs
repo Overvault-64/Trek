@@ -254,6 +254,9 @@ impl Workspace {
             }
             if let Some(id) = m.key.strip_prefix(QUEUE_KEY) {
                 let kept = serde_json::from_str::<KeptQueue>(&m.text);
+                if kept.is_err() {
+                    tracing::warn!("what waited in {id} can't be read, and is left out");
+                }
                 if let Some(kept) = kept.ok().filter(|_| self.thread(id).is_some()) {
                     let live = self.live.entry(id.to_string()).or_default();
                     live.queued = kept.queued;

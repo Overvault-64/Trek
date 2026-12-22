@@ -35,7 +35,7 @@ struct UpdateCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Trek.corner(16), style: .continuous))
+        .contentCard()
         .accessibilityElement(children: .contain)
     }
 
@@ -88,12 +88,12 @@ struct UpdateCard: View {
                     Button { model.updatePhone(update) } label: {
                         Text("Update now").fontWeight(.semibold).foregroundStyle(Trek.background)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.contentProminent)
                     .tint(Trek.foreground)
                 }
                 if offersLater {
                     Button("Later") { model.later(update) }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.content)
                 }
             }
             .font(.ui(.subheadline)))
@@ -103,16 +103,16 @@ struct UpdateCard: View {
                     Button { model.updatePhone(update) } label: {
                         Text("Try again").fontWeight(.semibold).foregroundStyle(Trek.background)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.contentProminent)
                     .tint(Trek.foreground)
                 }
                 Button("Close", action: close)
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
             }
             .font(.ui(.subheadline)))
         case .installed?:
             return AnyView(Button("Close", action: close)
-                .buttonStyle(.glass)
+                .buttonStyle(.content)
                 .font(.ui(.subheadline)))
         default:
             return nil

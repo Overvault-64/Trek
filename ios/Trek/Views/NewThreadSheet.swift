@@ -14,6 +14,7 @@ enum NewThreadStart {
     }
 
     static func choice(agents: [AgentOption], settings: MacSettings?) -> Choice {
+        let agents = agents.filter { !$0.unchosen }
         guard let settings, let agent = agents.first(where: { $0.key == settings.defaultAgent }) else {
             return Choice(agent: agents.first?.key)
         }
@@ -55,13 +56,16 @@ struct NewThreadSheet: View {
 
     /// `project` and `prompt` start it filled in (`/new` sent from a thread: its project, and what
     /// was typed after the command); `study` starts it as a session of that kind (the Study page).
-    init(project: String? = nil, prompt: String = "", on machine: HostLink? = nil, study: StudyKind? = nil,
+    /// `agent` starts it on that one of the machine's (a plan picked in Settings).
+    init(project: String? = nil, prompt: String = "", on machine: HostLink? = nil, study: StudyKind? = nil, agent: String? = nil,
          opened: @escaping (String) -> Void) {
         self.opened = opened
         _machine = State(initialValue: machine)
         _study = State(initialValue: study)
         _projectID = State(initialValue: project.flatMap { $0.isEmpty ? nil : $0 })
         _text = State(initialValue: prompt)
+        _agentKey = State(initialValue: agent)
+        _pickedModel = State(initialValue: agent != nil)
     }
 
     private var link: HostLink? { machine ?? model.selected }
@@ -78,9 +82,9 @@ struct NewThreadSheet: View {
     private var project: ProjectSummary? {
         isNoProject ? nil : linkProjects.first { $0.id == projectID } ?? linkProjects.first
     }
-    private var agent: AgentOption? { agents.first { $0.key == agentKey } ?? agents.first }
+    private var agent: AgentOption? { agents.first { $0.key == agentKey } ?? agents.first { !$0.unchosen } }
     private var modelLabel: String {
-        ModelNaming.current(modelID, agent: agent)?.label ?? agent?.name ?? "Agent"
+        ModelNaming.current(modelID, agent: agent)?.label ?? agent?.name ?? (link?.isPhone == true ? "Pick a model" : "Agent")
     }
 
     /// Without Plus: the sheet opened to start a thread on this phone with the user's ChatGPT plan,
@@ -129,8 +133,9 @@ struct NewThreadSheet: View {
                             .multilineTextAlignment(.center)
                             .minimumScaleFactor(0.7)
                     }
-                    if link?.isPhone == true, agent?.key == PhoneAgents.chatGPT, study == nil {
-                        ChatGPTPlanRow(compact: true)
+                    if link?.isPhone == true, let key = agent?.key, PhoneAgents.isChatGPT(key), study == nil {
+                        // The model's chip says which account.
+                        ChatGPTPlanRow(compact: true, agent: key, naming: false)
                     }
                     if onPlan { computers }
                     if needsModel {
@@ -144,7 +149,7 @@ struct NewThreadSheet: View {
                         .buttonStyle(.borderedProminent)
                         .tint(Trek.ember)
                     } else if let why = cantStart {
-                        Label(why, systemImage: study != nil && link?.serves(.study) == false ? "arrow.down.circle" : "wifi.exclamationmark")
+                        Label(why, symbol: study != nil && link?.serves(.study) == false ? "arrow.down.circle" : agent == nil && link?.agents.isEmpty == false ? TrekSymbol.models : "wifi.exclamationmark")
                             .font(.ui(.footnote))
                             .foregroundStyle(Trek.caution)
                             .multilineTextAlignment(.center)
@@ -194,7 +199,7 @@ struct NewThreadSheet: View {
     /// The machine's default agent, model and effort, unless one was picked here.
     private func startFromDefaults() {
         guard !pickedModel else { return }
-        let offered = onPlan ? agents.filter { $0.key == PhoneAgents.chatGPT } : agents
+        let offered = onPlan ? agents.filter { PhoneAgents.isChatGPT($0.key) } : agents
         let start = NewThreadStart.choice(agents: offered, settings: link?.macSettings)
         agentKey = start.agent
         modelID = start.model
@@ -204,7 +209,8 @@ struct NewThreadSheet: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !photos.isEmpty || !files.isEmpty { AttachmentStrip(photos: $photos, files: $files, locked: uploading) }
-            TextField(study?.placeholder ?? (typeSize.isAccessibilitySize ? "The task" : "Describe the task"), text: $text, axis: .vertical)
+            TextField(text: $text, prompt: .hint(study?.placeholder ?? (typeSize.isAccessibilitySize ? "The task" : "Describe the task")),
+                      axis: .vertical) { Text("Describe the task") }
                 .lineLimit(2...8)
                 .font(.ui(size: 17, relativeTo: .body))
                 .focused($focused)
@@ -258,7 +264,8 @@ struct NewThreadSheet: View {
             }
         }
         .padding(12)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        // 30: Start (18 round, 12 in) shares the corner's centre.
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Trek.corner(30), style: .continuous))
     }
 
     /// Photos, and (from a Mac that takes them) videos and files.
@@ -327,6 +334,7 @@ struct NewThreadSheet: View {
         if needsModel { return "Set up a model first." }
         if link.connection != .connected { return "\(link.name) isn't connected. Start the thread once it is." }
         if link.agents.isEmpty { return "\(link.name) hasn't listed its agents yet." }
+        if agent == nil { return "Pick a model to start." }
         if study != nil, !link.serves(.study) {
             return link.needsUpdateLine(for: "Study")
         }
@@ -410,10 +418,10 @@ struct NewThreadSheet: View {
     /// Logo, model and effort, like the thread's chip; opens the same picker.
     private var agentChip: some View {
         Button { choosingModel = true } label: {
-            chip { ModelChipLabel(agentKey: agent?.key ?? "", agentLogo: agent?.logo, model: modelLabel, effort: effort, logo: 17) }
+            chip { ModelChipLabel(agentKey: agent?.key ?? "", agentLogo: agent?.logo, model: modelLabel, account: agent?.account, effort: effort, logo: 17) }
         }
         .buttonStyle(.press)
-        .accessibilityLabel("Model: \(modelLabel)")
+        .accessibilityLabel("Model: \(modelLabel)\(agent?.account.map { ", account \($0)" } ?? "")")
         .sheet(isPresented: $choosingModel) {
             ModelPickerSheet(
                 agents: agents,

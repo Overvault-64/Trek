@@ -90,6 +90,51 @@ fn every_shared_case_draws_narrow_and_wide() {
     draw_all(&blocks);
 }
 
+/// Values down to the smallest there is, alone and beside large ones, in each type that draws them.
+#[test]
+fn numbers_of_every_size_draw() {
+    let sizes: [&[f64]; 11] = [
+        &[1e-300, 2e-300],
+        &[5e-324],
+        &[1e-323, 2e-323],
+        &[0., 0.],
+        &[1e-300, 1e15],
+        &[1e300, 1e-300],
+        &[-5e-324, -2e-323],
+        &[-1e-300, 1e-300],
+        &[-2e-323, 1e-323],
+        &[-1e15, -1e-300],
+        &[100., 100.00000000000003],
+    ];
+    let mut blocks = Vec::new();
+    for values in sizes {
+        let named = |key: &str| -> Value {
+            let one = |(i, v): (usize, &f64)| json!({ "label": format!("p{i}"), key: v });
+            values.iter().enumerate().map(one).collect()
+        };
+        let names: Vec<String> = (0..values.len()).map(|i| format!("x{i}")).collect();
+        let events: Vec<Value> = values
+            .iter()
+            .map(|v| json!({ "label": "e", "start": v.min(0.), "end": v.max(0.) }))
+            .collect();
+        for body in [
+            json!({ "type": "bar", "bars": named("value") }),
+            json!({ "type": "line", "x_labels": names, "series": [{ "label": "s", "values": values }] }),
+            json!({ "type": "donut", "parts": named("value") }),
+            json!({ "type": "treemap", "items": named("weight") }),
+            json!({ "type": "heatmap", "x_labels": names, "y_labels": ["y"], "values": [values] }),
+            json!({ "type": "stats", "tiles": [{ "label": "t", "value": "1", "trend": values }] }),
+            json!({ "type": "timeline", "events": events }),
+        ] {
+            let mut block = json!({ "version": 1, "title": "T", "summary": "S" });
+            let fields = body.as_object().unwrap().clone();
+            block.as_object_mut().unwrap().extend(fields);
+            blocks.push(block.to_string());
+        }
+    }
+    draw_all(&blocks);
+}
+
 #[test]
 fn slips_in_good_blocks_draw_narrow_and_wide() {
     let mut slips = Vec::new();

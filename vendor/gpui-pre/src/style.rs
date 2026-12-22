@@ -11,6 +11,7 @@ use crate::{
     PointRefinement, Rgba, SharedString, Size, SizeRefinement, Styled, TextRun, Window, black, phi,
     point, px, quad, rems, size,
 };
+use crate::corner_scale::RoundedClip;
 use collections::HashSet;
 use refineable::Refineable;
 use schemars::JsonSchema;
@@ -684,6 +685,23 @@ impl Style {
         }
     }
 
+    /// Trek: what an image inside this element is rounded to (`Window::with_rounded_clip`): this
+    /// element's corners, when it has some and hides its overflow both ways.
+    pub(crate) fn rounded_clip(
+        &self,
+        bounds: Bounds<Pixels>,
+        rem_size: Pixels,
+    ) -> Option<RoundedClip> {
+        if self.overflow.x == Overflow::Visible || self.overflow.y == Overflow::Visible {
+            return None;
+        }
+        RoundedClip::new(
+            bounds,
+            self.corner_radii.to_pixels(rem_size),
+            self.border_widths.to_pixels(rem_size),
+        )
+    }
+
     /// Paints the background of an element styled with this style.
     pub fn paint(
         &self,
@@ -739,7 +757,9 @@ impl Style {
 
         window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
 
-        continuation(window, cx);
+        // Trek: images inside a rounded box that hides its overflow are rounded with it.
+        let clip = self.rounded_clip(bounds, rem_size);
+        window.with_rounded_clip(clip, |window| continuation(window, cx));
 
         if self.is_border_visible() {
             let border_widths = self.border_widths.to_pixels(rem_size);

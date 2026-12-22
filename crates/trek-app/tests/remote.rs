@@ -886,7 +886,7 @@ fn rows_carry_the_thread_s_details_and_switching_agent_picks_its_default_model()
                 .unwrap()
         };
         let r = row(&trek, cx);
-        assert_eq!(r.effort_label.as_deref(), Some("High"));
+        assert_eq!(r.effort_label.as_deref(), Some("Medium"));
         assert!(r.model_label.is_some(), "the default model is named too");
         assert_eq!(r.agent.key, common::mock().key());
 
@@ -1353,6 +1353,134 @@ fn a_follow_up_sent_on_the_mac_reaches_a_phone_that_follows_the_thread() {
         // And the whole thread, read afresh, has both.
         let whole = ask(&trek, cx, transcript_req(&id, None, None)).unwrap();
         assert_eq!(users(&whole), ["first thread", "and a follow-up"]);
+    });
+}
+
+/// A model that hides its reasoning thinks before every step. A phone that follows its turn is
+/// sent each step, and is never told to read the thread again because the thoughts went.
+#[test]
+fn a_turn_of_hidden_thoughts_never_resets_a_phone_that_follows_it() {
+    use trek_agents::AgentEvent;
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "first thread");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.update(cx, |ws, cx| {
+            ws.start_test_remote();
+            ws.push_remote_changes(cx);
+        });
+        for (turn, error) in [(0, None), (1, Some("Interrupted".to_string()))] {
+            let mut seq = ask(&trek, cx, transcript_req(&id, None, Some(50)))
+                .unwrap()
+                .seq;
+            let mut catch_up = |cx: &mut gpui_kit::TestAppContext, what: &str| {
+                trek.update(cx, |ws, cx| ws.push_remote_changes(cx));
+                let got = ask(&trek, cx, transcript_req(&id, Some(seq), Some(50))).unwrap();
+                assert!(
+                    got.base <= seq,
+                    "read again from the start after {what} of turn {turn}: {got:#?}"
+                );
+                seq = got.seq;
+            };
+            for step in 0..5 {
+                for events in [
+                    vec![AgentEvent::ReasoningDelta(String::new())],
+                    vec![AgentEvent::ToolStarted {
+                        id: format!("call-{turn}-{step}"),
+                        title: "Bash".into(),
+                        detail: "cargo test".into(),
+                    }],
+                    vec![AgentEvent::ToolFinished {
+                        id: format!("call-{turn}-{step}"),
+                        output: "ok".into(),
+                        ok: true,
+                    }],
+                    vec![
+                        AgentEvent::ReasoningDelta(String::new()),
+                        AgentEvent::TextDelta(format!("Step {step} of {turn} is done.")),
+                        AgentEvent::TextDone(format!("Step {step} of {turn} is done.")),
+                    ],
+                ] {
+                    trek.update(cx, |ws, cx| ws.apply_events(&id, events, cx));
+                    catch_up(cx, &format!("step {step}"));
+                }
+            }
+            let blank = trek.read(cx, |ws, _| {
+                (ws.live[&id].items.iter())
+                    .filter(|i| matches!(i, trek_core::store::Item::Reasoning { text } if text.trim().is_empty()))
+                    .count()
+            });
+            assert_eq!(blank, 0, "each went as the next step came");
+            // Stopped while it thinks, the last of them is still there.
+            if error.is_some() {
+                let thinks = vec![AgentEvent::ReasoningDelta(String::new())];
+                trek.update(cx, |ws, cx| ws.apply_events(&id, thinks, cx));
+                catch_up(cx, "the last thought");
+            }
+            trek.update(cx, |ws, cx| {
+                ws.apply_events(&id, vec![AgentEvent::TurnComplete { error }], cx)
+            });
+            catch_up(cx, "the end");
+        }
+    });
+}
+
+/// A message sent while a model thinks in hiding: a phone has been sent the empty thought and the
+/// message after it. What comes next adds no row, and the thought isn't taken out for it: the
+/// transcript would be shorter than what the phone has.
+#[test]
+fn a_message_sent_during_a_hidden_thought_never_resets_a_phone() {
+    use trek_agents::AgentEvent;
+    use trek_core::store::Item;
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "first thread");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.update(cx, |ws, cx| {
+            ws.start_test_remote();
+            ws.push_remote_changes(cx);
+            ws.apply_events(&id, vec![AgentEvent::ReasoningDelta(String::new())], cx);
+            // As sending does while a turn runs.
+            let live = ws.live.get_mut(&id).unwrap();
+            live.items.push(Item::User {
+                text: "Mind the tests too".into(),
+                images: vec![],
+                at: Some(1),
+                resume: None,
+                aside: false,
+            });
+            live.reasoning = None;
+            ws.push_remote_changes(cx);
+        });
+        let blank = |trek: &common::Trek, cx: &mut gpui_kit::TestAppContext| {
+            trek.read(cx, |ws, _| {
+                (ws.live[&id].items.iter())
+                    .filter(|i| matches!(i, Item::Reasoning { text } if text.trim().is_empty()))
+                    .count()
+            })
+        };
+        let mut seq = ask(&trek, cx, transcript_req(&id, None, Some(50)))
+            .unwrap()
+            .seq;
+        for (events, left) in [
+            (
+                vec![AgentEvent::Context {
+                    used: 10,
+                    window: 100,
+                }],
+                1,
+            ),
+            (vec![AgentEvent::TextDelta("I will.".into())], 0),
+        ] {
+            trek.update(cx, |ws, cx| {
+                ws.apply_events(&id, events, cx);
+                ws.push_remote_changes(cx);
+            });
+            assert_eq!(blank(&trek, cx), left, "it goes once a row takes its place");
+            let got = ask(&trek, cx, transcript_req(&id, Some(seq), Some(50))).unwrap();
+            assert!(got.base <= seq, "read again from the start: {got:#?}");
+            seq = got.seq;
+        }
     });
 }
 
@@ -2130,6 +2258,7 @@ fn links_between_threads_open_on_the_phone_with_how_they_re_doing() {
                 agent,
                 state,
                 open,
+                interrupted: false,
             },
         ] = &starter[..]
         else {
@@ -6979,5 +7108,259 @@ fn files_marked_viewed_from_the_phone_are_the_panels_and_come_back_when_they_cha
             .await
             .unwrap_err();
         assert_eq!(refused.code, tr::ErrorCode::NotFound);
+    });
+}
+
+/// A subscription's sign-in asked for from the phone: the agent's own login, in a terminal here.
+#[test]
+fn a_phone_opens_an_agents_own_sign_in_on_this_computer() {
+    use trek_core::AgentId;
+    use trek_core::detect::{Availability, DetectedAgent};
+    run(async |cx| {
+        let trek = open(cx);
+        let opened = common::runs(&trek, cx);
+        let sign_in = |agent: &str| {
+            let agent = agent.to_string();
+            move |reply| tr::HostRequest::AgentSignIn { agent, reply }
+        };
+        let found = |availability| DetectedAgent {
+            agent: AgentId::ClaudeCode,
+            name: "Claude Code".into(),
+            path: None,
+            version: None,
+            availability,
+            models: vec![],
+            install_hint: None,
+        };
+        trek.update(cx, |ws, _| {
+            ws.agents = vec![found(Availability::NotInstalled)]
+        });
+        assert!(ask(&trek, cx, sign_in("claude-code")).is_err());
+        assert!(opened.borrow().is_empty(), "nothing to sign in with");
+
+        trek.update(cx, |ws, _| {
+            ws.agents = vec![found(Availability::NeedsLogin)]
+        });
+        ask(&trek, cx, sign_in("claude-code")).unwrap();
+        let login = trek_core::catalog::agent_setup("claude-code")
+            .unwrap()
+            .login;
+        assert_eq!(*opened.borrow(), [(login.to_string(), None)]);
+        assert!(ask(&trek, cx, sign_in("rm -rf ~")).is_err());
+
+        assert!(ask(&trek, cx, sign_in("claude-code")).is_err(), "it's open");
+        assert_eq!(opened.borrow().len(), 1, "one terminal, however often");
+        // Closed without signing in: it can be opened again.
+        trek.update(cx, |ws, cx| ws.setup_finished(login, "", cx));
+        ask(&trek, cx, sign_in("claude-code")).unwrap();
+        assert_eq!(opened.borrow().len(), 2);
+        // Opened here, in onboarding: the phone doesn't open a second one.
+        trek.update(cx, |ws, cx| {
+            ws.setup_finished(login, "", cx);
+            ws.setup_started(login, cx);
+        });
+        assert!(ask(&trek, cx, sign_in("claude-code")).is_err());
+        assert_eq!(opened.borrow().len(), 2);
+
+        trek.update(cx, |ws, cx| {
+            ws.setup_finished(login, "", cx);
+            ws.settings.disabled_agents.push("claude-code".into());
+        });
+        assert!(ask(&trek, cx, sign_in("claude-code")).is_err());
+        assert_eq!(opened.borrow().len(), 2, "off here is off from the phone");
+    });
+}
+
+/// An agent found signed in, however Trek finds it, ends the sign-in a phone opened: if its login
+/// goes later, the phone can open it again. Asking the agent again meanwhile ends nothing.
+#[test]
+fn a_sign_in_from_the_phone_can_be_opened_again_once_the_login_goes() {
+    use trek_core::AgentId;
+    use trek_core::detect::{Availability, DetectedAgent};
+    run(async |cx| {
+        let trek = open(cx);
+        let opened = common::runs(&trek, cx);
+        let sign_in = |agent: &AgentId| {
+            let agent = agent.key();
+            move |reply| tr::HostRequest::AgentSignIn { agent, reply }
+        };
+        let found = |agent: &AgentId, availability| DetectedAgent {
+            agent: agent.clone(),
+            name: agent.display_name(),
+            path: None,
+            version: None,
+            availability,
+            models: vec![],
+            install_hint: None,
+        };
+
+        // Read by asking it to start a session.
+        let opencode = AgentId::OpenCode;
+        let says = |cx: &mut gpui_kit::TestAppContext, needs_auth: Option<bool>| {
+            trek.update(cx, |ws, cx| {
+                ws.agents = vec![found(&opencode, Availability::Ready)];
+                ws.acp_info.clear();
+                if let Some(needs_auth) = needs_auth {
+                    let info = trek_agents::AcpInfo {
+                        needs_auth,
+                        ..Default::default()
+                    };
+                    ws.acp_info.insert(opencode.key(), Ok(info));
+                }
+                cx.notify();
+            })
+        };
+        says(cx, Some(true));
+        ask(&trek, cx, sign_in(&opencode)).unwrap();
+        assert_eq!(opened.borrow().len(), 1);
+        says(cx, None);
+        assert!(ask(&trek, cx, sign_in(&opencode)).is_err(), "still open");
+        says(cx, Some(false));
+        ask(&trek, cx, sign_in(&opencode)).unwrap();
+        assert_eq!(opened.borrow().len(), 1, "signed in: nothing to open");
+        says(cx, Some(true));
+        ask(&trek, cx, sign_in(&opencode)).unwrap();
+        assert_eq!(opened.borrow().len(), 2);
+
+        // Read by looking for it.
+        let claude = AgentId::ClaudeCode;
+        let is = |cx: &mut gpui_kit::TestAppContext, availability| {
+            trek.update(cx, |ws, cx| {
+                ws.agents = vec![found(&claude, availability)];
+                cx.notify();
+            })
+        };
+        is(cx, Availability::NeedsLogin);
+        ask(&trek, cx, sign_in(&claude)).unwrap();
+        assert_eq!(opened.borrow().len(), 3);
+        is(cx, Availability::Ready);
+        is(cx, Availability::NeedsLogin);
+        ask(&trek, cx, sign_in(&claude)).unwrap();
+        assert_eq!(opened.borrow().len(), 4);
+    });
+}
+
+/// The terminal is the main window's: with that closed, the window opens first, and the phone
+/// hears that the sign-in is open only then.
+#[test]
+fn a_sign_in_from_the_phone_opens_the_closed_main_window_first() {
+    use trek_core::AgentId;
+    use trek_core::detect::{Availability, DetectedAgent};
+    run(async |cx| {
+        let trek = open(cx);
+        let had_window = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let seen = had_window.clone();
+        cx.update(|cx| {
+            cx.subscribe(
+                &trek.ws,
+                move |ws, event: &trek_app::workspace::WorkspaceEvent, cx| {
+                    if let trek_app::workspace::WorkspaceEvent::RunInTerminal { .. } = event {
+                        seen.borrow_mut().push(ws.read(cx).main_window.is_some());
+                    }
+                },
+            )
+            .detach()
+        });
+        trek.update(cx, |ws, _| {
+            ws.agents = vec![DetectedAgent {
+                agent: AgentId::ClaudeCode,
+                name: "Claude Code".into(),
+                path: None,
+                version: None,
+                availability: Availability::NeedsLogin,
+                models: vec![],
+                install_hint: None,
+            }]
+        });
+        trek.window(cx, |window, _| window.remove_window());
+        trek.update(cx, |ws, cx| ws.main_window_closed(trek.window, cx));
+        // Nothing here opens a window: the phone is told so, not that the sign-in is open.
+        let sign_in = |reply| tr::HostRequest::AgentSignIn {
+            agent: "claude-code".into(),
+            reply,
+        };
+        assert!(ask_later(&trek, cx, sign_in).await.is_err());
+        assert!(had_window.borrow().is_empty());
+
+        cx.update(|cx| trek_app::root::init(trek.ws.clone(), cx));
+        ask_later(&trek, cx, sign_in).await.unwrap();
+        cx.run_until_parked();
+        assert_eq!(*had_window.borrow(), [true]);
+    });
+}
+
+/// A sign-in in the browser whose page was closed says nothing: asked for again, it starts over
+/// rather than being refused until the first gives up.
+#[cfg(unix)]
+#[test]
+fn a_browser_sign_in_from_the_phone_can_be_opened_again() {
+    use std::os::unix::fs::PermissionsExt;
+    use trek_core::AgentId;
+    use trek_core::detect::{Availability, DetectedAgent};
+    run(async |cx| {
+        let trek = open(cx);
+        // An agent that starts and never says anything.
+        let dir = std::env::temp_dir().join(format!("trek-slow-page-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (bin, starts) = (dir.join("agent"), dir.join("starts"));
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\necho $$ >> '{}'\nexec sleep 120\n",
+                starts.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        trek_core::catalog::set_added_agents(&[trek_core::registry::AddedAgent {
+            id: "slow-page".into(),
+            name: "Slow Page".into(),
+            command: bin.display().to_string(),
+            ..Default::default()
+        }]);
+        let agent = AgentId::Acp("slow-page".into());
+        trek.update(cx, |ws, _| {
+            ws.agents = vec![DetectedAgent {
+                agent: agent.clone(),
+                name: "Slow Page".into(),
+                path: None,
+                version: None,
+                availability: Availability::NeedsLogin,
+                models: vec![],
+                install_hint: None,
+            }]
+        });
+        let pids = move || -> Vec<String> {
+            let text = std::fs::read_to_string(&starts).unwrap_or_default();
+            text.lines().map(String::from).collect()
+        };
+        for n in 1..=2 {
+            ask(&trek, cx, |reply| tr::HostRequest::AgentSignIn {
+                agent: agent.key(),
+                reply,
+            })
+            .expect("it opens");
+            let pids = pids.clone();
+            trek.wait(cx, "the agent to start", move |_| pids().len() == n)
+                .await;
+        }
+        let first = pids()[0].clone();
+        trek.wait(cx, "the first to stop", move |_| {
+            !std::process::Command::new("/bin/kill")
+                .args(["-0", &first])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        })
+        .await;
+        trek.read(cx, |ws, _| {
+            assert!(
+                ws.authenticating_agents.contains(&agent.key()),
+                "the second is still under way"
+            )
+        });
+        trek_core::catalog::set_added_agents(&[]);
+        let _ = std::fs::remove_dir_all(&dir);
     });
 }

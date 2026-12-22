@@ -42,6 +42,8 @@ pub(super) struct Touch {
     /// The user's inputs waiting for Trek Driver, and whether one is on its way.
     queue: VecDeque<Input>,
     sending: bool,
+    /// How many inputs the user has made.
+    sent: usize,
     _focus: [Subscription; 2],
 }
 
@@ -79,6 +81,7 @@ impl Touch {
             hovered: None,
             queue: VecDeque::new(),
             sending: false,
+            sent: 0,
             _focus: subscriptions,
         }
     }
@@ -330,13 +333,20 @@ impl PhonePanel {
         };
         let input = match gesture::key(&k.key, k.key_char.as_deref(), mods) {
             Key::Trek => return,
-            Key::Paste => match cx.read_from_clipboard().and_then(|c| c.text()) {
-                Some(text) if !text.is_empty() => Input::Text(text),
-                _ => {
-                    cx.stop_propagation();
-                    return;
-                }
-            },
+            Key::Paste => {
+                cx.stop_propagation();
+                let sent = self.touch.sent;
+                crate::clipboard::text_in(self, window, cx, move |this, text, window, cx| {
+                    // Slow to come, and the user went on, here or elsewhere: the phone may show
+                    // something else than it was for.
+                    let still = this.typing(window) && this.touch.sent == sent;
+                    if let Some(text) = text.filter(|t| still && !t.is_empty()) {
+                        this.user_wins(cx);
+                        this.send_input(Input::Text(text), window, cx);
+                    }
+                });
+                return;
+            }
             Key::Escape => {
                 cx.stop_propagation();
                 self.give_keys_back(window, cx);
@@ -358,6 +368,7 @@ impl PhonePanel {
 
     /// One input from the user to the phone, by the route taps take now.
     fn send_input(&mut self, input: Input, window: &mut Window, cx: &mut Context<Self>) {
+        self.touch.sent += 1;
         if self.facts().route() == Route::Driver {
             let merged = self
                 .touch

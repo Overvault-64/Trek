@@ -101,8 +101,8 @@ settings-general-follow-up = エージェントの作業中に送るメッセー
 settings-general-follow-up-note = 「途中で指示」は、エージェントの次のステップでメッセージを差し込みます。「キュー」は、ターンが終わるまで保留します。⌥↩で、もう一方の方法で送信します。
 settings-general-steer = 途中で指示
 settings-general-queue = キュー
-settings-general-predict = 次のメッセージを予測
-settings-general-predict-what = スレッドの直近のメッセージから、次に書く内容を入力欄にグレーの文字で予測します。Tabで確定、{ $word }で1語ずつ、Escで消えます。
+settings-general-predict = 入力中の文字を予測
+settings-general-predict-what = 入力中の単語の続きや、スレッドの直近のメッセージにある名前やコマンドを、入力欄にグレーの文字で表示します。当たりそうなときだけ表示されます。Tabで確定、{ $word }で1語ずつ、Escで消えます。
 settings-general-predict-on-device = Appleのオンデバイスモデルが生成するので、{ -this-computer }の外には何も出ず、費用もかかりません。
 settings-general-predict-local = { $model }が生成し、{ -this-computer }上の{ $server }が提供するので、外には何も出ません。
 settings-general-predict-remote = { $model }が生成し、{ $at }の{ $server }が提供します。これは{ -this-computer }ではありません。オンにすると、スレッドの直近のメッセージと入力した内容が{ $at }に送信されます。
@@ -171,7 +171,7 @@ settings-general-delete-all = Trekのデータをすべて削除
 settings-general-delete-all-note = スレッド、設定、メモ、キー、ペアリング、ログなど、Trekがこのコンピュータに保存しているものをすべて削除し、Trekを終了します。プロジェクトとそのファイルは残ります。削除する前に、消えるものと残るものを一覧で示します。
 settings-general-delete-all-button = Trekのデータをすべて削除…
 
-## 次のメッセージの予測がオフの理由（一般 › 次のメッセージを予測）
+## 予測がオフの理由（一般 › 入力中の文字を予測）
 
 predict-why-looking = Appleのオンデバイスモデルを探しています。
 predict-why-off = Apple Intelligenceがオフです。システム設定 › Apple IntelligenceとSiriでオンにしてください。

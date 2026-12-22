@@ -52,7 +52,7 @@ fn what(server: &str) -> &'static str {
             "Sends a text from Messages to one person. You see who it goes to and all of it first, every time. It can't read your messages."
         }
         _ => {
-            "Reads the calendar addresses you add here, and reminds you of what's due. It never does or hands in graded work."
+            "Reads calendars by their address, a class's or a club's say, and reminds you of what's due. It can't change them."
         }
     }
 }
@@ -276,7 +276,7 @@ impl BotsView {
         )
     }
 
-    /// The school calendars of a bot that was given School.
+    /// The calendars a bot reads by their address.
     fn school_rows(&self, bot: &Bot, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let school = self
@@ -290,8 +290,8 @@ impl BotsView {
             let bad = problem.is_some();
             let line = match problem {
                 Some(why) => why.to_string(),
-                None if f.deadlines => "Assignments and deadlines".into(),
-                None => "Classes and events".into(),
+                None if f.deadlines => "Things that are due".into(),
+                None => "Events".into(),
             };
             let (bid, fid) = (bot.id.clone(), f.id.clone());
             out = out.child(
@@ -368,8 +368,8 @@ impl BotsView {
         }
         let mut kinds = h_flex().flex_wrap().gap(px(6.));
         for (key, due, label) in [
-            ("bot-feed-due", true, "Assignments"),
-            ("bot-feed-classes", false, "Classes"),
+            ("bot-feed-due", true, "Things that are due"),
+            ("bot-feed-classes", false, "Events"),
         ] {
             kinds = kinds.child(
                 Button::new(key)
@@ -387,7 +387,7 @@ impl BotsView {
         }
         let bid = bot.id.clone();
         out.child(caption(
-            format!("On your school's calendar page, look for “Calendar feed”, “Subscribe” or “iCal” and copy the address. It stays in {} and the bot never sees it.", crate::words::words().your_credential_store),
+            format!("Where the calendar is shown, look for “Calendar feed”, “Subscribe” or “iCal” and copy the address. It stays in {} and the bot never sees it.", crate::words::words().your_credential_store),
             cx,
         ))
         .child(

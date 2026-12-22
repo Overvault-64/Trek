@@ -1,0 +1,8 @@
+# A finished fix, for the pane beside the lead.
+read src/checkout/pay.rs
+search retry( => src/checkout/pay.rs:41:    for attempt in 0..3 {
+say The payment call retries three times with no limit on each try, so one slow answer from the bank becomes a 30 second wait.
+edit src/checkout/pay.rs +22 -9
+edit tests/checkout.rs +31 -0
+run cargo test checkout => 18 passed
+say Fixed:\n\n- one retry, with a 2 second limit\n- a slow order is kept as pending and finished when the bank answers\n\nAll 18 checkout tests pass.

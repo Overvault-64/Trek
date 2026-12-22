@@ -155,7 +155,7 @@ enum Launch {
     static var hubQuery: String? { UserDefaults.standard.string(forKey: "TrekHub") }
     /// `basecamp`, `usage`, `notes`, `study`, `bots`, `connections` (Settings), `settings`,
     /// `appearance`, `feedback`, `page-sites`, `search`, or this device's `models`, `chatgpt`,
-    /// `local-models`, `providers`, `provider:<id>`, `server`.
+    /// `local-models`, `providers`, `provider:<id>`, `subscriptions`, `server`.
     static var tab: String? { UserDefaults.standard.string(forKey: "TrekTab") }
     /// A note to open on the Notes tab.
     static var note: String? { UserDefaults.standard.string(forKey: "TrekNote") }
@@ -455,6 +455,7 @@ struct MainView: View {
     @State private var notesPath: [String] = []
     @State private var searchPath: [String] = []
     @State private var showNew = false
+    @Namespace private var growing
     /// A thread asked for from another tab, until the Threads tab is on screen to push it.
     @State private var pendingOpen: String?
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -480,7 +481,8 @@ struct MainView: View {
             }
         }
         .sheet(isPresented: $showNew) {
-            NewThreadSheet { open($0) }
+            // Out of the pill over the tab bar, where there is one.
+            NewThreadSheet { open($0) }.grows(from: .newThread, in: growing)
         }
         .onAppear {
             switch Launch.tab {
@@ -495,7 +497,7 @@ struct MainView: View {
                 if sizeClass != .regular { basecampPath = [.study] }
             // In Settings, under "Bots and connections".
             case "connections": tab = .settings
-            case "settings", "appearance", "feedback", "page-sites", "models", "local-models", "chatgpt", "providers", "server": tab = .settings
+            case "settings", "appearance", "feedback", "page-sites", "models", "local-models", "chatgpt", "providers", "subscriptions", "server": tab = .settings
             case let t? where t.hasPrefix("provider:"): tab = .settings
             case "search": tab = .search
             default: break
@@ -567,6 +569,7 @@ struct MainView: View {
         // selection through Search on its way from Threads to Settings.
         .modifier(NewThreadAccessoryModifier(enabled: !inside && canStartThreads) {
             NewThreadAccessory(working: model.workingCount, needsYou: model.needsYouCount) { showNew = true }
+                .growsSheet(.newThread, in: growing)
         })
     }
 

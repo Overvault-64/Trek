@@ -128,7 +128,7 @@ const DISPATCH: &str = r#"
 /// Run one call of a plugin's logic. Blocking, for a background thread: it takes at most
 /// `limits.time`.
 pub fn run_plugin(call: &PluginCall, limits: PluginLimits) -> PluginRun {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(call, limits))) {
+    match trek_caught::caught(|| run(call, limits)) {
         Ok(run) => run,
         Err(panic) => PluginRun {
             error: Some(crate::sandbox::panic_error(panic)),

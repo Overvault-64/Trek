@@ -151,7 +151,7 @@ fn dictate() {
         Err(()) => return println!("  no answer"),
     }
     let (heard, results) = async_channel::unbounded();
-    let mut take = match trek_dictate::start(heard) {
+    let mut take = match trek_dictate::start(heard, Default::default()) {
         Ok(take) => take,
         Err(why) => return println!("  couldn't start: {why}"),
     };

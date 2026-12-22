@@ -214,6 +214,8 @@ fn begin() {
         let mut guard = GUARD.lock().unwrap_or_else(PoisonError::into_inner);
         if guard.is_none() {
             *guard = Some(sentry::init(options(false)));
+            // Sentry's panic hook is around Trek's now, and waits for its report to be sent.
+            trek_caught::quiet_repeats();
             test_report();
         }
     }
@@ -492,8 +494,21 @@ fn before_send(mut event: Event<'static>) -> Option<Event<'static>> {
     if !allowed() {
         return None;
     }
+    if trek_caught::on_purpose() {
+        mark_caught(&mut event);
+    }
     scrub_event(&scrub(), &mut event);
     Some(event)
+}
+
+/// A panic Trek catches and goes on from is an error, not the crash that ends the session.
+fn mark_caught(event: &mut Event<'static>) {
+    for mechanism in (event.exception.values.iter_mut()).filter_map(|e| e.mechanism.as_mut()) {
+        if mechanism.ty == "panic" {
+            mechanism.handled = Some(true);
+            event.level = Level::Error;
+        }
+    }
 }
 
 fn scrub_event(s: &Scrub, event: &mut Event<'static>) {
@@ -876,6 +891,28 @@ mod tests {
         start(Path::new("/nonexistent"), Path::new("/nonexistent"));
         set_allowed(true);
         assert!(!allowed());
+    }
+
+    #[test]
+    fn a_panic_trek_caught_is_no_crash() {
+        let mut event = Event {
+            level: Level::Fatal,
+            exception: vec![Exception {
+                ty: "panic".into(),
+                mechanism: Some(Mechanism {
+                    ty: "panic".into(),
+                    handled: Some(false),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }]
+            .into(),
+            ..Default::default()
+        };
+        mark_caught(&mut event);
+        assert_eq!(event.level, Level::Error);
+        let mechanism = event.exception.values[0].mechanism.as_ref().unwrap();
+        assert_eq!(mechanism.handled, Some(true));
     }
 
     #[test]

@@ -17,7 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Selectable as _, Sizable as _,
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use trek_core::bots::group::{self, Group, MOST_BOTS, Speaker};
-use trek_core::bots::{Bot, Platform};
+use trek_core::bots::{Bot, Platform, Status};
 use trek_core::store::{Item, ToolStatus};
 
 /// The most names the composer suggests after an @.
@@ -119,7 +119,7 @@ impl BotsView {
         ws: &Workspace,
         query: &str,
         cx: &Context<Self>,
-    ) -> Vec<(i64, AnyElement)> {
+    ) -> Vec<(super::Place, SharedString, AnyElement)> {
         let theme = cx.theme().clone();
         let showing = ws.bots.group.clone();
         ws.bots
@@ -129,6 +129,11 @@ impl BotsView {
             .map(|g| {
                 let bots = members(ws, g);
                 let (needs, working) = ws.group_state(g);
+                let state = match (needs, working) {
+                    (true, _) => Status::NeedsYou,
+                    (_, true) => Status::Working,
+                    _ => Status::Done,
+                };
                 let unread = g.unread();
                 let newest = g.newest();
                 let at = newest.map_or(g.created, |l| l.at);
@@ -148,16 +153,13 @@ impl BotsView {
                         )
                         .into_any_element()
                 } else if working {
-                    h_flex()
-                        .gap(px(5.))
-                        .child(Spinner::new().xsmall().color(crate::palette::working(cx)))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(to_rems(text::META))
-                                .text_color(crate::palette::working(cx))
-                                .child(working_words(ws, g)),
-                        )
+                    // In blue, as a bot's own row says it. Nothing turns: this can be in sight all
+                    // day.
+                    div()
+                        .truncate()
+                        .text_size(to_rems(text::META))
+                        .text_color(crate::palette::working(cx))
+                        .child(working_words(ws, g))
                         .into_any_element()
                 } else {
                     div()
@@ -235,7 +237,9 @@ impl BotsView {
                                             .gap(px(8.))
                                             .child(div().flex_1().min_w_0().child(line))
                                             .when(unread > 0, |el| {
-                                                el.child(super::count_badge(unread, needs, cx))
+                                                el.child(super::count_badge(
+                                                    unread, state, false, cx,
+                                                ))
                                             }),
                                     ),
                             ),
@@ -246,12 +250,12 @@ impl BotsView {
                         this.hiring = None;
                         this.grouping = None;
                         this.settings = false;
-                        this.files.clear();
                         this.workspace.update(cx, |ws, cx| ws.select_group(&id, cx));
                         cx.notify();
                     }))
                     .into_any_element();
-                (at, row)
+                let key = SharedString::from(format!("group-{}", g.id));
+                (super::place(state, at), key, row)
             })
             .collect()
     }
@@ -498,6 +502,7 @@ impl BotsView {
                         &line.text,
                         Some(md),
                         false,
+                        true,
                         cx,
                     ));
                     // Whom it answered, when that was another bot (the lead it reports to).

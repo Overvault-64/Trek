@@ -1,0 +1,26 @@
+# One job from the ask to the answer: the agent hands out the parts, tries the result in the
+# Browser and asks the one thing that is the person's to decide. The cues `check` and `ask` let it go
+# on. Its helpers end at cues of their own (`routes`, `forms`, `old`), so each shows the time it took.
+say This touches the API and the web app. I'll take the web app and hand out the rest.
+delegate site:codex:API routes | Add the passkey sign-up and sign-in routes to billing-api, with tests. mock:scene @SCENES@/routes.scene
+delegate site:claude=Haiku 5.5:Password forms | List every screen that asks for a password. mock:scene @SCENES@/forms.scene
+dispatch site:codex=gpt-5.6-sol:Old sign-in | Run every check that signs in with a password and say what breaks. mock:scene @SCENES@/old.scene
+edit src/auth/PasskeyButton.tsx +64 -0
+edit src/routes/sign-in.tsx +18 -4
+run pnpm test auth => 31 passed
+say The web sign-in has its passkey button, and the routes it calls are in. Next I'll try it the way a customer would.
+hold @CUE@/check
+tool mcp__trek-browser__browser_open | http://localhost:5199/sign-in.html => Opened “Sign in · Atlas”
+tool mcp__trek-browser__browser_click | e4 => Clicked “Sign in with a passkey”
+tool mcp__trek-browser__browser_screenshot => 520 × 640
+say The passkey prompt opens, but on a narrow window the button sits under the fold. I'll move it above the email field.
+edit src/routes/sign-in.tsx +9 -9
+tool mcp__trek-browser__browser_reload => Reloaded
+tool mcp__trek-browser__browser_click | e2 => Clicked “Sign in with a passkey”
+tool mcp__trek-browser__browser_screenshot => 520 × 640
+say Checked in the Browser: the button is the first thing on the page, and it signs me in.
+hold @CUE@/ask
+say One thing is yours to decide. Both sign-in screens work.
+ask Screen | Which sign-in screen ships? | Passkey first :: One button. The password is under “Other ways”. | Side by side :: Passkey and password, both on the first screen.
+run git push -u origin passkeys => branch 'passkeys' pushed
+say Shipping “{answer}”. The pull request is open.

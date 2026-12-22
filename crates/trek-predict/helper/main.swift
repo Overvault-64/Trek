@@ -1,5 +1,5 @@
 // trek-predict: Apple's on-device model (Foundation Models, macOS 26 and later) for the
-// composer's predicted next message. Nothing here opens a network connection: the model runs
+// composer's prediction. Nothing here opens a network connection: the model runs
 // on this Mac, in the system's own process, and what it's asked never leaves it.
 //
 // It is compiled for the oldest macOS Trek runs on, against an SDK that knows the framework, so
@@ -84,8 +84,10 @@ func kind(_ error: Error) -> String {
       // A session of its own each time: a prediction must not read the one before it.
       let session = LanguageModelSession(instructions: instructions)
       // Set as properties: the initializer's labels differ between the macOS 26 and 27 SDKs.
+      // Its likeliest answer, the same each time for the same text: a word's end is kept only
+      // when it's right, and no sample is likelier to be.
       var options = GenerationOptions()
-      options.temperature = 0.2
+      options.sampling = .greedy
       options.maximumResponseTokens = maxTokens
       let response = try await session.respond(to: prompt, options: options)
       if Task.isCancelled {

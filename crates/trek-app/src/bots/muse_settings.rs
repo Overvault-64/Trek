@@ -28,12 +28,11 @@ fn copy_key(key: String, cx: &mut App) {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(60))
                 .await;
-            cx.update(|cx| {
-                let now = cx.read_from_clipboard().and_then(|c| c.text());
-                if now.as_deref() == Some(key.as_str()) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
-                }
-            });
+            let read = cx.update(|cx| cx.read_from_clipboard_async());
+            let now = read.await.ok().flatten().and_then(|c| c.text());
+            if now.as_deref() == Some(key.as_str()) {
+                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(String::new())));
+            }
         })
         .detach();
     }

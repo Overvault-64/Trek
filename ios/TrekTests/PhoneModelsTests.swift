@@ -30,7 +30,7 @@ struct PhoneModelsTests {
         let cloud = desktop.filter { !$0.local }
         #expect(cloud.count == 8)
         #expect(PhoneCatalog.desktop.map(\.id) == cloud.map(\.id), "same providers, same order")
-        #expect(PhoneCatalog.providers.map(\.id) == cloud.map(\.id) + ["huggingface"], "and Hugging Face's Inference Providers")
+        #expect(PhoneCatalog.providers.map(\.id) == cloud.map(\.id) + ["huggingface"] + PhoneCatalog.plans.map(\.id), "and the ones only the phone offers")
         #expect(AgentLogo.asset("direct:huggingface") != nil)
         for p in PhoneCatalog.desktop {
             let d = try #require(cloud.first { $0.id == p.id })
@@ -69,7 +69,8 @@ struct PhoneModelsTests {
         #expect(a?.key == "direct:groq" && a?.defaultModel == "llama-3.3-70b-versatile" && a?.logo == "groq")
         #expect(PhoneAgents.provider(for: "direct:groq") == nil || PhoneKeys.has("groq"), "no key, no provider")
         PhoneModelLists.forget(p.id)
-        #expect(PhoneAgents.agent(for: PhoneCatalog.provider("anthropic")!)?.models.count == 4, "Anthropic's named models")
+        #expect(PhoneAgents.agent(for: PhoneCatalog.provider("anthropic")!)?.models.prefix(4).map(\.id)
+                == ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"], "Anthropic's newest, the default first")
     }
 
     @Test func theChatWireSendsPicturesToolCallsAndTheirResults() throws {
@@ -172,12 +173,12 @@ struct PhoneModelsTests {
         _ = try feed(#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"web_fetch","input":{}}}"#)
         _ = try feed(#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"url\": \"https://"}}"#)
         _ = try feed(#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"x.org\"}"}}"#)
-        let stop = try feed(#"{"type":"content_block_stop","index":0}"#)
-        guard case .toolCall(let call) = stop.first else { Issue.record("no call: \(stop)"); return }
-        #expect(call.id == "toolu_1" && call.input["url"] as? String == "https://x.org")
+        #expect(try feed(#"{"type":"content_block_stop","index":0}"#).isEmpty, "not before the answer is known to stand")
         _ = try feed(#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}"#)
         let done = try feed(#"{"type":"message_stop"}"#)
-        guard case .done(let raw?, _, _, _) = done.first else { Issue.record("no end"); return }
+        guard case .toolCall(let call) = done.first else { Issue.record("no call: \(done)"); return }
+        #expect(call.id == "toolu_1" && call.input["url"] as? String == "https://x.org")
+        guard case .done(let raw?, _, _, _) = done.last else { Issue.record("no end"); return }
         let blocks = try #require(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [[String: Any]])
         #expect((blocks[0]["input"] as? [String: Any])?["url"] as? String == "https://x.org", "the call goes back whole")
     }

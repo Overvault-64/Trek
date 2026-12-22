@@ -1,4 +1,4 @@
-//! What the marketing lead proposes to publish, as a draft for the owner: the text, the place
+//! What the digest's reader proposes to publish, as a draft for the owner: the text, the place
 //! it's for, and at most the post it answers. Trek shows it, copies it and opens the place; it
 //! never posts (docs/product-digest-and-events.md, "Drafts come back").
 //!
@@ -18,7 +18,7 @@ pub const LONGEST: usize = 5000;
 const IN_LINK: usize = 1200;
 
 /// How a draft is written, as the bot that proposes one is told.
-pub const HOW: &str = "Write each post you propose as a draft of its own, ready to post:\n<draft for=\"X\">\nthe text of the post\n</draft>\n\"for\" is the place: X, LinkedIn, Reddit, Bluesky, Threads, Hacker News, GitHub or App Store. If it answers a post, add link=\"its address\". The owner reads every draft and posts it or doesn't. Don't publish, reply, message anyone or sign up for anything yourself.";
+pub const HOW: &str = "Write each post you propose as a draft of its own, ready to post:\n<draft for=\"X\">\nthe text of the post\n</draft>\n\"for\" is where it would go, by its name: a site, a newsletter, wherever the owner says they publish. If they haven't said, ask once. If it answers a post, add link=\"its address\". The owner reads every draft and posts it or doesn't. Don't publish, reply, message anyone or sign up for anything yourself.";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
