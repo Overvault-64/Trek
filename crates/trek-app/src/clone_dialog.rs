@@ -4,6 +4,7 @@
 //! start with, and Choose… picks another.
 
 use crate::scale::{text, to_rems};
+use crate::ui::Tip as _;
 use crate::workspace::Workspace;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -128,7 +129,11 @@ impl Render for CloneForm {
                             .test_support()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            // The folder's own name is at the end, so a long path loses its middle.
+                            .text_ellipsis_middle()
+                            .tip(trek_core::paths::tildify(&self.into))
                             .child(trek_core::paths::tildify(&self.into)),
                     )
                     .child(
