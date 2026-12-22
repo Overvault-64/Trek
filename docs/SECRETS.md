@@ -4,6 +4,9 @@ How an agent uses a password, key or token without being handed it. The code is
 `trek_core::secrets` and `crates/trek-app/src/workspace/secret_use.rs`; the settings are
 Settings › Passwords & Keys.
 
+A connection's sign-ins (an MCP server's OAuth sign-in and its header and environment tokens) are
+kept in the system's secret store with Trek's other secrets (`trek_core::keychain`).
+
 ## References
 
 An agent names where a secret lives, never the secret itself. Trek fetches the value only after
