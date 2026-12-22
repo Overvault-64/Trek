@@ -1284,6 +1284,12 @@ fn a_damaged_thread_and_message_leave_the_rest_and_are_told_of_once() {
         disk.execute("UPDATE items SET data = ?1 WHERE id = ?2", [cut, &second])
             .unwrap();
 
+        let hurt_row: i64 = disk
+            .query_row("SELECT rowid FROM threads WHERE id = ?1", [&hurt], |r| {
+                r.get(0)
+            })
+            .unwrap();
+
         for launch in 1..=2 {
             let trek = run_.launch(cx, |_| {});
             let said = common::toasts(&trek, cx);
@@ -1302,7 +1308,7 @@ fn a_damaged_thread_and_message_leave_the_rest_and_are_told_of_once() {
             );
             let said: Vec<String> = said.borrow().iter().map(|t| t.0.clone()).collect();
             // The thread's was said as the window opened, before this listened.
-            let told = format!("unread:thread:{hurt}");
+            let told = format!("unread:threads {hurt_row}");
             assert!(trek.read(cx, |ws, _| ws.store.done_once(&told).unwrap()));
             let once =
                 "Trek couldn't read 1 saved message, so it isn't shown. It stays saved as it is.";

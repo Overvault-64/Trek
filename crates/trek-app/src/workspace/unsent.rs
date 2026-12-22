@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trek_core::queue::Queued;
 use trek_core::session_secrets;
-use trek_core::store::Unsent;
+use trek_core::store::{Unsent, own_key, spare_key};
 use trek_core::{AgentId, Effort};
 
 /// How long after the last keystroke someone is taken to be typing still: an update's restart
@@ -153,9 +153,6 @@ impl UnsentBook {
                 }
             }
         }
-        for m in &self.aside {
-            all.entry(m.key.clone()).or_insert_with(|| m.clone());
-        }
         all
     }
 
@@ -243,6 +240,11 @@ impl Workspace {
             vec![]
         });
         for m in kept {
+            // It couldn't be used before, and something new had its key.
+            if own_key(&m.key) != m.key {
+                self.unsent.aside.push(m);
+                continue;
+            }
             let whose = [SWITCH_KEY, QUEUE_KEY]
                 .into_iter()
                 .find_map(|kind| m.key.strip_prefix(kind));
@@ -461,6 +463,13 @@ impl Workspace {
                     },
                 );
             }
+        }
+        // What was put aside stays, beside anything new that has its key now.
+        for m in &mut self.unsent.aside {
+            if all.contains_key(&m.key) {
+                m.key = spare_key(&m.key);
+            }
+            all.insert(m.key.clone(), m.clone());
         }
         // Nothing an agent was given in secret is kept, whatever it came in with.
         for m in all.values_mut() {

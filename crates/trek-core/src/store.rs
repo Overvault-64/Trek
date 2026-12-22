@@ -19,8 +19,8 @@ use deleted::DELETED;
 pub use restart::Unsent;
 pub use search::{INDEX_MAX_BYTES, ImportedToIndex, SearchHit, fts_query};
 pub use sub_logs::{StoredSubLog, SubLogChange};
-pub use unread::Lost;
 use unread::whole;
+pub use unread::{Lost, own_key, spare_key};
 pub use usage::{
     Activity, FailedTurn, PR_ROW, PrEvent, ToolEvent, ToolKind, UsageRow, Wait, WaitKind,
     WaitOutcome,
@@ -37,13 +37,17 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
-/// A thread's id and those of its side chats and sub-agents, theirs too, all the way down.
+/// A thread's id and those of its side chats and sub-agents, theirs too, all the way down. Not one
+/// that can't be read: that row stays.
 fn family_ids(c: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
     let mut st = c.prepare(
         "WITH RECURSIVE family(id) AS (SELECT ?1 UNION SELECT t.id FROM threads t JOIN family f ON t.side_of = f.id OR t.parent_id = f.id)
          SELECT id FROM family",
     )?;
-    st.query_map([id], |r| r.get(0))?.collect()
+    whole(
+        st.query_map([id], |r| r.get(0))?,
+        "a thread's side chat or sub-agent",
+    )
 }
 
 /// Lock `m` even if a panic poisoned it: a transaction a panic cut short rolls back as it's
@@ -884,11 +888,12 @@ impl Store {
     pub fn projects(&self) -> Result<Vec<Project>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT p.id, p.path, p.name, MAX(p.updated_at, COALESCE(MAX(t.updated_at), 0)) AS u
+                "SELECT p.id, p.path, p.name, MAX(p.updated_at, COALESCE(MAX(t.updated_at), 0)) AS u,
+                   p.rowid AS row
                  FROM projects p LEFT JOIN threads t ON t.project_id = p.id AND t.archived_at IS NULL
                  GROUP BY p.id ORDER BY u DESC",
             )?;
-            self.readable(st.query([])?, Lost::Project, |r| {
+            self.readable(st.query([])?, "projects", Lost::Project, |r| {
                 // The time may be a thread's that can't be read: that one is left out, not this.
                 let at = r.get(3).unwrap_or_default();
                 Ok(Project::from_row(r.get(0)?, r.get(1)?, r.get(2)?, at))
@@ -998,10 +1003,10 @@ impl Store {
     pub fn threads(&self) -> Result<Vec<Thread>> {
         self.with(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {} FROM threads WHERE archived_at IS NULL ORDER BY updated_at DESC",
+                "SELECT {}, rowid AS row FROM threads WHERE archived_at IS NULL ORDER BY updated_at DESC",
                 Self::THREAD_COLS
             ))?;
-            let threads = self.readable(st.query([])?, Lost::Thread, Self::row_to_thread)?;
+            let threads = self.readable_threads(st.query([])?)?;
             Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
@@ -1012,13 +1017,12 @@ impl Store {
     pub fn archived_threads(&self, limit: usize) -> Result<Vec<Thread>> {
         self.with(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {} FROM threads WHERE archived_at IS NOT NULL AND import_hidden IS NULL
+                "SELECT {}, rowid AS row FROM threads WHERE archived_at IS NOT NULL AND import_hidden IS NULL
                    AND parent_id IS NULL AND side_of IS NULL AND editor_chat = 0
                  ORDER BY archived_at DESC LIMIT ?1",
                 Self::THREAD_COLS
             ))?;
-            let threads =
-                self.readable(st.query([limit as i64])?, Lost::Thread, Self::row_to_thread)?;
+            let threads = self.readable_threads(st.query([limit as i64])?)?;
             Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
@@ -1027,10 +1031,10 @@ impl Store {
     pub fn sub_agents(&self, parent: &str) -> Result<Vec<Thread>> {
         self.with(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {} FROM threads WHERE parent_id = ?1 ORDER BY created_at",
+                "SELECT {}, rowid AS row FROM threads WHERE parent_id = ?1 ORDER BY created_at",
                 Self::THREAD_COLS
             ))?;
-            let threads = self.readable(st.query([parent])?, Lost::Thread, Self::row_to_thread)?;
+            let threads = self.readable_threads(st.query([parent])?)?;
             Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
@@ -1383,7 +1387,8 @@ impl Store {
     }
 
     /// Every report a parent hasn't heard yet, oldest first: `(parent, child, report)`, the
-    /// report `None` for a sub-agent that hadn't finished (when Trek quit, it was cut off).
+    /// report `None` for a sub-agent that hadn't finished (when Trek quit, it was cut off). One
+    /// that came and can't be read is left out: it isn't to pass for that.
     pub fn held_reports(
         &self,
     ) -> Result<Vec<(String, String, Option<crate::orchestrate::Report>)>> {
@@ -1392,16 +1397,13 @@ impl Store {
                 "SELECT parent_id, child_id, report FROM wakes ORDER BY created_at, rowid",
             )?;
             let rows = st.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                ))
+                let report = match r.get_ref(2)? {
+                    rusqlite::types::ValueRef::Null => None,
+                    _ => Some(unread::json(r, 2)?),
+                };
+                Ok((r.get(0)?, r.get(1)?, report))
             })?;
-            Ok(whole::<_, _, Vec<_>>(rows, "a sub-agent's report")?
-                .into_iter()
-                .map(|(p, c, r)| (p, c, r.and_then(|j| serde_json::from_str(&j).ok())))
-                .collect())
+            whole(rows, "a sub-agent's report")
         })
     }
 
@@ -1727,12 +1729,12 @@ impl Store {
     pub fn drop_orphan_side_chats(&self) -> Result<Vec<(Thread, Vec<Checkpoint>)>> {
         let orphans: Vec<Thread> = self.with(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {} FROM threads WHERE side_of = 'draft'
+                "SELECT {}, rowid AS row FROM threads WHERE side_of = 'draft'
                    OR (side_of IN {DELETED} AND NOT EXISTS (SELECT 1 FROM threads o WHERE o.id = threads.side_of))
                    OR (parent_id IN {DELETED} AND NOT EXISTS (SELECT 1 FROM threads o WHERE o.id = threads.parent_id))",
                 Self::THREAD_COLS
             ))?;
-            self.readable(st.query([])?, Lost::Thread, Self::row_to_thread)
+            self.readable_threads(st.query([])?)
         })?;
         let mut out = Vec::with_capacity(orphans.len());
         let mut seen = HashSet::new();
@@ -1809,19 +1811,12 @@ impl Store {
     /// The transcript with each item's stable id, in order.
     pub fn items_with_ids(&self, thread_id: &str) -> Result<Vec<(String, Item)>> {
         self.with(|c| {
-            let mut st =
-                c.prepare_cached("SELECT id, data FROM items WHERE thread_id = ?1 ORDER BY seq")?;
-            let rows = self.readable(st.query([thread_id])?, Lost::Message, |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?;
-            let read = |(id, data): (String, String)| match serde_json::from_str(&data) {
-                Ok(item) => Some((id, item)),
-                Err(_) => {
-                    self.left_out(Lost::Message, &id, "it isn't one Trek knows");
-                    None
-                }
-            };
-            Ok(rows.into_iter().filter_map(read).collect())
+            let mut st = c.prepare_cached(
+                "SELECT id, data, pk AS row FROM items WHERE thread_id = ?1 ORDER BY seq",
+            )?;
+            self.readable(st.query([thread_id])?, "items", Lost::Message, |r| {
+                Ok((r.get(0)?, unread::json(r, 1)?))
+            })
         })
     }
 
@@ -1992,13 +1987,43 @@ impl Store {
     }
 
     /// Every thread's review notes (line comments not sent yet, files marked viewed) as the app
-    /// saved them: (its key, a thread or a folder; its data).
+    /// saved them: (its key, a thread or a folder; its data). What can't be read is there too,
+    /// empty; what was put aside (`put_notes_aside`) isn't.
     pub fn review_notes(&self) -> Result<Vec<(String, String)>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT thread_id, data FROM review_notes")?;
-            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            whole(rows, "a review's comments")
+            let mut st = c.prepare("SELECT thread_id, data, rowid AS row FROM review_notes")?;
+            let mut all = self.readable(st.query([])?, "review_notes", Lost::Comments, |r| {
+                Ok((r.get::<_, String>(0)?, unread::or_empty(r, 1)?))
+            })?;
+            all.retain(|(key, _)| own_key(key) == key);
+            Ok(all)
         })
+    }
+
+    /// `key`'s review notes aren't what the app saves, so they aren't shown.
+    pub fn notes_left_out(&self, key: &str) -> Result<()> {
+        let row = self.with(|c| {
+            c.query_row(
+                "SELECT rowid FROM review_notes WHERE thread_id = ?1",
+                [key],
+                |r| r.get(0),
+            )
+        })?;
+        let why = "they aren't what Trek saves";
+        self.left_out(Lost::Comments, "review_notes", row, why);
+        Ok(())
+    }
+
+    /// Keep `key`'s review notes, which can't be read, under a key of their own: new ones are about
+    /// to be saved under theirs.
+    pub fn put_notes_aside(&self, key: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE review_notes SET thread_id = ?2 WHERE thread_id = ?1",
+                [key, &spare_key(key)],
+            )
+        })?;
+        Ok(())
     }
 
     /// Keep `key`'s review notes (`data`, the app's own), or forget them with `None`.

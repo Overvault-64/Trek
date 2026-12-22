@@ -3,7 +3,7 @@
 //! isn't in the store; `basecamp` reads it from the agents' own files.
 
 use super::unread::DATA;
-use super::{Lost, Store, Thread, whole};
+use super::{Store, Thread, whole};
 use crate::pricing::Spend;
 use crate::types::{AgentId, TokenUsage, UsageCost};
 use anyhow::Result;
@@ -677,10 +677,10 @@ impl Store {
     pub fn threads_since(&self, from: i64) -> Result<Vec<Thread>> {
         self.reading(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {} FROM threads WHERE updated_at >= ?1 AND import_hidden IS NULL ORDER BY updated_at DESC",
+                "SELECT {}, rowid AS row FROM threads WHERE updated_at >= ?1 AND import_hidden IS NULL ORDER BY updated_at DESC",
                 Self::THREAD_COLS
             ))?;
-            self.readable(st.query([from])?, Lost::Thread, Self::row_to_thread)
+            self.readable_threads(st.query([from])?)
         })
     }
 

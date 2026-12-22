@@ -4,7 +4,6 @@
 use super::{Scope, Workspace, WorkspaceEvent};
 use crate::diff_review::{Draft, LineAnchor, Notes};
 use gpui_kit::Context;
-use trek_core::store::Lost;
 
 impl Workspace {
     /// A diff's comments go to `scope`'s chat as one message (a new chat's first, if it's on a
@@ -54,7 +53,15 @@ impl Workspace {
         if data.is_none() {
             self.review_notes.remove(key);
         }
-        if let Err(e) = self.store.set_review_notes(key, data.as_deref()) {
+        // Those that can't be read make room for these first.
+        let room = match self.unread_notes.contains(key) {
+            true => self.store.put_notes_aside(key),
+            false => Ok(()),
+        };
+        if room.is_ok() {
+            self.unread_notes.remove(key);
+        }
+        if let Err(e) = room.and_then(|_| self.store.set_review_notes(key, data.as_deref())) {
             tracing::warn!("save the review notes of {key}: {e:#}");
         }
         cx.notify();
@@ -64,15 +71,10 @@ impl Workspace {
     pub(super) fn restore_review_notes(&mut self) {
         for (key, data) in self.store.review_notes().unwrap_or_default() {
             let Ok(notes) = serde_json::from_str::<Notes>(&data) else {
-                // A folder's notes are kept by its path, which stays out of the log.
-                let whose = if key.starts_with("dir:") {
-                    "a folder"
-                } else {
-                    key.as_str()
-                };
-                tracing::warn!("the review notes of {whose} can't be read, and are left out");
-                self.store
-                    .left_out(Lost::Comments, whose, "they aren't what Trek saves");
+                if let Err(e) = self.store.notes_left_out(&key) {
+                    tracing::warn!("review notes that can't be read: {e:#}");
+                }
+                self.unread_notes.insert(key);
                 continue;
             };
             if !key.starts_with("dir:")

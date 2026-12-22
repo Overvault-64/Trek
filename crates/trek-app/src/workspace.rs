@@ -2684,6 +2684,8 @@ pub struct Workspace {
     /// Comments on diffs not sent yet and files marked viewed, by thread (or folder: see
     /// `diff_review`), kept in the store.
     pub review_notes: HashMap<String, crate::diff_review::Notes>,
+    /// The keys of those that can't be read, still saved under them.
+    unread_notes: HashSet<String>,
     /// Bumped when `review_notes` changes: the diffs on show build their rows again.
     pub review_notes_epoch: u64,
     /// Bumped as agents finish tool calls and turns, which may have written files: the editor's
@@ -3262,6 +3264,7 @@ impl Workspace {
             diagnostics: HashMap::new(),
             reviews: HashMap::new(),
             review_notes: HashMap::new(),
+            unread_notes: HashSet::new(),
             review_notes_epoch: 0,
             agent_edits: 0,
             reveal_hunk: None,

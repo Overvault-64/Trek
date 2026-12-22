@@ -13,7 +13,7 @@
 //!   store for long.
 
 use super::deleted::DELETED;
-use super::unread::DATA;
+use super::unread::{DATA, is_of_a_value};
 use super::{Item, Store, whole};
 use crate::types::ThreadSource;
 use anyhow::Result;
@@ -162,7 +162,7 @@ pub(super) fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(&ITEM_TRIGGERS.replace("{new_body}", &body("new.data")))?;
     set_state(conn, "item_triggers", ITEM_TRIGGERS_VERSION)?;
     // Keys for today's threads (cheap); their titles are indexed with the rest.
-    conn.execute_batch("INSERT INTO title_docs (thread_id) SELECT id FROM threads ORDER BY rowid")?;
+    conn.execute_batch("INSERT INTO title_docs (thread_id) SELECT id FROM threads WHERE id IS NOT NULL ORDER BY rowid")?;
     // Everything up to today's last row is backfilled; the triggers cover what comes after.
     conn.execute(
         "INSERT OR REPLACE INTO search_state (key, value) VALUES
@@ -218,7 +218,12 @@ fn backfill(
     let mut rows = select.query(params![from, upto, chunk as i64])?;
     let (mut n, mut bytes, mut last) = (0, 0, from);
     while let Some(row) = rows.next()? {
-        let (rowid, text): (i64, Option<String>) = (row.get(0)?, row.get(1)?);
+        let rowid: i64 = row.get(0)?;
+        // One that can't be read isn't found by its words; the rest is.
+        let text: Option<String> = row.get(1).or_else(|e| match is_of_a_value(&e) {
+            true => Ok(None),
+            false => Err(e),
+        })?;
         delete.execute([rowid])?;
         insert.execute(params![rowid, text])?;
         (n, bytes, last) = (n + 1, bytes + text.map_or(0, |t| t.len()), rowid);

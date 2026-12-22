@@ -3,14 +3,35 @@
 //! database as it is, the log says which it was (never what's in it), and the user hears once of
 //! what is theirs and missing.
 
-use super::{Store, lock};
+use super::{Store, Thread, lock};
 use anyhow::Result;
+use rusqlite::types::Type;
 use rusqlite::{MappedRows, Row};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 /// A message's `data` where it's whole: SQLite ends a query at one it can't take apart.
 pub(super) const DATA: &str = "CASE WHEN json_valid(i.data) THEN i.data END";
+
+/// What a row's own key has before it once the row was put aside: it can't be read, and something new
+/// was to be saved under that key. Eight digits and a colon follow.
+const SPARE: &str = "unread:";
+
+/// A key for what's kept under `key` and can't be read, that nothing else is saved under.
+pub fn spare_key(key: &str) -> String {
+    let n = uuid::Uuid::new_v4().simple().to_string();
+    format!("{SPARE}{}:{}", &n[..8], own_key(key))
+}
+
+/// The key a row had before it was put aside, or `key` itself.
+pub fn own_key(key: &str) -> &str {
+    let spare = key.strip_prefix(SPARE).and_then(|rest| rest.get(9..));
+    spare.unwrap_or(key)
+}
+
+/// `own_key` of the column that takes the place of `{key}`.
+pub(super) const OWN: &str =
+    "CASE WHEN substr({key}, 1, 7) = 'unread:' THEN substr({key}, 17) ELSE {key} END";
 
 /// What of the user's can be missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,7 +62,7 @@ impl Lost {
     }
 }
 
-/// What this run couldn't read, by id.
+/// What this run couldn't read, by its table and its row's number there: its id may be what's damaged.
 pub(super) type Missing = Arc<Mutex<BTreeSet<(Lost, String)>>>;
 
 /// Say `line` in the log, once a run: the lists are read again and again.
@@ -80,6 +101,13 @@ pub(super) fn or_empty(row: &Row, i: usize) -> rusqlite::Result<String> {
     }
 }
 
+/// The JSON in column `i`.
+pub(super) fn json<T: serde::de::DeserializeOwned>(row: &Row, i: usize) -> rusqlite::Result<T> {
+    let text: String = row.get(i)?;
+    serde_json::from_str(&text)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, Type::Text, Box::new(e)))
+}
+
 /// What `e` says, without anything out of the database.
 pub(super) fn kind(e: &anyhow::Error) -> String {
     match e.downcast_ref::<rusqlite::Error>().map(of_a_value) {
@@ -109,11 +137,12 @@ where
 }
 
 impl Store {
-    /// All of `rows` that can be read, for a list of the user's own things. Their first column is
-    /// an id.
+    /// All of `rows` that can be read, for a list of the user's own things. They're `table`'s, with
+    /// each row's number there as `row`.
     pub(super) fn readable<T>(
         &self,
         mut rows: rusqlite::Rows,
+        table: &str,
         what: Lost,
         read: impl Fn(&Row) -> rusqlite::Result<T>,
     ) -> rusqlite::Result<Vec<T>> {
@@ -123,17 +152,23 @@ impl Store {
                 Ok(value) => out.push(value),
                 Err(e) => {
                     let why = of_a_value(&e).ok_or(e)?;
-                    self.left_out(what, &row.get::<_, String>(0).unwrap_or_default(), &why);
+                    self.left_out(what, table, row.get("row")?, &why);
                 }
             }
         }
         Ok(out)
     }
 
-    /// `what` of `id` is saved and can't be read (`why`, without its text), so it isn't shown.
-    pub fn left_out(&self, what: Lost, id: &str, why: &str) {
-        log_once(format!("{} {id} is left out: {why}", what.name()));
-        lock(&self.missing).insert((what, id.to_string()));
+    /// [`Self::readable`] for threads: `THREAD_COLS`, then the row's number.
+    pub(super) fn readable_threads(&self, rows: rusqlite::Rows) -> rusqlite::Result<Vec<Thread>> {
+        self.readable(rows, "threads", Lost::Thread, Store::row_to_thread)
+    }
+
+    /// The `what` in row `row` of `table` can't be read (`why`, without its text), so it isn't shown.
+    pub(super) fn left_out(&self, what: Lost, table: &str, row: i64, why: &str) {
+        let place = format!("{table} {row}");
+        log_once(format!("{place} is left out: {why}"));
+        lock(&self.missing).insert((what, place));
     }
 
     /// What to tell the user of what's missing, if they haven't been told of it. A newer Trek's
@@ -149,7 +184,7 @@ impl Store {
             told.extend(missing);
             new
         };
-        let key = |(what, id): &(Lost, String)| format!("unread:{}:{id}", what.name());
+        let key = |(_, place): &(Lost, String)| format!("unread:{place}");
         let new: Vec<_> = (new.into_iter())
             .filter(|one| !self.done_once(&key(one)).unwrap_or(false))
             .collect();
@@ -282,11 +317,19 @@ mod tests {
     }
 
     /// The row numbered `row` of `table`, as it is on disk.
-    fn raw(s: &Store, table: &str, row: i64) -> Vec<Cell> {
+    fn raw(s: &Store, table: &str, row: i64) -> Vec<String> {
         s.with(|c| {
-            let mut st = c.prepare(&format!("SELECT * FROM {table} WHERE rowid = ?1"))?;
-            let n = st.column_count();
-            st.query_row([row], |r| (0..n).map(|i| r.get(i)).collect())
+            // As its bytes: not all of it may be text where it says so.
+            let columns: Vec<String> = c
+                .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let cells = columns.iter().map(|n| format!("typeof({n}) || hex({n})"));
+            let cells = cells.collect::<Vec<_>>().join(", ");
+            let sql = format!("SELECT {cells} FROM {table} WHERE rowid = ?1");
+            c.query_row(&sql, [row], |r| {
+                (0..columns.len()).map(|i| r.get(i)).collect()
+            })
         })
         .unwrap_or_default()
     }
@@ -317,7 +360,8 @@ mod tests {
             if column == "pk" {
                 continue;
             }
-            let cell = match o.below(7) {
+            let mut value = "?2";
+            let cell = match o.below(8) {
                 0 => Cell::Null,
                 1 => Cell::Integer([0, -1, i64::MIN, i64::MAX][o.below(4)]),
                 2 => Cell::Real([0.5, f64::INFINITY, -1e300][o.below(3)]),
@@ -325,6 +369,11 @@ mod tests {
                 4 => Cell::Text(String::new()),
                 // A message, cut off.
                 5 => Cell::Text(r#"{"kind":"user","text":"badg"#.into()),
+                // Text, as far as SQLite knows.
+                6 => {
+                    value = "CAST(?2 AS TEXT)";
+                    Cell::Blob(vec![b'a', 0xff, 0xfe])
+                }
                 _ => Cell::Text(o.text(&[ANSWER], &["{", "}", "\"", "null"])),
             };
             // What the table itself refuses can't be in it. (Its triggers are Trek's: a damaged
@@ -334,7 +383,7 @@ mod tests {
                     "PRAGMA recursive_triggers = OFF; DROP TRIGGER IF EXISTS items_search_update;",
                 )?;
                 c.execute(
-                    &format!("UPDATE {table} SET {column} = ?2 WHERE rowid = ?1"),
+                    &format!("UPDATE {table} SET {column} = {value} WHERE rowid = ?1"),
                     params![row, cell],
                 )
             });
@@ -440,6 +489,10 @@ mod tests {
                     .with(|c| c.query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0)))
                     .unwrap();
                 assert_eq!(left, 4, "{}", at("its messages"));
+            }
+            // Whatever is damaged, a thread can be deleted.
+            for id in [&whole, &hurt] {
+                assert!(s.delete_thread(id).is_ok(), "{}", at("delete"));
             }
         }
         assert!(lost > 40, "{lost}");
