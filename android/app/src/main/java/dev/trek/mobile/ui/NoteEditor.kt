@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
@@ -288,7 +287,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
 
     Box(Modifier.fillMaxSize().background(c.window).imePadding()) {
         when {
-            !loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(20.dp), color = c.muted, strokeWidth = 2.dp)
+            !loaded -> Spinner(c.muted, Modifier.align(Alignment.Center).size(20.dp))
             writing -> {
                 val focus = remember { FocusRequester() }
                 LaunchedEffect(Unit) { focus.requestFocus() }

@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -168,7 +167,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
                 held.failed || !host.connected -> Unavailable(R.drawable.ic_wifi_exclamationmark, "Can't load your notes", "${host.name} isn't answering. Your notes are on it.") {
                     SmallGlass("Try again") { model.connection(host.hostId)?.wake(); model.notes.load(host.hostId) }
                 }
-                else -> CircularProgressIndicator(Modifier.size(20.dp), color = c.muted, strokeWidth = 2.dp)
+                else -> Spinner(c.muted, Modifier.size(20.dp))
             }
         }
         TopGround(
