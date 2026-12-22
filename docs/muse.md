@@ -283,10 +283,10 @@ with its card.
 
 ### The staff
 
-The bots that work together ([bot-staff-plan.md](bot-staff-plan.md)). Pausing them all is everyday, with
-an Undo. Everything else about them needs a yes each time, on any level: who's on it, who leads and each
-one's role, resuming, $5 more for today, a request, and what's done with one. There's no way to change
-the daily limits themselves, from here or in Trek.
+The bots that work together (`.agents/skills/verify-trek/references/features/bots.md`, "Staff").
+Pausing them all is everyday, with an Undo. Everything else about them needs a yes each time, on any
+level: who's on it, who leads and each one's role, resuming, $5 more for today, a request, and
+what's done with one. There's no way to change the daily limits themselves, from here or in Trek.
 
 - **A request Muse makes** goes to the lead, with the whole text on the card and, of each bot that may
   work on it, its agent and what it can use. The lead is told the person allowed it, and reads Muse's

@@ -1,7 +1,6 @@
-//! Shop (Shopify's shopping service, `mcp.shop.com`), step 1 of the plan in
-//! docs/connections-secrets-payments.md: agents search products, read a shop's answers, and put
-//! together a cart or a checkout; the user opens the checkout and pays on the shop's own page.
-//! There's no sign-in, and nothing here can place an order.
+//! Shop (Shopify's shopping service, `mcp.shop.com`): agents search products, read a shop's
+//! answers, and put together a cart or a checkout; the user opens the checkout and pays on the
+//! shop's own page. There's no sign-in, and nothing here can place an order.
 //!
 //! Trek asks Shop itself, over HTTPS, one request a call. Agents get `trek-mcp remote trek-shop`
 //! with Trek's own short tools ([`tools`]), never Shop's:

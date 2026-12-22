@@ -1,7 +1,7 @@
-//! The staff: the owner's bots working together (docs/bot-staff-plan.md, section 3). The owner
-//! asks the lead; the lead hands parts to the others; each answer comes back to the lead alone,
-//! and the lead reports. No bot reaches another by itself: every message is carried by Trek,
-//! which checks it here first and writes it in the trail ([`super::trail`]).
+//! The staff: the owner's bots working together. The owner asks the lead; the lead hands parts to
+//! the others; each answer comes back to the lead alone, and the lead reports. No bot reaches
+//! another by itself: every message is carried by Trek, which checks it here first and writes it in
+//! the trail ([`super::trail`]).
 //!
 //! What can't happen, whatever a bot says:
 //!

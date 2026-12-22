@@ -1,5 +1,5 @@
-//! What a tool of a connection does, as far as a bot is concerned (docs/bot-staff-plan.md,
-//! section 2, "The always-ask list"). A bot's call is read by its tool's name and arguments:
+//! What a tool of a connection does, as far as a bot is concerned. A bot's call is read by its
+//! tool's name and arguments:
 //!
 //! - **Read** and **Change** (drafts, labels, files of its own) go ahead at the bot's level.
 //! - **Ask**: sending what another person gets, submitting, deleting, spending and changing who
@@ -7,9 +7,9 @@
 //!   session" (`Outward`).
 //!   A calendar's changes are among them (docs/ground-worker.md).
 //! - **Refuse**, whoever asks: anything with mail but reading it and leaving a draft
-//!   (docs/pr-desk.md), doing or handing in school work (section 5, decision D12), submitting a job
-//!   application (D7: a bot prepares it, the owner submits it) and any change on LinkedIn (D6:
-//!   bots draft, the owner posts).
+//!   (docs/pr-desk.md), doing or handing in school work (docs/ground-worker.md, "School"),
+//!   submitting a job application (a bot prepares it, the owner submits it) and any change on
+//!   LinkedIn (bots draft, the owner posts).
 //! - **Unknown**: a name Trek can't read is blocked until it's classified. It fails closed: a
 //!   wrong guess costs a question or a refusal the owner can see, never a message sent.
 //!
@@ -78,9 +78,9 @@ impl Outward {
         }
     }
 
-    /// Whether its card is answered on the Mac or the paired phone alone, never in a chat app
-    /// (docs/bot-staff-plan.md, D4): what goes out in the owner's name, and what's on their
-    /// calendar, where a change can be an invitation.
+    /// Whether its card is answered on the Mac or the paired phone alone, never in a chat app:
+    /// what goes out in the owner's name, and what's on their calendar, where a change can be an
+    /// invitation.
     pub fn mac_and_phone_only(self) -> bool {
         matches!(self, Outward::Send | Outward::Calendar)
     }
@@ -116,11 +116,11 @@ impl Class {
 /// Why school work is never handed in by a bot.
 pub const SCHOOL: &str = "Bots never hand in school work: assignments, quizzes, exams and graded posts are the owner's to submit.";
 
-/// Why a bot never submits a job application (decision D7).
+/// Why a bot never submits a job application.
 pub const JOBS: &str =
     "Bots never submit a job application: a bot prepares it, and the owner submits it.";
 
-/// Why a bot changes nothing on LinkedIn (decision D6).
+/// Why a bot changes nothing on LinkedIn.
 pub const LINKEDIN: &str = "Bots don't change anything on LinkedIn: they draft, and the owner posts, edits and messages there.";
 
 /// Job boards and hiring systems, where handing something in is applying.

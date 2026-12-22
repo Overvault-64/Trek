@@ -1,10 +1,10 @@
-//! Each of Trek's bots runs with access of its own (docs/bot-staff-plan.md, Phase 1), end to end
-//! through the workspace and Trek's channel: a bot's thread runs at the bot's level whatever the
-//! composer is on, its session has only what it was given (Trek's tools and the owner's
-//! connections, each through Trek; never sub-agents), every call to a connection is read by Trek
-//! first, and one that sends, submits, deletes, spends or shares waits on the owner's card every
-//! time, at every level, never "for the session". A tool Trek can't read is blocked. Bots from
-//! before are moved to the safe set and told what changed.
+//! Each of Trek's bots runs with access of its own, end to end through the workspace and Trek's
+//! channel: a bot's thread runs at the bot's level whatever the composer is on, its session has
+//! only what it was given (Trek's tools and the owner's connections, each through Trek; never
+//! sub-agents), every call to a connection is read by Trek first, and one that sends, submits,
+//! deletes, spends or shares waits on the owner's card every time, at every level, never "for the
+//! session". A tool Trek can't read is blocked. Bots from before are moved to the safe set and told
+//! what changed.
 
 mod common;
 

@@ -1,5 +1,5 @@
 //! Work a bot starts by itself when something happens (docs/product-digest-and-events.md,
-//! "Phase 6"): an error that passes a number, an email that looks like a recruiter's, a deadline
+//! "Events that start work"): an error that passes a number, an email that looks like a recruiter's, a deadline
 //! that's near, two things in the calendar at once. Each is a switch on the bot's page, off until
 //! the owner turns it on, with a sentence of theirs saying what the bot should do.
 //!

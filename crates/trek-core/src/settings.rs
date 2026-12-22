@@ -1250,8 +1250,8 @@ pub struct Payments {
     /// Trek's limits for Link; they count only with their seal (`payments::limits`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_limits: Option<crate::payments::limits::Limits>,
-    /// The ask rules Trek added to Settings › Permissions for Link's CLI (decision 4), so it
-    /// takes away only its own when Link is disconnected.
+    /// The ask rules Trek added to Settings › Permissions for Link's CLI, so it takes away only its
+    /// own when Link is disconnected.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub link_rules: Vec<String>,
     /// Agents get Trek's Shop tools (`trek-shop`): they build a checkout, the user pays on the

@@ -328,6 +328,7 @@ limitation in `docs/MOBILE.md`); scanning pins the whole thing. See `docs/MOBILE
   and App Store profiles (`scripts/asc-profiles.mjs`), and uploads it with Trek's App Store Connect
   API key (its defaults; `TEAM`, `TREK_ASC_KEY_ID`, `TREK_ASC_ISSUER_ID`, `TREK_ASC_KEY_PATH`
   override them); `UPLOAD=0` signs an `.ipa` without uploading. The one-time steps on the web (agreements,
-  bundle ids, the app record, the key) are in [`docs/APP_STORE.md`](docs/APP_STORE.md).
+  bundle ids, the app record, the key) are the account holder's; what the store build needs is in
+  [`docs/APP_STORE.md`](docs/APP_STORE.md).
   `ios/scripts/appstore-screenshots.sh` captures the store screenshots (iPhone 6.9", iPad 13")
   from the demo into `ios/screenshots/appstore/`.

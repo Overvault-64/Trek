@@ -1721,7 +1721,8 @@ mod tests {
 
     // 0.4.73: an answer's image at an iCloud Drive path (spaces, `com~apple~CloudDocs`,
     // `(shipped)`) rendered as text with `~apple~` struck through.
-    const ICLOUD: &str = "/Users/tobias/Library/Mobile Documents/com~apple~CloudDocs/Trek bot characters/A wood (shipped).png";
+    const ICLOUD: &str =
+        "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Drawings/A wood (shipped).png";
 
     /// The URLs of the images and links in `source` as answers read it, and whether any of it is
     /// struck through.
@@ -1753,7 +1754,7 @@ mod tests {
         assert!(!struck, "`~apple~` struck through");
         // And the image resolves to the file, as `LocalImages` looks it up.
         let dir = std::env::temp_dir().join(format!("trek-icloud-{}", std::process::id()));
-        let folder = dir.join("Mobile Documents/com~apple~CloudDocs/Trek bot characters");
+        let folder = dir.join("Mobile Documents/com~apple~CloudDocs/Drawings");
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("A wood (shipped).png");
         std::fs::write(&file, b"png").unwrap();

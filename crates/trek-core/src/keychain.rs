@@ -91,7 +91,7 @@ pub const SHARED_PREFIXES: &[&str] = &["mcp-oauth:", "mcp-header:", "mcp-env:", 
 
 /// Names that never go where every build reads, whatever [`SHARED_PREFIXES`] comes to say: any
 /// program the user runs, an agent's shell included, can read the shared store through
-/// `/usr/bin/security` (docs/connections-secrets-payments.md, "A gap found on main"). They are
+/// `/usr/bin/security`. They are
 /// the secrets agents name by reference (`ref:`, for `keychain://NAME`), the tokens Trek holds
 /// for secret and payment providers (`provider-token:`: a 1Password service account,
 /// `BWS_ACCESS_TOKEN`, Link's and Shop's sign-ins) and the audit log's chain hash (`audit:`).
