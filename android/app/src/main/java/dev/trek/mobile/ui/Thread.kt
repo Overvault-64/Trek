@@ -496,7 +496,7 @@ fun TranscriptItem(item: Item) {
     val c = Trek.colors
     when (item.kind) {
         "user" -> UserMessage(item)
-        "assistant" -> Markdown(item.text.orEmpty())
+        "assistant" -> Markdown(item.text.orEmpty(), live = item.streaming == true)
         "tool" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Icon(painterResource(R.drawable.ic_apple_terminal), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
             Text(

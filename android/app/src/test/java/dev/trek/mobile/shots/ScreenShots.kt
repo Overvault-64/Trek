@@ -71,6 +71,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("subagent", Tab.Threads, thread("t-profile")),
             Triple("markdown", Tab.Threads, thread("t-markdown")),
             Triple("math", Tab.Threads, thread("t-math")),
+            Triple("viz", Tab.Threads, thread("t-viz")),
             Triple("changes", Tab.Threads, thread("t-wrap")),
             Triple("failed", Tab.Threads, thread("t-vite")),
             // The live cards, each held in one state on the `t-card` thread ("card-" and the state).
