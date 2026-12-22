@@ -1393,44 +1393,105 @@ fn a_deleted_threads_unsent_message_goes_with_it() {
     });
 }
 
-/// The pictures Trek saved for a thread go with it, unless another thread shows them too. One the
-/// user attached from a folder of their own is never touched.
+/// A thread that couldn't be deleted is there as it was, with its folder and what was typed for it.
 #[test]
-fn a_deleted_threads_pictures_go_with_it() {
+fn a_thread_that_couldnt_be_deleted_loses_nothing() {
     run(async |cx| {
-        let run_ = Run::new("deleted-pictures");
-        let folder = trek_core::paths::data_dir().join("snapshots");
+        let run_ = Run::new("not-deleted");
+        let folder = trek_core::paths::chats_dir().join("not-deleted");
         std::fs::create_dir_all(&folder).unwrap();
-        let picture = |dir: &std::path::Path, name: &str| {
-            let path = dir.join(name);
-            std::fs::write(&path, "x").unwrap();
-            path
-        };
-        let only = picture(&folder, "only here \u{e9}.png");
-        let shared = picture(&folder, "in both.png");
-        let own = picture(&run_.project, "own.png");
         let store = run_.store();
-        let with = |pictures: &[&std::path::PathBuf]| {
-            let images = pictures.iter().map(|p| p.display().to_string()).collect();
-            let sent = Item::User {
-                text: "look".into(),
-                images,
-                at: Some(1),
-                resume: None,
-                aside: false,
-            };
-            left_by_last_run(&store, &run_.project, RunState::Idle, None, vec![sent])
-        };
-        let gone = with(&[&only, &shared, &own]);
-        let stays = with(&[&shared]);
+        let id = left_by_last_run(&store, &folder, RunState::Idle, None, vec![user("hello")]);
         drop(store);
         let trek = run_.launch(cx, |_| {});
-        trek.update(cx, |ws, cx| ws.delete_thread(&gone, cx));
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
         cx.run_until_parked();
-        assert!(!only.exists());
-        assert!(shared.exists() && own.exists());
-        trek.update(cx, |ws, cx| ws.delete_thread(&stays, cx));
+        trek.type_text(cx, "badger, not sent");
         cx.run_until_parked();
-        assert!(!shared.exists() && own.exists());
+        let disk = rusqlite::Connection::open(&run_.db).unwrap();
+        disk.execute_batch(
+            "CREATE TRIGGER no BEFORE DELETE ON threads BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .unwrap();
+        trek.update(cx, |ws, cx| ws.delete_thread(&id, cx));
+        cx.run_until_parked();
+        assert!(folder.is_dir());
+        assert!(trek.read(cx, |ws, _| ws.thread(&id).is_some() && ws.holds_unsent(&id)));
+        assert!(trek.update(cx, |ws, _| ws.save_unsent()));
+        let unsent = trek.read(cx, |ws, _| ws.store.unsent_messages().unwrap());
+        assert!(unsent.iter().any(|m| m.text.contains("badger")));
+
+        // A fork that's put away still has the folder: the thread goes, and that stays.
+        disk.execute_batch("DROP TRIGGER no").unwrap();
+        let fork = trek.read(cx, |ws, _| {
+            let mut fork = ws.store.thread(&id).unwrap().unwrap();
+            fork.id = "fork".into();
+            fork.native_id = None;
+            fork.archived_at = Some(5);
+            ws.store.save_thread(&fork).unwrap();
+            fork.id
+        });
+        trek.update(cx, |ws, cx| ws.delete_thread(&id, cx));
+        cx.run_until_parked();
+        assert!(folder.is_dir());
+        assert!(trek.read(cx, |ws, _| ws.store.thread(&id).unwrap().is_none()));
+        assert!(trek.read(cx, |ws, _| ws.store.thread(&fork).unwrap().is_some()));
+    });
+}
+
+/// What's kept by a thread's or a folder's key and can't be read stays when something new is kept by
+/// that key, and the new is there at the next launch: a review's comments, and what agents sent.
+#[test]
+fn what_cant_be_read_makes_room_for_what_comes_next() {
+    use trek_app::diff_review::{LineAnchor, Side};
+    use trek_core::queue::{Queued, Sender};
+    run(async |cx| {
+        let run_ = Run::new("aside");
+        let store = run_.store();
+        let id = left_by_last_run(&store, &run_.project, RunState::Idle, None, vec![user("a")]);
+        drop(store);
+        let disk = rusqlite::Connection::open(&run_.db).unwrap();
+        let notes = ["'[7'", "'7'", "x'ff'", "CAST(x'7bff' AS TEXT)"];
+        for (n, data) in notes.iter().enumerate() {
+            let sql = format!("INSERT INTO review_notes VALUES ('dir:/{n}', {data})");
+            disk.execute_batch(&sql).unwrap();
+        }
+        let queue = format!("queue:{id}");
+        let sql = "INSERT INTO unsent_messages VALUES (?1, '{\"queued\":', '[]')";
+        disk.execute(sql, [&queue]).unwrap();
+        let count = |sql: &str| -> i64 { disk.query_row(sql, [], |r| r.get(0)).unwrap() };
+        for launch in 1..=2 {
+            let trek = run_.launch(cx, |_| {});
+            trek.update(cx, |ws, cx| {
+                for n in 0..notes.len() {
+                    let key = format!("dir:/{n}");
+                    let had = ws.review_notes.get(&key).map_or(0, |n| n.drafts.len());
+                    assert_eq!(had, launch - 1, "{key}");
+                    let anchor = LineAnchor {
+                        path: "a.rs".into(),
+                        side: Side::New,
+                        first: 1,
+                        last: 1,
+                        quote: vec![],
+                    };
+                    ws.add_comment(&key, anchor, "badger".into(), cx);
+                }
+                let live = ws.live.entry(id.clone()).or_default();
+                assert_eq!(live.queued.len(), launch - 1);
+                let from = Sender {
+                    thread: "another".into(),
+                    name: "Plan it".into(),
+                };
+                live.queued = vec![Queued::sent_by(from, "Skip the docs.")];
+                assert!(ws.save_unsent());
+            });
+            trek.window(cx, |window, _| window.remove_window());
+            assert_eq!(count("SELECT COUNT(*) FROM review_notes"), 8);
+            let old = "SELECT COUNT(DISTINCT hex(data)) FROM review_notes WHERE hex(data) IN ('5B37', '37', 'FF', '7BFF')";
+            assert_eq!(count(old), 4);
+            assert_eq!(count("SELECT COUNT(*) FROM unsent_messages"), 2);
+            let old = "SELECT COUNT(*) FROM unsent_messages WHERE text = '{\"queued\":'";
+            assert_eq!(count(old), 1);
+        }
     });
 }

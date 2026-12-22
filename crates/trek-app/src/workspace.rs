@@ -10906,50 +10906,20 @@ impl Workspace {
         // Its file checkpoints go with it, and its side chats' (they go too): in the repos they
         // were taken in, and the one its folder is in (a checkpoint may be being taken now).
         let mut threads = vec![thread.clone()];
-        if thread.source == ThreadSource::Trek {
-            threads.extend(
-                self.threads
-                    .iter()
-                    .filter(|t| t.side_of.as_deref() == Some(id))
-                    .cloned(),
-            );
-        }
+        threads.extend(
+            self.threads
+                .iter()
+                .filter(|t| t.side_of.as_deref() == Some(id))
+                .cloned(),
+        );
         // Its sub-agents go too, theirs as well, and those its side chats started.
         let sides: Vec<String> = threads[1..].iter().map(|t| t.id.clone()).collect();
         let mut children = self.drop_children(id, cx);
-        let direct: Vec<String> = children
-            .iter()
-            .filter(|c| c.parent_id.as_deref() == Some(id))
-            .map(|c| c.id.clone())
-            .collect();
         for side in sides {
             children.extend(self.drop_children(&side, cx));
         }
         threads.extend(children);
-        // A thread in no project takes its folder to the Trash (it's the thread's own), unless a
-        // thread that stays (a fork) still works in it.
-        let gone: HashSet<&str> = threads.iter().map(|t| t.id.as_str()).collect();
-        let chat_dirs: Vec<PathBuf> = threads
-            .iter()
-            .filter_map(|t| {
-                t.cwd.clone().filter(|c| {
-                    trek_core::paths::is_chat_dir(c) && c != &trek_core::paths::chats_dir()
-                })
-            })
-            .filter(|c| {
-                !self
-                    .threads
-                    .iter()
-                    .any(|o| !gone.contains(o.id.as_str()) && o.cwd.as_ref() == Some(c))
-            })
-            .collect();
-        for dir in chat_dirs.into_iter().filter(|d| d.exists()) {
-            if let Err(e) = crate::system::trash(&dir) {
-                tracing::warn!("trash {}: {e:#}", dir.display());
-            }
-        }
         let mut refs: HashSet<(String, PathBuf)> = HashSet::new();
-        let mut guards = vec![];
         for t in &threads {
             refs.extend(
                 self.store
@@ -10966,6 +10936,35 @@ impl Workspace {
             if let Some(project) = self.project_dir(t).filter(|p| in_repo(Some(p))) {
                 refs.insert((t.id.clone(), project));
             }
+        }
+        let result = if thread.source == ThreadSource::Trek {
+            self.store.delete_thread(id)
+        } else {
+            self.store.remove_imported(id) // It stays, put away for good.
+        };
+        if let Err(e) = result {
+            // Everything of it stays, then.
+            cx.emit(WorkspaceEvent::Failure {
+                message: format!("Couldn't delete: {e}"),
+            });
+            self.reload(cx);
+            return;
+        }
+        // A thread in no project takes its folder to the Trash (it's the thread's own), unless a
+        // thread that stays (a fork) still works in it, or may.
+        let chat_dirs: HashSet<&PathBuf> = (threads.iter().filter_map(|t| t.cwd.as_ref()))
+            .filter(|c| trek_core::paths::is_chat_dir(c) && *c != &trek_core::paths::chats_dir())
+            .collect();
+        for dir in chat_dirs.into_iter().filter(|d| d.exists()) {
+            if self.store.works_in(dir).unwrap_or(true) {
+                continue;
+            }
+            if let Err(e) = crate::system::trash(dir) {
+                tracing::warn!("trash {}: {e:#}", dir.display());
+            }
+        }
+        let mut guards = vec![];
+        for t in &threads {
             if let Some(ipc) = &self.ipc {
                 ipc.user_wrote(&t.id, false);
             }
@@ -11004,24 +11003,6 @@ impl Workspace {
                 })
                 .detach();
         }
-        let folder = trek_core::paths::data_dir().join("snapshots");
-        let ids: Vec<String> = threads.iter().map(|t| t.id.clone()).collect();
-        let pictures = self.store.pictures_of(&ids, &folder).unwrap_or_default();
-        let result = if thread.source == ThreadSource::Trek {
-            self.store.delete_thread(id)
-        } else {
-            // It stays (removed); its sub-agents, Trek's own, don't.
-            direct
-                .iter()
-                .try_for_each(|c| self.store.delete_thread(c))
-                .and_then(|_| self.store.remove_imported(id))
-        };
-        let deleted = result.is_ok();
-        if let Err(e) = result {
-            cx.emit(WorkspaceEvent::Failure {
-                message: format!("Couldn't delete: {e}"),
-            });
-        }
         // The main window may be on the thread, a side chat or a sub-agent that went with it.
         let was_open = matches!(
             &self.route,
@@ -11039,24 +11020,6 @@ impl Workspace {
         self.reload(cx);
         if was_open {
             self.new_thread(cx);
-        }
-        // Pictures pasted or taken for it go to the Trash, once what waits elsewhere is saved, so that
-        // one used there too stays.
-        if deleted && !pictures.is_empty() && self.save_unsent() {
-            let store = self.store.clone();
-            cx.background_executor()
-                .spawn(async move {
-                    let unnamed = store.unnamed(pictures).unwrap_or_else(|e| {
-                        tracing::warn!("look for a deleted thread's pictures elsewhere: {e:#}");
-                        vec![]
-                    });
-                    for picture in unnamed.iter().filter(|p| p.is_file()) {
-                        if let Err(e) = crate::system::trash(picture) {
-                            tracing::warn!("trash {}: {e:#}", picture.display());
-                        }
-                    }
-                })
-                .detach();
         }
     }
 

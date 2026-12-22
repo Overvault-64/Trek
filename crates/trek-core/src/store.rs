@@ -1699,24 +1699,9 @@ impl Store {
         let tx = conn.transaction()?;
         // The thread, its side chats and its sub-agents, theirs too, all the way down.
         let ids = family_ids(&tx, id)?;
-        for gone in &ids {
-            tx.execute(
-                "INSERT OR REPLACE INTO retired_sessions (native_id, thread_id)
-                 SELECT native_id, id FROM threads WHERE id = ?1 AND source = 'trek' AND native_id IS NOT NULL",
-                [gone],
-            )?;
-            deleted::clear(&tx, gone)?;
-            deleted::note(&tx, gone)?;
-            tx.execute("DELETE FROM threads WHERE id = ?1", [gone])?;
-        }
+        deleted::threads(&tx, &ids)?;
         tx.commit()?;
-        self.forget_levels(&ids);
-        if let Some(logs) = &self.logs {
-            let mut logs = lock(logs);
-            for gone in &ids {
-                logs.forget(gone);
-            }
-        }
+        self.forget_threads(&ids);
         Ok(())
     }
 

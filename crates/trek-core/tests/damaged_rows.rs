@@ -127,28 +127,190 @@ fn what_came_with_a_thread_from_another_computer_stays_known() {
     assert_eq!(s.machine_start("b").unwrap(), Some(String::new()));
 }
 
+fn unsent(key: &str, text: &str) -> Unsent {
+    Unsent {
+        key: key.into(),
+        text: text.into(),
+        images: vec![],
+    }
+}
+
+/// Nor to the next message for the same thread, which is saved as ever.
 #[test]
 fn an_unsent_message_that_cant_be_read_isnt_lost_to_the_next_save() {
+    for damage in [
+        "images = x'ff'",
+        "images = '[\"a.png'",
+        "images = CAST(x'5bff5d' AS TEXT)",
+        "text = CAST(x'6861ff' AS TEXT)",
+    ] {
+        let disk = Disk::new();
+        let s = disk.store();
+        let (a, b) = (unsent("thread:a", "half"), unsent("thread:b", "half"));
+        s.save_unsent_messages([&a, &b]).unwrap();
+        let sql = format!("UPDATE unsent_messages SET {damage} WHERE key = ?1");
+        disk.damage(&sql, "thread:a");
+        let as_it_is = "SELECT COUNT(*) FROM unsent_messages WHERE rowid = 1 AND hex(text) || hex(images) <> hex('half[]')";
+        assert_eq!(s.unsent_messages().unwrap(), [b.clone()], "{damage}");
+        s.save_unsent_messages([&b]).unwrap();
+        assert_eq!(disk.count(as_it_is), 1, "{damage}");
+        // And what's typed there next is saved, again and again.
+        for text in ["new", "newer"] {
+            let new = unsent("thread:a", text);
+            s.save_unsent_messages([&new]).unwrap();
+            assert_eq!(s.unsent_messages().unwrap(), [new], "{damage}");
+            assert_eq!(disk.count(as_it_is), 1, "{damage}");
+            assert_eq!(disk.count("SELECT COUNT(*) FROM unsent_messages"), 2);
+        }
+        // Until the thread is deleted: then it goes too, as what can be read does.
+        let t = thread(&s, None, "badger");
+        disk.damage(
+            "UPDATE unsent_messages SET key = replace(key, 'thread:a', 'thread:' || ?1) WHERE rowid = 1",
+            &t.id,
+        );
+        s.delete_thread(&t.id).unwrap();
+        assert_eq!(disk.count(as_it_is), 0, "{damage}");
+    }
+}
+
+/// A deleted thread takes what was kept by its own id, and nothing that only ends alike.
+#[test]
+fn a_deleted_thread_takes_no_unsent_message_but_its_own() {
     let disk = Disk::new();
     let s = disk.store();
-    let unsent = |key: &str| Unsent {
-        key: key.into(),
-        text: "half".into(),
-        images: vec![],
+    let t = thread(&s, None, "badger");
+    let key = |before: &str| format!("{before}{}", t.id);
+    let its = ["thread:", "switch:", "queue:"].map(|k| unsent(&key(k), "x"));
+    let others = ["draft:/a/", "ide|draft:/a/", "thread:x"].map(|k| unsent(&key(k), "x"));
+    s.save_unsent_messages(its.iter().chain(&others)).unwrap();
+    s.delete_thread(&t.id).unwrap();
+    let mut left = s.unsent_messages().unwrap();
+    left.sort_by_key(|m| others.iter().position(|o| o == m));
+    assert_eq!(left, others);
+}
+
+/// A side chat or sub-agent whose id is damaged stays where it is, and holds up nothing else: its
+/// thread is deleted, and a launch clears what other deleted threads left.
+#[test]
+fn a_damaged_id_in_the_family_doesnt_stop_a_deletion() {
+    for id in ["NULL", "x'ff00'", "CAST(x'61ff' AS TEXT)"] {
+        let disk = Disk::new();
+        let s = disk.store();
+        let (top, other) = (thread(&s, None, "badger"), thread(&s, None, "badger"));
+        let (hurt, side) = (
+            thread(&s, Some(&top.id), "aside"),
+            thread(&s, Some(&top.id), "aside"),
+        );
+        let late = thread(&s, Some(&other.id), "aside");
+        disk.damage(
+            &format!("UPDATE threads SET id = {id} WHERE id = ?1"),
+            &hurt.id,
+        );
+        s.delete_thread(&top.id).unwrap();
+        for gone in [&top, &side] {
+            assert!(s.thread(&gone.id).unwrap().is_none(), "{id}");
+        }
+        // Another thread's side chat, saved after that one was deleted.
+        disk.damage("DELETE FROM threads WHERE id = ?1", &other.id);
+        s.note_once(&format!("deleted:{}", other.id)).unwrap();
+        let cleared = s.drop_orphan_side_chats().unwrap();
+        let cleared: Vec<&str> = cleared.iter().map(|(t, _)| t.id.as_str()).collect();
+        assert_eq!(cleared, [late.id.as_str()], "{id}");
+        assert_eq!(disk.count("SELECT COUNT(*) FROM threads"), 1, "{id}");
+    }
+}
+
+/// A folder is another thread's too while any row says so, one put away or that can't be read
+/// included; where that can't be told, it's an error, not a no.
+#[test]
+fn a_folder_another_thread_works_in_is_known() {
+    let disk = Disk::new();
+    let s = disk.store();
+    let folder = disk.0.join("chat");
+    let within = |s: &Store, cwd: &std::path::Path| {
+        let mut t = thread(s, None, "badger");
+        t.cwd = Some(cwd.to_path_buf());
+        s.save_thread(&t).unwrap();
+        t
     };
-    s.save_unsent_messages(&[unsent("thread:a"), unsent("thread:b")])
-        .unwrap();
-    disk.damage(
-        "UPDATE unsent_messages SET images = x'ff' WHERE key = ?1",
-        "thread:a",
+    let alone = within(&s, &disk.0.join("chat two"));
+    assert!(!s.works_in(&folder).unwrap());
+    for damage in [
+        "archived_at = 5",
+        "effort = x'ff'",
+        "id = x'ff'",
+        "cwd = cwd || '/in it'",
+    ] {
+        let t = within(&s, &folder);
+        disk.damage(&format!("UPDATE threads SET {damage} WHERE id = ?1"), &t.id);
+        assert!(s.works_in(&folder).unwrap(), "{damage}");
+        disk.damage(
+            "DELETE FROM threads WHERE title = ?1 AND cwd NOT LIKE '%two'",
+            &t.title,
+        );
+    }
+    assert!(!s.works_in(&folder).unwrap());
+    // One the user deleted that has to stay, for its session, works nowhere.
+    let mut t = within(&s, &folder);
+    t.source = ThreadSource::Codex;
+    s.save_thread(&t).unwrap();
+    s.remove_imported(&t.id).unwrap();
+    assert!(!s.works_in(&folder).unwrap());
+    for cwd in ["x'ff'", "CAST(x'61ff' AS TEXT)"] {
+        disk.damage(
+            &format!("UPDATE threads SET cwd = {cwd} WHERE id = ?1"),
+            &alone.id,
+        );
+        assert!(s.works_in(&folder).is_err(), "{cwd}");
+    }
+}
+
+/// A sub-agent that came back with something isn't one that was cut off, whatever became of its
+/// report.
+#[test]
+fn a_damaged_report_isnt_one_that_never_came() {
+    let disk = Disk::new();
+    let s = disk.store();
+    s.await_report("parent", "working").unwrap();
+    for damage in ["'{\"id\":\"do'", "x'ff'", "CAST(x'ff' AS TEXT)"] {
+        s.await_report("parent", "done").unwrap();
+        disk.damage(
+            &format!("UPDATE wakes SET report = {damage} WHERE child_id = ?1"),
+            "done",
+        );
+        let held = s.held_reports().unwrap();
+        assert_eq!(
+            held,
+            [("parent".into(), "working".into(), None)],
+            "{damage}"
+        );
+    }
+    assert_eq!(
+        disk.count("SELECT COUNT(*) FROM wakes WHERE report IS NOT NULL"),
+        1
     );
-    let read = s.unsent_messages().unwrap_or_default();
-    s.save_unsent_messages(&read).unwrap();
-    assert_eq!(disk.count("SELECT COUNT(*) FROM unsent_messages"), 2);
-    assert_eq!(read, [unsent("thread:b")]);
-    // And the next message typed there is saved.
-    s.save_unsent_messages(&[unsent("thread:a")]).unwrap();
-    assert_eq!(s.unsent_messages().unwrap(), [unsent("thread:a")]);
+}
+
+/// The user hears of each damaged row, those without an id of their own included, once each.
+#[test]
+fn every_row_that_cant_be_read_is_told_of() {
+    let disk = Disk::new();
+    let s = disk.store();
+    let all = ["badger", "otter", "heron"].map(|text| thread(&s, None, text));
+    for (t, id) in all.iter().zip(["x'ff'", "x'fe'", "NULL"]) {
+        disk.damage(
+            &format!("UPDATE threads SET id = {id} WHERE id = ?1"),
+            &t.id,
+        );
+        s.threads().unwrap();
+        let said = s.tell_unread().unwrap_or_default();
+        assert!(said.contains("1 saved thread,"), "{id}: {said}");
+        s.threads().unwrap();
+        assert_eq!(s.tell_unread(), None);
+    }
+    let again = disk.store();
+    again.threads().unwrap();
+    assert_eq!(again.tell_unread(), None);
 }
 
 /// A message cut off in the middle costs no more than itself what's read out of all of them.
@@ -163,10 +325,24 @@ fn one_cut_off_message_leaves_usage_activity_and_search() {
         &first,
     );
     // Everything is to be indexed again, as after an update that changes the index.
+    // Titles that can't be read, and a row without an id, don't hold that up.
     let c = Connection::open(disk.0.join("trek.sqlite")).unwrap();
     c.execute_batch("DELETE FROM search_state WHERE key = 'version'")
         .unwrap();
     drop((c, s));
+    for (what, set) in [
+        ("lynx", "title = x'ff'"),
+        ("mole", "title = CAST(x'61ff' AS TEXT)"),
+        ("newt", "id = NULL"),
+    ] {
+        let t = thread(&disk.store(), None, what);
+        let c = Connection::open(disk.0.join("trek.sqlite")).unwrap();
+        c.execute_batch(
+            "DROP TRIGGER threads_search_update; DELETE FROM search_state WHERE key = 'version'",
+        )
+        .unwrap();
+        disk.damage(&format!("UPDATE threads SET {set} WHERE id = ?1"), &t.id);
+    }
     let s = disk.store();
     let mut failed = vec![];
     for (what, has) in [
@@ -222,11 +398,11 @@ fn a_deleted_thread_leaves_nothing_of_itself() {
         s.record_usage(&t.id, 5, &AgentId::Codex, None, &tokens, None)
             .unwrap();
     }
-    let unsent = |t: &Thread, text: &str| Unsent {
-        key: format!("thread:{}", t.id),
-        text: text.into(),
-        images: vec![],
-    };
+    // One of them can't be read, and gave way to a new one.
+    s.set_review_notes(&gone.id, Some("{badger")).unwrap();
+    s.put_notes_aside(&gone.id).unwrap();
+    s.set_review_notes(&gone.id, Some("badger")).unwrap();
+    let unsent = |t: &Thread, text: &str| unsent(&format!("thread:{}", t.id), text);
     s.save_unsent_messages(&[unsent(&gone, "badger"), unsent(&kept, "otter")])
         .unwrap();
     s.delete_thread(&gone.id).unwrap();
@@ -292,11 +468,13 @@ fn a_deleted_import_leaves_its_session_and_nothing_else() {
     s.index_imported(&t.id, Some(&[user("badger", 5)]), at)
         .unwrap();
     s.set_review_notes(&t.id, Some("badger")).unwrap();
+    // Its side chats are Trek's own, and nothing else leads to them.
+    let side = thread(&s, Some(&t.id), "badger");
     assert!(!s.search("badger", 5).unwrap().is_empty());
     s.remove_imported(&t.id).unwrap();
     launch(&s);
     assert!(s.search("badger", 5).unwrap().is_empty());
-    assert!(s.was_deleted(&t.id));
+    assert!(s.was_deleted(&t.id) && s.was_deleted(&side.id));
     let c = Connection::open(disk.0.join("trek.sqlite")).unwrap();
     for sql in [
         "SELECT COUNT(*) FROM import_docs",

@@ -4,10 +4,11 @@
 //! by its id elsewhere. Threads deleted before Trek noted it left nothing: every launch cleared
 //! what had no thread.
 
-use super::{Item, Store, whole};
+use super::unread::OWN;
+use super::{Store, family_ids};
 use anyhow::Result;
 use rusqlite::{Connection, params};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// What a deleted thread's id has before it in `done_once`.
 const NOTE: &str = "deleted:";
@@ -43,10 +44,36 @@ pub(super) fn clear(c: &Connection, id: &str) -> rusqlite::Result<()> {
         "DELETE FROM wakes WHERE child_id = ?1 OR parent_id = ?1",
         [id],
     )?;
+    // And what was put aside of its own, since it couldn't be read (`spare_key`).
     c.execute(
-        "DELETE FROM unsent_messages WHERE substr(key, -length(?1)) = ?1",
+        &format!(
+            "DELETE FROM unsent_messages WHERE {} IN ('thread:' || ?1, 'switch:' || ?1, 'queue:' || ?1)",
+            OWN.replace("{key}", "key")
+        ),
         [id],
     )?;
+    c.execute(
+        &format!(
+            "DELETE FROM review_notes WHERE {} = ?1",
+            OWN.replace("{key}", "thread_id")
+        ),
+        [id],
+    )?;
+    Ok(())
+}
+
+/// Delete threads `ids`, with all that's kept of them.
+pub(super) fn threads(c: &Connection, ids: &[String]) -> rusqlite::Result<()> {
+    for id in ids {
+        c.execute(
+            "INSERT OR REPLACE INTO retired_sessions (native_id, thread_id)
+             SELECT native_id, id FROM threads WHERE id = ?1 AND source = 'trek' AND native_id IS NOT NULL",
+            [id],
+        )?;
+        clear(c, id)?;
+        note(c, id)?;
+        c.execute("DELETE FROM threads WHERE id = ?1", [id])?;
+    }
     Ok(())
 }
 
@@ -78,90 +105,53 @@ impl Store {
 
     /// Delete imported thread `id`: Trek's copy of it and all that was kept for it. Its row stays,
     /// put away for good and without its title, so that no import brings it back from the agent's
-    /// own history. Its search entries go with the next `prune_search`.
+    /// own history. Its search entries go with the next `prune_search`. Its side chats and
+    /// sub-agents, which are Trek's own, are deleted.
     pub fn remove_imported(&self, id: &str) -> Result<()> {
         self.may_remove_items()?;
-        self.with(|c| {
+        let mut family = self.with(|c| {
             let tx = c.unchecked_transaction()?;
+            let mut family = family_ids(&tx, id)?;
+            family.retain(|one| one != id);
+            threads(&tx, &family)?;
             clear(&tx, id)?;
             tx.execute(
                 "UPDATE threads SET archived_at = ?2, import_hidden = ?3, title = '', imported_title = NULL WHERE id = ?1",
                 params![id, super::now_ms(), crate::import::REMOVED],
             )?;
-            tx.commit()
+            tx.commit()?;
+            Ok(family)
         })?;
-        if let Some(logs) = &self.logs {
-            super::lock(logs).forget(id);
-        }
+        family.push(id.to_string());
+        self.forget_threads(&family);
         Ok(())
     }
 
-    /// The pictures sent in threads `ids`, or waiting there to be, that are in `folder`: where Trek
-    /// saves the ones it makes (pasted pictures, snapshots, photos). Never one the user attached
-    /// from a folder of their own. To be asked before the threads are deleted.
-    pub fn pictures_of(&self, ids: &[String], folder: &Path) -> Result<Vec<PathBuf>> {
-        let named: Vec<String> = self.with(|c| {
-            let mut sent = c.prepare_cached(
-                "SELECT data FROM items WHERE thread_id = ?1 AND substr(data, 1, 14) = '{\"kind\":\"user\"'",
-            )?;
-            let mut waiting = c.prepare_cached(
-                "SELECT images FROM unsent_messages WHERE substr(key, -length(?1)) = ?1",
-            )?;
-            let mut out = vec![];
+    /// Threads `ids` were deleted: what's kept of them outside the database goes too.
+    pub(super) fn forget_threads(&self, ids: &[String]) {
+        self.forget_levels(ids);
+        if let Some(logs) = &self.logs {
+            let mut logs = super::lock(logs);
             for id in ids {
-                let rows = sent.query_map([id], |r| r.get::<_, String>(0))?;
-                for data in whole::<_, _, Vec<_>>(rows, "a message")? {
-                    if let Ok(Item::User { images, .. }) = serde_json::from_str(&data) {
-                        out.extend(images);
-                    }
-                }
-                let rows = waiting.query_map([id], |r| r.get::<_, String>(0))?;
-                for images in whole::<_, _, Vec<_>>(rows, "an unsent message")? {
-                    out.extend(serde_json::from_str::<Vec<String>>(&images).unwrap_or_default());
-                }
+                logs.forget(id);
             }
-            Ok(out)
-        })?;
-        let mut pictures: Vec<PathBuf> = named.into_iter().map(PathBuf::from).collect();
-        pictures.retain(|p| p.parent() == Some(folder) && p.file_name().is_some());
-        pictures.sort();
-        pictures.dedup();
-        Ok(pictures)
+        }
     }
 
-    /// Those of `pictures` that no message saved or waiting names any more, by their file names:
-    /// a fork, or a thread the picture was sent in as well, still shows it. Reads every message, so
-    /// off the main thread.
-    pub fn unnamed(&self, pictures: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
-        let Some(folder) = (pictures.first())
-            .and_then(|p| p.parent()?.file_name())
-            .map(|f| f.to_string_lossy().into_owned())
-        else {
-            return Ok(vec![]);
-        };
-        // As JSON has it.
-        let name = |p: &PathBuf| {
-            let name = p.file_name().unwrap_or_default().to_string_lossy();
-            let text = serde_json::Value::from(name.as_ref()).to_string();
-            text.trim_matches('"').to_string()
-        };
-        let mut left: Vec<(String, PathBuf)> =
-            pictures.into_iter().map(|p| (name(&p), p)).collect();
-        self.reading(|c| {
-            for sql in [
-                "SELECT data FROM items WHERE instr(data, ?1) > 0",
-                "SELECT text || images FROM unsent_messages WHERE instr(text || images, ?1) > 0",
-            ] {
-                let mut st = c.prepare(sql)?;
-                let mut rows = st.query([&folder])?;
-                while let Some(r) = rows.next()? {
-                    let bytes = r.get_ref(0)?.as_bytes().unwrap_or_default();
-                    let text = String::from_utf8_lossy(bytes);
-                    left.retain(|(name, _)| !text.contains(name.as_str()));
+    /// Whether a thread that wasn't deleted works in `dir`, or in a folder in it: an archived one
+    /// too, and one that can't be read. An error where a thread's folder can't be told.
+    pub fn works_in(&self, dir: &Path) -> Result<bool> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT cwd FROM threads WHERE cwd IS NOT NULL AND import_hidden IS NOT ?1",
+            )?;
+            let mut rows = st.query([crate::import::REMOVED])?;
+            while let Some(row) = rows.next()? {
+                if Path::new(&row.get::<_, String>(0)?).starts_with(dir) {
+                    return Ok(true);
                 }
             }
-            Ok(())
-        })?;
-        Ok(left.into_iter().map(|(_, p)| p).collect())
+            Ok(false)
+        })
     }
 }

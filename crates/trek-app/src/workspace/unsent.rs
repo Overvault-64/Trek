@@ -289,10 +289,12 @@ impl Workspace {
 
     /// Thread `id` was deleted: what was typed for it goes too.
     pub(super) fn forget_unsent(&mut self, id: &str) {
+        let its = ["thread:", SWITCH_KEY, QUEUE_KEY].map(|kind| format!("{kind}{id}"));
+        let stays = |key: &str| its.iter().all(|k| k != own_key(key));
         let book = &mut self.unsent;
-        book.noted.retain(|key, _| !key.ends_with(id));
-        book.restored.retain(|key, _| !key.ends_with(id));
-        book.aside.retain(|m| !m.key.ends_with(id));
+        book.noted.retain(|key, _| stays(key));
+        book.restored.retain(|key, _| stays(key));
+        book.aside.retain(|m| stays(&m.key));
         book.dirty = true;
     }
 
