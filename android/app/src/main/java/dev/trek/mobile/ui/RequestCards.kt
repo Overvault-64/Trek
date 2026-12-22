@@ -143,7 +143,7 @@ fun RequestCard(
     when (item.kind) {
         "approval" -> ApprovalCard(item, agentName, sessionAllowed, busy, send, onNotice)
         "question" -> QuestionCard(item, agentName, busy, send)
-        "plan" -> PlanCard(item, agentName, busy, send)
+        "plan" -> PlanCard(item, agentName, busy, send, onNotice)
     }
 }
 
@@ -250,7 +250,12 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
         }
         // Muse's own "for an hour": no screen lock, whoever holds the phone can send these.
         item.session_label?.let { label ->
-            QuietButton(label, { if (!locked) send(AnswerResponse.Approval("allow_for_session", read)) }, Modifier.fillMaxWidth())
+            val guard = rememberTouchGuard()
+            QuietButton(
+                label,
+                { if (guard.obscured) onNotice(OBSCURED) else if (!locked) send(AnswerResponse.Approval("allow_for_session", read)) },
+                Modifier.fillMaxWidth().watchObscured(guard).testTag("allow-session"),
+            )
         }
     }
 }
@@ -308,7 +313,7 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
 }
 
 @Composable
-private fun PlanCard(item: Item, agentName: String, busy: Boolean, send: (AnswerResponse) -> Unit) {
+private fun PlanCard(item: Item, agentName: String, busy: Boolean, send: (AnswerResponse) -> Unit, onNotice: (String) -> Unit) {
     val c = Trek.colors
     var all by rememberSaveable(item.id) { mutableStateOf(false) }
     var revising by rememberSaveable(item.id) { mutableStateOf(false) }
@@ -337,7 +342,12 @@ private fun PlanCard(item: Item, agentName: String, busy: Boolean, send: (Answer
             QuietButton(if (revising) "Send back" else "Keep planning", {
                 if (revising) send(AnswerResponse.Plan(false, feedback)) else revising = true
             }, Modifier.weight(1f).testTag("keep-planning"))
-            EmberButton("Approve and start", { send(AnswerResponse.Plan(true, null)) }, Modifier.weight(1f).testTag("approve-plan"), enabled = !busy)
+            val guard = rememberTouchGuard()
+            EmberButton(
+                "Approve and start",
+                { if (guard.obscured) onNotice(OBSCURED) else send(AnswerResponse.Plan(true, null)) },
+                Modifier.weight(1f).watchObscured(guard).testTag("approve-plan"), enabled = !busy,
+            )
         }
     }
 }
