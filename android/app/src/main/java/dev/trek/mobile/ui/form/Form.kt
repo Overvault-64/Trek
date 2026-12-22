@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.trek.mobile.R
 import dev.trek.mobile.ui.BarHeight
 import dev.trek.mobile.ui.GlassCircle
@@ -82,6 +84,9 @@ val TrekColors.disclosure: Color get() = if (dark) Color(0xFF5A5A5E) else Color(
 
 /** A section's name: the system's secondary label. */
 val TrekColors.sectionName: Color get() = if (dark) Color(0xFF91939E) else Color(0xFF85858B)
+
+/** Words under a title: the system's secondary label (a thread's project and branch under its name). */
+val TrekColors.secondaryLabel: Color get() = if (dark) Color(0x99EBEBF5) else Color(0x993C3C43)
 
 /** What removes something: the system's red. */
 val TrekColors.destructive: Color get() = if (dark) Color(0xFFFF4245) else Color(0xFFFF383C)
@@ -128,6 +133,7 @@ internal fun RowBody(
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val swipes = LocalRowActions.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp)
             // The iPhone's rows go grey under the finger, with no ripple.
@@ -140,13 +146,14 @@ internal fun RowBody(
                     else -> Modifier.clickable(source, null, enabled, clickLabel, Role.Button, onClick = onClick)
                 },
             )
+            .then(if (swipes.isEmpty()) Modifier else Modifier.semantics(mergeDescendants = true) { customActions = swipes })
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .padding(padding),
         verticalAlignment = Alignment.CenterVertically, content = content,
     )
 }
 
-class FormScope internal constructor(private val list: LazyListScope, private val inset: Boolean, private val large: Boolean) {
+class FormScope internal constructor(private val list: LazyListScope, private val inset: Boolean, private val large: Boolean, private val subtitled: Boolean) {
     private var sections = 0
     private var footerBefore = false
 
@@ -167,7 +174,8 @@ class FormScope internal constructor(private val list: LazyListScope, private va
         val first = sections == 0
         // The space over a section: more under a page's title than none, less after a footer.
         val top = when {
-            first -> if (header != null) 16.dp else if (large) 8.dp else 39.5.dp
+            // With no line under the page's title, the first header is nearer to it.
+            first -> if (header != null) (if (large && !subtitled) 10.dp else 16.dp) else if (large) 8.dp else 39.5.dp
             footerBefore -> if (header != null) 15.dp else 22.dp
             else -> if (header != null) 28.dp else 35.dp
         }
@@ -191,7 +199,12 @@ class FormScope internal constructor(private val list: LazyListScope, private va
     }
 
     /** Anything between sections, as wide as the page. */
-    fun free(key: Any, content: @Composable () -> Unit) = list.item(key, "free") { content() }
+    fun free(key: Any, content: @Composable () -> Unit) {
+        // What follows is no longer the page's first section.
+        sections += 1
+        footerBefore = false
+        list.item(key, "free") { content() }
+    }
 
     @Composable
     private fun Ground(row: FormRow, first: Boolean, last: Boolean) {
@@ -264,17 +277,17 @@ fun FormPage(
                     if (!subtitle.isNullOrEmpty()) {
                         // Tight under the title, small and grey, as the iPhone's bar has it.
                         Text(
-                            subtitle, style = TrekType.inter(11f, FontWeight.Medium), color = c.sectionName,
+                            subtitle, style = TrekType.inter(11f, FontWeight.Medium).copy(letterSpacing = 0.25.sp), color = c.sectionName,
                             modifier = Modifier.padding(start = 16.dp, bottom = 2.5.dp).offset(y = (-2.5).dp),
                         )
                     }
                 }
             }
-            FormScope(this, inset, large).content()
+            FormScope(this, inset, large, !subtitle.isNullOrEmpty()).content()
         }
         TopGround(
             under = under, title = null, showTitle = false, below = belowHeight, ground = c.formGround, bar = true,
-            leading = { onBack?.let { GlassCircle(R.drawable.lucide_chevron_left, "Back", it, Modifier.testTag("back")) } },
+            leading = { onBack?.let { GlassCircle(R.drawable.ic_chevron_left, "Back", it, Modifier.testTag("back")) } },
             trailing = trailing,
         )
         if (!large || past) Column(

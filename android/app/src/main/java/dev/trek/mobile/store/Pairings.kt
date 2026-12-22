@@ -22,6 +22,8 @@ data class Pairing(
     val transport: Transport,
     val token: String,
     val pairedAt: Long = System.currentTimeMillis(),
+    /** What it runs ("macos"), once it said. */
+    val platform: String? = null,
 ) {
     /** Every address to dial, each once: where it answered last first. */
     val candidates: List<String> get() = (listOf(address) + routes + known).distinct()

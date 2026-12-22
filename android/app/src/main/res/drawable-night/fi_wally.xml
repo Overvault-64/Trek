@@ -1,0 +1,55 @@
+<!-- Catppuccin Icons (Mocha), MIT: android/LICENSE-Catppuccin.txt. Made by script/file-icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <group>
+        <group>
+            <clip-path
+                android:pathData="M1 8a7 7 0 1 0 14 0 7 7 0 1 0-14 0z"/>
+            <group>
+                <path
+                    android:strokeColor="#FFF9E2AF"
+                    android:strokeWidth="1"
+                    android:strokeLineCap="round"
+                    android:strokeLineJoin="round"
+                    android:pathData="M5 3c-0.5 0.5-0.5 1.5-1.5 2m2 5c-0.167-0.167-0.5-0.5-0.5 0m0 0c-0.5 0.5-1.5 0-1.5-1m0 0s0.5-0.2 0.5-1m-0.5-3C2 7.5 4 7.205 4 8m6.295 0C9.5 10 7.5 10.5 5.5 10m6-0.5c0 0.4 0.333 0.833 0.5 1 0.136 0.136 0.317 0.31 0.515 0.49C13.047 11.47 14.71 13 15 13m-9 3c-0.5 0-0.167-2.333 0-3 0.333-0.833 0.5-2.5-0.5-3"/>
+                <group>
+                    <clip-path
+                        android:pathData="M11.562 9.004A0.501 0.501 0 0 1 12 9.5c0 0.072 0.035 0.19 0.12 0.336 0.08 0.139 0.178 0.255 0.233 0.31l0.226 0.22c0.084 0.08 0.175 0.165 0.271 0.252l0.57 0.517c0.233 0.209 0.497 0.442 0.753 0.66 0.256 0.219 0.497 0.415 0.687 0.556a2.571 2.571 0 0 0 0.24 0.16 0.5 0.5 0 0 1 0.058 0.964l-9 3A0.5 0.5 0 0 1 6 16.5a0.67 0.67 0 0 1-0.581-0.348 1.29 1.29 0 0 1-0.148-0.449 4.74 4.74 0 0 1-0.02-0.984c0.043-0.694 0.172-1.474 0.263-1.84l0.022-0.064c0.141-0.354 0.25-0.904 0.215-1.405-0.032-0.45-0.169-0.748-0.38-0.904l-0.095-0.059a0.5 0.5 0 0 1 0.182-0.945l6-0.5 0.104 0.002Z"/>
+                    <group>
+                        <path
+                            android:strokeColor="#FFEBA0AC"
+                            android:strokeWidth="1"
+                            android:strokeLineCap="round"
+                            android:strokeLineJoin="round"
+                            android:pathData="M13 10c-1.5 4-5.5 4.5-8.5 2"/>
+                    </group>
+                </group>
+                <path
+                    android:strokeColor="#FFF9E2AF"
+                    android:strokeWidth="1"
+                    android:strokeLineCap="round"
+                    android:strokeLineJoin="round"
+                    android:pathData="M9.5 2.5c-1.488 0-3.259-0.741-4.5 0.5m7 1c-0.167-0.333-0.6-1-1-1m0 0c-0.5 0-1-0.5-1.5-0.5M12 4c0.5 0.167 1.5 0.8 1.5 2m0 0c0 1.2-1 2.167-1.5 2.5m0 0c-0.167 0.167-0.5 0.6-0.5 1m-2-7c0.08 0.884 1 0.5 1 4m0 0a7.05 7.05 0 0 0-0.205 1.5m0 0c-0.018 0.962 0.237 1.823 1.205 1.5"/>
+            </group>
+        </group>
+        <path
+            android:strokeColor="#FFEBA0AC"
+            android:strokeWidth="1"
+            android:pathData="M0.5 8a7.5 7.5 0 1 0 15 0 7.5 7.5 0 1 0-15 0z"/>
+        <path
+            android:strokeColor="#FFCDD6F4"
+            android:strokeWidth="1"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M5.5 4v1m3-0.5v1"/>
+        <path
+            android:strokeColor="#FFEBA0AC"
+            android:strokeWidth="1"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M4 7.5c-0.5 0-1.388-0.606-1-1A1.75 1.75 0 0 1 4.1 6c0.8 0 1.333 0.333 1.5 0.5-0.75 0.662-1.073 0.922-1.6 1Z"/>
+    </group>
+</vector>

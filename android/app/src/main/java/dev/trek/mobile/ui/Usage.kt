@@ -1,203 +1,386 @@
 package dev.trek.mobile.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
-import dev.trek.mobile.net.RequestFailed
-import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.model.Clock
+import dev.trek.mobile.model.HeldUsage
+import dev.trek.mobile.model.HostUi
+import dev.trek.mobile.model.waitingWords
+import dev.trek.mobile.proto.Feature
+import dev.trek.mobile.proto.Limit
 import dev.trek.mobile.proto.Provider
-import dev.trek.mobile.proto.UsageReply
+import dev.trek.mobile.proto.ResetCredit
+import dev.trek.mobile.ui.form.Confirm
+import dev.trek.mobile.ui.form.Spinner
+import dev.trek.mobile.ui.form.label
+import dev.trek.mobile.ui.form.sectionName
+import dev.trek.mobile.ui.integrations.GlassWord
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
-/** What the Usage button and sheet know: nothing yet, the computer's card, or why not. */
-sealed interface UsageState {
-    data object Asking : UsageState
-    data class Read(val reply: UsageReply) : UsageState
-    data class Failed(val why: String) : UsageState
-}
+/** From this text size what sits side by side goes one under the other. */
+private const val LARGE_TEXT = 1.6f
 
-/** The most used of any limit, 0–100: the button's tint and words follow it. */
-internal fun peakUsed(reply: UsageReply): Double? = reply.providers.flatMap { it.limits }.maxOfOrNull { it.percent }
-
-/** The Threads screen's Usage button: a gauge, tinted as the tightest limit nears its end. */
+/** The bars' Usage button: a gauge whose needle and tint follow the limit closest to running out. */
 @Composable
-fun UsageButton(model: AppModel) {
+fun UsageButton(model: AppModel, onGlass: Boolean = false, onClick: () -> Unit) {
     val c = Trek.colors
-    val hostId = model.mainHost() ?: return
-    var state by remember(hostId) { mutableStateOf<UsageState>(UsageState.Asking) }
-    var asked by remember(hostId) { mutableIntStateOf(0) }
-    var open by remember { mutableStateOf(false) }
-    // Read when the list comes up (quietly) and again each time the sheet opens.
-    var again by remember(hostId) { mutableIntStateOf(0) }
-    LaunchedEffect(hostId, asked, again) {
-        state = try {
-            UsageState.Read(model.ask(hostId, ClientMessage.Usage, timeoutMs = 25_000).read())
-        } catch (e: RequestFailed) {
-            UsageState.Failed(e.message ?: "No answer")
-        }
-        // The computer is still asking some agents: ask again shortly, as the iPhone does.
-        if ((state as? UsageState.Read)?.reply?.loading == true && again < 10) {
-            kotlinx.coroutines.delay(3_000)
-            again++
-        }
-    }
-    val peak = (state as? UsageState.Read)?.reply?.let(::peakUsed)
-    val tint = when {
-        peak == null -> c.text
-        peak >= 95 -> c.failed
-        peak >= 80 -> c.caution
-        else -> c.text
+    val ui by model.ui.collectAsStateWithLifecycle()
+    val host = ui.computer ?: return
+    val held by model.usages.held.collectAsStateWithLifecycle()
+    // Read quietly when it comes up, and again once the computer is back.
+    LaunchedEffect(host.hostId, host.connected) { if (host.connected) model.usages.load(host.hostId, quiet = true) }
+    val peak = held[host.hostId]?.peak
+    val used = peak ?: 0.0
+    val icon = when {
+        used >= 95 -> R.drawable.ic_gauge_with_dots_needle_100percent
+        used >= 60 -> R.drawable.ic_gauge_with_dots_needle_67percent
+        used >= 40 -> R.drawable.ic_gauge_with_dots_needle_50percent
+        used >= 15 -> R.drawable.ic_gauge_with_dots_needle_33percent
+        else -> R.drawable.ic_gauge_with_dots_needle_0percent
     }
     GlassCircle(
-        R.drawable.lucide_gauge,
-        if (peak != null) "Usage, ${(100 - peak).toInt()} percent left on the tightest limit" else "Usage",
-        onClick = { open = true; asked++ },
-        Modifier.testTag("usage"), tint = tint,
-    )
-    if (open) UsageSheet(state, model.ui.value.hosts.firstOrNull { it.hostId == hostId }?.name ?: "your computer", onRetry = { asked++ }) { open = false }
+        if (peak != null) "Usage, ${left(peak)} percent left on the tightest limit" else "Usage",
+        onClick, Modifier.testTag("usage"), onGlass = onGlass,
+    ) { Symbol(icon, BarSymbol, if (used >= 95) c.failed else if (used >= 80) c.caution else c.text) }
 }
 
+/** What's left of a limit [percent] used, in whole percent. */
+internal fun left(percent: Double): Int = max(0.0, 100 - percent).roundToInt()
+
+/** Usage as a page of its own (from Basecamp, or a computer's own page): [hostId]'s, else the picked computer's. */
+@Composable
+fun UsagePage(model: AppModel, nav: Nav, hostId: String?) = UsageBody(model, hostId, sheet = false, onClose = nav::pop)
+
+/** Usage over the list or a thread ([hostId]: that thread's computer): half the screen, or dragged up to all of it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun UsageSheet(state: UsageState, computer: String, onRetry: () -> Unit, onDismiss: () -> Unit) {
-    val c = Trek.colors
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), containerColor = c.raised) {
-        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp).testTag("usage-sheet")) {
-            Text("Usage", style = TrekType.title3, color = c.text, modifier = Modifier.padding(bottom = 12.dp))
-            when (state) {
-                UsageState.Asking -> Row(
-                    Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(Modifier.size(16.dp), color = c.muted, strokeWidth = 2.dp)
-                    Spacer(Modifier.size(10.dp))
-                    Text("Asking your agents…", style = TrekType.subheadline, color = c.muted)
-                }
-                is UsageState.Failed -> Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("No answer", style = TrekType.headline, color = c.text)
-                    Text(state.why, style = TrekType.subheadline, color = c.muted)
-                    QuietButton("Try again", onRetry, Modifier.testTag("usage-retry"))
-                }
-                is UsageState.Read -> {
-                    val r = state.reply
-                    if (r.providers.isEmpty()) {
-                        Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("No plan usage", style = TrekType.headline, color = c.text)
-                            Text(
-                                if (r.picked) "No providers picked. Choose some on the Usage card on $computer."
-                                else "None of the agents on $computer reported a plan.",
-                                style = TrekType.subheadline, color = c.muted,
-                            )
-                        }
-                    } else {
-                        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            for (p in r.providers) ProviderCard(p)
-                            Text(
-                                if (r.picked) "The providers you picked for the Usage card on $computer. Change them there."
-                                else "The providers on the Usage card on $computer, picked by Trek. Choose others there.",
-                                style = TrekType.footnote, color = c.muted,
-                            )
-                        }
-                    }
-                }
-            }
-        }
+fun UsageSheet(model: AppModel, hostId: String? = null, onDismiss: () -> Unit) {
+    val state = rememberModalBottomSheetState()
+    val scope = rememberCoroutineScope()
+    FullSheet(state, onDismiss, Trek.colors.window, Modifier.testTag("usage-sheet")) {
+        UsageBody(model, hostId, sheet = true, inView = Modifier.inView(state)) { scope.launch { state.hide(); onDismiss() } }
     }
 }
 
+/** As tall as the part of a [FullSheet] that's in view, which grows as it's dragged up: what's centred in it is centred there. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProviderCard(p: Provider) {
+private fun Modifier.inView(state: SheetState): Modifier {
+    val over = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + SheetGap
+    return layout { measurable, room ->
+        // Before the sheet has its place there's nothing to read.
+        val top = runCatching { state.requireOffset() }.getOrNull()?.roundToInt() ?: over.roundToPx()
+        val height = (room.maxHeight + over.roundToPx() - top).coerceIn(0, room.maxHeight)
+        val placed = measurable.measure(room.copy(minHeight = height, maxHeight = height))
+        layout(placed.width, placed.height) { placed.place(0, 0) }
+    }
+}
+
+/**
+ * Plan usage as the computer's Usage card shows it: the providers it shows (picked there, three at
+ * most), each limit's window, how much of it is left and when it resets, and the resets Codex
+ * granted, which can be spent here.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, inView: Modifier = Modifier, onClose: () -> Unit) {
     val c = Trek.colors
-    val shape = RoundedCornerShape(16.dp)
-    Column(
-        Modifier.fillMaxWidth().clip(shape).background(c.text.copy(alpha = 0.04f)).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            AgentLogo(p.agent.logo ?: p.agent.key, 24.dp)
-            Column(Modifier.weight(1f)) {
-                Text(p.agent.name, style = TrekType.headline, color = c.text)
-                p.plan?.let { Text(it, style = TrekType.footnote, color = c.muted) }
-            }
-        }
-        if (p.limits.isEmpty()) {
-            Text(
-                p.today ?: p.note ?: if (p.no_limits) "No limits to show." else "Nothing reported yet.",
-                style = TrekType.subheadline, color = c.muted,
-            )
-        }
-        for (l in p.limits) {
-            val left = (100 - l.percent).coerceIn(0.0, 100.0)
-            val color = when {
-                l.percent >= 95 -> c.failed
-                l.percent >= 80 -> c.caution
-                else -> c.text
-            }
+    val ui by model.ui.collectAsStateWithLifecycle()
+    val host = if (hostId != null) ui.hosts.firstOrNull { it.hostId == hostId } else ui.computer
+    val all by model.usages.held.collectAsStateWithLifecycle()
+    val now = host?.let { all[it.hostId] } ?: HeldUsage()
+    val providers = now.reply?.providers.orEmpty()
+    // Nothing is asked until the computer is there to answer, and again once it's back.
+    LaunchedEffect(host?.hostId, host?.connected) { if (host?.connected == true) model.usages.load(host.hostId, quiet = now.reply == null) }
+    val toasts = remember { SnackbarHostState() }
+    CollectToasts(model.notices, toasts)
+    val density = LocalDensity.current
+    val scroll = rememberScrollState()
+    val under by remember { derivedStateOf { scroll.value > 0 } }
+    val small by remember { derivedStateOf { scroll.value > with(density) { 36.dp.toPx() } } }
+    val top = if (sheet) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (sheet) 24.dp else TabBarRoom + NewThreadRoom + BottomFadeLift + BottomFadeHeight
+    var pulled by rememberPulled(now.loading)
+    val pull = rememberPullToRefreshState()
+    val asking = now.asking && providers.isNotEmpty()
+
+    Box(Modifier.fillMaxSize().background(c.window)) {
+        PullToRefreshBox(
+            isRefreshing = pulled, onRefresh = { pulled = true; host?.let { model.usages.load(it.hostId) } }, state = pull,
+            indicator = {
+                PullToRefreshDefaults.Indicator(pull, pulled, Modifier.align(Alignment.TopCenter).padding(top = top), containerColor = c.raised, color = c.text)
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) {
             Column(
-                Modifier.semantics(mergeDescendants = true) { contentDescription = "${l.label}: ${left.toInt()} percent left" },
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                Modifier.fillMaxSize().verticalScroll(scroll).padding(top = top + BarHeight + 4.dp, bottom = bottom).testTag("usage-list"),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row {
-                    Text(l.label, style = TrekType.subheadline, color = c.text, modifier = Modifier.weight(1f))
-                    Text("${left.toInt()}% left", style = TrekType.inter(15f, FontWeight.Medium).copy(fontFeatureSettings = TrekType.tabular), color = color)
+                if (!sheet) Column {
+                    LargeTitle("Usage")
+                    if (asking) Text(
+                        "Asking your agents…", style = TrekType.inter(11f, FontWeight.Medium).copy(letterSpacing = 0.25.sp), color = c.sectionName,
+                        modifier = Modifier.padding(start = 20.dp).offset(y = (-6).dp),
+                    )
                 }
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(c.text.copy(alpha = 0.10f))) {
-                    Box(Modifier.fillMaxWidth((l.percent / 100).toFloat().coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(color))
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (host != null) for (p in providers) key(host.hostId, p.agent.key) {
+                        ProviderCard(p, if (Feature.USE_RESET in host.features) now.spending else null) { model.usages.use(host.hostId, it) }
+                    }
+                    if (providers.isNotEmpty()) Text(
+                        if (now.reply?.picked == true) "The providers you picked for the Usage card on your computer. Change them there."
+                        else "The providers on your computer's Usage card, picked by Trek. Choose others there.",
+                        style = TrekType.footnote, color = c.muted, modifier = Modifier.padding(horizontal = 6.dp),
+                    )
                 }
-                l.resets_at?.let { Text("Resets ${untilWords(it)}", style = TrekType.footnote, color = c.muted) }
             }
         }
-        p.as_of?.let {
-            val w = relativeTime(it)
-            Text("From " + if (w == "now" || w == "Yesterday") w.lowercase() else "$w ago", style = TrekType.caption, color = c.muted)
+        if (providers.isEmpty()) Box(inView.fillMaxSize().padding(top = top + BarHeight, bottom = bottom, start = 32.dp, end = 32.dp), contentAlignment = Alignment.Center) {
+            Nothing(host, now) { host?.let { model.usages.load(it.hostId) } }
+        }
+        TopGround(
+            under = under, title = null, showTitle = false,
+            leading = {
+                if (sheet) GlassCircle(R.drawable.ic_xmark, "Done", onClose, Modifier.testTag("usage-done"))
+                else GlassCircle(R.drawable.ic_chevron_left, "Back", onClose, Modifier.testTag("back"))
+            },
+            trailing = {
+                if (hostId == null) MachinePicker(ui, model::pickMachine, computersOnly = true)
+                if (now.asking) Box(Modifier.size(44.dp).glass(), contentAlignment = Alignment.Center) { Spinner() }
+            },
+            middle = {
+                if (sheet || small) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Usage", style = TrekType.headline, color = c.label, maxLines = 1)
+                    if (asking) Text("Asking your agents…", style = TrekType.caption, color = c.sectionName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            },
+        )
+        Toasts(toasts)
+    }
+}
+
+/** In place of the cards: that it's being asked, when it will show, why no answer came, or that there's nothing to show. */
+@Composable
+private fun Nothing(host: HostUi?, now: HeldUsage, retry: () -> Unit) {
+    val c = Trek.colors
+    when {
+        now.reply != null && !now.asking -> Unavailable(
+            R.drawable.ic_gauge_with_dots_needle_0percent, "No plan usage",
+            if (now.reply.picked) "No providers picked. Choose some on your computer's Usage card." else "None of the agents on your computer reported a plan.",
+        )
+        now.reply == null && host != null && !host.connected -> Text(host.waitingWords, style = TrekType.body, color = c.muted, textAlign = TextAlign.Center)
+        now.reply == null && !now.asking && now.failed != null -> Unavailable(R.drawable.ic_wifi_exclamationmark, "No answer", now.failed) {
+            GlassWord("Try again", retry, Modifier.testTag("usage-retry"))
+        }
+        else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spinner()
+            Text("Asking your agents…", style = TrekType.body, color = c.muted)
         }
     }
 }
 
-/** "in 3h", "in 4d", "soon": how long until a time. */
-internal fun untilWords(at: Long, now: Long = System.currentTimeMillis()): String {
-    val s = (at - now) / 1000
+/** The iPhone's page with nothing on it: a large symbol, a title and why. */
+@Composable
+internal fun Unavailable(icon: Int, title: String, why: String?, action: (@Composable () -> Unit)? = null) {
+    val c = Trek.colors
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Symbol(icon, 38f, c.sectionName, Modifier.padding(bottom = 21.dp))
+        Text(title, style = EmptyTitle, color = c.label, textAlign = TextAlign.Center)
+        if (!why.isNullOrEmpty()) Text(
+            why, style = EmptyWords, color = c.sectionName, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 3.dp).widthIn(max = EmptyWidth),
+        )
+        if (action != null) Box(Modifier.padding(top = 30.dp)) { action() }
+    }
+}
+
+/** Two things beside each other, the second at the end; one under the other with large text. */
+@Composable
+private fun BesideOrOver(gap: Dp, baseline: Boolean = false, end: (@Composable () -> Unit)?, start: @Composable () -> Unit) {
+    if (LocalDensity.current.fontScale >= LARGE_TEXT) Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+        start()
+        end?.invoke()
+    } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+        Box(Modifier.weight(1f).then(if (baseline) Modifier.alignByBaseline() else Modifier)) { start() }
+        if (end != null) Box(if (baseline) Modifier.alignByBaseline() else Modifier) { end() }
+    }
+}
+
+/** One agent's plan: its logo and name, the plan, then each limit as a bar, and its resets. [spending]: null where they can't be used. */
+@Composable
+private fun ProviderCard(p: Provider, spending: Set<String>?, onUse: (ResetCredit) -> Unit) {
+    val c = Trek.colors
+    val figures = TrekType.tabular
+    Panel(18.dp, Modifier.testTag("usage-${p.agent.key}"), gap = 14.dp) {
+        val worst = p.tightest?.percent
+        BesideOrOver(10.dp, end = worst?.let {
+            {
+                Text(
+                    "${left(worst)}% left", style = TrekType.inter(20f, FontWeight.SemiBold).copy(fontFeatureSettings = figures), maxLines = 1,
+                    color = if (worst >= 90) c.failed else if (worst >= 70) c.caution else c.text,
+                    modifier = Modifier.semantics { contentDescription = "${left(worst)} percent left on the tightest limit" },
+                )
+            }
+        }) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AgentLogo(p.agent.logo ?: p.agent.key, 26.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(p.agent.name, style = TrekType.headline, color = c.label)
+                    p.plan?.let { Text(it, style = TrekType.subheadline, color = c.muted) }
+                }
+            }
+        }
+        p.error?.let {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Symbol(R.drawable.ic_exclamationmark_triangle_fill, 13f, c.caution, Modifier.padding(top = 1.dp))
+                Text(it, style = TrekType.footnote, color = c.caution)
+            }
+        }
+        p.note?.let { Text(it, style = TrekType.subheadline, color = c.muted) }
+        if (p.saysNoLimits) Text("No usage limits on this plan.", style = TrekType.subheadline, color = c.muted)
+        for (l in p.limits) LimitRow(l)
+        if (p.limits.isEmpty()) p.today?.let { Text(it, style = TrekType.subheadline, color = c.muted) }
+        p.as_of?.let {
+            val ago = Clock.short(it)
+            Text(if (ago == "now") "As of just now" else "As of $ago ago", style = TrekType.caption, color = c.muted)
+        }
+        if (spending != null && p.resets.isNotEmpty()) ResetCredits(p.resets, spending, onUse)
+    }
+}
+
+/** "5-hour limit", its window, "58% left", the bar, "Resets in 2h 10m". */
+@Composable
+private fun LimitRow(l: Limit) {
+    val c = Trek.colors
+    Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        BesideOrOver(8.dp, baseline = true, end = {
+            Text("${l.left}% left", style = TrekType.subheadline.copy(fontFeatureSettings = TrekType.tabular), color = c.muted, maxLines = 1)
+        }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(l.label, style = TrekType.inter(15f, FontWeight.Medium), color = c.label, modifier = Modifier.weight(1f, fill = false).alignByBaseline())
+                l.window?.let {
+                    Text(
+                        it, style = TrekType.inter(11f, FontWeight.SemiBold), color = c.muted, maxLines = 1,
+                        modifier = Modifier.alignByBaseline().clip(CircleShape).background(c.text.copy(alpha = 0.07f)).padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
+        }
+        UsageBar(l.percent, height = 6.dp)
+        l.resets_at?.let { Text("Resets ${untilReset(it)}", style = TrekType.caption, color = c.muted) }
+    }
+}
+
+/** "Usage limit resets · 2 available": Codex's granted resets, each with when it lapses, and "Use reset" behind a question. */
+@Composable
+private fun ResetCredits(resets: List<ResetCredit>, spending: Set<String>, onUse: (ResetCredit) -> Unit) {
+    val c = Trek.colors
+    // By its id: the question is still there after a turn of the phone, and gone once the credit is.
+    var confirming by rememberSaveable { mutableStateOf<String?>(null) }
+    Column(
+        Modifier.fillMaxWidth().border(0.75.dp, c.border, RoundedCornerShape(14.dp)).padding(12.dp).testTag("resets"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        val heading = TrekType.inter(15f, FontWeight.Medium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Usage limit resets", style = heading, color = c.label, modifier = Modifier.weight(1f))
+            Text("${resets.size} available", style = heading, color = c.done)
+        }
+        for (r in resets) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(r.title, style = TrekType.subheadline, color = c.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                r.expires_at?.let { Text("Expires ${untilReset(it)}", style = TrekType.caption, color = c.muted) }
+            }
+            val busy = r.id in spending
+            val source = remember { MutableInteractionSource() }
+            Box(
+                Modifier.heightIn(min = 30.dp).widthIn(min = 60.dp).pressable(source).clip(CircleShape).background(c.text.copy(alpha = 0.07f))
+                    .clickable(source, null, enabled = !busy, role = Role.Button) { confirming = r.id }
+                    .padding(horizontal = 12.dp, vertical = 4.dp).testTag("use-reset"),
+                contentAlignment = Alignment.Center,
+            ) { if (busy) Spinner(16.dp) else Text("Use reset", style = TrekType.body, color = c.text, maxLines = 1) }
+        }
+    }
+    resets.firstOrNull { it.id == confirming }?.let { r ->
+        Confirm(
+            "Use “${r.title}”?", "Your rate limits reset right away. The credit is spent and can't be returned.", "Use reset",
+            onDismiss = { confirming = null },
+        ) {
+            confirming = null
+            onUse(r)
+        }
+    }
+}
+
+/** When a limit resets, as the computer says it: "in 42m", "in 2h 10m", "Fri 9:41 AM (in 4d)". */
+internal fun untilReset(at: Long, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String {
+    val s = max(0.0, (at - now) / 1000.0).roundToInt()
     return when {
-        s <= 60 -> "soon"
+        s < 60 -> "in under a minute"
         s < 3600 -> "in ${s / 60}m"
-        s < 86_400 -> "in ${s / 3600}h"
-        else -> "in ${s / 86_400}d"
+        s < 86_400 -> "in ${s / 3600}h ${s % 3600 / 60}m"
+        else -> "${Clock.weekday(Instant.ofEpochMilli(at).atZone(zone))} (in ${s / 86_400}d)"
     }
 }

@@ -1,14 +1,8 @@
 package dev.trek.mobile
 
 import dev.trek.mobile.model.CommandRisk
-import dev.trek.mobile.model.HostThread
-import dev.trek.mobile.model.RowStatus
-import dev.trek.mobile.model.ThreadSections
 import dev.trek.mobile.model.ThreadStore
 import dev.trek.mobile.proto.Item
-import dev.trek.mobile.proto.Needs
-import dev.trek.mobile.proto.SubAgent
-import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.ui.ApprovalWords
 import dev.trek.mobile.ui.MarkdownParser
 import dev.trek.mobile.ui.MdBlock
@@ -19,55 +13,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ThreadListTest {
-    private fun t(
-        id: String, updated: Long = 0, section: String = "inbox", run: String = "idle",
-        needs: Needs? = null, pinned: Boolean = false, parent: String? = null, subAgents: List<SubAgent>? = null,
-    ) = HostThread("h", ThreadSummary(id = id, title = id, run_state = run, needs = needs, section = section, pinned = pinned, updated_at = updated, parent_id = parent, sub_agents = subAgents))
-
-    @Test fun aThreadTheComputerSaysNeedsYouStaysUnderNeedsYouWithoutItsRequest() {
-        // After the computer restarts, it says "needs-you" before it has loaded what was asked.
-        val waiting = t("asked", 10, run = "needs-you")
-        assertEquals(listOf("asked"), ThreadSections.of(listOf(waiting, t("quiet", 20))).needsYou.map { it.thread.id })
-        assertEquals("Needs you", RowStatus.label(waiting.thread))
-    }
-
     @Test fun allowForSessionIsOfferedOnlyWhereTheComputerAllowsIt() {
         val plain = Item(id = "i", kind = "approval")
         assertFalse(ApprovalWords.offersSession(plain, macAllows = false))
         assertTrue(ApprovalWords.offersSession(plain, macAllows = true))
         assertTrue(ApprovalWords.offersSession(plain, macAllows = null))
         assertFalse(ApprovalWords.offersSession(plain.copy(asked_by = "rule"), macAllows = true))
-    }
-
-    @Test fun whatNeedsYouComesBeforeWorkAndTheRest() {
-        val s = ThreadSections.of(listOf(
-            t("quiet", 50), t("old-settled", 99, section = "settled"),
-            t("approval", 10, run = "needs-you", needs = Needs("approval", "Run `cargo test`")),
-            t("failed", 20, run = "failed"),
-            t("working", 30, run = "working", section = "working"),
-            t("waiting", 40, subAgents = listOf(SubAgent(state = "running"))),
-            t("pinned", 5, pinned = true, section = "pinned", run = "needs-you", needs = Needs("question", "Scope?")),
-            t("snoozed", 1, section = "snoozed"),
-            t("sub", 100, parent = "working", run = "needs-you", needs = Needs("approval", "x")),
-        ))
-        assertEquals(listOf("pinned"), s.pinned.map { it.thread.id })
-        assertEquals(listOf("failed", "approval"), s.needsYou.map { it.thread.id })
-        assertEquals(listOf("waiting", "working"), s.working.map { it.thread.id })
-        assertEquals(listOf("snoozed"), s.snoozed.map { it.thread.id })
-        // The inbox's quiet ones first, then settled ones, each newest first.
-        assertEquals(listOf("quiet", "old-settled"), s.recent.map { it.thread.id })
-    }
-
-    @Test fun rowsSayWhyInWords() {
-        val a = t("a", run = "needs-you", needs = Needs("approval", "Run `cargo test -p auth`")).thread
-        assertEquals("Approval", RowStatus.label(a))
-        assertEquals("Run `cargo test -p auth`", RowStatus.reason(a))
-        assertEquals("Plan", RowStatus.label(t("p", needs = Needs("plan", "")).thread))
-        assertEquals("Question", RowStatus.label(t("q", needs = Needs("question", "Scope?")).thread))
-        assertEquals("Failed", RowStatus.label(t("f", run = "failed").thread))
-        assertEquals("Working", RowStatus.label(t("w", run = "working").thread))
-        assertNull(RowStatus.label(t("i").thread))
-        assertNull(RowStatus.reason(t("i").thread))
     }
 
     @Test fun destructiveCommandsAreSpotted() {
@@ -119,10 +70,12 @@ class ThreadListTest {
     @Test fun markdownBlocksAndInline() {
         val b = MarkdownParser.blocks("# Plan\n\n1. Read the test\n2. Fix **the race**\n- nested\n\n```rust\nfn x() {}\n```\nDone.")
         assertEquals(MdBlock.Heading(1, "Plan"), b[0])
-        assertEquals(MdBlock.Bullet("1.", "Read the test", 0), b[1])
-        assertEquals(MdBlock.Bullet("•", "nested", 0), b[3])
-        assertEquals(MdBlock.Code("rust", "fn x() {}"), b[4])
-        assertEquals(MdBlock.Paragraph("Done."), b[5])
+        val numbered = (b[1] as MdBlock.Listed).list
+        assertTrue(numbered.ordered)
+        assertEquals(listOf(MdBlock.Paragraph("Read the test")), numbered.items[0].blocks)
+        assertEquals(listOf(MdBlock.Paragraph("nested")), (b[2] as MdBlock.Listed).list.items.single().blocks)
+        assertEquals(MdBlock.Code("rust", "fn x() {}"), b[3])
+        assertEquals(MdBlock.Paragraph("Done."), b[4])
         val s = MarkdownParser.inline("Run `cargo test` and **then** see [docs](https://example.com)", androidx.compose.ui.text.SpanStyle(), androidx.compose.ui.text.SpanStyle())
         assertEquals("Run \u202Fcargo test\u202F and then see docs", s.text)
     }

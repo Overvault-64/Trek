@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -52,6 +51,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.net.RequestFailed
@@ -149,8 +149,8 @@ fun SubAgentPage(
     val c = Trek.colors
     val link = log?.link ?: first
     var confirming by remember { mutableStateOf(false) }
-    val scroll = rememberScrollState()
-    LaunchedEffect(log?.items?.size) { scroll.animateScrollTo(scroll.maxValue) }
+    // Only a reader at the end is kept there as the sub-agent works.
+    val scroll = rememberFollowingScroll()
     Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).imePadding().testTag("subagent-sheet")) {
         // The bar: Done, its title, and Stop where its agent can stop it.
         Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -212,8 +212,8 @@ private fun Header(link: SubAgentLink?) {
     val now = if (link?.live() == true && link.since != null) rememberNow() else 0L
     val time = when {
         link == null -> null
-        link.live() && link.since != null -> duration(((now - link.since) / 1000).coerceAtLeast(0))
-        else -> link.took_secs?.let { duration(it.toLong()) }
+        link.live() && link.since != null -> Clock.duration(((now - link.since) / 1000).coerceAtLeast(0))
+        else -> link.took_secs?.let { Clock.duration(it.toLong()) }
     }
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box {

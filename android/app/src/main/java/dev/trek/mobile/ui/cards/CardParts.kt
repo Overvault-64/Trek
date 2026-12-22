@@ -16,7 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -334,9 +333,11 @@ fun CardButton(spec: CardButtonSpec) {
     }
     val source = remember { MutableInteractionSource() }
     Row(
-        // 34dp to see, 48dp to touch.
-        Modifier.minimumInteractiveComponentSize().heightIn(min = 34.dp).cardPress(source).clip(CircleShape).background(fill)
+        // 34dp to see and to lay out, as the iPhone's; 48dp to touch, which Compose widens a small
+        // button's touch to at the input, outside its shape and without taking room in its row.
+        Modifier.heightIn(min = 34.dp).cardPress(source)
             .clickable(source, indication = null, enabled = !busy, role = Role.Button, onClick = spec.onClick)
+            .clip(CircleShape).background(fill)
             .padding(horizontal = if (link != null) 12.dp else 16.dp)
             .testTag("card-button-${spec.label}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -363,7 +364,7 @@ private fun Modifier.cardPress(source: MutableInteractionSource): Modifier = pre
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CardFrame(card: RemoteCard, header: HeaderSpec, content: @Composable ColumnScope.() -> Unit, footer: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(Trek.corner(14f))
     val uri = LocalUriHandler.current
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }

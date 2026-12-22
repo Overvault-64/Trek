@@ -91,7 +91,7 @@ fun UserMessage(item: Item) {
 private fun UserBubble(text: String, images: Int, itemId: String) {
     val c = Trek.colors
     val pictures = LocalMessagePictures.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(Trek.corner(18f))
     Row(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalArrangement = Arrangement.End) {
         Column(
             Modifier.clip(shape).background(c.surface).border(0.5.dp, c.border, shape).padding(horizontal = 15.dp, vertical = 11.dp),
@@ -172,9 +172,10 @@ private fun Thumbnail(side: Dp, load: suspend () -> Bitmap?) {
     }
 }
 
-/** Images full screen, on black, one at a time: swipe between them, pinch to zoom, × to close. */
+/** Images full screen, on black, one at a time: swipe between them, pinch to zoom, × to close.
+ *  `first`: what's already here of an image (its thumbnail), shown until `load` brings it sharp. */
 @Composable
-fun ImageViewer(count: Int, start: Int, onDismiss: () -> Unit, load: suspend (Int) -> Bitmap?) {
+fun ImageViewer(count: Int, start: Int, onDismiss: () -> Unit, first: (Int) -> Bitmap? = { null }, load: suspend (Int) -> Bitmap?) {
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("image-viewer")) {
             val pager = rememberPagerState(start) { count }
@@ -189,7 +190,7 @@ fun ImageViewer(count: Int, start: Int, onDismiss: () -> Unit, load: suspend (In
                 }
                 LaunchedEffect(pager.currentPage) { if (pager.currentPage != page) { zoom = 1f; pan = androidx.compose.ui.geometry.Offset.Zero } }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val b = image?.getOrNull()
+                    val b = image?.getOrNull() ?: if (image == null) remember(page) { first(page) } else null
                     when {
                         // A page's full-length screenshot: as wide as the screen, scrolled down, as on the iPhone.
                         b != null && isLongPicture(b.width, b.height) -> Box(

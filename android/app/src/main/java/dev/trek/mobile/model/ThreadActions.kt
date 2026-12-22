@@ -1,0 +1,93 @@
+package dev.trek.mobile.model
+
+import dev.trek.mobile.net.RequestFailed
+import dev.trek.mobile.proto.HomeMessage
+import dev.trek.mobile.proto.SnoozePreset
+import dev.trek.mobile.proto.ThreadAction
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * What a thread's row can do from the list: the actions of Trek's own thread menu, as a computer
+ * with the matching `features` serves them. A refusal is the computer's own words, as a notice.
+ */
+class ThreadActions(private val model: AppModel) {
+    /** Whether the thread's computer serves an optional request. */
+    fun serves(row: HostThread, feature: String): Boolean =
+        model.ui.value.hosts.firstOrNull { it.hostId == row.hostId }?.features?.contains(feature) == true
+
+    /** Asks for `action`; once the computer took it, `done` says so. */
+    fun act(row: HostThread, action: ThreadAction, done: String? = null) = model.inBackground {
+        try {
+            request(row, action)
+            done?.let { model.notice(it, isError = false) }
+        } catch (e: RequestFailed) {
+            model.notice(e.message ?: "The computer didn't take that.")
+        }
+    }
+
+    fun pin(row: HostThread) = act(row, ThreadAction.Pin, "Pinned")
+    fun unpin(row: HostThread) = act(row, ThreadAction.Unpin)
+    fun rename(row: HostThread, title: String) = act(row, ThreadAction.Rename(title))
+    fun archive(row: HostThread) = act(row, ThreadAction.Archive, "Archived")
+    fun settle(row: HostThread) = act(row, ThreadAction.Settle, "Settled")
+    fun unsettle(row: HostThread) = act(row, ThreadAction.Unsettle)
+    fun wake(row: HostThread) = act(row, ThreadAction.Wake, "Back in the inbox")
+    fun regenerateTitle(row: HostThread) = act(row, ThreadAction.RegenerateTitle, "Writing a new title…")
+
+    fun snooze(row: HostThread, preset: SnoozePreset) = act(row, ThreadAction.Snooze(preset = preset), snoozed(preset))
+
+    fun snooze(row: HostThread, until: Long) =
+        act(row, ThreadAction.Snooze(until = until), "Snoozed until ${Clock.weekday(Instant.ofEpochMilli(until).atZone(ZoneId.systemDefault()))}")
+
+    /** Read: here at once, and on the computer. */
+    fun markRead(row: HostThread) {
+        model.patchRow(row.key) { it.copy(unseen = false) }
+        model.markSeen(row.key)
+    }
+
+    /** Unread again: here at once, and on the computer; back as it was if the computer refuses. */
+    fun markUnread(row: HostThread) {
+        val before = model.row(row.key)?.thread ?: return
+        val after = before.copy(unseen = true)
+        model.patchRow(row.key) { after }
+        model.inBackground {
+            try {
+                request(row, ThreadAction.MarkUnread)
+            } catch (e: RequestFailed) {
+                model.patchRow(row.key) { if (it == after) before else it }
+                model.notice(e.message ?: "The computer didn't take that.")
+            }
+        }
+    }
+
+    fun stop(row: HostThread) = model.inBackground { model.interrupt(row.key)?.let { model.notice(it) } }
+
+    /**
+     * Deletes a thread. The computer asks first: `confirm` gets its words (what goes with the
+     * thread) on the main thread, and the thread goes only once the user agrees (`confirmed`);
+     * `gone` once it has.
+     */
+    fun delete(row: HostThread, confirmed: Boolean = false, confirm: (String) -> Unit = {}, gone: () -> Unit = {}) = model.inBackground {
+        try {
+            request(row, ThreadAction.Delete(confirmed))
+            model.notice("Deleted", isError = false)
+            withContext(Dispatchers.Main) { gone() }
+        } catch (e: RequestFailed) {
+            if (e.code == "conflict" && !confirmed) withContext(Dispatchers.Main) { confirm(e.message.orEmpty()) }
+            else model.notice(e.message ?: "The computer didn't take that.")
+        }
+    }
+
+    private suspend fun request(row: HostThread, action: ThreadAction) {
+        val link = model.connection(row.hostId) ?: throw RequestFailed("That computer isn't paired any more.")
+        link.request(HomeMessage.Act(row.thread.id, action), timeoutMs = 60_000)
+    }
+
+    companion object {
+        /** "Snoozed for 1 hour", "Snoozed until tomorrow morning". */
+        fun snoozed(preset: SnoozePreset): String = "Snoozed " + preset.label.replaceFirstChar { it.lowercase() }
+    }
+}

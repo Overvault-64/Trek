@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -15,12 +16,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,6 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.R
 import dev.trek.mobile.model.Block
 import dev.trek.mobile.model.StepWords
@@ -113,9 +116,15 @@ fun StepsRow(block: Block.Steps, open: Boolean, onToggle: () -> Unit) {
         if (open) {
             var shown by remember(block.id) { mutableStateOf(SHOWN_AT_FIRST) }
             val hidden = (block.items.size - shown).coerceAtLeast(0)
-            Box(Modifier.padding(start = 6.dp, top = 8.dp).height(IntrinsicSize.Min)) {
-                Box(Modifier.padding(vertical = 6.dp).width(1.dp).fillMaxHeight().background(c.border))
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // The line down the side is drawn, not measured: a chart in a step can't say its height ahead.
+            Box(Modifier.padding(start = 6.dp, top = 8.dp)) {
+                Column(
+                    Modifier.drawBehind {
+                        val inset = 6.dp.toPx()
+                        drawRect(c.border, Offset(0f, inset), Size(1.dp.toPx(), (size.height - 2 * inset).coerceAtLeast(0f)))
+                    },
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     if (hidden > 0) {
                         Text(
                             if (hidden > 200) "Show 200 earlier · $hidden in all" else "Show $hidden earlier",
@@ -176,12 +185,12 @@ internal fun StepRow(item: Item) {
         }
         if (open) Column(Modifier.padding(start = 41.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (item.kind == "reasoning") {
-                Markdown(item.text.orEmpty(), color = c.muted, size = 15f)
+                Markdown(item.text.orEmpty(), color = c.muted, size = 15f, live = item.streaming == true)
             } else {
                 val detail = item.detail.orEmpty()
                 if (detail.length > 38 || item.tool == "command") Text(detail, style = TrekType.mono(12f), color = c.text.copy(alpha = 0.85f))
                 item.output?.takeIf { it.isNotEmpty() }?.let { out ->
-                    val shape = RoundedCornerShape(10.dp)
+                    val shape = RoundedCornerShape(Trek.corner(10f))
                     Box(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.border, shape)) {
                         Text(
                             out, style = TrekType.mono(11.5f), color = if (failed) c.failed else c.muted, softWrap = false,
@@ -219,8 +228,8 @@ fun SubAgentRow(item: Item, onOpen: (() -> Unit)? = null) {
     val live = link.state == "running" || link.state == "needs_you"
     val now = if (live && link.since != null) rememberNow() else 0L
     val time = when {
-        live && link.since != null -> duration(((now - link.since) / 1000).coerceAtLeast(0))
-        else -> link.took_secs?.let { duration(it.toLong()) }
+        live && link.since != null -> Clock.duration(((now - link.since) / 1000).coerceAtLeast(0))
+        else -> link.took_secs?.let { Clock.duration(it.toLong()) }
     }
     val detail = link.detail?.trim()?.ifEmpty { null } ?: subAgentLabel(link.state)
     val label = link.label.ifEmpty { "Sub-agent" }
@@ -263,91 +272,169 @@ fun SubAgentRow(item: Item, onOpen: (() -> Unit)? = null) {
     }
 }
 
-/** A file as a chip: its name in mono, and the lines it added and removed. */
+/**
+ * A file in a chip of its type's colour (`file_icon::chip`): its icon, then its name in a shade of
+ * the colour, on a wash of it with a rim, and the lines it added and removed. What tool rows show
+ * for the files they touched.
+ */
 @Composable
-fun FileChip(path: String, added: Int, removed: Int, modifier: Modifier = Modifier) {
-    val c = Trek.colors
+fun FileChip(path: String, added: Int, removed: Int, modifier: Modifier = Modifier, size: Float = 12.5f) {
+    val tint = fileTint(path)
     val name = path.trimEnd('/').substringAfterLast('/') + if (path.endsWith("/")) "/" else ""
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape((size * 0.48f).dp)
     Row(
-        modifier.heightIn(min = 23.dp).clip(shape).background(c.text.copy(alpha = 0.06f)).border(0.75.dp, c.text.copy(alpha = 0.14f), shape)
-            .padding(start = 5.dp, end = 7.5.dp, top = 2.dp, bottom = 2.dp)
+        modifier.heightIn(min = (size * 1.85f).dp).clip(shape).background(tint.fill).border(0.75.dp, tint.edge, shape)
+            .padding(start = (size * 0.38f).dp, end = (size * 0.6f).dp)
             .semantics(mergeDescendants = true) { contentDescription = "$path, $added added, $removed removed" },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((size * 0.4f).dp),
     ) {
-        Icon(painterResource(R.drawable.ic_doc_text), null, tint = c.muted, modifier = Modifier.size(sym(11f)))
+        FileBadge(path, (size * 1.1f).dp)
         Text(
-            name, style = TrekType.mono(12.5f, FontWeight.Medium), color = c.text.copy(alpha = 0.9f),
+            name, style = TrekType.mono(size, FontWeight.Medium), color = tint.ink,
             maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false),
         )
         if (added + removed > 0) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("+$added", style = TrekType.mono(11f, FontWeight.Medium), color = c.additions)
-            Text("−$removed", style = TrekType.mono(11f, FontWeight.Medium), color = c.deletions)
+            Text("+$added", style = TrekType.mono(size * 0.88f, FontWeight.Medium), color = Trek.colors.additions)
+            Text("−$removed", style = TrekType.mono(size * 0.88f, FontWeight.Medium), color = Trek.colors.deletions)
         }
     }
 }
 
-/** The files a finished turn changed, by folder, with what each gained and lost. */
+/**
+ * The card under a finished turn when it changed files (the iPhone's `ChangesCard`): "CHANGED
+ * FILES (3) · +54 / −5" with Collapse all and View diff, then the files grouped by folder, each
+ * with its type's icon and the lines it gained and lost. With [onOpen], a file's row opens its
+ * diff, and View diff the list of them (null).
+ */
 @Composable
-fun ChangesCard(files: List<ChangedFile>, project: String? = null) {
+fun ChangesCard(files: List<ChangedFile>, project: String? = null, onOpen: ((String?) -> Unit)? = null) {
     if (files.isEmpty()) return
     val c = Trek.colors
     val shape = RoundedCornerShape(14.dp)
     val added = files.sumOf { it.added }
     val removed = files.sumOf { it.removed }
+    val groups = remember(files) { changeFolders(files) }
+    val rootName = project ?: "Project"
+    var folded by remember { mutableStateOf(setOf<String>()) }
+    val allFolded = groups.all { it.first in folded }
     Column(
         Modifier.fillMaxWidth().clip(shape).background(c.text.copy(alpha = 0.025f)).border(0.75.dp, c.text.copy(alpha = 0.10f), shape).testTag("changes"),
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "CHANGED FILES (${files.size})", style = TrekType.inter(12f, FontWeight.Medium).copy(letterSpacing = 0.3.sp), color = c.muted,
-            )
-            if (added + removed > 0) {
-                Text(" · ", style = TrekType.caption, color = c.muted)
-                DiffStat(added, removed, 12f)
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    "CHANGED FILES (${files.size})", style = TrekType.inter(12f, FontWeight.Medium).copy(letterSpacing = 0.3.sp),
+                    color = c.muted, maxLines = 1,
+                )
+                if (added + removed > 0) {
+                    Text("·", style = TrekType.inter(12f, FontWeight.Medium), color = c.muted)
+                    LineCounts(added, removed, quiet = false)
+                }
             }
+            Spacer(Modifier.weight(1f).widthIn(min = 4.dp))
+            val onViewDiff = onOpen?.let { open -> { open(null) } }
+            // The buttons keep their words when there's room for them, and are icons when not.
+            WideOrNarrow(
+                wide = { HeaderButtons(allFolded, labelled = true, onFold = { folded = if (allFolded) emptySet() else groups.map { it.first }.toSet() }, onViewDiff) },
+                narrow = { HeaderButtons(allFolded, labelled = false, onFold = { folded = if (allFolded) emptySet() else groups.map { it.first }.toSet() }, onViewDiff) },
+            )
         }
         HorizontalDivider(thickness = 0.5.dp, color = c.text.copy(alpha = 0.07f))
-        // By folder: the project's own first, under its name, then the rest by path.
-        val byFolder = files.groupBy { it.path.substringBeforeLast('/', "") }.toSortedMap()
-        var folded by remember { mutableStateOf(setOf<String>()) }
-        Column(Modifier.padding(vertical = 6.dp)) {
-            for ((folder, list) in byFolder) {
-                val shut = folder in folded
-                val label = folder.ifEmpty { project ?: "" }
-                if (label.isNotEmpty()) Row(
+        Column(Modifier.padding(4.dp)) {
+            for ((dir, list) in groups) {
+                val open = dir !in folded
+                val label = dir.ifEmpty { rootName }
+                Row(
                     Modifier.fillMaxWidth().heightIn(min = 32.dp)
-                        .clickable(role = Role.Button) { folded = if (shut) folded - folder else folded + folder }
-                        .semantics { stateDescription = if (shut) "Collapsed" else "Expanded" }
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        .clickable(role = Role.Button) { folded = if (open) folded + dir else folded - dir }
+                        .clearAndSetSemantics {
+                            contentDescription = "$label, ${list.size} file${if (list.size == 1) "" else "s"}, ${if (open) "open" else "folded"}"
+                            role = Role.Button
+                        }
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        painterResource(R.drawable.ic_chevron_right), null, tint = c.muted,
-                        modifier = Modifier.size(sym(9f)).rotate(if (shut) 0f else 90f),
-                    )
-                    Icon(painterResource(R.drawable.ic_folder), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
+                    Box(Modifier.width(12.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            painterResource(R.drawable.ic_chevron_right), null, tint = c.muted,
+                            modifier = Modifier.size(sym(9f)).rotate(if (open) 90f else 0f),
+                        )
+                    }
+                    FolderIcon(label, open, 15.dp)
                     Text(
                         label, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (shut) Text("${list.size}", style = TrekType.footnote, color = c.muted.copy(alpha = 0.7f))
+                    if (!open) Text("${list.size}", style = TrekType.footnote, color = c.muted.copy(alpha = 0.7f))
                 }
-                if (!shut) for (f in list) ChangedRow(f, indent = label.isNotEmpty())
+                if (open) for (f in list) ChangedRow(f, onOpen)
             }
         }
     }
 }
 
+/** The top folder's own files first, then the folders by path (`changes_card::folders`). */
+internal fun changeFolders(files: List<ChangedFile>): List<Pair<String, List<ChangedFile>>> =
+    files.groupBy { it.path.substringBeforeLast('/', "") }.toList()
+        .sortedWith(compareBy<Pair<String, List<ChangedFile>>> { it.first.isNotEmpty() }.thenBy { it.first })
+
+/** Collapse all (or Expand all) and View diff: with their words, or as icons where there's no room. */
 @Composable
-private fun ChangedRow(f: ChangedFile, indent: Boolean) {
+private fun HeaderButtons(allFolded: Boolean, labelled: Boolean, onFold: () -> Unit, onViewDiff: (() -> Unit)?) {
+    Row(horizontalArrangement = Arrangement.spacedBy(if (labelled) 2.dp else 0.dp)) {
+        HeaderButton(
+            if (allFolded) "Expand all" else "Collapse all",
+            if (allFolded) R.drawable.ic_arrow_up_and_line_horizontal_and_arrow_down else R.drawable.ic_arrow_down_and_line_horizontal_and_arrow_up,
+            1.24f, labelled, onFold,
+        )
+        onViewDiff?.let { HeaderButton("View diff", R.drawable.ic_doc_text_magnifyingglass, 1.21f, labelled, it, Modifier.testTag("view-diff")) }
+    }
+}
+
+@Composable
+private fun HeaderButton(title: String, icon: Int, factor: Float, labelled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val ink = Trek.colors.text.copy(alpha = 0.85f)
+    Row(
+        modifier.heightIn(min = 34.dp).widthIn(min = 34.dp).clickable(role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics { contentDescription = title; role = Role.Button }
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(painterResource(icon), null, tint = ink, modifier = Modifier.size(sym(11f, factor)))
+        if (labelled) Text(title, style = TrekType.inter(12f, FontWeight.SemiBold), color = ink, maxLines = 1)
+    }
+}
+
+/** `wide` when it fits in the width there is, else `narrow` (SwiftUI's `ViewThatFits`). */
+@Composable
+private fun WideOrNarrow(wide: @Composable () -> Unit, narrow: @Composable () -> Unit) {
+    // Both are laid out, but a screen reader must only find the one that shows.
+    var wideShows by remember { mutableStateOf(true) }
+    val silent = Modifier.clearAndSetSemantics {}
+    Layout(contents = listOf({ Box(if (wideShows) Modifier else silent) { wide() } }, { Box(if (wideShows) silent else Modifier) { narrow() } })) { (w, n), constraints ->
+        val loose = constraints.copy(minWidth = 0)
+        val fits = w.first().maxIntrinsicWidth(androidx.compose.ui.unit.Constraints.Infinity) <= constraints.maxWidth
+        wideShows = fits
+        val p = (if (fits) w else n).first().measure(loose)
+        layout(p.width, p.height) { p.place(0, 0) }
+    }
+}
+
+@Composable
+private fun ChangedRow(f: ChangedFile, onOpen: ((String?) -> Unit)?) {
     val c = Trek.colors
     val gone = f.status == "deleted"
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 34.dp).padding(start = if (indent) 30.dp else 14.dp, end = 14.dp),
+        Modifier.fillMaxWidth().heightIn(min = 34.dp)
+            .then(if (onOpen != null) Modifier.testTag("changed-${f.path}").clickable(onClickLabel = "View diff") { onOpen(f.path) } else Modifier)
+            .clearAndSetSemantics {
+                contentDescription = spokenChange(f)
+                if (onOpen != null) onClick("View diff") { onOpen(f.path); true }
+            }
+            .padding(start = 30.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(painterResource(R.drawable.ic_doc_text), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
+        FileBadge(f.path, 16.dp)
         // The name and its tag take what's left, so the counts line up at the right edge.
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -360,18 +447,30 @@ private fun ChangedRow(f: ChangedFile, indent: Boolean) {
             val tag: Pair<String, Color>? = when {
                 f.status == "added" || f.status == "untracked" -> "new" to c.additions
                 gone -> "deleted" to c.deletions
-                f.from != null -> "from ${f.from.substringAfterLast('/')}" to c.muted
+                f.status == "renamed" && f.from != null -> "from ${f.from.substringAfterLast('/')}" to c.muted
                 else -> null
             }
             tag?.let { (words, color) ->
                 Text(
-                    words, style = TrekType.inter(11f, FontWeight.Medium), color = color,
-                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(color.copy(alpha = 0.12f)).padding(horizontal = 5.dp, vertical = 1.dp),
+                    words, style = TrekType.inter(11f, FontWeight.Medium), color = color, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(color.copy(alpha = 0.12f)).padding(horizontal = 5.dp, vertical = 1.5.dp),
                 )
             }
         }
-        if (f.binary) Text("binary", style = TrekType.caption, color = c.muted) else DiffStat(f.added, f.removed, 12f)
+        if (f.binary) Text("binary", style = TrekType.mono(12f), color = c.muted, maxLines = 1) else LineCounts(f.added, f.removed)
     }
+}
+
+/** The row for TalkBack: "pairing.rs, new, 13 added, 0 removed". */
+private fun spokenChange(f: ChangedFile): String {
+    val parts = mutableListOf(f.path.substringAfterLast('/'))
+    when (f.status) {
+        "added", "untracked" -> parts.add("new")
+        "deleted" -> parts.add("deleted")
+        "renamed" -> f.from?.let { parts.add("renamed from ${it.substringAfterLast('/')}") }
+    }
+    parts.add(if (f.binary) "binary" else "${f.added} added, ${f.removed} removed")
+    return parts.joinToString(", ")
 }
 
 /** How full the context is, as a ring: ink, then caution past 75%, red past 90%. */

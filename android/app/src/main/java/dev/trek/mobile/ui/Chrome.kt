@@ -10,26 +10,20 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -41,33 +35,43 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarVisuals
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import dev.trek.mobile.model.RowStatus
-import dev.trek.mobile.model.HostThread
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -80,11 +84,33 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
+import dev.trek.mobile.model.ArtStyle
+import dev.trek.mobile.model.ArtSurface
+import dev.trek.mobile.model.HostThread
+import dev.trek.mobile.model.HostUi
+import dev.trek.mobile.model.MachineNames
+import dev.trek.mobile.model.StatusLook
+import dev.trek.mobile.model.Toast
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
+import androidx.compose.runtime.State
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.unit.sp
+import dev.trek.mobile.ui.theme.Inter
+import dev.trek.mobile.ui.form.label
+import dev.trek.mobile.ui.form.secondaryLabel
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** The page is behind a sheet. */
+val LocalCovered = staticCompositionLocalOf { false }
 
 /** The height of a bar's row of buttons, under the status bar. */
 val BarHeight = 54.dp
@@ -107,20 +133,31 @@ fun BoxScope.TopGround(
     below: Dp = 0.dp,
     /** The page's own ground, where it isn't the window's. */
     ground: Color = Trek.colors.window,
+    /** The page's art, which goes on under the bar where it's edge to edge. */
+    art: ArtSurface? = null,
     /** Once the page scrolls: a bar of its own colour closed off by a line, not a ground that fades. */
     bar: Boolean = false,
+    /** A title of the page's own between the buttons, always shown (the thread's), and the line under it. */
+    middleTitle: String? = null,
+    middleSubtitle: String? = null,
+    titleColor: Color = Trek.colors.text,
+    /** The small title at the bar's start: its buttons leave no room for it in the middle. */
+    titleAtStart: Boolean = false,
     /** A title of the page's own between the buttons, always shown (the thread's, with its subtitle). */
     middle: (@Composable () -> Unit)? = null,
 ) {
+    val over = art != null && artStyle(art) == ArtStyle.FULL
     val c = Trek.colors
     val shown by animateFloatAsState(if (under) 1f else 0f, tween(180), label = "ground")
     Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
         // [below] keeps the ground going under whatever rides just beneath the bar (the context pill).
-        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = shown }.background(if (!bar) ground else if (c.dark) Color(0xF5171C27) else Color(0xF5FFFFFF))) {
+        val fill = if (!bar) ground else if (c.dark) c.text.copy(alpha = 0.055f).compositeOver(ground).copy(alpha = 0.96f) else c.raised.copy(alpha = 0.96f)
+        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = shown }.background(fill)) {
+            if (art != null) ArtBackdrop(art, fullOnly = true, modifier = Modifier.matchParentSize())
             Spacer(Modifier.statusBarsPadding().height(BarHeight + below))
         }
         if (bar) Box(Modifier.fillMaxWidth().height(0.5.dp).graphicsLayer { alpha = shown }.background(c.text.copy(alpha = 0.12f)))
-        else Box(
+        else if (!over) Box(
             Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = shown }
                 .background(Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f)))),
         )
@@ -155,23 +192,98 @@ fun BoxScope.TopGround(
         }
         return
     }
+    if (middleTitle != null) {
+        // A title between the bar's buttons, as iOS sets an inline one with a subtitle: centred on
+        // the bar while it fits there, else from the start of the room the buttons leave (beside
+        // Back), cut short at its end.
+        val centred = remember { mutableStateOf(true) }
+        Layout(
+            content = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = leading)
+                TitleLines(middleTitle, middleSubtitle, centred)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing)
+            },
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().height(BarHeight).padding(horizontal = 16.dp),
+        ) { parts, box ->
+            val w = box.maxWidth
+            val h = box.maxHeight
+            val loose = Constraints(maxWidth = w, maxHeight = h)
+            val lead = parts[0].measure(loose)
+            val trail = parts[2].measure(loose)
+            val gap = 12.dp.roundToPx()
+            val left = if (lead.width > 0) lead.width + gap else 0
+            val right = if (trail.width > 0) trail.width + gap else 0
+            val mid = parts[1].measure(Constraints(maxWidth = (w - left - right).coerceAtLeast(0), maxHeight = h))
+            val middle = (w - mid.width) / 2
+            val fits = middle >= left && middle + mid.width <= w - right
+            centred.value = fits
+            layout(w, h) {
+                // Mirrored in right-to-left languages, as the bar's other screens are.
+                lead.placeRelative(0, (h - lead.height) / 2)
+                mid.placeRelative(if (fits) middle else left, 0)
+                trail.placeRelative(w - trail.width, (h - trail.height) / 2)
+            }
+        }
+        return
+    }
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().height(BarHeight)) {
         Row(
             Modifier.align(Alignment.CenterStart).padding(start = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = leading,
         )
         if (title != null) {
-            AnimatedVisibility(showTitle, Modifier.align(Alignment.Center).padding(horizontal = 110.dp), enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+            AnimatedVisibility(
+                showTitle, if (titleAtStart) Modifier.align(Alignment.CenterStart).padding(start = 16.dp) else Modifier.align(Alignment.Center).padding(horizontal = 110.dp),
+                enter = fadeIn(tween(150)), exit = fadeOut(tween(150)),
+            ) {
                 Text(
-                    title, style = TrekType.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    title, style = TrekType.headline, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
                 )
             }
         }
         Row(
             Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing,
+            horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically, content = trailing,
         )
+    }
+}
+
+/**
+ * A bar's title and the line under it, as UIKit sets an inline title with a subtitle: the title in
+ * the look's face (Trek on iPhone's `TrekFont.styleBars`) and the system's ink; the line under it in
+ * the system's face at 12 points and its secondary grey, whatever the look (Console's isn't
+ * monospaced). Both lines centred while [centred], else from the start; the pair sits on the
+ * buttons' middle, the title's caps and the line's baseline 0.5dp below it either way.
+ */
+@Composable
+private fun TitleLines(title: String, subtitle: String?, centred: State<Boolean>) {
+    val c = Trek.colors
+    val titleStyle = TrekType.headline
+    val subStyle = TrekType.caption.copy(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = (12f * 1.21f).sp)
+    Layout(
+        content = {
+            Text(title, style = titleStyle, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, style = subStyle, color = c.secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        modifier = Modifier.semantics(mergeDescendants = true) { heading() },
+    ) { lines, box ->
+        val placed = lines.map { it.measure(box.copy(minWidth = 0, minHeight = 0)) }
+        val w = placed.maxOf { it.width }
+        val h = box.maxHeight
+        // The title's cap height, and from its baseline to the line's (the iPhone's 15.6 at 12 points).
+        val cap = 0.727f * titleStyle.fontSize.toPx()
+        val baselines = if (placed.size == 1) listOf(h / 2f + cap / 2) else {
+            val step = 1.3f * subStyle.fontSize.toPx()
+            val top = h / 2f + 0.5.dp.toPx() - (cap + step) / 2
+            listOf(top + cap, top + cap + step)
+        }
+        layout(w, h) {
+            placed.forEachIndexed { i, line ->
+                val base = line[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: line.height
+                line.placeRelative(if (centred.value) (w - line.width) / 2 else 0, (baselines[i] - base).roundToInt())
+            }
+        }
     }
 }
 
@@ -200,7 +312,7 @@ fun PushedScreen(
         LazyColumn(
             Modifier.fillMaxSize(), state = state,
             // The tab bar and New thread stay up under a page in a tab.
-            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 32.dp),
+            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + BottomFadeLift + BottomFadeHeight),
         ) {
             if (largeTitle) item(key = "title") { LargeTitle(title) }
             content()
@@ -222,17 +334,12 @@ fun LargeTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** The trail picture across the top of a screen, fading into the ground (Welcome, New thread). */
+/** The trail picture across the top of a screen, fading into the ground (Welcome). */
 @Composable
 fun Backdrop(height: Dp, modifier: Modifier = Modifier) {
     Image(
         painterResource(if (Trek.colors.dark) R.drawable.backdrop_dark else R.drawable.backdrop), null, contentScale = ContentScale.Crop,
-        modifier = modifier.fillMaxWidth().height(height)
-            .graphicsLayer { alpha = 0.9f; compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                drawRect(Brush.verticalGradient(0f to Color.Black, 0.55f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
-            },
+        modifier = modifier.fillMaxWidth().height(height).fadingDown(),
     )
 }
 
@@ -247,24 +354,23 @@ val BottomFadeLift = 10.dp
  * reads between the pill and the tab bar.
  */
 @Composable
-fun BoxScope.BottomFade(height: Dp) {
-    val c = Trek.colors
+fun BoxScope.BottomFade(height: Dp, ground: Color = Trek.colors.window) {
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val total = nav + height + BottomFadeLift + BottomFadeHeight
     val f = BottomFadeHeight / total
     Box(
         Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(total)
-            .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.55f * f to c.window.copy(alpha = 0.75f), f to c.window, 1f to c.window)),
+            .background(Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.55f * f to ground.copy(alpha = 0.75f), f to ground, 1f to ground)),
     )
 }
 
-/** Each tab with the iPhone's symbol, filled as iOS fills it in the tab bar, and its drawing's factor. */
-enum class Tab(val label: String, val icon: Int, val factor: Float = 1.2f) {
-    Threads("Threads", R.drawable.ic_bubble_left_and_text_bubble_right_fill, 1.45f),
-    Basecamp("Basecamp", R.drawable.ic_mountain_2_fill, 1.77f),
-    Notes("Notes", R.drawable.ic_note_text),
-    Settings("Settings", R.drawable.ic_gearshape_fill),
-    Search("Search", R.drawable.ic_magnifyingglass),
+/** Each tab with the iPhone's symbol, filled as iOS fills it in the tab bar, and the points it's drawn at. */
+enum class Tab(val label: String, val icon: Int, val points: Float) {
+    Threads("Threads", R.drawable.ic_bubble_left_and_text_bubble_right_fill, 22f),
+    Basecamp("Basecamp", R.drawable.ic_mountain_2_fill, 22.5f),
+    Notes("Notes", R.drawable.ic_note_text, 22f),
+    Settings("Settings", R.drawable.ic_gearshape_fill, 23.5f),
+    Search("Search", R.drawable.ic_magnifyingglass, 23f),
 }
 
 /**
@@ -278,17 +384,24 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
     Row(
         Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .padding(WindowInsets.navigationBars.asPaddingValues())
-            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+            .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
             .height(62.dp)
-            .glass(CircleShape).padding(6.dp).testTag("tab-bar"),
+            .glass(CircleShape).padding(horizontal = 13.dp, vertical = 5.dp).testTag("tab-bar"),
     ) {
         Tab.entries.forEach { t ->
             val source = remember { MutableInteractionSource() }
             val chosen = t == tab
             Box(
-                // Each tab hugs its item, as on the iPhone; the bar wraps them, centred.
-                Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
-                    .background(if (chosen) (if (c.dark) c.window.copy(alpha = 0.85f) else c.text.copy(alpha = 0.08f)) else Color.Transparent)
+                // The pill is wider than its tab, reaching under the ones beside it, as on the iPhone.
+                Modifier.weight(1f).fillMaxHeight()
+                    .drawBehind {
+                        if (!chosen) return@drawBehind
+                        val over = 8.5.dp.toPx()
+                        drawRoundRect(
+                            if (c.dark) c.window.copy(alpha = 0.85f) else c.text.copy(alpha = 0.08f), Offset(-over, 0f),
+                            Size(size.width + 2 * over, size.height), CornerRadius(size.height / 2),
+                        )
+                    }
                     .pressable(source, small = true)
                     .clickable(source, indication = null, role = Role.Tab) {
                         if (!chosen) Haptics.tick(view)
@@ -304,14 +417,14 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     // One height for every tab, so the labels line up: the wide drawings spill sideways.
                     Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
-                        Icon(painterResource(t.icon), null, tint = c.text, modifier = Modifier.requiredSize(sym(19f, t.factor)))
+                        Icon(painterResource(t.icon), null, tint = c.text, modifier = Modifier.requiredSize(symbolSize(t.icon, t.points)))
                         if (t == Tab.Threads && needsYou > 0) {
                             Text(
                                 if (needsYou > 99) "99+" else "$needsYou",
                                 style = TrekType.inter(12f, FontWeight.SemiBold), color = Color.White,
                                 textAlign = TextAlign.Center,
                                 // The tab's own description says the count: the badge isn't read twice.
-                                modifier = Modifier.clearAndSetSemantics {}.align(Alignment.TopEnd).offset(x = 10.dp, y = (-5).dp)
+                                modifier = Modifier.clearAndSetSemantics {}.align(Alignment.TopEnd).offset(x = 18.dp, y = (-5).dp)
                                     .clip(CircleShape).background(Badge).widthIn(min = 17.dp).padding(horizontal = 4.dp, vertical = 1.dp),
                             )
                         }
@@ -330,10 +443,11 @@ val NewThreadRoom = 50.dp + 10.dp
 /**
  * The glass pill over the tab bar on every tab, as on the iPhone: start a new thread, a hand
  * with how many threads wait on the user (one opens it; more, a list to pick from), and how many
- * agents are at work.
+ * agents are at work, or which computer can't be reached: beacons for work the phone can no longer
+ * see would claim more than it knows.
  */
 @Composable
-fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () -> Unit, onOpen: (String) -> Unit) {
+fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?, onClick: () -> Unit, onOpen: (String) -> Unit) {
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
     var choosing by remember { mutableStateOf(false) }
@@ -360,7 +474,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () 
         if (waiting.isNotEmpty()) Box {
             Row(
                 Modifier.fillMaxHeight().clip(CircleShape)
-                    .clickable(role = Role.Button) {
+                    .clickable(role = Role.Button, onClickLabel = if (waiting.size == 1) "Opens it" else "Lists them") {
                         if (waiting.size == 1) onOpen(waiting.first().key) else choosing = true
                     }
                     .semantics(mergeDescendants = true) { contentDescription = "${waiting.size} waiting on you" }
@@ -368,7 +482,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () 
                     .testTag("waiting"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(painterResource(R.drawable.ic_hand_raised_fill), null, tint = c.ember, modifier = Modifier.size(sym(13f)))
+                Icon(painterResource(R.drawable.ic_hand_raised_fill), null, tint = c.emberInk, modifier = Modifier.size(sym(13f)))
                 Text("${waiting.size}", style = TrekType.inter(13f, FontWeight.SemiBold), color = c.emberInk, modifier = Modifier.clearAndSetSemantics {})
             }
             DropdownMenu(choosing, onDismissRequest = { choosing = false }, containerColor = c.raised) {
@@ -380,7 +494,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () 
                     DropdownMenuItem(
                         text = {
                             Text(
-                                "${t.thread.title} · ${RowStatus.label(t.thread) ?: "Needs you"}",
+                                "${t.thread.title} · ${StatusLook.of(t.thread)?.label ?: "Needs you"}",
                                 style = TrekType.subheadline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         },
@@ -389,15 +503,38 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () 
                 }
             }
         }
-        if (working > 0) {
+        if (away != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.widthIn(max = 170.dp).padding(start = 6.dp, end = 16.dp).semantics(mergeDescendants = true) {}.testTag("away"),
+            ) {
+                Symbol(if (away.notLetIn) R.drawable.ic_exclamationmark_bubble else R.drawable.ic_wifi_exclamationmark, 13f, c.caution)
+                Text(away.words, style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else if (working > 0) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 6.dp, end = 16.dp).semantics(mergeDescendants = true) { contentDescription = "$working working" },
             ) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(c.working))
+                Breathing(c.working, Modifier.size(6.dp))
                 Text("$working working", style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, modifier = Modifier.clearAndSetSemantics {})
             }
         } else Spacer(Modifier.width(10.dp))
+    }
+}
+
+/** The computers that can't be reached, in the pill's words. */
+data class Away(val words: String, val notLetIn: Boolean)
+
+/** "Can't reach MacBook Pro", "Not let in yet" by one that answers, or how many are offline. */
+fun awayWords(hosts: List<HostUi>): Away? {
+    val away = hosts.filter { it.isAway }
+    val one = away.singleOrNull()
+    return when {
+        away.isEmpty() -> null
+        one == null -> Away("${away.size} machines offline", away.all { it.notLetIn })
+        one.notLetIn -> Away("Not let in yet", true)
+        else -> Away("Can't reach ${MachineNames.short(one.name)}", false)
     }
 }
 
@@ -405,21 +542,46 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () 
 private val Badge = Color(0xFFFF3B30)
 
 /**
- * Trek's toast: glass, near the top, an icon in the done or failed colour and a line or two of
- * words. Every notice in this app says something went wrong, so it carries the failed mark.
+ * Trek's toast: glass, under the bar at the top, an icon in the done or failed colour and a line
+ * or two of words.
  */
 @Composable
 fun BoxScope.Toasts(host: SnackbarHostState) {
     SnackbarHost(
         host,
-        Modifier.align(Alignment.TopCenter).padding(WindowInsets.statusBars.asPaddingValues()).padding(top = 4.dp, start = 24.dp, end = 24.dp),
+        Modifier.align(Alignment.TopCenter).padding(WindowInsets.statusBars.asPaddingValues()).padding(top = BarHeight + 4.dp, start = 24.dp, end = 24.dp),
     ) { data ->
         Row(
             Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 11.dp).testTag("toast"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(painterResource(R.drawable.ic_exclamationmark_circle_fill), null, tint = Trek.colors.failed, modifier = Modifier.size(sym(15f)))
+            val failed = (data.visuals as? ToastVisuals)?.toast?.isError ?: true
+            Icon(
+                painterResource(if (failed) R.drawable.ic_exclamationmark_circle_fill else R.drawable.ic_checkmark_circle_fill), null,
+                tint = if (failed) Trek.colors.failed else Trek.colors.done, modifier = Modifier.size(sym(15f)),
+            )
             Text(data.visuals.message, style = TrekType.inter(15f, FontWeight.Medium), color = Trek.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private class ToastVisuals(val toast: Toast) : SnackbarVisuals {
+    override val message get() = toast.text
+    override val actionLabel: String? = null
+    override val withDismissAction = false
+    override val duration = SnackbarDuration.Indefinite
+}
+
+/** Shows each notice for its time; a newer one takes the older one's place at once. */
+@Composable
+fun CollectToasts(notices: Flow<Toast>, host: SnackbarHostState) {
+    // Each toast reaches one screen: the sheet over this one, not the page behind it.
+    if (LocalCovered.current) return
+    val view = LocalView.current
+    LaunchedEffect(notices) {
+        notices.collectLatest { t ->
+            if (t.isError) Haptics.reject(view)
+            withTimeoutOrNull(t.ms) { host.showSnackbar(ToastVisuals(t)) }
         }
     }
 }

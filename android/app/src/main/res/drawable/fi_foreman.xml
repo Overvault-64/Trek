@@ -1,0 +1,37 @@
+<!-- Catppuccin Icons (Latte), MIT: android/LICENSE-Catppuccin.txt. Made by script/file-icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path
+        android:strokeColor="#FFDF8E1D"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12 6.367L12.5 14l-0.002 0A36.488 36.488 175.23771 0 1 6.5 14.5 5.809 5.809 97.12502 0 0 7 10.5C3.833 11.231 3.565 11.108 2 8.5L5.096 7.339A1.393 1.393 124.72198 0 0 6 6.034 2.158 2.158 121.31513 0 1 7.059 4.294L7.5 4"/>
+    <path
+        android:strokeColor="#FF4C4F69"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M7.5 6V6"/>
+    <path
+        android:strokeColor="#FFDF8E1D"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M10.5 5L10.39 5.331A7.592 7.592 117.65242 0 1 9.261 7.486L9.117 7.677A0.514 0.514 63.43495 0 0 9.529 8.5 3.483 3.483 157.96895 0 0 12 7.5M7 10.5l0.302-0.089A0.959 0.959 127.48245 0 0 8 9.5"/>
+    <path
+        android:strokeColor="#FFDC8A78"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M3.49 10.516C3.025 10.158 2.611 9.519 2 8.5L4.004 7.748A2.637 2.637 96.77704 0 1 3.716 10.178Z"/>
+    <path
+        android:strokeColor="#FFFE640B"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M13 7.5L13.875 5.531A2.899 2.899 70.26377 0 0 12.523 1.761 3.919 3.919 170.72268 0 0 8 2.5l-1 1H6l2.556 0.568a5.837 5.837 31.36162 0 1 3.219 1.962z"/>
+</vector>

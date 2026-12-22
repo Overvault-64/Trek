@@ -3,6 +3,7 @@ package dev.trek.mobile.ui
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.LaunchedEffect
+import dev.trek.mobile.ui.theme.activity
 import kotlinx.coroutines.delay
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -28,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +56,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.fragment.app.FragmentActivity
 import dev.trek.mobile.R
 import dev.trek.mobile.model.CommandRisk
@@ -64,7 +66,6 @@ import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.QA
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 
@@ -106,6 +107,14 @@ object ApprovalWords {
     /** "Allow for this session" is offered unless it's asked about every time or offers its own. */
     /** `macAllows`: the computer's Settings › Phone switch (null: not known yet, as an older Trek says nothing). */
     fun offersSession(item: Item, macAllows: Boolean?) = macAllows != false && item.asked_by == null && item.session_label == null
+
+    /**
+     * "Always allow…" is offered where the computer has a rule for it to write, serves `rules`, and
+     * its own Settings › Phone lets this phone write rules (`macAllows`; null: it doesn't say, so
+     * it doesn't).
+     */
+    fun offersRule(item: Item, served: Boolean, macAllows: Boolean?) =
+        served && macAllows == true && item.always_allow != null && item.asked_by == null
 }
 
 /** How long a card's buttons ignore taps after it appears. */
@@ -120,6 +129,11 @@ fun RequestCard(
     onNotice: (String) -> Unit,
     /** The requests on screen: when it changes, a card can have moved under the finger. */
     arm: Any? = null,
+    /** The computer serves `rules`, and whether its Settings › Phone lets this phone write one. */
+    rulesServed: Boolean = false,
+    phoneRules: Boolean? = null,
+    /** "Add rule and allow": `done(true)` once the computer has kept it. */
+    alwaysAllow: (pattern: String, done: (Boolean) -> Unit) -> Unit = { _, done -> done(false) },
 ) {
     val view = LocalView.current
     var busy by remember(item.id) { mutableStateOf(false) }
@@ -152,7 +166,7 @@ fun RequestCard(
         }
     }
     when (item.kind) {
-        "approval" -> ApprovalCard(item, agentName, sessionAllowed, busy, send, onNotice)
+        "approval" -> ApprovalCard(item, agentName, sessionAllowed, busy, send, onNotice, ApprovalWords.offersRule(item, rulesServed, phoneRules), alwaysAllow)
         "question" -> QuestionCard(item, agentName, busy, send)
         "plan" -> PlanCard(item, agentName, busy, send, onNotice)
     }
@@ -163,9 +177,9 @@ fun RequestCard(
  * rim (stronger for an approval), a soft shadow, and the ember mark with the title on top.
  */
 @Composable
-private fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val c = Trek.colors
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(Trek.corner(16f))
     Column(
         Modifier
             .fillMaxWidth()
@@ -180,9 +194,19 @@ private fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean = 
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(painterResource(icon), null, tint = c.ember, modifier = Modifier.size(sym(14f)))
-            Text(title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
+        // On the title's first line, as the iPhone's first-baseline row: a title that wraps (large
+        // text) keeps the mark beside its start, not between its lines. The mark grows with the
+        // text, as the iPhone's does, and sits centred on its capitals.
+        val style = TrekType.inter(15f, FontWeight.SemiBold)
+        val density = LocalDensity.current
+        val mark = with(density) { sym(14f).value.sp.toDp() }
+        val capsHalf = with(density) { (style.fontSize * 0.36f).roundToPx() }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(
+                painterResource(icon), null, tint = c.ember,
+                modifier = Modifier.size(mark).alignBy { it.measuredHeight / 2 + capsHalf },
+            )
+            Text(title, style = style, color = c.text, modifier = Modifier.alignByBaseline())
         }
         content()
     }
@@ -190,7 +214,7 @@ private fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean = 
 
 /** A small link in the card: "Show all 12 lines", "Show the whole plan". */
 @Composable
-private fun CardLink(text: String, onClick: () -> Unit) {
+internal fun CardLink(text: String, onClick: () -> Unit) {
     Text(
         text, color = Trek.colors.emberInk, style = TrekType.inter(13f, FontWeight.Medium),
         modifier = Modifier.clickable(role = Role.Button, onClick = onClick).padding(vertical = 2.dp),
@@ -198,7 +222,10 @@ private fun CardLink(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?, busy: Boolean, send: (AnswerResponse) -> Unit, onNotice: (String) -> Unit) {
+private fun ApprovalCard(
+    item: Item, agentName: String, sessionAllowed: Boolean?, busy: Boolean, send: (AnswerResponse) -> Unit, onNotice: (String) -> Unit,
+    offersRule: Boolean, alwaysAllow: (String, (Boolean) -> Unit) -> Unit,
+) {
     val c = Trek.colors
     val detail = item.detail.orEmpty()
     val long = ApprovalWords.isLong(detail)
@@ -207,14 +234,16 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
     val warning = remember(detail) { CommandRisk.warning(detail) }
     val read = !long || expanded
     val locked = ApprovalWords.mustOpen(item.request_id.orEmpty(), long, expanded)
-    val activity = LocalContext.current as? FragmentActivity
+    val activity = LocalContext.current.activity() as? FragmentActivity
     val scope = rememberCoroutineScope()
     val title = item.title.orEmpty()
+    // "Always allow…": the rule being written (its sheet is up).
+    var writingRule by remember(item.id) { mutableStateOf(false) }
 
     CardChrome(R.drawable.ic_checkmark_shield, ApprovalWords.heading(agentName, item.request_id.orEmpty(), title), "approval-card", strong = true) {
         // The command or file in full: wrapped, monospaced. A long one folds at about seven lines.
         Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = 0.05f))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(Trek.corner(8f))).background(c.text.copy(alpha = 0.05f))
                 .fadeBottom(long && !expanded)
                 .heightIn(max = if (!long) 2000.dp else if (expanded) 300.dp else 124.dp)
                 .verticalScroll(rememberScrollState(), enabled = expanded)
@@ -247,7 +276,8 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
             } else {
                 QuietButton(allowLabel, allow, Modifier.weight(1f).watchObscured(guard).testTag("allow"))
             }
-            if (ApprovalWords.offersSession(item, sessionAllowed)) {
+            val session = ApprovalWords.offersSession(item, sessionAllowed)
+            if (session || offersRule) {
                 Box {
                     val source = remember { MutableInteractionSource() }
                     Box(
@@ -258,7 +288,7 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
                         contentAlignment = Alignment.Center,
                     ) { Icon(painterResource(R.drawable.ic_ellipsis), null, tint = c.text, modifier = Modifier.size(sym(17f))) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.raised, shape = RoundedCornerShape(14.dp)) {
-                        DropdownMenuItem(
+                        if (session) DropdownMenuItem(
                             text = { Text("Allow for this session…", style = TrekType.body, color = c.text) },
                             leadingIcon = { Icon(painterResource(R.drawable.ic_checkmark_seal), null, tint = c.text, modifier = Modifier.size(sym(15f))) },
                             onClick = {
@@ -274,10 +304,20 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
                                 }
                             },
                         )
+                        if (offersRule) DropdownMenuItem(
+                            text = { Text("Always allow…", style = TrekType.body, color = c.text) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_checkmark_shield), null, tint = c.text, modifier = Modifier.size(sym(15f))) },
+                            onClick = { menu = false; writingRule = true },
+                            modifier = Modifier.testTag("always-allow"),
+                        )
                     }
                 }
             }
         }
+        val draft = item.always_allow
+        if (writingRule && draft != null) AlwaysAllowSheet(
+            item, draft, agentName, onDismiss = { writingRule = false }, onNotice = onNotice, add = alwaysAllow,
+        )
         // Muse's own "for an hour": no screen lock, whoever holds the phone can send these.
         item.session_label?.let { label ->
             val guard = rememberTouchGuard()
@@ -310,7 +350,7 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
                 q.options.forEach { o ->
                     val on = picks[qi]?.contains(o.label) == true
                     val source = remember { MutableInteractionSource() }
-                    val shape = RoundedCornerShape(10.dp)
+                    val shape = RoundedCornerShape(Trek.corner(10f))
                     Row(
                         Modifier.fillMaxWidth().pressable(source).clip(shape)
                             .background(if (on) c.accent.copy(alpha = 0.08f) else Color.Transparent)
@@ -355,7 +395,7 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
 
 /** A radio or check, as the iPhone's 17-point symbols: the accent when picked, the muted ink when not. */
 @Composable
-private fun Choice(on: Boolean, multi: Boolean) {
+internal fun Choice(on: Boolean, multi: Boolean) {
     val c = Trek.colors
     val icon = when {
         multi && on -> R.drawable.ic_checkmark_square_fill
@@ -372,7 +412,7 @@ private fun PlanCard(item: Item, agentName: String, busy: Boolean, send: (Answer
     var all by rememberSaveable(item.id) { mutableStateOf(false) }
     var revising by rememberSaveable(item.id) { mutableStateOf(false) }
     var feedback by rememberSaveable(item.id) { mutableStateOf("") }
-    CardChrome(R.drawable.ic_checklist, "$agentName's plan", "plan-card") {
+    CardChrome(R.drawable.lucide_list_checks, "$agentName's plan", "plan-card") {
         val scroll = rememberScrollState()
         val folds = all || scroll.maxValue > 0
         Box(

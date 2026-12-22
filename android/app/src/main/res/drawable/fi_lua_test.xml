@@ -1,0 +1,24 @@
+<!-- Catppuccin Icons (Latte), MIT: android/LICENSE-Catppuccin.txt. Made by script/file-icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path
+        android:strokeColor="#FF1E66F5"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:pathData="M10.244 1.75l-8.49 8.48c-2.36 2.36 1.18 5.9 3.54 3.54L6.032 13.032M12.028 7.028L13.774 5.28M9.024 0.5l6 6M8.5 7.5H4.504"/>
+    <path
+        android:strokeColor="#FF4C4F69"
+        android:strokeWidth="0.9997"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12.874 11.037C12.874 11.472 12.522 11.824 12.087 11.824 11.652 11.824 11.299 11.472 11.299 11.037 11.299 10.601 11.652 10.249 12.087 10.249 12.522 10.249 12.874 10.601 12.874 11.037"/>
+    <path
+        android:strokeColor="#FF1E66F5"
+        android:strokeWidth="0.9997"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M11.037 8.674C9.152 8.674 7.623 10.202 7.623 12.087 7.623 13.972 9.152 15.5 11.037 15.5 12.921 15.5 14.449 13.972 14.449 12.087 14.449 10.202 12.921 8.674 11.037 8.674M14.712 7.623C14.277 7.623 13.924 7.976 13.924 8.411 13.924 8.846 14.277 9.199 14.712 9.199 15.147 9.199 15.5 8.846 15.5 8.411 15.5 7.976 15.147 7.623 14.712 7.623"/>
+</vector>

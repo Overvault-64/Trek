@@ -274,3 +274,43 @@ internal fun crashReport(): String =
         (0 until 14_000).joinToString("\n") { i ->
             "${i % 60}   Trek  0x00000001${"%08x".format(i * 2_654_435_761L % 0xFFFF_FFFFL)} __CFRUNLOOP_IS_CALLING_OUT_TO_AN_OBSERVER_CALLBACK_FUNCTION__ + ${i % 97} `crates/trek-app/src/remote/usage.rs:${i % 400}` _dispatch_main_queue_drain"
         }
+
+/** The end of a demo background task's output; it grows a little each time it's read. */
+internal object DemoTexts {
+    fun backgroundOutput(task: String, tick: Int): String = when (task) {
+        "bg-xcode" -> listOf(
+            "Test Suite 'All tests' started at 2026-10-12 14:02:11.204.",
+            "Test Suite 'FieldnotesTests.xctest' started at 2026-10-12 14:02:11.205.",
+            "Test Suite 'OfflineBannerTests' started at 2026-10-12 14:02:11.205.",
+            "Test Case '-[OfflineBannerTests testShowsWhenUnreachable]' passed (0.012 seconds).",
+            "Test Case '-[OfflineBannerTests testQueuesSends]' passed (0.031 seconds).",
+            "Test Case '-[OfflineBannerTests testFlushesInOrder]' passed (0.019 seconds).",
+            "Test Suite 'OfflineBannerTests' passed at 2026-10-12 14:02:11.270.",
+        ).joinToString("\n")
+        "bg-dev" -> (listOf(
+            "> fieldnotes-web@0.9.0 dev",
+            "> vite --port 5173",
+            "",
+            "  VITE v7.1.4  ready in 284 ms",
+            "",
+            "  ➜  Local:   http://localhost:5173/",
+            "  ➜  Proxy:   /api → http://localhost:8080",
+            "[vite] page reload src/App.tsx",
+        ) + (0 until minOf(tick, 8)).map { n -> if (n % 2 == 0) "GET /api/health 200 in ${3 + n % 3}ms" else "[vite] hmr update /src/routes/Home.tsx" })
+            .joinToString("\n")
+        else -> (listOf(
+            "[Running 'cargo test -p trek-core']",
+            "   Compiling trek-core v0.4.0 (~/code/trek/crates/trek-core)",
+            "    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.42s",
+            "     Running unittests src/lib.rs (target/debug/deps/trek_core-3f9a1c2d)",
+            "",
+            "running 214 tests",
+            "test inbox::snoozed_thread_raises_its_hand_on_approval ... ok",
+            "test inbox::snoozed_thread_raises_its_hand_on_failure ... ok",
+            "test inbox::snoozed_thread_stays_down_while_working ... ok",
+            "test limit::pause_resumes_at_reset ... ok",
+        ) + (0 until minOf(tick, 6)).map { "test store::transcript_round_trip_$it ... ok" } +
+            listOf("", "test result: ok. 214 passed; 0 failed; 0 ignored; finished in 1.84s", "[Finished running. Exit status: 0]"))
+            .joinToString("\n")
+    }
+}
