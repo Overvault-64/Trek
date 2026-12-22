@@ -11,14 +11,30 @@ struct ThreadView: View {
     var side: SideChatHost? = nil
     /// Shown as a bot's chat (`BotChatScreen`): the bot stands in the bar, over its name.
     var bot: BotSeat? = nil
+    /// Always the thread as it is, also where it's a bot's (opened from that bot's page).
+    var plain = false
     @Environment(AppModel.self) private var model
+    /// The page of the bot this thread turned out to be the chat of.
+    @State private var botPage = false
 
     var body: some View {
+        // A bot's thread opened from elsewhere (its alert, the list of threads) is that bot's
+        // chat: it gets the bot's header once the computer's bots are known.
+        let asks = bot == nil && side == nil && !plain
+        let own = asks ? model.botOwning(threadID) : nil
+        let seat = bot ?? own.map { BotSeat(link: $0.link, feed: $0.feed, botId: $0.botId, page: { botPage = true }) }
         // One identity per thread: when a thread replaces another in the path (a fork, a
         // notification), the screen is made anew, subscribes, and has its own composer: the one
         // the model keeps for the thread, with what was typed there before.
-        ThreadScreen(store: model.store(threadID), side: side, bot: bot, composer: model.composer(threadID))
+        ThreadScreen(store: model.store(threadID), side: side, bot: seat, composer: model.composer(threadID))
             .id(threadID)
+            .task(id: threadID) { if asks { model.learnBots(for: threadID) } }
+            // Its header follows the bot (at work, needing you) while it's on screen.
+            .task(id: own?.botId) { if let own { await own.feed.run(model) } }
+            .asksAgainOnConnect(model.link(for: threadID)) { if asks { model.learnBots(for: threadID) } }
+            .sheet(isPresented: $botPage) {
+                if let own { BotPageSheet(link: own.link, feed: own.feed, botId: own.botId) }
+            }
     }
 }
 

@@ -6,7 +6,6 @@ import SwiftUI
 struct BotsHome: View {
     var link: HostLink
     @Environment(AppModel.self) private var model
-    @State private var feed: BotsFeed
     @State private var open: Opened?
     /// The bot whose page is up, from a row's menu.
     @State private var paging: Opened?
@@ -24,10 +23,8 @@ struct BotsHome: View {
         var id: Self { self }
     }
 
-    init(link: HostLink) {
-        self.link = link
-        _feed = State(initialValue: BotsFeed(link: link))
-    }
+    /// The computer's bots, as every screen that shows one reads them.
+    private var feed: BotsFeed { model.botsFeed(on: link) }
 
     var body: some View {
         content

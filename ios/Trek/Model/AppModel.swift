@@ -191,6 +191,8 @@ final class AppModel {
     /// The chats with bots on other platforms opened since launch (`botChatFeed`): what didn't
     /// go stays in them after their screen is left.
     @ObservationIgnored var botChatFeeds: [String: BotChatFeed] = [:]
+    /// Each computer's list of bots, by the computer's id (`botsFeed(on:)`).
+    @ObservationIgnored var botsFeeds: [String: BotsFeed] = [:]
     /// Messages on their way from each thread's composer: until the Mac has answered, an empty
     /// composer doesn't drop the kept draft (the app may be ended before the answer comes).
     @ObservationIgnored var sending: [String: Int] = [:]
@@ -1011,6 +1013,8 @@ final class AppModel {
             qid = qualified(thread)
         }
         if let link = link(for: qid) { link.wokeAt = link.now() }
+        // A bot's alert names its thread: with the bots known, that thread opens as the bot's chat.
+        learnBots(for: qid, again: true)
         openRequest = qid
         return true
     }

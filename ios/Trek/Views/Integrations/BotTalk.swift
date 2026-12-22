@@ -353,11 +353,15 @@ struct BotTalkRowView: View {
             .overlay(shape.strokeBorder(Trek.border, lineWidth: 0.5))
     }
 
+    /// Words from another platform as they're drawn: the characters as they came, with nothing
+    /// read as marks, a link or a page.
+    static func plain(_ text: String) -> AttributedString { AttributedString(text) }
+
     /// What was written, as plain text, with the names of what was sent with it.
     private func words(_ text: String, files: [String], cut: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if !text.isEmpty {
-                Text(verbatim: cut ? text + "…" : text)
+                Text(Self.plain(cut ? text + "…" : text))
                     .font(.conversation(size: 16, relativeTo: .body))
                     .lineSpacing(3)
                     .foregroundStyle(Trek.foreground)

@@ -66,6 +66,31 @@ extension AppModel {
         }
     }
 
+    /// A computer's list of bots, one for the app's run: the Bots screen and every chat read it,
+    /// and so does a thread that may be a bot's.
+    func botsFeed(on link: HostLink) -> BotsFeed {
+        if let feed = botsFeeds[link.id], feed.link === link { return feed }
+        let feed = BotsFeed(link: link)
+        botsFeeds[link.id] = feed
+        return feed
+    }
+
+    /// The bot whose chat thread `tid` is, once its computer's bots are known: a thread opened
+    /// from an alert or from the list of threads is that bot's chat too.
+    func botOwning(_ tid: String) -> (link: HostLink, feed: BotsFeed, botId: String)? {
+        guard let link = link(for: tid), link.botChats, let feed = botsFeeds[link.id], feed.link === link,
+              let bot = feed.list?.owner(ofThread: link.bare(tid)) else { return nil }
+        return (link, feed, bot.id)
+    }
+
+    /// Thread `tid` is about to show: its computer's bots are asked for where they aren't known.
+    /// `again`: also where they are (an alert may be about a thread the list hasn't got yet).
+    func learnBots(for tid: String, again: Bool = false) {
+        guard let link = link(for: tid), link.botChats else { return }
+        let feed = botsFeed(on: link)
+        if again || feed.list == nil { feed.ask(self) }
+    }
+
     /// The chat with a bot on another platform, kept while the app runs: leaving its screen
     /// loses nothing that's on its way or didn't go.
     func botChatFeed(_ botId: String, on link: HostLink) -> BotChatFeed {

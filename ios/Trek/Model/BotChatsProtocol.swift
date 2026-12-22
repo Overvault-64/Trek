@@ -349,6 +349,14 @@ nonisolated struct BotLine: Hashable {
     }
 }
 
+extension BotsList {
+    /// The bot whose chat `thread` is, as the computer names the thread: the thread its chat
+    /// opens on, or the other one of its that needs the user or is at work.
+    func owner(ofThread thread: String) -> BotRow? {
+        bots.first { $0.threadId == thread } ?? bots.first { $0.aboutThreadId == thread }
+    }
+}
+
 /// When a bot made here runs by itself, as it's picked: the computer takes it in the words of its
 /// own schedule field, and runs it by its own clock.
 nonisolated struct BotRuns: Hashable {

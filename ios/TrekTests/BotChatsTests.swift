@@ -246,6 +246,45 @@ struct BotChatsTests {
         #expect(MessageParts.of(handover).said == handover && MessageParts.of(handover).bot == nil)
     }
 
+    // MARK: A bot's alert, and words from elsewhere
+
+    @Test func aBotsAlertOpensThatBot() throws {
+        let (model, link, backend) = paired()
+        // The alert names a thread and its computer, as every alert of a thread does.
+        let alert = try #require(URL(string: "trek://open?thread=t2&host=\(link.id)"))
+        #expect(model.openNotification(alert))
+        #expect(model.openRequest == link.qualified("t2"))
+        // The computer's bots are asked for, and the thread is then the chat of the bot it's about.
+        guard case .bots? = backend.sent.last?.message else { Issue.record("the bots weren't asked for"); return }
+        #expect(model.botOwning(link.qualified("t2")) == nil)
+        model.botsFeed(on: link).take(try fixtureBots())
+        #expect(model.botOwning(link.qualified("t2"))?.botId == "b1")
+        // So is the thread its chat opens on. Any other thread stays a thread.
+        #expect(model.botOwning(link.qualified("t1"))?.botId == "b1")
+        #expect(model.botOwning(link.qualified("t9")) == nil)
+
+        // A computer from before bots were chats: the thread opens as it always did.
+        let (older, oldLink, oldBackend) = paired(botChats: false)
+        #expect(older.openNotification(try #require(URL(string: "trek://open?thread=t2&host=\(oldLink.id)"))))
+        #expect(older.openRequest == oldLink.qualified("t2") && oldBackend.sent.isEmpty)
+    }
+
+    @Test func wordsFromAnotherPlatformStayPlainText() {
+        let said = "**Bold** _it_ [here](https://example.com) <b>x</b> https://example.com"
+        // As a row draws them: every character as it came, in one run, with no link made.
+        let drawn = BotTalkRowView.plain(said)
+        #expect(String(drawn.characters) == said)
+        #expect(drawn.runs.count == 1 && drawn.runs.allSatisfy { $0.link == nil && $0.inlinePresentationIntent == nil })
+        // They reach the row unchanged, and so does the list's line.
+        var chat = BotTranscript()
+        chat.messages = [BotMessage(id: "1-0", from: .person, name: "Ana", text: said, at: ago(3))]
+        let rows = BotTalkRows.of(chat, undelivered: [], as: "Trek on Telegram", now: tuesday, calendar: utc)
+        #expect(rows.contains { if case .message(let message, _) = $0 { message.text == said } else { false } })
+        let row = BotRow(id: "b", name: "B", platform: "telegram", state: .connected, words: "Connected", on: true,
+                         last: BotLast(text: said, at: ago(3), name: "Ana"))
+        #expect(BotLine.of(row, now: tuesday, calendar: utc).detail == "Ana: " + said)
+    }
+
     @Test func theDemoMacServesIt() throws {
         #expect(MockHost.features.contains(MacFeature.botChats.rawValue))
         #expect(DemoIntegrations.bots.contains { $0.look != nil } && DemoIntegrations.bots.contains { $0.last != nil })
@@ -396,7 +435,7 @@ struct BotChatsTests {
     }
 
     @Test func theFirstLeadTheMacListsStandsAtTheTop() {
-        let order = BotsOrder([bot("a", last: 9), bot("lead-1", lead: true), bot("asks", .needsYou), bot("lead-2", lead: true, last: 99)])
+        let order = BotsOrder([bot("a", last: 9), bot("lead-1", lead: true), bot("asks", .needsYou), bot("lead-2", last: 99, lead: true)])
         #expect(order.lead?.id == "lead-1")
         #expect(order.rest.map(\.id) == ["asks", "lead-2", "a"])
         #expect(BotsOrder([]).lead == nil && BotsOrder([]).sorted.isEmpty)

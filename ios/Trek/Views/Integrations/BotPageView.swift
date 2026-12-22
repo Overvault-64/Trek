@@ -70,7 +70,8 @@ struct BotPageSheet: View {
                 case .history: BotHistory(threads: page?.threads ?? []) { path.append(.thread($0)) }
                 case .memory: BotMemory(notes: page?.memory ?? [], name: bot?.name ?? "It")
                 case .told: BotTold(page: page, name: bot?.name ?? "It", computer: link.name)
-                case .thread(let id): ThreadView(threadID: link.qualified(id))
+                // The thread as it is: on this page it has no page of its own to open.
+                case .thread(let id): ThreadView(threadID: link.qualified(id), plain: true)
                 case .connect:
                     if let platform = bot.flatMap({ feed.list?.platform($0.platform) }) {
                         ConnectBotView(link: link, platform: platform) { feed.take($0) }
