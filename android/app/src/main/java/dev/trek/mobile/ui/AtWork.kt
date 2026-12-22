@@ -1,7 +1,9 @@
 package dev.trek.mobile.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -153,14 +160,12 @@ fun AtWorkSheet(
                 GlassCircle(R.drawable.ic_checkmark, "Done", onDismiss, Modifier.align(Alignment.CenterEnd))
             }
             if (agents.isNotEmpty()) GroupSection("Sub-agents") {
-                agents.forEachIndexed { i, s ->
-                    if (i > 0) Hairline(52.dp)
+                agents.forEach { s ->
                     AtWorkRow(s, now, if (opens(s)) { { onDismiss(); onOpen(s) } } else null)
                 }
             }
             if (earlier.isNotEmpty()) GroupSection(if (agents.isEmpty()) "Sub-agents" else "Done") {
-                earlier.forEachIndexed { i, t ->
-                    if (i > 0) Hairline(52.dp)
+                earlier.forEach { t ->
                     val s = SubAgent(t.agent, t.model_label, t.title, doneState(t), thread_id = t.id)
                     AtWorkRow(s, now) { onDismiss(); onOpen(s) }
                 }
@@ -169,8 +174,7 @@ fun AtWorkSheet(
                 "In the background",
                 footer = "Dev servers, watchers and other work ${thread.agent.name.ifEmpty { "the agent" }} left running. Stop them on the computer.",
             ) {
-                background.forEachIndexed { i, title ->
-                    if (i > 0) Hairline(52.dp)
+                background.forEach { title ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -221,30 +225,25 @@ private fun AtWorkRow(s: SubAgent, now: Long, onOpen: (() -> Unit)?) {
         Icon(
             painterResource(R.drawable.ic_chevron_right), null,
             tint = c.muted.copy(alpha = if (onOpen != null) 0.7f else 0f),
-            modifier = Modifier.padding(top = 4.dp).size(sym(12f)),
+            modifier = Modifier.align(Alignment.CenterVertically).size(sym(12f)),
         )
     }
 }
 
-/** A sub-agent's state in a tinted capsule, with its mark (the iPhone's `StatusPill`). */
+/** A sub-agent's state: its dot (a ring when it failed) and its word, in its colour (the iPhone's `StatusPill`). */
 @Composable
 private fun StatePill(state: String) {
     val c = Trek.colors
     val tint = subAgentColor(state)
-    val icon = when (state) {
-        "needs_you" -> R.drawable.ic_hand_raised_fill
-        "done" -> R.drawable.ic_checkmark
-        "failed" -> R.drawable.ic_exclamationmark_triangle_fill
-        "stopped" -> R.drawable.ic_stop_fill
-        else -> null
-    }
-    Row(
-        Modifier.clip(RoundedCornerShape(50)).background(tint.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (icon == null) Breathing(tint, Modifier.size(6.dp))
-        else Icon(painterResource(icon), null, tint = if (state == "needs_you") c.ember else tint, modifier = Modifier.size(sym(10f)))
-        Text(subAgentLabel(state), style = TrekType.caption.copy(fontWeight = FontWeight.SemiBold), color = tint, maxLines = 1)
+    // What needs you is marked in plain ember; its word takes ember's ink.
+    val mark = if (state == "needs_you") c.ember else tint
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        when (state) {
+            "running" -> Breathing(mark, Modifier.size(7.dp))
+            "failed" -> Box(Modifier.size(7.dp).border(1.5.dp, mark, CircleShape))
+            else -> Box(Modifier.size(7.dp).clip(CircleShape).background(mark))
+        }
+        Text(subAgentLabel(state), style = TrekType.footnote.copy(fontWeight = FontWeight.Medium), color = tint, maxLines = 1)
     }
 }
 
@@ -268,12 +267,26 @@ fun SubAgentAskLine(kid: ThreadSummary?, onOpen: (() -> Unit)?) {
         ) {
             AgentLogo(kid?.agent?.let { it.logo ?: it.key }.orEmpty(), 16.dp)
             // A long title gives way, not the words after it: "Sub-agent “Benchmark the scr…” is asking".
-            Row(Modifier.weight(1f, fill = false)) {
-                Text(
-                    if (name.isEmpty()) "A sub-agent" else "Sub-agent “$name", style = f, color = c.muted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                )
-                Text(if (name.isEmpty()) " is asking" else "” is asking", style = f, color = c.muted, maxLines = 1, softWrap = false)
+            // The words after it sit right after its last letter, the ellipsis's included.
+            var end by remember { mutableStateOf<Int?>(null) }
+            Layout(
+                content = {
+                    Text(
+                        if (name.isEmpty()) "A sub-agent" else "Sub-agent “$name", style = f, color = c.muted,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { end = kotlin.math.ceil(it.getLineRight(0)).toInt() },
+                    )
+                    Text(if (name.isEmpty()) " is asking" else "” is asking", style = f, color = c.muted, maxLines = 1, softWrap = false)
+                },
+                modifier = Modifier.weight(1f, fill = false),
+            ) { parts, box ->
+                val tail = parts[1].measure(box.copy(minWidth = 0))
+                val head = parts[0].measure(box.copy(minWidth = 0, maxWidth = (box.maxWidth - tail.width).coerceAtLeast(0)))
+                val x = (end ?: head.width).coerceAtMost(head.width)
+                layout(x + tail.width, maxOf(head.height, tail.height)) {
+                    head.place(0, 0)
+                    tail.place(x, 0)
+                }
             }
         }
         if (onOpen != null) Box(

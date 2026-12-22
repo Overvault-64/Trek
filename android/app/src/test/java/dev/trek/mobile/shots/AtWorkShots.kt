@@ -19,7 +19,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Who's at work for a thread, as its at-work capsule opens it: the demo's profiling thread. */
+/** Who's at work for a thread, as its at-work capsule opens it: the demo's inbox thread, as the iPhone's picture. */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = RobolectricDeviceQualifiers.Pixel7)
@@ -33,7 +33,7 @@ class AtWorkShots(private val mode: String) {
     @get:Rule val compose = createComposeRule()
 
     @Test fun sheet() {
-        val thread = DemoData(System.currentTimeMillis()).threads.first { it.id == "t-profile" }
+        val thread = DemoData(System.currentTimeMillis()).threads.first { it.id == "t-inbox" }
         if (mode == "dark") RuntimeEnvironment.setQualifiers("+night")
         compose.setContent {
             TrekTheme {

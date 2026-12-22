@@ -121,11 +121,12 @@ private fun Capsule(
 ) {
     val source = remember { MutableInteractionSource() }
     val shape = CircleShape
-    // Unavailable, a filled one is plain glass with its words muted, as iOS greys it.
-    val base = if (fill == null || !enabled) modifier.glass(shape, onCard = true)
     // A filled one is glass too, tinted: the same light from above, its shadow in its colour.
-    else modifier.shadow(5.dp, shape, ambientColor = fill.copy(alpha = 0.25f), spotColor = fill.copy(alpha = 0.45f))
-        .clip(shape).background(Brush.verticalGradient(listOf(fill.lit(0.10f), fill)))
+    // Unavailable, its tint goes grey (iOS's), its words muted.
+    val tint = fill?.let { if (enabled) it else Trek.colors.muted.copy(alpha = if (Trek.colors.dark) 0.30f else 0.32f) }
+    val base = if (tint == null) modifier.glass(shape, onCard = true)
+    else modifier.shadow(5.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = (if (enabled) tint else Color.Black).copy(alpha = if (enabled) 0.45f else 0.14f))
+        .clip(shape).background(Brush.verticalGradient(listOf(tint.lit(0.10f), tint)))
         .border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.04f))), shape)
     Row(
         base.heightIn(min = 50.dp).pressable(source)
