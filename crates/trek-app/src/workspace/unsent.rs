@@ -44,6 +44,9 @@ pub struct UnsentBook {
     noted: HashMap<String, (Option<Scope>, Unsent)>,
     /// From the last run, until a composer asks for them.
     restored: HashMap<String, Unsent>,
+    /// What the last run kept for a thread that can't be read, or can't be read itself: it goes
+    /// back as it came.
+    aside: Vec<Unsent>,
     /// By key, those being looked through (`old_drafts`): a message box gets one after that.
     pub(super) sorting: HashMap<String, Sorting>,
     /// Noted since it was last saved.
@@ -150,6 +153,9 @@ impl UnsentBook {
                 }
             }
         }
+        for m in &self.aside {
+            all.entry(m.key.clone()).or_insert_with(|| m.clone());
+        }
         all
     }
 
@@ -237,6 +243,13 @@ impl Workspace {
             vec![]
         });
         for m in kept {
+            let whose = [SWITCH_KEY, QUEUE_KEY]
+                .into_iter()
+                .find_map(|kind| m.key.strip_prefix(kind));
+            if whose.is_some_and(|id| self.thread(id).is_none() && !self.store.may_forget(id)) {
+                self.unsent.aside.push(m);
+                continue;
+            }
             // A switch the user picked waits again for the thread's next message, while it's
             // still a move (the thread may have been moved some other way since) to an agent
             // that's still on.
@@ -256,6 +269,7 @@ impl Workspace {
                 let kept = serde_json::from_str::<KeptQueue>(&m.text);
                 if kept.is_err() {
                     tracing::warn!("what waited in {id} can't be read, and is left out");
+                    self.unsent.aside.push(m.clone());
                 }
                 if let Some(kept) = kept.ok().filter(|_| self.thread(id).is_some()) {
                     let live = self.live.entry(id.to_string()).or_default();
@@ -269,6 +283,15 @@ impl Workspace {
             self.unsent.restored.insert(m.key.clone(), m.clone());
             self.unsent.noted.insert(m.key.clone(), (None, m));
         }
+    }
+
+    /// Thread `id` was deleted: what was typed for it goes too.
+    pub(super) fn forget_unsent(&mut self, id: &str) {
+        let book = &mut self.unsent;
+        book.noted.retain(|key, _| !key.ends_with(id));
+        book.restored.retain(|key, _| !key.ends_with(id));
+        book.aside.retain(|m| !m.key.ends_with(id));
+        book.dirty = true;
     }
 
     /// A switch was picked, or dropped, or a thread the user had stopped goes on: kept at the
@@ -313,6 +336,15 @@ impl Workspace {
             .strip_prefix("thread:")
             .is_some_and(|id| self.asks_for_secret(id))
         {
+            return;
+        }
+        // A message box puts away what was typed as its thread goes: not for one just deleted.
+        let gone = |id: &str| {
+            !crate::machines::is_remote(id)
+                && self.thread(id).is_none()
+                && self.store.was_deleted(id)
+        };
+        if key.strip_prefix("thread:").is_some_and(gone) {
             return;
         }
         let secrets = self.secrets_to_scrub();

@@ -1337,6 +1337,29 @@ fn a_damaged_thread_and_message_leave_the_rest_and_are_told_of_once() {
     });
 }
 
+/// Deleting a thread takes what was typed for it and not sent, from the file too.
+#[test]
+fn a_deleted_threads_unsent_message_goes_with_it() {
+    run(async |cx| {
+        let run_ = Run::new("deleted-unsent");
+        let trek = run_.launch(cx, |_| {});
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.type_text(cx, "badger, not sent");
+        cx.run_until_parked();
+        assert!(trek.update(cx, |ws, _| ws.save_unsent()));
+        let kept = |trek: &Trek, cx: &TestAppContext| {
+            let all = trek.read(cx, |ws, _| ws.store.unsent_messages().unwrap());
+            all.iter().any(|m| m.text.contains("badger"))
+        };
+        assert!(kept(&trek, cx));
+        trek.update(cx, |ws, cx| ws.delete_thread(&id, cx));
+        cx.run_until_parked();
+        trek.update(cx, |ws, _| ws.save_unsent());
+        assert!(!kept(&trek, cx));
+    });
+}
+
 /// The pictures Trek saved for a thread go with it, unless another thread shows them too. One the
 /// user attached from a folder of their own is never touched.
 #[test]

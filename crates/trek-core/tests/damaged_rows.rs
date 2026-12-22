@@ -127,6 +127,30 @@ fn what_came_with_a_thread_from_another_computer_stays_known() {
     assert_eq!(s.machine_start("b").unwrap(), Some(String::new()));
 }
 
+#[test]
+fn an_unsent_message_that_cant_be_read_isnt_lost_to_the_next_save() {
+    let disk = Disk::new();
+    let s = disk.store();
+    let unsent = |key: &str| Unsent {
+        key: key.into(),
+        text: "half".into(),
+        images: vec![],
+    };
+    s.save_unsent_messages(&[unsent("thread:a"), unsent("thread:b")])
+        .unwrap();
+    disk.damage(
+        "UPDATE unsent_messages SET images = x'ff' WHERE key = ?1",
+        "thread:a",
+    );
+    let read = s.unsent_messages().unwrap_or_default();
+    s.save_unsent_messages(&read).unwrap();
+    assert_eq!(disk.count("SELECT COUNT(*) FROM unsent_messages"), 2);
+    assert_eq!(read, [unsent("thread:b")]);
+    // And the next message typed there is saved.
+    s.save_unsent_messages(&[unsent("thread:a")]).unwrap();
+    assert_eq!(s.unsent_messages().unwrap(), [unsent("thread:a")]);
+}
+
 /// What a person deletes is gone, all of it, and stays gone: what's saved for it late goes too.
 #[test]
 fn a_deleted_thread_leaves_nothing_of_itself() {

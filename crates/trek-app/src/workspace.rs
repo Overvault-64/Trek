@@ -11027,6 +11027,7 @@ impl Workspace {
             self.index_for_search(cx); // Its search entries go.
         }
         for t in &threads {
+            self.forget_unsent(&t.id);
             self.ide_chat.forget(&t.id);
             self.side_chat.forget(&t.id);
         }

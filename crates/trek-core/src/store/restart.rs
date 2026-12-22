@@ -178,7 +178,7 @@ impl Store {
             .collect())
     }
 
-    /// Keep exactly these messages in progress.
+    /// Keep exactly these messages in progress, and any here that can't be read.
     pub fn save_unsent_messages<'a>(
         &self,
         messages: impl IntoIterator<Item = &'a Unsent>,
@@ -195,10 +195,13 @@ impl Store {
             .collect();
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
-            tx.execute("DELETE FROM unsent_messages", [])?;
+            tx.execute(
+                "DELETE FROM unsent_messages WHERE typeof(key) = 'text' AND typeof(text) = 'text' AND typeof(images) = 'text'",
+                [],
+            )?;
             for (key, text, images) in &rows {
                 tx.execute(
-                    "INSERT INTO unsent_messages (key, text, images) VALUES (?1, ?2, ?3)",
+                    "INSERT OR REPLACE INTO unsent_messages (key, text, images) VALUES (?1, ?2, ?3)",
                     params![key, text, images],
                 )?;
             }
