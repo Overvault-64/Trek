@@ -338,7 +338,7 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
                 }
                 TrekField(
                     typed[qi].orEmpty(), { typed[qi] = it },
-                    if (q.options.isEmpty()) "Your answer" else "Or type an answer",
+                    if (q.secret) "Type a secret answer" else "Or type an answer",
                     Modifier.testTag("answer-$qi"),
                     secret = q.secret, maxLines = if (q.secret) 1 else 4,
                 )
@@ -393,7 +393,7 @@ private fun PlanCard(item: Item, agentName: String, busy: Boolean, send: (Answer
             EmberButton(
                 "Approve and start",
                 { if (guard.obscured) onNotice(OBSCURED) else send(AnswerResponse.Plan(true, null)) },
-                Modifier.weight(1f).watchObscured(guard).testTag("approve-plan"), enabled = !busy,
+                Modifier.weight(1f).watchObscured(guard).testTag("approve-plan"), enabled = !busy, short = "Approve",
             )
         }
     }

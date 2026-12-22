@@ -37,6 +37,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
     private var made = 0
+    private val cards = DemoCardPlay(::append, ::replace) { tid, ms, step -> later(tid, ms, step) }
     private var vizRunning = false
 
     override fun start() {
@@ -53,6 +54,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
                 // Sub-agents' threads aren't listed: they come as unlisted rows, as a computer sends them.
                 val (unlisted, listed) = data.threads.partition { it.parent_id != null }
                 deliver(ServerMessage.Snapshot(listed, data.projects, data.agents, unlisted))
+                cards.start()
             }
         }
     }
@@ -130,6 +132,10 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             ack(m.threadId)
         }
         is ClientMessage.NewThread -> newThread(m)
+        is ClientMessage.CardActionRequest -> {
+            cards.act(m)
+            ack(m.threadId)
+        }
         is ClientMessage.Answer -> answerRequest(m)
         is ClientMessage.Usage -> reads.usage()
         is ClientMessage.Search -> reads.search(m.query)
@@ -416,6 +422,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ADDRESS = "demo"
         val FEATURES = listOf(
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
+            "card_actions",
         )
 
         private val BETTER_TITLES = mapOf(
