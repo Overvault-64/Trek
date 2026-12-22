@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.Alignment
@@ -130,7 +131,14 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     for ((p, owner, who) in pending) {
-                        RequestCard(p, who, host?.sessionApprovals, answer = { r -> model.answer(owner, p.request_id.orEmpty(), r) }, onNotice = model::notice)
+                        // Keyed by request: a card's state (busy, a tap under way) never passes to the next one.
+                        key(owner, p.id) {
+                            RequestCard(
+                                p, who, host?.sessionApprovals,
+                                answer = { r, done -> model.answerLater(owner, p.request_id.orEmpty(), r, done) },
+                                onNotice = model::notice,
+                            )
+                        }
                     }
                 }
             }
@@ -162,14 +170,18 @@ fun TranscriptItem(item: Item) {
     }
 }
 
-private fun requestLine(item: Item): String = when (item.kind) {
+internal fun requestLine(item: Item): String = when (item.kind) {
     "approval" -> "${item.title ?: "Request"}: ${when (item.state) {
         "allowed" -> "allowed"
         "allowed_for_session" -> "allowed for the session"
         "denied" -> "denied"
         else -> "resolved"
     }}"
-    "question" -> "Question: " + (item.answers?.joinToString("; ") { it.answer } ?: "resolved")
+    "question" -> {
+        // A secret answer (a password, a key) is never shown again.
+        val secret = item.questions.orEmpty().filter { it.secret }.map { it.question }.toSet()
+        "Question: " + (item.answers?.joinToString("; ") { if (it.question in secret) "••••••" else it.answer } ?: "resolved")
+    }
     else -> "Plan: " + when (item.state) {
         "approved" -> "approved"
         "rejected" -> "sent back"

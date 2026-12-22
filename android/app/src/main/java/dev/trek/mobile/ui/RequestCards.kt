@@ -1,5 +1,11 @@
 package dev.trek.mobile.ui
 
+import android.view.WindowManager
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import kotlinx.coroutines.delay
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -106,18 +112,28 @@ object ApprovalWords {
     fun offersSession(item: Item, macAllows: Boolean?) = macAllows != false && item.asked_by == null && item.session_label == null
 }
 
+/** How long a card's buttons ignore taps after it appears. */
+const val ARM_MS = 500L
+
 /** A pending request's card, whichever kind. `answer` returns the computer's refusal, or null. */
 @Composable
-fun RequestCard(item: Item, agentName: String, sessionAllowed: Boolean?, answer: suspend (AnswerResponse) -> String?, onNotice: (String) -> Unit) {
-    val scope = rememberCoroutineScope()
+fun RequestCard(
+    item: Item, agentName: String, sessionAllowed: Boolean?,
+    /** Sends the answer; `done` comes back with the computer's refusal, or null. It outlives the card. */
+    answer: (AnswerResponse, done: (String?) -> Unit) -> Unit,
+    onNotice: (String) -> Unit,
+) {
     var busy by remember(item.id) { mutableStateOf(false) }
+    // A tap meant for the card before mustn't land on this one: its buttons wait a moment.
+    var armed by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(item.id) {
+        delay(ARM_MS)
+        armed = true
+    }
     val send: (AnswerResponse) -> Unit = { r ->
-        if (!busy) {
+        if (!busy && armed) {
             busy = true
-            scope.launch {
-                answer(r)?.let(onNotice)
-                busy = false
-            }
+            answer(r) { busy = false }
         }
     }
     when (item.kind) {
@@ -194,10 +210,14 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
             QuietButton("Deny", { send(AnswerResponse.Approval("deny", read = false)) }, Modifier.weight(1f).testTag("deny"))
             val allowLabel = if (item.session_label == null) "Allow" else "Allow once"
             // A destructive-looking command gets no visual push towards Allow.
+            val guard = rememberTouchGuard()
+            val allow = {
+                if (guard.obscured) onNotice(OBSCURED) else if (!locked) send(AnswerResponse.Approval("allow", read))
+            }
             if (warning == null) {
-                EmberButton(allowLabel, { send(AnswerResponse.Approval("allow", read)) }, Modifier.weight(1f).testTag("allow"), enabled = !busy && !locked)
+                EmberButton(allowLabel, allow, Modifier.weight(1f).watchObscured(guard).testTag("allow"), enabled = !busy && !locked)
             } else {
-                QuietButton(allowLabel, { if (!locked) send(AnswerResponse.Approval("allow", read)) }, Modifier.weight(1f).testTag("allow"))
+                QuietButton(allowLabel, allow, Modifier.weight(1f).watchObscured(guard).testTag("allow"))
             }
             if (ApprovalWords.offersSession(item, sessionAllowed)) {
                 Box {
@@ -243,6 +263,14 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
         val value = own.ifEmpty { chosen.joinToString(", ") }
         if (value.isEmpty()) null else QA(q.question, value)
     }
+    // A secret is being typed: no screenshots, and a blank preview in Recents, while the card is up.
+    if (questions.any { it.secret }) {
+        val activity = LocalContext.current as? android.app.Activity
+        DisposableEffect(activity) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        }
+    }
     CardChrome(Icons.AutoMirrored.Outlined.HelpOutline, "$agentName has a question", "question-card") {
         questions.forEachIndexed { qi, q ->
             Text(q.question, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), color = c.text)
@@ -276,6 +304,7 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
                 typed[qi].orEmpty(), { typed[qi] = it }, Modifier.fillMaxWidth().testTag("answer-$qi"),
                 placeholder = { Text(if (q.options.isEmpty()) "Your answer" else "Or type an answer") },
                 visualTransformation = if (q.secret) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = if (q.secret) KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false) else KeyboardOptions.Default,
             )
         }
         EmberButton("Answer", { send(AnswerResponse.Questions(answers)) }, Modifier.fillMaxWidth().testTag("send-answer"), enabled = !busy && answers.size == questions.size && questions.isNotEmpty())

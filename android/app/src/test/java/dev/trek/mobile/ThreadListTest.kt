@@ -126,4 +126,33 @@ class ThreadListTest {
         val s = MarkdownParser.inline("Run `cargo test` and **then** see [docs](https://example.com)", androidx.compose.ui.text.SpanStyle(), androidx.compose.ui.text.SpanStyle())
         assertEquals("Run cargo test and then see docs", s.text)
     }
+
+    private fun it(id: String, seq: Long, text: String = id) = Item(id = id, seq = seq, kind = "assistant", text = text)
+
+    @Test fun anOlderCopyOfAnItemNeverUndoesANewerOne() {
+        val s = ThreadStore().upsert(it("i1", 5, "allow?")).upsert(it("i1", 7, "allowed"))
+        assertEquals("allowed", s.upsert(it("i1", 6, "allow?")).items.single().text)
+        assertEquals("again", s.upsert(it("i1", 7, "again")).items.single().text)
+    }
+
+    @Test fun aResetKeepsItemsSentAfterIt() {
+        // An approval (seq 12) came after the reply was made (seq 10), and before it was applied.
+        val held = ThreadStore().transcript(true, listOf(it("i1", 1)), 1, false).upsert(it("r9", 12, "Run tests?"))
+        val s = held.transcript(true, listOf(it("i1", 1), it("i2", 10)), 10, false)
+        assertEquals(listOf("i1", "i2", "r9"), s.items.map { x -> x.id })
+        // What the reply had is kept; nothing older than it survives a reset.
+        val stale = ThreadStore().transcript(true, listOf(it("old", 3)), 3, false)
+        assertEquals(listOf("i2"), stale.transcript(true, listOf(it("i2", 10)), 10, false).items.map { x -> x.id })
+    }
+
+    @Test fun aSecretAnswerIsMaskedInTheTranscript() {
+        val q = Item(
+            id = "r1", seq = 3, kind = "question", state = "answered",
+            questions = listOf(dev.trek.mobile.proto.Question(question = "API key?", secret = true), dev.trek.mobile.proto.Question(question = "Region?")),
+            answers = listOf(dev.trek.mobile.proto.QA("API key?", "correct-horse"), dev.trek.mobile.proto.QA("Region?", "eu")),
+        )
+        val line = dev.trek.mobile.ui.requestLine(q)
+        assertFalse(line, line.contains("correct-horse"))
+        assertTrue(line, line.contains("eu"))
+    }
 }

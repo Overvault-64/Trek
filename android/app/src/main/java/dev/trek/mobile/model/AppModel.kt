@@ -20,8 +20,10 @@ import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.ClientMessage
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -103,8 +105,9 @@ class AppModel(
     val messageListeners = java.util.concurrent.CopyOnWriteArrayList<(hostId: String, ServerMessage) -> Unit>()
 
     /** Short messages for the screen in front ("Not sent", the computer's refusal). */
-    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val notices: SharedFlow<String> = _notices
+    // Held until a screen shows them: one that comes while no screen listens isn't lost.
+    private val _notices = Channel<String>(16, BufferOverflow.DROP_OLDEST)
+    val notices: Flow<String> = _notices.receiveAsFlow()
 
     private val open = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<ThreadUi>>()
 
@@ -168,10 +171,8 @@ class AppModel(
         val conn = connections[hostId] ?: return
         scope.launch {
             try {
-                val reply = conn.request(ClientMessage.Subscribe(threadId, afterSeq = afterSeq, limit = 200), timeoutMs = 20_000)
-                if (reply is ServerMessage.Transcript) {
-                    flow.update { it.copy(store = it.store.transcript(reply.reset, reply.items, reply.seq, reply.more), error = null) }
-                }
+                // The reply is applied where every message is, in arrival order (`received`).
+                conn.request(ClientMessage.Subscribe(threadId, afterSeq = afterSeq, limit = 200), timeoutMs = 20_000)
             } catch (e: RequestFailed) {
                 if (!flow.value.store.loaded) flow.update { it.copy(error = e.message) }
             }
@@ -193,8 +194,20 @@ class AppModel(
         }
     }
 
+    /**
+     * Answers in the app's own scope, so a refusal still shows when the screen has gone meanwhile.
+     * `done` gets the refusal, or null.
+     */
+    fun answerLater(key: String, requestId: String, response: AnswerResponse, done: (String?) -> Unit) {
+        scope.launch {
+            val refused = answer(key, requestId, response)
+            refused?.let(::notice)
+            done(refused)
+        }
+    }
+
     fun notice(text: String) {
-        _notices.tryEmit(text)
+        _notices.trySend(text)
     }
 
     private fun split(key: String): Pair<String, String>? {
@@ -311,7 +324,7 @@ class AppModel(
             }
             // Rewound, or this phone fell behind: subscribe afresh, whole.
             is ServerMessage.TranscriptReset -> open["$hostId:${m.threadId}"]?.let { subscribe("$hostId:${m.threadId}", it, afterSeq = null) }
-            // A reply nobody waited for any more (it came late): still the newest transcript.
+            // A `subscribe` reply, in the order it came.
             is ServerMessage.Transcript -> open["$hostId:${m.threadId}"]?.update {
                 it.copy(store = it.store.transcript(m.reset, m.items, m.seq, m.more), error = null)
             }

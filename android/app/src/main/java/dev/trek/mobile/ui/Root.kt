@@ -33,7 +33,7 @@ fun TrekRoot(model: AppModel) {
         Screen.Home -> if (ui.loaded && ui.hosts.isEmpty()) {
             WelcomeScreen(onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) })
         } else {
-            HomeScreen(ui, onSettings = { push(Screen.Settings) }, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake)
+            HomeScreen(ui, model.notices, onSettings = { push(Screen.Settings) }, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake)
         }
         Screen.Scan -> ScanScreen(
             onLink = { model.offer(it); pop() },

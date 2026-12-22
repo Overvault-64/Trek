@@ -14,17 +14,24 @@ data class ThreadStore(
     val more: Boolean = false,
     val loaded: Boolean = false,
 ) {
-    /** A `transcript` reply: `reset` replaces everything; otherwise its items continue what's here. */
+    /**
+     * A `transcript` reply: `reset` replaces everything up to its `seq`; otherwise its items continue
+     * what's here. Items already held that are newer than the reply (sent after it was made) stay.
+     */
     fun transcript(reset: Boolean, items: List<Item>, seq: Long, more: Boolean): ThreadStore {
-        val base = if (reset) ThreadStore() else this
-        var s = base
+        var s = if (reset) ThreadStore() else this
         for (i in items) s = s.upsert(i)
+        if (reset) for (newer in this.items.filter { it.seq > seq }) s = s.upsert(newer)
         return s.copy(seq = maxOf(seq, s.seq), more = if (reset) more else this.more, loaded = true)
     }
 
-    /** An `item`: a new id is appended, a known one replaced where it stands. */
+    /**
+     * An `item`: a new id is appended, a known one replaced where it stands, unless what's held is
+     * newer (a higher `seq`): an older copy never undoes a later change.
+     */
     fun upsert(item: Item): ThreadStore {
         val i = items.indexOfFirst { it.id == item.id }
+        if (i >= 0 && items[i].seq > item.seq) return this
         val next = if (i >= 0) items.toMutableList().also { it[i] = item } else items + item
         return copy(items = next, seq = maxOf(seq, item.seq))
     }

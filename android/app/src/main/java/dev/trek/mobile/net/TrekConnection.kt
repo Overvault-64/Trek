@@ -392,7 +392,14 @@ class TrekConnection(
             }
             else -> Unit
         }
-        message.re?.let { re -> waiting.remove(re)?.let { it.complete(message); return } }
+        message.re?.let { re ->
+            waiting.remove(re)?.let {
+                it.complete(message)
+                // A transcript is also handed on here, in the order it came, so items sent after it
+                // are never applied before it: whoever waited needn't apply it.
+                if (message !is ServerMessage.Transcript) return
+            }
+        }
         listener.onMessage(message)
     }
 
