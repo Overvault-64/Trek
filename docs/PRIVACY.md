@@ -38,7 +38,7 @@ In `telemetry/` in Trek's data folder:
 
 | File | What |
 | --- | --- |
-| `state.json` | The answer, the answer about usage totals which list of them a yes was to and which list was last asked about, the install id, the days `app_opened` and `setup` last went, the version that last ran, and the counts and token totals not sent yet. |
+| `state.json` | The answer, the answer about usage totals, which list of them a yes was to and which list was last asked about, the install id, the days `app_opened` and `setup` last went, the version that last ran, and the counts and token totals not sent yet. |
 | `queue.json` | Events waiting to be sent (at most 500; each is dropped after 5 failed tries or a week). |
 | `last-sent.json` | The last request, exactly as it was sent, for Settings › Privacy. |
 | `posthog.toml` | Only if you put one there (see above). |
