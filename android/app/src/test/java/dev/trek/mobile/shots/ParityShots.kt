@@ -73,7 +73,7 @@ class ParityShots(private val name: String, private val mode: String) {
 
         private val states: Map<String, State> = mapOf(
             "bars-basecamp" to State(Tab.Basecamp, shows = "folded-tab", act = { onNodeWithTag("basecamp").performTouchInput { swipeUp() } }),
-            "bars-settings" to State(Tab.Settings, shows = "folded-tab", act = { onNodeWithTag("settings-list").performTouchInput { swipeUp() } }),
+            "bars-settings" to State(Tab.Settings, shows = "folded-tab", act = { onNodeWithTag("form-list").performTouchInput { swipeUp() } }),
             "bars-search" to State(Tab.Search, shows = "folded-tab", act = {
                 onNodeWithTag("search-field").performTextInput("rate")
                 repeat(4) { Thread.sleep(150); mainClock.advanceTimeBy(250) }
