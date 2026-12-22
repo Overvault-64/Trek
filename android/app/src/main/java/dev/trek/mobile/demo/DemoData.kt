@@ -25,8 +25,6 @@ import java.time.ZoneId
  * shows (ios/Trek/Demo/MockHost.swift, its seeding), all invented. Times are relative to `now`.
  */
 internal class DemoData(val now: Long) {
-    val host = "Sam’s MacBook Pro"
-
     val projects = listOf(
         project("p-trek", "trek", 272, "main"),
         project("p-api", "trek-api", 175, "main"),

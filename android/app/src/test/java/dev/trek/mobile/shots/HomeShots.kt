@@ -16,8 +16,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import dev.trek.mobile.demo.DemoHost
+import dev.trek.mobile.demo.DemoStage
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.ThreadGrouping
+import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.Sealer
 import dev.trek.mobile.ui.TrekRoot
@@ -95,6 +98,21 @@ class HomeShots(private val name: String, private val mode: String) {
                 onNodeWithText("Delete…").performClick()
             },
             "list-menu" to { onNodeWithTag("list-menu").performClick() },
+            "list-empty" to {},
+            "list-quiet" to {},
+            "list-two-machines" to {},
+            "list-connecting" to {},
+            "list-offline" to {},
+            "list-refused" to {},
+            "list-identity" to {},
+        )
+
+        /** The banner over the list, by how the demo's connection stands. */
+        private val connections: Map<String, ConnectionState> get() = mapOf(
+            "list-connecting" to ConnectionState.Searching("Looking for ${DemoHost.NAME} on this Wi-Fi…"),
+            "list-offline" to ConnectionState.Searching("This Wi-Fi may not let devices see each other. Trying Tailscale…", waiting = true),
+            "list-refused" to ConnectionState.Unauthorized("This computer no longer knows this phone. Pair again to carry on."),
+            "list-identity" to ConnectionState.IdentityChanged("B138-0087", "7F21-C4D0"),
         )
     }
 
@@ -125,11 +143,13 @@ class HomeShots(private val name: String, private val mode: String) {
             ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("trek", Context.MODE_PRIVATE)
                 .edit().putString("threadGrouping", ThreadGrouping.STATUS.name).commit()
         }
+        val stage = when (name) { "list-empty" -> DemoStage.EMPTY; "list-quiet" -> DemoStage.QUIET; else -> DemoStage.BUSY }
         val model = AppModel(
             PairingStore(File(Files.createTempDirectory("trek").toFile(), "p.bin"), Plain), OkHttpClient(), scope, "shots", { "Phone" },
-        ).also { it.startDemo() }
+        ).also { it.startDemo(stage, second = name == "list-two-machines") }
         compose.setContent { TrekTheme { TrekRoot(model) } }
-        compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
+        compose.waitUntil(10_000) { model.ui.value.run { hosts.all { h -> h.connected && (stage == DemoStage.EMPTY || threads.any { it.hostId == h.hostId }) } } }
+        connections[name]?.let(model::setDemoState)
         settle(6)
         states.getValue(name)(compose)
         settle(5)
