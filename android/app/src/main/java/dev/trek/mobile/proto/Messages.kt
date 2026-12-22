@@ -139,7 +139,7 @@ sealed interface ClientMessage {
     }
 }
 
-private inline fun obj(type: String, id: String?, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): String =
+internal inline fun obj(type: String, id: String?, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): String =
     buildJsonObject {
         put("type", type)
         id?.let { put("id", it) }
@@ -201,22 +201,22 @@ sealed interface ServerMessage {
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
                     "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
-                    else -> Unknown(type, re)
+                    else -> decodeHome(type, re, o) ?: Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }
         }
     }
 }
 
-private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
 private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
 private fun JsonObject.strings(key: String): List<String> =
     (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
 
-private inline fun <reified T> JsonObject.decode(key: String): T? =
+internal inline fun <reified T> JsonObject.decode(key: String): T? =
     this[key]?.let { wireJson.decodeFromJsonElement<T>(it) }
 
 /** A list read element by element: one that doesn't decode is left out, not the whole message. */
-private inline fun <reified T> JsonObject.each(key: String): List<T> =
+internal inline fun <reified T> JsonObject.each(key: String): List<T> =
     (this[key] as? JsonArray)?.mapNotNull { e: JsonElement -> runCatching { wireJson.decodeFromJsonElement<T>(e) }.getOrNull() }.orEmpty()
