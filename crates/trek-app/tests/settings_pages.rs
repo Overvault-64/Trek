@@ -244,10 +244,12 @@ fn lines_stand_apart(trek: &Trek, cx: &mut TestAppContext, place: &str) {
             .collect()
     });
     lines.sort_by(f32::total_cmp);
+    // A border with nothing inside it is painted in strips, each with the whole one's bounds.
+    lines.dedup();
     assert!(lines.len() > 2, "{place}: the rows' lines are on show");
     for pair in lines.windows(2) {
         let gap = pair[1] - pair[0];
-        assert!(gap > 3., "{place}: two lines {gap} apart, at {pair:?}");
+        assert!(gap > 3., "{place}: two lines {gap} apart, of {lines:?}");
     }
 }
 
