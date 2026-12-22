@@ -71,7 +71,9 @@ class ScreenShots(private val name: String, private val mode: String) {
          */
         private val drawn: Map<String, Map<String, String>> = buildMap {
             for (look in listOf("console", "journal", "alpenglow")) for (on in listOf("page", "thread", "threads")) {
-                put("appearance-look-$look-$on", mapOf(AppearanceKey.TREK_THEME to look))
+                // Alpenglow's own art comes with it from a Mac that has it on, as in the iPhone's pictures.
+                val art = if (look == "alpenglow") mapOf(AppearanceKey.BACKGROUND to "builtin:paintings/matterhorn") else emptyMap()
+                put("appearance-look-$look-$on", mapOf(AppearanceKey.TREK_THEME to look) + art)
             }
             if (System.getenv("TREK_SHOTS") == "all") {
                 for (size in listOf("small", "medium", "xLarge", "xxLarge")) for (on in listOf("thread", "threads")) {

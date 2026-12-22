@@ -13,8 +13,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.LaunchedEffect
 import dev.trek.mobile.phone.PhoneHost
-import dev.trek.mobile.model.ArtStyle
-import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.ui.theme.Trek
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -167,15 +165,11 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                         }
                     }
                 }
-                // Art edge to edge goes on under the bar, as on the iPhone.
-                val ground = when (tab) { Tab.Threads -> ArtSurface.THREAD_LIST; Tab.Basecamp, Tab.Notes -> ArtSurface.PANE; else -> null }
-                if (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL) {
-                    // The tabs' own lists fade out under the bars, and Send feedback does; the other
-                    // pages opened over a tab go on under them. All of those stand on the lists' ground.
-                    val page = pages.getValue(tab).stack.lastOrNull()
-                    if (page == null || (page as? Screen.Place)?.route == Places.FEEDBACK) {
-                        BottomFade(TabBarRoom + NewThreadRoom, if (tab == Tab.Settings || page != null) Trek.colors.sidebar else Trek.colors.window)
-                    }
+                // The tabs' own lists fade out under the bars, over art too, and Send feedback does; the
+                // other pages opened over a tab go on under them. All of those stand on the lists' ground.
+                val page = pages.getValue(tab).stack.lastOrNull()
+                if (page == null || (page as? Screen.Place)?.route == Places.FEEDBACK) {
+                    BottomFade(TabBarRoom + NewThreadRoom, if (tab == Tab.Settings || page != null) Trek.colors.sidebar else Trek.colors.window)
                 }
                 TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
                 NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
