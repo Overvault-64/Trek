@@ -48,7 +48,7 @@ trek-brand = { path = "../trek-brand" }
 trek-job = { path = "../trek-job" }
 trek-format = { path = "../trek-format" }
 trek-dictate = { path = "../trek-dictate" }
-# The composer's predicted next message: the prompt, the on-device and local models that write it.
+# The composer's prediction: the conversation's words, the prompt, the on-device and local models.
 trek-predict = { path = "../trek-predict" }
 trek-updater = { path = "../trek-updater" }
 trek-line-breakdown = { path = "../trek-line-breakdown" }

@@ -859,7 +859,7 @@ fn a_question_cards_mic_takes_trek_dictation_into_the_card() {
         assert!(
             so_far
                 .iter()
-                .any(|s| s.contains(r#""state":"listening","text":"population growth""#)),
+                .any(|s| s.contains(r#""state":"listening","text":"Population growth""#)),
             "{so_far:?}"
         );
         // The mic again: the take settles, and its words go to the page to keep.
@@ -870,7 +870,7 @@ fn a_question_cards_mic_takes_trek_dictation_into_the_card() {
         cx.run_until_parked();
         let last = heard(&log).last().cloned().unwrap();
         assert!(
-            last.contains(r#""state":"done","text":"population growth times gamma""#),
+            last.contains(r#""state":"done","text":"Population growth times gamma.""#),
             "{last}"
         );
         assert!(!dictation.mic_open(), "the mic is let go");

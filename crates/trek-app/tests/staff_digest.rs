@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use trek_app::workspace::bots::NewTrekBot;
 use trek_app::workspace::staff_digest::Options;
 use trek_core::bots::{Platform, fake};
-use trek_core::staff::bus::{self, LEAD_ROLE, MARKETING, Member, Request, Stage};
+use trek_core::staff::bus::{self, DIGEST, LEAD_ROLE, Member, Request, Stage};
 use trek_core::staff::digest::{Pick, Source};
 use trek_core::staff::trail::Kind;
 use trek_core::store::now_ms;
@@ -128,12 +128,7 @@ fn set_up(trek: &Trek, cx: &mut TestAppContext) -> Set {
         ws.digest_stand_in(Arc::new(move |s, t, a| answers.answer(s, t, a)), cx);
         (maple, scout)
     });
-    members(
-        trek,
-        cx,
-        &maple,
-        &[(&maple, LEAD_ROLE), (&scout, MARKETING)],
-    );
+    members(trek, cx, &maple, &[(&maple, LEAD_ROLE), (&scout, DIGEST)]);
     trek.update(cx, |ws, cx| {
         for (s, id) in [
             (Source::GitHub, "marlow/kite"),
@@ -457,7 +452,7 @@ fn without_a_reader_nothing_is_read() {
             &trek,
             cx,
             &s.maple,
-            &[(&s.maple, LEAD_ROLE), (&s.scout, "PR")],
+            &[(&s.maple, LEAD_ROLE), (&s.scout, "Writing")],
         );
         last(&trek, cx, 2 * DAY);
         trek.update(cx, |ws, cx| ws.digest_tick(cx));
@@ -465,14 +460,14 @@ fn without_a_reader_nothing_is_read() {
         assert!(
             trek.read(cx, |ws, _| ws.digest_cant())
                 .unwrap()
-                .contains(MARKETING)
+                .contains(DIGEST)
         );
         // Its Replies off: no answer could come back, so nothing goes.
         members(
             &trek,
             cx,
             &s.maple,
-            &[(&s.maple, LEAD_ROLE), (&s.scout, MARKETING)],
+            &[(&s.maple, LEAD_ROLE), (&s.scout, DIGEST)],
         );
         trek.update(cx, |ws, cx| {
             let b = ws.bots.bots.iter_mut().find(|b| b.id == s.scout).unwrap();

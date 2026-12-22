@@ -44,6 +44,7 @@ pub use self::live::*;
 mod live {
     use super::logic::{MICROPHONE_PAGE, Problem, SPEECH_PAGE};
     use super::{hints, local, winrt};
+    use crate::names::Names;
     use crate::{Access, Heard, Progress};
     use async_channel::Sender;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -211,7 +212,7 @@ mod live {
 
     /// The take: it takes the recording `ensure_permission` opened (or opens one, failing as
     /// `Heard::Failed`), so it never waits here.
-    pub fn start(heard: Sender<Heard>) -> Result<Dictation, String> {
+    pub fn start(heard: Sender<Heard>, _: Arc<Names>) -> Result<Dictation, String> {
         match engine() {
             Engine::None => Err(why_not()),
             Engine::Local => local::claim(heard).map(Dictation::Local),
@@ -224,6 +225,13 @@ mod live {
                     open: true,
                 })
             }
+        }
+    }
+
+    /// The speech model loaded, where it's on disk: never a download.
+    pub fn warm() {
+        if matches!(engine(), Engine::Local) {
+            local::warm();
         }
     }
 

@@ -18,8 +18,15 @@ use std::time::Duration;
 const GRACE: Duration = Duration::from_millis(100);
 
 type Contents = Option<ClipboardItem>;
-type Waiters = Arc<Mutex<Vec<oneshot::Sender<Contents>>>>;
-type Then = Box<dyn FnOnce() + Send>;
+
+/// What waits for one read to end. The read holds it too, so nothing here is lost when a read of
+/// something newer takes its place.
+#[derive(Default)]
+struct Waiting {
+    callers: Vec<oneshot::Sender<Contents>>,
+    /// What waits for the clipboard itself ([`ClipboardReads::after`]).
+    then: Vec<Box<dyn FnOnce() + Send>>,
+}
 
 /// What [`App::read_clipboard`](crate::App::read_clipboard) found.
 pub enum ClipboardRead {
@@ -47,15 +54,12 @@ impl Default for ClipboardReads {
 
 struct UnderWay {
     stamp: u64,
-    waiters: Waiters,
-    /// What waits for the clipboard itself ([`ClipboardReads::after`]).
-    then: Vec<Then>,
+    waiting: Arc<Mutex<Waiting>>,
 }
 
 impl ClipboardReads {
-    /// What `read` gives, run on another thread. `stamp` is the clipboard's change count: asked
-    /// again while a read of the same contents is under way, this waits for that one and starts
-    /// none (a held ⌘V).
+    /// What `read` gives, run on another thread. `stamp` says which contents: asked again while a
+    /// read with the same one is under way, this waits for that one and starts none (a held ⌘V).
     pub fn read(
         &self,
         stamp: u64,
@@ -67,24 +71,26 @@ impl ClipboardReads {
             let mut under_way = self.under_way.lock();
             match under_way.as_ref().filter(|r| r.stamp == stamp) {
                 Some(same) => {
-                    same.waiters.lock().push(tx);
+                    same.waiting.lock().callers.push(tx);
                     None
                 }
                 None => {
-                    let waiters = Waiters::new(Mutex::new(vec![tx]));
+                    let waiting = Arc::new(Mutex::new(Waiting {
+                        callers: vec![tx],
+                        then: vec![],
+                    }));
                     *under_way = Some(UnderWay {
                         stamp,
-                        waiters: waiters.clone(),
-                        then: vec![],
+                        waiting: waiting.clone(),
                     });
-                    Some(waiters)
+                    Some(waiting)
                 }
             }
         };
-        if let Some(waiters) = started {
+        if let Some(waiting) = started {
             let mut finish = Finish {
                 reads: self.clone(),
-                waiters,
+                waiting,
                 contents: None,
             };
             let (done, answered) = mpsc::channel::<()>();
@@ -116,9 +122,9 @@ impl ClipboardReads {
     /// Do `work`, now or once the read under way has ended, on its thread. For a write on Windows,
     /// where the clipboard is closed to others while it's read.
     pub fn after(&self, work: impl FnOnce() + Send + 'static) {
-        let mut under_way = self.under_way.lock();
-        match under_way.as_mut() {
-            Some(read) => read.then.push(Box::new(work)),
+        let under_way = self.under_way.lock();
+        match under_way.as_ref() {
+            Some(read) => read.waiting.lock().then.push(Box::new(work)),
             None => {
                 drop(under_way);
                 work();
@@ -130,24 +136,21 @@ impl ClipboardReads {
 /// Ends a read as it's dropped: with its contents, or without if it panicked or never started.
 struct Finish {
     reads: ClipboardReads,
-    waiters: Waiters,
+    waiting: Arc<Mutex<Waiting>>,
     contents: Option<Contents>,
 }
 
 impl Drop for Finish {
     fn drop(&mut self) {
-        let mut then = vec![];
-        {
-            let mut under_way = self.reads.under_way.lock();
-            if let Some(read) = under_way.take_if(|r| Arc::ptr_eq(&r.waiters, &self.waiters)) {
-                then = read.then;
-            }
-        }
-        // Nobody joins from here on.
-        let waiters = std::mem::take(&mut *self.waiters.lock());
+        self.reads
+            .under_way
+            .lock()
+            .take_if(|r| Arc::ptr_eq(&r.waiting, &self.waiting));
+        // Nothing joins from here on.
+        let Waiting { callers, then } = std::mem::take(&mut *self.waiting.lock());
         if let Some(contents) = self.contents.take() {
-            for waiter in waiters {
-                let _ = waiter.send(contents.clone());
+            for caller in callers {
+                let _ = caller.send(contents.clone());
             }
         }
         for work in then {
@@ -233,6 +236,27 @@ mod tests {
             Ok("after"),
             "at once, with none under way"
         );
+    }
+
+    /// A read of something newer takes the slow one's place, and what waited for that is still done.
+    #[gpui::test]
+    async fn a_newer_read_loses_no_copy(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let mut reads = ClipboardReads::default();
+        let (answer, asked) = mpsc::channel::<()>();
+        let slow = reads.read(1, &cx.background_executor, move || {
+            let _ = asked.recv();
+            text("slow")
+        });
+        let (copied, copies) = mpsc::channel();
+        reads.after(move || copied.send("copied").unwrap());
+        reads.grace = Duration::from_secs(60);
+        let newer = reads.read(2, &cx.background_executor, || text("new"));
+        assert_eq!(newer.await, Ok(text("new")));
+        assert!(copies.try_recv().is_err());
+        answer.send(()).unwrap();
+        assert_eq!(slow.await, Ok(text("slow")));
+        assert_eq!(copies.recv(), Ok("copied"));
     }
 
     #[gpui::test]

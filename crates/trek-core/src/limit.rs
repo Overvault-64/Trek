@@ -225,11 +225,16 @@ impl Pause {
     /// Whether a usage reading asked for at `asked` is news of this limit: asked for after it was
     /// hit, and, where resumes met the limit again though a reading showed room, a while after.
     pub fn outdated_by(&self, asked: i64) -> bool {
+        asked > self.news_from()
+    }
+
+    /// Only a usage reading asked for after this is news of the limit (`outdated_by`).
+    pub fn news_from(&self) -> i64 {
         let wait = match self.tries {
             0 => 0,
             n => late_retry(n - 1),
         };
-        asked > self.since + wait
+        self.since + wait
     }
 
     /// What goes out at the resume, in order: what was queued (what agents sent as one message,

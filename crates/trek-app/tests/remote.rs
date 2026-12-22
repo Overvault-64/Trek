@@ -2130,6 +2130,7 @@ fn links_between_threads_open_on_the_phone_with_how_they_re_doing() {
                 agent,
                 state,
                 open,
+                interrupted: false,
             },
         ] = &starter[..]
         else {

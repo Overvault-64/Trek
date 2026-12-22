@@ -238,7 +238,7 @@ fn every_page_fits_beside_a_docked_tool() {
 fn staff_fits_beside_a_docked_tool() {
     run(async |cx| {
         let trek = open(cx);
-        let ids = ["Maple", "Quill", "Wren"].map(|name| bot(&trek, cx, name, "Ground worker"));
+        let ids = ["Maple", "Quill", "Wren"].map(|name| bot(&trek, cx, name, "Everyday tasks"));
         let scout = trek.update(cx, |ws, cx| {
             ws.bots_stand_in(Platform::GrokBot, fake::GrokBot::new().arc());
             let hook = "https://api2.cursor.sh/automations/webhook/abc";
@@ -266,7 +266,7 @@ fn staff_fits_beside_a_docked_tool() {
         let members = (ids.iter().chain([&scout]))
             .map(|id| Member {
                 bot: id.clone(),
-                role: "Ground worker".into(),
+                role: "Everyday tasks".into(),
             })
             .collect();
         trek.update(cx, |ws, cx| ws.staff_set(&ids[0], members, cx))

@@ -101,8 +101,8 @@ settings-general-follow-up = Messages sent while an agent works
 settings-general-follow-up-note = Steer slips your message in at the agent's next step. Queue holds it until the turn ends. ⌥↩ sends a message the other way.
 settings-general-steer = Steer
 settings-general-queue = Queue
-settings-general-predict = Predict my next message
-settings-general-predict-what = Grey text in the prompt guesses what you'll write next, from the thread's last few messages. Tab takes it, { $word } takes a word, Esc puts it away.
+settings-general-predict = Predict what I'm typing
+settings-general-predict-what = Grey text in the prompt finishes the word you're typing, or adds the next few words when the thread's last few messages have them, and shows only when it's likely right. Tab takes it, { $word } takes a word, Esc puts it away.
 settings-general-predict-on-device = Apple's on-device model writes it, so nothing leaves { -this-computer } and it costs nothing.
 settings-general-predict-local = { $model } writes it, served by { $server } on { -this-computer }, so nothing leaves it.
 settings-general-predict-remote = { $model } writes it, served by { $server } at { $at }. That isn't { -this-computer }: with this on, the thread's last few messages and what you type are sent to { $at }.
@@ -174,7 +174,7 @@ settings-general-delete-all = Delete all Trek data
 settings-general-delete-all-note = Threads, settings, notes, keys, pairings, logs and everything else Trek keeps on this computer, then Trek quits. Your projects and their files stay. It lists what goes and what stays before anything is deleted.
 settings-general-delete-all-button = Delete all Trek data…
 
-## Why the next-message prediction is off (General › Predict my next message)
+## Why the prediction is off (General › Predict what I'm typing)
 
 predict-why-looking = Looking for Apple's on-device model.
 predict-why-off = Apple Intelligence is off: turn it on in System Settings › Apple Intelligence & Siri.

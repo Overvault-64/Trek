@@ -2266,7 +2266,8 @@ impl ArtifactState {
                 Phase::Asking | Phase::Preparing => core::dictation_event("asking", "", None),
                 Phase::Listening => core::dictation_event("listening", &self.voice.interim, None),
                 Phase::Finishing => core::dictation_event("finishing", &self.voice.interim, None),
-                Phase::Idle => String::new(),
+                // A page has no message to send.
+                Phase::Idle | Phase::Sending => String::new(),
             }
         };
         if !script.is_empty() {
@@ -2312,7 +2313,7 @@ impl ArtifactState {
                     return false;
                 }
                 let (heard, results) = async_channel::unbounded();
-                match allowed.and_then(|()| crate::dictate::start(heard)) {
+                match allowed.and_then(|()| crate::dictate::start(heard, Default::default())) {
                     Ok(d) => {
                         let live = d.live();
                         s.dictation = Some(d);

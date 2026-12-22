@@ -241,6 +241,7 @@ impl Workspace {
             None => format!("Usage limit reached: {}", thread.title),
         };
         let unknown = pause.resets_at.is_none();
+        let news_from = pause.news_from();
         self.mutate_thread(id, cx, |t| {
             t.paused = Some(pause);
             t.run_state = RunState::Idle;
@@ -250,7 +251,7 @@ impl Workspace {
         if let Some(l) = self.live.get_mut(id) {
             l.revision += 1;
         }
-        self.note_account_limited(&thread, &scope, resets_at);
+        self.note_account_limited(&thread, &scope, resets_at, news_from);
         // The agent's usage windows may say when it resets: ask them now rather than in minutes.
         // Read whether or not the Usage card shows it.
         if let (true, Some(account)) = (unknown, &thread.account) {
@@ -569,6 +570,11 @@ impl Workspace {
         }
     }
 
+    /// Whether a usage reading of `account` of `agent` asked for after `asked` is in already.
+    pub(super) fn read_since(&self, agent: &AgentId, account: Option<&str>, asked: i64) -> bool {
+        (self.limits_read_at.get(&login_key(agent, account))).is_some_and(|at| *at > asked)
+    }
+
     /// The usage of `account` of `agent` came in, asked for at `asked`: it's the newest word on
     /// the limits it covers, over what the threads paused at them were told when they stopped.
     pub fn limits_read(
@@ -585,6 +591,9 @@ impl Workspace {
         else {
             return;
         };
+        if self.read_since(agent, account, asked) {
+            return;
+        }
         self.limits_read_at.insert(login_key(agent, account), asked);
         // A limit that named no window: the reading may show which one it was.
         let now = self.now();
@@ -603,6 +612,7 @@ impl Workspace {
             })
             .collect();
         for (id, scope) in named {
+            self.name_account_limit(agent, account, &scope);
             self.update_pause(&id, cx, |p| p.scope = scope);
         }
         self.lift_reset_early(agent, account, &limits, asked, cx);
@@ -983,7 +993,8 @@ impl Workspace {
                     )
                 });
                 let read = status.is_some();
-                if let Some(s) = status {
+                let newest = !this.read_since(&t.agent, t.account.as_deref(), asked);
+                if let Some(s) = status.filter(|_| newest) {
                     this.set_status_on(&t.agent, t.account.as_deref(), s);
                 }
                 match still {

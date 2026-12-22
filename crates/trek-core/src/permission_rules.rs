@@ -200,6 +200,10 @@ pub struct Call {
     /// cmd.exe runs the command line (Trek's own agent on a PC without Git Bash), so it's read as
     /// cmd.exe reads it: `d^el x` runs `del` there.
     pub in_cmd: bool,
+    /// A command the agent didn't send whole as one: `target` is what it said about it (a
+    /// description, a path), or leaves its arguments out. Rules read it all the same; nobody
+    /// is told it's the command.
+    pub described: bool,
 }
 
 impl Call {
@@ -209,6 +213,7 @@ impl Call {
             target: line.into(),
             tool: tool.to_string(),
             in_cmd: false,
+            described: false,
         }
     }
 
@@ -226,6 +231,7 @@ impl Call {
             target: path.into(),
             tool: tool.to_string(),
             in_cmd: false,
+            described: false,
         }
     }
 
@@ -235,6 +241,7 @@ impl Call {
             target: address.into(),
             tool: tool.to_string(),
             in_cmd: false,
+            described: false,
         }
     }
 
@@ -244,6 +251,7 @@ impl Call {
             target: String::new(),
             tool: name.to_string(),
             in_cmd: false,
+            described: false,
         }
     }
 }

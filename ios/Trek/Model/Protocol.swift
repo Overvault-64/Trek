@@ -647,6 +647,7 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         var removed: Int? = nil
         var requestId: String? = nil
         var state: String? = nil
+        var interrupted: Bool? = nil
         var questions: [Question]? = nil
         var answers: [QuestionAnswer]? = nil
         var markdown: String? = nil
@@ -706,7 +707,8 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         case "handoff": body = .handoff(from: r.from ?? "", to: r.to ?? "")
         case "thread_link":
             body = .threadLink(ThreadLink(link: r.link ?? .startedBy, threadId: r.threadId ?? "", title: r.title ?? "",
-                                          agent: r.agent, state: r.state.flatMap(LinkedThreadState.init(rawValue:)),
+                                          agent: r.agent,
+                                          state: r.interrupted == true ? .interrupted : r.state.flatMap(LinkedThreadState.init(rawValue:)),
                                           open: r.open ?? true))
         case "changes":
             let files = r.files ?? []

@@ -488,6 +488,7 @@ mod tests {
                 kind: RuleKind::Edit,
                 tool: "Write".into(),
                 in_cmd: false,
+                described: false,
                 target: dir.join(path).display().to_string(),
             };
             decide(&files(), &call, None)

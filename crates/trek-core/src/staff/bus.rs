@@ -61,11 +61,32 @@ pub const ALL: &str = "*";
 /// A run of another bot's words this long isn't a coincidence.
 const RUN: usize = 7;
 
-/// The lead's role, and those the owner can give the others.
+/// The lead's role.
 pub const LEAD_ROLE: &str = "Chief of staff";
-pub const ROLES: &[&str] = &[MARKETING, "PR", "Ground worker"];
+/// Roles for the others, and only ones to start from: the owner can name one as they like ([`role_named`]), and the last is what a
+/// bot with none of its own gets.
+pub const ROLES: &[&str] = &[DIGEST, "Writing", "Research", "Everyday tasks"];
 /// Who reads the product digest, and whose answers hold drafts of posts.
-pub const MARKETING: &str = "Marketing & R&D";
+pub const DIGEST: &str = "Product digest";
+/// What that role was called before: a staff from then goes on as it was.
+const DIGEST_BEFORE: &str = "Marketing & R&D";
+/// How long a role is, at most.
+const LONGEST_ROLE: usize = 40;
+
+/// Whether a bot with `role` reads the product digest.
+pub fn reads_digest(role: &str) -> bool {
+    [DIGEST, DIGEST_BEFORE].contains(&role)
+}
+
+/// The role the owner typed: on one line, and never the lead's, which goes with leading.
+pub fn role_named(typed: &str) -> Option<String> {
+    let typed = clean(typed);
+    let one: Vec<&str> = typed.split_whitespace().collect();
+    let role: String = one.join(" ").chars().take(LONGEST_ROLE).collect();
+    let role = role.trim_end();
+    (!role.is_empty() && !role.eq_ignore_ascii_case(LEAD_ROLE)).then(|| role.to_string())
+}
+
 /// Who "leads" a digest: Trek itself, which is no bot.
 pub const TREK: &str = "trek";
 /// Digests kept among the requests, so they don't push the owner's own out.
@@ -108,7 +129,7 @@ pub struct Staff {
     /// The product digest: what it reads, when, and what it has told.
     #[serde(default)]
     pub digest: Digest,
-    /// Posts the marketing lead proposed, for the owner, oldest first.
+    /// Posts the digest's reader proposed, for the owner, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drafts: Vec<Draft>,
 }
@@ -457,10 +478,10 @@ impl Staff {
     // ---------- the product digest, and drafts ----------
 
     /// Who reads the digest: the first on the staff with that role, who isn't the lead.
-    pub fn marketing(&self) -> Option<&str> {
+    pub fn digest_reader(&self) -> Option<&str> {
         self.members
             .iter()
-            .find(|m| m.role == MARKETING && self.lead.as_ref() != Some(&m.bot))
+            .find(|m| reads_digest(&m.role) && self.lead.as_ref() != Some(&m.bot))
             .map(|m| m.bot.as_str())
     }
 
@@ -471,7 +492,7 @@ impl Staff {
             .find(|r| r.digest.is_some() && r.open())
     }
 
-    /// Hand `written` to the marketing lead: a request of Trek's own with that one task. Its id,
+    /// Hand `written` to the digest's reader: a request of Trek's own with that one task. Its id,
     /// and the task's.
     pub fn send_digest(
         &mut self,
@@ -484,8 +505,8 @@ impl Staff {
         if self.digest_open().is_some() {
             return Err("The last digest is still with them.".into());
         }
-        let Some(to) = self.marketing().map(String::from) else {
-            return Err(format!("Nobody on the staff has the role {MARKETING}."));
+        let Some(to) = self.digest_reader().map(String::from) else {
+            return Err(format!("Nobody on the staff has the role {DIGEST}."));
         };
         let (id, task) = (new_id("r"), new_id("t"));
         let allowed = self.digest.unasked.as_ref() == Some(&to);
@@ -553,7 +574,7 @@ impl Staff {
         now: i64,
     ) -> (usize, usize) {
         let (mut new, mut left) = (0, 0);
-        if self.role(bot) != Some(MARKETING) {
+        if !self.role(bot).is_some_and(reads_digest) {
             return (new, left);
         }
         for d in drafts::found(answer, bot, request, now) {
@@ -1010,14 +1031,14 @@ pub fn task_brief(lead: &str, text: &str, care: Option<&str>) -> String {
 /// What one of Trek's own bots is told of a digest.
 pub fn digest_brief(text: &str) -> String {
     format!(
-        "You have the role {MARKETING} on the owner's staff. Trek made this digest by itself: the owner didn't write it. Work within your own access, as always; what you write when you finish is for the owner.\n\n{text}"
+        "You read the product digest on the owner's staff. Trek made this one by itself: the owner didn't write it. Work within your own access, as always; what you write when you finish is for the owner.\n\n{text}"
     )
 }
 
-/// What the marketing lead is told with every other task: how a post it proposes comes back.
+/// What the digest's reader is told with every other task: how a post it proposes comes back.
 pub fn drafts_note(role: Option<&str>) -> String {
     match role {
-        Some(MARKETING) => format!("\n\n{}", drafts::HOW),
+        Some(role) if reads_digest(role) => format!("\n\n{}", drafts::HOW),
         _ => String::new(),
     }
 }
@@ -1405,6 +1426,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_role_is_the_owners_to_name_and_the_old_ones_still_work() {
+        assert_eq!(
+            role_named("  Customer \n support ").as_deref(),
+            Some("Customer support")
+        );
+        assert_eq!(role_named(&"x".repeat(90)).unwrap().len(), LONGEST_ROLE);
+        for no in ["", " \n ", "chief of staff"] {
+            assert_eq!(role_named(no), None, "{no:?}");
+        }
+        // A staff saved before the roles had these names.
+        let s: Staff = serde_json::from_value(serde_json::json!({
+            "lead": "maple",
+            "members": [
+                { "bot": "maple", "role": LEAD_ROLE },
+                { "bot": "wren", "role": "PR" },
+                { "bot": "quill", "role": "Marketing & R&D" },
+                { "bot": "juniper", "role": "Ground worker" },
+            ],
+        }))
+        .unwrap();
+        assert_eq!(s.digest_reader(), Some("quill"));
+        assert_eq!(s.role("wren"), Some("PR"));
+        assert!(drafts_note(s.role("quill")).contains("<draft"));
+        assert!(drafts_note(s.role("juniper")).is_empty());
+    }
+
+    #[test]
     fn a_removed_bots_threads_count_for_the_day() {
         let mut s = Staff::default();
         s.went("2026-12-16", vec!["a".into()]);
@@ -1421,7 +1469,7 @@ mod tests {
             members: ["maple", "quill", "wren", "grok"]
                 .map(|b| Member {
                     bot: b.into(),
-                    role: "PR".into(),
+                    role: "Writing".into(),
                 })
                 .to_vec(),
             ..Default::default()
@@ -1472,7 +1520,7 @@ mod tests {
 
     fn digested(unasked: bool) -> (Staff, String, String) {
         let (mut s, _) = staff();
-        s.members[2].role = MARKETING.into();
+        s.members[2].role = DIGEST.into();
         s.digest.unasked = unasked.then(|| "wren".into());
         let w = digest::Written {
             text: "> a review".into(),
@@ -1485,7 +1533,7 @@ mod tests {
     }
 
     #[test]
-    fn a_digest_goes_to_the_marketing_lead_and_ends_with_its_answer() {
+    fn a_digest_goes_to_its_reader_and_ends_with_its_answer() {
         let (mut s, r, t) = digested(false);
         let q = s.request(&r).unwrap();
         assert_eq!((q.lead.as_str(), q.tasks[0].to.as_str()), (TREK, "wren"));
@@ -1526,8 +1574,8 @@ mod tests {
         assert!(s.settle(&r, str::to_string));
         for m in &mut s.members {
             m.role = match m.bot.as_str() {
-                "quill" => MARKETING.into(),
-                "wren" => "PR".into(),
+                "quill" => DIGEST.into(),
+                "wren" => "Writing".into(),
                 _ => m.role.clone(),
             };
         }
@@ -1539,7 +1587,7 @@ mod tests {
     #[test]
     fn many_digests_leave_the_owners_requests() {
         let (mut s, mine) = staff();
-        s.members[2].role = MARKETING.into();
+        s.members[2].role = DIGEST.into();
         for i in 0..80 {
             let (r, t) = s.send_digest(Default::default(), i).unwrap();
             s.failed(&r, &t, "no", i);
@@ -1555,18 +1603,18 @@ mod tests {
         let (mut s, _) = staff();
         assert!(s.send_digest(Default::default(), 1).is_err());
         // The lead only reads and reports: it isn't the one.
-        s.members[0].role = MARKETING.into();
-        assert_eq!(s.marketing(), None);
-        s.members[1].role = MARKETING.into();
-        assert_eq!(s.marketing(), Some("quill"));
+        s.members[0].role = DIGEST.into();
+        assert_eq!(s.digest_reader(), None);
+        s.members[1].role = DIGEST.into();
+        assert_eq!(s.digest_reader(), Some("quill"));
         s.paused = true;
         assert!(s.send_digest(Default::default(), 1).is_err());
     }
 
     #[test]
-    fn only_the_marketing_leads_drafts_are_kept_and_not_without_end() {
+    fn only_the_digest_readers_drafts_are_kept_and_not_without_end() {
         let (mut s, r) = staff();
-        s.members[2].role = MARKETING.into();
+        s.members[2].role = DIGEST.into();
         let one = "<draft for=\"X\">Hi</draft>";
         assert_eq!(s.take_drafts("quill", &r, one, 1), (0, 0));
         assert_eq!(s.take_drafts("wren", &r, one, 1), (1, 0));

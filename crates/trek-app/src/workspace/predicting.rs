@@ -1,4 +1,4 @@
-//! Which model writes the composer's predicted next message (`trek_predict`), whether one can
+//! Which model writes the composer's prediction (`trek_predict`), whether one can
 //! run on this computer, and what a thread gives it to go on.
 //!
 //! In order: Apple's on-device model where it runs (a Mac with Apple Intelligence on), else a

@@ -961,7 +961,7 @@ fn new_mail_is_read_only_where_the_bot_has_the_mailbox() {
         let wren = make(&trek, cx, "Wren");
         let members = [&bot, &wren].map(|id| Member {
             bot: id.clone(),
-            role: "PR".into(),
+            role: "Writing".into(),
         });
         trek.update(cx, |ws, cx| ws.staff_set(&bot, members.to_vec(), cx))
             .expect("a staff");

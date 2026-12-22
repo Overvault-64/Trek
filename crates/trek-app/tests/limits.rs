@@ -1828,6 +1828,16 @@ fn a_limit_that_resets_early_takes_new_work_and_offers_resume() {
         });
         assert!(pause(&trek, cx, &id).is_some_and(|p| !p.cleared));
         assert!(refusal(&trek, cx, &id).is_some());
+        // Nor one that a newer reading overtook.
+        read_usage(&trek, cx, &[("5-hour limit", "5h", 100., DAY)]);
+        trek.update(cx, |ws, cx| {
+            let now = ws.now();
+            let said = usage(now, &[("5-hour limit", "5h", 2., DAY)]).unwrap();
+            ws.agent_status.insert(mock().key(), said);
+            ws.limits_read(&mock(), None, now - 1, cx);
+        });
+        assert!(pause(&trek, cx, &id).is_some_and(|p| !p.cleared));
+        assert!(refusal(&trek, cx, &id).is_some());
         // Nor does room in another window, or in a model's own.
         read_usage(
             &trek,

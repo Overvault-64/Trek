@@ -1,6 +1,6 @@
 //! The product digest's work (`trek_core::staff::digest`, docs/product-digest-and-events.md): on
 //! its schedule, or when the owner makes one, Trek reads the sources that are on through the
-//! connections the user already has, writes the digest and hands it to the marketing lead as a
+//! connections the user already has, writes the digest and hands it to the digest's reader as a
 //! task over the staff's bus (`super::bot_staff`).
 //!
 //! The reading is Trek's own: no agent has a part in it, and every call is one of
@@ -21,7 +21,7 @@ use trek_core::bots::Platform;
 use trek_core::bots::events;
 use trek_core::bots::schedule::Schedule;
 use trek_core::settings::McpServerConfig;
-use trek_core::staff::bus::MARKETING;
+use trek_core::staff::bus::DIGEST;
 use trek_core::staff::digest::{self, PAGE, Pick, Reading, Report, Source};
 use trek_core::staff::drafts::Draft;
 use trek_core::staff::redact::Redactor;
@@ -451,9 +451,9 @@ impl Workspace {
         if staff.paused {
             return Some("Staff is paused.".into());
         }
-        let Some(to) = staff.marketing().and_then(|b| self.bot(b)) else {
+        let Some(to) = staff.digest_reader().and_then(|b| self.bot(b)) else {
             return Some(format!(
-                "Give a bot on the staff the role {MARKETING} to get it. The lead can't have it."
+                "Give a bot on the staff the role {DIGEST} to get it. The lead can't have it."
             ));
         };
         if to.platform == Platform::GrokBot && to.replies.is_none() {
@@ -552,7 +552,7 @@ impl Workspace {
         if self.staff_shut(cx) {
             return;
         }
-        let to = self.staff().marketing().map(String::from);
+        let to = self.staff().digest_reader().map(String::from);
         let to = to.filter(|_| unasked);
         if self.digest().unasked == to {
             return;
@@ -755,7 +755,7 @@ impl Workspace {
         let (text, undo) = (written.text.clone(), written.undo.clone());
         match staff.send_digest(written, now) {
             Ok((request, task)) => {
-                let to = self.staff().marketing().unwrap_or_default().to_string();
+                let to = self.staff().digest_reader().unwrap_or_default().to_string();
                 // One save, with what it told.
                 self.staff_save();
                 self.staff_log(Entry {
@@ -791,7 +791,7 @@ impl Workspace {
 
     // ---------- drafts ----------
 
-    /// Drafts of posts in an answer of the marketing lead's go to the owner.
+    /// Drafts of posts in an answer of the digest's reader's go to the owner.
     pub(super) fn staff_take_drafts(
         &mut self,
         bot: &str,
@@ -846,7 +846,7 @@ impl Workspace {
     /// answered with two posts.
     #[cfg(feature = "shots")]
     pub fn digest_demo(&mut self, drafts: bool, cx: &mut Context<Self>) -> Result<(), String> {
-        use trek_core::staff::bus::Member;
+        use trek_core::staff::bus::{self, Member};
         let scout = (self.bots.bots.iter().find(|b| b.name == "Scout"))
             .map(|b| b.id.clone())
             .ok_or("run `bots staff demo` first")?;
@@ -857,9 +857,9 @@ impl Workspace {
             .ok_or("run `bots staff demo` first")?;
         let members = (self.staff().members.iter().cloned())
             .map(|m| Member {
-                role: match m.role == MARKETING || m.bot == scout {
-                    true if m.bot == scout => MARKETING.into(),
-                    true => "PR".into(),
+                role: match bus::reads_digest(&m.role) || m.bot == scout {
+                    true if m.bot == scout => DIGEST.into(),
+                    true => "Writing".into(),
                     false => m.role,
                 },
                 bot: m.bot,

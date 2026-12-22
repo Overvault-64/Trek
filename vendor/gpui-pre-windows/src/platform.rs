@@ -924,13 +924,12 @@ impl Platform for WindowsPlatform {
     }
 
     /// Trek: off the main thread. Windows asks the app that copied something for it only now
-    /// (delayed rendering), and waits for as long as that app takes.
+    /// (delayed rendering), and waits for as long as that app takes. The clipboard is open all that
+    /// while, so its contents can't change: a second read joins the first, whatever the sequence
+    /// number says (it goes up as the app hands its data over).
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
-        self.clipboard_reads.read(
-            clipboard_stamp(),
-            &self.background_executor,
-            read_from_clipboard,
-        )
+        self.clipboard_reads
+            .read(0, &self.background_executor, read_from_clipboard)
     }
 
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {

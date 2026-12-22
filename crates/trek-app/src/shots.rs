@@ -3695,39 +3695,34 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
         return Ok(());
     }
     if verb == "predict" {
-        // The composer's predicted next message. This app looks for no model until asked:
-        // `predict stand-in [text]` answers with `text` as the next message (and finishes a
-        // sentence being typed with " and show me the result"), `predict device` asks Apple's
-        // on-device model as an installed Trek does, `predict off` neither. `predict server
+        // The composer's prediction. This app looks for no model until asked: `predict stand-in
+        // [ending]` finishes the word being typed with `ending` ("ing" unless given) and goes on
+        // " and show me the result", as a model does (only the word's end is kept), `predict
+        // device` asks Apple's on-device model as an installed Trek does, `predict off` neither. `predict server
         // <provider> <url> <model>…` stages a model server (`ollama`, `lmstudio`) answering at
         // `url` with those models, the scripted model answering in its place, so Settings can
         // be seen naming a server that isn't this computer. `predict shows <text>` and
         // `predict wrote <text>` check the grey text and the prompt's own.
         let (sub, rest) = arg.split_once(' ').unwrap_or((arg, ""));
         let rest = rest.trim();
-        let scripted = |next: String| {
+        let scripted = |ending: String| {
             trek_predict::Scripted::new(move |asked| {
-                Some(
-                    match asked
-                        .prompt
-                        .rsplit_once("Unfinished message: ")
-                        .and_then(|(_, typed)| typed.strip_suffix("\nFinished message:"))
-                    {
-                        Some(typed) => format!("{typed} and show me the result"),
-                        None => next.clone(),
-                    },
-                )
+                let typed = asked
+                    .prompt
+                    .rsplit_once("Unfinished message: ")
+                    .and_then(|(_, typed)| typed.strip_suffix("\nFinished message:"))?;
+                Some(format!("{typed}{ending} and show me the result"))
             })
         };
-        let example = "can you show me two more options like the first one?".to_string();
+        let example = "ing".to_string();
         match sub {
             "stand-in" => {
-                let next = if rest.is_empty() {
+                let ending = if rest.is_empty() {
                     example
                 } else {
                     rest.to_string()
                 };
-                let model = scripted(next);
+                let model = scripted(ending);
                 ws.update(cx, |ws, cx| {
                     ws.predicting.stand_in = Some(std::sync::Arc::new(model));
                     cx.notify();
@@ -3798,14 +3793,14 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                     } else {
                         composer.text(cx)
                     };
-                    // A command's words carry no space before or after them, and a sentence's
-                    // rest starts with one.
+                    // A command's words carry no space before or after them, and neither does
+                    // the end of a word.
                     anyhow::ensure!(is.trim() == rest, "predict {sub} {rest:?}: it's {is:?}");
                     Ok(())
                 })??;
             }
             _ => anyhow::bail!(
-                "predict stand-in [text]|device|server <provider> <url> <model>…|off|shows <text>|wrote <text>"
+                "predict stand-in [ending]|device|server <provider> <url> <model>…|off|shows <text>|wrote <text>"
             ),
         }
         cx.refresh_windows();

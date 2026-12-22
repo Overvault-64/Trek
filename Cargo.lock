@@ -10755,6 +10755,7 @@ dependencies = [
  "objc2-avf-audio",
  "objc2-foundation 0.3.2",
  "objc2-speech",
+ "serde_json",
  "sha2 0.11.3",
  "tracing",
  "trek-words",

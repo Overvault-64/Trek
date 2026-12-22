@@ -64,7 +64,7 @@ pub mod staff_digest;
 pub(crate) mod study;
 pub mod sub_agents;
 pub mod switching;
-mod turn_changes;
+pub(crate) mod turn_changes;
 pub mod unsent;
 pub mod usage;
 mod verification;
@@ -2677,7 +2677,7 @@ pub struct Workspace {
     pub pending_compose: Option<(String, String, Vec<PathBuf>)>,
     /// Offer Trek's scripted mock agent (`TREK_MOCK_AGENT=1`, and in tests).
     pub mock_agent: bool,
-    /// The models that can write the composer's predicted next message (`predicting`).
+    /// The models that can write the composer's prediction (`predicting`).
     pub predicting: predicting::Predicting,
     /// Tests: run once as the next turn ends, before its end checkpoint: what the agent changes
     /// over a turn, without an agent that changes files.
@@ -2765,8 +2765,9 @@ pub struct Workspace {
     pub delegations: HashMap<String, orchestrate::Delegation>,
     /// Sub-agents' reports for parents that haven't heard them yet (kept in the store too).
     wakes: HashMap<String, Vec<trek_core::orchestrate::Report>>,
-    /// Reports for parents whose own turn the last quit cut off: the user picks those threads
-    /// up, and the reports go out once a turn of theirs has ended (kept in the store too).
+    /// Reports that wait for the user: for parents whose own turn the last quit cut off, and news
+    /// of threads for one woken as often as Trek allows since the user last wrote there. They go
+    /// out once a turn of the user's has ended there (kept in the store too).
     parked: HashMap<String, Vec<trek_core::orchestrate::Report>>,
     /// Parents about to be woken: reports that come in meanwhile go in the same message.
     gathering: HashMap<String, Task<()>>,
@@ -2774,8 +2775,9 @@ pub struct Workspace {
     /// `wait`), by that thread's id.
     thread_waiters: HashMap<String, Vec<async_channel::Sender<crate::ipc::Reply>>>,
     /// Threads an agent started whose current work it waits to hear about (`start_thread` with
-    /// `notify`, and each `send_to_thread` since): their turn's end wakes it (`lineage`).
-    awaited: HashSet<String>,
+    /// `notify`, and each `send_to_thread` since): their turn's end wakes it (`lineage`). With the
+    /// state it was last told of short of that, so it isn't told twice. Kept in the store too.
+    awaited: HashMap<String, Option<String>>,
     /// The orchestration key of the pre-warmed draft session (`warm`), until it has a thread.
     warm_ipc: Option<String>,
     /// The thread the main window's draft last became as it was sent: the terminal dock hands
@@ -3288,7 +3290,7 @@ impl Workspace {
             parked: HashMap::new(),
             gathering: HashMap::new(),
             thread_waiters: HashMap::new(),
-            awaited: HashSet::new(),
+            awaited: HashMap::new(),
             warm_ipc: None,
             draft_became: None,
             draft_machine_unfiled: None,
@@ -3319,6 +3321,7 @@ impl Workspace {
         // Sub-agents' reports that hadn't reached their parents: they're delivered now. Not while
         // another Trek has the data folder: they may well be on their way there.
         if alone {
+            this.restore_awaited();
             this.restore_wakes(&closed, cx);
             this.load_interrupted(cx);
         }
@@ -3663,7 +3666,8 @@ impl Workspace {
     /// Whether the user is looking at `thread`: it's in the frontmost Trek window, or (when no
     /// Trek window is frontmost) in any of them.
     pub fn viewing(&self, thread: &str, active: Option<AnyWindowHandle>) -> bool {
-        let in_main = self.main_window.is_some() && self.in_main(thread);
+        let in_main =
+            self.main_window.is_some() && (self.in_main(thread) || self.bot_chat_shows(thread));
         viewing(
             in_main,
             self.thread_windows.get(thread).copied(),
@@ -6774,6 +6778,7 @@ impl Workspace {
         if let Some(item) = started {
             self.review_turn_started(&id, &item, cx);
         }
+        self.awaited_goes_on(&id, cx);
         self.mutate_thread(&id, cx, |t| {
             t.run_state = RunState::Working;
             t.settled_at = None;
@@ -6791,7 +6796,7 @@ impl Workspace {
             if (self.thread(&id))
                 .is_some_and(|t| t.notify_starter && t.started_by.as_ref() == Some(&from.thread))
             {
-                self.awaited.insert(id.clone());
+                self.await_thread(&id);
             }
             self.keep_agents_queue();
         }
@@ -7469,10 +7474,12 @@ impl Workspace {
                 ) {
                     live.unheard = None;
                 }
-                // Output with no turn open: the agent woke itself (a background sub-agent finished).
+                // A turn begins, or there's output, with none open: the agent woke itself (a
+                // background sub-agent finished).
                 if matches!(
                     ev,
-                    AgentEvent::TextDelta(_)
+                    AgentEvent::TurnBegan
+                        | AgentEvent::TextDelta(_)
                         | AgentEvent::ReasoningDelta(_)
                         | AgentEvent::ToolStarted { .. }
                 ) && live.turn_started.is_none()
@@ -8000,7 +8007,7 @@ impl Workspace {
                         }
                         finished = true;
                     }
-                    AgentEvent::Mark(_) | AgentEvent::Read(_) => {}
+                    AgentEvent::Mark(_) | AgentEvent::Read(_) | AgentEvent::TurnBegan => {}
                     // Shown, and that's all: agents report trouble that ends nothing this way too
                     // (an image they couldn't read, a model change they turned down). A turn that
                     // fails says so as it completes, or its session ends (`Exited`).
@@ -10827,6 +10834,11 @@ impl Workspace {
         };
         self.split_lost(id, cx);
         self.forget_interrupted(id);
+        // Its starter could do nothing with news of it.
+        self.stop_awaiting(id);
+        if let Some(starter) = &thread.started_by {
+            self.heard(starter, id);
+        }
         trek_core::session_secrets::forget(id);
         // A sub-agent still at its task: its parent hears it was stopped, rather than wait on it.
         if self.delegations.contains_key(id) {
