@@ -9,6 +9,7 @@ import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
+import dev.trek.mobile.proto.CardAction
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.Consult
@@ -632,6 +633,27 @@ class AppModel(
     fun answerLater(key: String, requestId: String, response: AnswerResponse, done: (String?) -> Unit) {
         scope.launch {
             val refused = answer(key, requestId, response)
+            refused?.let(::notice)
+            done(refused)
+        }
+    }
+
+    /**
+     * Presses one of a card's buttons on the computer, in the app's own scope. The card's next
+     * update shows how it goes; a refusal shows as a notice. `done` gets the refusal, or null.
+     */
+    fun cardAction(key: String, cardKey: String, action: CardAction, done: (String?) -> Unit = {}) {
+        scope.launch {
+            val refused = run {
+                val (hostId, threadId) = split(key) ?: return@run "That thread isn't here any more."
+                val conn = connections[hostId] ?: return@run "That computer isn't paired any more."
+                try {
+                    conn.request(ClientMessage.CardActionRequest(threadId, cardKey, action), timeoutMs = 60_000)
+                    null
+                } catch (e: RequestFailed) {
+                    CardWords.refusal(e.message)
+                }
+            }
             refused?.let(::notice)
             done(refused)
         }

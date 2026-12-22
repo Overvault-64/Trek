@@ -195,7 +195,7 @@ fun SubAgentsCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     val f = TrekType.footnote.copy(fontWeight = FontWeight.Medium)
                     if (running > 0) Text("$running working", style = f, color = c.working)
-                    if (waiting > 0) Text("$waiting need${if (waiting == 1) "s" else ""} you", style = f, color = c.ember)
+                    if (waiting > 0) Text("$waiting need${if (waiting == 1) "s" else ""} you", style = f, color = c.emberInk)
                     if (failed > 0) Text("$failed failed", style = f, color = c.failed)
                     if (running + waiting + failed == 0) Text("All done", style = f, color = c.done)
                 }
@@ -322,7 +322,7 @@ fun subAgentLabel(state: String) = when (state) {
 fun subAgentColor(state: String) = with(Trek.colors) {
     when (state) {
         "running" -> working
-        "needs_you" -> ember
+        "needs_you" -> emberInk
         "failed" -> failed
         "stopped" -> muted
         else -> done

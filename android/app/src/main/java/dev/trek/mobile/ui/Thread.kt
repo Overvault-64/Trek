@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,6 +84,8 @@ import dev.trek.mobile.proto.Consult
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.SubAgentLink
 import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.cards.CardChipRow
+import dev.trek.mobile.ui.cards.TranscriptCard
 
 /**
  * A thread: its transcript, what it asks of you pinned under it (approval, question, plan) until
@@ -133,8 +136,10 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val kidFlow = remember(kidKey) { kidKey?.let(model::thread) ?: MutableStateFlow(ThreadUi()) }
     val kidState by kidFlow.collectAsStateWithLifecycle()
     val kidAgent = kidKey?.let { model.row(it)?.thread?.agent?.name?.ifEmpty { null } } ?: "A sub-agent"
-    val pending = state.store.pending.map { Triple(it, key, agent) } +
-        (if (kidKey != null) kidState.store.pending.map { Triple(it, kidKey, kidAgent) } else emptyList())
+    // The thread's own requests; only when it has none, its sub-agent's, under the line saying
+    // whose they are (the iPhone's `SubAgentAsk.of`).
+    val own = state.store.pending.map { Triple(it, key, agent) }
+    val pending = own.ifEmpty { if (kidKey != null) kidState.store.pending.map { Triple(it, kidKey, kidAgent) } else emptyList() }
     // A secret is being asked for: no screenshots, and a blank preview in Recents, while any such
     // card is up (one flag for the screen, so answering one doesn't lift it from another).
     val secret = pending.any { (p, _, _) -> p.kind == "question" && p.questions.orEmpty().any { it.secret } }
@@ -145,6 +150,17 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
             onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
         }
     }
+    val t = row?.thread
+    // Sub-agents done with their task, whose threads still open.
+    val earlier = remember(ui.unlisted, t?.sub_agents, row?.hostId, host?.features) {
+        if (t == null || !serves("sub_agents")) emptyList() else {
+            val live = t.sub_agents.orEmpty().mapNotNull { it.thread_id }.toSet()
+            ui.unlisted.values.filter { it.hostId == row?.hostId && it.thread.parent_id == t.id && it.thread.id !in live }
+                .map { it.thread }.sortedByDescending { it.updated_at }
+        }
+    }
+    val strip = t != null && (t.context != null || t.cost != null || t.sub_agents.orEmpty().isNotEmpty() ||
+        t.background.orEmpty().isNotEmpty() || t.waitsInBackground || earlier.isNotEmpty())
     val armKey = pending.map { (p, owner, _) -> owner to p.id }
     val items = state.store.items.filter { !it.isPendingRequest }
     // The agent's steps fold into one row per run, as on the iPhone.
@@ -245,7 +261,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         contentPadding = PaddingValues(
                             start = 20.dp, end = 20.dp, bottom = 16.dp,
                             top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 12.dp +
-                                if (row?.thread?.context != null || row?.thread?.cost != null) 42.dp else 0.dp,
+                                if (strip) 42.dp else 0.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
@@ -274,6 +290,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                 is Block.One -> when {
                                     b.item.sub_agent != null -> SubAgentRow(b.item, onOpen = opener(b.item.sub_agent, null, b.item.call_id))
                                     b.item.kind == "changes" -> ChangesCard(b.item.files.orEmpty(), row?.thread?.project?.takeIf { !it.isNone }?.name)
+                                    b.item.kind == "card" && b.item.card != null -> TranscriptCard(model, key, b.item.card)
                                     else -> CompositionLocalProvider(LocalMessagePictures provides pictures) { TranscriptItem(b.item) }
                                 }
                             }
@@ -321,7 +338,13 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                             .padding(top = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        var asked = false
                         for ((p, owner, who) in pending) {
+                            // A sub-agent's requests: whose they are, and the way into its thread, over them.
+                            if (owner == kidKey && !asked) {
+                                asked = true
+                                SubAgentAskLine(model.row(owner)?.thread, onOpen = if (serves("sub_agents")) { { onOpen(owner) } } else null)
+                            }
                             // Keyed by request: a card's state (busy, a tap under way) never passes to the next one.
                             key(owner, p.id) {
                                 RequestCard(
@@ -334,6 +357,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         }
                     }
                 }
+                // The newest card's chip, as the computer's composer has it; it waits while a request is pinned here.
+                if (pending.isEmpty()) CardChipRow(model, key, state.store.items, row?.thread)
                 QueuedStrip(row?.thread?.queued.orEmpty())
                 val agents = ui.agents[row?.hostId].orEmpty()
                 val canConsult = host?.features?.contains("consult") == true
@@ -401,29 +426,44 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 )
             }
         }
-        val t = row?.thread
-        TopGround(under = under, title = null, showTitle = false, below = if (t?.context != null || t?.cost != null) 40.dp else 0.dp, leading = {
-            GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back"))
-            Column(Modifier.padding(start = 4.dp, end = 64.dp)) {
-                Text(
-                    t?.title?.ifEmpty { "New thread" } ?: "Thread", style = TrekType.headline, color = c.text,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
-                )
-                val sub = when {
-                    t?.parent_id != null -> listOfNotNull("Sub-agent", t.model_label).joinToString(" · ")
-                    else -> listOfNotNull(t?.project?.takeIf { !it.isNone }?.name?.ifEmpty { null }, t?.branch).joinToString(" · ")
+        TopGround(
+            under = under, title = null, showTitle = false, below = if (strip) 40.dp else 0.dp,
+            leading = { GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back")) },
+            middle = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
+                    Text(
+                        t?.title?.ifEmpty { "New thread" } ?: "Thread", style = TrekType.headline, color = c.text,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    )
+                    val sub = when {
+                        t?.parent_id != null -> listOfNotNull("Sub-agent", t.model_label).joinToString(" · ")
+                        else -> listOfNotNull(t?.project?.takeIf { !it.isNone }?.name?.ifEmpty { null }, t?.branch).joinToString(" · ")
+                    }
+                    if (sub.isNotEmpty()) Text(
+                        sub, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    )
                 }
-                if (sub.isNotEmpty()) Text(sub, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        })
-        // How full the context is and what it costs, under the bar.
+            },
+        )
+        // Under the bar: how full the context is and what it costs, and who's at work for it.
         var costOpen by remember(key) { mutableStateOf(false) }
-        ContextPill(
-            t?.context, t?.cost, onClick = { costOpen = true },
-            Modifier.align(Alignment.TopCenter)
-                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 6.dp),
+        var workOpen by remember(key) { mutableStateOf(false) }
+        if (t != null) StatusStrip(
+            t, earlier.size, onCost = { costOpen = true }, onWork = { workOpen = true },
+            Modifier.align(Alignment.TopStart)
+                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 6.dp)
+                .padding(horizontal = 14.dp),
         )
         if (costOpen) ContextSheet(t?.context, t?.cost, onDismiss = { costOpen = false })
+        if (workOpen && t != null) AtWorkSheet(
+            t, earlier,
+            opens = { s -> opener(s.asLink(), s.thread_id, s.call_id, orSheet = true) != null },
+            onOpen = { s -> opener(s.asLink(), s.thread_id, s.call_id, orSheet = true)?.invoke() },
+            onDismiss = { workOpen = false },
+            onStop = if (serves("sub_agents")) { s ->
+                s.thread_id?.let { kid -> scope.launch { model.interrupt("${row?.hostId}:$kid")?.let(model::notice) } }
+            } else null,
+        )
         Toasts(snack)
         sheet?.let { t -> SubAgentSheet(model, t, onDismiss = { sheet = null }) }
     }
