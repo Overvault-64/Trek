@@ -13,7 +13,8 @@ nonisolated enum MathParse {
 
     /// Parse `tex` (maths mode).
     static func parse(_ tex: String) -> [MathNode] {
-        var p = Parser(src: Array(tex.unicodeScalars))
+        // A line's end is a space to TeX, after a backslash too.
+        var p = Parser(src: tex.unicodeScalars.map { $0 == "\n" || $0 == "\r" ? " " : $0 })
         var out = p.list(.end)
         // A stray `}` ends a list early: show it and carry on.
         while p.pos < p.src.count {
