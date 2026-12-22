@@ -192,8 +192,18 @@ impl Workspace {
         let auto = !held
             && !muse_stopped
             && (self.settings.general.on_usage_limit == OnUsageLimit::Resume || resuming.is_some());
-        let scope = hit.scope.clone();
-        let mut fresh = Pause::new(hit.message, resets_at, hit.scope, now, auto);
+        // A limit that named no window is often one of those the agent's usage shows.
+        let scope = match hit.scope {
+            LimitScope::Other => self
+                .status_on(&thread.agent, thread.account.as_deref())
+                .and_then(|s| {
+                    let model = thread.model.as_deref();
+                    trek_agents::limits::window_behind(&s.limits, model, hit.resets_at, now)
+                })
+                .unwrap_or_default(),
+            named => named,
+        };
+        let mut fresh = Pause::new(hit.message, resets_at, scope.clone(), now, auto);
         fresh.tries = tries;
         fresh.wrapped = hit.wrapped;
         let mut pause = match thread.paused.clone() {
@@ -576,17 +586,39 @@ impl Workspace {
             return;
         };
         self.limits_read_at.insert(login_key(agent, account), asked);
+        // A limit that named no window: the reading may show which one it was.
+        let now = self.now();
+        let named: Vec<(String, LimitScope)> = self
+            .threads
+            .iter()
+            .filter(|t| t.agent == *agent && t.account.as_deref() == account)
+            .filter_map(|t| {
+                let p = t.paused.as_ref()?;
+                let unnamed = p.scope == LimitScope::Other && !p.offline && !p.cleared;
+                let model = t.model.as_deref();
+                (unnamed && asked > p.since)
+                    .then(|| trek_agents::limits::window_behind(&limits, model, p.resets_at, now))
+                    .flatten()
+                    .map(|scope| (t.id.clone(), scope))
+            })
+            .collect();
+        for (id, scope) in named {
+            self.update_pause(&id, cx, |p| p.scope = scope);
+        }
         self.lift_reset_early(agent, account, &limits, asked, cx);
     }
 
     /// Whether a usage reading newer than `t`'s pause shows room in the window it's paused at.
     pub(super) fn pause_outdated(&self, t: &Thread, p: &Pause) -> bool {
+        use trek_agents::limits::shows_room;
+        let below = trek_core::limit::RESET_BELOW;
         let account = t.account.as_deref();
         let asked = self.limits_read_at.get(&login_key(&t.agent, account));
-        asked.is_some_and(|at| *at > p.since)
-            && self.status_on(&t.agent, account).is_some_and(|s| {
-                trek_agents::limits::shows_room(&s.limits, &p.scope, t.model.as_deref(), 99.5)
-            })
+        p.cleared
+            || asked.is_some_and(|at| p.outdated_by(*at))
+                && self
+                    .status_on(&t.agent, account)
+                    .is_some_and(|s| shows_room(&s.limits, &p.scope, t.model.as_deref(), below))
     }
 
     /// `said`, windows of `account` of `agent` as they stood at `asked`, may show limits that
@@ -611,14 +643,18 @@ impl Workspace {
             .status_on(agent, account)
             .map(|s| s.limits.clone())
             .unwrap_or_default();
-        let lifted: Vec<(String, i64, bool)> = self
+        let lifted: Vec<(String, Option<i64>, bool)> = self
             .threads
             .iter()
             .filter(|t| t.agent == *agent && t.account.as_deref() == account)
             .filter(|t| !self.limit_checks.contains(&t.id))
             .filter_map(|t| {
-                let p = t.paused.as_ref().filter(|p| !p.offline)?;
-                let at = p.resets_at.filter(|at| *at > now)?;
+                let p = t.paused.as_ref().filter(|p| !p.offline && !p.cleared)?;
+                let at = p.resets_at;
+                // Over already: it's on its way (`limits_due`).
+                if at.is_some_and(|at| at <= now) {
+                    return None;
+                }
                 let model = t.model.as_deref();
                 // Another of its windows used up holds it as well as the one it stopped at.
                 let held = limits.iter().any(|l| {
@@ -635,12 +671,13 @@ impl Workspace {
             let bots = !resume && (self.staff().of_thread(&id).is_some() || self.event_thread(&id));
             self.mutate_thread(&id, cx, |t| {
                 // Snoozed until the reset: that's now.
-                if t.snoozed_until == Some(at) {
+                if at.is_some() && t.snoozed_until == at {
                     t.snoozed_until = None;
                 }
                 if let Some(p) = t.paused.as_mut() {
                     p.resets_at = resume.then_some(now - trek_core::limit::RESUME_GRACE_MS);
                     p.cleared = !resume;
+                    p.lifts_at = at.filter(|_| !resume);
                 }
                 if bots {
                     t.paused = None;

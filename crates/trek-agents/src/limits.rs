@@ -515,9 +515,32 @@ pub fn limited_until(
         .max()
 }
 
+/// Which window is behind a limit that named none, on `model`: one that applies to it and is used
+/// up, or resets when the limit was said to (`resets_at`). The last to reset, of several.
+pub fn window_behind(
+    limits: &[UsageLimit],
+    model: Option<&str>,
+    resets_at: Option<i64>,
+    now: i64,
+) -> Option<LimitScope> {
+    const SAME_RESET_MS: u64 = 2 * 60_000;
+    limits
+        .iter()
+        .filter(|l| applies(l, &LimitScope::Other, model))
+        .filter(|l| l.resets_at.is_none_or(|r| r > now))
+        .filter(|l| {
+            let same = l.resets_at.zip(resets_at);
+            l.percent >= 99.5 || same.is_some_and(|(a, b)| a.abs_diff(b) <= SAME_RESET_MS)
+        })
+        .max_by_key(|l| l.resets_at)
+        .map(window_scope)
+        .filter(|s| *s != LimitScope::Other)
+}
+
 /// Whether usage windows read after a limit in `scope` stopped a thread on `model` show that limit
 /// gone: the windows it's about are among them, all less than `below` percent used. Windows that
-/// don't include it say nothing of it.
+/// don't include it say nothing of it, nor do any of a limit with no named window: that may be a
+/// rate limit they don't measure (`window_behind` names the window where one can be told).
 pub fn shows_room(
     limits: &[UsageLimit],
     scope: &LimitScope,
@@ -529,7 +552,7 @@ pub fn shows_room(
         .filter(|l| match scope {
             LimitScope::Session | LimitScope::Weekly => window_scope(l) == *scope,
             LimitScope::Model(name) => l.label.to_lowercase().contains(&name.to_lowercase()),
-            LimitScope::Other => applies(l, scope, model),
+            LimitScope::Other => false,
         })
         .peekable();
     about.peek().is_some() && about.all(|l| l.percent < below)
@@ -875,6 +898,25 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_that_named_no_window_is_told_by_what_is_used_up_or_its_reset() {
+        let read = [
+            window("5-hour limit", "5h", 40., 5_000_000),
+            window("Weekly limit", "7d", 70., 9_000_000),
+            window("Weekly · Fable", "7d", 100., 9_000_000),
+        ];
+        let behind =
+            |limits: &[UsageLimit], at| window_behind(limits, Some("claude-opus-5-5"), at, 1_000);
+        assert_eq!(behind(&read, Some(5_060_000)), Some(LimitScope::Session));
+        // A rate limit of its own: nothing here is used up, or resets then.
+        assert_eq!(behind(&read, Some(3_600_000)), None);
+        assert_eq!(behind(&read, None), None);
+        let full = [window("Weekly limit", "7d", 100., 9_000_000)];
+        assert_eq!(behind(&full, None), Some(LimitScope::Weekly));
+        let old = [window("Weekly limit", "7d", 100., 500)];
+        assert_eq!(behind(&old, None), None);
+    }
+
+    #[test]
     fn room_shows_only_in_the_window_the_limit_is_about() {
         let read = [
             window("5-hour limit", "5h", 40., 9),
@@ -888,8 +930,8 @@ mod tests {
         // Not in the reading: nothing is known of it.
         assert!(!room(LimitScope::Model("Opus".into()), "claude-opus-5-5"));
         // No window named: every one that applies to the model has to have room.
-        assert!(!room(LimitScope::Other, "claude-opus-5-5"));
-        assert!(room(LimitScope::Other, "claude-fable-5-2"));
+        // No window named: it may be a rate limit none of them measures.
+        assert!(!room(LimitScope::Other, "claude-fable-5-2"));
         assert!(!shows_room(&[], &LimitScope::Other, None, 90.));
     }
 

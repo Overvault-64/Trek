@@ -2295,7 +2295,9 @@ impl Workspace {
                     .filter(|p| !p.offline && t.run_state == RunState::Idle)
                     .map(|p| tr::Needs {
                         kind: tr::NeedsKind::Limit,
-                        text: if p.wrapped {
+                        text: if p.cleared {
+                            "Its usage limit has reset"
+                        } else if p.wrapped {
                             "Wrapped up before its usage limit"
                         } else {
                             "Paused at its usage limit"

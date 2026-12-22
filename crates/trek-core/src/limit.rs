@@ -163,6 +163,9 @@ pub struct Pause {
     /// asked for: the thread can go on whenever the user says. `resets_at` is gone then.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cleared: bool,
+    /// Cleared: when the limit was to reset. The pause ends then by itself, as it would have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifts_at: Option<i64>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -190,6 +193,7 @@ impl Pause {
             unheard: None,
             served: 0,
             cleared: false,
+            lifts_at: None,
         }
     }
 
@@ -210,7 +214,7 @@ impl Pause {
 
     /// When the pause is over: at its resume, or (nothing scheduled) once the limit has reset.
     pub fn ends_at(&self) -> Option<i64> {
-        self.resume_at().or(self.resets_at)
+        self.resume_at().or(self.resets_at).or(self.lifts_at)
     }
 
     /// The limit has reset by `now` (a pause with no reset time lasts until the user acts).

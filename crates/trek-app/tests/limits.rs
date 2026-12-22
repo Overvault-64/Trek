@@ -1877,8 +1877,10 @@ fn a_thread_set_to_resume_does_when_its_limit_resets_early() {
         test_clock(&trek, cx);
         let id = hit_limit(&trek, cx, "mock:limit 90m").await;
         // Nearly used up may be a reading that lags; another window used up holds it as well.
+        let at = pause(&trek, cx, &id).unwrap().resets_at;
         read_usage(&trek, cx, &[("5-hour limit", "5h", 96., DAY)]);
-        assert!(pause(&trek, cx, &id).is_some_and(|p| p.resets_at.is_some_and(|at| at > 0)));
+        assert_eq!(pause(&trek, cx, &id).unwrap().resets_at, at);
+        assert!(refusal(&trek, cx, &id).is_some());
         read_usage(
             &trek,
             cx,
@@ -1901,5 +1903,78 @@ fn a_thread_set_to_resume_does_when_its_limit_resets_early() {
         trek.wait_done(cx, &id, RunState::Idle).await;
         assert!(pause(&trek, cx, &id).is_none());
         assert_eq!(said(&trek, cx, &id), ["mock:limit 90m", CONTINUE]);
+    });
+}
+
+/// `id`'s turn ended at a limit in `scope` that resets at `resets_at`.
+fn meet_limit(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    id: &str,
+    scope: LimitScope,
+    resets_at: Option<i64>,
+) {
+    use trek_agents::AgentEvent;
+    trek.update(cx, |ws, cx| {
+        let message = "API Error: 429 rate_limit_error".to_string();
+        let limit = AgentEvent::LimitReached {
+            message: message.clone(),
+            resets_at,
+            scope,
+        };
+        let error = Some(message);
+        ws.apply_events(id, vec![limit, AgentEvent::TurnComplete { error }], cx)
+    });
+    cx.run_until_parked();
+}
+
+#[test]
+fn room_in_the_usage_says_nothing_of_a_rate_limit_it_does_not_measure() {
+    run(async |cx| {
+        let trek = open_with(cx, |s| s.general.on_usage_limit = OnUsageLimit::Resume);
+        test_clock(&trek, cx);
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let at = trek.read(cx, |ws, _| ws.now()) + 3_600_000;
+        meet_limit(&trek, cx, &id, LimitScope::Other, Some(at));
+        read_usage(&trek, cx, &[("5-hour limit", "5h", 40., DAY)]);
+        assert_eq!(pause(&trek, cx, &id).unwrap().resets_at, Some(at));
+        assert_eq!(said(&trek, cx, &id), ["hello"]);
+        assert!(refusal(&trek, cx, &id).is_some());
+        // One that resets with a window is that window's.
+        read_usage(
+            &trek,
+            cx,
+            &[("5-hour limit", "5h", 100., 3_600_000 - 10_000)],
+        );
+        assert_eq!(pause(&trek, cx, &id).unwrap().scope, LimitScope::Session);
+    });
+}
+
+#[test]
+fn a_limit_with_no_known_reset_offers_resume_once_there_is_room() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        meet_limit(&trek, cx, &id, LimitScope::Session, None);
+        read_usage(&trek, cx, &[("5-hour limit", "5h", 0., 5 * 3_600_000)]);
+        assert!(pause(&trek, cx, &id).is_some_and(|p| p.cleared && p.resets_at.is_none()));
+        assert_eq!(said(&trek, cx, &id), ["hello"]);
+    });
+}
+
+#[test]
+fn a_pause_whose_limit_reset_early_still_ends_when_it_was_to() {
+    run(async |cx| {
+        let trek = open(cx);
+        test_clock(&trek, cx);
+        let id = hit_limit(&trek, cx, "mock:limit 2m").await;
+        read_usage(&trek, cx, &[("5-hour limit", "5h", 0., 5 * 3_600_000)]);
+        assert!(pause(&trek, cx, &id).is_some_and(|p| p.cleared));
+        skip(cx, 150);
+        assert!(pause(&trek, cx, &id).is_none());
+        assert_eq!(said(&trek, cx, &id), ["mock:limit 2m"]);
     });
 }
