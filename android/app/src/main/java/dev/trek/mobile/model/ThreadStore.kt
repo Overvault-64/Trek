@@ -38,10 +38,10 @@ data class ThreadStore(
         return copy(items = next, seq = maxOf(seq, item.seq))
     }
 
-    /** A page of earlier items: put before what's here, leaving out ids already held. */
+    /** A page of earlier items: put before what's here, each id once, leaving out ids already held. */
     fun page(earlier: List<Item>, more: Boolean): ThreadStore {
         val held = items.mapTo(HashSet()) { it.id }
-        return copy(items = earlier.filter { it.id !in held } + items, more = more)
+        return copy(items = earlier.distinctBy { it.id }.filter { it.id !in held } + items, more = more)
     }
 
     /**

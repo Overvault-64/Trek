@@ -63,6 +63,12 @@ class ComposerTest {
         assertEquals(s.generation, paged.generation)
     }
 
+    @Test fun aPageThatRepeatsAnIdKeepsItOnce() {
+        val s = ThreadStore().transcript(reset = true, items = listOf(item("i10", 10)), seq = 10, more = true)
+        val paged = s.page(listOf(item("i8", 8), item("i8", 8), item("i9", 9)), more = false)
+        assertEquals(listOf("i8", "i9", "i10"), paged.items.map { it.id })
+    }
+
     @Test fun aRewriteStartsANewGeneration() {
         val s = ThreadStore().transcript(reset = true, items = listOf(item("i1", 1)), seq = 1, more = true)
         val more = s.transcript(reset = false, items = listOf(item("i2", 2)), seq = 2, more = false)

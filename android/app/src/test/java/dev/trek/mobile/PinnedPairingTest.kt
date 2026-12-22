@@ -3,6 +3,7 @@ package dev.trek.mobile
 import dev.trek.mobile.net.CertificatePin
 import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.Fingerprint
+import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.net.Timings
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
@@ -14,6 +15,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import dev.trek.mobile.proto.ClientMessage
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -55,7 +58,7 @@ class PinnedPairingTest {
         server.shutdown()
     }
 
-    private fun serve(cert: HeldCertificate, closeAfterReply: Boolean = false, reply: (String) -> String?) {
+    private fun serve(cert: HeldCertificate, closeAfterReply: Boolean = false, closeOn: (String) -> Boolean = { false }, reply: (String) -> String?) {
         val certs = HandshakeCertificates.Builder().heldCertificate(cert).build()
         server.useHttps(certs.sslSocketFactory(), false)
         repeat(8) {
@@ -63,7 +66,7 @@ class PinnedPairingTest {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     heard.add(text)
                     reply(text)?.let { webSocket.send(it) }
-                    if (closeAfterReply) webSocket.close(1000, null)
+                    if (closeAfterReply || closeOn(text)) webSocket.close(1000, null)
                 }
                 override fun onOpen(webSocket: WebSocket, response: Response) {}
             }))
@@ -173,6 +176,28 @@ class PinnedPairingTest {
             appVersion = "0.1.0", listener = seen, timings = fast,
         ).start()
         run { val ok = seen.waitFor { it is ConnectionState.Connected } != null; assertTrue("states: ${seen.states}", ok) }
+    }
+
+    @Test fun aMessageCutOffByADropSaysToCheckBeforeSendingAgain() {
+        serve(macCert, closeOn = { it.contains("\"type\":\"send\"") }) {
+            if (it.contains("\"hello\"")) """{"type":"welcome","re":"hello","protocol":1,"host":{"id":"h1","name":"Mac"}}""" else null
+        }
+        val seen = Seen()
+        val conn = TrekConnection(
+            base = http, parent = scope,
+            auth = TrekConnection.Auth.Hello("DEV1", "tok"),
+            transport = Transport.Tls(CertificatePin.Full(macFp)),
+            candidates = { listOf(address) },
+            appVersion = "0.1.0", listener = seen, timings = fast, name = { "Studio" },
+        )
+        conn.start()
+        run { val ok = seen.waitFor { it is ConnectionState.Connected } != null; assertTrue("states: ${seen.states}", ok) }
+        val failed = runCatching { runBlocking { conn.request(ClientMessage.Send("t1", "Run the tests", null), 5_000) } }.exceptionOrNull()
+        assertTrue("got: $failed", failed is RequestFailed)
+        assertEquals(RequestFailed.UNSURE, (failed as RequestFailed).code)
+        assertTrue(failed.message!!, failed.message!!.contains("Check that it went through before trying again"))
+        // The computer did get it: sent once, and not again by itself.
+        assertEquals(1, heard.count { it.contains("\"type\":\"send\"") })
     }
 
     @Test fun helloIsSentAndWelcomeConnects() {

@@ -100,7 +100,12 @@ object Reach {
 }
 
 /** A request the computer didn't answer, or answered with an error. */
-class RequestFailed(message: String, val code: String? = null) : Exception(message)
+class RequestFailed(message: String, val code: String? = null) : Exception(message) {
+    companion object {
+        /** The request went out but no reply came: the computer may have acted on it. */
+        const val UNSURE = "unsure"
+    }
+}
 
 /**
  * One paired computer (or one being paired): dials every address it knows at once over pinned TLS,
@@ -231,7 +236,7 @@ class TrekConnection(
         val got = withTimeoutOrNull(timeoutMs) { reply.await() }
         kotlinx.coroutines.withContext(serial) { waiting.remove(id) }
         return when (got) {
-            null -> throw RequestFailed("${name()} didn't answer. Check that it went through before trying again.")
+            null -> throw RequestFailed("${name()} didn't answer. Check that it went through before trying again.", RequestFailed.UNSURE)
             is ServerMessage.Error -> throw RequestFailed(got.message.ifEmpty { "${name()} refused that (${got.code})." }, got.code)
             else -> got
         }
@@ -456,7 +461,12 @@ class TrekConnection(
     private fun dropped() {
         val wasAuthenticated = authenticated
         teardown()
-        for (w in waiting.values) w.completeExceptionally(RequestFailed("Lost the connection to ${name()}."))
+        // What was sent may have reached the computer before the link went: never say it didn't.
+        for (w in waiting.values) {
+            w.completeExceptionally(
+                RequestFailed("Lost the connection to ${name()} before it answered. Check that it went through before trying again.", RequestFailed.UNSURE),
+            )
+        }
         waiting.clear()
         if (stopped || state is ConnectionState.Unauthorized || state is ConnectionState.IdentityChanged) return
         if (!wasAuthenticated) {
