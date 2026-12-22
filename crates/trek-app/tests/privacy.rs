@@ -197,6 +197,14 @@ fn help_and_the_palette_open_the_sheet() {
 fn the_privacy_page_takes_the_answer_the_card_asks_for() {
     run(async |cx| {
         let trek = open(cx);
+        // Someone who said yes to it all on 0.4.82: the state file as that version left it.
+        let telemetry = trek_core::paths::data_dir().join("telemetry");
+        std::fs::create_dir_all(&telemetry).unwrap();
+        std::fs::write(
+            telemetry.join("state.json"),
+            r#"{"consent":"yes","answered_at":1,"install_id":"11111111-1111-4111-8111-111111111111","install_sent":true,"totals":"yes"}"#,
+        )
+        .unwrap();
         // Started as at launch: a test process is a test profile, so it never asks by itself.
         let ws = trek.ws.clone();
         cx.update(|cx| trek_app::privacy::start(&ws, cx));
@@ -208,6 +216,15 @@ fn the_privacy_page_takes_the_answer_the_card_asks_for() {
         // (What was sent, further down, is below the fold of the test's window.)
         for id in ["privacy-consent", "privacy-totals", "privacy-reset"] {
             assert!(trek.visible(cx, id), "{id}");
+        }
+        // Their yes doesn't cover what was added since: a line by the switch says what that is,
+        // until the switch is turned off and on again.
+        assert!(trek.visible(cx, "privacy-totals-new"));
+        for totals in [Consent::No, Consent::Yes] {
+            trek.click(cx, "privacy-totals");
+            trek.render(cx);
+            assert_eq!(trek_telemetry::status().unwrap().totals, totals);
+            assert!(!trek.visible(cx, "privacy-totals-new"), "{totals:?}");
         }
         // The card, as the verify profile puts it up: an answer, and it's gone.
         trek.window(cx, |window, cx| trek_app::privacy::open_card(window, cx));

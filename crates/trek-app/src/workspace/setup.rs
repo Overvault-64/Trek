@@ -216,6 +216,7 @@ impl Workspace {
             self.start_free(cx);
             return;
         }
+        crate::privacy::count_setup_step_of("start", &agent);
         // Turned off in Settings: choosing it here turns it on again.
         if self.settings.disabled_agents.contains(&agent.key()) {
             self.settings.disabled_agents.retain(|k| *k != agent.key());
@@ -234,7 +235,6 @@ impl Workspace {
         let Some(setup) = trek_core::catalog::agent_setup(&agent.key()) else {
             return;
         };
-        crate::privacy::count_setup_step_of("start", &agent);
         let installed = self
             .agents
             .iter()

@@ -16,6 +16,10 @@ const CARD_WIDTH: f32 = 400.;
 pub const SHARED: &str = "Anonymous usage counts (how often Trek opens, which agents and tools you use), crash and error reports, the app version, OS and architecture.";
 /// What usage totals add, which have a yes of their own.
 pub const TOTALS: &str = "Each day's token counts and their cost at API prices, by agent and model; which of Trek's features you use, how far setting up an agent got, and why a turn failed, in a word; how many projects, threads and agents you have, and your theme.";
+/// `TOTALS` as a yes from before 0.4.83 covers it: without what was added then.
+pub const TOTALS_BEFORE: &str = "Each day's token counts and their cost at API prices, by agent and model; which of Trek's features you use; how many projects, threads and agents you have, and your theme.";
+/// What was added, under the totals' switch in Settings › Privacy for someone with such a yes.
+pub const TOTALS_NEW: &str = "Trek can now also count how far setting up an agent got and why a turn failed, in a word: turn this off and on again to add them.";
 /// What never is.
 pub const NEVER: &str = "Prompts, code, file names, paths, transcripts, keys or account emails.";
 

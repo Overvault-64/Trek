@@ -67,6 +67,8 @@ pub struct Status {
     pub consent: Consent,
     /// The answer about usage totals (`Telemetry::totals_on`).
     pub totals: Consent,
+    /// The yes to the totals is from before some of what they cover now, which isn't counted.
+    pub totals_grew: bool,
     pub blocked: Option<Blocked>,
     pub key: Option<Key>,
     pub install_id: Option<String>,
@@ -599,6 +601,7 @@ impl Telemetry {
         Status {
             consent: self.state.consent,
             totals: self.state.totals,
+            totals_grew: self.state.totals == Consent::Yes && self.state.totals_list < TOTALS_LIST,
             blocked: self.config.blocked,
             key: self.config.key.clone(),
             install_id: self.state.install_id.clone(),
@@ -1224,6 +1227,7 @@ mod tests {
         let old = state("old-list");
         let mut t = Telemetry::open(&old, keyed(), platform("0.4.83"));
         assert!(t.totals_on() && !t.should_ask_totals(), "not asked again");
+        assert!(t.status().totals_grew, "Settings says what's new");
         t.set_setup(setup());
         assert_eq!(count_all(&mut t, day(5, 9)), [false; 3]);
         t.quitting(day(5, 10));
@@ -1238,7 +1242,9 @@ mod tests {
         assert_eq!(count_all(&mut t, day(6, 9)), [false; 3]);
         // The totals off and on again: a yes to the list as it is now, and it's kept.
         t.set_totals(false);
+        assert!(!t.status().totals_grew);
         t.set_totals(true);
+        assert!(!t.status().totals_grew);
         assert_eq!(count_all(&mut t, day(6, 10)), [true; 3]);
         t.quitting(day(6, 11));
         assert!(NEW.iter().all(|n| sent(&t).contains(&n.to_string())));

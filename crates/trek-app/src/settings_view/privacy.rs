@@ -52,11 +52,27 @@ impl SettingsView {
                 trek_telemetry::set_totals(*yes);
                 cx.refresh_windows();
             });
+        // An earlier yes covers what it did then: say that, and what's new, by the switch.
+        let grew = totals_on && status.as_ref().is_some_and(|s| s.totals_grew);
+        let covered = if grew {
+            crate::privacy::TOTALS_BEFORE
+        } else {
+            crate::privacy::TOTALS
+        };
+        let new = grew.then(|| {
+            div()
+                .id("privacy-totals-new")
+                .test_support()
+                .text_size(px(text::BODY))
+                .line_height(relative(1.45))
+                .child(crate::privacy::TOTALS_NEW)
+                .into_any_element()
+        });
         let mut out = vec![ui::group(
             vec![
                 Self::row("Share anonymous usage data", share_line, consent, cx),
                 Self::row("What's shared", crate::privacy::SHARED, div(), cx),
-                Self::row("Share usage totals", crate::privacy::TOTALS, totals, cx),
+                Self::row_with("Share usage totals", covered, new, totals, cx),
                 Self::row("What never is", crate::privacy::NEVER, div(), cx),
             ],
             cx,
