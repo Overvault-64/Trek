@@ -161,13 +161,20 @@ fn the_keys_reach_it_move_in_it_and_come_back() {
 fn it_stays_in_the_window_beside_a_row_near_the_bottom() {
     run(async |cx| {
         let trek = open(cx);
-        // At work, each is a row on show, the newest the lowest.
-        for _ in 0..11 {
-            thread_with(&trek, cx, "one");
+        // The lowest of a list of rows, whichever order the sidebar puts them in.
+        let ids: Vec<String> = (0..12).map(|_| thread_with(&trek, cx, "busy")).collect();
+        let mut lowest = None;
+        for id in &ids {
+            let row = row(&trek, cx, id);
+            let at = trek.bounds(cx, row.clone()).expect("the row");
+            if lowest
+                .as_ref()
+                .is_none_or(|(_, low): &(String, _)| at.top() > low.top())
+            {
+                lowest = Some((row, at));
+            }
         }
-        let id = thread_with(&trek, cx, "busy");
-        let row = row(&trek, cx, &id);
-        let at = trek.bounds(cx, row.clone()).expect("the row");
+        let (row, at) = lowest.expect("a row");
         hover(&trek, cx, row);
         wait(&trek, cx, 600);
         let card = trek.bounds(cx, "workers-card").expect("the card");
