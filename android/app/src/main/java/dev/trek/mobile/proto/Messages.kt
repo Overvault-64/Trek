@@ -226,6 +226,9 @@ sealed interface ClientMessage {
             put("thread_id", threadId)
             put("request_id", requestId)
             put("pattern", pattern)
+        }
+    }
+
     /**
      * Undo, retry, fork or rewind (`action`), as a turn's footer and a message's actions do on the
      * computer. `itemId`: the item that ends the turn, or one of the user's messages (rewind, and a
