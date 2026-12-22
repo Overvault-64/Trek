@@ -1349,9 +1349,9 @@ fn shell_words(segment: &str) -> Vec<String> {
 pub fn pr_url(output: &str) -> Option<(String, u64, String)> {
     let ix = output.find("/pull/")?;
     let start = output[..ix]
-        .rfind(|c: char| c.is_whitespace() || c == '"')
-        .map(|i| i + 1)
-        .unwrap_or(0);
+        .char_indices()
+        .rfind(|(_, c)| c.is_whitespace() || *c == '"')
+        .map_or(0, |(i, c)| i + c.len_utf8());
     let end = output[ix..]
         .find(|c: char| c.is_whitespace() || c == '"')
         .map(|i| ix + i)
