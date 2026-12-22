@@ -907,7 +907,7 @@ impl Workspace {
     }
 
     /// End the pauses whose time has come: resume the ones that asked for it, and simply lift the
-    /// rest (the limit has reset; the bar goes).
+    /// rest (the limit has reset; the bar goes, or offers Resume in a thread an agent started).
     fn limits_due(&mut self, cx: &mut Context<Self>) {
         let now = self.now();
         let due: Vec<(String, bool, bool)> = if now < self.resumes_from {
@@ -931,7 +931,23 @@ impl Workspace {
             } else if resume {
                 self.resume_when_clear(&id, cx);
             } else {
-                self.mutate_thread(&id, cx, |t| t.paused = None);
+                // One an agent started stopped there all the same: it says so, and offers
+                // Resume, until it goes on. Nobody reads a bot's working thread to press that.
+                let stays = self.thread(&id).is_some_and(super::lineage::agent_started)
+                    && self.staff().of_thread(&id).is_none()
+                    && !self.event_thread(&id);
+                self.mutate_thread(&id, cx, |t| {
+                    if !stays {
+                        t.paused = None;
+                    } else if let Some(p) = &mut t.paused {
+                        p.cleared = true;
+                        p.resets_at = None;
+                        p.lifts_at = None;
+                    }
+                });
+                if let Some(l) = self.live.get_mut(&id) {
+                    l.revision += 1;
+                }
                 // Sub-agents that reported while it was paused wake it now.
                 self.deliver_wakes(&id, cx);
             }

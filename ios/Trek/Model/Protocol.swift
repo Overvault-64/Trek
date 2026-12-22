@@ -305,6 +305,9 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     /// Its last turn was cut off when Trek closed on the Mac, and that isn't dealt with yet
     /// (`resumeInterrupted`). Nil from older Macs.
     var cutShort: CutShort? = nil
+    /// Its last turn was cut off so and the offer to resume it dismissed: it still didn't finish.
+    /// Nil from older Macs, and once it has gone on.
+    var cutLeft: Bool? = nil
     /// A pull request it opened is failing, not dealt with yet (`failed_checks`).
     var checks: FailingChecks? = nil
     /// Large and idle: the Compact chip, once its prompt cache has gone (`compact_offer`).

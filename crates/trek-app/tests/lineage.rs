@@ -1302,6 +1302,72 @@ fn a_starter_hears_of_a_pause_once_and_of_the_thread_carrying_on() {
     });
 }
 
+/// Its limit reset and nobody resumed it: a started thread is still stopped, not finished, and
+/// says that its limit is over; taken up again, it finishes as any.
+#[test]
+fn a_started_thread_nobody_resumes_after_its_limit_resets_stays_paused() {
+    run(async |cx| {
+        let trek = open(cx);
+        let exec = cx.executor();
+        let (start, base) = (exec.now(), trek_core::store::now_ms());
+        trek.update(cx, move |ws, _| {
+            ws.clock = trek_app::workspace::Clock::new(move || {
+                base + (exec.now() - start).as_millis() as i64
+            })
+        });
+        let id = trek.quiet_thread(cx);
+        let new = trek
+            .update(cx, |ws, cx| {
+                ws.start_agent_thread(&id, &json!({ "prompt": "mock:limit 5s" }), cx)
+            })
+            .unwrap();
+        let caller = id.clone();
+        trek.wait(cx, "the pause's wake-up", move |ws| {
+            wakes_in(ws, &caller) == 1
+        })
+        .await;
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let session = trek
+            .read(cx, |ws, _| {
+                ws.thread(&new).and_then(|t| t.native_id.clone())
+            })
+            .expect("a session");
+        trek_agents::mock::lift_limit(&session);
+        for _ in 0..30 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        }
+        let status = trek.read(cx, |ws, _| ws.thread_status(&id, &new).unwrap());
+        assert_eq!(status["status"], "paused", "{status}");
+        assert!(
+            (status["note"].as_str()).is_some_and(|n| n.contains("limit has reset")),
+            "{status}"
+        );
+        let list = trek.read(cx, |ws, _| ws.list_threads(&id, &json!({})).unwrap());
+        assert_eq!(list["threads"][0]["status"], "paused", "{list}");
+        assert!(
+            trek.read(cx, |ws, _| ws
+                .pause(&new)
+                .is_some_and(|p| p.cleared && p.resets_at.is_none())),
+            "its bar offers to resume it"
+        );
+        settle(cx).await;
+        assert_eq!(wakes(&trek, cx, &id).len(), 1, "a reset alone isn't news");
+
+        trek.update(cx, |ws, cx| ws.send_to(&new, "go on".into(), vec![], cx));
+        let caller = id.clone();
+        trek.wait(cx, "the answer's wake-up", move |ws| {
+            wakes_in(ws, &caller) == 2
+        })
+        .await;
+        let status = trek.read(cx, |ws, _| ws.thread_status(&id, &new).unwrap());
+        assert_eq!(status["status"], "finished", "{status}");
+        assert!(wakes(&trek, cx, &id)[1].contains(") finished:"));
+        assert!(trek.read(cx, |ws, _| ws.pause(&new).is_none()));
+    });
+}
+
 /// A transcript call from `thread`'s agent, as `trek-mcp orchestrate` passes it on; its answer.
 async fn transcript_call(
     trek: &Trek,

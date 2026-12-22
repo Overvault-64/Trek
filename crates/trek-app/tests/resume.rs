@@ -1259,3 +1259,58 @@ fn threads_that_go_on_at_launch_arent_told_as_cut_off() {
         );
     });
 }
+
+/// `id`'s row as the phone gets it.
+fn phone_row(trek: &Trek, cx: &mut TestAppContext, id: &str) -> trek_remote::ThreadSummary {
+    let (reply, mut rx) = tokio::sync::oneshot::channel();
+    trek.update(cx, |ws, cx| {
+        ws.remote_request(trek_remote::HostRequest::Snapshot { reply }, cx)
+    });
+    cx.run_until_parked();
+    rx.try_recv()
+        .expect("answered")
+        .unwrap()
+        .threads
+        .into_iter()
+        .find(|t| t.id == id)
+        .expect("listed")
+}
+
+/// Its resume offer dismissed, a thread no agent waits to hear of still didn't finish: agents, the
+/// Mac and the phone all say so, over a restart too, until it goes on.
+#[test]
+fn a_thread_left_cut_off_never_says_it_finished_until_it_goes_on() {
+    run(async |cx| {
+        let run_ = Run::new("left-cut-off");
+        let (lead, worker) = lead_and_worker(&run_);
+        {
+            let store = run_.store();
+            let mut t = store.thread(&worker).unwrap().unwrap();
+            t.notify_starter = false;
+            store.save_thread(&t).unwrap();
+            store.stop_awaiting(&worker).unwrap();
+        }
+        let says = |trek: &Trek, cx: &mut TestAppContext, status: &str, cut: bool, when: &str| {
+            let agent = trek.read(cx, |ws, _| ws.thread_status(&lead, &worker).unwrap());
+            assert_eq!(agent["status"], status, "{when}: {agent}");
+            let row = phone_row(trek, cx, &worker);
+            assert_eq!((row.interrupted, row.cut_left), (cut, cut), "{when}");
+            assert!(row.cut_short.is_none(), "{when}: nothing is offered");
+        };
+        let trek = run_.launch(cx, |_| {});
+        trek.update(cx, |ws, cx| ws.dismiss_interrupted(&worker, cx));
+        says(&trek, cx, "interrupted", true, "dismissed");
+        drop(trek);
+
+        let trek = run_.launch(cx, |_| {});
+        assert!(trek.read(cx, |ws, _| ws.interrupted_offer(&worker).is_none()));
+        says(&trek, cx, "interrupted", true, "after a restart");
+        trek.update(cx, |ws, cx| ws.send_to(&worker, "go on".into(), vec![], cx));
+        trek.wait_done(cx, &worker, RunState::Idle).await;
+        says(&trek, cx, "finished", false, "gone on");
+        drop(trek);
+
+        let trek = run_.launch(cx, |_| {});
+        says(&trek, cx, "finished", false, "and after another restart");
+    });
+}

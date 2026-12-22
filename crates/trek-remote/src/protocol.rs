@@ -1555,6 +1555,10 @@ pub struct ThreadSummary {
     /// offer the Mac's sidebar and composer make (feature `resume_interrupted`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut_short: Option<CutShort>,
+    /// Its last turn was cut off when Trek closed, the offer to resume it was dismissed, and it
+    /// hasn't gone on since: it's still interrupted, not finished. `interrupted` is set with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_left: bool,
     /// Its last turn was stopped (Stop, on the Mac or from a phone) and it hasn't taken another:
     /// another computer whose agent started it tells that from a turn that finished.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
