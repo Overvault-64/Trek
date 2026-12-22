@@ -86,6 +86,22 @@ class NoteScreenTest {
         compose.waitUntil(10_000) { onTheComputer() == "Written and gone" }
     }
 
+    @Test fun anEmptyNewNoteGoesOnlyWhenItsClosed() {
+        val new = runBlocking { model.notes.create(DemoHost.ID).id }
+        fun kept() = runBlocking { runCatching { model.notes.read(DemoHost.ID, new) }.isSuccess }
+        var open = true
+        compose.setContent { TrekTheme { if (shown) NoteScreen(model, DemoHost.ID, new, onBack = {}, isOpen = { open }) } }
+        compose.waitUntil(10_000) { shows("note-body") }
+        // Another tab, and back.
+        compose.runOnIdle { shown = false }
+        compose.waitForIdle()
+        assertTrue(kept())
+        compose.runOnIdle { shown = true }
+        compose.waitUntil(10_000) { shows("note-body") }
+        compose.runOnIdle { open = false; shown = false }
+        compose.waitUntil(10_000) { !kept() }
+    }
+
     @Test fun aPhotoThatArrivesAfterATurnIsPutInTheNote() {
         val turning = write()
         val photo = CompletableDeferred<String>()

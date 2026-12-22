@@ -61,6 +61,8 @@ object Places {
     const val APPEARANCE = "appearance"
     /** Plan usage: about a computer, or the picked one's (from Basecamp). */
     const val USAGE = "usage"
+    /** An open note, about a computer and the note: a page of Notes, so the tab bar stays under it. */
+    const val NOTE = "note"
 }
 
 /** Draws a [Screen.Place]. A name nobody draws yet shows its bare screen, so nothing crashes. */
@@ -79,6 +81,7 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
         Places.CONNECTIONS -> ConnectionsScreen(model, nav)
         Places.USAGE -> UsagePage(model, nav, host)
         Places.APPEARANCE -> AppearancePage(model, nav)
+        Places.NOTE -> NoteScreen(model, host.orEmpty(), place.arg(1).orEmpty(), onBack = nav::pop, isOpen = { nav.isOpen(place) })
         else -> PushedScreen(place.route, onBack = nav::pop) {}
     }
 }

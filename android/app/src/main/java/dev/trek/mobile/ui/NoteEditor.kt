@@ -17,17 +17,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -121,9 +123,11 @@ private val FormatRoom = 58.dp
  *
  * If the note changed on the computer since it was opened, the computer refuses the save: the user
  * then keeps their version (saved over the computer's) or takes the computer's.
+ *
+ * [isOpen]: the note leaves the screen while it's still open when another tab is picked.
  */
 @Composable
-fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Unit) {
+fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Unit, isOpen: () -> Boolean = { false }) {
     val c = Trek.colors
     val context = LocalContext.current
     val view = LocalView.current
@@ -201,6 +205,8 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
         if (loaded) {
             // Back after the app was closed: the words were made on this version.
             base?.let { notes.adoptIfNone(hostId, Note(noteId, "", saved, it)) }
+            // Back from another tab: the words were saved meanwhile.
+            notes.held(hostId, noteId)?.takeIf { it.body == field.text }?.let { saved = it.body; base = it.modified }
         } else notes.held(hostId, noteId)?.let(::load)
         // Closed with changes not yet saved: carry on from them, and save them from here.
         notes.takeLeft(hostId, noteId)?.let { if (it != field.text) { field = TextFieldValue(it, TextRange(it.length)); loaded = true } }
@@ -226,7 +232,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
             val activity = context.activity()
             if (deleted || (activity?.isChangingConfigurations == true && !draft.isLong)) return@onDispose
             // Android may take the screen away behind another app and bring it back: the note isn't left then.
-            val returns = lifecycle.currentState == Lifecycle.State.DESTROYED && activity?.isFinishing != true
+            val returns = isOpen() || (lifecycle.currentState == Lifecycle.State.DESTROYED && activity?.isFinishing != true)
             if (made && loaded && field.text.isBlank()) { if (!returns) notes.delete(hostId, noteId) }
             // Saved by the app, after a save still out or once the computer is back.
             else if (loaded && theirs == null && field.text != saved) notes.leave(hostId, noteId, field.text)
@@ -285,7 +291,10 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
     val pictures = remember(hostId, noteId, features) { notePictures(model, hostId, noteId, features) }
     val files = remember(hostId, features) { noteFiles(model, hostId, features) }
 
-    Box(Modifier.fillMaxSize().background(c.window).imePadding()) {
+    // The keyboard covers the tab bar.
+    val foot = WindowInsets.ime.union(WindowInsets.navigationBars.add(WindowInsets(bottom = TabBarRoom)))
+
+    Box(Modifier.fillMaxSize().background(c.window)) {
         when {
             !loaded -> Spinner(c.muted, Modifier.align(Alignment.Center).size(20.dp))
             writing -> {
@@ -294,7 +303,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
                 BasicTextField(
                     field, ::typed, textStyle = TrekType.inter(17f).copy(color = c.label), cursorBrush = SolidColor(c.text),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    modifier = Modifier.fillMaxSize().padding(top = top).navigationBarsPadding().padding(bottom = FormatRoom).padding(start = 19.dp, end = 19.dp, top = 8.dp)
+                    modifier = Modifier.fillMaxSize().padding(top = top).windowInsetsPadding(foot).padding(bottom = FormatRoom).padding(start = 19.dp, end = 19.dp, top = 12.5.dp)
                         .focusRequester(focus).semantics { contentDescription = "Note" }.testTag("note-body"),
                 )
             }
@@ -302,7 +311,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
                 Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Edit", onClick = ::startWriting).testTag("note-read"),
             ) {
                 Column(
-                    Modifier.fillMaxSize().verticalScroll(scroll).padding(top = top + 12.dp, start = 20.dp, end = 20.dp).navigationBarsPadding().padding(bottom = 12.dp),
+                    Modifier.fillMaxSize().verticalScroll(scroll).padding(top = top + 15.dp, start = 20.dp, end = 20.dp).windowInsetsPadding(foot).padding(bottom = 12.dp),
                 ) {
                     if (text.isBlank()) Text("Empty note. Tap to write.", style = TrekType.body, color = c.muted)
                     else NoteMarkdown(text, pictures, files) { line ->
@@ -314,6 +323,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
                 }
             }
         }
+        BottomFade(TabBarRoom)
         AnimatedVisibility(
             loaded && writing, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut(),
         ) {
@@ -321,7 +331,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
                 ::format,
                 photo = if (Feature.NOTE_IMAGES !in features) null
                 else ({ photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }),
-                Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                Modifier.windowInsetsPadding(foot).padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
             )
         }
         TopGround(

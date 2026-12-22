@@ -148,7 +148,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("look-alpenglow-thread", Tab.Threads, thread("t-markdown")),
         )
 
-        private fun note(name: String, id: String = "n-release") = Triple(name, Tab.Notes, listOf(Screen.Note(DemoHost.ID, id)))
+        private fun note(name: String, id: String = "n-release") = Triple(name, Tab.Notes, listOf(place(Places.NOTE, DemoHost.ID, id)))
         private fun appearance(name: String) = Triple(name, Tab.Settings, listOf(place(Places.APPEARANCE)))
         private val addBot get() = place(Places.ADD_BOT, DemoHost.ID)
         private fun bot(id: String) = place(Places.BOT, DemoHost.ID, id)

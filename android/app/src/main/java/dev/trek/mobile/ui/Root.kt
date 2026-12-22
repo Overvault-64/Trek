@@ -50,7 +50,6 @@ sealed interface Screen {
     data object EnterCode : Screen
     data object NewThread : Screen
     data class Thread(val key: String) : Screen
-    data class Note(val hostId: String, val noteId: String) : Screen
     /** A screen pushed by name ([Places]), with an optional argument (an id). */
     data class Place(val route: String, val arg: String? = null) : Screen
 }
@@ -67,6 +66,8 @@ interface Nav {
      * `through`: what it was for is done. Nothing when it has gone already.
      */
     fun close(page: Screen.Place, through: String? = null)
+    /** Whether `page` is open still, though another tab or screen may be over it. */
+    fun isOpen(page: Screen.Place): Boolean
     /** Switches tab and goes back to it (as from a result that belongs to another tab). */
     fun tab(to: Tab)
 }
@@ -107,6 +108,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                 val left = stack.closing(page, through)
                 if (left.size < stack.size) go(left) else pages.values.forEach { it.close(page, through) }
             }
+            override fun isOpen(page: Screen.Place) = page in stack || pages.values.any { page in it.stack }
             override fun tab(to: Tab) { home(); tab = to }
         }
     }
@@ -137,7 +139,6 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
     @Composable
     fun ScreenBody(screen: Screen) = when (screen) {
         is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::popScreen, onOpen = { pushScreen(Screen.Thread(it)) })
-        is Screen.Note -> NoteScreen(model, screen.hostId, screen.noteId, onBack = ::popScreen)
         is Screen.Place -> PlaceBody(model, screen, nav)
         Screen.Home -> if (welcome) {
             WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads })
@@ -155,7 +156,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                                 onPairAgain = { pushScreen(Screen.Scan) },
                             )
                             Tab.Basecamp -> BasecampScreen(model, onOpen = { pushScreen(Screen.Thread(it)) }, onNewThread = { pushScreen(Screen.NewThread) }, nav = nav)
-                            Tab.Notes -> NotesScreen(model, onOpen = { h, n -> pushScreen(Screen.Note(h, n)) })
+                            Tab.Notes -> NotesScreen(model, onOpen = { h, n -> nav.push(place(Places.NOTE, h, n)) })
                             Tab.Search -> SearchScreen(model, onOpen = { pushScreen(Screen.Thread(it)) })
                             Tab.Settings -> SettingsScreen(ui, model, onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, nav = nav)
                         }
@@ -163,9 +164,11 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                 }
                 // Art edge to edge goes on under the bar, as on the iPhone.
                 val ground = when (tab) { Tab.Threads -> ArtSurface.THREAD_LIST; Tab.Basecamp, Tab.Notes -> ArtSurface.PANE; else -> null }
-                if (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL) BottomFade(TabBarRoom + NewThreadRoom)
+                // A note draws its own, under its format bar; New thread stays out of its way too.
+                val note = pages.getValue(tab).stack.lastOrNull()?.route == Places.NOTE
+                if (!note && (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL)) BottomFade(TabBarRoom + NewThreadRoom)
                 TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
-                NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
+                if (!note) NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
             }
         }
         Screen.Scan -> ScanScreen(
@@ -238,7 +241,6 @@ private fun screenKey(s: Screen) = when (s) {
     is Screen.Thread -> "Thread:" + s.key
     is Screen.ScanAgain -> "ScanAgain:" + s.name
     is Screen.NewStudy -> "NewStudy:" + s.kind + "/" + s.hostId
-    is Screen.Note -> "Note:" + s.hostId + "/" + s.noteId
     is Screen.Place -> "Place:" + s.route + (s.arg?.let { "/$it" } ?: "")
     else -> s.javaClass.simpleName
 }
@@ -258,7 +260,6 @@ internal val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scr
                     it.startsWith("ScanAgain:") -> Screen.ScanAgain(it.removePrefix("ScanAgain:"))
                     it.startsWith("NewStudy:") -> it.removePrefix("NewStudy:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (k, h) -> Screen.NewStudy(k, h) }
                     it.startsWith("Place:") -> it.removePrefix("Place:").split('/', limit = 2).let { p -> Screen.Place(p[0], p.getOrNull(1)) }
-                    it.startsWith("Note:") -> it.removePrefix("Note:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (h, n) -> Screen.Note(h, n) }
                     else -> null
                 }
             }
