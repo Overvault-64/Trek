@@ -438,6 +438,8 @@ impl BotsView {
         self.grouping = None;
         self.settings = false;
         self.board = false;
+        // Whether the Career template can offer a GitHub profile.
+        self.workspace.update(cx, |ws, cx| ws.github_check(cx));
         self.hiring = Some(Hiring {
             role: None,
             avatar: Avatar::Pal(1),
@@ -985,6 +987,23 @@ impl BotsView {
                 return;
             }
         };
+        let mail = hiring.role.is_some_and(|r| r.uses == Uses::Mail);
+        let (people, about) = (self.fields.people.value(cx), self.fields.about.value(cx));
+        // Named, but nowhere to look: it would never start.
+        let empty = |typed: &str| trek_core::bots::events::names(typed).is_empty();
+        let named = !(empty(&people) && empty(&about));
+        let offers = self.workspace.read(cx).bot_connections_offered();
+        let inbox = (offers.iter())
+            .filter(|o| (o.kind).is_some_and(|(id, _)| id == trek_core::desk::mail::KIND))
+            .any(|o| hiring.access.has(self.workspace.read(cx).conn(&o.name)));
+        if mail && named && !inbox {
+            if let Some(h) = self.hiring.as_mut() {
+                h.error =
+                    Some("Pick the inbox it looks in, or leave out whose emails start it.".into());
+            }
+            cx.notify();
+            return;
+        }
         let new = NewTrekBot {
             name: self.fields.name.value(cx),
             role: self.fields.role.value(cx),
@@ -1003,8 +1022,6 @@ impl BotsView {
             access: Some(hiring.access.clone()),
             career: hiring.role.is_some_and(|r| r.uses == Uses::Career),
         };
-        let mail = hiring.role.is_some_and(|r| r.uses == Uses::Mail);
-        let (people, about) = (self.fields.people.value(cx), self.fields.about.value(cx));
         let avatar = hiring.avatar.clone();
         let made = self.workspace.update(cx, |ws, cx| ws.bot_add_trek(new, cx));
         match made {
@@ -3074,7 +3091,7 @@ impl BotsView {
                     (
                         o.name,
                         account,
-                        "Reads it when it works. Sending always asks you first.".to_string(),
+                        "Reads mail and writes drafts, never sends".to_string(),
                     )
                 })
                 .collect(),
@@ -3106,9 +3123,11 @@ impl BotsView {
                     .into_any_element(),
             );
         } else {
+            let all: Vec<String> = offered.iter().map(|(name, ..)| name.clone()).collect();
             let rows: Vec<AnyElement> = (offered.into_iter().enumerate())
                 .map(|(i, (name, title, note))| {
                     let on = access.has(ws.conn(&name));
+                    let others = all.clone();
                     div()
                         .px(px(10.))
                         .py(px(8.))
@@ -3123,7 +3142,12 @@ impl BotsView {
                                 .small()
                                 .on_click(cx.listener(move |this, on: &bool, _, cx| {
                                     if let Some(h) = this.hiring.as_mut() {
+                                        // One inbox is watched, so it's clear which.
+                                        for other in others.iter().filter(|_| mail && *on) {
+                                            h.access.set(other, false);
+                                        }
                                         h.access.set(&name, *on);
+                                        h.error = None;
                                     }
                                     cx.notify();
                                 }))

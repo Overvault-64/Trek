@@ -149,11 +149,18 @@ impl Rule {
 const NAMES: usize = 20;
 const LONGEST_NAME: usize = 100;
 
-/// The names in what the owner typed: one between commas, or a line each.
+/// The names in what the owner typed: one between commas, or a line each. Of one pasted from an
+/// email ("Maya Orr <maya@alder.example>") only the address counts, which is hers alone.
 pub fn names(typed: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for one in typed.split([',', ';', '\n']) {
-        let one: String = one.trim().chars().take(LONGEST_NAME).collect();
+        let address = (one.split_once('<'))
+            .and_then(|(_, rest)| rest.split_once('>'))
+            .map(|(address, _)| address)
+            .filter(|address| address.contains('@'));
+        let one: String = (address.unwrap_or(one).trim().chars())
+            .take(LONGEST_NAME)
+            .collect();
         // Nothing in it could be found in an email.
         if words(&one).is_empty() || out.iter().any(|o| o.eq_ignore_ascii_case(&one)) {
             continue;
@@ -314,6 +321,17 @@ impl Watch {
         self.from.min(now).max(last - DAY)
     }
 
+    /// Whether it only names others than `before` did, in the same inbox: that's still read from
+    /// when it was, so an email that came in the meantime isn't passed over.
+    pub fn renamed(&self, before: &Watch, on: On) -> bool {
+        let as_before = Watch {
+            people: before.people.clone(),
+            about: before.about.clone(),
+            ..self.clone()
+        };
+        self.ready(on) && before.ready(on) && as_before == *before
+    }
+
     /// Whether `other` would read the same: nothing was set anew in between.
     pub fn same(&self, other: &Watch) -> bool {
         (self.on, &self.pick, self.over(), self.from)
@@ -368,73 +386,108 @@ fn most() -> u8 {
     MOST
 }
 
-/// [`Events::watches`] as they're saved. Looking for recruiters was the one thing an inbox was
-/// watched for once, and it's still written as it was then: a bot from then reads as it did, and
-/// an older Trek can read one from now.
+/// [`Events`] as they're saved. Looking for recruiters was the one thing an inbox was watched for
+/// once, and it's still written as it was then, so a bot from then reads as it did. An inbox
+/// watched for anything else has a place of its own, which an older Trek skips: it can read the
+/// file, and never takes that watch for the one it knows.
 mod saved {
-    use super::{BTreeMap, Deserialize, On, Rule, Serialize, Watch};
-    use serde::{Deserializer, Serializer};
+    use super::{BTreeMap, Deserialize, On, Rule, Serialize, Watch, most};
 
     #[derive(PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     enum Key {
         Error,
         Recruiter,
-        Email,
         Deadline,
         Clash,
     }
 
-    pub fn serialize<S: Serializer>(all: &BTreeMap<On, Watch>, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_map(all.iter().map(|(on, w)| {
-            let key = match on {
-                On::Error => Key::Error,
-                On::Email if w.rule == Rule::Recruiter => Key::Recruiter,
-                On::Email => Key::Email,
-                On::Deadline => Key::Deadline,
-                On::Clash => Key::Clash,
-            };
-            (key, w)
-        }))
+    #[derive(Serialize, Deserialize)]
+    pub struct Events {
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        watches: BTreeMap<Key, Watch>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        email: Option<Watch>,
+        #[serde(default = "most")]
+        most: u8,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        started: Vec<i64>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        last: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        threads: Vec<String>,
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<On, Watch>, D::Error> {
-        let all = BTreeMap::<Key, Watch>::deserialize(d)?;
-        Ok((all.into_iter())
-            .map(|(key, mut w)| {
-                let on = match key {
-                    Key::Error => On::Error,
-                    Key::Recruiter => {
-                        w.rule = Rule::Recruiter;
-                        On::Email
+    impl From<super::Events> for Events {
+        fn from(e: super::Events) -> Events {
+            let (mut watches, mut email) = (BTreeMap::new(), None);
+            for (on, w) in e.watches {
+                let key = match on {
+                    On::Error => Key::Error,
+                    On::Email if w.rule == Rule::Recruiter => Key::Recruiter,
+                    On::Email => {
+                        email = Some(w);
+                        continue;
                     }
-                    Key::Email => On::Email,
-                    Key::Deadline => On::Deadline,
-                    Key::Clash => On::Clash,
+                    On::Deadline => Key::Deadline,
+                    On::Clash => Key::Clash,
                 };
-                (on, w)
-            })
-            .collect())
+                watches.insert(key, w);
+            }
+            Events {
+                watches,
+                email,
+                most: e.most,
+                started: e.started,
+                last: e.last,
+                threads: e.threads,
+            }
+        }
+    }
+
+    impl From<Events> for super::Events {
+        fn from(e: Events) -> super::Events {
+            let mut watches: BTreeMap<On, Watch> = (e.watches.into_iter())
+                .map(|(key, mut w)| {
+                    let on = match key {
+                        Key::Error => On::Error,
+                        Key::Recruiter => {
+                            w.rule = Rule::Recruiter;
+                            On::Email
+                        }
+                        Key::Deadline => On::Deadline,
+                        Key::Clash => On::Clash,
+                    };
+                    (on, w)
+                })
+                .collect();
+            if let Some(w) = e.email {
+                watches.insert(On::Email, w);
+            }
+            super::Events {
+                watches,
+                most: e.most,
+                started: e.started,
+                last: e.last,
+                threads: e.threads,
+            }
+        }
     }
 }
 
 /// All a bot watches for, and what it started.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "saved::Events", into = "saved::Events")]
 pub struct Events {
-    #[serde(default, with = "saved", skip_serializing_if = "BTreeMap::is_empty")]
     pub watches: BTreeMap<On, Watch>,
     /// How many pieces of work a day, at most.
-    #[serde(default = "most")]
     pub most: u8,
     /// When it last started some, in ms, within a day.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub started: Vec<i64>,
     /// What the last one was about, in Trek's words.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last: String,
     /// The threads an event started. They stay held to the narrowest set whatever is said in
     /// them later, and whatever is turned off here.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub threads: Vec<String>,
 }
 
@@ -590,6 +643,12 @@ fn has(text: &[String], phrase: &str) -> bool {
     !p.is_empty() && text.windows(p.len()).any(|w| w == p)
 }
 
+fn looks_like_a_domain(who: &str) -> bool {
+    let parts: Vec<&str> = who.split('.').collect();
+    let plain = |p: &&str| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '-');
+    parts.len() > 1 && parts.iter().all(plain)
+}
+
 /// Whether `l` is from `who`: an address, a domain ("alder.example", with or without an @), or
 /// the name they write under. A name is the sender's own word for themselves.
 fn is_from(l: &Letter, who: &str) -> bool {
@@ -599,7 +658,8 @@ fn is_from(l: &Letter, who: &str) -> bool {
     match who.split_once('@') {
         Some(("", domain)) => at(domain),
         Some(_) => l.from == who,
-        None if who.contains('.') && !who.contains(char::is_whitespace) && at(&who) => true,
+        // Anyone can call themselves "alder.example".
+        None if looks_like_a_domain(&who) => at(&who),
         None => has(&words(&l.name), &who),
     }
 }
@@ -646,7 +706,12 @@ fn counts(l: &Letter, w: &Watch) -> bool {
             w.people.iter().any(|p| is_from(l, p)) || w.about.iter().any(|a| has(&subject, a))
         }
         Rule::Bill => says(&subject, A_BILL) && !says(&subject, BULK_SUBJECT),
-        Rule::Invitation => says(&subject, AN_INVITATION) && !says(&subject, BULK_SUBJECT),
+        // "You're invited: 40% off", from a shop's newsletter. A bill can well come from one.
+        Rule::Invitation => {
+            let (local, _) = l.from.split_once('@').unwrap_or((&l.from, ""));
+            let lists = says(&words(local), BULK) || says(&words(&l.name), BULK);
+            says(&subject, AN_INVITATION) && !says(&subject, BULK_SUBJECT) && !lists
+        }
         Rule::Recruiter => from_a_recruiter(l),
     }
 }
@@ -1310,10 +1375,52 @@ mod tests {
     }
 
     #[test]
+    fn a_domain_isnt_what_someone_calls_themselves() {
+        let l = letter("a@elsewhere.example", "alder.example", "Hello");
+        let found = |who| {
+            letters(std::slice::from_ref(&l), &named(who, ""))
+                .found
+                .len()
+        };
+        assert_eq!((found("alder.example"), found("elsewhere.example")), (0, 1));
+        // A name with a dot in it is still one.
+        let l = letter("a@elsewhere.example", "Dr. Maya Orr", "Hello");
+        assert_eq!(letters(&[l], &named("dr. maya", "")).found.len(), 1);
+    }
+
+    #[test]
+    fn naming_someone_else_doesnt_pass_over_what_came_meanwhile() {
+        let w = named("alder.example", "");
+        assert!(named("alder.example, tern.example", "rent").renamed(&w, On::Email));
+        assert!(!named("", "").renamed(&w, On::Email));
+        assert!(!w.renamed(&named("", ""), On::Email));
+        for other in [
+            Watch {
+                rule: Rule::Bill,
+                ..w.clone()
+            },
+            Watch {
+                mailbox: Some("other".into()),
+                ..w.clone()
+            },
+            Watch {
+                on: false,
+                ..w.clone()
+            },
+        ] {
+            assert!(!other.renamed(&w, On::Email), "{other:?}");
+        }
+    }
+
+    #[test]
     fn names_are_read_from_what_was_typed() {
         assert_eq!(
             names(" Maya Orr, ;maya orr\nalder.example,, … "),
             ["Maya Orr", "alder.example"]
+        );
+        assert_eq!(
+            names("Maya Orr <maya@alder.example>, a <b> c"),
+            ["maya@alder.example", "a <b> c"]
         );
         let many: Vec<String> = (0..50).map(|n| format!("n{n}")).collect();
         assert_eq!(names(&many.join(",")).len(), NAMES);
@@ -1322,7 +1429,7 @@ mod tests {
 
     #[test]
     fn a_ready_made_rule_needs_no_names_and_leaves_lists_out() {
-        let of = |rule, subject: &str| {
+        let from = |rule, from: &str, subject: &str| {
             let w = Watch {
                 on: true,
                 mailbox: Some("gmail".into()),
@@ -1330,16 +1437,18 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(w.ready(On::Email), rule != Rule::Named);
-            !letters(&[letter("a@alder.example", "", subject)], &w)
-                .found
-                .is_empty()
+            !letters(&[letter(from, "", subject)], &w).found.is_empty()
         };
+        let of = |rule, subject: &str| from(rule, "a@alder.example", subject);
         assert!(of(Rule::Bill, "Your electricity bill for June"));
         assert!(of(Rule::Bill, "Invoice #204 from Alder"));
         assert!(!of(Rule::Bill, "Bill's birthday"));
         assert!(!of(Rule::Bill, "Newsletter: how to write an invoice"));
         assert!(of(Rule::Invitation, "Invitation: planning, Tuesday 10:00"));
         assert!(!of(Rule::Invitation, "Planning notes"));
+        let shop = "news@tern.example";
+        assert!(!from(Rule::Invitation, shop, "You're invited: 40% off"));
+        assert!(from(Rule::Bill, shop, "Your invoice for June"));
         assert!(!of(Rule::Named, "Invoice #204"));
     }
 
@@ -1373,16 +1482,19 @@ mod tests {
         assert_eq!(letters(&[role, friend], &w).found.len(), 1);
         // An older Trek finds it where it left it.
         let now = serde_json::to_value(&events).unwrap();
-        assert!(now["watches"]["email"].is_null());
+        assert!(now["email"].is_null());
         assert_eq!(now["watches"]["recruiter"]["mailbox"], "gmail");
         assert_eq!(serde_json::from_value::<Events>(now).unwrap(), events);
-        // Any other is under its own name.
+        // Any other is where an older Trek doesn't look: what it doesn't know in `watches`
+        // would lose it the whole bot.
         let mut other = events;
         other
             .watches
             .insert(On::Email, named("alder.example", "rent"));
         let now = serde_json::to_value(&other).unwrap();
-        assert!(now["watches"]["recruiter"].is_null());
+        let kept: Vec<&String> = now["watches"].as_object().unwrap().keys().collect();
+        assert_eq!(kept, ["clash"]);
+        assert_eq!(now["email"]["people"], json!(["alder.example"]));
         assert_eq!(serde_json::from_value::<Events>(now).unwrap(), other);
     }
 

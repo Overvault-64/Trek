@@ -500,14 +500,21 @@ impl BotsView {
     /// The two fields, here and in New bot.
     pub(super) fn event_name_rows(&self, cx: &App) -> [AnyElement; 2] {
         [
-            ("From", &self.fields.people),
-            ("Or about", &self.fields.about),
+            ("From", "event-people", &self.fields.people),
+            ("Or about", "event-about", &self.fields.about),
         ]
-        .map(|(label, field)| {
+        .map(|(label, id, field)| {
             h_flex()
                 .gap(px(8.))
                 .child(word(label, cx).w(px(58.)).flex_none())
-                .child(div().flex_1().min_w_0().child(field.view(label)))
+                .child(
+                    div()
+                        .id(id)
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .child(field.view(label)),
+                )
                 .into_any_element()
         })
     }

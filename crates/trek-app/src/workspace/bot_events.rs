@@ -417,7 +417,8 @@ impl Workspace {
     }
 
     /// Change what bot `id` watches for with `f`. Anything that changes what's read starts it
-    /// afresh, and it's read at once, so what's there already is known to be old.
+    /// afresh, and it's read at once, so what's there already is known to be old. Other names for
+    /// the same inbox don't ([`Watch::renamed`]).
     fn event_set(&mut self, id: &str, on: On, cx: &mut Context<Self>, f: impl FnOnce(&mut Watch)) {
         let Some(events) = self.events_mut(id) else {
             return;
@@ -429,7 +430,7 @@ impl Workspace {
             return;
         }
         let anew = !w.same(&before);
-        if anew {
+        if anew && !w.renamed(&before, on) {
             w.afresh(now_ms());
         }
         self.bots_save();

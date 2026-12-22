@@ -120,7 +120,9 @@ Which emails count is one of these (`events::Rule`), read from the sender and th
 | It looks like a recruiter's | The sender or the subject does; lists of jobs and newsletters don't. Offered to a bot made from the Career template (docs/career.md), and to one that uses it already. |
 
 The last was the only one once. It's still saved under that name (`recruiter`), so a bot from then
-goes on as it was and an older Trek can read a newer one's file.
+goes on as it was. The others are saved apart (`email`), where an older Trek doesn't look: it reads
+the file, and that bot just doesn't start on an email there. Changing the names keeps what came since
+the last look; changing the rule or the inbox starts from now.
 
 ### What runs where
 

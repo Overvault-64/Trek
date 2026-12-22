@@ -594,6 +594,15 @@ impl Workspace {
             }
             project = Some(t.folder);
         }
+        // "Every morning…" is what the phone says of one, so left blank it does run then.
+        if let Some(r) = role {
+            if schedule.is_empty() {
+                schedule = r.schedule.to_string();
+            }
+            if routine.is_empty() {
+                routine = r.routine.to_string();
+            }
+        }
         let schedule = match schedule.is_empty() {
             true => None,
             false => Some(Schedule::parse(&schedule).map_err(bad)?),

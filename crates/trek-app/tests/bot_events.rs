@@ -1173,6 +1173,79 @@ fn an_inbox_is_read_once_its_said_which_emails_count() {
     });
 }
 
+/// An email that's there when another name is added isn't lost, though the inbox is read again.
+#[test]
+fn naming_someone_else_doesnt_lose_the_email_that_was_waiting() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &["gmail"]);
+        switch(&trek, cx, &quill, On::Email).await;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        world.set(|w| w.letters = vec![letter("m1", "maya@alder.example", "Hello")]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        trek.update(cx, |ws, cx| {
+            ws.bot_event_names(&quill, "alder.example, tern.example", "", cx)
+        });
+        settle(&trek, cx).await;
+        look(&trek, cx, HOUR).await;
+        let started = threads(&trek, cx, &quill);
+        assert_eq!(started.len(), 1);
+        assert!(told(&trek, cx, &started[0]).await.contains("(message m1)"));
+    });
+}
+
+/// New bot's Inbox helper starts once it's made, or says what's missing.
+#[test]
+fn an_inbox_helper_is_made_with_the_inbox_it_looks_in() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, _, quill) = set_up(cx, &[]);
+        trek.update(cx, |ws, cx| {
+            ws.navigate(trek_app::workspace::Route::Bots, cx);
+            ws.select_bot(Some(quill.clone()), cx);
+        });
+        trek.render(cx);
+        trek.click(cx, "bot-add");
+        trek.render(cx);
+        trek.click(cx, "hire-role-inbox");
+        trek.render(cx);
+        let down = |cx: &mut TestAppContext| {
+            use gpui_kit::test::TestWindowExt as _;
+            use gpui_kit::{ScrollDelta, point, px};
+            trek.window(cx, |window, cx| {
+                window.scroll(
+                    "bots-hire",
+                    ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+                    cx,
+                )
+            });
+            trek.render(cx);
+        };
+        down(cx);
+        trek.click(cx, "event-people");
+        trek.type_text(cx, "Maya Orr <maya@alder.example>");
+        trek.click(cx, "hire-go");
+        trek.render(cx);
+        let bots = |cx: &TestAppContext| trek.read(cx, |ws, _| ws.bots.bots.clone());
+        assert_eq!(bots(cx).len(), 1, "it has no inbox to look in");
+
+        // The second is instead of the first.
+        trek.click(cx, ("hire-use", 0usize));
+        trek.render(cx);
+        trek.click(cx, ("hire-use", 1usize));
+        trek.render(cx);
+        down(cx);
+        trek.click(cx, "hire-go");
+        settle(&trek, cx).await;
+        let made = bots(cx).pop().unwrap();
+        assert_eq!(bots(cx).len(), 2);
+        let w = events(&trek, cx, &made.id).watch(On::Email);
+        assert!(w.ready(On::Email), "{w:?}");
+        assert_eq!(w.people, ["maya@alder.example"]);
+        assert_eq!(w.mailbox.as_deref(), Some("gmail-2"));
+    });
+}
+
 /// A bot saved when recruiters were all an inbox was watched for goes on as it was.
 #[test]
 fn a_bot_from_before_still_starts_on_a_recruiters_email() {

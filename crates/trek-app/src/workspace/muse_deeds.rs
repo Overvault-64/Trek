@@ -2720,10 +2720,12 @@ impl Workspace {
         }
         let instructions =
             (h.instructions.clone()).unwrap_or_else(|| role.instructions.to_string());
-        let (schedule, routine) = (
-            h.schedule.clone().unwrap_or_default(),
-            h.routine.clone().unwrap_or_default(),
-        );
+        // Left out, it's what the role comes with, and the card says so.
+        let or = |said: &Option<String>, usual: &str| {
+            let said = said.as_deref().unwrap_or_default().trim();
+            if said.is_empty() { usual } else { said }.to_string()
+        };
+        let (schedule, routine) = (or(&h.schedule, role.schedule), or(&h.routine, role.routine));
         let schedule_said = match schedule.is_empty() {
             true => String::new(),
             false => {

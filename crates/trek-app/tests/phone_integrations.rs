@@ -72,7 +72,9 @@ fn the_phone_makes_pauses_and_removes_a_trek_bot() {
         );
         let mausbot = list.platforms.iter().find(|p| p.key == "mausbot").unwrap();
         assert!(mausbot.signs_in && mausbot.credential.is_none() && !mausbot.names_bot);
-        assert_eq!(list.roles.first().map(|r| r.name.as_str()), Some("Quill"));
+        assert_eq!(list.roles.first().map(|r| r.name.as_str()), Some("Maple"));
+        // One template can be picked on the Mac alone, where what it uses is given.
+        assert!(list.roles.iter().all(|r| r.key != "career"));
         assert_eq!(list.pals.len(), 8);
 
         let made = ask(&trek, cx, |reply| tr::HostRequest::BotHire {
@@ -105,6 +107,25 @@ fn the_phone_makes_pauses_and_removes_a_trek_bot() {
             schedule.is_some(),
             "its schedule, parsed as the Mac's field parses it"
         );
+
+        // "Each morning, …" runs then, left blank.
+        let made = ask(&trek, cx, |reply| tr::HostRequest::BotHire {
+            req: tr::BotHireRequest {
+                role_key: "brief".into(),
+                name: "Maple".into(),
+                ..Default::default()
+            },
+            reply,
+        })
+        .unwrap();
+        let maple = made.bots.iter().find(|b| b.name == "Maple").expect("made");
+        assert_eq!(maple.words, "On a timer");
+        let routine = trek.read(cx, |ws, _| {
+            let t = ws.bot(&maple.id).and_then(|b| b.trek.clone()).unwrap();
+            assert!(t.schedule.is_some());
+            t.routine
+        });
+        assert_eq!(routine, "List what needs me today, most urgent first.");
 
         // A schedule that isn't one is refused in the field's words.
         let bad = ask(&trek, cx, |reply| tr::HostRequest::BotHire {
