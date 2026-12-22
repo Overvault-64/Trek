@@ -142,15 +142,15 @@ object MathRender {
     }
 
     /** [tex] at [em] pixels per em: display maths, or inline. Null when it can't be. */
-    fun typeset(tex: String, display: Boolean, em: Float, measure: (String, MathFace) -> Double?): MathDrawn? {
-        val key = "${if (display) "D" else "T"}$em|$tex"
+    fun typeset(tex: String, display: Boolean, em: Float, point: Float = 1f, measure: (String, MathFace) -> Double?): MathDrawn? {
+        val key = "${if (display) "D" else "T"}$em/$point|$tex"
         synchronized(cache) { if (cache.containsKey(key)) return cache[key] }
-        val drawn = make(tex, display, em, measure)
+        val drawn = make(tex, display, em, point, measure)
         synchronized(cache) { cache[key] = drawn }
         return drawn
     }
 
-    private fun make(tex: String, display: Boolean, em: Float, measure: (String, MathFace) -> Double?): MathDrawn? {
+    private fun make(tex: String, display: Boolean, em: Float, point: Float, measure: (String, MathFace) -> Double?): MathDrawn? {
         if (tex.length > 20_000) return null
         val nodes = MathParse.parse(tex)
         if (nodes.isEmpty() || MathParse.hasUnknown(nodes)) return null
@@ -158,12 +158,14 @@ object MathRender {
         // Past what a view can be measured at, a formula shows its source.
         if (!(box.w > 0 && box.h + box.d > 0 && box.w * em < 8000 && (box.h + box.d) * em < 30_000)) return null
         // Less room in a line of text, where it would read as space.
-        val padX = ceil(em * if (display) 0.1f else 0.03f)
-        val padY = ceil(em * if (display) 0.15f else 0.04f)
+        // Rounded up to whole points, as the iPhone's picture of a formula is.
+        fun whole(pixels: Double) = (ceil(pixels / point) * point).toFloat()
+        val padX = whole(em * if (display) 0.1 else 0.03)
+        val padY = whole(em * if (display) 0.15 else 0.04)
         return MathDrawn(
             box = box, em = em, padX = padX, padY = padY,
-            width = ceil(box.w * em).toFloat() + 2 * padX,
-            height = ceil((box.h + box.d) * em).toFloat() + 2 * padY,
+            width = whole(box.w * em) + 2 * padX,
+            height = whole((box.h + box.d) * em) + 2 * padY,
             baseline = padY + (box.h * em).toFloat(),
         )
     }

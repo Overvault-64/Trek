@@ -80,7 +80,8 @@ fun MathBlock(tex: String, source: String, modifier: Modifier = Modifier, size: 
     val density = LocalDensity.current
     val fonts = MathFonts.get(LocalContext.current)
     val em = with(density) { (size * MathRender.SCALE).sp.toPx() }
-    val drawn = remember(tex, em, fonts) { MathRender.typeset(tex, true, em, fonts::width) }
+    val point = LocalDensity.current.density
+    val drawn = remember(tex, em, fonts, point) { MathRender.typeset(tex, true, em, point, fonts::width) }
     val scroll = rememberScrollState()
     if (drawn != null) {
         Box(
@@ -176,7 +177,7 @@ private fun rememberMathInline(markdown: String, style: TextStyle, inline: (Stri
                 if (!region.closed) {
                     append(source)
                 } else {
-                    val drawn = MathRender.typeset(region.tex(b), false, em, fonts::width)
+                    val drawn = MathRender.typeset(region.tex(b), false, em, density.density, fonts::width)
                     if (drawn == null) {
                         sourceChip(source, style.fontSize, plain)
                     } else {
