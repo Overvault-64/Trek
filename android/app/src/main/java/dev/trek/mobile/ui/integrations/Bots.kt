@@ -49,6 +49,7 @@ import dev.trek.mobile.ui.form.SwipeAction
 import dev.trek.mobile.ui.form.Swipeable
 import dev.trek.mobile.ui.form.action
 import dev.trek.mobile.ui.form.field
+import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.link
 import dev.trek.mobile.ui.form.openUrl
 import dev.trek.mobile.ui.form.toggle
@@ -92,14 +93,14 @@ fun BotsPage(model: AppModel, nav: Nav, hostId: String) {
             else {
                 if (list.bots.isEmpty() && list.muse == null) words("No bots on ${host.name} yet.")
                 list.muse?.let { m ->
-                    row("muse", 62.dp, { nav.push(place(Places.MUSE, hostId)) }, tag = "bot-muse") {
+                    row("muse", 62.dp, { nav.push(place(Places.MUSE, hostId)) }, tag = "bot-muse", closesAtText = true) {
                         BotAvatar(model, hostId, m.avatar, bot = m.id, name = m.name)
                         RowWords(m.name, m.may, m.words, m.state.tint(Trek.colors))
                         Chevron()
                     }
                 }
                 list.bots.forEach { b ->
-                    raw("bot-${b.id}", 62.dp) {
+                    raw("bot-${b.id}", 62.dp, closesAtText = true) {
                         Swipeable(listOf(SwipeAction("Remove", Trek.colors.danger) { removing = b })) {
                             RowBody({ nav.push(place(Places.BOT, hostId, b.id)) }, true, "bot-${b.id}", RowInsets) {
                                 val p = list.platform(b.platform)
@@ -183,11 +184,11 @@ fun BotPage(model: AppModel, nav: Nav, hostId: String, botId: String) {
         val platform = list.platform(bot.platform)
         section {
             row("who", 82.dp) {
-                BotAvatar(model, hostId, bot.avatar, bot = bot.id, name = bot.name, size = 52.dp)
+                BotAvatar(model, hostId, bot.avatar, bot = bot.id, name = bot.name, size = 52.dp, modifier = Modifier.padding(vertical = 3.5.dp))
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     val c = Trek.colors
-                    Text(bot.name, style = TrekType.title3, color = c.text)
+                    Text(bot.name, style = TrekType.title3, color = c.label)
                     Text(if (platform?.isTrek == true) "One of Trek's own" else "On ${platform?.name ?: bot.platform}", style = TrekType.footnote, color = c.muted)
                     if (!bot.detail.isNullOrEmpty()) Text(bot.detail, style = TrekType.footnote, color = c.muted)
                 }
@@ -202,13 +203,13 @@ fun BotPage(model: AppModel, nav: Nav, hostId: String, botId: String) {
                 "On", bot.on, if (bot.on) null else "Paused: Trek doesn't read it or run its schedule", R.drawable.lucide_power,
                 enabled = !busy && bot.busy != true, tint = { Trek.colors.done }, key = "on", tag = "bot-on",
             ) { act(if (it) BotAction.Resume(bot.id) else BotAction.Pause(bot.id)) }
-            if (bot.can_take_over == true) row("take-over", AfterTile, { act(BotAction.TakeOver(bot.id)) }, enabled = !busy, tag = "take-over") {
+            if (bot.can_take_over == true) row("take-over", AfterTile, { act(BotAction.TakeOver(bot.id)) }, enabled = !busy, tag = "take-over", closesAtText = true) {
                 SettingsLabel("Take over", "Make Trek the one that reads its messages", R.drawable.lucide_refresh_cw, enabled = !busy)
             }
         }
         if (!bot.answer.isNullOrEmpty()) section("Latest answer", key = "latest") {
             row("answer") {
-                SelectionContainer { Text(bot.answer, style = TrekType.body, color = Trek.colors.text, modifier = Modifier.testTag("bot-latest-answer")) }
+                SelectionContainer { Text(bot.answer, style = TrekType.body, color = Trek.colors.label, modifier = Modifier.testTag("bot-latest-answer")) }
             }
         }
         if (bot.state == BotState.needs_key && platform != null) section("Its key", secretsLine(host, takes), key = "its-key") {
@@ -261,25 +262,25 @@ fun MusePage(model: AppModel, nav: Nav, hostId: String) {
             return@FormPage
         }
         section {
-            row("who", 82.dp) {
-                BotAvatar(model, hostId, muse.avatar, bot = muse.id, name = muse.name, size = 52.dp)
+            row("who", 33.dp) {
+                BotAvatar(model, hostId, muse.avatar, bot = muse.id, name = muse.name, size = 52.dp, modifier = Modifier.padding(vertical = 3.5.dp))
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(muse.name, style = TrekType.title3, color = Trek.colors.text)
+                    Text(muse.name, style = TrekType.title3, color = Trek.colors.label)
                     StateLine(muse.words, muse.state.tint(Trek.colors))
                 }
             }
-            row("open", AfterTile, { openUrl(context, MuseRow.PAGE) }, tag = "muse-open") { SettingsLabel("Open Muse", icon = R.drawable.lucide_external_link) }
+            row("open", AfterTile, { openUrl(context, MuseRow.PAGE) }, tag = "muse-open", closesAtText = true) { SettingsLabel("Open Muse", icon = R.drawable.lucide_square_arrow_up_right) }
         }
         section("Muse may", muse.changedOn(host.name)) {
-            words(muse.mayHere, color = { Trek.colors.text }, tag = "muse-may")
+            words(muse.mayHere, color = { Trek.colors.label }, tag = "muse-may")
             if (muse.state != MuseState.off) action("Turn off", destructive = true, busy = turningOff, tag = "muse-turn-off") {
                 state.startOrSay(model, TURN_OFF) { state.act(BotAction.TurnOff(muse.id)) }
             }
         }
         if (muse.state != MuseState.off) section("In these projects") {
             if (muse.projects.isEmpty()) words("None yet")
-            muse.projects.forEachIndexed { i, p -> row("project-$i", AfterTile) { SettingsLabel(p.name, icon = R.drawable.lucide_folder) } }
+            muse.projects.forEachIndexed { i, p -> row("project-$i", AfterTile, closesAtText = true) { SettingsLabel(p.name, icon = R.drawable.lucide_folder) } }
         }
         if (muse.activity.isNotEmpty()) section("Activity") {
             muse.activity.forEachIndexed { i, note ->

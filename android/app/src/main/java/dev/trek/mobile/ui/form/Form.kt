@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -68,7 +70,13 @@ val TrekColors.formGround: Color get() = sidebar
 val TrekColors.rowGround: Color get() = if (dark) Color(0xFF1C1C1E) else Color.White
 
 /** The system's hairline on that fill. */
-val TrekColors.hairline: Color get() = if (dark) Color(0xFF38383A) else Color(0xFFE5E5EA)
+val TrekColors.hairline: Color get() = if (dark) Color(0xFF38383B) else Color(0xFFE8E8E8)
+
+/** The system's own words, darker than the look's ink: a page's title, what's typed in a field. */
+val TrekColors.label: Color get() = if (dark) Color.White else Color.Black
+
+/** The arrow of a row that opens a page. */
+val TrekColors.disclosure: Color get() = if (dark) Color(0xFF5A5A5E) else Color(0xFFC5C5C7)
 
 /** A section's name: the system's secondary label. */
 val TrekColors.sectionName: Color get() = if (dark) Color(0xFF8D8D93) else Color(0xFF85858B)
@@ -79,8 +87,11 @@ val TrekColors.destructive: Color get() = if (dark) Color(0xFFFF4245) else Color
 /** Words in an empty field: the system's placeholder. */
 val TrekColors.placeholder: Color get() = if (dark) Color(0x4DEBEBF5) else Color(0x4D3C3C43)
 
-/** What a row does and where its words start, for the hairline under it. */
-class FormRow internal constructor(val key: Any?, val textStart: Dp, val bare: Boolean, val content: @Composable () -> Unit)
+/**
+ * A row. `textStart`: where the line under it starts. Under a section's last row the line goes from
+ * edge to edge, unless `closesAtText`: the rows with a tile, and those that open a page.
+ */
+class FormRow internal constructor(val key: Any?, val textStart: Dp, val bare: Boolean, val closesAtText: Boolean, val content: @Composable () -> Unit)
 
 /** The rows of one section, in order. */
 class RowsScope internal constructor() {
@@ -89,15 +100,15 @@ class RowsScope internal constructor() {
     /** Any content on a row, with the row's own insets around it. `textStart`: where the hairline under it starts. */
     fun row(
         key: Any? = null, textStart: Dp = 16.dp, onClick: (() -> Unit)? = null, enabled: Boolean = true, tag: String? = null,
-        padding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 15.dp),
+        padding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 15.dp), closesAtText: Boolean = false,
         content: @Composable RowScope.() -> Unit,
     ) {
-        rows += FormRow(key, textStart, false) { RowBody(onClick, enabled, tag, padding, content) }
+        rows += FormRow(key, textStart, false, closesAtText) { RowBody(onClick, enabled, tag, padding, content) }
     }
 
     /** A row drawn by itself: no insets, no press, no fill (`listRowBackground(.clear)`) when `bare`. */
-    fun raw(key: Any? = null, textStart: Dp = 16.dp, bare: Boolean = false, content: @Composable () -> Unit) {
-        rows += FormRow(key, textStart, bare, content)
+    fun raw(key: Any? = null, textStart: Dp = 16.dp, bare: Boolean = false, closesAtText: Boolean = false, content: @Composable () -> Unit) {
+        rows += FormRow(key, textStart, bare, closesAtText, content)
     }
 }
 
@@ -179,12 +190,12 @@ class FormScope internal constructor(private val list: LazyListScope, private va
             Modifier.fillMaxWidth().then(if (inset) Modifier.padding(horizontal = 16.dp) else Modifier).clip(shape).background(c.rowGround)
                 .drawWithContent {
                     drawContent()
-                    val w = 1.dp.toPx() * 0.5f
+                    val w = 1.dp.toPx()
                     val start = row.textStart.toPx()
                     // Edge to edge, a section is closed off by a line above it and one under it.
                     if (!inset && first) drawLine(line, Offset(0f, w / 2), Offset(size.width, w / 2), w)
                     if (!last) drawLine(line, Offset(start, size.height - w / 2), Offset(size.width - 16.dp.toPx(), size.height - w / 2), w)
-                    else if (!inset) drawLine(line, Offset(start, size.height - w / 2), Offset(size.width, size.height - w / 2), w)
+                    else if (!inset) drawLine(line, Offset(if (row.closesAtText) start else 0f, size.height - w / 2), Offset(size.width, size.height - w / 2), w)
                 },
         ) { row.content() }
     }
@@ -229,13 +240,17 @@ fun FormPage(
             ),
         ) {
             if (large) item("form-title") {
-                Column(Modifier.padding(top = 4.dp, bottom = 2.dp)) {
+                Column(Modifier.padding(top = 10.dp, bottom = 2.dp)) {
                     Text(
-                        title, style = TrekType.largeTitle, color = c.text,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp).semantics { heading() },
+                        title, style = TrekType.largeTitle, color = c.label,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = if (subtitle.isNullOrEmpty()) 6.dp else 0.dp).semantics { heading() },
                     )
                     if (!subtitle.isNullOrEmpty()) {
-                        Text(subtitle, style = TrekType.subheadline, color = c.muted, modifier = Modifier.padding(start = 16.dp, bottom = 6.dp))
+                        // Tight under the title, small and grey, as the iPhone's bar has it.
+                        Text(
+                            subtitle, style = TrekType.inter(11f, FontWeight.Medium), color = c.sectionName,
+                            modifier = Modifier.padding(start = 16.dp, bottom = 2.5.dp).offset(y = (-2.5).dp),
+                        )
                     }
                 }
             }
@@ -251,10 +266,10 @@ fun FormPage(
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                title, style = TrekType.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                title, style = TrekType.headline, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 modifier = if (large) Modifier else Modifier.semantics { heading() },
             )
-            if (!subtitle.isNullOrEmpty()) Text(subtitle, style = TrekType.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrEmpty()) Text(subtitle, style = TrekType.caption, color = c.sectionName, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         below?.let { Box(Modifier.align(Alignment.TopCenter).padding(top = top + BarHeight).fillMaxWidth().height(belowHeight)) { it() } }
         overlay()

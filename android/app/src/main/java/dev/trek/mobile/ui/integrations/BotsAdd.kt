@@ -37,6 +37,7 @@ import dev.trek.mobile.proto.BotRole
 import dev.trek.mobile.ui.Nav
 import dev.trek.mobile.ui.Places
 import dev.trek.mobile.ui.Screen
+import dev.trek.mobile.ui.form.Checkmark
 import dev.trek.mobile.ui.form.FormPage
 import dev.trek.mobile.ui.form.Spinner
 import dev.trek.mobile.ui.form.action
@@ -105,7 +106,7 @@ fun HireBotPage(model: AppModel, nav: Nav, hostId: String) {
         section("Role") {
             list.roles.forEach { r ->
                 val on = role?.key == r.key
-                row(r.key, 66.dp, { hire = hire.from(r, list.agents.firstOrNull()?.key); state.forget(page) }, tag = "role-${r.key}") {
+                row(r.key, 30.dp, { hire = hire.from(r, list.agents.firstOrNull()?.key); state.forget(page) }, tag = "role-${r.key}") {
                     val c = Trek.colors
                     BotAvatar(model, hostId, list.pal(r.pal), pal = r.pal, name = r.title, size = 38.dp)
                     Spacer(Modifier.width(12.dp))
@@ -113,7 +114,7 @@ fun HireBotPage(model: AppModel, nav: Nav, hostId: String) {
                         Text(r.title, style = TrekType.body, color = c.text)
                         Text(r.blurb, style = TrekType.footnote, color = c.muted)
                     }
-                    if (on) Icon(painterResource(R.drawable.lucide_check), "Chosen", tint = c.done, modifier = Modifier.size(20.dp))
+                    if (on) Checkmark("Chosen", c.done)
                 }
             }
         }

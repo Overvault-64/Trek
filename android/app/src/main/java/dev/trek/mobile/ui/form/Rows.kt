@@ -39,12 +39,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -60,8 +58,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -107,27 +108,49 @@ fun SettingsTile(icon: Int, tint: Color? = null) {
 
 /** A row's label: its tile, what the row is, and a line under it saying more when that helps. */
 @Composable
-fun RowScope.SettingsLabel(title: String, subtitle: String? = null, icon: Int? = null, tint: Color? = null, enabled: Boolean = true) {
+fun RowScope.SettingsLabel(title: String, subtitle: String? = null, icon: Int? = null, tint: Color? = null, enabled: Boolean = true, ink: Color? = null) {
     val c = Trek.colors
     icon?.let {
         Box(Modifier.alpha(if (enabled) 1f else 0.4f)) { SettingsTile(it, tint) }
         Spacer(Modifier.width(12.dp))
     }
     Column(Modifier.weight(1f).alpha(if (enabled) 1f else 0.4f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = TrekType.body, color = c.text)
+        Text(title, style = TrekType.body, color = ink ?: c.text)
         subtitle?.let { Text(it, style = TrekType.footnote, color = c.muted) }
     }
 }
 
 /** The mark of a row that opens a page. */
 @Composable
-fun Chevron() = Icon(
-    painterResource(R.drawable.lucide_chevron_right), null, tint = Trek.colors.muted, modifier = Modifier.padding(start = 8.dp).size(18.dp).offset(x = 4.dp),
-)
+fun Chevron() {
+    val ink = Trek.colors.disclosure
+    Canvas(Modifier.padding(start = 12.dp, end = 2.dp).size(width = 7.dp, height = 12.dp)) {
+        val w = 2.2.dp.toPx()
+        val tip = Offset(size.width - w / 2, size.height / 2)
+        drawPath(
+            Path().apply { moveTo(w / 2, w / 2); lineTo(tip.x, tip.y); lineTo(w / 2, size.height - w / 2) },
+            ink, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+/** The mark of what's chosen among rows, as heavy as the iPhone's. */
+@Composable
+fun Checkmark(label: String, tint: Color) = Canvas(Modifier.size(16.dp).semantics { contentDescription = label }) {
+    val w = 2.3.dp.toPx()
+    drawPath(
+        Path().apply {
+            moveTo(size.width * 0.08f, size.height * 0.56f)
+            lineTo(size.width * 0.36f, size.height * 0.9f)
+            lineTo(size.width * 0.92f, size.height * 0.1f)
+        },
+        tint, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+}
 
 /** A row that opens a page. */
 fun RowsScope.link(title: String, subtitle: String? = null, icon: Int? = null, key: Any? = null, tag: String? = null, value: String? = null, onClick: () -> Unit) =
-    row(key, if (icon != null) AfterTile else 16.dp, onClick, tag = tag) {
+    row(key, if (icon != null) AfterTile else 16.dp, onClick, tag = tag, closesAtText = true) {
         SettingsLabel(title, subtitle, icon)
         value?.let { Text(it, style = TrekType.body, color = Trek.colors.muted, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
         Chevron()
@@ -141,7 +164,7 @@ fun RowsScope.words(text: String, key: Any? = null, color: @Composable () -> Col
 fun RowsScope.action(
     title: String, destructive: Boolean = false, enabled: Boolean = true, busy: Boolean = false,
     key: Any? = null, tag: String? = null, icon: Int? = null, label: String? = null, onClick: () -> Unit,
-) = row(key, if (icon != null) AfterTile else 16.dp, onClick, enabled && !busy, tag) {
+) = row(key, if (icon != null) AfterTile else 16.dp, onClick, enabled && !busy, tag, closesAtText = icon != null) {
     val c = Trek.colors
     val ink = when {
         !enabled || busy -> c.placeholder
@@ -169,7 +192,7 @@ val RowInsets = androidx.compose.foundation.layout.PaddingValues(horizontal = 16
 fun RowsScope.toggle(
     title: String, on: Boolean, subtitle: String? = null, icon: Int? = null, enabled: Boolean = true,
     tint: (@Composable () -> Color)? = null, key: Any? = null, tag: String? = null, onChange: (Boolean) -> Unit,
-) = raw(key, if (icon != null) AfterTile else 16.dp) {
+) = raw(key, if (icon != null) AfterTile else 16.dp, closesAtText = icon != null) {
     val view = LocalView.current
     val source = remember { MutableInteractionSource() }
     Row(
@@ -229,7 +252,7 @@ fun FormField(
     BasicTextField(
         value, onValue,
         modifier.fillMaxWidth().semantics { if (value.isEmpty()) contentDescription = label }.then(if (tag != null) Modifier.testTag(tag) else Modifier),
-        textStyle = style.copy(color = c.text), cursorBrush = SolidColor(c.text),
+        textStyle = style.copy(color = c.label), cursorBrush = SolidColor(c.text),
         singleLine = maxLines == 1, minLines = minLines, maxLines = maxLines,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = when {
@@ -257,18 +280,18 @@ fun RowsScope.field(
 fun <T> RowsScope.picker(
     title: String, options: List<Pair<T, String>>, selected: T, subtitle: String? = null, icon: Int? = null, enabled: Boolean = true,
     key: Any? = null, tag: String? = null, onPick: (T) -> Unit,
-) = raw(key, if (icon != null) AfterTile else 16.dp) {
+) = raw(key, if (icon != null) AfterTile else 16.dp, closesAtText = icon != null) {
     var open by remember { mutableStateOf(false) }
     val c = Trek.colors
     RowBody({ open = true }, enabled, tag, RowInsets) {
-        SettingsLabel(title, subtitle, icon, enabled = enabled)
+        SettingsLabel(title, subtitle, icon, enabled = enabled, ink = if (icon == null) c.label else null)
         Box(Modifier.padding(start = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    options.firstOrNull { it.first == selected }?.second.orEmpty(), style = TrekType.body, color = c.muted,
+                    options.firstOrNull { it.first == selected }?.second.orEmpty(), style = TrekType.body, color = c.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Icon(painterResource(R.drawable.lucide_chevrons_up_down), null, tint = c.muted, modifier = Modifier.size(15.dp))
+                Icon(painterResource(R.drawable.lucide_chevrons_up_down), null, tint = c.text, modifier = Modifier.size(17.dp))
             }
             DropdownMenu(open, { open = false }, containerColor = c.raised, shape = RoundedCornerShape(20.dp)) {
                 options.forEach { (value, words) ->
@@ -302,23 +325,6 @@ fun RowsScope.mainButton(title: String, busy: Boolean = false, enabled: Boolean 
             if (busy) Spinner(color = c.window)
         }
     }
-
-/** "Remove …?" with what that means, before something goes. */
-@Composable
-fun Confirm(title: String, message: String?, confirm: String, onDismiss: () -> Unit, destructive: Boolean = true, onConfirm: () -> Unit) {
-    val c = Trek.colors
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = c.raised,
-        title = { Text(title, style = TrekType.headline, color = c.text) },
-        text = message?.let { { Text(it, style = TrekType.subheadline, color = c.muted) } },
-        confirmButton = {
-            TextButton(onClick = { onDismiss(); onConfirm() }, modifier = Modifier.testTag("confirm")) {
-                Text(confirm, style = TrekType.headline, color = if (destructive) c.failed else c.text)
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", style = TrekType.body, color = c.text) } },
-    )
-}
 
 /** What a swipe to the left on a row offers. */
 class SwipeAction(val title: String, val color: Color, val onClick: () -> Unit)

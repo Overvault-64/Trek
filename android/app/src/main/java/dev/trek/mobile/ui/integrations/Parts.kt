@@ -140,10 +140,10 @@ fun IntegrationLogo(model: AppModel, hostId: String, hash: String?, entry: Strin
 
 /** A bot's picture, round: one of Trek's characters or the picture it was given; its first letter while there's none. */
 @Composable
-fun BotAvatar(model: AppModel, hostId: String, hash: String?, bot: String? = null, pal: Int? = null, name: String = "", size: Dp = 34.dp) {
+fun BotAvatar(model: AppModel, hostId: String, hash: String?, bot: String? = null, pal: Int? = null, name: String = "", size: Dp = 34.dp, modifier: Modifier = Modifier) {
     val c = Trek.colors
     val icon = storedIcon(model, hostId, hash, IntegrationIcon(bot = bot, pal = pal))
-    Box(Modifier.size(size).clip(CircleShape).background(c.text.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).clip(CircleShape).background(c.text.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
         if (icon != null) Picture(icon, Modifier.padding(size * 0.06f)) else if (name.isNotEmpty()) Initial(name, size, 0.42f)
     }
 }
