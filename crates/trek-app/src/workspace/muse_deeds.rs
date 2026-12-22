@@ -3414,7 +3414,15 @@ impl Workspace {
                 if name.is_empty() || name.starts_with('.') || !name.chars().all(ok) {
                     return Err("name is letters, digits, dots, dashes and underscores.".into());
                 }
-                let folder = format!("~/Developer/{name}");
+                // Where the user's own clones go, unless that's a folder a clone asked for from
+                // elsewhere mayn't go into (a hidden or system one, or a link to one).
+                let into = |last: Option<&str>| {
+                    let folder = trek_core::paths::clone_into(last).join(&name);
+                    trek_core::paths::tildify_for_agents(&folder)
+                };
+                let folder = Some(into(self.settings.general.clone_into.as_deref()))
+                    .filter(|f| crate::remote::machines::clone_folder(f).is_some())
+                    .unwrap_or_else(|| into(None));
                 let all = self.muse_control().is_some_and(|c| c.all_projects);
                 let shared = match all {
                     true => " It's shared with Muse, as all projects are.",

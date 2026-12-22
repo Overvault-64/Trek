@@ -1,14 +1,16 @@
 //! The Clone from GitHub dialog: one for the sidebar's Add project menu and the draft's project
 //! chip. It starts empty with the cursor in its field, Enter clones, and an empty field says what
-//! it wants instead of closing.
+//! it wants instead of closing. It says which folder the clone goes into, the last one used to
+//! start with, and Choose… picks another.
 
 use crate::scale::{text, to_rems};
 use crate::workspace::Workspace;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::path::PathBuf;
 
 /// What an empty field is told.
 const WANTS: &str = "Type the repository as owner/repo, or paste its URL.";
@@ -28,6 +30,8 @@ pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
 struct CloneForm {
     workspace: Entity<Workspace>,
     input: Entity<InputState>,
+    /// The folder the clone's own folder is made in.
+    into: PathBuf,
     /// Why Clone did nothing; typing again clears it.
     error: Option<&'static str>,
     _subscription: Subscription,
@@ -45,12 +49,37 @@ impl CloneForm {
                 _ => {}
             },
         );
+        let into = workspace.read(cx).clone_folder();
         Self {
             workspace,
             input,
+            into,
             error: None,
             _subscription,
         }
+    }
+
+    /// Pick another folder to clone into.
+    fn choose(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(folder) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.into = folder;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -60,7 +89,9 @@ impl CloneForm {
             cx.notify();
             return;
         }
-        self.workspace.update(cx, |ws, cx| ws.clone_repo(spec, cx));
+        let into = self.into.clone();
+        self.workspace
+            .update(cx, |ws, cx| ws.clone_repo(spec, into, cx));
         window.close_dialog(cx);
     }
 }
@@ -70,7 +101,6 @@ impl Render for CloneForm {
         let theme = cx.theme().clone();
         v_flex()
             .gap_2()
-            .child("Clones into ~/Developer, with the GitHub CLI's login when it's installed.")
             .child(Input::new(&self.input))
             .when_some(self.error, |el, error| {
                 el.child(
@@ -82,6 +112,39 @@ impl Render for CloneForm {
                         .child(error),
                 )
             })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .pt_2()
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(theme.muted_foreground)
+                            .child("Clone into"),
+                    )
+                    .child(
+                        div()
+                            .id("clone-into")
+                            .test_support()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(trek_core::paths::tildify(&self.into)),
+                    )
+                    .child(
+                        Button::new("choose-clone-folder")
+                            .small()
+                            .outline()
+                            .label("Choose…")
+                            .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(to_rems(text::LABEL))
+                    .text_color(theme.muted_foreground)
+                    .child("Uses the GitHub CLI's login when it's installed."),
+            )
             .child(
                 h_flex()
                     .gap_2()

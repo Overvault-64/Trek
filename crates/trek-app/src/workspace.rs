@@ -11340,8 +11340,14 @@ impl Workspace {
         }
     }
 
-    /// Clone `owner/repo` (or a URL) with the GitHub CLI, falling back to git.
-    pub fn clone_repo(&mut self, spec: String, cx: &mut Context<Self>) {
+    /// The folder a clone goes into unless another is chosen: the last one used, to start with.
+    pub fn clone_folder(&self) -> PathBuf {
+        trek_core::paths::clone_into(self.settings.general.clone_into.as_deref())
+    }
+
+    /// Clone `owner/repo` (or a URL) into a folder of its own in `into` with the GitHub CLI,
+    /// falling back to git. The next clone starts from `into`.
+    pub fn clone_repo(&mut self, spec: String, into: PathBuf, cx: &mut Context<Self>) {
         let spec = spec.trim().to_string();
         if spec.is_empty() {
             return;
@@ -11352,23 +11358,32 @@ impl Workspace {
             .next()
             .unwrap_or("repo")
             .to_string();
-        let dest = trek_core::paths::home().join("Developer").join(&name);
+        let folder = into.display().to_string();
+        if self.settings.general.clone_into.as_ref() != Some(&folder) {
+            self.settings.general.clone_into = Some(folder);
+            self.save_settings(cx);
+        }
+        let shown = trek_core::paths::tildify(&into);
+        let dest = into.join(&name);
         // Cloned before: it's there already, so it opens as it is rather than failing.
         if dest.join(".git").exists() {
             cx.emit(WorkspaceEvent::Toast {
-                message: format!("{name} is already in ~/Developer. Opened it."),
+                message: format!("{name} is already in {shown}. Opened it."),
                 undo: None,
             });
             return self.add_project(dest, cx);
         }
         if dest.exists() {
             cx.emit(WorkspaceEvent::Failure {
-                message: format!("~/Developer/{name} is already there and isn't a Git folder."),
+                message: format!(
+                    "{} is already there and isn't a Git folder.",
+                    trek_core::paths::tildify(&dest)
+                ),
             });
             return;
         }
         cx.emit(WorkspaceEvent::Toast {
-            message: format!("Cloning {spec} into ~/Developer. It opens when it's done."),
+            message: format!("Cloning {spec} into {shown}. It opens when it's done."),
             undo: None,
         });
         let spec_shown = spec.clone();
