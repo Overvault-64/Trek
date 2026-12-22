@@ -622,20 +622,3 @@ private fun ListMenu(
         }
     }
 }
-
-/** A row of the list's menu: a tick's place, a symbol if it has one, its words. [on] null: it isn't a choice. */
-@Composable
-private fun CheckRow(text: String, on: Boolean?, icon: Int? = null, onClick: () -> Unit) {
-    val c = Trek.colors
-    DropdownMenuItem(
-        text = { Text(text, style = TrekType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(17.dp)) { if (on == true) Icon(painterResource(R.drawable.lucide_check), null, tint = c.text) }
-                if (icon != null) Icon(painterResource(icon), null, tint = c.text, modifier = Modifier.size(20.dp))
-            }
-        },
-        onClick = onClick,
-        modifier = if (on != null) Modifier.semantics { selected = on } else Modifier,
-    )
-}

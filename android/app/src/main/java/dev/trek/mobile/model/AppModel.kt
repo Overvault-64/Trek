@@ -9,6 +9,7 @@ import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
+import dev.trek.mobile.proto.Access
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.Consult
@@ -67,6 +68,7 @@ data class HostUi(
     /** The computer's "New thread" defaults and its follow-up setting (steer or queue), once heard. */
     val defaultAgent: String? = null,
     val defaultModel: String? = null,
+    val defaultEffort: String? = null,
     val followUp: String? = null,
     /** What it is ("macos", "windows", "linux"), once it has said. */
     val platform: String? = null,
@@ -449,10 +451,11 @@ class AppModel(
      */
     fun newThreadLater(
         hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
+        effort: String? = null, access: Access? = null, plan: Boolean = false,
         done: (Result<String>) -> Unit,
     ) {
         scope.launch {
-            val result = newThread(hostId, projectId, agent, model, text, worktree, study)
+            val result = newThread(hostId, projectId, agent, model, text, worktree, study, effort, access, plan)
             withContext(Dispatchers.Main) {
                 result.onSuccess { keepDraft(NEW_THREAD_DRAFT, "") }
                     .onFailure { notice(it.message ?: "Couldn't start the thread.") }
@@ -467,10 +470,11 @@ class AppModel(
      */
     suspend fun newThread(
         hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
+        effort: String? = null, access: Access? = null, plan: Boolean = false,
     ): Result<String> {
         val conn = connections[hostId] ?: return Result.failure(RequestFailed("That computer isn't paired any more."))
         return try {
-            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree, study?.key), timeoutMs = 180_000)
+            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree, study?.key, effort, access?.wire, plan), timeoutMs = 180_000)
             val id = (reply as? ServerMessage.Ack)?.threadId
                 ?: return Result.failure(RequestFailed("The computer started it but didn't say where. Look for it in the list."))
             Result.success("$hostId:$id")
@@ -656,6 +660,7 @@ class AppModel(
                         sessionApprovals = reply.sessionApprovals,
                         defaultAgent = reply.defaultAgent,
                         defaultModel = reply.defaultModel?.ifEmpty { null },
+                        defaultEffort = reply.defaultEffort?.ifEmpty { null },
                         followUp = reply.followUp,
                     )
                 }

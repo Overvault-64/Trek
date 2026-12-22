@@ -64,6 +64,11 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("settings", Tab.Settings, emptyList()),
             Triple("search", Tab.Search, emptyList()),
             Triple("newthread", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-model", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-access", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-project-menu", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-study-menu", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-study", Tab.Threads, listOf(Screen.NewStudy("learn"))),
             Triple("note", Tab.Notes, listOf(Screen.Note(DemoHost.ID, "n-1"))),
             Triple("approval", Tab.Threads, thread("t-flaky")),
             Triple("question", Tab.Threads, thread("t-ratelimit")),
@@ -107,6 +112,10 @@ class ScreenShots(private val name: String, private val mode: String) {
 
         /** What's done on a screen once it's up, before its picture: by name, for those that need it. */
         private val acts: Map<String, ComposeContentTestRule.() -> Unit> = mapOf(
+            "newthread-model" to { onNodeWithTag("pick-agent").performClick() },
+            "newthread-access" to { onNodeWithTag("worktree").performScrollTo() },
+            "newthread-project-menu" to { onNodeWithTag("pick-project").performClick() },
+            "newthread-study-menu" to { onNodeWithTag("pick-study").performClick() },
             "bots-list-end" to { end() },
             "appearance-2" to { onNodeWithTag("form-list").performScrollToKey("icon-top") },
             "appearance-3" to { onNodeWithTag("form-list").performScrollToKey("art-classic-top") },

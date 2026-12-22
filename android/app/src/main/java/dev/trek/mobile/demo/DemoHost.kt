@@ -16,6 +16,7 @@ import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.SnoozePreset
 import dev.trek.mobile.proto.ThreadAction
 import dev.trek.mobile.proto.ThreadSummary
+import dev.trek.mobile.proto.effortLabel
 import java.time.LocalTime
 import java.time.ZonedDateTime
 import kotlinx.coroutines.CoroutineScope
@@ -98,7 +99,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         }
         is ClientMessage.TranscriptBefore -> ServerMessage.TranscriptPage(null, m.threadId, emptyList(), false)
         is ClientMessage.Settings -> ServerMessage.Settings(null, sessionApprovals = true, defaultAgent = "claude-code",
-            defaultModel = "claude-opus-5-5", followUp = "steer")
+            defaultModel = "claude-opus-5-5", defaultEffort = "high", followUp = "steer")
         is ClientMessage.Send -> {
             val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
             if (t.runState == dev.trek.mobile.proto.RunState.WORKING && m.mode == "queue") {
@@ -220,8 +221,8 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             id = id, title = title, project = data.ref(m.projectId), agent = data.agentRef(agent.key), model = model,
             model_label = data.modelLabel(agent.key, model), run_state = "working", section = "working",
             branch = data.projects.firstOrNull { it.id == m.projectId }?.branch, worktree = m.worktree,
-            activity = "Thinking", working_since = now, updated_at = now, effort = "high", effort_label = "High",
-            access = "auto-accept-edits",
+            activity = "Thinking", working_since = now, updated_at = now, effort = m.effort ?: "high", effort_label = effortLabel(m.effort ?: "high"),
+            access = m.access ?: "auto-accept-edits", plan = m.plan,
         )
         data.threads.add(0, t)
         deliver(ServerMessage.Thread(t))

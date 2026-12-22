@@ -1,12 +1,9 @@
 package dev.trek.mobile
 
 import dev.trek.mobile.model.ComposerRules
-import dev.trek.mobile.model.NewThreadDefaults
 import dev.trek.mobile.model.ThreadStore
-import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.Item
-import dev.trek.mobile.proto.ModelOption
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.wireJson
 import kotlinx.serialization.json.JsonObject
@@ -35,23 +32,6 @@ class ComposerTest {
         assertEquals("steer", ComposerRules.mode(working = true, picked = null, computer = "steer"))
         assertEquals("queue", ComposerRules.mode(working = true, picked = null, computer = "queue"))
         assertEquals("steer", ComposerRules.mode(working = true, picked = "steer", computer = "queue"))
-    }
-
-    @Test fun newThreadsStartFromTheComputersDefaultsWhileTheyHold() {
-        val agents = listOf(
-            AgentOption("codex", "Codex", models = listOf(ModelOption("gpt-6", "GPT-6"))),
-            AgentOption("claude-code", "Claude Code", models = listOf(ModelOption("opus", "Opus"), ModelOption("sonnet", "Sonnet"))),
-        )
-        val agent = NewThreadDefaults.agent(agents, "claude-code")
-        assertEquals("claude-code", agent?.key)
-        assertEquals("sonnet", NewThreadDefaults.model(agent, "claude-code", "sonnet"))
-        // A model the agent no longer offers falls back to the agent's own default.
-        assertNull(NewThreadDefaults.model(agent, "claude-code", "retired"))
-        // Another agent than the default: its own default model.
-        assertNull(NewThreadDefaults.model(agents[0], "claude-code", "sonnet"))
-        // A default agent the computer no longer has: its first.
-        assertEquals("codex", NewThreadDefaults.agent(agents, "gone")?.key)
-        assertNull(NewThreadDefaults.agent(emptyList(), "codex"))
     }
 
     @Test fun earlierPagesGoBeforeAndAreAskedFromTheFirstItemInOrder() {

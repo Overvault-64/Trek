@@ -112,17 +112,20 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
 
     // Screens slide, and Android's predictive back drags the screen under into view while the
     // finger moves: let go past the line and the top one goes, or back out and it stays.
-    val screens = remember { SeekableTransitionState(stack.last()) }
-    LaunchedEffect(stack.last()) { screens.animateTo(stack.last()) }
-    PredictiveBackHandler(enabled = stack.size > 1) { events ->
+    // New thread is a sheet: the screen it was opened from stays, under it.
+    val sheet = stack.last().takeIf { it.isSheet }
+    val page = stack.last { !it.isSheet }
+    val screens = remember { SeekableTransitionState(page) }
+    LaunchedEffect(page) { screens.animateTo(page) }
+    PredictiveBackHandler(enabled = stack.size > 1 && sheet == null) { events ->
         // `enabled` lands a frame late: a second Back right after a pop finds nothing under.
-        val under = stack.getOrNull(stack.size - 2) ?: return@PredictiveBackHandler events.collect {}
+        val under = stack.dropLast(1).lastOrNull { !it.isSheet } ?: return@PredictiveBackHandler events.collect {}
         try {
             events.collect { screens.seekTo(it.progress, targetState = under) }
             popScreen()
         } catch (e: CancellationException) {
             // The gesture was backed out of: this coroutine is cancelled, so settle back unbound.
-            withContext(NonCancellable) { screens.animateTo(stack.last()) }
+            withContext(NonCancellable) { screens.animateTo(stack.last { !it.isSheet }) }
             throw e
         }
     }
@@ -176,13 +179,8 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             title = "Pair ${screen.name} again",
         )
         Screen.EnterCode -> EnterCodeScreen(model, onBack = ::popScreen)
-        // Started: the thread takes the new-thread screen's place, if that's still on top (closed
-        // meanwhile, the thread is just in the list).
-        is Screen.NewStudy -> NewThreadScreen(
-            model, onBack = ::popScreen, onStarted = { if (stack.last() == screen) go(stack.dropLast(1) + Screen.Thread(it)) },
-            startStudy = StudyKind.of(screen.kind),
-        )
-        Screen.NewThread -> NewThreadScreen(model, onBack = ::popScreen, onStarted = { if (stack.last() == Screen.NewThread) go(stack.dropLast(1) + Screen.Thread(it)) })
+        // Drawn over the rest, below.
+        is Screen.NewStudy, Screen.NewThread -> Unit
     }
 
     val still = reduceMotion()
@@ -212,12 +210,24 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         }
     }
     ShownToasts(model)
+    if (sheet != null) screenStates.SaveableStateProvider(screenKey(sheet)) {
+        // Started: the thread takes the sheet's place, if that's still up (closed meanwhile, the
+        // thread is just in the list).
+        NewThreadSheet(
+            model, onClosed = { if (stack.last() == sheet) popScreen() },
+            onStarted = { if (stack.last() == sheet) go(stack.dropLast(1) + Screen.Thread(it)) },
+            startStudy = (sheet as? Screen.NewStudy)?.let { StudyKind.of(it.kind) },
+        )
+    }
     }
     PairingDialogs(model, ui.pairing, onPaired = { home(); tab = Tab.Threads })
 }
 
 /** The places at the front of what the app opens on: pages of the tab, under its bar. */
 private fun List<Screen>.places() = takeWhile { it is Screen.Place }.filterIsInstance<Screen.Place>()
+
+/** New thread comes up from the bottom, over the screen it was opened from. */
+private val Screen.isSheet get() = this is Screen.NewThread || this is Screen.NewStudy
 
 /** A screen's name for its saved state. */
 private fun screenKey(s: Screen) = when (s) {

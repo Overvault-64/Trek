@@ -117,6 +117,10 @@ sealed interface ClientMessage {
         val worktree: Boolean,
         /** A study session of this kind instead of an ordinary thread. */
         val study: String? = null,
+        val effort: String? = null,
+        /** How freely it acts (`Access.wire`); null is the computer's own default. */
+        val access: String? = null,
+        val plan: Boolean = false,
     ) : ClientMessage {
         override fun encode(id: String?) = obj("new_thread", id) {
             put("project_id", projectId)
@@ -124,6 +128,9 @@ sealed interface ClientMessage {
             if (model != null) put("model", model)
             put("text", text)
             put("worktree", worktree)
+            if (effort != null) put("effort", effort)
+            if (access != null) put("access", access)
+            if (plan) put("plan", true)
             if (study != null) put("study", study)
         }
     }
@@ -254,6 +261,7 @@ sealed interface ServerMessage {
         /** What new threads start with on the computer, and what a message to a working thread does. */
         val defaultAgent: String? = null,
         val defaultModel: String? = null,
+        val defaultEffort: String? = null,
         val followUp: String? = null,
     ) : ServerMessage
     data class Unknown(val type: String, override val re: String?) : ServerMessage
@@ -290,7 +298,7 @@ sealed interface ServerMessage {
                     "ack" -> Ack(re, o.str("thread_id"), o.str("text"), o)
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
-                    "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
+                    "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("default_effort"), o.str("follow_up"))
                     "usage", "search_results", "basecamp", "notes", "note", "machine_info",
                     "bots", "bot_check", "connections", "connection_catalog", "icon" -> Reply(type, re, o)
                     else -> Unknown(type, re)

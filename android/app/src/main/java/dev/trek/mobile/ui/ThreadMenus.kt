@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -226,6 +227,23 @@ internal fun MenuRow(text: String, icon: Int? = null, danger: Boolean = false, o
 @Composable
 internal fun TrekMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     DropdownMenu(open, onDismiss, shape = RoundedCornerShape(18.dp), containerColor = Trek.colors.raised, border = BorderStroke(0.75.dp, Trek.colors.border), content = content)
+}
+
+/** A row of the list's menu: a tick's place, a symbol if it has one, its words. [on] null: it isn't a choice. */
+@Composable
+internal fun CheckRow(text: String, on: Boolean?, icon: Int? = null, onClick: () -> Unit) {
+    val c = Trek.colors
+    DropdownMenuItem(
+        text = { Text(text, style = TrekType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(17.dp)) { if (on == true) Icon(painterResource(R.drawable.lucide_check), null, tint = c.text) }
+                if (icon != null) Icon(painterResource(icon), null, tint = c.text, modifier = Modifier.size(20.dp))
+            }
+        },
+        onClick = onClick,
+        modifier = if (on != null) Modifier.semantics { selected = on } else Modifier,
+    )
 }
 
 /** A thread's long-press menu: what its computer serves of Trek's own thread menu. */
