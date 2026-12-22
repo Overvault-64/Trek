@@ -228,7 +228,11 @@ fn lines_stand_apart(trek: &Trek, cx: &mut TestAppContext, place: &str) {
         window
             .painted_quads()
             .iter()
-            .filter(|q| q.bounds.size.width.0 / scale > f32::from(page.size.width) / 2.)
+            // A row's or a list's line: not a card's border (it has sides) or the window's own.
+            .filter(|q| {
+                let (wide, page) = (q.bounds.size.width.0 / scale, f32::from(page.size.width));
+                q.border_widths.left.0 == 0. && wide > page / 2. && wide < page - 8.
+            })
             .flat_map(|q| {
                 let (top, bottom) = (q.bounds.top().0 / scale, q.bounds.bottom().0 / scale);
                 let above = (q.border_widths.top.0 > 0.).then_some(top);
