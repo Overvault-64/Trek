@@ -22,7 +22,6 @@ import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.net.SignInBrowser
-import dev.trek.mobile.ui.theme.activity
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -34,14 +33,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  * A sign-in's page in a tab of the user's browser over Trek, as Android does it: it belongs to
  * Trek's own task, so closing it is being back in Trek.
  */
-class SignInTab(activity: Activity, private val front: StateFlow<Boolean>) : SignInBrowser {
-    private val activity = WeakReference(activity)
-    private val app: Context = activity.applicationContext
+class SignInTab(private val app: Context, private val front: StateFlow<Boolean>) : SignInBrowser {
 
     override suspend fun show(page: String) = withContext(Dispatchers.Main) {
         // Asked for as the user left: it opens when they're back, never over another app.
         front.first { it }
-        val from = activity.get() ?: throw RequestFailed("The sign-in page didn't open. Try again.")
+        val from = over.get() ?: throw RequestFailed("The sign-in page didn't open. Try again.")
         // Kept awake: the computer's link and the port the page comes back to are Trek's.
         SignInService.start(app)
         try {
@@ -76,16 +73,19 @@ class SignInTab(activity: Activity, private val front: StateFlow<Boolean>) : Sig
         if (browser != null && browser != "android") setPackage(browser)
     }
 
-    private companion object { const val OPENS_MS = 6_000L }
+    companion object {
+        private const val OPENS_MS = 6_000L
+        private var over = WeakReference<Activity>(null)
+
+        /** The activity a page opens over: the one in front now, which a turn of the phone makes anew. */
+        fun over(activity: Activity) { over = WeakReference(activity) }
+    }
 }
 
 @Composable
 fun signInTab(model: AppModel): SignInBrowser {
-    val activity = LocalContext.current.activity()
-    return remember(activity) {
-        if (activity != null) SignInTab(activity, model.front)
-        else object : SignInBrowser { override suspend fun show(page: String) = throw RequestFailed("The sign-in page didn't open. Try again.") }
-    }
+    val app = LocalContext.current.applicationContext
+    return remember(model) { SignInTab(app, model.front) }
 }
 
 /**
@@ -108,6 +108,8 @@ class SignInService : Service() {
         return START_NOT_STICKY
     }
 
+    // After three minutes Android may put Trek to sleep behind the page. An answer that comes then
+    // waits at the port, and is taken as Trek is opened again (LoopbackSignIn).
     override fun onTimeout(startId: Int) = stopSelf()
 
     companion object {

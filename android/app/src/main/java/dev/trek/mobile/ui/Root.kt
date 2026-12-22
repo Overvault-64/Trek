@@ -102,11 +102,17 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                 if (screen is Screen.Place && stack.size == 1) pages.getValue(tab).push(screen) else pushScreen(screen)
             }
             override fun pop() { if (stack.size > 1) popScreen() else pages.getValue(tab).pop() }
-            override fun close(page: Screen.Place, through: String?) {
-                val left = stack.closing(page, through)
-                if (left.size < stack.size) go(left) else pages.values.forEach { it.close(page, through) }
-            }
+            override fun close(page: Screen.Place, through: String?) = model.closing(page, through)
             override fun tab(to: Tab) { home(); tab = to }
+        }
+    }
+
+    // What a page started may end after the phone was turned, which made these pages anew: so the
+    // app is asked, and whichever pages are up now close it.
+    LaunchedEffect(Unit) {
+        model.closed.collect { (page, through) ->
+            val left = stack.closing(page, through)
+            if (left.size < stack.size) go(left) else pages.values.forEach { it.close(page, through) }
         }
     }
 

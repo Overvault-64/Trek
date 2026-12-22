@@ -122,19 +122,21 @@ internal class ConnectionSignIn(
      * the page comes back, and what's secret isn't held for it.
      */
     private suspend fun step(step: PhoneSignInStep): Said {
-        var tries = if (step is PhoneSignInStep.Begin) 40 else 120
-        while (tries-- > 0) {
-            when (state()) {
-                is ConnectionState.Connected, is ConnectionState.Unauthorized, is ConnectionState.IdentityChanged, null -> break
-                else -> delay(250)
-            }
-        }
+        linked(if (step is PhoneSignInStep.Begin) 40 else 120)
         return try {
             send(DoPhoneSignIn(step), STEP_MS).let { Said(it.connections, it.page, it.why) }
         } catch (e: RequestFailed) {
             // It went, and how it ended is in the connections.
-            val now = if (e.code == RequestFailed.UNSURE && step is PhoneSignInStep.Finish) connections() else null
+            val now = if (e.code == RequestFailed.UNSURE && step is PhoneSignInStep.Finish) { linked(40); connections() } else null
             if (now != null) Said(now, unheard = true) else Said(why = e.message.orEmpty())
+        }
+    }
+
+    /** Waits for the link while it's being made, `tries` quarters of a second at most. */
+    private suspend fun linked(tries: Int) = repeat(tries) {
+        when (state()) {
+            is ConnectionState.Connected, is ConnectionState.Unauthorized, is ConnectionState.IdentityChanged, null -> return
+            else -> delay(250)
         }
     }
 }

@@ -96,8 +96,9 @@ internal fun FormScope.connectionGroup(
     if (group.finding) words("Finding out whose these are…", "finding")
     group.adding.forEach { a -> row("adding-${a.key}") { AddingRow(a, host, here, doing == null, act) } }
     val add = ConnectionAction.AddAccount(group.id)
+    // With nothing to sign in as yet, it opens the page that says what to make.
     action(
-        "Add account", enabled = doing == null, busy = doing == add, key = "add", icon = R.drawable.ic_plus,
+        "Add account", enabled = doing == null || !group.can_add, busy = doing == add, opens = !group.can_add, key = "add", icon = R.drawable.ic_plus,
         label = "Add a ${group.name} account", tag = "add-account-${group.id}",
     ) { if (group.can_add) act(add) else nav.push(place(Places.GROUP_SET_UP, host.hostId, group.id)) }
 }

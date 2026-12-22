@@ -57,7 +57,7 @@ import kotlinx.coroutines.launch
 /** Does `action` under `page`'s name, with its sign-in here if it leads to one, and says how it went. */
 internal fun Integrations.connect(
     model: AppModel, page: String, action: ConnectionAction, browser: SignInBrowser, said: String? = null, then: () -> Unit = {},
-) = start(page) {
+) = start(page, action) {
     val before = connections.value.value
     val went = connect(action, browser)
     model.say(went, before, said)
@@ -89,19 +89,17 @@ fun ConnectionsPage(model: AppModel, nav: Nav, hostId: String) {
     val scope = rememberCoroutineScope()
     val browser = signInTab(model)
     var removing by remember { mutableStateOf<ConnectionRow?>(null) }
-    var last by remember { mutableStateOf<ConnectionAction?>(null) }
     if (host == null) return FormPage("Connections", nav::pop) {}
     val list = asked.value
-    val busy = doing[LIST]?.busy == true
+    val underWay = doing[LIST]?.takeIf { it.busy }?.action
     KeepConnections(state, host.connected, list?.moving == true)
 
-    fun act(action: ConnectionAction) {
-        last = action
-        state.connect(model, LIST, action, browser)
-    }
+    // An account goes on or off by its own name: also while another is being added.
+    fun act(action: ConnectionAction) =
+        state.connect(model, if (action is ConnectionAction.AccountOn) "$LIST-on-${action.name}" else LIST, action, browser)
 
     FormPage("Connections", nav::pop, subtitle = host.name, large = true) {
-        list?.groups?.forEach { g -> connectionGroup(model, nav, host, state.signsInHere, g, if (busy) last else null) { act(it) } }
+        list?.groups?.forEach { g -> connectionGroup(model, nav, host, state.signsInHere, g, underWay) { act(it) } }
         // With only accounts connected there's nothing else to list.
         if (list == null || list.single.isNotEmpty() || list.groups.isEmpty()) section(
             if (list?.groups?.isEmpty() == false) "Other apps" else "Connections",
@@ -202,7 +200,8 @@ fun ConnectionPage(model: AppModel, nav: Nav, hostId: String, name: String) {
             toggle("On", row.on, enabled = !busy, key = "on", tag = "connection-on") { act(ConnectionAction.SetOn(row.name, it)) }
         }
         if (row.state == ServerState.signing_in && !busy) signInStep(host.name, row.sign_in) { act(ConnectionAction.CancelSignIn(row.name)) }
-        when (row.next.kind) {
+        // While it's being signed in to here, its button stays and spins.
+        when (if (busy && doing[page]?.action is ConnectionAction.SignIn) "sign_in" else row.next.kind) {
             "sign_in" -> section(
                 footer = if (entry?.access?.kind == "device_code") "You get a code to enter on its page, from here." else signInLine(host.name, state.signsInHere),
                 key = "sign-in",

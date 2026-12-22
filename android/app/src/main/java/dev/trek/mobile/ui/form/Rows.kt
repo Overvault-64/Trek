@@ -142,9 +142,9 @@ fun RowsScope.link(title: String, subtitle: String? = null, icon: Int? = null, k
 fun RowsScope.words(text: String, key: Any? = null, color: @Composable () -> Color = { Trek.colors.muted }, style: TextStyle = TrekType.body, tag: String? = null) =
     row(key, tag = tag) { Text(text, style = style, color = color()) }
 
-/** A row that does something, in the ink (or in red, when it removes something). `busy` spins at its end. */
+/** A row that does something, in the ink (or in red, when it removes something). `busy` spins at its end; `opens`: it opens a page. */
 fun RowsScope.action(
-    title: String, destructive: Boolean = false, enabled: Boolean = true, busy: Boolean = false,
+    title: String, destructive: Boolean = false, enabled: Boolean = true, busy: Boolean = false, opens: Boolean = false,
     key: Any? = null, tag: String? = null, icon: Int? = null, label: String? = null, onClick: () -> Unit,
 ) = row(key, if (icon != null) AfterTile else 16.dp, onClick, enabled && !busy, tag, closesAtText = icon != null) {
     val c = Trek.colors
@@ -158,7 +158,7 @@ fun RowsScope.action(
         Spacer(Modifier.width(12.dp))
     }
     Text(title, style = TrekType.body, color = ink, modifier = Modifier.weight(1f).then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier))
-    if (busy) Spinner()
+    if (busy) Spinner() else if (opens) Chevron()
 }
 
 /** A page of the web, opened in the browser. */

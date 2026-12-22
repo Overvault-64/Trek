@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
 import dev.trek.mobile.net.PairingLink
 import dev.trek.mobile.ui.TrekRoot
+import dev.trek.mobile.ui.integrations.SignInTab
 import dev.trek.mobile.ui.theme.TrekTheme
 
 class MainActivity : FragmentActivity() {
@@ -16,6 +17,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Trek's icon, tapped with a sign-in's page over Trek: back to that, not a second Trek over it.
+        if (!isTaskRoot && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return finish()
         // Other apps' windows can't be drawn over Trek's (tapjacking Pair or Allow).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
         // A link opens the confirmation once: not again when the activity is recreated (rotation,
@@ -38,6 +41,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        SignInTab.over(this)
         model.active(true)
         model.wake()
     }

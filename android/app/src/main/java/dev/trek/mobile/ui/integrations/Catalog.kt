@@ -60,6 +60,7 @@ import dev.trek.mobile.ui.form.Pick
 import dev.trek.mobile.ui.form.RowsScope
 import dev.trek.mobile.ui.form.action
 import dev.trek.mobile.ui.form.field
+import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.mainButton
 import dev.trek.mobile.ui.form.webLink
 import dev.trek.mobile.ui.form.words
@@ -189,27 +190,30 @@ fun CatalogEntryPage(model: AppModel, nav: Nav, hostId: String, entryId: String,
     val page = pageId()
     val busy = doing[page]?.busy == true
     val error = doing[page]?.error
-    var values by remember { mutableStateOf(emptyList<String>()) }
+    // What's typed outlives a turn of the phone, but for what's secret.
+    var typed by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var secrets by remember { mutableStateOf(emptyList<String>()) }
     var clientId by rememberSaveable { mutableStateOf("") }
     var clientSecret by remember { mutableStateOf("") }
     var clientSaved by rememberSaveable { mutableStateOf(false) }
     if (host == null) return FormPage("", nav::pop) {}
     WhileShown(hostId, host.connected) { if (host.connected && state.catalog.value.value == null) state.loadCatalog() }
-    DisposableEffect(Unit) { onDispose { values = emptyList(); clientSecret = "" } }
+    DisposableEffect(Unit) { onDispose { secrets = emptyList(); clientSecret = "" } }
     val entry = asked.value?.entry(entryId)
         ?: return FormPage("", nav::pop) { section { machineAsk(host, "Asking your Mac…", asked.failure) { scope.launch { state.loadCatalog() } } } }
     val takes = model.takesSecrets(hostId)
     val asks = entry.asks.orEmpty()
     val asksSecret = asks.any { it.secret == true }
+    fun value(i: Int) = (if (asks[i].secret == true) secrets else typed).at(i)
     val needsClient = entry.access.needsClient && !clientSaved
-    val ready = !needsClient && asks.indices.all { asks[it].optional == true || values.at(it).isNotBlank() }
+    val ready = !needsClient && asks.indices.all { asks[it].optional == true || value(it).isNotBlank() }
 
     // Added, whatever became of its sign-in, which the list shows; or not at all, and why.
     fun add(action: ConnectionAction, said: String) = state.start(page) {
         val went = state.connect(action, browser)
         val words = went.added(entry.name, said) ?: throw RequestFailed(went.why.orEmpty())
         if (action is ConnectionAction.SetClient) clientSaved = true
-        values = emptyList()
+        secrets = emptyList()
         model.say(words, wait = went.why != null || went.signIn != ConnectionOutcome.SignIn.None)
         nav.close(place(route, hostId, arg))
         runCatching { state.loadCatalog() }
@@ -251,7 +255,7 @@ fun CatalogEntryPage(model: AppModel, nav: Nav, hostId: String, entryId: String,
                 row("ask-$i") {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         FormField(
-                            ask.label + if (ask.optional == true) " (optional)" else "", values.at(i), { values = values.with(i, it) },
+                            ask.label + if (ask.optional == true) " (optional)" else "", value(i), { if (ask.secret == true) secrets = secrets.with(i, it) else typed = typed.with(i, it) },
                             secret = ask.secret == true, plain = true, tag = "ask-$i",
                         )
                         if (!ask.hint.isNullOrEmpty()) Text(ask.hint, style = TrekType.caption, color = Trek.colors.muted)
@@ -263,7 +267,7 @@ fun CatalogEntryPage(model: AppModel, nav: Nav, hostId: String, entryId: String,
         section(key = "add") {
             if (entry.added == true) words("Added")
             else mainButton("Add ${entry.name}", busy = busy, enabled = ready && (!asksSecret || takes), tag = "add-entry") {
-                add(ConnectionAction.Add(entry.id, asks.indices.map { values.at(it).trim() }), "Added ${entry.name}")
+                add(ConnectionAction.Add(entry.id, asks.indices.map { value(it).trim() }), "Added ${entry.name}")
             }
             error?.let { words(it, "error", { Trek.colors.failed }, TrekType.footnote) }
         }
@@ -301,7 +305,8 @@ fun CatalogGroupPage(model: AppModel, nav: Nav, hostId: String, entryId: String)
     fun act(action: ConnectionAction, said: String? = null, then: () -> Unit = {}) = state.start(page) {
         val before = state.connections.value.value
         val went = state.connect(action, browser)
-        state.loadCatalog()
+        // In its own time, also when this page has closed.
+        state.start("catalog") { state.loadCatalog() }
         if (went.why != null) {
             model.say(ConnectionSaid(went.why, error = true, shown = false), wait = true)
             throw RequestFailed(went.why)

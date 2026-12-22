@@ -277,7 +277,14 @@ class ConnectionSignInTest {
     @Test fun anAnswerThatWentIsntSentTwice() = runBlocking {
         val mac = Computer()
         val port = free()
-        mac.answers = { if (it is PhoneSignInStep.Begin) said(page(port, "s")) else throw RequestFailed("The connection dropped.", RequestFailed.UNSURE) }
+        mac.answers = {
+            if (it is PhoneSignInStep.Begin) said(page(port, "s")) else {
+                // The link has just gone, and is back in a moment.
+                mac.state = ConnectionState.Searching("")
+                scope.launch { delay(400); mac.state = ConnectionState.Connected("10.0.0.2:7420") }
+                throw RequestFailed("The connection dropped.", RequestFailed.UNSURE)
+            }
+        }
         val went = mac.it.signInHere(ConnectionAction.SignIn("notion"), Browser { visit(port, "code=c&state=s") })
         assertTrue(went.list != null && went.why == null && went.signIn == SignIn.None)
         assertEquals(2, mac.steps.size)

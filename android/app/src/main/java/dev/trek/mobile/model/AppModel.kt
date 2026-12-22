@@ -38,6 +38,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import dev.trek.mobile.proto.Note
 import dev.trek.mobile.proto.NoteReply
+import dev.trek.mobile.ui.Screen
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -405,6 +406,12 @@ class AppModel(
         hostId == DemoHost.ID || _ui.value.hosts.firstOrNull { it.hostId == hostId }?.encrypted == true
 
     // Said over whatever is in front: something done, or (error) something that went wrong.
+    private val _closed = Channel<Pair<Screen.Place, String?>>(8, BufferOverflow.DROP_OLDEST)
+    /** The pages whose work is done, to close wherever they are by now (`Nav.close`). */
+    val closed: Flow<Pair<Screen.Place, String?>> = _closed.receiveAsFlow()
+
+    fun closing(page: Screen.Place, through: String?) { _closed.trySend(page to through) }
+
     private val _shown = Channel<Shown>(8, BufferOverflow.DROP_OLDEST)
     val shown: Flow<Shown> = _shown.receiveAsFlow()
 

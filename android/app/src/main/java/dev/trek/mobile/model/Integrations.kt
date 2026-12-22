@@ -34,8 +34,8 @@ import kotlinx.coroutines.launch
 /** What a page asked a computer for: nothing yet, what came, and why it didn't. */
 data class Asked<T>(val value: T? = null, val failure: String? = null)
 
-/** Something a page started: under way, or the words for why it didn't work. */
-data class Doing(val busy: Boolean = false, val error: String? = null)
+/** Something a page started: under way (`action`: what, on a connection), or the words for why it didn't work. */
+data class Doing(val busy: Boolean = false, val error: String? = null, val action: ConnectionAction? = null)
 
 /** A credential being checked: what the computer said last, and until when an Allow is waited for. */
 data class Checked(val reply: BotCheckReply, val until: Long)
@@ -76,9 +76,9 @@ class Integrations(
     val checks: StateFlow<Map<String, Checked>> = _checks.asStateFlow()
 
     /** Runs `work` in the app's own scope and on its main thread, once at a time under `name`; what it refuses is `doing`'s error. */
-    fun start(name: String, work: suspend () -> Unit) {
+    fun start(name: String, action: ConnectionAction? = null, work: suspend () -> Unit) {
         if (_doing.value[name]?.busy == true) return
-        _doing.update { it + (name to Doing(busy = true)) }
+        _doing.update { it + (name to Doing(busy = true, action = action)) }
         scope.launch(main()) {
             val error = try { work(); null } catch (e: RequestFailed) { e.message.orEmpty() }
             _doing.update { if (error == null) it - name else it + (name to Doing(error = error)) }
@@ -157,19 +157,20 @@ class Integrations(
         if (action.signsIn(signsInHere)) signInHere(action, browser)
         else try { ConnectionOutcome(act(action)) } catch (e: RequestFailed) { ConnectionOutcome(why = e.message.orEmpty()) }
 
+    // The pages keep what they show until it has ended, as they show it's under way themselves.
     suspend fun signInHere(action: ConnectionAction, browser: SignInBrowser, limitMs: Long = SIGN_IN_LIMIT_MS): ConnectionOutcome =
         ConnectionSignIn(
             name(), state,
             send = { message, timeout ->
                 did.incrementAndGet()
                 try {
-                    read<PhoneSignInReply>(ask(message, timeout)).also { _connections.value = Asked(it.connections) }
+                    read<PhoneSignInReply>(ask(message, timeout))
                 } finally {
                     did.incrementAndGet()
                 }
             },
             connections = { loadConnections(); connections.value.takeIf { it.failure == null }?.value },
-        ).run(action, browser, limitMs)
+        ).run(action, browser, limitMs).also { went -> went.list?.let { _connections.value = Asked(it) } }
 
     private suspend fun ask(message: ClientMessage, timeoutMs: Long = ACTION_MS): ServerMessage.Reply {
         // The pages don't offer it; nothing gets past here either.

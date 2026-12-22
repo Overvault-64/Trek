@@ -65,6 +65,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 
 /** The place `route`, about `args` in order (a computer, a bot), as one string. */
@@ -162,8 +164,8 @@ fun BoxScope.ShownToasts(model: AppModel) {
     var drag by remember { mutableFloatStateOf(0f) }
     val view = LocalView.current
     LaunchedEffect(Unit) {
-        model.shown.collectLatest {
-            if (it.spoken) return@collectLatest view.announceForAccessibility(it.text)
+        // What's only spoken leaves the toast that's up alone.
+        model.shown.onEach { if (it.spoken) view.announceForAccessibility(it.text) }.filterNot { it.spoken }.collectLatest {
             toast = it
             drag = 0f
             up = true
