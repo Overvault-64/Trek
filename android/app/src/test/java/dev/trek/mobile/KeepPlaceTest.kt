@@ -1,5 +1,6 @@
 package dev.trek.mobile
 
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -8,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -16,9 +18,13 @@ import androidx.compose.ui.unit.dp
 import dev.trek.mobile.ui.KeptColumn
 import dev.trek.mobile.ui.PlacedRow
 import dev.trek.mobile.ui.findPlace
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,9 +41,11 @@ class KeepPlaceTest {
     private var rows by mutableStateOf((1..60).map { "r$it" })
     private var shown by mutableStateOf(true)
     private lateinit var list: LazyListState
+    private lateinit var scope: CoroutineScope
 
     private fun start() = compose.setContent {
         val states = rememberSaveableStateHolder()
+        scope = rememberCoroutineScope()
         if (shown) states.SaveableStateProvider("list") {
             list = rememberLazyListState()
             KeptColumn(state = list) {
@@ -61,6 +69,22 @@ class KeepPlaceTest {
         // The row at the top of the view now comes first in the list.
         compose.runOnIdle { rows = listOf("r20") + (rows - "r20") }
         val after = places()
+        assertEquals(before.getValue("r21"), after.getValue("r21"))
+        assertEquals(before.getValue("r24"), after.getValue("r24"))
+    }
+
+    @Test fun theTopRowMovingAwayDuringAScrollDoesNotTakeTheReaderAlong() {
+        start()
+        scroll(20)
+        val before = places()
+        val lifted = CompletableDeferred<Unit>()
+        compose.runOnIdle { scope.launch { list.scroll(MutatePriority.UserInput) { lifted.await() } } }
+        compose.runOnIdle {
+            assertTrue(list.isScrollInProgress)
+            rows = listOf("r20") + (rows - "r20")
+        }
+        val after = places()
+        lifted.complete(Unit)
         assertEquals(before.getValue("r21"), after.getValue("r21"))
         assertEquals(before.getValue("r24"), after.getValue("r24"))
     }

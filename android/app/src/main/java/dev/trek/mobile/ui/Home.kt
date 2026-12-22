@@ -140,6 +140,9 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     var deletes by rememberSaveable { mutableStateOf("") }
 
     val scope = rememberCoroutineScope()
+    // Every computer's plan usage, for its threads' menus.
+    val answering = ui.hosts.filter { it.connected }.map { it.hostId }
+    LaunchedEffect(answering) { for (id in answering) model.usages.load(id, quiet = true) }
     var refreshing by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val density = LocalDensity.current

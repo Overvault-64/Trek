@@ -38,6 +38,9 @@ import dev.trek.mobile.ui.theme.TrekType
 /** The iPhone's own ground for a sheet that sets none. */
 val TrekColors.sheet: Color get() = if (dark) Color(0xFF1C1C1E) else Color.White
 
+/** Between the status bar and a sheet at its full height. */
+internal val SheetGap = 8.dp
+
 /** A sheet as tall as the iPhone's large one: up to just under the status bar, dragged down to close. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,7 +48,7 @@ fun FullSheet(state: SheetState, onDismiss: () -> Unit, color: Color, modifier: 
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val dim = dimming()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val high = maxHeight - statusBar - 8.dp
+        val high = maxHeight - statusBar - SheetGap
         ModalBottomSheet(
             onDismissRequest = onDismiss, sheetState = state, containerColor = color, dragHandle = null, contentWindowInsets = { WindowInsets(0) },
             shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp), scrimColor = Color.Black.copy(alpha = dim),

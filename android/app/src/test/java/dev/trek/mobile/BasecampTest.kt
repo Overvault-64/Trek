@@ -10,6 +10,7 @@ import dev.trek.mobile.ui.barAt
 import dev.trek.mobile.ui.grownBar
 import dev.trek.mobile.ui.narrativeGroups
 import dev.trek.mobile.ui.nowFraction
+import dev.trek.mobile.ui.stepped
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlinx.coroutines.runBlocking
@@ -79,5 +80,16 @@ class BasecampTest {
         assertNull(kept.held.value["b" to "week"]?.reply)
         assertEquals("The computer is busy.", kept.held.value["b" to "week"]?.failed)
         assertEquals(1, said.size)
+    }
+
+    @Test fun aStepReadsTheNextBar() {
+        assertEquals(0, stepped(-1, 0f, 24))
+        assertEquals(1, stepped(0, 1f, 2))
+        // A screen reader's step may be a sliver of the way.
+        assertEquals(1, stepped(0, 0.05f, 2))
+        assertEquals(4, stepped(5, 4.9f, 24))
+        assertEquals(null, stepped(23, 24f, 24))
+        assertEquals(null, stepped(0, -1f, 24))
+        assertEquals(0, stepped(-1, 0f, 1))
     }
 }
