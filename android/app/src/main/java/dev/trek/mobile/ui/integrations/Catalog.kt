@@ -1,15 +1,21 @@
 package dev.trek.mobile.ui.integrations
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,7 +28,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,6 +117,31 @@ fun CatalogPage(model: AppModel, nav: Nav, hostId: String) {
                 if (inIt.isNotEmpty()) section(k.name, key = "category-${k.key}") { entries(inIt) }
             }
         } else section(key = "found") { if (found.isEmpty()) words("Nothing in the catalog matches.") else entries(found) }
+    }
+}
+
+/** The catalog's search, under its bar as iOS draws one: a pill with the magnifier, and a clear once there are words. */
+@Composable
+private fun CatalogSearch(query: String, onQuery: (String) -> Unit) {
+    val c = Trek.colors
+    Row(
+        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().height(44.dp)
+            .clip(CircleShape).background(c.text.copy(alpha = 0.07f)).padding(start = 12.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(painterResource(R.drawable.lucide_search), null, tint = c.muted, modifier = Modifier.size(20.dp))
+        Box(Modifier.weight(1f)) {
+            if (query.isEmpty()) Text("Search the catalog", style = TrekType.body, color = c.muted, maxLines = 1)
+            BasicTextField(
+                query, onQuery, singleLine = true, textStyle = TrekType.body.copy(color = c.text), cursorBrush = SolidColor(c.text),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search the catalog" }.testTag("catalog-search"),
+            )
+        }
+        if (query.isNotEmpty()) Icon(
+            painterResource(R.drawable.lucide_x), "Clear", tint = c.muted,
+            modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { onQuery("") }.padding(6.dp),
+        )
     }
 }
 

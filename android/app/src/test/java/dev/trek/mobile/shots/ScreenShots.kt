@@ -91,6 +91,16 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("study-start-end", Tab.Basecamp, listOf(place(Places.STUDY))),
             Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn"))),
             Triple("study-session", Tab.Basecamp, listOf(place(Places.STUDY)) + thread("t-study-ratios")),
+            connections("connections-list"),
+            connections("connections-list-end"),
+            connections("connections-server", place(Places.CONNECTION, DemoHost.ID, "github")),
+            connections("connections-code", place(Places.CONNECTION, DemoHost.ID, "microsoft-365")),
+            connections("connections-key", place(Places.CONNECTION, DemoHost.ID, "brave-search")),
+            connections("connections-account", place(Places.ACCOUNT, DemoHost.ID, "gmail")),
+            connections("connections-account-end", place(Places.ACCOUNT, DemoHost.ID, "gmail")),
+            connections("connections-catalog", place(Places.CATALOG, DemoHost.ID)),
+            connections("connections-entry", place(Places.CATALOG, DemoHost.ID), place(Places.CATALOG_ENTRY, DemoHost.ID, "supabase")),
+            connections("connections-client", place(Places.CATALOG, DemoHost.ID), place(Places.CATALOG_ENTRY, DemoHost.ID, "google-workspace")),
             appearance("appearance-top"), appearance("appearance-2"), appearance("appearance-3"), appearance("appearance-end"),
             appearance("appearance-own"),
             Triple("look-console", Tab.Threads, emptyList()),
@@ -99,6 +109,8 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("look-alpenglow-thread", Tab.Threads, thread("t-markdown")),
         )
 
+        private fun connections(name: String, vararg pages: Screen.Place) =
+            Triple(name, Tab.Settings, listOf(place(Places.CONNECTIONS)) + pages)
         private fun appearance(name: String) = Triple(name, Tab.Settings, listOf(place(Places.APPEARANCE)))
         private val addBot get() = place(Places.ADD_BOT, DemoHost.ID)
         private fun bot(id: String) = place(Places.BOT, DemoHost.ID, id)
@@ -113,6 +125,9 @@ class ScreenShots(private val name: String, private val mode: String) {
             "appearance-end" to { onNodeWithTag("form-list").performScrollToKey("motion-top") },
             "appearance-own" to { onNodeWithTag("form-list").performScrollToKey("own-top") },
             "study-start-end" to { end() },
+            "connections-list-end" to { end() },
+            "connections-account-end" to { end() },
+            "connections-code" to { onNodeWithTag("sign-in").performClick() },
             "bots-remove" to { onNodeWithTag("remove-bot").performClick() },
             "bots-muse-end" to { end() },
             "bots-hire" to { onNodeWithTag("role-lead").performClick() },
