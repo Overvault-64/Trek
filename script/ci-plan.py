@@ -100,6 +100,11 @@ GENERIC_NAMES = {'README.md', 'SKILL.md', 'CHANGELOG.md', 'LICENSE.md', 'mod.rs'
 # that runs it. android/ is in UNREAD_PREFIX, as no crate builds or reads it.
 ANDROID_PREFIX = ('android/',)
 ANDROID_EXACT = {'.github/workflows/ci.yml'}
+# A file under these is never matched by its bare name: android/ holds licence files and fonts whose
+# names a crate's test also writes ("OFL-KaTeX.txt" in trek-assets), which made a change to
+# android/OFL-KaTeX.txt look like a change to a file that crate reads. A crate that reads one of these
+# files names its path (or a folder two levels deep or more), and that is still found.
+NAME_MATCH_NEVER = ANDROID_PREFIX
 # Files the script tests cover (each platform's "Scripts" job).
 SCRIPT_PREFIX = ('script/', 'bin/', 'ios/scripts/', 'media/', 'site/', 'assets/update/', '.agents/skills/verify-trek/scripts/')
 
@@ -181,7 +186,7 @@ class Workspace:
         parts = path.split('/')
         base = parts[-1]
         # By its name alone only outside the crates (a crate reaches another's file by its path).
-        if (not path.startswith('crates/') and '.' in base and len(base) >= 6 and base not in GENERIC_NAMES
+        if (not path.startswith('crates/') and not path.startswith(NAME_MATCH_NEVER) and '.' in base and len(base) >= 6 and base not in GENERIC_NAMES
                 and not base.startswith('index.')):
             needles.append(base)
         pattern = re.compile('(' + '|'.join(re.escape(n) for n in needles) + ')/?"')
