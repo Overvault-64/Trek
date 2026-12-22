@@ -711,7 +711,8 @@ class AppModel(
             done()
         } catch (e: RequestFailed) {
             show(e.message.orEmpty(), error = true)
-            setHost(hostId) { it.copy(settings = before) }
+            // It may have gone through: ask, rather than show the old one as if it hadn't.
+            if (e.code == RequestFailed.UNSURE) loadSettings(hostId) else setHost(hostId) { it.copy(settings = before) }
         }
     }
 
