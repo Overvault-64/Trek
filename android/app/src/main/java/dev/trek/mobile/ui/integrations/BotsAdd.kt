@@ -39,6 +39,7 @@ import dev.trek.mobile.ui.Places
 import dev.trek.mobile.ui.Screen
 import dev.trek.mobile.ui.form.Checkmark
 import dev.trek.mobile.ui.form.FormPage
+import dev.trek.mobile.ui.form.Pick
 import dev.trek.mobile.ui.form.Spinner
 import dev.trek.mobile.ui.form.action
 import dev.trek.mobile.ui.form.field
@@ -107,7 +108,7 @@ fun HireBotPage(model: AppModel, nav: Nav, hostId: String) {
         section("Role") {
             list.roles.forEach { r ->
                 val on = role?.key == r.key
-                row(r.key, 30.dp, { hire = hire.from(r, list.agents.firstOrNull()?.key); state.forget(page) }, tag = "role-${r.key}") {
+                row(r.key, 30.dp, { hire = hire.from(r, list.agents.firstOrNull()?.key); state.forget(page) }, tag = "role-${r.key}", pick = if (on) Pick.One else Pick.NotThisOne) {
                     val c = Trek.colors
                     BotAvatar(model, hostId, list.pal(r.pal), pal = r.pal, name = r.title, size = 38.dp)
                     Spacer(Modifier.width(12.dp))
@@ -115,7 +116,7 @@ fun HireBotPage(model: AppModel, nav: Nav, hostId: String) {
                         Text(r.title, style = TrekType.body, color = c.text)
                         Text(r.blurb, style = TrekType.footnote, color = c.muted)
                     }
-                    if (on) Checkmark("Chosen", c.done)
+                    if (on) Checkmark(null, c.done)
                 }
             }
         }
@@ -267,7 +268,7 @@ fun ConnectBotPage(model: AppModel, nav: Nav, hostId: String, platformKey: Strin
             remotes.forEach { r ->
                 val added = r.added == true
                 val on = r.id in picked
-                row("bot-${r.id}", onClick = { chosen = (if (on) picked - r.id else picked + r.id).toList() }, enabled = !added) {
+                row("bot-${r.id}", onClick = { chosen = (if (on) picked - r.id else picked + r.id).toList() }, enabled = !added, pick = if (on) Pick.On else Pick.Off) {
                     val c = Trek.colors
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(r.name, style = TrekType.body, color = c.text)
@@ -275,7 +276,7 @@ fun ConnectBotPage(model: AppModel, nav: Nav, hostId: String, platformKey: Strin
                     }
                     if (added) Text("Added", style = TrekType.footnote, color = c.muted)
                     else Icon(
-                        painterResource(if (on) R.drawable.lucide_circle_check else R.drawable.lucide_circle), if (on) "Chosen" else "Not chosen",
+                        painterResource(if (on) R.drawable.lucide_circle_check else R.drawable.lucide_circle), null,
                         tint = if (on) c.done else c.muted, modifier = Modifier.size(22.dp),
                     )
                 }
