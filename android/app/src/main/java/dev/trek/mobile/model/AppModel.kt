@@ -204,6 +204,8 @@ class AppModel(
     /** The yes asked for before the user's words go to an agent. */
     val sharing: Sharing = Sharing(MapPrefs()),
     private val prefs: Prefs = MapPrefs(),
+    /** What was typed and not sent, kept on this phone between launches. */
+    private val draftStore: DraftStore = DraftStore(MapPrefs()),
 ) {
     private val _followUp = MutableStateFlow(SendMode.entries.firstOrNull { it.name == prefs.string(FOLLOW_UP) } ?: SendMode.steer)
     /** What a message sent while an agent works does, unless its composer says otherwise (Settings › Threads). */
@@ -291,6 +293,8 @@ class AppModel(
     /** The app came to the front or went away. */
     fun active(front: Boolean) {
         _front.value = front
+        // What's typed and not sent, written before Android can end the app.
+        if (!front) draftStore.flush()
         if (front) showing?.let(::noteSeen)
     }
 
@@ -377,9 +381,19 @@ class AppModel(
         }
     }
 
-    /** What was typed in a thread's composer and not sent: kept while the app runs. */
+    /**
+     * What was typed in a thread's composer and not sent, as its composer holds it; also kept on
+     * this phone ([draftStore]), so it's there after Android ended the app.
+     */
+    private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>(draftStore.all())
 
-    private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /**
+     * Threads whose words were typed under a secret's card: they may be the secret, typed in the
+     * wrong place, so they're kept in the composer and not on the phone, till the box is emptied.
+     */
+    private val offDisk = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    /** Of those, ones emptied by a send that hasn't settled: words that come back stay off the phone too. */
+    private val offDiskSending = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
     /** What a thread's composer holds besides its words: one per thread while the app runs, as its draft. */
     private val attached = java.util.concurrent.ConcurrentHashMap<String, ComposerAttachments>()
@@ -389,8 +403,20 @@ class AppModel(
     /** A thread's draft changed behind its screen (by its key): a composer showing it reads it again. */
     val draftResets: kotlinx.coroutines.flow.SharedFlow<String> = _draftResets
     fun draft(key: String): String = drafts[key].orEmpty()
-    fun keepDraft(key: String, text: String) {
+    /** `secret`: typed while a secret's card is up over the thread. */
+    fun keepDraft(key: String, text: String, secret: Boolean = false) {
         if (text.isEmpty()) drafts.remove(key) else drafts[key] = text
+        if (text.isEmpty()) {
+            if (offDisk.remove(key)) offDiskSending.add(key)
+        } else if (secret) offDisk.add(key)
+        if (key !in offDisk) draftStore.set(key, text)
+    }
+
+    private fun forgetDraft(key: String) {
+        drafts.remove(key)
+        offDisk.remove(key)
+        offDiskSending.remove(key)
+        draftStore.clear(key)
     }
 
     /**
@@ -552,8 +578,10 @@ class AppModel(
             val failed = send(key, text, mode, consult, images)
             // On the main thread, in step with the typing it merges with.
             withContext(Dispatchers.Main) {
+                val wasOffDisk = offDiskSending.remove(key)
                 if (failed != null) {
                     val typed = draft(key)
+                    if (wasOffDisk) offDisk.add(key)
                     keepDraft(key, if (typed.isBlank()) text else text + "\n" + typed)
                     // Its photos too, ahead of any picked since.
                     attachments(key).photos.addAll(0, photos)
@@ -1366,8 +1394,10 @@ class AppModel(
                 val turnEnded = before?.runState == RunState.WORKING && m.thread.runState != RunState.WORKING
                 if (m.thread.unseen || turnEnded) noteSeen(row.key)
             }
-            is ServerMessage.ThreadRemoved -> _ui.update { s ->
-                s.copy(threads = s.threads.filterNot { it.hostId == hostId && it.thread.id == m.threadId })
+            is ServerMessage.ThreadRemoved -> {
+                _ui.update { s -> s.copy(threads = s.threads.filterNot { it.hostId == hostId && it.thread.id == m.threadId }) }
+                // Nothing can be sent to it any more: what was typed for it goes with it.
+                forgetDraft("$hostId:${m.threadId}")
             }
             // A row the list leaves out (a sub-agent's, a thread opened from elsewhere): kept apart.
             is ServerMessage.Unlisted -> _ui.update { s ->
@@ -1551,6 +1581,7 @@ class AppModel(
         connections.remove(hostId)?.stop()
         // What was typed for its threads and never sent goes with the pairing.
         drafts.keys.removeAll { it.startsWith("$hostId:") }
+        draftStore.forget(hostId)
         searched.update { it?.takeIf { (from) -> from != hostId } }
         _ui.update { s ->
             s.copy(

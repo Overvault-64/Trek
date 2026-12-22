@@ -58,6 +58,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -115,7 +121,7 @@ private const val GROUPING = "threadGrouping"
  * each project with its quiet threads, one line each; Snoozed; and Settled folded away. Or by
  * status, under the same block. Colour only where something wants action, is moving or broke.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThread: () -> Unit, onPairAgain: () -> Unit, onDemo: () -> Unit = {}) {
     val c = Trek.colors
@@ -198,14 +204,15 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     fun LazyListScope.section(title: String, rows: List<HostThread>) {
         if (rows.isEmpty()) return
         val shut = title in folded
-        item(key = "section:$title") { SectionHeader(title, rows.size, shut) { fold(title) } }
+        // Held at the top while its rows pass under it, as on the iPhone.
+        stickyHeader(key = "section:$title") { HeaderGround { SectionHeader(title, rows.size, shut) { fold(title) } } }
         if (!shut) items(rows, key = { it.key }) { Row(it, showsProject = true) }
     }
 
     fun LazyListScope.project(g: ProjectGroup) {
         val key = "project:${g.id}"
         val shut = key in folded
-        item(key = key) { ProjectHeader(g, shut) { fold(key) } }
+        stickyHeader(key = key) { HeaderGround { ProjectHeader(g, shut) { fold(key) } } }
         if (shut) return
         val everything = key in showingAll
         items(if (everything) g.rows else g.rows.take(QUIET_SHOWN), key = { it.key }) { Row(it, showsProject = false) }
@@ -215,7 +222,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     fun LazyListScope.settled(groups: List<ProjectGroup>) {
         val total = groups.sumOf { it.count }
         if (total == 0) return
-        item(key = "section:Settled") { SectionHeader("Settled", total, !settledOpen) { settledOpen = !settledOpen } }
+        stickyHeader(key = "section:Settled") { HeaderGround { SectionHeader("Settled", total, !settledOpen) { settledOpen = !settledOpen } } }
         if (settledOpen) for (g in groups) {
             val key = "settled:${g.id}"
             val everything = key in showingAll
@@ -416,6 +423,31 @@ private fun LazyItemScope.MoreRow(hidden: Int, wash: Wash? = null, onClick: () -
 private fun Chevron(folded: Boolean) {
     val turn by animateFloatAsState(if (folded) -90f else 0f, label = "fold")
     Symbol(R.drawable.ic_chevron_down, TrekType.grown(12f), Trek.colors.muted.copy(alpha = 0.8f), Modifier.graphicsLayer { rotationZ = turn })
+}
+
+/**
+ * A section header held at the top of the list stands on the list's own ground, edge to edge, so
+ * the rows passing under it don't show through its words. Over art across the list, the ground is
+ * that art, in its place on the screen and under the same scrim: a plain band would cut across the
+ * picture.
+ */
+@Composable
+private fun HeaderGround(content: @Composable () -> Unit) {
+    var at by remember { mutableStateOf(Offset.Zero) }
+    val root = LocalView.current.rootView
+    Box(Modifier.fillMaxWidth()) {
+        Box(Modifier.matchParentSize().background(Trek.colors.window).onGloballyPositioned { at = it.positionInWindow() }.clipToBounds()) {
+            ArtBackdrop(
+                ArtSurface.THREAD_LIST, fullOnly = true,
+                // Laid out as the list's own art is, across the window, and moved up by where this header is.
+                modifier = Modifier.layout { measurable, room ->
+                    val whole = measurable.measure(Constraints.fixed(maxOf(root.width, room.maxWidth), maxOf(root.height, room.maxHeight)))
+                    layout(room.maxWidth, room.maxHeight) { whole.place(-at.x.roundToInt(), -at.y.roundToInt()) }
+                },
+            )
+        }
+        content()
+    }
 }
 
 /** A section's title, how many it holds, and its fold chevron. */

@@ -12,6 +12,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.CompositionLocalProvider
+import dev.trek.mobile.model.AgentIcons
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.LaunchedEffect
 import dev.trek.mobile.phone.PhoneHost
 import dev.trek.mobile.ui.theme.Trek
@@ -220,7 +223,9 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
 
     val still = reduceMotion()
     val screenTransition = rememberTransition(screens, label = "screen")
-    CompositionLocalProvider(LocalIcons provides model) {
+    // Which agents have icons of their own: learned from the computers' agents and threads.
+    val agentIcons by remember(model) { model.ui.map(AgentIcons::of).distinctUntilChanged() }.collectAsStateWithLifecycle(emptyMap())
+    CompositionLocalProvider(LocalIcons provides model, LocalAgentIcons provides agentIcons) {
     Box(Modifier.fillMaxSize()) {
     screenTransition.AnimatedContent(
         transitionSpec = {

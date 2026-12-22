@@ -290,6 +290,8 @@ data class AgentOption(
     val default_model: String? = null,
     val models: List<ModelOption> = emptyList(),
     val logo: String? = null,
+    /** As [AgentRef.icon]. */
+    val icon: String? = null,
 )
 
 @Serializable

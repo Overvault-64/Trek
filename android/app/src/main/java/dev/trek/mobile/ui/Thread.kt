@@ -579,7 +579,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 }
                 Composer(
                     text = text,
-                    onText = { text = it; model.keepDraft(key, it) },
+                    onText = { text = it; model.keepDraft(key, it, secret = secret) },
                     placeholder = "Message ${row?.thread?.agent?.name?.ifEmpty { null } ?: "the agent"}",
                     working = working,
                     mode = mode ?: "steer",
