@@ -40,7 +40,8 @@ nonisolated protocol SignInService: Sendable {
     /// Trades the code for a token and asks whose it is.
     func finish(_ attempt: SignInAttempt, code: String, session: URLSession) async throws -> SignInRecord
     func renew(_ record: SignInRecord, session: URLSession) async throws -> SignInRecord
-    /// Ends the sign-in at the service. False when it couldn't be told.
+    /// Ends the sign-in at the service. False when it couldn't be, or it takes no such request
+    /// (Hugging Face): then the user is told where to.
     func revoke(_ record: SignInRecord, session: URLSession) async -> Bool
     /// What the callback must say besides the state.
     func checks(_ callback: OAuthCallback) -> Bool
@@ -48,7 +49,7 @@ nonisolated protocol SignInService: Sendable {
 
 nonisolated extension SignInService {
     func renew(_ record: SignInRecord, session: URLSession) async throws -> SignInRecord { throw SignInFailure.ended }
-    func revoke(_ record: SignInRecord, session: URLSession) async -> Bool { true }
+    func revoke(_ record: SignInRecord, session: URLSession) async -> Bool { false }
     func checks(_ callback: OAuthCallback) -> Bool { true }
 
     var refused: PhoneProviderError { PhoneProviderError(message: "\(name) didn't accept the sign-in. Try again.") }
@@ -127,7 +128,7 @@ nonisolated enum SignIns {
     /// Ends `attempt` with the callback it got and keeps the sign-in: on the account already here
     /// that it turned out to be, on `again` (the account being signed in to again), or as a new
     /// one. Answers with the account's name.
-    static func finish(_ attempt: SignInAttempt, callback: URL, again: String? = nil, session: URLSession = .shared) async throws -> String {
+    static func finish(_ attempt: SignInAttempt, callback: URL, again: String? = nil, session: URLSession = .accounts) async throws -> String {
         let r = try await attempt.service.finish(attempt, code: attempt.code(callback), session: session)
         return try keep(r, provider: attempt.service.id, again: again)
     }
@@ -181,7 +182,7 @@ actor SignInTokens {
 
     /// The token to send for the account `name`, renewed first when it's about to run out; nil
     /// when there's none. `refused`: the one the service just said no to.
-    func token(_ name: String, refused: String? = nil, session: URLSession = .shared) async throws -> String? {
+    func token(_ name: String, refused: String? = nil, session: URLSession = .accounts) async throws -> String? {
         if let task = under[name] { return try await task.value }
         let provider = AccountKey.base(name)
         guard let r = SignIns.record(name) else {
@@ -203,8 +204,11 @@ actor SignInTokens {
             let good = r.token != refused && left > 5
             do {
                 let new = try await service.renew(r, session: session)
-                // Signed out meanwhile: nothing comes back.
-                guard SignIns.record(name) == r else { throw SignIns.endedWords(provider) }
+                // Signed out meanwhile: nothing comes back, and what came too late is ended too.
+                guard SignIns.record(name) == r else {
+                    if SignIns.record(name) == nil { _ = await service.revoke(new, session: session) }
+                    throw SignIns.endedWords(provider)
+                }
                 guard SignIns.write(new, name), PhoneKeys.renew(new.token, for: name) else {
                     throw PhoneProviderError(message: "The Keychain didn't take the renewed \(service.name) sign-in. Try again.")
                 }
@@ -228,8 +232,11 @@ actor SignInTokens {
         return try await task.value
     }
 
+    /// Waits for a renewal under way, so what's ended next is the sign-in as it is after it.
+    func settled(_ name: String) async { _ = try? await under[name]?.value }
+
     /// The token Kilo reads an account with, as fresh as the one it runs on.
-    func profile(_ name: String, session: URLSession = .shared) async throws -> String? {
+    func profile(_ name: String, session: URLSession = .accounts) async throws -> String? {
         _ = try await token(name, session: session)
         return SignIns.record(name)?.profile
     }
@@ -371,7 +378,7 @@ nonisolated struct KiloSignIn: SignInService {
                                                 .dataNotAllowed, .internationalRoamingOff, .callIsActive, .secureConnectionFailed]
 
     func revoke(_ r: SignInRecord, session: URLSession) async -> Bool {
-        guard let refresh = r.refresh else { return true }
+        guard let refresh = r.refresh else { return false }
         let req = OAuthForm.request(at("\(Self.issuer)/revoke"), [
             ("token", refresh), ("token_type_hint", "refresh_token"), ("client_id", HuggingFace.clientID)])
         return (try? await post(req, name, session: session))?.http.statusCode == 200

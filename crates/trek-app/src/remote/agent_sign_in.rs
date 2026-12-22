@@ -46,9 +46,14 @@ impl Workspace {
                 "{name} is turned off on this computer. Turn it on in Trek there, in {WHERE}."
             )));
         }
-        // Signed in since the phone looked, or its page is open already: nothing to start twice.
-        if self.ready_agents_found().contains(&agent) || self.authenticating_agents.contains(&key) {
+        // Signed in since the phone looked: nothing to start.
+        if self.ready_agents_found().contains(&agent) {
             return Ok(());
+        }
+        if self.authenticating_agents.contains(&key) {
+            return Err(tr::HostError::conflict(format!(
+                "{name}'s sign-in is already open on this computer. Finish it there."
+            )));
         }
         if matches!(agent, AgentId::Acp(_)) {
             self.authenticate_acp_agent(&key, None, cx);

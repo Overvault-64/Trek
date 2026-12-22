@@ -45,7 +45,7 @@ nonisolated struct PhoneProviderInfo: Identifiable, Hashable, Sendable {
     /// What the service calls what's pasted.
     var noun: String { id == HuggingFace.id ? "token" : "key" }
     /// Passes what's sent to the company that runs the model picked.
-    var passesOn: Bool { [HuggingFace.id, "opencode-go", "kilo", "nanogpt"].contains(id) }
+    var passesOn: Bool { ["openrouter", HuggingFace.id, "opencode-go", "kilo", "nanogpt"].contains(id) }
 
     var agentKey: String { "direct:\(id)" }
 
@@ -281,7 +281,7 @@ nonisolated enum PhoneModelLists {
 
     /// Reads the list of each provider with a key whose list was never read (a key that came
     /// from another device through iCloud Keychain): true when one was.
-    static func refreshMissing(session: URLSession = .shared) async -> Bool {
+    static func refreshMissing(session: URLSession = .accounts) async -> Bool {
         var read = false
         for a in PhoneAccount.all() where !a.ended && cached(a.name).isEmpty {
             guard let p = PhoneCatalog.provider(a.provider), p.wire == .openAIChat,

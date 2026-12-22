@@ -36,6 +36,8 @@ struct SubscriptionsView: View {
     @State private var opened: [String: String] = [:]
     @State private var asking: String?
     @State private var refused: [String: String] = [:]
+    /// The plan whose computer is being picked, where there are several.
+    @State private var choosing: ComputerPlan?
 
     private struct Start: Identifiable {
         var link: HostLink
@@ -43,6 +45,8 @@ struct SubscriptionsView: View {
         var id: String { "\(link.id) \(agent)" }
     }
 
+    /// Without Plus these are marked, not ticked.
+    private var locked: Bool { !model.allows(.deviceModels) }
     private var computers: [HostLink] { model.links.filter { !$0.isPhone } }
 
     var body: some View {
@@ -64,6 +68,10 @@ struct SubscriptionsView: View {
         .onAppear {
             book.reload()
             chatGPT.reload()
+        }
+        .confirmationDialog(choosing.map { "Sign in to \($0.name) on" } ?? "", isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
+                            titleVisibility: .visible, presenting: choosing) { plan in
+            ForEach(able) { link in Button(link.name) { signIn(plan, on: link) } }
         }
         .sheet(isPresented: $scanning) {
             ScannerSheet { link in
@@ -88,15 +96,15 @@ struct SubscriptionsView: View {
                 NavigationLink {
                     ServiceView(provider: p)
                 } label: {
-                    ModelSourceRow(key: p.id, name: p.name, words: p.blurb, ready: book.ready(p))
-                        .marksPlus(!model.allows(.deviceModels))
+                    ModelSourceRow(key: p.id, name: p.name, words: p.blurb, ready: !locked && book.ready(p))
+                        .marksPlus(locked)
                 }
                 .accessibilityIdentifier("provider-\(p.id)")
             }
         } header: {
-            Text("On this \(ThisDevice.noun)")
+            Text("Without a computer")
         } footer: {
-            Text("These run right here, with no computer. Messages go from this \(ThisDevice.noun) straight to the service.")
+            Text("Messages go from this \(ThisDevice.noun) straight to the service.")
                 .font(.ui(.footnote))
         }
     }
@@ -116,15 +124,19 @@ struct SubscriptionsView: View {
     /// The one computer paired, where it's one: the section is named for it, not every row.
     private var only: HostLink? { computers.count == 1 ? computers[0] : nil }
 
+    /// The computers whose sign-ins can be opened from here.
+    private var able: [HostLink] { computers.filter { $0.connection == .connected && $0.serves(.agentSignIn) } }
+
     private var computerNote: String {
         if let only, only.connection != .connected { return "\(only.name) isn't connected." }
         if let only, !only.serves(.agentSignIn) { return "To add one, sign in on \(only.name), in Trek's Settings › Agents & Subscriptions." }
-        return "Trek runs each one's own app on your computer, on your plan. Start its threads and answer it from here."
+        if computers.isEmpty { return "Trek runs each one's own app on your computer, on your plan. Start its threads and answer it from here." }
+        return "Sign in opens on \(only?.name ?? "the computer you pick"). Trek runs each one's own app there, on your plan, and you start its threads and answer it from here."
     }
 
     private func row(_ plan: ComputerPlan) -> some View {
         let ready = computers.first { $0.connection == .connected && plan.agent(on: $0) != nil }
-        let there = ready ?? computers.first { $0.connection == .connected } ?? computers.first
+        let there = ready ?? computers.first { $0.id == opened[plan.id] } ?? able.first ?? computers.first { $0.connection == .connected } ?? computers.first
         return Button {
             tap(plan, ready: ready, there: there)
         } label: {
@@ -150,7 +162,9 @@ struct SubscriptionsView: View {
                     if asking == plan.id {
                         ProgressView()
                     } else if let verb = verb(plan, ready: ready, there: there) {
-                        Text(verb).font(.ui(.subheadline).weight(.semibold)).foregroundStyle(Trek.link)
+                        Text(verb).font(.ui(.subheadline).weight(.semibold))
+                            // Ember only where the user is waited for: a sign-in opened and not finished.
+                            .foregroundStyle(there.map { opened[plan.id] == $0.id } == true && ready == nil ? Trek.link : Trek.foreground)
                     }
                 }
             }
@@ -166,10 +180,10 @@ struct SubscriptionsView: View {
     private func words(_ plan: ComputerPlan, ready: HostLink?, there: HostLink?) -> String {
         if let ready { return only == nil ? "Ready on \(ready.name)" : "Ready" }
         guard let there else { return plan.plans }
-        if only != nil { return opened[plan.id] == there.id ? "Finish signing in there" : plan.plans }
+        if opened[plan.id] == there.id, ready == nil { return "Finish signing in on \(there.name)" }
+        if only != nil { return plan.plans }
         if there.connection != .connected { return "\(plan.plans) · \(there.name) isn't connected" }
-        if opened[plan.id] == there.id { return "Finish signing in on \(there.name)" }
-        return there.serves(.agentSignIn) ? "\(plan.plans) · on \(there.name)" : "Sign in on \(there.name), in Trek's Settings › Agents & Subscriptions"
+        return there.serves(.agentSignIn) ? plan.plans : "Sign in on \(there.name), in Trek's Settings › Agents & Subscriptions"
     }
 
     private func verb(_ plan: ComputerPlan, ready: HostLink?, there: HostLink?) -> String? {
@@ -189,6 +203,11 @@ struct SubscriptionsView: View {
             if model.mayPair(hostId: nil) { scanning = true } else { model.askForPlus(.moreComputers) }
             return
         }
+        if able.count > 1 { choosing = plan } else { signIn(plan, on: there) }
+    }
+
+    /// Opens the plan's own sign-in on `there`.
+    private func signIn(_ plan: ComputerPlan, on there: HostLink) {
         guard there.connection == .connected, there.serves(.agentSignIn) else { return }
         asking = plan.id
         refused[plan.id] = nil
@@ -196,7 +215,7 @@ struct SubscriptionsView: View {
             asking = nil
             switch reply {
             case .ack: opened[plan.id] = there.id
-            case .error(_, _, let why): refused[plan.id] = why
+            case .error(_, _, let why): refused[plan.id] = only == nil ? "\(there.name): \(why)" : why
             default: break
             }
         }

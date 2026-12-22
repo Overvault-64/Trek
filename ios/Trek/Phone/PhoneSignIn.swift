@@ -57,7 +57,7 @@ nonisolated enum OpenRouterSignIn {
     }
 
     /// Trades the code for the user's key.
-    static func key(code: String, verifier: String, session: URLSession = .shared) async throws -> String {
+    static func key(code: String, verifier: String, session: URLSession = .accounts) async throws -> String {
         var req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/auth/keys")!, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -97,7 +97,7 @@ nonisolated enum PhoneKeyCheck: Equatable, Sendable {
 
     /// The list is kept for the account `name`. `keep` says, when the answer comes, whether it
     /// still matters (the key wasn't replaced meanwhile): if not, the list isn't kept.
-    static func run(_ p: PhoneProviderInfo, key: String, for name: String? = nil, session: URLSession = .shared, keep: @Sendable () -> Bool = { true }) async -> PhoneKeyCheck {
+    static func run(_ p: PhoneProviderInfo, key: String, for name: String? = nil, session: URLSession = .accounts, keep: @Sendable () -> Bool = { true }) async -> PhoneKeyCheck {
         let url: URL
         var req: URLRequest
         switch p.wire {

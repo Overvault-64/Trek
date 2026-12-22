@@ -179,7 +179,7 @@ nonisolated enum CustomServerCheck: Equatable, Sendable {
     case noList
     case failed(String)
 
-    static func run(_ baseURL: String, key: String, session: URLSession = .shared) async -> CustomServerCheck {
+    static func run(_ baseURL: String, key: String, session: URLSession = .accounts) async -> CustomServerCheck {
         guard let url = URL(string: baseURL + "/models"), let host = url.host() else { return .failed("That isn't an address Trek can read.") }
         let place = CustomServers.place(url) ?? host
         var req = URLRequest(url: url, timeoutInterval: 12)

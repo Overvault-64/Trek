@@ -6978,6 +6978,11 @@ fn a_phone_opens_an_agents_own_sign_in_on_this_computer() {
         assert!(ask(&trek, cx, sign_in("rm -rf ~")).is_err());
 
         trek.update(cx, |ws, _| {
+            ws.authenticating_agents.insert("claude-code".into());
+        });
+        assert!(ask(&trek, cx, sign_in("claude-code")).is_err(), "it's open");
+        trek.update(cx, |ws, _| {
+            ws.authenticating_agents.clear();
             ws.settings.disabled_agents.push("claude-code".into());
         });
         assert!(ask(&trek, cx, sign_in("claude-code")).is_err());

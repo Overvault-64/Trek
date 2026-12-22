@@ -44,7 +44,7 @@ struct PhoneModelsView: View {
 
             Section {
                 if let onDevice = OnDeviceStatus.current {
-                    let row = ModelSourceRow(key: PhoneAgents.onDevice, name: "Apple Intelligence", words: onDevice.words, ready: onDevice == .ready)
+                    let row = ModelSourceRow(key: PhoneAgents.onDevice, name: "Apple Intelligence", words: onDevice.words, ready: model.allows(.newThreads) && onDevice == .ready)
                     if model.allows(.newThreads) {
                         row
                     } else {
@@ -61,7 +61,7 @@ struct PhoneModelsView: View {
                     LocalModelsView()
                 } label: {
                     ModelSourceRow(key: PhoneAgents.local, name: "Models from Hugging Face", words: localWords,
-                                   ready: LocalModels.all.contains { store.state($0) == .ready })
+                                   ready: !locked && LocalModels.all.contains { store.state($0) == .ready })
                         .marksPlus(locked)
                 }
                 .accessibilityIdentifier("local-models")
@@ -78,7 +78,7 @@ struct PhoneModelsView: View {
                     NavigationLink {
                         CustomServerView(server: s)
                     } label: {
-                        ModelSourceRow(key: s.logo ?? s.agentKey, name: s.name, words: serverWords(s), ready: !s.models.isEmpty)
+                        ModelSourceRow(key: s.logo ?? s.agentKey, name: s.name, words: serverWords(s), ready: !locked && !s.models.isEmpty)
                             .marksPlus(locked)
                     }
                     .accessibilityIdentifier("server-\(s.name)")
@@ -128,7 +128,7 @@ struct PhoneModelsView: View {
         NavigationLink {
             ServiceView(provider: p)
         } label: {
-            ModelSourceRow(key: p.id, name: p.name, words: words(p), ready: book.ready(p))
+            ModelSourceRow(key: p.id, name: p.name, words: words(p), ready: !locked && book.ready(p))
                 .marksPlus(locked)
         }
         .accessibilityIdentifier("provider-\(p.id)")

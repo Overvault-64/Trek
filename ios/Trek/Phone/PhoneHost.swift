@@ -49,6 +49,7 @@ final class PhoneHost: Backend {
     /// Where the providers come from (tests give their own).
     var provider: (_ agent: String) -> PhoneProvider? = PhoneAgents.provider(for:)
     var agents: () -> [AgentOption] = PhoneAgents.available
+    var pinned: (_ agent: String) -> String = { PhoneAgents.pinned($0) }
     /// The tools a turn may call (not Apple's on-device model's), asked as each turn starts: the
     /// app gives none without Trek Plus (`PlusFeature.webPages`). And how a call is run (tests
     /// give their own).
@@ -81,7 +82,10 @@ final class PhoneHost: Backend {
         }
         if keysObserver == nil {
             keysObserver = NotificationCenter.default.addObserver(forName: PhoneKeys.changed, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sendSnapshot() }
+                MainActor.assumeIsolated {
+                    self?.pinAccounts()
+                    self?.sendSnapshot()
+                }
             }
         }
         if localObserver == nil {
@@ -127,10 +131,13 @@ final class PhoneHost: Backend {
         limitsObserver = nil
     }
 
-    /// Threads from before ChatGPT could have several accounts stay on the one they've been on.
+    /// Threads from before ChatGPT could have several accounts stay on the one they've been on, and
+    /// those of an account signed in to anew go on with it.
     private func pinAccounts() {
-        for (tid, t) in threads {
-            let key = PhoneAgents.pinned(t.summary.agent.key)
+        var now: [String: String] = [:]
+        for (tid, t) in threads where PhoneAgents.isChatGPT(t.summary.agent.key) {
+            let was = t.summary.agent.key, key = now[was] ?? pinned(was)
+            now[was] = key
             if key != t.summary.agent.key { edit(tid, push: false) { $0.summary.agent.key = key } }
         }
     }
@@ -416,7 +423,7 @@ final class PhoneHost: Backend {
 
     private func newThread(agent agentKey: String, model: String?, effort: String?, text: String, images: [ImageUpload], id: String?) {
         // Only the agent asked for: another would get the words without its own consent.
-        let agentKey = PhoneAgents.pinned(agentKey)
+        let agentKey = pinned(agentKey)
         guard let agent = agents().first(where: { $0.key == agentKey }) else {
             return refuse(id, .badRequest, "That model isn't available on this \(ThisDevice.noun) right now. Pick another in the model menu.")
         }
@@ -461,7 +468,7 @@ final class PhoneHost: Backend {
     /// Answers the thread as it stands.
     private func work(_ tid: String) {
         edit(tid) { t in
-            t.summary.agent.key = PhoneAgents.pinned(t.summary.agent.key)
+            t.summary.agent.key = self.pinned(t.summary.agent.key)
             t.summary.runState = .working
             Self.unpause(&t.summary)
             t.summary.needs = nil
@@ -627,14 +634,16 @@ final class PhoneHost: Backend {
         if capped { appendItem(tid, .notice("Stopped after \(Self.maxRounds) rounds of tool calls. Send a message to carry on.")) }
         let onService = agent != PhoneAgents.onDevice && agent != PhoneAgents.local
         if onService, tokens > 0 { PhoneTally.add(agent, tokens: tokens) }
+        // The user moved the thread to another account or model as it answered: that one has room.
+        let moved = threads[tid]?.summary.agent.key != agent
         if let limit {
             PhoneLimits.mark(agent, until: limit.resets)
             let resets = limit.resets.map { Int64($0.timeIntervalSince1970 * 1000) }
             appendItem(tid, .limit(text: limit.words, resetsAt: resets))
-            edit(tid, push: false) { t in
+            if !moved { edit(tid, push: false) { t in
                 t.summary.pause = LimitPause(resetsAt: resets, resume: false, wrapped: false, otherAccount: self.other(than: agent, among: self.agents()))
                 t.summary.needs = Needs(kind: .limit, text: "Usage limit reached")
-            }
+            } }
         } else if let failure {
             appendItem(tid, .error(failure))
         } else {
@@ -643,7 +652,7 @@ final class PhoneHost: Backend {
         }
         running[tid] = nil
         settle(tid, failed: limit == nil && failure != nil && failure != "Interrupted")
-        guard limit != nil else { return next(tid) }
+        guard limit != nil, !moved else { return next(tid) }
         // At a limit what waits is put in the thread, not sent: it would only stop there too. It's
         // answered with the rest once the user carries on.
         for m in pending.removeValue(forKey: tid) ?? [] { put(tid, text: m.text, images: m.images) }

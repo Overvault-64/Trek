@@ -187,7 +187,7 @@ nonisolated enum PhoneAgents {
 nonisolated struct AnthropicProvider: PhoneProvider {
     var key: String
     var endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
-    var session: URLSession = .shared
+    var session: URLSession = .accounts
 
     static let fallbackBeta = "server-side-fallback-2026-07-01"
 

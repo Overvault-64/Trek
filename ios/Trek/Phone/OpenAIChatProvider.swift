@@ -8,7 +8,7 @@ nonisolated struct OpenAIChatProvider: PhoneProvider {
     var provider: PhoneProviderInfo
     /// Empty: none is sent (a server of the user's own may want none).
     var key: String
-    var session: URLSession = .shared
+    var session: URLSession = .accounts
     /// A sign-in's token as it is now, in place of `key`; `refused`, the one that just wasn't taken.
     var renewed: (@Sendable (_ refused: String?) async throws -> String?)? = nil
     /// How much of the account is used, where its service says: asked when it's refused for going

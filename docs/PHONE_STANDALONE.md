@@ -140,7 +140,8 @@ everywhere (`PlusFeature.chatGPTSplit`).
 - **Tokens** are in the Keychain, this device only: never synced, never in logs, CloudKit or on a
   paired computer. Renewed shortly before they end, once however many turns ask (a refresh token
   is good once). Signing out clears them here first, then revokes at OpenAI, and says so if OpenAI
-  couldn't be told. A client id OpenAI no longer knows is dropped, so the next sign-in registers anew.
+  couldn't be told. A client id OpenAI no longer knows is dropped, so the next sign-in registers anew;
+  the account's threads go on with it under its new id (`ChatGPTVault.returned`).
 - **Accounts**: several can be kept. A thread runs on the one it was started on; when its session
   ends nothing else takes over, so one account's plan is never spent in place of another's
   ("Accounts" below).
@@ -163,7 +164,8 @@ and what renews it (`SignInRecord`). Neither is ever on a paired computer.
   minutes and its renewal token is good once, so a renewal whose answer was lost isn't asked for
   again: the token there is used while it lasts, then the user signs in again.
 - A sign-in the service ended keeps its row, to sign in to again. One the user removes is revoked at
-  the service too, and the app says so where the service couldn't be told.
+  the service too. Where that didn't work, or there's no way to ask (Hugging Face), the app says where to
+  end it.
 - Adding another account opens a browser with nobody signed in, so it isn't the first one again.
 
 ### Accounts
@@ -191,7 +193,7 @@ account**, **Rename**, **Use for New Threads**, **Sign in again**, **Remove…**
 
 `ComputerPlans.swift`, in **Add a subscription** (Settings › This iPhone): Claude, Gemini, Grok,
 GitHub Copilot and Cursor, each through its maker's own app on a paired computer. One signed in there
-opens a new thread on it. Otherwise **Sign in** asks the computer to open that app's own sign-in
+opens a new thread on it. Otherwise **Sign in** asks the computer (which one, where several can) to open that app's own sign-in
 (`agent_sign_in`, docs/MOBILE.md), which the user finishes there; the row turns to ready by itself.
 With no computer paired it opens the scanner,
 and these come after the ones that run on the phone; with one, before them. No code, page or token of it comes to the phone.

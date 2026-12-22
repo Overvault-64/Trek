@@ -38,7 +38,7 @@ struct ServiceView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(provider.name).font(.ui(.title3).weight(.semibold)).accessibilityAddTraits(.isHeader)
                         Text(provider.blurb).font(.ui(.subheadline)).foregroundStyle(Trek.foreground)
-                        if let detail = provider.detail {
+                        if let detail = provider.detail, accounts.isEmpty || adding || replacing != nil {
                             Text(detail).font(.ui(.footnote)).foregroundStyle(Trek.muted)
                         }
                     }
@@ -78,7 +78,7 @@ struct ServiceView: View {
         .navigationTitle(provider.name)
         .navigationBarTitleDisplayMode(.inline)
         .modifier(AccountRename(asked: $renaming) { book.rename($0, $1) })
-        .confirmationDialog(removing.map { "Remove “\(book.title($0))”?" } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+        .confirmationDialog(removing.map { "\($0.signedIn ? "Sign out of" : "Remove") “\(book.title($0))”?" } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { a in
             Button(a.signedIn ? "Sign Out" : "Remove", role: .destructive) { Task { await book.remove(a) } }
         } message: { a in
@@ -183,15 +183,9 @@ struct ServiceView: View {
         if provider.signsIn, replacing == nil {
             Section {
                 if more { nameField }
-                Button { signIn(nil) } label: {
-                    HStack {
-                        Label("Sign in with \(provider.name)", systemImage: "person.crop.circle.badge.checkmark")
-                            .font(.ui(.body).weight(.semibold))
-                        if signingIn { Spacer(); ProgressView() }
-                    }
-                }
-                .disabled(signingIn)
-                .accessibilityIdentifier("\(provider.id)-sign-in")
+                ServiceSignInButton(glyph: "glyph-\(provider.id)", words: "Sign in with \(provider.name)", busy: signingIn) { signIn(nil) }
+                    .padding(.vertical, 6)
+                    .accessibilityIdentifier("\(provider.id)-sign-in")
             } header: {
                 if more { Text("Another account") }
             } footer: {
@@ -243,8 +237,9 @@ struct ServiceView: View {
 
     @ViewBuilder private var note: some View {
         if let note = book.notes[provider.id] {
-            Label(note, systemImage: "exclamationmark.triangle.fill")
-                .font(.ui(.footnote)).foregroundStyle(Trek.failed)
+            let advice = book.advice[provider.id] == note
+            Label(note, systemImage: advice ? "info.circle" : "exclamationmark.triangle.fill")
+                .font(.ui(.footnote)).foregroundStyle(advice ? Trek.foreground : Trek.failed)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("account-note")
         }

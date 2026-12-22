@@ -1535,8 +1535,8 @@ own page in the browser, or its command in Trek's terminal. The person finishes 
 {"type":"agent_sign_in","id":"10","agent":"claude-code"}   → ack: it's open, or it's signed in already
 ```
 
-`bad_request` when the agent isn't installed here, `conflict` when it's turned off, both in words to
-show. Nothing about the sign-in is sent to the phone: once it's done the agent joins the snapshot's
+`bad_request` when the agent isn't installed here, `conflict` when it's turned off or its sign-in is
+open already, all in words to show. Nothing about the sign-in is sent to the phone: once it's done the agent joins the snapshot's
 `agents`. Never by Muse.
 
 Secrets the user types (`bot_check`, `set_key`, `add`, `set_values`, `set_client`) are sent only

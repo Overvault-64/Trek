@@ -17,12 +17,14 @@ final class PhoneAccountBook {
     private(set) var signingIn: String?
     /// What went wrong last at a service, by its id.
     var notes: [String: String] = [:]
+    /// Those of `notes` that say what else can be done, not that something went wrong.
+    private(set) var advice: [String: String] = [:]
     /// Moved when an account reaches a limit, or is let go.
     private var limits = 0
 
     private let session: URLSession
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = .accounts) {
         self.session = session
         reload()
         for name in [PhoneKeys.changed, PhoneLimits.changed] {
@@ -184,6 +186,7 @@ final class PhoneAccountBook {
     /// Off this phone: its key or tokens, its name, its models. A sign-in is ended at the service
     /// too, after it's gone from here.
     func remove(_ a: PhoneAccount) async {
+        await SignInTokens.shared.settled(a.name)
         let record = SignIns.record(a.name)
         guard SignIns.forget(a.name), PhoneKeys.remove(a.name) else {
             notes[a.provider] = "The Keychain kept \(title(a)). Try again."
@@ -202,7 +205,9 @@ final class PhoneAccountBook {
         let done = BackgroundWork.begin("\(service.name) sign-out")
         defer { done() }
         if await !service.revoke(record, session: session) {
-            notes[a.provider] = "Signed out on this \(ThisDevice.noun). \(service.name) couldn't be told, so also remove Trek in your account there."
+            let words = "Signed out on this \(ThisDevice.noun). To end it at \(service.name) too, remove Trek in your account there."
+            notes[a.provider] = words
+            advice[a.provider] = words
         }
     }
 

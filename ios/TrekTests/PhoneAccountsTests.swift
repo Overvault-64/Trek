@@ -91,6 +91,8 @@ struct PhoneAccountsTests {
         let words = SharingWords(one, machine: "")
         #expect(words.computer.contains("on your Kilo account") && words.agent.contains("the company that runs the model"))
         #expect(SharingRecipient.onPhone(key: "phone:chatgpt#a", name: "ChatGPT").chatGPT)
+        let router = SharingRecipient.onPhone(key: "direct:openrouter", name: "OpenRouter")
+        #expect(router.id != "phone:openrouter" && SharingRecipient.label(id: router.id) == SharingRecipient.label(id: "phone:openrouter"), "asked again, now that it says who it's passed to")
         for p in PhoneCatalog.providers { #expect(SharingRecipient.onPhone(key: p.agentKey, name: p.name).company != nil, "\(p.id) says whose it is") }
     }
 
@@ -393,6 +395,49 @@ struct PhoneAccountsTests {
             PhoneModelLists.forget(ChatGPTAccounts.list(a.id))
             v.forget(a.id)
         }
+    }
+
+    /// OpenAI dropped the client id, or the user removed the account and signed in again: it comes
+    /// back under a new id, and its threads with it.
+    @Test func anAccountSignedInToAnewKeepsItsThreads() {
+        let id = UUID().uuidString
+        let v = ChatGPTVault(box: KeychainBox(service: "dev.trek.tests.\(id)"), activeKey: "tests.chatgpt.\(id)")
+        func account(_ client: String, _ subject: String) -> ChatGPTAccount {
+            ChatGPTAccount(clientID: "\(client)-\(id)", subject: subject, accessToken: Self.made("access"), scopes: ChatGPTSignIn.scopes)
+        }
+        func signIn(_ a: ChatGPTAccount) {
+            v.save(a)
+            v.returned(a)
+            v.settle(a.id)
+        }
+        let first = account("first", "ada"), own = account("own", "ben"), second = account("second", "ada"), third = account("third", "ada")
+        signIn(first)
+        let early = account("early", "cy")
+        signIn(early)
+        #expect(v.active()?.id == first.id, "one more doesn't take over, wherever it's listed")
+        v.forget(early.id)
+        signIn(own)
+        let thread = PhoneAgents.pinned(PhoneAgents.chatGPT, v)
+        #expect(thread == PhoneAgents.chatGPT(first.id))
+        v.forget(first.id)
+        #expect(PhoneAgents.pinned(thread, v) == thread && PhoneAgents.pinned(PhoneAgents.chatGPT, v) == PhoneAgents.chatGPT, "not on the other account meanwhile")
+        signIn(own)
+        #expect(PhoneAgents.pinned(thread, v) == thread, "nor once that one is signed in to again")
+        signIn(second)
+        #expect(PhoneAgents.pinned(thread, v) == PhoneAgents.chatGPT(second.id))
+        v.forget(second.id)
+        signIn(third)
+        #expect(PhoneAgents.pinned(thread, v) == PhoneAgents.chatGPT(third.id), "and again")
+        #expect(PhoneAgents.pinned(PhoneAgents.chatGPT(own.id), v) == PhoneAgents.chatGPT(own.id) && PhoneAgents.pinned("direct:openai", v) == "direct:openai")
+        for a in [own, third] { v.forget(a.id) }
+    }
+
+    /// The Hugging Face sign-in as it was kept before there could be several accounts.
+    @Test func anEarlierHuggingFaceSignInIsStillRead() throws {
+        let token = Self.made("token"), refresh = Self.made("refresh")
+        let old = Self.json(["name": "ada", "token": token, "refresh": refresh, "expires": 800_000_000])
+        let r = try JSONDecoder().decode(SignInRecord.self, from: Data(old.utf8))
+        #expect(r.name == "ada" && r.token == token && r.refresh == refresh && r.expires != nil && r.ended == nil)
     }
 }
 

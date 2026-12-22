@@ -41,10 +41,14 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
         if let server { return Self.directPrefix + Self.serverPrefix + server }
         let base = company.map { $0.lowercased() } ?? Self.otherID
         // A yes to a computer's agent isn't one to this phone's own calls, nor the other way round.
-        return direct ? Self.directPrefix + base : base
+        guard direct else { return base }
+        // One that passes it on is asked about by that: an earlier yes that didn't say so (only
+        // Hugging Face's did) isn't one.
+        return Self.directPrefix + base + (passesOn && company != "Hugging Face" ? Self.passedOn : "")
     }
 
     static let directPrefix = "phone:"
+    static let passedOn = "+"
 
     static let localID = "local"
     static let otherID = "other"
@@ -103,6 +107,7 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
 
     /// How a kept yes names it in Settings.
     static func label(id: String) -> String {
+        if id.hasPrefix(directPrefix), id.hasSuffix(passedOn) { return label(id: String(id.dropLast(passedOn.count))) }
         if id.hasPrefix(directPrefix) { return "\(label(id: String(id.dropFirst(directPrefix.count)))) from this \(ThisDevice.noun)" }
         if id.hasPrefix(serverPrefix) { return String(id.dropFirst(serverPrefix.count)) }
         return switch id {

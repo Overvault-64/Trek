@@ -60,6 +60,12 @@ struct AccountCard<Actions: View>: View {
     @ScaledMetric(relativeTo: .subheadline) private var symbol: CGFloat = 13
     @ScaledMetric(relativeTo: .headline) private var more: CGFloat = 16
 
+    /// At its limit, the bars say when each starts again.
+    private var standing: String {
+        if case .limit = state, usage?.limits.contains(where: { $0.resetsAt != nil }) == true { return AccountState.limit(resets: nil).words }
+        return state.words
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 8) {
@@ -78,7 +84,7 @@ struct AccountCard<Actions: View>: View {
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: state.symbol).font(.system(size: symbol)).foregroundStyle(state.tint).accessibilityHidden(true)
-                        Text(state.words).foregroundStyle(Trek.muted).fixedSize(horizontal: false, vertical: true)
+                        Text(standing).foregroundStyle(Trek.muted).fixedSize(horizontal: false, vertical: true)
                     }
                     .font(.ui(.subheadline))
                 }
@@ -119,13 +125,14 @@ struct AccountCard<Actions: View>: View {
                                 if fixing { ProgressView().controlSize(.small) }
                             }
                         }
+                        .tint(Trek.link)
                         .disabled(fixing)
                         .accessibilityIdentifier("account-fix")
                     }
-                    if let page { Link(pageWords, destination: page) }
+                    // Only what the account needs is in the colour that asks for the user.
+                    if let page { Link(pageWords, destination: page).tint(Trek.foreground) }
                 }
                 .font(.ui(.subheadline).weight(.semibold))
-                .tint(Trek.link)
             }
         }
         .padding(.vertical, 8)

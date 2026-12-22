@@ -9,7 +9,7 @@ nonisolated struct ResponsesProvider: PhoneProvider {
     var endpoint: URL
     /// A token that's good now; `refused`, the one that just wasn't.
     var token: @Sendable (_ refused: String?) async throws -> String
-    var session: URLSession = .shared
+    var session: URLSession = .accounts
     /// Waits before another try (tests don't).
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// Told when the plan's limit is reached (true) and when an answer came whole (false).

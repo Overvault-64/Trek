@@ -103,7 +103,33 @@ nonisolated struct ChatGPTVault: Sendable {
     func accounts() -> [ChatGPTAccount] { box.all(Self.prefix) }
     func account(_ id: String) -> ChatGPTAccount? { box.read(Self.prefix + id) }
     @discardableResult func save(_ a: ChatGPTAccount) -> Bool { box.write(a, Self.prefix + a.id) }
-    @discardableResult func forget(_ id: String) -> Bool { box.remove(Self.prefix + id) }
+    /// Off this device. Whose it was is kept, so signing in to it again finds its threads.
+    @discardableResult func forget(_ id: String) -> Bool {
+        if let a = account(id) { box.write(a.subject, Self.gone + id) }
+        return box.remove(Self.prefix + id)
+    }
+
+    private static let gone = "gone:", moved = "moved:"
+
+    /// `a` was signed in to. Where the same person's account was here under an earlier client id
+    /// that's gone, this is that one: its threads run on it (`current`). With several gone it
+    /// can't be told which this is, and the user picks in each thread.
+    func returned(_ a: ChatGPTAccount) {
+        box.remove(Self.gone + a.id)
+        let left = box.names(Self.gone).filter { box.read($0) == a.subject }
+        guard left.count == 1 else { return }
+        if box.write(a.id, Self.moved + left[0].dropFirst(Self.gone.count)) { box.remove(left[0]) }
+    }
+
+    /// The id the account that was `id` has now: its own, unless it was signed in to anew.
+    func current(_ id: String) -> String {
+        var now = id
+        for _ in 0 ..< 8 {
+            guard account(now) == nil, let next: String = box.read(Self.moved + now) else { break }
+            now = next
+        }
+        return now
+    }
 
     /// The account turns run on: the first signed in to or the one chosen, while it can. When it
     /// can't, none: another account's plan is never spent without the user saying so.
@@ -119,13 +145,24 @@ nonisolated struct ChatGPTVault: Sendable {
         return all.first { $0.id == chosen } ?? all.first
     }
 
-    /// The id of the account chosen, whether or not it can run now; before any was, the one there is.
-    func chosen() -> String? { UserDefaults.standard.string(forKey: activeKey) ?? active()?.id ?? last()?.id }
+    /// The id of the account chosen, whether or not it can run now; before any was, the one there
+    /// is. Nil when the one chosen is gone: nothing is put on another in its place.
+    func chosen() -> String? {
+        guard let id = UserDefaults.standard.string(forKey: activeKey).map(current) else { return active()?.id ?? last()?.id }
+        return account(id) == nil ? nil : id
+    }
 
     func setActive(_ id: String) { UserDefaults.standard.set(id, forKey: activeKey) }
 
     /// `id` was signed in to: new threads use it only when nothing else can take them.
-    func settle(_ id: String) { if active() == nil { setActive(id) } }
+    func settle(_ id: String) {
+        if UserDefaults.standard.string(forKey: activeKey) == nil {
+            // Said from the first on: which one is used never hangs on the order they're listed in.
+            setActive(accounts().first { $0.ready && $0.id != id }?.id ?? id)
+        } else if active() == nil {
+            setActive(id)
+        }
+    }
 
     /// This device's `ext_agent_host_id`: made once, before the first sign-in, then the same for
     /// every account and sign-in. It says nothing about the user. Nil when it couldn't be kept:
@@ -263,13 +300,7 @@ actor ChatGPTService {
         self.vault = vault
         self.endpoints = endpoints
         self.pause = pause
-        self.session = session ?? {
-            // Nothing about the account stays in a cache or a cookie.
-            let c = URLSessionConfiguration.ephemeral
-            c.urlCache = nil
-            c.httpCookieStorage = nil
-            return URLSession(configuration: c)
-        }()
+        self.session = session ?? .accounts
     }
 
     // MARK: Sign in
@@ -310,6 +341,7 @@ actor ChatGPTService {
                                      expires: tokens.expires, refreshAfter: tokens.refreshAfter, scopes: tokens.scopes ?? [])
         guard vault.save(account) else { throw PhoneProviderError(message: "The Keychain didn't take the sign-in. Try again.") }
         vault.pending = nil
+        vault.returned(account)
         vault.settle(account.id)
         return account
     }

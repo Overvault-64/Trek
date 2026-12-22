@@ -20,7 +20,7 @@ nonisolated enum HuggingFace {
     static let box = KeychainBox(service: "dev.trek.TrekMobile.huggingface")
 
     /// The token to download with: the account new threads use.
-    static func token(session: URLSession = .shared) async throws -> String? {
+    static func token(session: URLSession = .accounts) async throws -> String? {
         guard let a = PhoneAccount.of(id).first(where: { !$0.ended }) else { return nil }
         return try await SignInTokens.shared.token(a.name, session: session)
     }

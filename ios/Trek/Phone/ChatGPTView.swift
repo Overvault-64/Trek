@@ -49,7 +49,7 @@ struct ChatGPTView: View {
         .modifier(AccountRename(asked: $renaming) { id, label in
             if let a = accounts.all.first(where: { $0.id == id }) { accounts.rename(a, label) }
         })
-        .confirmationDialog(removing.map { "Remove “\(accounts.label($0))”?" } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+        .confirmationDialog(removing.map { "\($0.signedIn ? "Sign out of" : "Remove") “\(accounts.label($0))”?" } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { a in
             Button(a.signedIn ? "Sign Out" : "Remove", role: .destructive) {
                 if a.signedIn { Task { await accounts.signOut(a) } } else { accounts.forget(a) }
@@ -115,16 +115,25 @@ struct ChatGPTSection: View {
         let last = accounts.last
         Section {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    AgentGlyph(key: "openai", size: 30)
-                    Text("Use your ChatGPT plan").font(.ui(.title3).weight(.semibold))
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-                Text("Run threads on this \(ThisDevice.noun) with the usage included in your ChatGPT plan or credits.\(signedIn ? "" : " There's no key to copy.")")
-                    .font(.ui(.subheadline)).foregroundStyle(Trek.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !signedIn {
+                if signedIn {
+                    HStack(spacing: 14) {
+                        AgentGlyph(key: "openai", size: 44)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("ChatGPT").font(.ui(.title3).weight(.semibold)).accessibilityAddTraits(.isHeader)
+                            Text("Your ChatGPT plan or credits").font(.ui(.subheadline))
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        AgentGlyph(key: "openai", size: 30)
+                        Text("Use your ChatGPT plan").font(.ui(.title3).weight(.semibold))
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                    Text("Run threads on this \(ThisDevice.noun) with the usage included in your ChatGPT plan or credits. There's no key to copy.")
+                        .font(.ui(.subheadline)).foregroundStyle(Trek.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                     ContinueWithChatGPT(busy: accounts.signingIn) {
                         let web = web
                         Task { await accounts.signIn(last, web: web) }
@@ -144,8 +153,10 @@ struct ChatGPTSection: View {
             .padding(.vertical, 6)
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         } footer: {
-            Text("\(PlusFeature.chatGPTSplit)\n\nYour sign-in stays in this \(ThisDevice.noun)'s Keychain.")
-                .font(.ui(.footnote))
+            if !signedIn {
+                Text("\(PlusFeature.chatGPTSplit)\n\nYour sign-in stays in this \(ThisDevice.noun)'s Keychain.")
+                    .font(.ui(.footnote))
+            }
         }
     }
 }
@@ -153,6 +164,19 @@ struct ChatGPTSection: View {
 /// OpenAI's button for starting the sign-in: its words, its mark, black on light and white on
 /// dark, at the proportions of its brand sheet (45 high, a 21-point mark, 12-point corners).
 struct ContinueWithChatGPT: View {
+    var busy = false
+    var action: () -> Void
+
+    var body: some View {
+        ServiceSignInButton(glyph: "glyph-openai", words: "Continue with ChatGPT", busy: busy, action: action)
+            .accessibilityIdentifier("continue-with-chatgpt")
+    }
+}
+
+/// The button that opens a service's own sign-in page: its mark and its name.
+struct ServiceSignInButton: View {
+    var glyph: String
+    var words: String
     var busy = false
     var action: () -> Void
     @Environment(\.colorScheme) private var scheme
@@ -166,9 +190,9 @@ struct ContinueWithChatGPT: View {
                 if busy {
                     ProgressView().tint(ink).frame(width: mark, height: mark)
                 } else {
-                    Image("glyph-openai").renderingMode(.template).resizable().scaledToFit().frame(width: mark, height: mark)
+                    Image(glyph).renderingMode(.template).resizable().scaledToFit().frame(width: mark, height: mark)
                 }
-                Text("Continue with ChatGPT").font(.ui(.body).weight(.semibold))
+                Text(words).font(.ui(.body).weight(.semibold))
             }
             .foregroundStyle(ink)
             .padding(.horizontal, 18)
@@ -179,7 +203,6 @@ struct ContinueWithChatGPT: View {
         }
         .buttonStyle(.plain)
         .disabled(busy)
-        .accessibilityIdentifier("continue-with-chatgpt")
     }
 }
 

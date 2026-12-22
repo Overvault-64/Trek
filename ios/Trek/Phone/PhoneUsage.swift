@@ -68,7 +68,7 @@ nonisolated enum PhoneUsage {
     }
 
     /// The account's usage now; nil when its service says nothing, or couldn't be asked.
-    static func read(_ account: String, session: URLSession = .shared) async -> AccountUsage? {
+    static func read(_ account: String, session: URLSession = .accounts) async -> AccountUsage? {
         let provider = AccountKey.base(account)
         guard told.contains(provider) else { return nil }
         let token = provider == "kilo" ? try? await SignInTokens.shared.profile(account, session: session)

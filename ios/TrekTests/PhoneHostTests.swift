@@ -754,6 +754,49 @@ struct PhoneSharingTests {
         PhoneLimits.clear(two.work.key)
     }
 
+    /// The thread was moved to an account with room before the first one's limit came.
+    @Test func aLimitOfTheAccountAThreadWasMovedFromDoesntPauseIt() async throws {
+        let two = Two(), h = Harness(), gate = LimitGate()
+        let roomy = ScriptedProvider([.text("Done."), .done(raw: nil, input: 5, output: 2, refused: false)])
+        h.host.agents = { [two] in [two.work, two.own] }
+        h.host.mayShare = { _ in true }
+        h.host.provider = { [two] in $0 == two.own.key ? roomy as PhoneProvider : gate }
+        h.host.send(.newThread(projectId: "", agent: two.work.key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("asked") { gate.waiting != nil && h.rows.last != nil }
+        let tid = try #require(h.rows.last?.id)
+        h.host.send(.setPrefs(threadId: tid, agent: two.own.key, model: nil, effort: nil, access: nil, plan: nil), id: "p")
+        try await h.until("moved") { h.rows.last { $0.id == tid }?.agent.key == two.own.key }
+        h.host.send(.send(threadId: tid, text: "and this", mode: .queue, images: []), id: "q")
+        gate.waiting?.finish(throwing: PhoneLimitReached(words: "Usage limit reached."))
+        try await h.until("answered") { !roomy.asked.isEmpty && h.rows.last { $0.id == tid }?.runState == .idle }
+        #expect(h.rows.last { $0.id == tid }?.pause == nil && roomy.asked[0].last?.text.contains("and this") == true)
+        #expect(PhoneLimits.isOut(two.work.key) && !PhoneLimits.isOut(two.own.key))
+        for a in [two.work, two.own] {
+            PhoneLimits.clear(a.key)
+            PhoneTally.forget(a.key)
+        }
+    }
+
+    /// Threads from before ChatGPT could have several accounts, and ones whose account comes back
+    /// under another id, follow it as accounts change.
+    @Test func chatGPTThreadsFollowTheirAccount() async throws {
+        let h = Harness(), key = PhoneAgents.chatGPT
+        h.host.agents = { [AgentOption(key: key, name: "ChatGPT", defaultModel: "m1", models: [ModelOption(id: "m1", label: "M1")])] }
+        h.host.mayShare = { _ in true }
+        h.host.pinned = { $0 }
+        h.host.send(.newThread(projectId: "", agent: key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("answered") { h.rows.last?.runState == .idle }
+        let tid = try #require(h.rows.last?.id)
+        for (was, now) in [(key, PhoneAgents.chatGPT("a")), (PhoneAgents.chatGPT("a"), PhoneAgents.chatGPT("b"))] {
+            h.host.pinned = { $0 == was ? now : $0 }
+            NotificationCenter.default.post(name: PhoneKeys.changed, object: nil)
+            try await h.until("moved to \(now)") { h.snapshotRows.first { $0.id == tid }?.agent.key == now }
+        }
+        PhoneTally.forget(key)
+    }
+
     /// Two messages sent while it answered, one a photo alone: neither is lost, nor sent again.
     @Test func whatWaitsAtALimitIsAnsweredWhenTheUserCarriesOn() async throws {
         let two = Two(), h = Harness(), gate = LimitGate()

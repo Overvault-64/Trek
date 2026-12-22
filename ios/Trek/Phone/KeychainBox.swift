@@ -59,3 +59,14 @@ nonisolated struct KeychainBox: Sendable {
          kSecAttrSynchronizable as String: false]
     }
 }
+
+nonisolated extension URLSession {
+    /// For what's asked with an account's key or token: nothing about it stays in a cache, and no
+    /// cookie set for one account goes along with another's.
+    static let accounts: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.urlCache = nil
+        c.httpCookieStorage = nil
+        return URLSession(configuration: c)
+    }()
+}
