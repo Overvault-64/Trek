@@ -56,7 +56,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -132,10 +131,10 @@ fun Chevron() = Icon(
 @Composable
 fun Checkmark(label: String?, tint: Color, size: Dp = 18.dp) = Icon(painterResource(R.drawable.ic_checkmark), label, tint = tint, modifier = Modifier.size(size))
 
-/** A row that opens a page. */
+/** A row that opens a page; with a `value` ("" too), as SwiftUI's LabeledContent, in the system's own words. */
 fun RowsScope.link(title: String, subtitle: String? = null, icon: Int? = null, key: Any? = null, tag: String? = null, value: String? = null, onClick: () -> Unit) =
     row(key, if (icon != null) AfterTile else 16.dp, onClick, tag = tag, closesAtText = true) {
-        SettingsLabel(title, subtitle, icon)
+        SettingsLabel(title, subtitle, icon, ink = if (value != null) Trek.colors.label else null)
         value?.let { Text(it, style = TrekType.body, color = Trek.colors.muted, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
         Chevron()
     }
@@ -177,6 +176,7 @@ fun RowsScope.toggle(
     title: String, on: Boolean, subtitle: String? = null, icon: Int? = null, enabled: Boolean = true,
     tint: (@Composable () -> Color)? = null, key: Any? = null, tag: String? = null, onChange: (Boolean) -> Unit,
 ) = raw(key, if (icon != null) AfterTile else 16.dp, closesAtText = icon != null) {
+    val c = Trek.colors
     val view = LocalView.current
     val source = remember { MutableInteractionSource() }
     val tall = icon != null || subtitle != null
@@ -188,7 +188,7 @@ fun RowsScope.toggle(
             .padding(start = 16.dp, end = 14.dp, top = if (tall) 15.dp else 12.dp, bottom = if (tall) 15.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        SettingsLabel(title, subtitle, icon, enabled = enabled)
+        SettingsLabel(title, subtitle, icon, enabled = enabled, ink = if (icon == null) c.label else null)
         Spacer(Modifier.width(12.dp))
         TrekSwitch(on, enabled, tint?.invoke())
     }
@@ -200,9 +200,9 @@ fun TrekSwitch(on: Boolean, enabled: Boolean = true, tint: Color? = null) {
     val c = Trek.colors
     val off = if (c.dark) Color(0xFF5A5A5E) else Color(0xFFC5C5C7)
     val track by animateColorAsState(if (on) tint ?: c.text else off, tween(220), label = "track")
-    val x by animateDpAsState(if (on) 23.dp else 2.dp, spring(dampingRatio = 0.8f, stiffness = 700f), label = "knob")
-    Box(Modifier.size(width = 64.dp, height = 28.dp).alpha(if (enabled) 1f else 0.5f).clip(CircleShape).background(track), contentAlignment = Alignment.CenterStart) {
-        Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.shadow(2.dp, CircleShape).size(width = 39.dp, height = 24.dp).background(Color.White, CircleShape))
+    val x by animateDpAsState(if (on) 24.dp else 2.dp, spring(dampingRatio = 0.8f, stiffness = 700f), label = "knob")
+    Box(Modifier.size(width = 63.dp, height = 28.dp).alpha(if (enabled) 1f else 0.5f).clip(CircleShape).background(track), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.size(width = 37.dp, height = 24.dp).background(Color.White, CircleShape))
     }
 }
 
