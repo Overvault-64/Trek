@@ -31,7 +31,8 @@ object MachineNames {
      * A computer's own words for itself ("Codex isn't set up on this Mac"), read somewhere else:
      * by its name.
      */
-    fun naming(machine: String, text: String): String =
-        listOf("this Mac", "This Mac", "this PC", "This PC", "this computer", "This computer")
-            .fold(text) { t, own -> t.replace(own, machine) }
+    fun naming(machine: String, text: String): String = OWN.replace(text) { machine }
+
+    /** Whole words only: "this MacBook" stays as it is. */
+    private val OWN = Regex("\\b[Tt]his (?:Mac|PC|computer)\\b")
 }

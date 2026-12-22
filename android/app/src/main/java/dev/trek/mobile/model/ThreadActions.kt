@@ -6,6 +6,8 @@ import dev.trek.mobile.proto.SnoozePreset
 import dev.trek.mobile.proto.ThreadAction
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * What a thread's row can do from the list: the actions of Trek's own thread menu, as a computer
@@ -61,14 +63,14 @@ class ThreadActions(private val model: AppModel) {
 
     /**
      * Deletes a thread. The computer asks first: `confirm` gets its words (what goes with the
-     * thread), and the thread goes only once the user agrees (`confirmed`).
+     * thread) on the main thread, and the thread goes only once the user agrees (`confirmed`).
      */
     fun delete(row: HostThread, confirmed: Boolean = false, confirm: (String) -> Unit = {}) = model.later {
         try {
             request(row, ThreadAction.Delete(confirmed))
             model.notice("Deleted", isError = false)
         } catch (e: RequestFailed) {
-            if (e.code == "conflict" && !confirmed) confirm(e.message.orEmpty())
+            if (e.code == "conflict" && !confirmed) withContext(Dispatchers.Main) { confirm(e.message.orEmpty()) }
             else model.notice(e.message ?: "The computer didn't take that.")
         }
     }

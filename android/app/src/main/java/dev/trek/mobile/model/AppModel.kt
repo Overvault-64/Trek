@@ -660,8 +660,8 @@ class AppModel(
             val platform = runCatching { reply.read<MachineInfoReply>().platform }.getOrNull()?.ifEmpty { null } ?: return@launch
             if (connections[hostId] !== conn) return@launch
             setHost(hostId) { it.copy(platform = platform) }
-            // Kept with the pairing: its mark holds while it's away.
-            if (store.all().any { it.hostId == hostId && it.platform != platform }) store.update(hostId) { it.copy(platform = platform) }
+            // Kept with the pairing: its mark holds while it's away. A failed write only loses that.
+            runCatching { if (store.all().any { it.hostId == hostId && it.platform != platform }) store.update(hostId) { it.copy(platform = platform) } }
         }
     }
 

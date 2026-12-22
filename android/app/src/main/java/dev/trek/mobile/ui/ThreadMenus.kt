@@ -36,10 +36,12 @@ import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -62,6 +64,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -140,6 +143,8 @@ fun SwipeRow(key: String, open: MutableState<String?>, leading: SwipeAction?, tr
     }
     // Another row opened, or the list scrolled: this one closes.
     LaunchedEffect(open.value) { if (open.value != key && offset.value != 0f) settle(0f) }
+    // Gone from the list while open, it would swallow the next tap. An update to it leaves it open.
+    DisposableEffect(key) { onDispose { if (open.value == key) open.value = null } }
     // Where the finger has it, added up here: the drawn offset follows a moment later.
     val finger = remember(key) { floatArrayOf(0f) }
     val drag = rememberDraggableState { d ->
@@ -179,7 +184,10 @@ fun SwipeRow(key: String, open: MutableState<String?>, leading: SwipeAction?, tr
     ) {
         val x = offset.value
         if (x != 0f) (if (x > 0) leading else trailing)?.let { a ->
-            Uncovered(a, with(density) { abs(x).toDp() }, if (x > 0) Side.LEADING else Side.TRAILING) { run(a) }
+            Uncovered(a, with(density) { abs(x).toDp() }, if (x > 0) Side.LEADING else Side.TRAILING) {
+                // Once: it can still be touched while the row springs shut.
+                if (open.value == key) run(a)
+            }
         }
         Box(Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }) { content() }
     }
@@ -210,11 +218,11 @@ private fun androidx.compose.foundation.layout.BoxScope.Uncovered(a: SwipeAction
 
 /** A row of a menu: its words, then its symbol, red for what stops or deletes. */
 @Composable
-internal fun MenuRow(text: String, icon: Int? = null, danger: Boolean = false, onClick: () -> Unit) {
+internal fun MenuRow(text: String, icon: Int? = null, danger: Boolean = false, says: String = text, onClick: () -> Unit) {
     val c = Trek.colors
     val ink = if (danger) c.failed else c.text
     DropdownMenuItem(
-        text = { Text(text, style = TrekType.body, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = { Text(text, style = TrekType.body, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = if (says == text) Modifier else Modifier.clearAndSetSemantics { contentDescription = says }) },
         leadingIcon = {
             if (icon != null) Icon(painterResource(icon), null, tint = ink, modifier = Modifier.size(19.dp))
         },
@@ -247,7 +255,7 @@ fun RowMenu(
     TrekMenu(open, onDismiss) {
         if (snoozing) {
             // The iPhone's submenu, in the menu's own place: Android's menus don't nest.
-            MenuRow(if (snoozed) "Snoozed" else "Snooze", R.drawable.lucide_chevron_left) { snoozing = false }
+            MenuRow(if (snoozed) "Snoozed" else "Snooze", R.drawable.lucide_chevron_left, says = "Back") { snoozing = false }
             HorizontalDivider(color = Trek.colors.border)
             for (p in SnoozePreset.entries) MenuRow(p.label) { pick { actions.snooze(row, p) } }
             MenuRow("Pick a time…", R.drawable.lucide_calendar) { pick(onPickTime) }
@@ -319,11 +327,11 @@ fun SnoozePicker(row: HostThread, actions: ThreadActions, onDismiss: () -> Unit)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.raised) {
         Column(Modifier.fillMaxWidth().testTag("snooze-picker").verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Cancel", style = TrekType.body, color = c.text, modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onDismiss).padding(8.dp))
+                Text("Cancel", style = TrekType.body, color = c.text, modifier = Modifier.minimumInteractiveComponentSize().clip(CircleShape).clickable(role = Role.Button, onClick = onDismiss).padding(8.dp))
                 Text("Snooze", style = TrekType.headline, color = c.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f).semantics { heading() })
                 Text(
                     "Snooze", style = TrekType.headline, color = if (ready) c.text else c.muted.copy(alpha = 0.6f),
-                    modifier = Modifier.clip(CircleShape).clickable(enabled = ready, role = Role.Button) {
+                    modifier = Modifier.minimumInteractiveComponentSize().clip(CircleShape).clickable(enabled = ready, role = Role.Button) {
                         at?.let { actions.snooze(row, it.toInstant().toEpochMilli()) }
                         onDismiss()
                     }.padding(8.dp).testTag("snooze-confirm"),
