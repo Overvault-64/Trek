@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import android.content.res.Resources
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +19,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.Constraints
@@ -29,6 +31,7 @@ import dev.trek.mobile.model.ArtStyle
 import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.Scrim
 import dev.trek.mobile.ui.theme.Trek
+import java.lang.ref.WeakReference
 
 /** Each piece's picture and its small one. */
 private val pictures: Map<String, Pair<Int, Int>> = mapOf(
@@ -57,6 +60,19 @@ private val pictures: Map<String, Pair<Int, Int>> = mapOf(
 val ArtPiece.picture: Int get() = pictures.getValue("${collection.key}/$key").first
 val ArtPiece.small: Int get() = pictures.getValue("${collection.key}/$key").second
 
+/** The art on screen, loaded once for every surface that shows a piece of it. */
+private object ArtPictures {
+    private var key: Any? = null
+    private var held = WeakReference<ImageBitmap>(null)
+
+    @Synchronized
+    fun of(resources: Resources, id: Int): ImageBitmap {
+        val asked = Triple(id, resources.configuration.uiMode, resources.configuration.densityDpi)
+        held.get()?.takeIf { key == asked }?.let { return it }
+        return ImageBitmap.imageResource(resources, id).also { held = WeakReference(it); key = asked }
+    }
+}
+
 /** How the look's art lies behind [surface]; null when none does. */
 @Composable
 fun artStyle(surface: ArtSurface): ArtStyle? = Trek.drawn.art?.shows(surface)
@@ -73,7 +89,8 @@ fun ArtBackdrop(surface: ArtSurface, height: Dp = 300.dp, fullOnly: Boolean = fa
     val style = art.shows(surface) ?: return
     if (style == ArtStyle.HEADER && fullOnly) return
     val c = Trek.colors
-    val picture = ImageBitmap.imageResource(art.piece.picture)
+    val resources = LocalContext.current.resources
+    val picture = remember(resources, art.piece) { ArtPictures.of(resources, art.piece.picture) }
     if (style == ArtStyle.HEADER) {
         Image(
             picture, null, contentScale = ContentScale.Crop, filterQuality = FilterQuality.None,
