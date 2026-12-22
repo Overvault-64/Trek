@@ -28,6 +28,10 @@ class ThreadActions(private val model: AppModel) {
         }
     }
 
+    fun pin(row: HostThread) = act(row, ThreadAction.Pin, "Pinned")
+    fun unpin(row: HostThread) = act(row, ThreadAction.Unpin)
+    fun rename(row: HostThread, title: String) = act(row, ThreadAction.Rename(title))
+    fun archive(row: HostThread) = act(row, ThreadAction.Archive, "Archived")
     fun settle(row: HostThread) = act(row, ThreadAction.Settle, "Settled")
     fun unsettle(row: HostThread) = act(row, ThreadAction.Unsettle)
     fun wake(row: HostThread) = act(row, ThreadAction.Wake, "Back in the inbox")
@@ -63,12 +67,14 @@ class ThreadActions(private val model: AppModel) {
 
     /**
      * Deletes a thread. The computer asks first: `confirm` gets its words (what goes with the
-     * thread) on the main thread, and the thread goes only once the user agrees (`confirmed`).
+     * thread) on the main thread, and the thread goes only once the user agrees (`confirmed`);
+     * `gone` once it has.
      */
-    fun delete(row: HostThread, confirmed: Boolean = false, confirm: (String) -> Unit = {}) = model.later {
+    fun delete(row: HostThread, confirmed: Boolean = false, confirm: (String) -> Unit = {}, gone: () -> Unit = {}) = model.later {
         try {
             request(row, ThreadAction.Delete(confirmed))
             model.notice("Deleted", isError = false)
+            withContext(Dispatchers.Main) { gone() }
         } catch (e: RequestFailed) {
             if (e.code == "conflict" && !confirmed) withContext(Dispatchers.Main) { confirm(e.message.orEmpty()) }
             else model.notice(e.message ?: "The computer didn't take that.")
