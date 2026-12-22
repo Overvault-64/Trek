@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -272,7 +273,7 @@ internal fun MenuRow(text: String, icon: Int? = null, danger: Boolean = false, a
 @Composable
 internal fun MenuHeading(text: String, icon: Int, onClick: () -> Unit) {
     val c = Trek.colors
-    Line(Modifier, onClick) {
+    Line(Modifier.semantics { contentDescription = "Back, $text" }, onClick) {
         Glyph(icon, 27.dp)
         Text(text, style = TrekType.inter(17f, FontWeight.SemiBold), color = c.label, maxLines = 1, modifier = Modifier.padding(start = 13.dp, end = 8.dp).weight(1f))
         Symbol(R.drawable.ic_chevron_down, 14f, c.label, Modifier.padding(end = 22.dp).wrapContentSize(unbounded = true))

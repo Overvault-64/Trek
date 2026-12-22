@@ -10,6 +10,7 @@ import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
 import dev.trek.mobile.proto.Access
+import dev.trek.mobile.proto.CardAction
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.Consult
@@ -531,6 +532,27 @@ class AppModel(
         }
     }
 
+    /**
+     * Presses one of a card's buttons on the computer, in the app's own scope. The card's next
+     * update shows how it goes; a refusal shows as a notice. `done` gets the refusal, or null.
+     */
+    fun cardAction(key: String, cardKey: String, action: CardAction, done: (String?) -> Unit = {}) {
+        scope.launch {
+            val refused = run {
+                val (hostId, threadId) = split(key) ?: return@run "That thread isn't here any more."
+                val conn = connections[hostId] ?: return@run "That computer isn't paired any more."
+                try {
+                    conn.request(ClientMessage.CardActionRequest(threadId, cardKey, action), timeoutMs = 60_000)
+                    null
+                } catch (e: RequestFailed) {
+                    CardWords.refusal(e.message)
+                }
+            }
+            refused?.let(::notice)
+            done(refused)
+        }
+    }
+
     fun notice(text: String, isError: Boolean = true) {
         _notices.trySend(Toast(text, isError))
     }
@@ -698,8 +720,8 @@ class AppModel(
             val platform = runCatching { reply.read<MachineInfoReply>().platform }.getOrNull()?.ifEmpty { null } ?: return@launch
             if (connections[hostId] !== conn) return@launch
             setHost(hostId) { it.copy(platform = platform) }
-            // Kept with the pairing: its mark holds while it's away.
-            if (store.all().any { it.hostId == hostId && it.platform != platform }) store.update(hostId) { it.copy(platform = platform) }
+            // Kept with the pairing: its mark holds while it's away. A failed write only loses that.
+            runCatching { if (store.all().any { it.hostId == hostId && it.platform != platform }) store.update(hostId) { it.copy(platform = platform) } }
         }
     }
 
