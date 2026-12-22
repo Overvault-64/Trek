@@ -40,6 +40,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -284,10 +289,39 @@ private fun CodeBlock(lang: String, text: String, size: Float) {
             }
         }
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.border))
-        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp)) {
-            Text(text, style = TrekType.mono(size * 0.8f).copy(color = c.text), softWrap = false)
+        SidewaysScroll(Modifier.fillMaxWidth()) {
+            Text(text, style = TrekType.mono(size * 0.8f).copy(color = c.text), softWrap = false, modifier = Modifier.padding(12.dp))
         }
     }
+}
+
+/**
+ * What runs wider than the column and scrolls sideways (code, tables), fading out over 28dp at
+ * whichever edge has more, as the iPhone's `SidewaysScroll`: cut off clean at the edge, a line
+ * looked like the end of it. The fade takes the content away, so what's behind shows through.
+ */
+@Composable
+private fun SidewaysScroll(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    Box(
+        modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val w = 28.dp.toPx()
+                // A point's slack: a width that just fits isn't "more".
+                val slack = 1.dp.toPx()
+                if (scroll.value > slack) drawRect(
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), 0f, w),
+                    size = Size(w, size.height), blendMode = BlendMode.DstIn,
+                )
+                if (scroll.maxValue - scroll.value > slack) drawRect(
+                    Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), size.width - w, size.width),
+                    topLeft = Offset(size.width - w, 0f), size = Size(w, size.height), blendMode = BlendMode.DstIn,
+                )
+            }
+            .horizontalScroll(scroll),
+    ) { content() }
 }
 
 /** Where a table's rows and columns meet, kept by its layout for its lines. */
@@ -307,7 +341,7 @@ private fun MdTable(t: MdBlock.Table, size: Float, color: Color, read: (String) 
     val shape = RoundedCornerShape(Trek.corner(12f))
     val cols = t.header.size
     val all = listOf(t.header) + t.rows
-    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+    SidewaysScroll(Modifier.fillMaxWidth()) {
         Layout(
             content = {
                 all.forEachIndexed { r, row ->
