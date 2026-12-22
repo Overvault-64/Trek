@@ -253,3 +253,63 @@ fn a_key_the_provider_refuses_says_so_beside_it() {
         assert_eq!(trek.read(cx, |ws, _| ws.key_check_note("mistral")), None);
     });
 }
+
+/// A model used without being named (a side chat, a handoff, a sub-agent) is the provider's
+/// default: the one set for it, and on OpenRouter, whose own list starts with paid models, a free
+/// one that calls tools, so Start free never spends on a model nobody picked.
+#[test]
+fn a_model_nobody_named_is_the_default_and_on_openrouter_a_free_one() {
+    use trek_core::catalog::{ModelCaps, ModelInfo};
+    let model = |id: &str, tools: Option<bool>| ModelInfo {
+        id: id.into(),
+        name: id.into(),
+        efforts: vec![],
+        tier: 0,
+        fast: None,
+        context: None,
+        caps: tools.map(|t| ModelCaps {
+            tools: Some(t),
+            ..Default::default()
+        }),
+    };
+    run(async |cx| {
+        let trek = open(cx);
+        let openrouter = AgentId::Direct("openrouter".into());
+        let first = |cx: &mut gpui_kit::TestAppContext, agent: &AgentId| {
+            trek.read(cx, |ws, _| {
+                trek_app::composer::default_model(&ws.models_for(agent)).map(|m| m.id.clone())
+            })
+        };
+        trek.update(cx, |ws, _| {
+            ws.direct_models.insert(
+                "openrouter".into(),
+                vec![
+                    model("vendor/paid-pro", Some(true)),
+                    model("vendor/chat-only:free", Some(false)),
+                    model("vendor/coder:free", Some(true)),
+                ],
+            );
+            ws.direct_models.insert(
+                "mistral".into(),
+                vec![model("mistral-large", None), model("mistral-small", None)],
+            );
+            ws.settings.general.default_agent = AgentId::ClaudeCode.key();
+            ws.settings.general.default_model = None;
+        });
+        assert_eq!(first(cx, &openrouter).as_deref(), Some("vendor/coder:free"));
+        // Elsewhere the list's own order stands.
+        let mistral = AgentId::Direct("mistral".into());
+        assert_eq!(first(cx, &mistral).as_deref(), Some("mistral-large"));
+        // The default set for a provider wins: a paid one the user picked stays theirs.
+        trek.update(cx, |ws, _| {
+            ws.settings.general.default_agent = openrouter.key();
+            ws.settings.general.default_model = Some("vendor/paid-pro".into());
+        });
+        assert_eq!(first(cx, &openrouter).as_deref(), Some("vendor/paid-pro"));
+        trek.update(cx, |ws, _| {
+            ws.settings.general.default_agent = mistral.key();
+            ws.settings.general.default_model = Some("mistral-small".into());
+        });
+        assert_eq!(first(cx, &mistral).as_deref(), Some("mistral-small"));
+    });
+}

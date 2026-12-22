@@ -19,6 +19,40 @@ enum Out {
     Done(Result<(), String>),
 }
 
+/// How "Start free" is going, from the sign-in's task to the panel. No `Debug`: one carries
+/// the key, which is never printed.
+enum Free {
+    /// OpenRouter's page, to open in the browser.
+    Page(String),
+    Line(String),
+    Failed(String),
+    Key {
+        key: String,
+        model: String,
+    },
+}
+
+/// One step of the isolated app's stand-in for a setup: the stage it moves to, if another, and
+/// what it shows.
+type Rehearsed = (Option<Stage>, &'static str);
+
+/// An agent's install and sign-in, as the isolated app plays it.
+const REHEARSED_INSTALL: &[Rehearsed] = &[
+    (None, "Downloading the installer…"),
+    (None, "Installed to ~/.local/bin"),
+    (
+        Some(Stage::SigningIn),
+        "Opening the sign-in page in your browser…",
+    ),
+    (None, "Signed in."),
+];
+
+/// "Start free", as the isolated app plays it.
+const REHEARSED_FREE: &[Rehearsed] = &[
+    (None, "Opening OpenRouter in your browser…"),
+    (None, "Choosing a free model…"),
+];
+
 impl Workspace {
     /// Ask for `feature`'s permissions on the card over the composer, if any isn't granted.
     /// `on_its_own`: the feature was just used (not a button for it): each asks that way once.
@@ -154,17 +188,23 @@ impl Workspace {
         self.ready_agents_found().is_empty()
     }
 
-    /// Install (where it isn't) and sign in to the agent the new-thread screen offers, without a
-    /// terminal: the panel shows how it's going, and the agent is picked once it's ready.
-    pub fn connect_agent(&mut self, cx: &mut Context<Self>) {
-        if self
-            .connect
+    /// An install or sign-in from the new-thread screen is under way.
+    fn connecting(&self) -> bool {
+        self.connect
             .as_ref()
             .is_some_and(|c| matches!(c.stage, Stage::Installing | Stage::SigningIn))
-        {
+    }
+
+    /// Install (where it isn't) and sign in to `agent`, the new-thread screen's choice, without
+    /// a terminal: the panel shows how it's going, and the agent is picked once it's ready.
+    pub fn connect_agent(&mut self, agent: AgentId, cx: &mut Context<Self>) {
+        if self.connecting() {
             return;
         }
-        let agent = crate::setup::connect_candidate(&self.agents);
+        if agent == crate::setup::free_agent() {
+            self.start_free(cx);
+            return;
+        }
         let Some(setup) = trek_core::catalog::agent_setup(&agent.key()) else {
             return;
         };
@@ -186,7 +226,7 @@ impl Workspace {
         // The isolated app never runs a real installer or signs in to anything: it walks the
         // stages, and its mock is the agent that's ready at the end.
         if trek_core::paths::isolated() || cfg!(any(test, feature = "test-support")) {
-            self.connect_task = Some(self.rehearse_connect(cx));
+            self.connect_task = Some(self.rehearse_connect(REHEARSED_INSTALL, cx));
             return;
         }
         let install = (!installed).then(|| setup.install.to_string());
@@ -247,6 +287,126 @@ impl Workspace {
                 }
             }
         }));
+    }
+
+    /// "Start free": a key for OpenRouter's free models from OpenRouter's own sign-in in the
+    /// browser (`trek_agents::free_start`), kept as any API key is, and new threads on a free
+    /// model. Nothing to copy, and nothing spent unless a paid model is picked later.
+    pub fn start_free(&mut self, cx: &mut Context<Self>) {
+        if self.connecting() {
+            return;
+        }
+        self.connect = Some(Connect {
+            agent: crate::setup::free_agent(),
+            stage: Stage::SigningIn,
+            line: String::new(),
+            url: None,
+        });
+        cx.notify();
+        if trek_core::paths::isolated() || cfg!(any(test, feature = "test-support")) {
+            self.connect_task = Some(self.rehearse_connect(REHEARSED_FREE, cx));
+            return;
+        }
+        let (tx, rx) = async_channel::unbounded::<Free>();
+        trek_core::runtime().spawn(async move {
+            let work = async {
+                let sign_in = trek_agents::free_start::begin().await?;
+                let _ = tx.send(Free::Page(sign_in.url.clone())).await;
+                let key = sign_in.finish().await?;
+                let _ = tx.send(Free::Line("Choosing a free model…".into())).await;
+                let model = trek_agents::free_start::free_model().await;
+                Ok::<_, String>((key, model))
+            };
+            // The panel's Cancel, or Trek closing: the port closes with the sign-in.
+            let closed = async {
+                while !tx.is_closed() {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            };
+            let done = tokio::select! {
+                done = work => done,
+                _ = closed => return,
+            };
+            let _ = tx
+                .send(match done {
+                    Ok((key, model)) => Free::Key { key, model },
+                    Err(why) => Free::Failed(why),
+                })
+                .await;
+        });
+        self.connect_task = Some(cx.spawn(async move |this, cx| {
+            while let Ok(said) = rx.recv().await {
+                match said {
+                    Free::Page(url) => {
+                        let _ = this.update(cx, |ws, cx| {
+                            if let Some(c) = ws.connect.as_mut() {
+                                c.url = Some(url.clone());
+                            }
+                            cx.open_url(&url);
+                            cx.notify();
+                        });
+                    }
+                    Free::Line(line) => {
+                        let _ = this.update(cx, |ws, cx| {
+                            if let Some(c) = ws.connect.as_mut() {
+                                c.line = line;
+                            }
+                            cx.notify();
+                        });
+                    }
+                    Free::Failed(why) => {
+                        let _ = this.update(cx, |ws, cx| ws.connect_failed(why, cx));
+                        return;
+                    }
+                    Free::Key { key, model } => {
+                        // Kept on a task of its own: Cancel now can't stop it half way, with
+                        // the key kept and its provider not listed.
+                        let _ = this.update(cx, |ws, cx| {
+                            let saved = ws.save_api_key(crate::setup::FREE_PROVIDER, &key, cx);
+                            cx.spawn(async move |this, cx| {
+                                let _ = match saved.await {
+                                    Ok(()) => this.update(cx, |ws, cx| ws.started_free(model, cx)),
+                                    Err(e) => this.update(cx, |ws, cx| {
+                                        ws.connect_failed(
+                                            format!("Trek couldn't keep the key: {e}"),
+                                            cx,
+                                        )
+                                    }),
+                                };
+                            })
+                            .detach();
+                        });
+                        return;
+                    }
+                }
+            }
+        }));
+    }
+
+    /// "Start free" is done: OpenRouter's key is kept, and new threads start on `model`, a free
+    /// one, as does the one being written.
+    fn started_free(&mut self, model: String, cx: &mut Context<Self>) {
+        self.connect = None;
+        self.connect_task = None;
+        let agent = crate::setup::free_agent();
+        // The side chat and the editor's chat too: nothing could answer them before either.
+        for p in [
+            &mut self.draft_prefs,
+            &mut self.ide_chat.draft_prefs,
+            &mut self.side_chat.draft_prefs,
+        ] {
+            p.agent = agent.clone();
+            p.model = Some(model.clone());
+        }
+        self.settings.general.default_agent = agent.key();
+        self.settings.general.default_model = Some(model);
+        self.save_settings(cx);
+        cx.emit(WorkspaceEvent::Toast {
+            message: "You're set up with a free model. Ask it anything.".into(),
+            undo: None,
+        });
+        cx.emit(WorkspaceEvent::FocusComposer);
+        cx.notify();
     }
 
     /// The connect panel's Cancel: the install or sign-in is stopped (its process ends with the
@@ -328,20 +488,15 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The isolated app's stand-in for an install and sign-in: each stage for a moment, with
-    /// what a real one prints, and nothing run.
-    fn rehearse_connect(&mut self, cx: &mut Context<Self>) -> gpui_kit::Task<()> {
+    /// The isolated app's stand-in for an install and sign-in (or "Start free"): each of `steps`
+    /// for a moment, with what a real one prints, and nothing run.
+    fn rehearse_connect(
+        &mut self,
+        steps: &'static [Rehearsed],
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Task<()> {
         cx.spawn(async move |this, cx| {
-            let steps: [(Option<Stage>, &str); 4] = [
-                (None, "Downloading the installer…"),
-                (None, "Installed to ~/.local/bin"),
-                (
-                    Some(Stage::SigningIn),
-                    "Opening the sign-in page in your browser…",
-                ),
-                (None, "Signed in."),
-            ];
-            for (stage, line) in steps {
+            for (stage, line) in steps.iter().cloned() {
                 let stop = this
                     .update(cx, |ws, cx| {
                         let Some(c) = ws.connect.as_mut() else {
