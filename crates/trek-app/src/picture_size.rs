@@ -369,11 +369,11 @@ pub mod held {
         HELD.lock().unwrap().retain(|p| p != path);
     }
 
-    pub(super) fn is(path: &Path) -> bool {
+    pub(crate) fn is(path: &Path) -> bool {
         HELD.lock().unwrap().iter().any(|p| p == path)
     }
 
-    pub(super) fn wait(path: &Path) {
+    pub(crate) fn wait(path: &Path) {
         while is(path) {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
