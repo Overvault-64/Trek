@@ -482,6 +482,8 @@ pub struct ThreadView {
     md: Documents,
     /// How many times the transcript has been drawn (`Markdown::drawn`).
     draws: u64,
+    /// The thread's agent was at work when this last looked.
+    working: bool,
     /// `picture_size::news` as of the last frame.
     picture_news: usize,
     /// Items (by id) opened by the user: long messages, thoughts, tool groups, tool output.
@@ -873,6 +875,7 @@ impl ThreadView {
             replaced: 0,
             md: Documents::new(MD_BUDGET, MD_CAP),
             draws: 0,
+            working: false,
             picture_news: crate::picture_size::news(),
             expanded: HashSet::new(),
             stashed: HashMap::new(),
@@ -1081,6 +1084,8 @@ impl ThreadView {
                 .and_then(|t| ws.thread_project_tint(t, cx)),
         };
         let end = shown.end;
+        let working = (id.as_ref().and_then(|id| ws.thread(id)))
+            .is_some_and(|t| t.run_state == trek_core::RunState::Working);
         // Text added to messages already streaming moves no row: the rows built for the last
         // revision stand for this one (building them reads every item, and this runs for each
         // batch of tokens).
@@ -1164,6 +1169,11 @@ impl ThreadView {
                 self.scroller
                     .update(cx, |s, cx| _ = s.remeasure_items(0..count, cx));
             }
+        }
+        // What the turn wrote after the answer named it is there now.
+        if std::mem::replace(&mut self.working, working) && !working {
+            crate::picture_size::look_again();
+            cx.notify();
         }
         if switched {
             self.current = id;

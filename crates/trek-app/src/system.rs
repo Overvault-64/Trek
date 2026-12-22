@@ -870,6 +870,7 @@ pub mod lately {
     type Answer = Result<bool, std::io::ErrorKind>;
 
     thread_local! {
+        static KEEP: std::cell::Cell<Duration> = const { std::cell::Cell::new(KEPT) };
         static ANSWERS: RefCell<HashMap<(Asked, PathBuf), (Instant, Answer)>> = RefCell::default();
     }
 
@@ -878,7 +879,7 @@ pub mod lately {
             let mut a = a.borrow_mut();
             let now = Instant::now();
             if let Some((at, yes)) = a.get(&(asked, path.to_path_buf())) {
-                if now.duration_since(*at) < KEPT {
+                if now.duration_since(*at) < KEEP.get() {
                     return *yes;
                 }
             }
@@ -890,6 +891,17 @@ pub mod lately {
             a.insert((asked, path.to_path_buf()), (now, yes));
             yes
         })
+    }
+
+    /// Ask again for whatever is drawn next: a file may have been written since.
+    pub fn forget() {
+        ANSWERS.with(|a| a.borrow_mut().clear());
+    }
+
+    /// For a test of what is asked again, and when.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn keep_for(long: Duration) {
+        KEEP.set(long);
     }
 
     pub fn exists(path: &Path) -> bool {

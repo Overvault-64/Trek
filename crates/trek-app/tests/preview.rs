@@ -754,3 +754,54 @@ fn a_picture_that_comes_late_moves_nothing_that_is_being_read() {
         assert!(!trek.visible(cx, "jump-to-latest"));
     });
 }
+
+/// A file an answer names before it's written: its chip is muted, and comes alive when the turn
+/// ends, when Trek comes to the front and when the thread is opened.
+#[test]
+fn a_path_named_before_its_file_is_written_is_looked_for_again() {
+    run(async |cx| {
+        let trek = open(cx);
+        // However lately it was found missing.
+        trek_app::system::lately::keep_for(std::time::Duration::from_secs(3600));
+        answer(&trek, cx, "`out/one.txt`\n\n`out/two.txt`\n\n`out/six.txt`").await;
+        let id = trek.thread_id(cx);
+        let turn = |cx: &mut TestAppContext, state: RunState| {
+            trek.update(cx, |ws, cx| {
+                let thread = ws.threads.iter_mut().find(|t| t.id == id);
+                thread.expect("the thread").run_state = state;
+                cx.notify();
+            });
+        };
+        turn(cx, RunState::Working);
+        let wide = |cx: &mut TestAppContext, name: &str| {
+            trek.render(cx);
+            let chip = gpui_kit::SharedString::from(format!("path-out/{name}"));
+            trek.bounds(cx, chip).expect("its chip").size.width
+        };
+        // Its file is written, which drawing alone doesn't notice. How wide its chip is muted.
+        let write = |cx: &mut TestAppContext, name: &str| {
+            let muted = wide(cx, name);
+            std::fs::create_dir_all(trek.project.join("out")).unwrap();
+            std::fs::write(trek.project.join("out").join(name), "words").unwrap();
+            assert_eq!(wide(cx, name), muted);
+            muted
+        };
+        // One that's there has a rim, and room for it: 5 points on either side.
+        let rim = px(8.);
+
+        let muted = write(cx, "one.txt");
+        turn(cx, RunState::Idle);
+        assert!(wide(cx, "one.txt") > muted + rim, "the turn ended");
+
+        let muted = write(cx, "two.txt");
+        gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
+        trek.window(cx, |window, _| window.activate_window());
+        assert!(wide(cx, "two.txt") > muted + rim, "Trek came to the front");
+
+        let muted = write(cx, "six.txt");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Draft { project: None }, cx));
+        trek.render(cx);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        assert!(wide(cx, "six.txt") > muted + rim, "the thread was opened");
+    });
+}

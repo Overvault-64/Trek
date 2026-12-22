@@ -8,10 +8,10 @@
 //! the windows draw again by themselves once the size comes.
 //!
 //! Drawing a picture again never reads it again. What does, once: a text that names it is written
-//! (`expect`), a thread is opened or the window comes to the front (`look_again`), as the file may
-//! be another by now. One that is no picture, or isn't there, may still be being written, or its
-//! disk not be there yet: it's looked at again after a pause that doubles (`follow`), and once
-//! that was given up, when it's next drawn (`ask`).
+//! (`expect`), a turn ends, a thread is opened or the window comes to the front (`look_again`), as
+//! the file may be another by now. One that is no picture, or isn't there, may still be being
+//! written, or its disk not be there yet: it's looked at again after a pause that doubles
+//! (`follow`), and once that was given up, when it's next drawn (`ask`).
 
 use gpui_kit::App;
 use std::collections::HashMap;
@@ -135,9 +135,10 @@ pub fn expect(path: &Path) {
     }
 }
 
-/// Have each picture read once more when it's next drawn: a thread was opened, or a window came to
-/// the front, and somebody may have put a file there meanwhile.
+/// Have each picture read once more when it's next drawn, and each path looked for: a turn ended,
+/// a thread was opened, or a window came to the front, and a file may be there by now.
 pub fn look_again() {
+    crate::system::lately::forget();
     *LOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
 }
 
