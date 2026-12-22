@@ -61,10 +61,6 @@ import kotlin.math.max
  *   comes out exactly as that reader set it.
  */
 
-/** Whether [markdown] holds a formula (closed or still being written). */
-fun hasMath(markdown: String): Boolean =
-    (markdown.contains('$') || markdown.contains("\\(") || markdown.contains("\\[")) && MathDetect.regions(markdown).isNotEmpty()
-
 /** A formula drawn in [color], at its own size. */
 @Composable
 private fun MathCanvas(drawn: MathDrawn, color: Color, modifier: Modifier = Modifier) {
@@ -100,7 +96,7 @@ fun MathBlock(tex: String, source: String, modifier: Modifier = Modifier, size: 
 }
 
 /** A paragraph's text with its formulas set in the line. */
-class MathInline(
+private class MathInline(
     val text: AnnotatedString,
     /** The formulas, for `Text(inlineContent = …)`. */
     val formulas: Map<String, InlineTextContent>,
@@ -118,7 +114,7 @@ private const val PLACEHOLDER = 0xF0000
  * shows as written until it closes.
  */
 @Composable
-fun rememberMathInline(markdown: String, style: TextStyle, inline: (String) -> AnnotatedString, color: Color = Color.Unspecified): MathInline {
+private fun rememberMathInline(markdown: String, style: TextStyle, inline: (String) -> AnnotatedString, color: Color = Color.Unspecified): MathInline {
     val density = LocalDensity.current
     val context = LocalContext.current
     val fonts = MathFonts.get(context)
