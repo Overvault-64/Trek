@@ -1472,6 +1472,30 @@ textarea.input {
   width: 100%;
 }
 
+/* On a computer's screen the page has room for the way back to the site. */
+.to-site {
+  display: none;
+}
+
+@media (min-width: 800px) {
+  .to-site {
+    display: block;
+    position: absolute;
+    z-index: 1;
+    top: 14px;
+    left: 20px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-weight: 600;
+    color: var(--fg);
+    text-decoration: none;
+  }
+
+  .to-site:hover {
+    background: var(--hover);
+  }
+}
+
 .hero .mark {
   width: 56px;
   height: 56px;

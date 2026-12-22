@@ -139,11 +139,15 @@ CMDS = [("Homebrew (macOS)", "brew install --cask dokyit/trek/trek", "Homebrew")
         ("PowerShell (Windows)", "irm https://trekdesktop.com/install.ps1 | iex", "Windows PowerShell")]
 
 
-def panes():
+def panes(hero=False):
+    """One pane a system. With script one shows at a time; without it all of them are listed."""
     def main(build, label):
         href = LATEST + "/download/Trek-Setup-x86_64.exe" if build == "win-setup" else LATEST
         return f'<a class="btn-get" data-build="{build}" data-primary href="{href}">{DOWN}<span>{label}</span></a>'
     cmds = "".join(f'<li><span class="k">{k}</span><code>{html.escape(c)}</code><button type="button" class="copy" data-copy="{html.escape(c)}" aria-label="Copy the {a} command">{COPY}</button></li>' for k, c, a in CMDS)
+    # The opening shows one command at a time, picked here; without script every command is listed.
+    how = ('<select class="get-how" aria-label="Install method">' + "".join(f'<option value="{i}">{k.split(" ")[0]}</option>' for i, (k, *_) in enumerate(CMDS))
+           + "</select>") if hero else ""
     return f"""<div class="get-panes">
       <div class="get-pane" data-os="mac">
         <div class="get-main">{main("mac-arm", "Download for macOS")}
@@ -161,7 +165,7 @@ def panes():
         <p class="get-note">Runs on Ubuntu 22.04, Debian 12, Fedora 36 or later. Make the AppImage executable, then run it.</p>
       </div>
       <div class="get-pane" data-os="cli">
-        <ul class="get-cmds" aria-label="Install from a terminal">{cmds}</ul>
+        {how}<ul class="get-cmds" aria-label="Install from a terminal">{cmds}</ul>
       </div>
     </div>"""
 
@@ -175,16 +179,17 @@ def card(n, cid=None):
     if n == "hero":
         return f"""<div class="get" data-get{idattr}>
           <fieldset class="get-os"><legend class="vh">Your system</legend>{keys}</fieldset>
-          {panes()}<p class="vh" aria-live="polite" data-copied></p>
+          {panes(hero=True)}<p class="vh" aria-live="polite" data-copied></p>
         </div>"""
     return f"""<div class="ask-card"{idattr}>
     <p class="ask-card-h"><b>Download Trek</b><span data-wait>Choose your system</span></p>
     <div class="get" data-get>
-    <fieldset class="get-os"><legend class="vh">Your system</legend>{keys}</fieldset>
-    {panes()}
-    <p class="get-rel"><a class="text-link" href="https://github.com/dokyit/Trek/releases">Every release, on GitHub</a></p>
     <p class="get-phone">Open this page on your computer to download Trek for desktop.</p>
     <button type="button" class="btn-get get-share" data-share hidden>{SHARE}<span>Send this page to your computer</span></button>
+    <button type="button" class="get-more" data-more aria-expanded="false" hidden>Downloads for each system<span class="pm" aria-hidden="true"></span></button>
+    <fieldset class="get-os"><legend class="vh">Your system</legend>{keys}</fieldset>
+    {panes()}
+    <p class="get-rel">New to Trek? <a class="text-link" href="/docs/">Getting started</a><br><a class="text-link" href="https://github.com/dokyit/Trek/releases">Every release, on GitHub</a></p>
     <p class="vh" aria-live="polite" data-copied></p>
     </div>
   </div>"""
@@ -194,7 +199,8 @@ def mast(need="#download"):
     links = "".join(f'<a href="/{name.lower()}/">{name}</a>' for name in ("Features", "Compare", "Guides", "Blog", "Support"))
     return f"""<header class="mast">
   <a class="lockup" href="/" aria-label="Trek, home">{MARK}<span>trek</span></a>
-  <nav aria-label="Main">{links}</nav>
+  <button type="button" class="mast-menu" popovertarget="site-nav">Menu</button>
+  <nav id="site-nav" aria-label="Main" popover>{links}</nav>
   <a class="primary" href="{need}">Download ↓</a>
 </header>"""
 
@@ -219,6 +225,7 @@ def closing(who="© 2026 Trek. Apache-2.0."):
     <nav aria-label="Footer">
       <a class="text-link" href="https://github.com/dokyit/Trek">GitHub</a>
       <a class="text-link" href="https://github.com/dokyit/Trek/releases">Releases</a>
+      <a class="text-link" href="/docs/">Getting started</a>
       <a class="text-link" href="/features/">Features</a>
       <a class="text-link" href="/compare/">Compare</a>
       <a class="text-link" href="/guides/">Guides</a>
@@ -566,10 +573,12 @@ def legal(slug):
 
 
 def lost():
-    places = [("/", "Can I run Claude Code and Codex side by side?", "The home page: what Trek is, with real captures."),
-              ("/#compare", "How is it different from what I use now?", "Trek beside the app you use now."),
+    places = [("/", "Home", "What Trek is, with real captures of the app."),
+              ("/#install", "Download", "Trek for macOS, Windows and Linux, free."),
+              ("/docs/", "Getting started", "Install an agent and Trek, then start your first thread."),
+              ("/compare/", "Compare", "Trek beside other apps for coding agents."),
               ("/guides/", "Guides", "How to run several coding agents at once, by hand and with Trek."),
-              ("/blog/", "Blog", "Short posts about running coding agents.")]
+              ("/support/", "Support", "How to reach Trek and fix a phone that can’t connect.")]
     links = "".join(f'<li><a href="{h}"><span class="vs-name">{html.escape(n)}</span><span class="vs-line">{html.escape(l)}</span>{ARROW}</a></li>' for h, n, l in places)
     return read(path="/404.html", title="Page not found: Trek", desc="This page isn’t here.", og_desc="This page isn’t here.",
                 ld=[], question="Where did this page go?", h1="This page isn’t here.",
