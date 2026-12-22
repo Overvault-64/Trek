@@ -149,6 +149,11 @@ impl MessageScrollerState {
         true
     }
 
+    /// Trek: the list itself, for what it says of where the rows are.
+    pub fn list_state(&self) -> &ListState {
+        &self.list_state
+    }
+
     /// Resume tail following and scroll to the latest row.
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.list_state.set_follow_mode(FollowMode::Tail);

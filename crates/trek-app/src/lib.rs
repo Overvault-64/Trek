@@ -67,6 +67,7 @@ pub mod paper;
 pub mod paper_card;
 pub mod permissions;
 pub mod photos;
+pub mod picture_size;
 pub mod pictures;
 pub mod plugins;
 pub use trek_perf as perf;

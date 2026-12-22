@@ -7,6 +7,7 @@
 //! other pictures; one that can't be found or read is a placeholder saying so.
 
 use crate::fluent;
+use crate::picture_size::{Header, Known, known};
 use crate::scale::{radius, text};
 use gpui_kit::component::text::{
     InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin,
@@ -15,9 +16,8 @@ use gpui_kit::component::text::{
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 
 /// The tallest an image in a note is drawn: a phone's screenshot narrows instead, and a longer
 /// one shows its top (`long_picture`).
@@ -26,18 +26,14 @@ const TALLEST: f32 = 720.;
 /// Where a note's image comes from, as far as drawing it goes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
-    /// A picture on disk GPUI decodes: its size in pixels, and how many pixels a point it was
-    /// made at (2 for a retina screenshot).
-    File {
-        path: PathBuf,
-        pixels: (u32, u32),
-        density: f32,
-    },
+    /// A picture on disk by its name, and the link as written. Whether it's there and can be drawn
+    /// is asked as it's drawn (`picture_size`): neither may be known yet.
+    File { path: PathBuf, link: String },
     /// An SVG on disk, drawn at the window's scale.
     Svg(PathBuf),
     /// On the web.
     Remote(SharedString),
-    /// On disk, but not something Trek can draw (a HEIC photo, a damaged file).
+    /// On disk, but not something Trek can draw (a HEIC photo).
     Unreadable(PathBuf),
     /// Nowhere to be found: the link as written.
     Missing(String),
@@ -57,6 +53,12 @@ impl Source {
         let Some(path) = path_of(link, dir) else {
             return Some(Source::Missing(link.to_string()));
         };
+        if crate::mentions::is_image(&path) {
+            return Some(Source::File {
+                path,
+                link: link.to_string(),
+            });
+        }
         if !path.is_file() {
             return Some(Source::Missing(link.to_string()));
         }
@@ -66,17 +68,7 @@ impl Source {
         {
             return Some(Source::Svg(path));
         }
-        match crate::mentions::is_image(&path)
-            .then(|| crate::image_preview::pixels(&path))
-            .flatten()
-        {
-            Some(pixels) => Some(Source::File {
-                density: density(&path),
-                path,
-                pixels,
-            }),
-            None => Some(Source::Unreadable(path)),
-        }
+        Some(Source::Unreadable(path))
     }
 
     /// The file it is on disk, if it's one the viewer can be asked to show.
@@ -132,11 +124,7 @@ pub(crate) fn percent_decode(s: &str) -> String {
 /// How many pixels a point `path` was made at: a PNG's `pHYs` says its dots per inch (macOS
 /// writes 144 into a retina screenshot), 72 a point. 1 when it doesn't say.
 pub fn density(path: &Path) -> f32 {
-    static SEEN: LazyLock<Mutex<HashMap<PathBuf, f32>>> = LazyLock::new(Default::default);
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    *seen
-        .entry(path.to_path_buf())
-        .or_insert_with(|| png_dpi(path).map(density_at).unwrap_or(1.))
+    png_dpi(path).map_or(1., density_at)
 }
 
 /// Pixels a point at `dpi`: a whole 1–3, only for what's clearly denser than a screen's 72.
@@ -196,11 +184,12 @@ fn svg_scale(scale: f32) -> u32 {
     ((scale / SMOOTH_SVG_SCALE_FACTOR).max(1.) * 100.).round() as u32
 }
 
-/// The SVG at a path drawn at a scale (×100, see `svg_scale`): sharp at the window's pixels.
+/// The SVG at a path (as it was last written) drawn at a scale (×100, see `svg_scale`): sharp at
+/// the window's pixels.
 enum SvgAt {}
 
 impl Asset for SvgAt {
-    type Source = (PathBuf, u32);
+    type Source = (PathBuf, u32, crate::picture_size::Stamp);
     type Output = Result<Arc<RenderImage>, ImageCacheError>;
 
     fn load(
@@ -213,6 +202,17 @@ impl Asset for SvgAt {
             Ok(renderer.render_single_frame(&bytes, source.1 as f32 / 100.)?)
         }
     }
+}
+
+fn svg_at(
+    path: &Path,
+    scale: u32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<<SvgAt as Asset>::Output> {
+    let (known, stamp) = crate::picture_size::drawn_from(path, cx);
+    (known != Known::NotYet)
+        .then(|| window.use_asset::<SvgAt>(&(path.to_path_buf(), scale, stamp), cx))?
 }
 
 /// The most a picture from the web may weigh.
@@ -418,6 +418,9 @@ impl MarkdownPlugin for NoteImages {
         match node {
             markdown_ast::Node::Image(image) => {
                 let source = Source::of(&image.url, &self.dir)?;
+                if let Source::File { path, .. } | Source::Svg(path) = &source {
+                    crate::picture_size::expect(path);
+                }
                 Some(
                     MarkdownNode::new(
                         "trek-note-image",
@@ -536,16 +539,19 @@ pub fn picture(
 ) -> AnyElement {
     let scale = window.scale_factor();
     let ready = match source {
-        Source::File {
-            path,
-            pixels,
-            density,
-        } => {
-            let natural = size(px(pixels.0 as f32 / density), px(pixels.1 as f32 / density));
-            Ok((ImageSource::from(path.clone()), natural, *pixels))
-        }
-        Source::Svg(path) => match window.use_asset::<SvgAt>(&(path.clone(), svg_scale(scale)), cx)
-        {
+        Source::File { path, .. } => match known(path, cx) {
+            Known::Picture(Header { pixels, density }) => {
+                let natural = size(px(pixels.0 as f32 / density), px(pixels.1 as f32 / density));
+                Ok((crate::pictures::as_it_is(path), natural, pixels))
+            }
+            Known::NotYet => {
+                let room = fit(size(px(480.), px(320.)), widest);
+                return crate::md::waiting_image(path, alt, room, cx).into_any_element();
+            }
+            Known::NotAPicture => Err(Problem::Unreadable),
+            Known::Missing => Err(Problem::Missing),
+        },
+        Source::Svg(path) => match svg_at(path, svg_scale(scale), window, cx) {
             Some(Ok(image)) => {
                 let (image, natural) = drawn(
                     image,
@@ -569,7 +575,11 @@ pub fn picture(
         Source::Unreadable(_) => Err(Problem::Unreadable),
         Source::Missing(_) => Err(Problem::Missing),
     };
-    let id = SharedString::from(format!("note-image-{}", label(source)));
+    let name = match (source, &ready) {
+        (Source::File { link, .. }, Err(Problem::Missing)) => link.clone(),
+        _ => label(source),
+    };
+    let id = SharedString::from(format!("note-image-{name}"));
     match ready {
         Ok((image, natural, pixels)) => {
             let theme = cx.theme();
@@ -619,7 +629,7 @@ pub fn picture(
                 })
                 .into_any_element()
         }
-        Err(problem) => placeholder(id, source, alt, problem, widest, gallery, cx),
+        Err(problem) => placeholder(id, source, name, alt, problem, widest, gallery, cx),
     }
 }
 
@@ -653,10 +663,12 @@ fn label(source: &Source) -> String {
     }
 }
 
-/// A box where an image would be, saying why it isn't.
+/// A box where an image would be, saying why it isn't. `label`: what it's called.
+#[allow(clippy::too_many_arguments)]
 fn placeholder(
     id: SharedString,
     source: &Source,
+    label: String,
     alt: &str,
     problem: Problem,
     widest: Pixels,
@@ -674,11 +686,11 @@ fn placeholder(
         Problem::Unreachable => (crate::assets::Lucide::ImageOff, "Couldn't load this image"),
     };
     let name = if alt.trim().is_empty() {
-        label(source)
+        label
     } else {
-        format!("{} · {}", alt.trim(), label(source))
+        format!("{} · {label}", alt.trim())
     };
-    let clickable = matches!(source, Source::Unreadable(_) | Source::Remote(_));
+    let clickable = problem == Problem::Unreadable || matches!(source, Source::Remote(_));
     h_flex()
         .id(id)
         .test_support()
@@ -781,6 +793,7 @@ pub fn gallery(body: &str, dir: &Path) -> Vec<PathBuf> {
             .as_ref()
             .and_then(Source::path)
             .map(Path::to_path_buf)
+            && path.is_file()
             && !out.contains(&path)
         {
             out.push(path);
@@ -920,14 +933,21 @@ pub fn strip(body: &str, dir: &Path, cx: &App) -> Option<AnyElement> {
             };
             let source = Source::of(&image.link, dir)?;
             let (width, picture): (Pixels, Option<ImageSource>) = match &source {
-                Source::File { path, pixels, .. } => {
-                    let aspect = pixels.0.max(1) as f32 / pixels.1.max(1) as f32;
-                    (
-                        px((TILE * aspect).clamp(TILE * 0.6, TILE * 2.2)),
-                        Some(path.clone().into()),
-                    )
+                Source::File { path, .. } => {
+                    let width = |(w, h): (u32, u32)| {
+                        let aspect = w.max(1) as f32 / h.max(1) as f32;
+                        px((TILE * aspect).clamp(TILE * 0.6, TILE * 2.2))
+                    };
+                    match known(path, cx) {
+                        Known::Picture(header) => {
+                            (width(header.pixels), Some(crate::pictures::as_it_is(path)))
+                        }
+                        // An empty tile, which it fills once it's here.
+                        Known::NotYet => (px(TILE), Some(crate::pictures::as_it_is(path))),
+                        Known::NotAPicture | Known::Missing => (px(TILE), None),
+                    }
                 }
-                Source::Svg(path) => (px(TILE * 1.6), Some(path.clone().into())),
+                Source::Svg(path) => (px(TILE * 1.6), Some(crate::pictures::as_it_is(path))),
                 Source::Remote(url) => {
                     let url = url.clone();
                     let web =
@@ -1019,7 +1039,7 @@ pub fn strip(body: &str, dir: &Path, cx: &App) -> Option<AnyElement> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Source, density_at, fit, gallery, png_dpi};
+    use super::{Source, density, density_at, fit, gallery, png_dpi};
     use gpui_kit::{px, size};
 
     fn png_with_dpi(dpi: Option<u32>) -> Vec<u8> {
@@ -1067,13 +1087,7 @@ mod tests {
             ),
             (1., 1., 2., 3., 3.)
         );
-        let Some(Source::File {
-            density, pixels, ..
-        }) = Source::of("retina.png", &dir)
-        else {
-            panic!("a file")
-        };
-        assert_eq!((density, pixels), (2., (4, 2)));
+        assert_eq!((density(&retina), density(&plain)), (2., 1.));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1171,14 +1185,14 @@ mod tests {
         ));
         assert!(matches!(
             Source::of("attachments/bad.png", &dir),
-            Some(Source::Unreadable(_))
+            Some(Source::File { .. })
         ));
         assert!(matches!(
             Source::of("attachments/photo.heic", &dir),
             Some(Source::Unreadable(_))
         ));
         assert!(
-            matches!(Source::of("attachments/gone.png", &dir), Some(Source::Missing(l)) if l == "attachments/gone.png")
+            matches!(Source::of("attachments/gone.svg", &dir), Some(Source::Missing(l)) if l == "attachments/gone.svg")
         );
         assert!(matches!(
             Source::of("https://example.com/a.png", &dir),

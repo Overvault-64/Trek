@@ -17,6 +17,9 @@ const LEVEL: usize = 10 << 10;
 /// Digits before the point that no picture's length has. An arc is cut into more pieces the larger
 /// it is: with 28 it takes seconds, with 38 hours.
 const HUGE: usize = 16;
+/// Dashes a picture's lines are drawn with in all, at most. Each is a shape of its own, and the
+/// library stops only at a million a line: 8 s. This many are more than fit side by side.
+const DASHES: f32 = 100_000.;
 
 /// What `read` makes of the SVG (its text, unpacked), or an error where it can't be read safely.
 /// Whatever is made of the picture's tree is made, and dropped, inside `read`.
@@ -35,10 +38,7 @@ pub fn read_svg<R: Send>(
     if text.contains("<image") {
         levels += 2 * SHALLOW;
     }
-    let read = move || {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(text)))
-            .unwrap_or(Err(Error::InvalidSize))
-    };
+    let read = move || trek_caught::caught(|| read(text)).unwrap_or(Err(Error::InvalidSize));
     if levels <= SHALLOW {
         return read();
     }
@@ -71,6 +71,54 @@ pub(super) fn inner_is_safe(data: &[u8]) -> bool {
         Ok(text) => !text.contains("<image") && levels(text).is_some_and(|n| n <= SHALLOW),
         Err(_) => true,
     }
+}
+
+/// Refuses a picture whose dashed lines would take seconds to draw. Called inside `read_svg`, as
+/// it goes as deep as the picture does.
+pub fn check_dashes(tree: &usvg::Tree) -> Result<(), Error> {
+    let mut left = DASHES;
+    count_dashes(tree.root(), &mut left);
+    // Not a number, where a length isn't one, is refused as well.
+    (left > 0.).then_some(()).ok_or(Error::ElementsLimitReached)
+}
+
+fn count_dashes(group: &usvg::Group, left: &mut f32) {
+    for node in group.children() {
+        if let usvg::Node::Path(path) = node
+            && let Some(dashes) = path.stroke().and_then(|s| s.dasharray())
+        {
+            let pattern: f32 = dashes.iter().sum();
+            *left -= longest(path.data()) * (dashes.len() as f32 / 2.) / pattern;
+        }
+        if left.is_nan() || *left <= 0. {
+            return;
+        }
+        if let usvg::Node::Group(group) = node {
+            count_dashes(group, left);
+        }
+        // Its patterns, masks and clips, and the picture or the words it is.
+        node.subroots(|root| count_dashes(root, left));
+    }
+}
+
+/// `path`'s length, or somewhat more: a curve is no longer than the way by its handles.
+fn longest(path: &usvg::tiny_skia_path::Path) -> f32 {
+    use usvg::tiny_skia_path::{PathSegment, Point};
+    let (mut length, mut at, mut start) = (0., Point::zero(), Point::zero());
+    let mut go = |at: &mut Point, to: Point| {
+        length += at.distance(to);
+        *at = to;
+    };
+    for segment in path.segments() {
+        match segment {
+            PathSegment::MoveTo(to) => (at, start) = (to, to),
+            PathSegment::LineTo(to) => go(&mut at, to),
+            PathSegment::QuadTo(a, to) => [a, to].into_iter().for_each(|p| go(&mut at, p)),
+            PathSegment::CubicTo(a, b, to) => [a, b, to].into_iter().for_each(|p| go(&mut at, p)),
+            PathSegment::Close => go(&mut at, start),
+        }
+    }
+    length
 }
 
 /// How deep the library can come to recurse over `svg`, at most: no element is inside itself, so
@@ -243,6 +291,48 @@ mod tests {
             "&#49;e38",
         ] {
             assert!(!numbers_are_sane(not), "{not}");
+        }
+    }
+
+    /// `svg` drawn at its own size.
+    fn drawn(svg: &str) -> Result<(), Error> {
+        read_svg(svg.as_bytes(), |svg| {
+            let tree = usvg::Tree::from_str(svg, &usvg::Options::default())?;
+            super::super::rasterize_tree(&tree, super::super::SvgSize::ScaleFactor(1.)).map(|_| ())
+        })
+    }
+
+    #[test]
+    fn a_line_of_countless_dashes_is_refused() {
+        let svg = |inside: &str| {
+            format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'>{inside}</svg>"
+            )
+        };
+        let line = |dashes: &str| {
+            format!("<path d='M0 50h100' stroke='#000' stroke-dasharray='{dashes}'/>")
+        };
+        assert!(drawn(&svg(&line("4 2"))).is_ok());
+        assert!(drawn(&svg(&line("0.1"))).is_ok(), "fine, and still quick");
+        let tiny = line("0.0001");
+        let began = std::time::Instant::now();
+        assert!(drawn(&svg(&tiny)).is_err(), "after {:?}", began.elapsed());
+        // Wherever it's drawn from.
+        let filled = "<rect width='100' height='100' fill='url(#p)'/>";
+        let pattern = format!("<pattern id='p' width='1' height='1'>{tiny}</pattern>");
+        assert!(drawn(&svg(&format!("{pattern}{filled}"))).is_err());
+        let many = line("0.01").repeat(40);
+        assert!(drawn(&svg(&many)).is_err(), "many add up");
+    }
+
+    #[test]
+    fn a_panic_in_the_library_is_one_caught_on_purpose() {
+        let shallow = "<svg/>".to_string();
+        let deep = format!("{}{}", "<g>".repeat(60), "</g>".repeat(60));
+        for svg in [shallow, deep] {
+            let on_purpose = read_svg(svg.as_bytes(), |_| Ok(trek_caught::on_purpose()));
+            assert!(on_purpose.unwrap());
+            assert!(read_svg(svg.as_bytes(), |_| -> Result<(), Error> { panic!() }).is_err());
         }
     }
 }
