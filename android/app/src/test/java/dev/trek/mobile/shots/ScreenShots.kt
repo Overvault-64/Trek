@@ -69,6 +69,7 @@ class ScreenShots(private val name: String, private val mode: String) {
         val screens: List<Triple<String, Tab, List<Screen>>> = listOf(
             Triple("list", Tab.Threads, emptyList()),
             Triple("basecamp", Tab.Basecamp, emptyList()),
+            Triple("basecamp-no-threads", Tab.Basecamp, emptyList()),
             Triple("basecamp-end", Tab.Basecamp, emptyList()),
             Triple("basecamp-bar", Tab.Basecamp, emptyList()),
             Triple("basecamp-week", Tab.Basecamp, emptyList()),
