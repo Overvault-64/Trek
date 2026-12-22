@@ -433,7 +433,7 @@ fun TranscriptItem(item: Item) {
                 modifier = Modifier.clip(shape).background(c.surface).border(0.5.dp, c.border, shape).padding(horizontal = 15.dp, vertical = 11.dp),
             )
         }
-        "assistant" -> Markdown(item.text.orEmpty())
+        "assistant" -> Markdown(item.text.orEmpty(), live = item.streaming == true)
         "tool" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Icon(painterResource(R.drawable.ic_apple_terminal), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
             Text(

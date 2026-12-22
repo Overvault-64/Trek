@@ -62,13 +62,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import dev.trek.mobile.ui.theme.JetBrainsMono
 import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.viz.VizFence
 
 /** Markdown's blocks, as far as answers and plans use them. */
 sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Paragraph(val text: String) : MdBlock
     data class Bullet(val marker: String, val text: String, val depth: Int) : MdBlock
-    data class Code(val lang: String, val text: String) : MdBlock
+    /** [closed]: its closing fence has come. */
+    data class Code(val lang: String, val text: String, val closed: Boolean = true) : MdBlock
     data class Quote(val text: String) : MdBlock
     data object Rule : MdBlock
     /** A table: the header's cells set the width; each column leads, centres or trails. */
@@ -103,15 +105,29 @@ object MarkdownParser {
                 }
                 t.startsWith("```") -> {
                     flush()
-                    val lang = t.removePrefix("```").trim()
-                    val body = StringBuilder()
+                    val ticks = t.takeWhile { it == '`' }.length
+                    val lang = t.drop(ticks).trim()
+                    val body = mutableListOf<String>()
+                    var closed = false
                     i++
-                    while (i < lines.size && !lines[i].trim().startsWith("```")) {
-                        if (body.isNotEmpty()) body.append('\n')
-                        body.append(lines[i])
+                    while (i < lines.size) {
+                        if (closes(lines[i], ticks)) {
+                            closed = true
+                            break
+                        }
+                        body.add(lines[i])
                         i++
                     }
-                    out.add(MdBlock.Code(lang, body.toString()))
+                    if (closed && nests(lang, body)) {
+                        // A ```json fence inside the block: what closed was that one, so the
+                        // block's own closing line is still to come.
+                        var j = i + 1
+                        while (j < lines.size && lines[j].isBlank()) j++
+                        if (j < lines.size && closes(lines[j], ticks)) i = j
+                        // A page's inner fence isn't part of the page.
+                        if (firstWord(lang) == "trek-html") repeat(body.indexOfFirst { it.isNotBlank() } + 1) { body.removeAt(0) }
+                    }
+                    out.add(MdBlock.Code(lang, body.joinToString("\n"), closed))
                 }
                 t.isEmpty() -> flush()
                 t == "---" || t == "***" || t == "___" -> { flush(); out.add(MdBlock.Rule) }
@@ -136,6 +152,26 @@ object MarkdownParser {
         }
         flush()
         return out
+    }
+
+    /** A closing fence: backticks only, as many as opened it or more. */
+    private fun closes(line: String, ticks: Int): Boolean {
+        val t = line.trim()
+        return t.length >= ticks && t.all { it == '`' }
+    }
+
+    /** A fence's first word: what kind of block it is. */
+    fun firstWord(info: String): String = info.trim().split(Regex("\\s+")).first()
+
+    /**
+     * A `trek-viz` or `trek-html` block whose first line opens another fence (```json): read
+     * without it, but its closing line comes twice.
+     */
+    private fun nests(info: String, body: List<String>): Boolean {
+        val kind = firstWord(info)
+        if (kind != "trek-viz" && kind != "trek-html") return false
+        val first = body.firstOrNull { it.isNotBlank() }?.trimStart() ?: return false
+        return (first.startsWith("```") || first.startsWith("~~~")) && first.any { it.isLetter() }
     }
 
     /** Lines that start with "|": a table when the second is a separator row, else null. */
@@ -235,7 +271,14 @@ object MarkdownParser {
  * rimmed box with their language and a Copy button.
  */
 @Composable
-fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.colors.text, size: Float = 16f) {
+fun Markdown(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Trek.colors.text,
+    size: Float = 16f,
+    /** The answer is still being written: an open `trek-viz` block is on its way. */
+    live: Boolean = false,
+) {
     val c = Trek.colors
     val blocks = remember(text) { MarkdownParser.blocks(text) }
     val code = SpanStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium, fontSize = (size * 0.86f).sp)
@@ -253,7 +296,8 @@ fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.co
                 Text(b.marker, style = body.copy(color = c.muted), modifier = Modifier.width(if (b.marker == "•") 16.dp else 24.dp))
                 CodeChipText(MarkdownParser.inline(b.text, code, link), style = body)
             }
-            is MdBlock.Code -> CodeBlock(b.lang, b.text, size)
+            is MdBlock.Code ->
+                if (MarkdownParser.firstWord(b.lang) == "trek-viz") VizFence(b.text, b.closed, live) else CodeBlock(b.lang, b.text, size)
             is MdBlock.Table -> MdTable(b, size, color, code, link)
             is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
                 Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(c.border))

@@ -69,6 +69,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("steps", Tab.Threads, thread("t-inbox")),
             Triple("subagent", Tab.Threads, thread("t-profile")),
             Triple("markdown", Tab.Threads, thread("t-markdown")),
+            Triple("viz", Tab.Threads, thread("t-viz")),
             Triple("changes", Tab.Threads, thread("t-wrap")),
             Triple("failed", Tab.Threads, thread("t-vite")),
             bots("bots-list"),
