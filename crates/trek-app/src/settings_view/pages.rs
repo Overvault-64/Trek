@@ -352,7 +352,7 @@ impl SettingsView {
         ))
     }
 
-    /// General › Composer: the predicted next message. What it does, which model on this
+    /// General › Composer: the prediction after the caret. What it does, which model on this
     /// computer writes it, and with none that can, why it's off.
     fn prediction_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         use crate::workspace::predicting::Source;
