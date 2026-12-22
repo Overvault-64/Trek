@@ -61,6 +61,9 @@ pub struct Composer {
     pickers: Pickers,
     /// Images going out with the next message.
     outbox: Outbox,
+    /// The outbox's images and files as last noted unsent: they change in many places, and a
+    /// change shows here, at the next render.
+    attached_noted: Vec<PathBuf>,
     snapshotting: bool,
     /// Windows: the wait for what Snipping Tool puts on the clipboard (`snapshot_by_screenclip`).
     /// It ends with the composer, and with `window` (a composer can outlive its window).
@@ -468,6 +471,7 @@ impl Composer {
             input,
             pickers,
             outbox: Outbox::default(),
+            attached_noted: vec![],
             snapshotting: false,
             screenclip: None,
             window: window.window_handle(),
@@ -961,8 +965,8 @@ impl Composer {
         if !text.is_empty() || !images.is_empty() {
             let (scope, kept, attached) = (self.scope.clone(), text.clone(), images.clone());
             let now = cx.background_executor().now();
-            self.workspace.update(cx, |ws, _| {
-                ws.note_unsent(&scope, &old, &kept, attached, now)
+            self.workspace.update(cx, |ws, cx| {
+                ws.note_unsent(&scope, &old, &kept, attached, now, cx)
             });
         }
         if !text.is_empty() || !images.is_empty() || restate {
@@ -1063,8 +1067,9 @@ impl Composer {
         }
         let (scope, key) = (self.scope.clone(), self.draft_key.clone());
         let now = cx.background_executor().now();
-        self.workspace
-            .update(cx, |ws, _| ws.note_unsent(&scope, &key, &text, images, now));
+        self.workspace.update(cx, |ws, cx| {
+            ws.note_unsent(&scope, &key, &text, images, now, cx)
+        });
     }
 
     /// What the last run kept for `key`, once.
@@ -5025,6 +5030,15 @@ impl Render for Composer {
         #[cfg(any(test, feature = "test-support", feature = "shots"))]
         crate::test_support::rendered("Composer");
         self.redraw_when_chip_goes(cx);
+        // An attachment alone is a message not sent yet, as typing is.
+        let attached = (self.outbox.paths.iter())
+            .chain(&self.outbox.files)
+            .cloned()
+            .collect::<Vec<_>>();
+        if attached != self.attached_noted {
+            self.attached_noted = attached;
+            cx.defer_in(window, |this, _, cx| this.note_unsent(cx));
+        }
         self.redraw_when_cache_lapses(cx);
         let ws = self.workspace.read(cx);
         let prefs = ws.prefs_in(&self.scope);

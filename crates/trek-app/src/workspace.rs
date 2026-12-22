@@ -3705,6 +3705,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if forget_window(&mut self.thread_windows, id, handle) {
+            self.window_left_unsent(id);
             cx.notify();
         }
     }

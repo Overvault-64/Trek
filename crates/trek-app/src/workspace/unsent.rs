@@ -7,7 +7,7 @@
 
 use super::switching::PendingSwitch;
 use super::{Scope, Workspace};
-use gpui_kit::App;
+use gpui_kit::{App, Context};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -153,6 +153,24 @@ impl UnsentBook {
         all
     }
 
+    /// `key`'s message was typed in a thread's own window, which closed: no message box has it
+    /// now, so the next to show the thread takes it up (`take`), as it would what the last run
+    /// kept.
+    fn hand_over(&mut self, key: &str) {
+        if let Some((by, m)) = self.noted.get_mut(key)
+            && matches!(by, Some(Scope::Thread(_)))
+        {
+            *by = None;
+            self.restored.insert(key.to_string(), m.clone());
+        }
+    }
+
+    /// `key` holds a message: words, or an attachment alone.
+    fn holds(&self, key: &str) -> bool {
+        (self.noted.get(key))
+            .is_some_and(|(_, m)| !m.text.trim().is_empty() || !m.images.is_empty())
+    }
+
     pub(super) fn take(&mut self, key: &str) -> Option<(String, Vec<PathBuf>)> {
         let m = self.restored.remove(key)?;
         let images = m.images.into_iter().filter(|p| p.exists()).collect();
@@ -270,7 +288,8 @@ impl Workspace {
         self.unsent.secrets.clone()
     }
 
-    /// A composer's message changed (`draft_key`, the composer's key for what it shows).
+    /// A composer's message changed (`draft_key`, the composer's key for what it shows). The
+    /// sidebar draws again when a thread starts or stops holding a message (its pencil).
     pub fn note_unsent(
         &mut self,
         scope: &Scope,
@@ -278,6 +297,7 @@ impl Workspace {
         text: &str,
         images: Vec<PathBuf>,
         now: Instant,
+        cx: &mut Context<Self>,
     ) {
         self.unsent.typed = (!text.trim().is_empty()).then_some(now);
         let Some(key) = key_of(scope, draft_key) else {
@@ -294,7 +314,31 @@ impl Workspace {
         }
         let secrets = self.secrets_to_scrub();
         let text = session_secrets::scrub(text, &secrets);
-        self.unsent.note(scope, key, text.as_ref(), images);
+        let held = self.unsent.holds(&key);
+        self.unsent.note(scope, key.clone(), text.as_ref(), images);
+        if held != self.unsent.holds(&key) {
+            cx.notify();
+        }
+    }
+
+    /// Thread `id` holds a message the user typed and didn't send, in a composer or kept from
+    /// the last run. Queued messages aren't: they go by themselves. A thread on another machine
+    /// holds one only if it was typed here: what its own Trek keeps isn't known here.
+    pub fn holds_unsent(&self, id: &str) -> bool {
+        self.unsent.holds(&format!("thread:{id}"))
+    }
+
+    /// Thread `id` holds a message not sent and isn't on screen anywhere (the main window, its
+    /// split, the side chat, a window of its own): the sidebar's pencil, for what was left
+    /// there. A thread on screen has its message in its composer, in plain view.
+    pub fn left_unsent(&self, id: &str) -> bool {
+        !self.on_screen(id) && self.holds_unsent(id)
+    }
+
+    /// Thread `id`'s own window closed: what was typed there and not sent goes to the next
+    /// message box to show the thread, as what the last run kept does.
+    pub(super) fn window_left_unsent(&mut self, id: &str) {
+        self.unsent.hand_over(&format!("thread:{id}"));
     }
 
     /// What the last run kept for `draft_key`, once. Attachments that have gone are left out.

@@ -187,6 +187,31 @@ impl Mark {
     }
 }
 
+/// What the unsent pencil says, on hover and to a screen reader.
+pub const UNSENT_WORDS: &str = "Not sent";
+
+/// A thread holds a message the user typed and didn't send: a pencil right after its title, in
+/// the muted ink. It sits apart from the state column, so it never takes the place of what the
+/// agent is doing (the loader, ember, red, emerald and the rest stay as they are).
+pub fn unsent(id: String, cx: &App) -> AnyElement {
+    use crate::ui::Tip as _;
+    div()
+        .id(SharedString::from(id))
+        .test_support()
+        .flex_none()
+        .flex()
+        .items_center()
+        .role(Role::Label)
+        .aria_value(UNSENT_WORDS)
+        .tip(UNSENT_WORDS)
+        .child(
+            Icon::new(crate::assets::Lucide::Pencil)
+                .size(px(11.))
+                .text_color(cx.theme().muted_foreground),
+        )
+        .into_any_element()
+}
+
 /// What ends a row, in the right-hand column: a count, a time, a device's last word. Rows give it
 /// the same right inset, so it ends at the same x in every one.
 pub fn trailing(id: Option<String>, text: impl Into<SharedString>, color: Hsla) -> AnyElement {
