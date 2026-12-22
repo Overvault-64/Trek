@@ -144,7 +144,7 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
     LaunchedEffect(hostId, range, host?.connected) {
         if (hostId != null && (host.connected || recap == null)) model.basecamps.load(hostId, range)
     }
-    val usage = remember { mutableStateOf(false) }
+    val usage = { nav?.place(Places.USAGE); Unit }
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     val under by remember { derivedStateOf { scroll.value > 0 } }
@@ -197,7 +197,7 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
                             when {
                                 r == null -> Asking(host, now.failed) { hostId?.let { model.basecamps.load(it, shown) } }
                                 host?.features?.contains(Feature.BASECAMP_V2) == true -> Sections(r, open, onNewThread)
-                                else -> OlderRecap(r, now.loading, open, onNewThread) { usage.value = true }
+                                else -> OlderRecap(r, now.loading, open, onNewThread, usage)
                             }
                         }
                     }
@@ -219,10 +219,10 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
                         contentAlignment = Alignment.Center,
                     ) { Text("Mark all read", style = TrekType.body, color = c.label, maxLines = 1) }
                     MachinePicker(ui, model::pickMachine, onGlass = true)
-                    UsageButton(model, usage, onGlass = true)
+                    UsageButton(model, onGlass = true, onClick = usage)
                 } else {
                     MachinePicker(ui, model::pickMachine)
-                    UsageButton(model, usage)
+                    UsageButton(model, onClick = usage)
                 }
             },
         )

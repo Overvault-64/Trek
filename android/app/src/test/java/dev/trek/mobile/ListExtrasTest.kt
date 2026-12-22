@@ -1,5 +1,6 @@
 package dev.trek.mobile
 
+import dev.trek.mobile.model.peak
 import dev.trek.mobile.model.HostThread
 import dev.trek.mobile.model.HostUi
 import dev.trek.mobile.model.ThreadSections
@@ -18,7 +19,6 @@ import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.proto.UsageReply
 import dev.trek.mobile.proto.wireJson
 import dev.trek.mobile.ui.SearchMerge
-import dev.trek.mobile.ui.peakUsed
 import androidx.compose.ui.text.SpanStyle
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -72,7 +72,7 @@ class ListExtrasTest {
         val usage = ServerMessage.decode("""{"type":"usage","re":"1","providers":[{"agent":{"key":"codex","name":"Codex"},"plan":"Pro","limits":[{"label":"Weekly","percent":64.0}]}],"picked":true}""") as ServerMessage.Reply
         val u = usage.read<UsageReply>()
         assertEquals("1", usage.re)
-        assertEquals(64.0, peakUsed(u)!!, 0.0)
+        assertEquals(64.0, u.peak!!, 0.0)
         val bc = (ServerMessage.decode("""{"type":"basecamp","re":"2","range":"week","review":[{"thread_id":"t","title":"x","status":"needs_you","needs_you":true}],"totals":{"threads":4,"turns":20,"tokens_label":"182K","cost":"$1.28","failed":1,"agent_time":"1h 2m"}}""") as ServerMessage.Reply).read<BasecampReply>()
         assertEquals("week", bc.range)
         assertTrue(bc.review.single().needs_you)

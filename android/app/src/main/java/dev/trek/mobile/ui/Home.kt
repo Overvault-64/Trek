@@ -223,7 +223,9 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
 
     // A refusal that came after its thread was left shows here.
     val toasts = remember { SnackbarHostState() }
-    CollectToasts(model.notices, toasts)
+    var usage by rememberSaveable { mutableStateOf(false) }
+    // Said in the sheet while it's up.
+    if (!usage) CollectToasts(model.notices, toasts)
     val pull = rememberPullToRefreshState()
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -316,7 +318,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
         TopGround(
             under = under, title = "Threads", showTitle = smallTitle,
             trailing = {
-                UsageButton(model)
+                UsageButton(model) { usage = true }
                 ListMenu(
                     ui, grouping, machine, projectFilter, filtering,
                     onGrouping = {
@@ -333,6 +335,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
         Toasts(toasts)
     }
 
+    if (usage) UsageSheet(model) { usage = false }
     snoozing?.let(model::row)?.let { row -> SnoozeChoice(row, model.actions, onPickTime = { pickingTime = row.key }, onDismiss = { snoozing = null }) }
     pickingTime?.let(model::row)?.let { row -> SnoozePicker(row, model.actions) { pickingTime = null } }
     deleting?.let(model::row)?.let { row -> DeleteConfirmation(DeleteAsk(row, deletes), onDelete = { model.actions.delete(row, confirmed = true) }, onDismiss = { deleting = null }) }

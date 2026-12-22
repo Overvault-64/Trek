@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.shadow
@@ -109,7 +110,9 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
             model.closeThread(key)
         }
     }
-    CollectToasts(model.notices, snack)
+    var usageOpen by rememberSaveable(key) { mutableStateOf(false) }
+    // Said in the sheet while it's up.
+    if (!usageOpen) CollectToasts(model.notices, snack)
     val agent = row?.thread?.agent?.name?.ifEmpty { null } ?: "The agent"
     // A sub-agent's request is read from its own transcript and answered here, as on the computer.
     val host = ui.hosts.firstOrNull { it.hostId == row?.hostId }
@@ -225,6 +228,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         list.scrollBy((now - at).toFloat())
     }
 
+    val plans by model.usages.held.collectAsStateWithLifecycle()
     // Deleted from here: back to the list, unless the reader has left already.
     val here = remember(key) { booleanArrayOf(true) }
     DisposableEffect(key) { onDispose { here[0] = false } }
@@ -436,7 +440,12 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         TopGround(
             under = under, title = null, showTitle = false, art = ArtSurface.THREAD, below = if (strip) 40.dp else 0.dp,
             leading = { GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back")) },
-            trailing = { row?.let { ThreadMenuButton(it, model.actions, onGone = { if (here[0]) onBack() }) } },
+            trailing = {
+                row?.let {
+                    val plan = plans[it.hostId]?.reply?.providers?.firstOrNull { p -> p.agent.key == it.thread.agent.key }
+                    ThreadMenuButton(it, model.actions, plan, onUsage = { usageOpen = true }, onGone = { if (here[0]) onBack() })
+                }
+            },
             middle = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
                     Text(
@@ -462,6 +471,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 6.dp)
                 .padding(horizontal = 14.dp),
         )
+        if (usageOpen) UsageSheet(model, row?.hostId) { usageOpen = false }
         if (costOpen) ContextSheet(t?.context, t?.cost, onDismiss = { costOpen = false })
         if (workOpen && t != null) AtWorkSheet(
             t, earlier,

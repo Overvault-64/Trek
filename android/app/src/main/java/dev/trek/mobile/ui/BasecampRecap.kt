@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -220,6 +221,6 @@ internal fun UsageBar(percent: Double, modifier: Modifier = Modifier, left: Bool
         else -> c.text.copy(alpha = 0.85f)
     }
     Box(modifier.fillMaxWidth().height(height).clip(CircleShape).background(c.text.copy(alpha = 0.09f)).clearAndSetSemantics {}) {
-        if (percent > 0) Box(Modifier.fillMaxWidth((percent / 100).toFloat().coerceIn(0.02f, 1f)).fillMaxHeight().clip(CircleShape).background(color))
+        if (percent > 0) Box(Modifier.fillMaxWidth((percent / 100).toFloat().coerceIn(0f, 1f)).widthIn(min = height).fillMaxHeight().clip(CircleShape).background(color))
     }
 }

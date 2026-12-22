@@ -19,6 +19,7 @@ import dev.trek.mobile.proto.SearchReply
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.Tick
 import dev.trek.mobile.proto.Totals
+import dev.trek.mobile.proto.ResetCredit
 import dev.trek.mobile.proto.UsageReply
 import dev.trek.mobile.proto.UseRow
 import dev.trek.mobile.proto.wireJson
@@ -48,30 +49,46 @@ internal class DemoReads(private val data: DemoData) {
         return ServerMessage.Reply(type, null, JsonObject(o + ("type" to JsonPrimitive(type))))
     }
 
-    fun usage(): ServerMessage.Reply = reply(
-        "usage",
-        UsageReply(
-            listOf(
-                Provider(
-                    AgentRef("claude-code", "Claude Code", "claude-code"), "Claude Max",
-                    listOf(
-                        Limit("5-hour limit", 42.0, data.now + 2 * 3_600_000, "5h"),
-                        Limit("Weekly · Opus", 64.0, data.now + 4 * 86_400_000, "7d"),
-                    ),
-                ),
-                Provider(
-                    AgentRef("codex", "Codex", "codex"), "ChatGPT Pro",
-                    listOf(
-                        Limit("5-hour limit", 18.0, data.now + 3 * 3_600_000, "5h"),
-                        Limit("Weekly", 37.0, data.now + 6 * 86_400_000, "7d"),
-                    ),
-                ),
-            ),
-            picked = false,
-        ),
-    )
+    /** Codex's granted resets, until they're used. */
+    private val resets = mutableListOf(ResetCredit("rc-1", "Full reset (Weekly + 5 hr)", expires_at = data.now + 9 * 86_400_000L))
 
-    /** Titles first, then what the user and the agent wrote, a few words either side of the match. */
+    /** Spends one: it goes, and the plan's limits start again. */
+    fun useReset(id: String) {
+        if (!resets.removeAll { it.id == id }) throw RequestFailed("That reset isn't available any more", "not_found")
+    }
+
+    fun usage(): ServerMessage.Reply {
+        val hour = 3_600_000L
+        return reply(
+            "usage",
+            UsageReply(
+                listOf(
+                    Provider(
+                        AgentRef("claude-code", "Claude Code", "claude-code"), "Claude Max",
+                        listOf(
+                            Limit("5-hour limit", 42.0, data.now + 2 * hour, "5h"),
+                            Limit("Weekly limit", 18.0, data.now + 96 * hour, "7d"),
+                            Limit("Weekly · Opus", 64.0, data.now + 96 * hour, "7d"),
+                        ),
+                    ),
+                    Provider(
+                        AgentRef("codex", "Codex", "codex"), "ChatGPT Pro",
+                        listOf(
+                            Limit("5-hour limit", 91.0, data.now + hour, "5h"),
+                            Limit("Weekly limit", 33.0, data.now + 130 * hour, "7d"),
+                        ),
+                        resets = resets.toList(),
+                    ),
+                    Provider(
+                        AgentRef("acp:devin", "Devin", "devin"), "Devin Core",
+                        note = "$18.40 of on-demand credit left", as_of = data.now - 40 * 60_000, no_limits = false,
+                    ),
+                ),
+                picked = true,
+            ),
+        )
+    }
+
     fun search(query: String): ServerMessage.Reply {
         val q = query.trim()
         val (titled, rest) = data.threads.partition { it.title.contains(q, true) }

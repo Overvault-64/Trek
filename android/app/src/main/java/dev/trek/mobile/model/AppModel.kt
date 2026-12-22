@@ -744,6 +744,13 @@ class AppModel(
     /** Each computer's Basecamp, as last told. */
     val basecamps = Basecamps({ id, range -> ask(id, ClientMessage.Basecamp(range)).read() }, ::later, ::notice)
 
+    /** Each computer's plan usage, as last told. */
+    val usages = Usages(
+        { id -> ask(id, ClientMessage.Usage).read() },
+        { id, credit -> (connections[id] ?: throw RequestFailed("That computer isn't paired any more.")).request(HomeMessage.UseReset(credit), timeoutMs = 60_000) },
+        ::later, ::notice,
+    )
+
     /** What the thread list's rows can do. */
     val actions = ThreadActions(this)
 

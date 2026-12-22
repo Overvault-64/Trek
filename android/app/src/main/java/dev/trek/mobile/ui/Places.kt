@@ -59,6 +59,8 @@ object Places {
     const val CONNECTIONS = "connections"
     /** Settings › Appearance. */
     const val APPEARANCE = "appearance"
+    /** Plan usage: about a computer, or the picked one's (from Basecamp). */
+    const val USAGE = "usage"
 }
 
 /** Draws a [Screen.Place]. A name nobody draws yet shows its bare screen, so nothing crashes. */
@@ -75,6 +77,7 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
         Places.CONNECT_BOT -> ConnectBotPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
         Places.STUDY -> StudyScreen(model, nav)
         Places.CONNECTIONS -> ConnectionsScreen(model, nav)
+        Places.USAGE -> UsagePage(model, nav, host)
         Places.APPEARANCE -> AppearancePage(model, nav)
         else -> PushedScreen(place.route, onBack = nav::pop) {}
     }
