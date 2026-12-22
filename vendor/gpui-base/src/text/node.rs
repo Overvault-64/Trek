@@ -1992,6 +1992,8 @@ pub(crate) struct NodeContext {
     /// The byte offset of the node in the original markdown text.
     /// Used for incremental updates.
     pub(crate) offset: usize,
+    /// Trek: how many marks the inline text being read is in.
+    pub(crate) mark_depth: usize,
     pub(crate) link_refs: HashMap<SharedString, LinkMark>,
     pub(crate) style: Arc<TextViewStyle>,
     pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
@@ -2926,19 +2928,18 @@ impl BlockNode {
                                 // Continuation paragraph — stack vertically below
                                 // the previous row, indented to align with the text
                                 // column (past bullet/number prefix).
-                                if last_not_list {
-                                    if let Some(preceding_row) = items.pop() {
-                                        items.push(
-                                            div().child(preceding_row).child(
-                                                div()
-                                                    .w_full()
-                                                    .pl(node_cx.style.list_indent())
-                                                    .overflow_hidden()
-                                                    .child(text),
-                                            ),
-                                        );
-                                        continue;
-                                    }
+                                //
+                                // Trek: beside the rows before it, not around them, so a
+                                // long item is no deeper than a short one.
+                                if last_not_list && !items.is_empty() {
+                                    items.push(
+                                        div()
+                                            .w_full()
+                                            .pl(node_cx.style.list_indent())
+                                            .overflow_hidden()
+                                            .child(text),
+                                    );
+                                    continue;
                                 }
 
                                 items.push(Self::render_list_item_row(
