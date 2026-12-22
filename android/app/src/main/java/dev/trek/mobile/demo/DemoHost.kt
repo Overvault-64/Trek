@@ -1,0 +1,307 @@
+package dev.trek.mobile.demo
+
+import dev.trek.mobile.net.ConnectionState
+import dev.trek.mobile.net.HostLink
+import dev.trek.mobile.net.RequestFailed
+import dev.trek.mobile.net.TrekConnection
+import dev.trek.mobile.proto.AnswerResponse
+import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.HostInfo
+import dev.trek.mobile.proto.Item
+import dev.trek.mobile.proto.Queued
+import dev.trek.mobile.proto.ServerMessage
+import dev.trek.mobile.proto.ThreadSummary
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * The demo's pretend computer, answering as Trek on a computer does: its threads, transcripts and
+ * requests, a turn that runs when a message is sent, and answers that carry a thread on. Nothing
+ * leaves the phone.
+ */
+class DemoHost(private val scope: CoroutineScope, private val listener: TrekConnection.Listener) : HostLink {
+    private val lock = Any()
+    private var data = DemoData(System.currentTimeMillis())
+    private var reads = DemoReads(data)
+    private val turns = mutableMapOf<String, MutableList<Job>>()
+    private var started = false
+    private var made = 0
+
+    override fun start() {
+        synchronized(lock) {
+            if (started) return
+            started = true
+        }
+        scope.launch {
+            listener.onState(ConnectionState.Searching("Connecting…"))
+            delay(150)
+            listener.onState(ConnectionState.Connected(ADDRESS))
+            listener.onWelcome(HostInfo(ID, data.host, "0.4.82"), ADDRESS, emptyList(), FEATURES)
+            synchronized(lock) { deliver(ServerMessage.Snapshot(data.threads.toList(), data.projects, data.agents, emptyList())) }
+        }
+    }
+
+    override fun stop() {
+        synchronized(lock) {
+            started = false
+            turns.values.flatten().forEach { it.cancel() }
+            turns.clear()
+        }
+        listener.onState(ConnectionState.Stopped)
+    }
+
+    override fun wake() = Unit
+
+    override fun send(message: ClientMessage): Boolean {
+        synchronized(lock) {
+            if (!started) return false
+            when (message) {
+                is ClientMessage.MarkSeen -> update(message.threadId) { it.copy(unseen = false) }
+                else -> Unit
+            }
+        }
+        return true
+    }
+
+    override suspend fun request(message: ClientMessage, timeoutMs: Long): ServerMessage {
+        // A computer takes a moment: so does this one.
+        delay(120)
+        return synchronized(lock) {
+            if (!started) throw RequestFailed("$NAME isn't connected.")
+            answer(message)
+        }
+    }
+
+    private fun answer(m: ClientMessage): ServerMessage = when (m) {
+        is ClientMessage.Subscribe -> {
+            val all = data.items[m.threadId].orEmpty()
+            val after = m.afterSeq
+            val reply = if (after != null) {
+                ServerMessage.Transcript(null, m.threadId, false, seqOf(m.threadId), all.filter { it.seq > after }, false)
+            } else {
+                ServerMessage.Transcript(null, m.threadId, true, seqOf(m.threadId), all, false)
+            }
+            deliver(reply)
+            reply
+        }
+        is ClientMessage.TranscriptBefore -> ServerMessage.TranscriptPage(null, m.threadId, emptyList(), false)
+        is ClientMessage.Settings -> ServerMessage.Settings(null, sessionApprovals = true, defaultAgent = "claude-code",
+            defaultModel = "claude-opus-5-5", followUp = "steer")
+        is ClientMessage.Send -> {
+            val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+            if (t.runState == dev.trek.mobile.proto.RunState.WORKING && m.mode == "queue") {
+                update(t.id) { it.copy(queued = it.queued + Queued(m.text)) }
+            } else {
+                append(t.id, data.user(m.text, System.currentTimeMillis()))
+                if (t.runState != dev.trek.mobile.proto.RunState.WORKING) {
+                    working(t.id, "Thinking")
+                    respond(t.id, m.text)
+                }
+            }
+            ack(t.id)
+        }
+        is ClientMessage.Interrupt -> {
+            turns.remove(m.threadId)?.forEach { it.cancel() }
+            append(m.threadId, data.notice("Interrupted"))
+            update(m.threadId) { it.copy(run_state = "idle", activity = null, working_since = null) }
+            ack(m.threadId)
+        }
+        is ClientMessage.NewThread -> newThread(m)
+        is ClientMessage.Answer -> answerRequest(m)
+        is ClientMessage.Usage -> reads.usage()
+        is ClientMessage.Search -> reads.search(m.query)
+        is ClientMessage.Basecamp -> reads.basecamp(m.range)
+        is ClientMessage.Notes -> reads.notes()
+        is ClientMessage.GetNote -> reads.note(m.noteId)
+        is ClientMessage.CreateNote -> reads.create(m.body)
+        is ClientMessage.SaveNote -> reads.save(m.noteId, m.body, m.modified)
+        is ClientMessage.DeleteNote -> {
+            reads.delete(m.noteId)
+            ack(null)
+        }
+        is ClientMessage.SetPrefs -> {
+            val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+            if (m.access == "full-access") throw RequestFailed("Full access is locked on $NAME.", "bad_request")
+            val agent = data.agents.firstOrNull { it.key == (m.agent ?: t.agent.key) }
+            val model = agent?.models?.firstOrNull { it.id == m.model }
+            update(t.id) {
+                it.copy(
+                    agent = agent?.let { a -> dev.trek.mobile.proto.AgentRef(a.key, a.name, a.logo) } ?: it.agent,
+                    model = m.model ?: it.model,
+                    model_label = model?.label ?: it.model_label,
+                    effort = m.effort ?: it.effort,
+                    effort_label = m.effort?.let { e -> dev.trek.mobile.proto.effortLabel(e) } ?: it.effort_label,
+                    access = m.access ?: it.access,
+                    plan = m.plan ?: it.plan,
+                )
+            }
+            ack(t.id)
+        }
+        else -> throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+    }
+
+    private fun ack(threadId: String?) = ServerMessage.Ack(null, threadId, null, JsonObject(emptyMap()))
+
+    private fun newThread(m: ClientMessage.NewThread): ServerMessage {
+        val id = "t-new-${++made}"
+        val agent = data.agents.firstOrNull { it.key == m.agent } ?: data.agents[0]
+        val model = m.model ?: agent.default_model
+        val now = System.currentTimeMillis()
+        val title = m.text.lineSequence().first().trim().let { if (it.length > 60) it.take(57).trimEnd() + "…" else it }
+        val t = ThreadSummary(
+            id = id, title = title, project = data.ref(m.projectId), agent = data.agentRef(agent.key), model = model,
+            model_label = data.modelLabel(agent.key, model), run_state = "working", section = "working",
+            branch = data.projects.firstOrNull { it.id == m.projectId }?.branch, worktree = m.worktree,
+            activity = "Thinking", working_since = now, updated_at = now, effort = "high", effort_label = "High",
+            access = "auto-accept-edits",
+        )
+        data.threads.add(0, t)
+        deliver(ServerMessage.Thread(t))
+        append(id, data.user(m.text, now))
+        respond(id, m.text)
+        return ack(id)
+    }
+
+    private fun answerRequest(m: ClientMessage.Answer): ServerMessage {
+        val list = data.items[m.threadId] ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+        val item = list.firstOrNull { it.isPendingRequest && it.request_id == m.requestId }
+            ?: throw RequestFailed("That request was already answered.", "conflict")
+        var allowed = true
+        val answered = when (val r = m.response) {
+            is AnswerResponse.Approval -> {
+                allowed = r.decision != "deny"
+                item.copy(state = when (r.decision) { "allow_for_session" -> "allowed_for_session"; "deny" -> "denied"; else -> "allowed" })
+            }
+            is AnswerResponse.Questions -> item.copy(state = "answered", answers = r.answers)
+            is AnswerResponse.Plan -> {
+                allowed = r.approve
+                item.copy(state = if (r.approve) "approved" else "rejected")
+            }
+        }
+        replace(m.threadId, answered)
+        val tid = m.threadId
+        // A sub-agent answered: its parent no longer waits on the user.
+        data.threads.firstOrNull { it.id == tid }?.parent_id?.let { parent ->
+            update(parent) { p ->
+                p.copy(
+                    needs = null, needs_thread = null, section = "working",
+                    sub_agents = p.sub_agents?.map { if (it.thread_id == tid) it.copy(state = "running") else it },
+                )
+            }
+            data.items[parent].orEmpty().firstOrNull { it.sub_agent?.thread_id == tid }?.let { row ->
+                replace(parent, row.copy(status = "running", sub_agent = row.sub_agent?.copy(state = "running", detail = "Running cargo bench")))
+            }
+        }
+        working(tid, if (allowed) "Running" else "Thinking")
+        when {
+            item.kind == "approval" && allowed -> {
+                val run = data.tool("command", "Run", item.detail.orEmpty(), "running")
+                append(tid, run)
+                if (tid == "t-profile-bench") later(tid, 2_200) {
+                    replace(tid, run.copy(status = "done", output = "transcript_scroll/3000  time: [11.8 ms 12.1 ms 12.5 ms]"))
+                    finish(tid, "Scrolling 3,000 items takes **12.1 ms** a frame, over the 8.3 ms a 120 Hz screen allows. Most of it is text layout in `thread_view.rs`.", 41)
+                } else later(tid, 2_200) {
+                    replace(tid, run.copy(status = "done", output = "Applying 0042_add_streak_days… done\n42 applied\n0 pending"))
+                    finish(tid, "Migration **0042** is applied. `streak_days` is filled for all 18,204 users, and the user model reads it:\n\n- `User::streak_days` is an `i32`, 0 for a user with no activity\n- 3 new tests cover a gap, a first day and today\n\nNothing else in the database changed.", 214)
+                }
+            }
+            item.kind == "question" -> {
+                val picked = (m.response as AnswerResponse.Questions).answers.firstOrNull()?.answer.orEmpty()
+                respond(tid, picked.ifEmpty { "your answer" }, after = "Going with **$picked**.")
+            }
+            item.kind == "plan" && allowed -> respond(tid, "the plan", after = "Starting on step 1: `SettingsV2` with its two groups.")
+            else -> later(tid, 1_200) {
+                finish(tid, "Understood — I won't do that. I'll stop here; tell me how you'd like to go on.", 4)
+            }
+        }
+        return ack(tid)
+    }
+
+    /** A short turn: a thought, a look around, then an answer. */
+    private fun respond(tid: String, text: String, after: String? = null) {
+        later(tid, 1_000) {
+            append(tid, data.reasoning("The user wants: ${text.take(80)}. Let me look at the relevant code first."))
+            update(tid) { it.copy(activity = "Reading files") }
+        }
+        later(tid, 2_000) {
+            val word = text.split(' ').firstOrNull { it.length > 3 }?.trim('.', ',', '?', '!') ?: "todo"
+            append(tid, data.tool("search", "Search", "\"$word\" in src/"))
+            append(tid, data.tool("read", "Read", "src/lib.rs"))
+        }
+        later(tid, 3_600) {
+            val reply = (after?.let { "$it\n\n" } ?: "") +
+                "I've read through `src/lib.rs` and the change is small:\n\n- Keep the public API as it is\n- Move the check into the helper\n- Add a test for the edge case\n\nI'll make the edit now and run the tests."
+            finish(tid, reply, 4)
+        }
+    }
+
+    private fun finish(tid: String, text: String, took: Int) {
+        append(tid, data.assistant(text))
+        append(tid, data.turnEnd(took, System.currentTimeMillis()))
+        turns.remove(tid)
+        update(tid) {
+            it.copy(
+                run_state = "idle", activity = null, working_since = null, needs = null, unseen = true,
+                section = if (it.section == "working") "inbox" else it.section,
+            )
+        }
+    }
+
+    private fun working(tid: String, activity: String) {
+        update(tid) {
+            it.copy(
+                run_state = "working", needs = null, activity = activity, working_since = System.currentTimeMillis(),
+                section = if (it.pinned) "pinned" else "working",
+            )
+        }
+    }
+
+    /** Runs `step` on the demo's lock after `ms`, unless the thread's turn is stopped first. */
+    private fun later(tid: String, ms: Long, step: () -> Unit) {
+        val job = scope.launch {
+            delay(ms)
+            synchronized(lock) { if (started) step() }
+        }
+        turns.getOrPut(tid) { mutableListOf() }.add(job)
+    }
+
+    private fun thread(id: String): ThreadSummary? = data.threads.firstOrNull { it.id == id }
+
+    private fun seqOf(tid: String): Long = data.items[tid].orEmpty().maxOfOrNull { it.seq } ?: 0
+
+    private fun append(tid: String, item: Item) {
+        val placed = item.copy(seq = data.nextSeq())
+        data.items.getOrPut(tid) { mutableListOf() }.add(placed)
+        deliver(ServerMessage.ItemUpdate(tid, placed))
+        update(tid) { it.copy(updated_at = System.currentTimeMillis()) }
+    }
+
+    /** A changed item keeps its place and id, with a newer seq. */
+    private fun replace(tid: String, item: Item) {
+        val list = data.items[tid] ?: return
+        val i = list.indexOfFirst { it.id == item.id }
+        if (i < 0) return
+        val placed = item.copy(seq = data.nextSeq())
+        list[i] = placed
+        deliver(ServerMessage.ItemUpdate(tid, placed))
+    }
+
+    private fun update(tid: String, change: (ThreadSummary) -> ThreadSummary) {
+        val i = data.threads.indexOfFirst { it.id == tid }
+        if (i < 0) return
+        data.threads[i] = change(data.threads[i])
+        deliver(ServerMessage.Thread(data.threads[i]))
+    }
+
+    private fun deliver(m: ServerMessage) = listener.onMessage(m)
+
+    companion object {
+        const val ID = "demo-mac"
+        const val NAME = "Sam’s MacBook Pro"
+        const val ADDRESS = "demo"
+        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents")
+    }
+}

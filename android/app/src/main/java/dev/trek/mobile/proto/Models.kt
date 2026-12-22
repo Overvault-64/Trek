@@ -67,6 +67,13 @@ data class ThreadSummary(
     val effort_label: String? = null,
     /** Follow-ups held for after the running turn, in order (feature `queue_action`). */
     val queued: List<Queued> = emptyList(),
+    /** How full its context window is, and what it costs: sent once the thread has been opened. */
+    val context: ContextUse? = null,
+    val cost: Cost? = null,
+    /** supervised · auto-accept-edits · auto · full-access; null reads as auto-accept-edits. */
+    val access: String? = null,
+    /** Plan mode: the agent plans before it changes anything. */
+    val plan: Boolean = false,
 ) {
     val runState: RunState get() = RunState.of(run_state)
     val sectionKind: Section get() = Section.of(section)
@@ -84,6 +91,20 @@ data class ThreadSummary(
     /** Working, or waiting on what it started: the Mac counts both as at work. */
     val atWork: Boolean get() = runState == RunState.WORKING || waitsInBackground
 }
+
+@Serializable
+data class ContextUse(val used: Long = 0, val window: Long = 0, val percent: Int = 0)
+
+/** What a thread costs: `billing` plan · metered · local; `label` is the figure ("≈ $1.84 at API prices"). */
+@Serializable
+data class Cost(
+    val label: String = "",
+    val billing: String? = null,
+    val plan: String? = null,
+    val detail: String? = null,
+    val cached: String? = null,
+    val cached_detail: String? = null,
+)
 
 enum class RunState {
     IDLE, WORKING, NEEDS_YOU, FAILED;
@@ -127,7 +148,7 @@ data class ProjectSummary(
 )
 
 @Serializable
-data class ModelOption(val id: String, val label: String = "")
+data class ModelOption(val id: String, val label: String = "", val efforts: List<String> = emptyList())
 
 @Serializable
 data class AgentOption(
@@ -207,10 +228,21 @@ data class Item(
     val files: List<ChangedFile>? = null,
     // card
     val card: JsonObject? = null,
+    /** A tool call that sent out a sub-agent: shown as a row of its own, never folded with steps. */
+    val sub_agent: SubAgentLink? = null,
 ) {
     val isPendingRequest: Boolean
         get() = (kind == "approval" || kind == "question" || kind == "plan") && state == "pending"
 }
+
+@Serializable
+data class SubAgentLink(
+    val agent: AgentRef? = null,
+    val label: String = "",
+    val detail: String? = null,
+    val state: String = "running",
+    val thread_id: String? = null,
+)
 
 /** What the Mac knows how to answer: approval, questions or plan. */
 sealed interface AnswerResponse {
@@ -218,4 +250,29 @@ sealed interface AnswerResponse {
     data class Approval(val decision: String, val read: Boolean) : AnswerResponse
     data class Questions(val answers: List<QA>) : AnswerResponse
     data class Plan(val approve: Boolean, val feedback: String?) : AnswerResponse
+}
+
+/**
+ * Other models to ask before the agent answers: `with` as "agent/model/effort", `style` advise,
+ * discuss or arena, then the agent implements or reports. Kept on the phone until the next send.
+ */
+data class Consult(val with: List<String> = emptyList(), val style: String = "advise", val implement: Boolean = true)
+
+/** The four ways a thread may act on its own, quietest first. */
+enum class Access(val wire: String, val label: String, val short: String, val help: String) {
+    Supervised("supervised", "Supervised", "Supervised", "Asks before every edit and command"),
+    AcceptEdits("auto-accept-edits", "Auto-accept edits", "Accept edits", "Applies file edits; asks before commands"),
+    Auto("auto", "Auto", "Auto", "Works on its own; checks before risky actions"),
+    Full("full-access", "Full access", "Full access", "No prompts and no sandbox");
+
+    companion object {
+        /** No value reads as auto-accept edits, as on the computer. */
+        fun of(wire: String?): Access = entries.firstOrNull { it.wire == wire } ?: AcceptEdits
+    }
+}
+
+/** An effort in words: "Low", "Medium", "High", "Extra high". */
+fun effortLabel(effort: String): String = when (effort) {
+    "xhigh" -> "Extra high"
+    else -> effort.replaceFirstChar { it.uppercase() }
 }

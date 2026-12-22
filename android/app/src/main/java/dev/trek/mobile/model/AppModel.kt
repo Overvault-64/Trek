@@ -5,9 +5,14 @@ import dev.trek.mobile.net.CertificatePin
 import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.Fingerprint
 import dev.trek.mobile.net.PairingLink
+import dev.trek.mobile.demo.DemoHost
+import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
 import dev.trek.mobile.proto.AgentOption
+import dev.trek.mobile.proto.AgentRef
+import dev.trek.mobile.proto.Consult
+import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.ProjectSummary
 import dev.trek.mobile.proto.RunState
@@ -86,8 +91,12 @@ data class UiState(
     val threads: List<HostThread> = emptyList(),
     val projects: Map<String, List<ProjectSummary>> = emptyMap(),
     val agents: Map<String, List<AgentOption>> = emptyMap(),
+    /** Computers that let a thread run with full access. */
+    val fullAccess: Set<String> = emptySet(),
     val pairing: PairingUi? = null,
     val loaded: Boolean = false,
+    /** The demo's pretend computer is the one shown: no computer is paired. */
+    val demo: Boolean = false,
     /** Rows the list leaves out, by key: sub-agents' threads, threads opened from elsewhere. */
     val unlisted: Map<String, HostThread> = emptyMap(),
 )
@@ -102,11 +111,13 @@ class AppModel(
     private val scope: CoroutineScope,
     private val appVersion: String,
     private val deviceName: () -> String,
+    /** Whether the demo was left on when the app last ran. */
+    private val demoFlag: DemoFlag = DemoFlag.InMemory(),
 ) {
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
-    private val connections = java.util.concurrent.ConcurrentHashMap<String, TrekConnection>()
+    private val connections = java.util.concurrent.ConcurrentHashMap<String, HostLink>()
     private var pairingConnection: TrekConnection? = null
 
     /** Hooks other parts of the app (notifications, the thread screen) listen on. */
@@ -234,11 +245,11 @@ class AppModel(
      * Sends a message to a thread: `mode` steer (into the running turn) or queue (after it), null
      * on an idle thread. Null when the computer took it, else its words.
      */
-    suspend fun send(key: String, text: String, mode: String?): String? {
+    suspend fun send(key: String, text: String, mode: String?, consult: Consult? = null): String? {
         val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
         val conn = connections[hostId] ?: return "That computer isn't paired any more."
         return try {
-            conn.request(ClientMessage.Send(threadId, text, mode), timeoutMs = 60_000)
+            conn.request(ClientMessage.Send(threadId, text, mode, consult), timeoutMs = 60_000)
             null
         } catch (e: RequestFailed) {
             "${e.message} What you typed stays here."
@@ -250,9 +261,9 @@ class AppModel(
      * words go back in the draft, ahead of anything typed since (as on the iPhone), and the notice
      * says why. `done` gets the refusal, or null.
      */
-    fun sendLater(key: String, text: String, mode: String?, done: (String?) -> Unit) {
+    fun sendLater(key: String, text: String, mode: String?, consult: Consult? = null, done: (String?) -> Unit) {
         scope.launch {
-            val failed = send(key, text, mode)
+            val failed = send(key, text, mode, consult)
             // On the main thread, in step with the typing it merges with.
             withContext(Dispatchers.Main) {
                 if (failed != null) {
@@ -263,6 +274,75 @@ class AppModel(
                 done(failed)
             }
         }
+    }
+
+    /**
+     * Changes a thread's agent, model, effort, access or plan mode. The row shows it at once; if
+     * the computer refuses, it goes back as it was and the notice says why.
+     */
+    fun setPrefs(key: String, prefs: ClientMessage.SetPrefs) {
+        val (hostId, threadId) = split(key) ?: return
+        val conn = connections[hostId] ?: return
+        val before = row(key)?.thread ?: return
+        val agents = _ui.value.agents[hostId].orEmpty()
+        val agent = agents.firstOrNull { it.key == (prefs.agent ?: before.agent.key) }
+        val model = prefs.model?.let { id -> agent?.models?.firstOrNull { it.id == id } }
+        val after = before.copy(
+            agent = agent?.let { AgentRef(it.key, it.name, it.logo) } ?: before.agent,
+            model = prefs.model ?: before.model,
+            model_label = if (prefs.model != null) model?.label?.ifEmpty { null } ?: prefs.model else before.model_label,
+            effort = prefs.effort ?: before.effort,
+            effort_label = prefs.effort?.let(::effortLabel) ?: before.effort_label,
+            access = prefs.access ?: before.access,
+            plan = prefs.plan ?: before.plan,
+        )
+        patchRow(key) { after }
+        scope.launch {
+            try {
+                conn.request(prefs.copy(threadId = threadId), timeoutMs = 30_000)
+            } catch (e: RequestFailed) {
+                // Back as it was, unless the computer has sent a newer row since.
+                patchRow(key) { if (it == after) before else it }
+                notice(e.message ?: "The computer didn't take that.")
+            }
+        }
+    }
+
+    private fun patchRow(key: String, change: (ThreadSummary) -> ThreadSummary) = _ui.update { s ->
+        s.copy(
+            threads = s.threads.map { if (it.key == key) it.copy(thread = change(it.thread)) else it },
+            unlisted = s.unlisted[key]?.let { s.unlisted + (key to it.copy(thread = change(it.thread))) } ?: s.unlisted,
+        )
+    }
+
+    /**
+     * The computer the tabs read from (Basecamp, Notes, Usage): the first one connected, else the
+     * first paired.
+     */
+    fun mainHost(): String? = _ui.value.hosts.let { hs -> (hs.firstOrNull { it.state is ConnectionState.Connected } ?: hs.firstOrNull())?.hostId }
+
+    /** Asks a computer for something a screen reads itself. Throws [RequestFailed] with its words. */
+    suspend fun ask(hostId: String, message: ClientMessage, timeoutMs: Long = 30_000): ServerMessage.Reply {
+        val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+        return conn.request(message, timeoutMs) as? ServerMessage.Reply
+            ?: throw RequestFailed("The computer answered something else. Update Trek on it.")
+    }
+
+    /** A note's words left unsaved as its screen went: saved from the app's own scope. */
+    fun saveNoteLater(hostId: String, noteId: String, body: String, modified: Long) {
+        scope.launch {
+            try {
+                ask(hostId, ClientMessage.SaveNote(noteId, body, modified))
+            } catch (e: RequestFailed) {
+                notice(e.message ?: "Couldn't save the note.")
+            }
+        }
+    }
+
+    /** A thread found outside the list (a search hit): its row is kept so its screen can open. */
+    fun keepRow(hostId: String, thread: ThreadSummary) {
+        val row = HostThread(hostId, thread)
+        if (_ui.value.threads.none { it.key == row.key }) _ui.update { it.copy(unlisted = it.unlisted + (row.key to row)) }
     }
 
     /** Stops the thread's running turn. Null when the computer took it, else its words. */
@@ -362,9 +442,55 @@ class AppModel(
         val pairings = store.all()
         _ui.update { s -> s.copy(hosts = pairings.map { it.toUi(ConnectionState.Stopped) }, loaded = true) }
         for (p in pairings) connect(p)
+        if (pairings.isEmpty() && demoFlag.on) startDemo() else if (pairings.isNotEmpty()) demoFlag.on = false
     }
 
-    fun connection(hostId: String): TrekConnection? = connections[hostId]
+    fun connection(hostId: String): HostLink? = connections[hostId]
+
+    // The demo
+
+    /**
+     * Shows the demo: a pretend computer with invented threads, as on the iPhone. It stays on
+     * across launches until a computer is paired or the user leaves it.
+     */
+    fun startDemo() {
+        if (connections.containsKey(DemoHost.ID)) return
+        demoFlag.on = true
+        val hostId = DemoHost.ID
+        lateinit var link: DemoHost
+        fun current() = connections[hostId] === link
+        link = DemoHost(scope, object : TrekConnection.Listener {
+            override fun onState(state: ConnectionState) {
+                if (current()) setHost(hostId) { it.copy(state = state) }
+            }
+            override fun onWelcome(host: HostInfo, address: String, routes: List<String>, features: List<String>) {
+                if (!current()) return
+                setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
+                resubscribe(hostId)
+                loadSettings(hostId)
+            }
+            override fun onMessage(message: ServerMessage) {
+                if (current()) received(hostId, message)
+            }
+        })
+        connections[hostId] = link
+        _ui.update { s ->
+            s.copy(
+                hosts = s.hosts.filter { it.hostId != hostId } +
+                    HostUi(hostId, DemoHost.NAME, ConnectionState.Searching("Connecting…"), Transport.Plain, DemoHost.ADDRESS),
+                demo = true,
+            )
+        }
+        link.start()
+    }
+
+    /** Leaves the demo: its computer and threads go. */
+    fun endDemo() {
+        demoFlag.on = false
+        if (connections[DemoHost.ID] == null && !_ui.value.demo) return
+        forget(DemoHost.ID)
+        _ui.update { it.copy(demo = false) }
+    }
 
     /** Back in front or the network changed: every connection checks itself. */
     fun wake() {
@@ -435,6 +561,7 @@ class AppModel(
                     threads = s.threads.filter { it.hostId != hostId } + rows(hostId, m.threads),
                     projects = s.projects + (hostId to m.projects),
                     agents = s.agents + (hostId to m.agents),
+                    fullAccess = if (m.fullAccess) s.fullAccess + hostId else s.fullAccess - hostId,
                     unlisted = s.unlisted.filterKeys { !it.startsWith("$hostId:") } +
                         m.unlisted.map { HostThread(hostId, it) }.associateBy { it.key },
                 )
@@ -589,6 +716,8 @@ class AppModel(
             )
         }
         connect(pairing)
+        // A real computer replaces the demo's pretend one.
+        endDemo()
     }
 
     /** Look for a computer afresh, after "Identity changed" (which waking doesn't retry). */
@@ -610,6 +739,11 @@ class AppModel(
 
     /** Forget a computer: its pairing, its connection and its threads. The others keep running. */
     fun unpair(hostId: String) {
+        if (hostId == DemoHost.ID) return endDemo()
+        forget(hostId)
+    }
+
+    private fun forget(hostId: String) {
         connections.remove(hostId)?.stop()
         store.remove(hostId)
         _ui.update { s ->

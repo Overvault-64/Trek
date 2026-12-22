@@ -124,7 +124,7 @@ class TrekConnection(
     private val listener: Listener,
     private val timings: Timings = Timings(),
     private val name: () -> String = { "your computer" },
-) {
+) : HostLink {
     sealed interface Auth {
         data class Pair(val code: String, val deviceId: String, val deviceName: String) : Auth
         data class Hello(val deviceId: String, val token: String) : Auth
@@ -169,7 +169,11 @@ class TrekConnection(
 
     private var starts = 0
 
-    fun start() = scope.launch {
+    override fun start() {
+        scope.launch { begin() }
+    }
+
+    private fun CoroutineScope.begin() {
         stopped = false
         attempt = 0
         starts++
@@ -191,15 +195,21 @@ class TrekConnection(
         search()
     }
 
-    fun stop() = scope.launch {
-        stopped = true
-        teardown()
-        setState(ConnectionState.Stopped)
+    override fun stop() {
+        scope.launch {
+            stopped = true
+            teardown()
+            setState(ConnectionState.Stopped)
+        }
     }
 
     /** Back in front, or the network changed: check a live connection at once, or look again now. */
-    fun wake() = scope.launch {
-        if (stopped) return@launch
+    override fun wake() {
+        scope.launch { rouse() }
+    }
+
+    private fun rouse() {
+        if (stopped) return
         val link = live
         if (link != null && authenticated) {
             probe(link)
@@ -210,7 +220,7 @@ class TrekConnection(
     }
 
     /** Sends without waiting for a reply. False when there's no connection. */
-    fun send(message: ClientMessage): Boolean {
+    override fun send(message: ClientMessage): Boolean {
         val link = live ?: return false
         if (!authenticated) return false
         return link.socket.send(message.encode(null))
@@ -220,7 +230,7 @@ class TrekConnection(
      * Sends with an `id` and waits for the reply that names it (`re`). Fails with the computer's
      * own words on an `error`, or "<name> didn't answer." after `timeoutMs`. Never sent again by itself.
      */
-    suspend fun request(message: ClientMessage, timeoutMs: Long = 60_000): ServerMessage {
+    override suspend fun request(message: ClientMessage, timeoutMs: Long): ServerMessage {
         val id = "a${nextId.getAndIncrement()}"
         val reply = CompletableDeferred<ServerMessage>()
         val sent = kotlinx.coroutines.withContext(serial) {

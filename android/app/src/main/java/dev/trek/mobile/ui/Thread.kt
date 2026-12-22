@@ -75,7 +75,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.Block
 import dev.trek.mobile.model.ThreadUi
+import dev.trek.mobile.proto.Consult
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.ui.theme.Trek
 
@@ -127,6 +129,10 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
     }
     val armKey = pending.map { (p, owner, _) -> owner to p.id }
     val items = state.store.items.filter { !it.isPendingRequest }
+    // The agent's steps fold into one row per run, as on the iPhone.
+    val blocks = remember(items) { Block.build(items) }
+    // A run the reader opened or closed stays so; otherwise only the last one opens, while it works.
+    var toggled by remember(key) { mutableStateOf(mapOf<String, Boolean>()) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     // Following the end: true until the reader scrolls away from the bottom, again once they're back.
@@ -138,7 +144,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
     suspend fun toEnd() {
         // The store's count too: the list may not have laid the newest items out yet.
         val now = model.thread(key).value.store
-        val n = maxOf(list.layoutInfo.totalItemsCount, now.items.count { !it.isPendingRequest } + if (now.more) 1 else 0)
+        val n = maxOf(list.layoutInfo.totalItemsCount, Block.build(now.items).size + if (now.more) 1 else 0)
         if (n > 0) list.scrollToItem(n - 1, 1_000_000)
     }
     LaunchedEffect(list) {
@@ -163,7 +169,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
                 val now = model.thread(key).value
                 if (top && now.store.more && !now.loadingEarlier) {
                     val first = now.store.items.firstOrNull { !it.isPendingRequest }?.id ?: return@collect
-                    val at = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == first }?.offset ?: 0
+                    val at = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == blockOf(blocks, first) }?.offset ?: 0
                     if (model.loadEarlier(key)) anchor = first to at
                 }
             }
@@ -173,11 +179,13 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
         val (id, at) = anchor ?: return@LaunchedEffect
         if (state.loadingEarlier) return@LaunchedEffect
         anchor = null
-        val i = items.indexOfFirst { it.id == id }
+        // An earlier page can join the anchor's run of steps: the run is found by what it holds.
+        val held = blockOf(blocks, id) ?: return@LaunchedEffect
+        val i = blocks.indexOfFirst { it.id == held }
         if (i <= 0) return@LaunchedEffect
         val index = i + if (state.store.more) 1 else 0
         list.scrollToItem(index)
-        val now = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.offset ?: return@LaunchedEffect
+        val now = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == held }?.offset ?: return@LaunchedEffect
         list.scrollBy((now - at).toFloat())
     }
 
@@ -186,6 +194,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
     var text by remember(key) { mutableStateOf(model.draft(key)) }
     var picked by remember(key) { mutableStateOf<String?>(null) }
     var busy by remember(key) { mutableStateOf(false) }
+    // Who to consult with the next message: kept on the phone, cleared once it goes.
+    var consult by remember(key) { mutableStateOf(Consult()) }
     val mode = ComposerRules.mode(working, picked, host?.followUp)
 
     val c = Trek.colors
@@ -208,7 +218,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
                         Modifier.fillMaxSize().testTag("transcript"), state = list,
                         contentPadding = PaddingValues(
                             start = 20.dp, end = 20.dp, bottom = 16.dp,
-                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 12.dp,
+                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 12.dp +
+                                if (row?.thread?.context != null || row?.thread?.cost != null) 42.dp else 0.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
@@ -227,7 +238,20 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
                                 )
                             }
                         }
-                        items(items, key = { it.id }) { TranscriptItem(it) }
+                        val lastRun = blocks.lastOrNull { it is Block.Steps }?.id
+                        items(blocks, key = { it.id }) { b ->
+                            when (b) {
+                                is Block.Steps -> StepsRow(
+                                    b, open = toggled[b.id] ?: (working && b.id == lastRun),
+                                    onToggle = { toggled = toggled + (b.id to !(toggled[b.id] ?: (working && b.id == lastRun))) },
+                                )
+                                is Block.One -> when {
+                                    b.item.sub_agent != null -> SubAgentRow(b.item)
+                                    b.item.kind == "changes" -> ChangesCard(b.item.files.orEmpty(), row?.thread?.project?.takeIf { !it.isNone }?.name)
+                                    else -> TranscriptItem(b.item)
+                                }
+                            }
+                        }
                     }
                 }
                 if (ready && !following && list.canScrollForward) {
@@ -270,6 +294,16 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
                     }
                 }
                 QueuedStrip(row?.thread?.queued.orEmpty())
+                val agents = ui.agents[row?.hostId].orEmpty()
+                val canConsult = host?.features?.contains("consult") == true
+                if (canConsult) ConsultLine(agents, consult) { consult = consult.copy(with = emptyList()) }
+                row?.let { r ->
+                    ThreadChips(
+                        r.thread, agents, fullAccessAllowed = r.hostId in ui.fullAccess, canConsult = canConsult,
+                        consult = consult, onConsult = { consult = it },
+                        onPrefs = { model.setPrefs(key, it) }, onNotice = model::notice,
+                    )
+                }
                 Composer(
                     text = text,
                     onText = { text = it; model.keepDraft(key, it) },
@@ -286,8 +320,9 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
                         following = true
                         // Sent from the app's own scope: a message that doesn't go comes back in
                         // the draft, ahead of anything typed since, even if this screen went.
-                        model.sendLater(key, words, mode) { failed ->
-                            if (failed != null) text = model.draft(key)
+                        val asking = consult.takeIf { it.with.isNotEmpty() && host?.features?.contains("consult") == true }
+                        model.sendLater(key, words, mode, asking) { failed ->
+                            if (failed != null) text = model.draft(key) else if (asking != null && consult == asking) consult = Consult()
                             scope.launch {
                                 // The button turns to Stop as the turn runs: a quick second tap
                                 // on Send mustn't stop it.
@@ -307,23 +342,34 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
             }
         }
         val t = row?.thread
-        TopGround(under = under, title = null, showTitle = false, leading = {
+        TopGround(under = under, title = null, showTitle = false, below = if (t?.context != null || t?.cost != null) 40.dp else 0.dp, leading = {
             GlassCircle(R.drawable.lucide_chevron_left, "Back", onBack, Modifier.testTag("back"))
             Column(Modifier.padding(start = 4.dp, end = 64.dp)) {
                 Text(
                     t?.title?.ifEmpty { "New thread" } ?: "Thread", style = TrekType.headline, color = c.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
                 )
-                val sub = listOfNotNull(t?.project?.takeIf { !it.isNone }?.name?.ifEmpty { null }, t?.branch, t?.model_label).joinToString(" · ")
+                val sub = when {
+                    t?.parent_id != null -> listOfNotNull("Sub-agent", t.model_label).joinToString(" · ")
+                    else -> listOfNotNull(t?.project?.takeIf { !it.isNone }?.name?.ifEmpty { null }, t?.branch).joinToString(" · ")
+                }
                 if (sub.isNotEmpty()) Text(sub, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         })
+        // How full the context is and what it costs, under the bar.
+        var costOpen by remember(key) { mutableStateOf(false) }
+        ContextPill(
+            t?.context, t?.cost, onClick = { costOpen = true },
+            Modifier.align(Alignment.TopCenter)
+                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 6.dp),
+        )
+        if (costOpen) ContextSheet(t?.context, t?.cost, onDismiss = { costOpen = false })
         Toasts(snack)
     }
 }
 
 /** The composer's height and the space over it, which the requests leave room for. */
-private val ComposerRoom = 44.dp + 24.dp
+private val ComposerRoom = 44.dp + 24.dp + 36.dp
 
 /** Back to the newest message, once the reader has scrolled up: a small round button, as on the iPhone. */
 @Composable
@@ -422,3 +468,11 @@ private fun Modifier.fadeEdges(top: Boolean, bottom: Boolean, fade: Dp = 24.dp):
                 blendMode = BlendMode.DstIn,
             )
         }
+
+/** The id of the block that holds an item: its own, or its run of steps. */
+private fun blockOf(blocks: List<Block>, itemId: String): String? = blocks.firstOrNull { b ->
+    when (b) {
+        is Block.One -> b.item.id == itemId
+        is Block.Steps -> b.items.any { it.id == itemId }
+    }
+}?.id

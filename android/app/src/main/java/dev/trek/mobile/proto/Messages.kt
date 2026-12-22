@@ -71,12 +71,41 @@ sealed interface ClientMessage {
         }
     }
 
-    /** `mode`: steer (into the running turn) or queue (after it); null takes the Mac's setting. */
-    data class Send(val threadId: String, val text: String, val mode: String?) : ClientMessage {
+    /**
+     * `mode`: steer (into the running turn) or queue (after it); null takes the Mac's setting.
+     * `consult`: other models to ask first (feature `consult`).
+     */
+    data class Send(val threadId: String, val text: String, val mode: String?, val consult: Consult? = null) : ClientMessage {
         override fun encode(id: String?) = obj("send", id) {
             put("thread_id", threadId)
             put("text", text)
             mode?.let { put("mode", it) }
+            consult?.takeIf { it.with.isNotEmpty() }?.let { c ->
+                put("consult", buildJsonObject {
+                    put("with", buildJsonArray { c.with.forEach { add(JsonPrimitive(it)) } })
+                    put("style", c.style)
+                    put("then", if (c.implement) "implement" else "report")
+                })
+            }
+        }
+    }
+
+    /** A thread's agent, model, effort, access or plan mode; only what's set changes. */
+    data class SetPrefs(
+        val threadId: String,
+        val agent: String? = null,
+        val model: String? = null,
+        val effort: String? = null,
+        val access: String? = null,
+        val plan: Boolean? = null,
+    ) : ClientMessage {
+        override fun encode(id: String?) = obj("set_prefs", id) {
+            put("thread_id", threadId)
+            agent?.let { put("agent", it) }
+            model?.let { put("model", it) }
+            effort?.let { put("effort", it) }
+            access?.let { put("access", it) }
+            plan?.let { put("plan", it) }
         }
     }
 
@@ -129,6 +158,49 @@ sealed interface ClientMessage {
         override fun encode(id: String?) = obj("mark_seen", null) { put("thread_id", threadId) }
     }
 
+    /** The computer's Usage card. */
+    data object Usage : ClientMessage {
+        override fun encode(id: String?) = obj("usage", id) {}
+    }
+
+    /** Threads and messages that match, as the computer's sidebar search finds them (feature `search`). */
+    data class Search(val query: String, val limit: Int = 50) : ClientMessage {
+        override fun encode(id: String?) = obj("search", id) {
+            put("query", query)
+            put("limit", limit)
+        }
+    }
+
+    /** Basecamp for `range`: today, week or all. */
+    data class Basecamp(val range: String) : ClientMessage {
+        override fun encode(id: String?) = obj("basecamp", id) { put("range", range) }
+    }
+
+    data object Notes : ClientMessage {
+        override fun encode(id: String?) = obj("notes", id) {}
+    }
+
+    data class GetNote(val noteId: String) : ClientMessage {
+        override fun encode(id: String?) = obj("note", id) { put("note_id", noteId) }
+    }
+
+    data class CreateNote(val body: String) : ClientMessage {
+        override fun encode(id: String?) = obj("create_note", id) { put("body", body) }
+    }
+
+    /** `modified`: when the copy edited was read; the computer refuses if it changed since. Null writes it regardless. */
+    data class SaveNote(val noteId: String, val body: String, val modified: Long?) : ClientMessage {
+        override fun encode(id: String?) = obj("save_note", id) {
+            put("note_id", noteId)
+            put("body", body)
+            modified?.let { put("modified", it) }
+        }
+    }
+
+    data class DeleteNote(val noteId: String) : ClientMessage {
+        override fun encode(id: String?) = obj("delete_note", id) { put("note_id", noteId) }
+    }
+
     data object Ping : ClientMessage {
         override fun encode(id: String?) = obj("ping", id) {}
     }
@@ -157,6 +229,8 @@ sealed interface ServerMessage {
         val projects: List<ProjectSummary>,
         val agents: List<AgentOption>,
         val unlisted: List<ThreadSummary>,
+        /** Whether the computer lets a thread run with no prompts and no sandbox. */
+        val fullAccess: Boolean = false,
     ) : ServerMessage
     data class Thread(val thread: ThreadSummary) : ServerMessage
     data class Unlisted(val thread: ThreadSummary) : ServerMessage
@@ -178,6 +252,10 @@ sealed interface ServerMessage {
         val followUp: String? = null,
     ) : ServerMessage
     data class Unknown(val type: String, override val re: String?) : ServerMessage
+    /** A reply read by the screen that asked: usage, search results, Basecamp, notes. */
+    data class Reply(val type: String, override val re: String?, val raw: JsonObject) : ServerMessage {
+        inline fun <reified T> read(): T = wireJson.decodeFromJsonElement(raw)
+    }
 
     companion object {
         /** Null when the frame isn't a JSON object with a `type`. */
@@ -189,7 +267,7 @@ sealed interface ServerMessage {
                 when (type) {
                     "paired" -> Paired(re, o.str("token")!!, o.decode("host")!!, o.strings("routes"), o.strings("features"))
                     "welcome" -> Welcome(re, o.decode("host")!!, o.strings("routes"), o.strings("features"))
-                    "snapshot" -> Snapshot(o.each("threads"), o.each("projects"), o.each("agents"), o.each("unlisted"))
+                    "snapshot" -> Snapshot(o.each("threads"), o.each("projects"), o.each("agents"), o.each("unlisted"), o.bool("full_access") ?: false)
                     "thread" -> Thread(o.decode("thread")!!)
                     "unlisted" -> Unlisted(o.decode("thread")!!)
                     "thread_removed" -> ThreadRemoved(o.str("thread_id")!!)
@@ -201,6 +279,7 @@ sealed interface ServerMessage {
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
                     "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
+                    "usage", "search_results", "basecamp", "notes", "note" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }

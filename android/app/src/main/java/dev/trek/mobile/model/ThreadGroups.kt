@@ -22,7 +22,9 @@ data class ThreadSections(
             // One row per key: the list keys its rows by them.
             val listed = threads.filter { it.thread.parent_id == null }.distinctBy { it.key }
             val newest = compareByDescending<HostThread> { it.thread.updated_at }
-            val pinned = listed.filter { it.thread.pinned || it.thread.sectionKind == Section.PINNED }
+            // The computer's section, as the iPhone reads it: a pinned thread that asks stays under
+            // Pinned, with its ember dot and words, rather than show twice.
+            val pinned = listed.filter { it.thread.sectionKind == Section.PINNED }
             val rest = listed - pinned.toSet()
             val snoozed = rest.filter { it.thread.sectionKind == Section.SNOOZED }
             val live = rest - snoozed.toSet()

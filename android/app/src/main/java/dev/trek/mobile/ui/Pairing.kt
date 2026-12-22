@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -61,7 +63,7 @@ import dev.trek.mobile.ui.theme.TrekType
 
 /** The first screen with nothing paired: what Trek is, how to pair, and the two ways to. */
 @Composable
-fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit) {
+fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit, onDemo: () -> Unit) {
     val c = Trek.colors
     Box(Modifier.fillMaxSize().background(c.window)) {
         // The trail picture across the top, fading into the ground.
@@ -100,6 +102,11 @@ fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit) {
             Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 InkButton("Scan pairing code", onScan, Modifier.fillMaxWidth().testTag("scan"), icon = R.drawable.lucide_scan_qr_code)
                 QuietButton("Enter address and code", onType, Modifier.fillMaxWidth().testTag("type-code"))
+                Text(
+                    "Explore the demo", style = TrekType.inter(15f, FontWeight.Medium), color = c.muted,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = onDemo).padding(horizontal = 12.dp, vertical = 8.dp).testTag("demo"),
+                )
             }
         }
     }

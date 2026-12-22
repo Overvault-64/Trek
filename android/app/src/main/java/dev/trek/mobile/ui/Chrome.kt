@@ -40,6 +40,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.trek.mobile.model.RowStatus
+import dev.trek.mobile.model.HostThread
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,12 +93,14 @@ fun BoxScope.TopGround(
     showTitle: Boolean,
     leading: @Composable RowScope.() -> Unit = {},
     trailing: @Composable RowScope.() -> Unit = {},
+    below: Dp = 0.dp,
 ) {
     val c = Trek.colors
     val ground by animateFloatAsState(if (under) 1f else 0f, tween(180), label = "ground")
     Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+        // [below] keeps the ground going under whatever rides just beneath the bar (the context pill).
         Box(Modifier.fillMaxWidth().graphicsLayer { alpha = ground }.background(c.window)) {
-            Spacer(Modifier.statusBarsPadding().height(BarHeight))
+            Spacer(Modifier.statusBarsPadding().height(BarHeight + below))
         }
         Box(
             Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = ground }
@@ -155,7 +163,10 @@ fun BoxScope.BottomFade(height: Dp) {
 
 enum class Tab(val label: String, val icon: Int) {
     Threads("Threads", R.drawable.lucide_messages_square),
+    Basecamp("Basecamp", R.drawable.lucide_mountain_snow),
+    Notes("Notes", R.drawable.lucide_notebook_text),
     Settings("Settings", R.drawable.lucide_settings),
+    Search("Search", R.drawable.lucide_search),
 }
 
 /**
@@ -167,19 +178,18 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
     val c = Trek.colors
     val view = LocalView.current
     Row(
-        Modifier.align(Alignment.BottomCenter)
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .padding(WindowInsets.navigationBars.asPaddingValues())
-            .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
             .height(62.dp)
-            .glass(CircleShape).padding(6.dp)
-            .testTag("tab-bar"),
+            .glass(CircleShape).padding(6.dp).testTag("tab-bar"),
     ) {
         Tab.entries.forEach { t ->
             val source = remember { MutableInteractionSource() }
             val chosen = t == tab
             Box(
                 // Each tab hugs its item, as on the iPhone; the bar wraps them, centred.
-                Modifier.width(96.dp).fillMaxHeight().clip(CircleShape)
+                Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
                     .background(if (chosen) (if (c.dark) c.window.copy(alpha = 0.85f) else c.text.copy(alpha = 0.08f)) else Color.Transparent)
                     .pressable(source, small = true)
                     .clickable(source, indication = null, role = Role.Tab) {
@@ -208,7 +218,7 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
                         }
                     }
                     Spacer(Modifier.height(2.dp))
-                    Text(t.label, style = TrekType.inter(10f, FontWeight.Medium), color = c.text, modifier = Modifier.clearAndSetSemantics {})
+                    Text(t.label, style = TrekType.inter(10f, FontWeight.Medium), color = c.text, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
                 }
             }
         }
@@ -219,37 +229,76 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
 val NewThreadRoom = 50.dp + 10.dp
 
 /**
- * The glass pill over the tab bar on the Threads tab, as on the iPhone: start a new thread, and
- * how many agents are at work.
+ * The glass pill over the tab bar on every tab, as on the iPhone: start a new thread, a hand
+ * with how many threads wait on the user (one opens it; more, a list to pick from), and how many
+ * agents are at work.
  */
 @Composable
-fun BoxScope.NewThreadPill(working: Int, onClick: () -> Unit) {
+fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, onClick: () -> Unit, onOpen: (String) -> Unit) {
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
+    var choosing by remember { mutableStateOf(false) }
     Row(
         Modifier.align(Alignment.BottomCenter)
             .padding(WindowInsets.navigationBars.asPaddingValues())
             .padding(start = 20.dp, end = 20.dp, bottom = TabBarRoom + 10.dp)
             .fillMaxWidth().height(50.dp)
-            .pressable(source)
             .glass(CircleShape)
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "New thread" }
-            .padding(horizontal = 18.dp)
-            .testTag("new-thread"),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .testTag("new-thread-pill"),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(R.drawable.lucide_plus), null, tint = c.text, modifier = Modifier.size(18.dp))
-        Text("New thread", style = TrekType.inter(17f, FontWeight.Medium), color = c.text, modifier = Modifier.weight(1f))
+        Row(
+            Modifier.weight(1f).fillMaxHeight().pressable(source)
+                .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+                .semantics(mergeDescendants = true) { contentDescription = "New thread" }
+                .padding(start = 18.dp, end = 8.dp)
+                .testTag("new-thread"),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(painterResource(R.drawable.lucide_plus), null, tint = c.text, modifier = Modifier.size(18.dp))
+            Text("New thread", style = TrekType.inter(17f, FontWeight.Medium), color = c.text, maxLines = 1)
+        }
+        if (waiting.isNotEmpty()) Box {
+            Row(
+                Modifier.fillMaxHeight().clip(CircleShape)
+                    .clickable(role = Role.Button) {
+                        if (waiting.size == 1) onOpen(waiting.first().key) else choosing = true
+                    }
+                    .semantics(mergeDescendants = true) { contentDescription = "${waiting.size} waiting on you" }
+                    .padding(horizontal = 8.dp)
+                    .testTag("waiting"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(painterResource(R.drawable.lucide_hand), null, tint = c.ember, modifier = Modifier.size(16.dp))
+                Text("${waiting.size}", style = TrekType.inter(13f, FontWeight.SemiBold), color = c.emberInk, modifier = Modifier.clearAndSetSemantics {})
+            }
+            DropdownMenu(choosing, onDismissRequest = { choosing = false }, containerColor = c.raised) {
+                Text(
+                    "Waiting on you", style = TrekType.footnote, color = c.muted,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() },
+                )
+                waiting.take(8).forEach { t ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "${t.thread.title} · ${RowStatus.label(t.thread) ?: "Needs you"}",
+                                style = TrekType.subheadline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        onClick = { choosing = false; onOpen(t.key) },
+                    )
+                }
+            }
+        }
         if (working > 0) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.semantics { contentDescription = "$working working" },
+                modifier = Modifier.padding(start = 6.dp, end = 16.dp).semantics(mergeDescendants = true) { contentDescription = "$working working" },
             ) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(c.working))
                 Text("$working working", style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, modifier = Modifier.clearAndSetSemantics {})
             }
-        }
+        } else Spacer(Modifier.width(10.dp))
     }
 }
 

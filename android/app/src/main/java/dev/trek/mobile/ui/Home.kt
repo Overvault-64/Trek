@@ -2,6 +2,8 @@ package dev.trek.mobile.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,7 +85,10 @@ private const val NEEDS_SHOWN = 4
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(ui: UiState, notices: Flow<String>, onOpen: (String) -> Unit, onRefresh: () -> Unit) {
+fun HomeScreen(
+    ui: UiState, notices: Flow<String>, onOpen: (String) -> Unit, onRefresh: () -> Unit,
+    usage: @Composable () -> Unit = {},
+) {
     val c = Trek.colors
     val sections = remember(ui.threads) { ThreadSections.of(ui.threads) }
     val scope = rememberCoroutineScope()
@@ -146,7 +151,7 @@ fun HomeScreen(ui: UiState, notices: Flow<String>, onOpen: (String) -> Unit, onR
                 }
             }
         }
-        TopGround(under = under, title = "Threads", showTitle = smallTitle)
+        TopGround(under = under, title = "Threads", showTitle = smallTitle, trailing = { usage() })
         Toasts(toasts)
     }
 }
@@ -157,9 +162,9 @@ private fun Empty() {
         Modifier.fillMaxWidth().padding(top = 120.dp, start = 32.dp, end = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(painterResource(R.drawable.lucide_message_circle), null, tint = Trek.colors.muted, modifier = Modifier.size(34.dp))
-        Text("No threads yet", style = TrekType.title3, color = Trek.colors.text)
-        Text("Start one with New thread below, or on your computer.", style = TrekType.subheadline, color = Trek.colors.muted)
+        Icon(painterResource(R.drawable.lucide_inbox), null, tint = Trek.colors.muted, modifier = Modifier.size(34.dp))
+        Text("Inbox zero", style = TrekType.title3, color = Trek.colors.text)
+        Text("Running agents and anything that needs you will show up here.", style = TrekType.subheadline, color = Trek.colors.muted)
     }
 }
 
@@ -271,7 +276,8 @@ fun ThreadRow(
     val c = Trek.colors
     val kind = rowKind(t)
     val label = RowStatus.label(t)
-    val words = if (label != null && t.runState == RunState.WORKING && t.working_since != null) {
+    // The timer only while nothing waits on the user: a reason ("Approval") wins, as on the iPhone.
+    val words = if (label != null && t.needs == null && t.runState == RunState.WORKING && t.working_since != null) {
         val now by produceState(System.currentTimeMillis(), t.working_since) {
             while (true) { delay(1000); value = System.currentTimeMillis() }
         }
@@ -340,6 +346,8 @@ private fun SubAgents(t: ThreadSummary) {
     val c = Trek.colors
     Row(
         Modifier.padding(start = 4.dp).clip(CircleShape).background(c.working.copy(alpha = 0.12f))
+            .border(0.5.dp, c.working.copy(alpha = 0.28f), CircleShape)
+            .semantics { contentDescription = "${running.size} sub-agent${if (running.size == 1) "" else "s"} at work" }
             .padding(start = 3.dp, end = 7.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

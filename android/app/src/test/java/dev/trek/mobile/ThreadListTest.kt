@@ -46,7 +46,7 @@ class ThreadListTest {
             t("failed", 20, run = "failed"),
             t("working", 30, run = "working", section = "working"),
             t("waiting", 40, subAgents = listOf(SubAgent(state = "running"))),
-            t("pinned", 5, pinned = true, run = "needs-you", needs = Needs("question", "Scope?")),
+            t("pinned", 5, pinned = true, section = "pinned", run = "needs-you", needs = Needs("question", "Scope?")),
             t("snoozed", 1, section = "snoozed"),
             t("sub", 100, parent = "working", run = "needs-you", needs = Needs("approval", "x")),
         ))
