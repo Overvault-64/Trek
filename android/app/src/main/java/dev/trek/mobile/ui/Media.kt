@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
@@ -204,6 +205,8 @@ class ThreadMedia(
     val key: String,
     val threadId: String,
     val served: Boolean,
+    /** Which files it sends: a note's computer only those kept with the notes. */
+    val sends: (path: String) -> Boolean = { true },
     /** Asks the thread's computer; a refusal throws `RequestFailed`. */
     val ask: suspend (MediaRequest) -> MediaChunk,
 ) {
@@ -288,18 +291,21 @@ fun ProvideThreadMedia(media: ThreadMedia?, content: @Composable () -> Unit) =
 /** The pictures an answer shows on a line of their own; a tap opens one full screen. */
 @Composable
 fun AnswerImages(pictures: List<MediaLink>) {
-    val media = LocalThreadMedia.current
     var open by remember { mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         pictures.forEachIndexed { i, p -> AnswerImage(p) { open = i } }
     }
-    // Opened: all of each, sharp, one page each, in the viewer a message's pictures open in.
-    open?.let { start ->
-        ImageViewer(pictures.size, start, onDismiss = { open = null }) { i ->
-            val p = pictures[i]
-            val whole = if (p.web != null) ThreadMedia.web(p.web!!, VIEW_PX) else media?.image(p.path, VIEW_PX, long = "whole")
-            whole?.image?.asAndroidBitmap()
-        }
+    open?.let { start -> PictureViewer(pictures, start) { open = null } }
+}
+
+/** Pictures full screen, all of each and sharp, in the viewer a message's pictures open in. */
+@Composable
+internal fun PictureViewer(pictures: List<MediaLink>, start: Int, onDismiss: () -> Unit) {
+    val media = LocalThreadMedia.current
+    ImageViewer(pictures.size, start, onDismiss) { i ->
+        val p = pictures[i]
+        val whole = if (p.web != null) ThreadMedia.web(p.web!!, VIEW_PX) else media?.image(p.path, VIEW_PX, long = "whole")
+        whole?.image?.asAndroidBitmap()
     }
 }
 
@@ -309,17 +315,17 @@ private const val THUMB_PX = 1024
 /** What the viewer asks for: as sharp as a phone's screen. */
 private const val VIEW_PX = 2048
 
-/** One picture of an answer, in its own proportions, no taller than 360; of a long one its top,
+/** One picture of an answer (or a note), in its own proportions, no taller than [tallest]; of a long one its top,
  *  fading out where it's cut. */
 @Composable
-private fun AnswerImage(picture: MediaLink, onOpen: () -> Unit) {
+internal fun AnswerImage(picture: MediaLink, tallest: Dp = 360.dp, onOpen: () -> Unit) {
     val c = Trek.colors
     val media = LocalThreadMedia.current
     val path = picture.web ?: picture.path
     var loaded by remember(path) { mutableStateOf(media?.cached(path, THUMB_PX)) }
     var failed by remember(path) { mutableStateOf(false) }
     // A picture on the web comes from there; a file from the computer, when it sends them.
-    val reachable = picture.web != null || media?.served == true
+    val reachable = picture.web != null || media?.served == true && media.sends(path)
     LaunchedEffect(path, media) {
         if (loaded != null || !reachable) return@LaunchedEffect
         val got = if (picture.web != null) ThreadMedia.web(path, THUMB_PX) else media?.image(path, THUMB_PX)
@@ -338,9 +344,9 @@ private fun AnswerImage(picture: MediaLink, onOpen: () -> Unit) {
                 // A long one's top: as wide as it may be, never taller than that.
                 val (bw, bh) = if (long) {
                     val bw = minOf(maxWidth, w)
-                    bw to minOf(bw, 360.dp)
+                    bw to minOf(bw, tallest)
                 } else {
-                    val k = min(maxWidth / w, 360.dp / h)
+                    val k = min(maxWidth / w, tallest / h)
                     w * k to h * k
                 }
                 Box(
@@ -398,7 +404,7 @@ private fun SeeAll() {
 
 /** Where a picture will be: a spinner while it comes, or a line saying why it won't. */
 @Composable
-fun MediaPlaceholder(icon: Int, text: String?, height: androidx.compose.ui.unit.Dp = 140.dp) {
+fun MediaPlaceholder(icon: Int, text: String?, height: Dp = 140.dp) {
     val c = Trek.colors
     Column(
         Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(12.dp)).background(c.text.copy(alpha = 0.05f)).padding(horizontal = 12.dp),

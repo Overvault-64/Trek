@@ -3,6 +3,7 @@ package dev.trek.mobile.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -53,6 +54,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -103,7 +105,7 @@ private fun rememberShown(open: Boolean): Animatable<Float, *> {
 
 /** The glass card a menu's rows stand on. */
 @Composable
-private fun MenuCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(
+internal fun MenuCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(
     // A tap between the rows does nothing.
     modifier.glass(MenuShape, solid = true).pointerInput(Unit) { detectTapGestures {} }
         .width(IntrinsicSize.Max).widthIn(min = MenuWidth, max = 320.dp).verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
@@ -130,16 +132,22 @@ private class FromButton(private val margin: Int) : PopupPositionProvider {
 
 /** Trek's menus: a glass card with round corners that grows out of the button that opened it. */
 @Composable
-internal fun TrekMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) = AnchoredMenu(open, onDismiss) { MenuCard(content = content) }
+internal fun TrekMenu(open: Boolean, onDismiss: () -> Unit, keepsKeyboard: Boolean = false, content: @Composable ColumnScope.() -> Unit) =
+    AnchoredMenu(open, onDismiss, keepsKeyboard) { MenuCard(content = content) }
 
-/** What [TrekMenu] stands in, for a menu that brings its own cards ([NestedMenu]). */
+/**
+ * What [TrekMenu] stands in, for a menu that brings its own cards ([NestedMenu]). [keepsKeyboard]: it
+ * leaves the focus, and so the keyboard, with what's being written.
+ */
 @Composable
-internal fun AnchoredMenu(open: Boolean, onDismiss: () -> Unit, menu: @Composable () -> Unit) {
+internal fun AnchoredMenu(open: Boolean, onDismiss: () -> Unit, keepsKeyboard: Boolean = false, menu: @Composable () -> Unit) {
     val shown = rememberShown(open)
     if (!open && shown.value == 0f) return
     val margin = with(LocalDensity.current) { 4.dp.roundToPx() }
     val place = remember { FromButton(margin) }
-    Popup(place, onDismiss, PopupProperties(focusable = open)) {
+    // Without the focus the menu hears no Back of its own.
+    if (keepsKeyboard) BackHandler(open, onDismiss)
+    Popup(place, onDismiss, PopupProperties(focusable = open && !keepsKeyboard)) {
         Box(
             Modifier.graphicsLayer {
                 val s = 0.4f + 0.6f * shown.value
@@ -264,10 +272,10 @@ private fun Modifier.layoutAt(y: () -> Int) = layout { measurable, constraints -
 
 /** A row of a menu: its symbol, then its words; the words red for what stops or deletes. [ahead]: it opens a menu of its own. */
 @Composable
-internal fun MenuRow(text: String, icon: Int? = null, danger: Boolean = false, ahead: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun MenuRow(text: String, icon: Int? = null, danger: Boolean = false, ahead: Boolean = false, modifier: Modifier = Modifier, tint: Color? = null, onClick: () -> Unit) {
     val c = Trek.colors
     Line(modifier, onClick) {
-        if (icon != null) Glyph(icon, 27.dp)
+        if (icon != null) Glyph(icon, 27.dp, tint ?: c.label)
         Text(
             text, style = TrekType.body, color = if (danger) c.destructive else c.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = if (icon != null) 13.dp else 28.dp, end = if (ahead) 8.dp else 28.dp).weight(1f),
@@ -309,9 +317,16 @@ private fun Line(modifier: Modifier, onClick: () -> Unit, content: @Composable a
     Row(modifier.fillMaxWidth().heightIn(min = 42.dp).clickable(enabled = LocalOpen.current, role = Role.Button, onClick = onClick), verticalAlignment = Alignment.CenterVertically, content = content)
 
 @Composable
-private fun Glyph(icon: Int, start: androidx.compose.ui.unit.Dp) = Box(Modifier.padding(start = start).width(24.dp), contentAlignment = Alignment.Center) {
-    Symbol(icon, 17f, Trek.colors.label, Modifier.wrapContentSize(unbounded = true))
+private fun Glyph(icon: Int, start: androidx.compose.ui.unit.Dp, tint: Color = Trek.colors.label) = Box(Modifier.padding(start = start).width(24.dp), contentAlignment = Alignment.Center) {
+    Symbol(icon, 17f, tint, Modifier.wrapContentSize(unbounded = true))
 }
+
+/** The small grey words over a group of a menu's rows. */
+@Composable
+internal fun MenuSection(text: String) = Text(
+    text, style = TrekType.footnote, color = Trek.colors.sectionName, maxLines = 1,
+    modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 6.dp, bottom = 4.dp).semantics { heading() },
+)
 
 /** The top of a menu: what it's about, with a mark of its own, its words on as many lines as they need. */
 @Composable

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,13 +42,16 @@ val TrekColors.sheet: Color get() = if (dark) Color(0xFF1C1C1E) else Color.White
 /** A sheet as tall as the iPhone's large one: up to just under the status bar, dragged down to close. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FullSheet(state: SheetState, onDismiss: () -> Unit, color: Color, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+fun FullSheet(
+    state: SheetState, onDismiss: () -> Unit, color: Color, modifier: Modifier = Modifier,
+    properties: ModalBottomSheetProperties = ModalBottomSheetProperties(), content: @Composable BoxScope.() -> Unit,
+) {
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val dim = dimming()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val high = maxHeight - statusBar - 8.dp
         ModalBottomSheet(
-            onDismissRequest = onDismiss, sheetState = state, containerColor = color, dragHandle = null, contentWindowInsets = { WindowInsets(0) },
+            onDismissRequest = onDismiss, sheetState = state, properties = properties, containerColor = color, dragHandle = null, contentWindowInsets = { WindowInsets(0) },
             shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp), scrimColor = Color.Black.copy(alpha = dim),
         ) {
             Box(modifier.fillMaxWidth().height(high).consumeWindowInsets(WindowInsets.statusBars), content = content)

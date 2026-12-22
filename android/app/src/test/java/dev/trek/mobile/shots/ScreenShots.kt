@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -21,6 +22,7 @@ import dev.trek.mobile.demo.DemoCards
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppearanceKey
+import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.Sealer
 import dev.trek.mobile.ui.Places
@@ -35,6 +37,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Rule
@@ -75,6 +78,9 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("basecamp-all", Tab.Basecamp, emptyList()),
             Triple("basecamp-all-end", Tab.Basecamp, emptyList()),
             Triple("notes", Tab.Notes, emptyList()),
+            Triple("notes-empty", Tab.Notes, emptyList()),
+            Triple("notes-menu", Tab.Notes, emptyList()),
+            Triple("notes-none", Tab.Notes, emptyList()),
             Triple("usage", Tab.Basecamp, listOf(Screen.Place(Places.USAGE))),
             Triple("usage-end", Tab.Basecamp, listOf(Screen.Place(Places.USAGE))),
             Triple("usage-confirm", Tab.Basecamp, listOf(Screen.Place(Places.USAGE))),
@@ -91,7 +97,9 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("newthread-project-menu", Tab.Threads, listOf(Screen.NewThread)),
             Triple("newthread-study-menu", Tab.Threads, listOf(Screen.NewThread)),
             Triple("newthread-study", Tab.Threads, listOf(Screen.NewStudy("learn", DemoHost.ID))),
-            Triple("note", Tab.Notes, listOf(Screen.Note(DemoHost.ID, "n-1"))),
+            note("note"), note("note-edit"), note("note-colours"), note("note-menu"), note("note-delete"), note("note-conflict"),
+            note("note-images", "n-sketch"),
+            Triple("note-new", Tab.Notes, emptyList()),
             Triple("approval", Tab.Threads, thread("t-flaky")),
             Triple("question", Tab.Threads, thread("t-ratelimit")),
             Triple("plan", Tab.Threads, thread("t-settings")),
@@ -136,6 +144,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("look-alpenglow-thread", Tab.Threads, thread("t-markdown")),
         )
 
+        private fun note(name: String, id: String = "n-release") = Triple(name, Tab.Notes, listOf(Screen.Note(DemoHost.ID, id)))
         private fun appearance(name: String) = Triple(name, Tab.Settings, listOf(place(Places.APPEARANCE)))
         private val addBot get() = place(Places.ADD_BOT, DemoHost.ID)
         private fun bot(id: String) = place(Places.BOT, DemoHost.ID, id)
@@ -155,6 +164,20 @@ class ScreenShots(private val name: String, private val mode: String) {
                 onNodeWithTag("search-list").performTouchInput { swipeUp() } },
             "search-sub-agent" to { onNodeWithTag("search-field").performTextInput("scroll") },
             "search-none" to { onNodeWithTag("search-field").performTextInput("zzqqx") },
+            "notes-menu" to { onNodeWithTag("note-n-ideas").performTouchInput { longClick() } },
+            "notes-none" to { onNodeWithTag("note-search").performTextInput("zzqqx") },
+            "note-edit" to { onNodeWithTag("note-edit").performClick() },
+            "note-colours" to { onNodeWithTag("note-edit").performClick(); waitForIdle(); onNodeWithTag("tool-Colour and highlight").performScrollTo().performClick() },
+            "note-menu" to { onNodeWithTag("note-more").performClick() },
+            "note-delete" to { onNodeWithTag("note-more").performClick(); waitForIdle(); onNodeWithTag("delete-note").performClick() },
+            "note-new" to { onNodeWithTag("new-note").performClick() },
+            "note-conflict" to {
+                onNodeWithTag("note-edit").performClick()
+                waitForIdle()
+                onNodeWithTag("note-body").performTextInput(" Mine.")
+                repeat(20) { Thread.sleep(50); mainClock.advanceTimeBy(250) }
+                onNodeWithTag("note-conflict").assertExists()
+            },
             "basecamp-end" to { foot() },
             // The hour read: 9 to 10 in the morning.
             "basecamp-bar" to { onNodeWithTag("turns-chart").performScrollTo().performTouchInput { click(Offset(width * 9.5f / 24, height * 0.4f)) } },
@@ -180,6 +203,12 @@ class ScreenShots(private val name: String, private val mode: String) {
                 // The computer answers with the code in its own time.
                 waitUntil(5_000) { onAllNodesWithTag("allow-code").fetchSemanticsNodes().isNotEmpty() }
             },
+        )
+
+        /** What happens on the computer while a screen is up, before what's done on it. */
+        private val meanwhile: Map<String, suspend (AppModel) -> Unit> = mapOf(
+            "notes-empty" to { m -> m.notes.held.value[DemoHost.ID]?.list.orEmpty().forEach { m.notes.delete(DemoHost.ID, it.id) } },
+            "note-conflict" to { m -> m.ask(DemoHost.ID, ClientMessage.SaveNote("n-release", "# 0.3.5 release\n\n- [x] Phone: usage and Basecamp\n- [x] Changelog\n- [ ] Tag and publish", null)) },
         )
 
         /** What Settings › Appearance has, for the screens that show it. */
@@ -235,6 +264,7 @@ class ScreenShots(private val name: String, private val mode: String) {
         // The demo answers after a moment, as a computer would; then the screen asks for its own.
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
         settle(8)
+        meanwhile[name]?.let { runBlocking { it(model) }; settle(2) }
         acts[name]?.let { act -> compose.act(); settle(4) }
         // The whole screen, so a dialog over the app is in it too.
         captureScreenRoboImage("build/outputs/roborazzi/$name-$mode.png")

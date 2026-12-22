@@ -34,16 +34,13 @@ import dev.trek.mobile.proto.MachineInfoReply
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import dev.trek.mobile.proto.Note
-import dev.trek.mobile.proto.NoteReply
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -535,33 +532,6 @@ class AppModel(
         conn.request(message, timeoutMs)
     }
 
-    // The version of each open note that the next save is made from ("host/note" to its
-    // `modified`), and one save at a time per note: a second save sent before the first came back
-    // would be refused as a change on the computer.
-    private val noteBases = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private val noteLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
-
-    /** A note opened on a screen: its saves go from this version, unless one is known already. */
-    fun noteOpened(hostId: String, note: Note, fresh: Boolean) {
-        val key = "$hostId/${note.id}"
-        if (fresh) noteBases[key] = note.modified else noteBases.putIfAbsent(key, note.modified)
-    }
-
-    /**
-     * Saves a note's words over the version it was opened at (or over anything, [force]d) and
-     * returns the computer's copy. A change on the computer meanwhile is a [RequestFailed] with
-     * the code `conflict`.
-     */
-    suspend fun saveNote(hostId: String, noteId: String, body: String, force: Boolean = false): Note {
-        val key = "$hostId/$noteId"
-        return noteLocks.getOrPut(key) { Mutex() }.withLock {
-            val base = if (force) null else noteBases[key]
-            val note = ask(hostId, ClientMessage.SaveNote(noteId, body, base)).read<NoteReply>().note
-            noteBases[key] = note.modified
-            note
-        }
-    }
-
     private val integrations = java.util.concurrent.ConcurrentHashMap<String, Integrations>()
 
     /** A computer's Bots and Connections, shared by the pages about them. */
@@ -579,21 +549,6 @@ class AppModel(
 
     fun show(text: String, error: Boolean = false) {
         _shown.trySend(Shown(text, error))
-    }
-
-    /** A note's words left unsaved as its screen went: saved from the app's own scope. */
-    fun saveNoteLater(hostId: String, noteId: String, body: String) {
-        scope.launch {
-            try {
-                saveNote(hostId, noteId, body)
-            } catch (e: RequestFailed) {
-                val name = _ui.value.hosts.firstOrNull { it.hostId == hostId }?.name ?: "your computer"
-                notice(
-                    if (e.code == "conflict") "That note changed on $name, so your last changes to it weren't saved."
-                    else e.message ?: "Couldn't save the note.",
-                )
-            }
-        }
     }
 
     /** A thread found outside the list (a search hit): its row is kept so its screen can open. */
@@ -748,6 +703,15 @@ class AppModel(
     val usages = Usages(
         { id -> ask(id, ClientMessage.Usage).read() },
         { id, credit -> (connections[id] ?: throw RequestFailed("That computer isn't paired any more.")).request(HomeMessage.UseReset(credit), timeoutMs = 60_000) },
+        ::later, ::notice,
+    )
+
+    /** Each computer's notes. */
+    val notes = Notes(
+        { id, m -> ask(id, m) }, { id, m -> tell(id, m) },
+        { id -> _ui.value.hosts.firstOrNull { it.hostId == id }?.name ?: "your computer" },
+        reached = { id -> _ui.first { s -> s.hosts.none { it.hostId == id } || s.hosts.any { it.hostId == id && it.connected } }.hosts.any { it.hostId == id } },
+        isConnected = { id -> _ui.value.hosts.any { it.hostId == id && it.connected } },
         ::later, ::notice,
     )
 

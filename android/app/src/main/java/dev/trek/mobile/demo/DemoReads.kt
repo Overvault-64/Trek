@@ -1,12 +1,17 @@
 package dev.trek.mobile.demo
 
+import dev.trek.mobile.model.NoteEditing
 import dev.trek.mobile.net.RequestFailed
+import dev.trek.mobile.proto.AddNoteImage
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.Bar
 import dev.trek.mobile.proto.BasecampReply
 import dev.trek.mobile.proto.Chart
 import dev.trek.mobile.proto.Limit
 import dev.trek.mobile.proto.Note
+import dev.trek.mobile.proto.NoteAsset
+import dev.trek.mobile.proto.NoteAssetRequest
+import dev.trek.mobile.proto.NoteImage
 import dev.trek.mobile.proto.NoteReply
 import dev.trek.mobile.proto.NoteSummary
 import dev.trek.mobile.proto.NotesReply
@@ -25,6 +30,7 @@ import dev.trek.mobile.proto.UseRow
 import dev.trek.mobile.proto.wireJson
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.Base64
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -37,11 +43,13 @@ import kotlinx.serialization.json.jsonObject
 
 /** The demo computer's Usage card, Basecamp, notes and search: made up, and kept on the phone. */
 internal class DemoReads(private val data: DemoData) {
-    private val notes = mutableListOf(
-        Note("n-1", "Release checklist", "Release checklist\n- Bump the version\n- Run the full check\n- Write the notes for users", data.now - 40 * 60_000),
-        Note("n-2", "Ideas for onboarding", "Ideas for onboarding\nShow the demo first, then pairing. Fewer words on the welcome screen.", data.now - 5 * 3_600_000),
-        Note("n-3", "Rate limiter", "Rate limiter\nToken bucket per key. 429 with Retry-After.", data.now - 2 * 86_400_000),
-    )
+    private val notes = listOf(
+        Triple("n-sketch", 12L, "# Sync flow\n\nFrom the whiteboard after standup:\n\n![Whiteboard](${DemoNoteImages.WHITEBOARD})\n\n- [ ] Queue sends while offline\n- [x] Retry with backoff"),
+        Triple("n-release", 35L, "# 0.3.5 release\n\n- [x] Phone: usage and Basecamp\n- [ ] Changelog\n- [ ] Tag and publish\n\nAsk **Mara** about the <mark>pricing page</mark> copy."),
+        Triple("n-ideas", 20 * 60L, "Ideas\n\n- Rate limit per account *and* per IP\n- Cache the dashboard query for 30 s\n- <span style=\"color: #ef4444\">Drop</span> the Docker image"),
+        Triple("n-groceries", 3 * 24 * 60L, "Groceries\n\n- [ ] Oat milk\n- [ ] Coffee beans\n- [x] Bread"),
+    ).map { (id, minutes, body) -> Note(id, NoteEditing.title(body), body, data.now - minutes * 60_000) }.toMutableList()
+    private val noteImages = DemoNoteImages()
     private var made = 0
 
     inline fun <reified T> reply(type: String, value: T): ServerMessage.Reply {
@@ -200,7 +208,7 @@ internal class DemoReads(private val data: DemoData) {
     fun note(id: String): ServerMessage.Reply = reply("note", NoteReply(find(id)))
 
     fun create(body: String): ServerMessage.Reply {
-        val n = Note("n-new-${++made}", titleOf(body), body, System.currentTimeMillis())
+        val n = Note("n-new-${++made}", NoteEditing.title(body), body, System.currentTimeMillis())
         notes.add(n)
         return reply("note", NoteReply(n))
     }
@@ -210,7 +218,7 @@ internal class DemoReads(private val data: DemoData) {
         if (modified != null && modified != n.modified) {
             throw RequestFailed("This note changed on ${DemoHost.NAME} since you opened it. Open it again to see the change.", "conflict")
         }
-        val saved = n.copy(title = titleOf(body), body = body, modified = if (body == n.body) n.modified else System.currentTimeMillis())
+        val saved = n.copy(title = NoteEditing.title(body), body = body, modified = if (body == n.body) n.modified else System.currentTimeMillis())
         notes[notes.indexOf(n)] = saved
         return reply("note", NoteReply(saved))
     }
@@ -221,7 +229,20 @@ internal class DemoReads(private val data: DemoData) {
 
     private fun find(id: String) = notes.firstOrNull { it.id == id } ?: throw RequestFailed("No such note", "not_found")
 
-    private fun titleOf(body: String) = body.lineSequence().map { it.trim().trimStart('#', ' ') }.firstOrNull { it.isNotEmpty() }.orEmpty()
+    fun noteAsset(m: NoteAssetRequest): ServerMessage.Reply {
+        val (bytes, w, h) = noteImages.picture(m.path, m.maxPx ?: 2048) ?: throw RequestFailed("That picture isn't on the computer any more", "not_found")
+        return reply("note_asset", NoteAsset(m.noteId, m.path, "image/jpeg", Base64.getEncoder().encodeToString(bytes), w, h))
+    }
 
-    private fun preview(body: String) = body.lineSequence().drop(1).joinToString(" ") { it.trim().trimStart('-', ' ') }.trim().take(120)
+    fun addNoteImage(m: AddNoteImage): ServerMessage.Reply {
+        val path = noteImages.add(Base64.getDecoder().decode(m.data))
+        return reply("note_image", NoteImage(m.noteId, path, "![]($path)"))
+    }
+
+    /** A line without its markdown, as the computer's list shows it. */
+    private fun plain(line: String) = line
+        .replace(Regex("""^\s*(#+\s*|>\s?|[-*+]\s+\[[ xX]]\s+|[-*+]\s+|\d+\.\s+)"""), "")
+        .replace(Regex("<[^>]*>"), "").replace(Regex("""!\[([^\]]*)]\([^)]*\)"""), "$1").replace(Regex("[*_~`]"), "").trim()
+
+    private fun preview(body: String) = body.lineSequence().map(::plain).filter { it.isNotEmpty() }.drop(1).take(3).joinToString(" ")
 }

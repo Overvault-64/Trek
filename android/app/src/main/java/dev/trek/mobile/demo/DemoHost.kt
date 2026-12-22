@@ -6,6 +6,9 @@ import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.net.TrekConnection
+import dev.trek.mobile.proto.AddNoteImage
+import dev.trek.mobile.proto.NoteAssetRequest
+import dev.trek.mobile.proto.NoteFileRequest
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.HomeMessage
@@ -188,6 +191,9 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             reads.useReset(m.creditId)
             ack(null)
         }
+        is NoteAssetRequest -> reads.noteAsset(m)
+        is AddNoteImage -> reads.addNoteImage(m)
+        is NoteFileRequest -> throw RequestFailed("That file isn't on the computer any more", "not_found")
         is dev.trek.mobile.proto.MediaRequest -> DemoMedia.answer(m)
         else -> integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
     }
@@ -439,7 +445,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ADDRESS = "demo"
         val FEATURES = listOf(
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
-            "card_actions", "uploads", "attachment", "basecamp_v2", "use_reset", "media",
+            "card_actions", "uploads", "attachment", "basecamp_v2", "use_reset", "media", "note_images", "note_files",
         )
 
         private val BETTER_TITLES = mapOf(

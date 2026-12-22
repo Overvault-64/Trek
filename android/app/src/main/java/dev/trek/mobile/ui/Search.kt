@@ -114,8 +114,8 @@ object SearchMerge {
 }
 
 /** The search field's height, and the room under it before the rows. */
-private val FieldHeight = 44.dp
-private val FieldRoom = 10.dp
+internal val FieldHeight = 44.dp
+internal val FieldRoom = 10.dp
 
 /**
  * Search, as on the iPhone: the threads on the phone filter as you type; where the picked machine
@@ -201,7 +201,7 @@ fun SearchScreen(model: AppModel, onOpen: (String) -> Unit) {
             under = under, title = "Search", showTitle = gone, below = if (under) FieldHeight + FieldRoom else 0.dp, titleColor = c.label,
             trailing = { MachinePicker(ui, model::pickMachine) },
         )
-        Field(
+        SearchField(
             typed, { typed = it }, if (asks) "Threads and messages" else "Threads, projects, agents, branches",
             Modifier.offset {
                 val room = with(density) { top.roundToPx() }
@@ -214,7 +214,7 @@ fun SearchScreen(model: AppModel, onOpen: (String) -> Unit) {
 
 /** The search field: a grey capsule, with a way to empty it once something is typed. */
 @Composable
-private fun Field(typed: String, onTyped: (String) -> Unit, prompt: String, modifier: Modifier = Modifier) {
+internal fun SearchField(typed: String, onTyped: (String) -> Unit, prompt: String, modifier: Modifier = Modifier, tag: String = "search-field") {
     val c = Trek.colors
     val focus = LocalFocusManager.current
     Row(
@@ -228,7 +228,7 @@ private fun Field(typed: String, onTyped: (String) -> Unit, prompt: String, modi
             BasicTextField(
                 typed, onTyped, singleLine = true, textStyle = TrekType.body.copy(color = c.label), cursorBrush = SolidColor(c.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = prompt }.testTag("search-field"),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = prompt }.testTag(tag),
             )
         }
         if (typed.isNotEmpty()) Box(
@@ -240,7 +240,7 @@ private fun Field(typed: String, onTyped: (String) -> Unit, prompt: String, modi
 
 /** Nothing matches, in the iPhone's own words for it. */
 @Composable
-private fun NoResults(query: String, modifier: Modifier = Modifier) {
+internal fun NoResults(query: String, modifier: Modifier = Modifier) {
     val c = Trek.colors
     Column(modifier.fillMaxWidth().padding(horizontal = 24.dp).testTag("no-results"), horizontalAlignment = Alignment.CenterHorizontally) {
         Symbol(R.drawable.ic_magnifyingglass, 35f, c.sectionName)
