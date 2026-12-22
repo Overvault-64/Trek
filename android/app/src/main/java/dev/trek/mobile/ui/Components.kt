@@ -19,6 +19,12 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Spacer
@@ -358,5 +364,73 @@ fun TrekField(
                 }
             }
         },
+    )
+}
+
+/**
+ * A titled group of rows on one card, as an iPhone inset-grouped section: the title muted above,
+ * the rows on a raised card, and an optional footnote under it.
+ */
+@Composable
+fun GroupSection(title: String?, footer: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val c = Trek.colors
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        if (title != null) Text(
+            title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.muted,
+            modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 7.dp).semantics { heading() },
+        ) else Spacer(Modifier.height(16.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.raised), content = content)
+        footer?.let {
+            Text(it, style = TrekType.footnote, color = c.muted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 7.dp))
+        }
+    }
+}
+
+/** A hairline between rows of a [GroupSection], starting at the text. */
+@Composable
+fun Hairline(start: Dp = 58.dp) {
+    HorizontalDivider(Modifier.padding(start = start), thickness = 0.5.dp, color = Trek.colors.border)
+}
+
+/**
+ * A row of a [GroupSection]: its symbol on a soft tile, a title, a line under it, and a chevron
+ * when it goes somewhere (the iPhone's `SettingsLabel` in a `NavigationLink`).
+ */
+@Composable
+fun IconRow(
+    icon: Int, title: String, subtitle: String? = null, tint: Color? = null,
+    onClick: (() -> Unit)? = null, tag: String? = null, trailing: (@Composable () -> Unit)? = null,
+) {
+    val c = Trek.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background((tint ?: c.text).copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), null, tint = tint ?: c.text, modifier = Modifier.size(16.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = TrekType.body, color = tint ?: c.text)
+            subtitle?.let { Text(it, style = TrekType.footnote, color = c.muted) }
+        }
+        trailing?.invoke()
+        if (onClick != null) Icon(painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted.copy(alpha = 0.6f), modifier = Modifier.size(15.dp))
+    }
+}
+
+/** "+12 / −3" in the mono face, green and red, a zero muted (the iPhone's `DiffStat`). */
+@Composable
+fun DiffStat(added: Int, removed: Int, size: Float = 12f, modifier: Modifier = Modifier) {
+    val c = Trek.colors
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = if (added == 0) c.muted.copy(alpha = 0.6f) else c.additions)) { append("+$added") }
+            withStyle(SpanStyle(color = c.muted.copy(alpha = 0.6f))) { append(" / ") }
+            withStyle(SpanStyle(color = if (removed == 0) c.muted.copy(alpha = 0.6f) else c.deletions)) { append("−$removed") }
+        },
+        style = TrekType.mono(size), modifier = modifier.semantics { contentDescription = "$added added, $removed removed" },
     )
 }

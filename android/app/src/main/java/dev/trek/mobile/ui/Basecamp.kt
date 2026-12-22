@@ -81,7 +81,7 @@ private const val REVIEW_SHOWN = 8
  * numbers (totals, turns over time, and by project and by model).
  */
 @Composable
-fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () -> Unit) {
+fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () -> Unit, nav: Nav? = null) {
     val c = Trek.colors
     val ui by model.ui.collectAsStateWithLifecycle()
     val hostId = model.mainHost()
@@ -109,6 +109,8 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
         ) {
             LargeTitle("Basecamp")
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                // On a phone the tab bar has no room for them: Bots and Study open from here.
+                if (nav != null) BasecampPlaceRows(onOpen = { nav.place(it) })
                 Segmented(RANGES, range) { range = it }
                 val r = reply?.takeIf { it.range == range }
                 when {
