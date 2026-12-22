@@ -28,6 +28,7 @@ Without --metadata it runs `cargo metadata --no-deps`. Results go to $GITHUB_OUT
   macos, windows, linux      that platform runs     scripts  the script tests run
   audit     Cargo.lock changed (or full)            arm      trek-app or trek-mcp affected
   rust      anything to build at all
+  android   the Android app's job runs: a file in android/ or this workflow changed (or a full run)
 """
 import argparse
 import json
@@ -95,6 +96,10 @@ EMBED = re.compile(r'(include_str!|include_bytes!|#\[folder\s*=)\s*\((?:[^;]*)$|
 GENERIC_NAMES = {'README.md', 'SKILL.md', 'CHANGELOG.md', 'LICENSE.md', 'mod.rs', 'lib.rs', 'main.rs',
                  'Cargo.toml', 'package.json', 'Contents.json', 'config.toml', 'settings.json',
                  'manifest.json', 'styles.css', 'style.css', 'script.js', 'main.js'}
+# What the Android job (android/'s unit tests and debug build) builds on: the app and the workflow
+# that runs it. android/ is in UNREAD_PREFIX, as no crate builds or reads it.
+ANDROID_PREFIX = ('android/',)
+ANDROID_EXACT = {'.github/workflows/ci.yml'}
 # Files the script tests cover (each platform's "Scripts" job).
 SCRIPT_PREFIX = ('script/', 'bin/', 'ios/scripts/', 'media/', 'site/', 'assets/update/', '.agents/skills/verify-trek/scripts/')
 
@@ -357,7 +362,7 @@ def declared_gate(text, name):
 
 def plan(files, ws, event, labels=()):
     result = {'full': False, 'reasons': [], 'packages': set(), 'platforms': set(), 'scripts': False,
-              'audit': False}
+              'audit': False, 'android': False}
 
     def full(why):
         result['full'] = True
@@ -371,6 +376,8 @@ def plan(files, ws, event, labels=()):
     # read a changed file (they don't change, so what depends on them isn't).
     touched, read_by = set(), set()
     for path in files:
+        if path in ANDROID_EXACT or path.startswith(ANDROID_PREFIX):
+            result['android'] = True
         if path in FULL_EXACT or path.startswith(FULL_PREFIX) or path.endswith('/build.rs') or path == 'build.rs':
             full(f'{path} can affect every crate')
             if path == 'Cargo.lock':
@@ -411,6 +418,10 @@ def plan(files, ws, event, labels=()):
         result['platforms'] = set(PLATFORMS)
         result['scripts'] = True
         result['audit'] = True
+        # A push, a dispatch or `ci:full` builds the Android app too; a change to .github/ that
+        # isn't its workflow doesn't.
+        if event != 'pull_request' or LABEL_FULL in labels:
+            result['android'] = True
     else:
         result['packages'] = ws.closure(touched) | read_by
         if not result['packages']:
@@ -436,6 +447,7 @@ def outputs(result):
         'audit': str(result['audit']).lower(),
         'arm': str(bool({APP, 'trek-mcp'} & set(pk)) and 'linux' in plat).lower(),
         'rust': str(bool(pk) and bool(plat)).lower(),
+        'android': str(result['android']).lower(),
     }
     return out
 
@@ -484,7 +496,7 @@ def main(argv):
     report += [f'  full: {r}' for r in result['reasons'][:10]]
     report.append(f"  crates: {out['packages'] or 'none'}")
     report.append(f"  platforms: {', '.join(p for p in PLATFORMS if out[p] == 'true') or 'none'}")
-    report.append(f"  scripts: {out['scripts']}, audit: {out['audit']}")
+    report.append(f"  scripts: {out['scripts']}, audit: {out['audit']}, android: {out['android']}")
     print('\n'.join(report), file=sys.stderr)
     lines = [f'{k}={v}' for k, v in out.items()]
     print('\n'.join(lines))

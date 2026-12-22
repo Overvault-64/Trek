@@ -157,6 +157,22 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.plan(['docs/a.md'], labels=['ci:full'])['scope'], 'full')
         self.assertEqual(self.plan(['docs/a.md'], labels=['live'])['scope'], 'partial')
 
+    def test_an_android_change_builds_the_android_app_and_no_crate(self):
+        out = self.plan(['android/app/src/main/java/dev/trek/mobile/MainActivity.kt'])
+        self.assertEqual((out['android'], out['rust'], out['packages'], out['scope']), ('true', 'false', '', 'partial'))
+
+    def test_the_android_job_runs_when_its_workflow_changes(self):
+        out = self.plan(['.github/workflows/ci.yml'])
+        self.assertEqual((out['android'], out['full']), ('true', 'true'))
+
+    def test_other_changes_leave_the_android_app_alone(self):
+        for files in (['crates/trek-app/src/lib.rs'], ['docs/notes.md'], ['ios/Trek/App.swift'], ['.github/workflows/live.yml']):
+            self.assertEqual(self.plan(files)['android'], 'false', files)
+
+    def test_a_push_or_the_label_builds_the_android_app(self):
+        self.assertEqual(self.plan([], event='push')['android'], 'true')
+        self.assertEqual(self.plan(['docs/notes.md'], labels=['ci:full'])['android'], 'true')
+
     def test_a_file_whose_readers_are_unknown_runs_the_full_suite(self):
         out = self.plan(['plugins/trail-notes/plugin.toml'])
         self.assertEqual(out['scope'], 'full')
