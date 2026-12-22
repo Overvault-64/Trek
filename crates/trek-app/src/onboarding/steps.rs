@@ -424,7 +424,7 @@ impl Onboarding {
                             .text_size(px(text::TITLE))
                             .line_height(relative(1.55))
                             .text_color(theme.muted_foreground)
-                            .child("Every coding agent you use, in one place. Start with the one you're signed in to; the rest of setup waits in Settings."),
+                            .child("Every coding agent you use, in one place. Use the AI plan you already pay for, or start free; the rest of setup waits in Settings."),
                     ),
             )
             .child(
@@ -433,7 +433,7 @@ impl Onboarding {
                     .w(px(COLUMN))
                     .pt(px(30.))
                     .gap(px(10.))
-                    .child(point(Icon::new(crate::icons::Mark::Agents), "Your agents", "Claude Code, Codex and more, with the logins you already pay for."))
+                    .child(point(Icon::new(crate::icons::Mark::Agents), "Your agents", "Claude Code, Codex and more, on a plan you pay for, or free models to start."))
                     .child(point(Icon::new(crate::assets::Lucide::Laptop), &format!("Kept on {this}"), "Threads, keys and settings stay here. Nothing goes through Trek's servers."))
                     .child(point(Icon::new(crate::assets::Lucide::ShieldCheck), "You decide", "How much an agent may do on its own, per thread.")),
             )

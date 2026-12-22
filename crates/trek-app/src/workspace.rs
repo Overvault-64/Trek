@@ -67,6 +67,8 @@ mod turn_changes;
 pub mod unsent;
 pub mod usage;
 mod verification;
+#[cfg(any(test, feature = "test-support", feature = "shots"))]
+pub mod workers_demo;
 pub mod worktree_apps;
 mod worktrees;
 
@@ -85,7 +87,7 @@ pub use mcp_accounts::AccountAsk;
 pub use media_setup::MediaSetup;
 pub use node_setup::NodeSetup;
 pub use orchestrate::{TaskState, waiting_label};
-pub use sign_in::SignedIn;
+pub use sign_in::{SignedIn, offers_sign_in, without_hint};
 pub use turn_changes::{TurnRange, TurnSpans};
 pub use verification::ago;
 
@@ -2544,6 +2546,9 @@ pub struct Workspace {
     permission_poll: Option<Task<()>>,
     /// An agent being installed and signed in from the new-thread screen, without a terminal.
     pub connect: Option<crate::setup::Connect>,
+    /// The new-thread screen's "Other ways" to start are shown (an API key, a model on this
+    /// computer, another agent).
+    pub connect_others: bool,
     connect_task: Option<Task<()>>,
     /// Where a setup step opened from Settings › Get Set Up goes back to when it's done.
     pub onboarding_return: Option<Route>,
@@ -3144,6 +3149,7 @@ impl Workspace {
             permission_prompted: HashSet::new(),
             permission_poll: None,
             connect: None,
+            connect_others: false,
             connect_task: None,
             onboarding_return: None,
             settings_section: None,
@@ -5318,12 +5324,40 @@ impl Workspace {
         }
     }
 
+    /// A provider's model that's used when none is named goes first, as `composer::default_model`
+    /// takes the first: the default model set for it (by the user, or by Start free), and for
+    /// OpenRouter, whose own list often starts with a paid model, a free one that can call tools,
+    /// so nothing is spent on a model nobody picked.
+    fn picked_first(&self, provider: &str, models: &mut Vec<ModelInfo>) {
+        let general = &self.settings.general;
+        let default = (general.default_agent == AgentId::Direct(provider.into()).key())
+            .then_some(general.default_model.as_deref())
+            .flatten()
+            .and_then(|m| models.iter().position(|x| x.id == m));
+        let free = || {
+            (provider == crate::setup::FREE_PROVIDER)
+                .then(|| {
+                    models.iter().position(|m| {
+                        m.id.ends_with(":free")
+                            && m.caps.as_ref().is_none_or(|c| c.tools != Some(false))
+                    })
+                })
+                .flatten()
+        };
+        if let Some(at) = default.or_else(free) {
+            let m = models.remove(at);
+            models.insert(0, m);
+        }
+    }
+
     /// Models for an agent: live data for local servers, catalog otherwise.
     pub fn models_for(&self, agent: &AgentId) -> Vec<ModelInfo> {
         if let AgentId::Direct(p) = agent {
             if let Some(models) = self.direct_models.get(p) {
                 if !models.is_empty() {
-                    return models.clone();
+                    let mut models = models.clone();
+                    self.picked_first(p, &mut models);
+                    return models;
                 }
             }
             if let Some(found) = self.agents.iter().find(|a| &a.agent == agent) {
@@ -11340,8 +11374,14 @@ impl Workspace {
         }
     }
 
-    /// Clone `owner/repo` (or a URL) with the GitHub CLI, falling back to git.
-    pub fn clone_repo(&mut self, spec: String, cx: &mut Context<Self>) {
+    /// The folder a clone goes into unless another is chosen: the last one used, to start with.
+    pub fn clone_folder(&self) -> PathBuf {
+        trek_core::paths::clone_into(self.settings.general.clone_into.as_deref())
+    }
+
+    /// Clone `owner/repo` (or a URL) into a folder of its own in `into` with the GitHub CLI,
+    /// falling back to git. The next clone starts from `into`.
+    pub fn clone_repo(&mut self, spec: String, into: PathBuf, cx: &mut Context<Self>) {
         let spec = spec.trim().to_string();
         if spec.is_empty() {
             return;
@@ -11352,23 +11392,32 @@ impl Workspace {
             .next()
             .unwrap_or("repo")
             .to_string();
-        let dest = trek_core::paths::home().join("Developer").join(&name);
+        let folder = into.display().to_string();
+        if self.settings.general.clone_into.as_ref() != Some(&folder) {
+            self.settings.general.clone_into = Some(folder);
+            self.save_settings(cx);
+        }
+        let shown = trek_core::paths::tildify(&into);
+        let dest = into.join(&name);
         // Cloned before: it's there already, so it opens as it is rather than failing.
         if dest.join(".git").exists() {
             cx.emit(WorkspaceEvent::Toast {
-                message: format!("{name} is already in ~/Developer. Opened it."),
+                message: format!("{name} is already in {shown}. Opened it."),
                 undo: None,
             });
             return self.add_project(dest, cx);
         }
         if dest.exists() {
             cx.emit(WorkspaceEvent::Failure {
-                message: format!("~/Developer/{name} is already there and isn't a Git folder."),
+                message: format!(
+                    "{} is already there and isn't a Git folder.",
+                    trek_core::paths::tildify(&dest)
+                ),
             });
             return;
         }
         cx.emit(WorkspaceEvent::Toast {
-            message: format!("Cloning {spec} into ~/Developer. It opens when it's done."),
+            message: format!("Cloning {spec} into {shown}. It opens when it's done."),
             undo: None,
         });
         let spec_shown = spec.clone();
@@ -11448,6 +11497,7 @@ impl Workspace {
                 let _ =
                     this.update(cx, |this, cx| {
                         this.agents = agents;
+                        this.claude_on_added_accounts();
                         this.keyed_providers = keyed;
                         this.detecting = false;
                         if this.agents.iter().any(|a| {

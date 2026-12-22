@@ -132,6 +132,8 @@ pub struct NewTrekBot {
     pub project: Option<PathBuf>,
     /// Its access level and connections (`None`: the safe set).
     pub access: Option<bots::access::Access>,
+    /// It's made from the Career template, whatever of it is turned on.
+    pub career: bool,
 }
 
 /// What starts one of a Trek bot's conversations.
@@ -181,6 +183,7 @@ impl Workspace {
             }
             // Bots made before access was their own get the safe set, and are told what changed.
             self.bots_move_to_own_access();
+            self.bots_know_career();
             self.staff_load();
             self.bots_keep_from_muse();
             self.bot_profiles_go(cx);
@@ -773,6 +776,7 @@ impl Workspace {
             project: new.project,
             // Its own access, from the safe set: no connections until the owner gives some.
             access: Some(new.access.unwrap_or_default()),
+            career: new.career,
             ..Default::default()
         });
         bot.detail = bot
@@ -1298,8 +1302,7 @@ impl Workspace {
             }
         }
         let mut memory = self.bot_memory_brief(id);
-        let held = (trek.access.as_ref()).is_some_and(|a| self.bot_held(a));
-        let how = if held { trek_core::desk::HOW } else { "" };
+        let how = trek.access.as_ref().map_or("", |a| self.bot_told(a));
         for more in [how, brief].into_iter().filter(|b| !b.is_empty()) {
             memory = format!("{}\n\n{more}", memory.trim_end());
         }

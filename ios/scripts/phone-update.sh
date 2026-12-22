@@ -206,7 +206,7 @@ try:
 except Exception:
     print("")' "$TMP/apps.json" 2>/dev/null)
 if [[ "$BUILT_HERE" == no || -f "$STATE/store" ]]; then
-  (( ASKED )) && fail "Trek on your iPhone comes from TestFlight: update it in the TestFlight app" \
+  (( ASKED )) && fail "Trek on your iPhone comes from the App Store or TestFlight: update it there" \
     "asked, but $PHONE_NAME has Trek $PHONE_VERSION ($PHONE_BUILD) from TestFlight or the App Store"
   log "$PHONE_NAME has Trek $PHONE_VERSION ($PHONE_BUILD) from TestFlight or the App Store: it updates itself"
   exit 0

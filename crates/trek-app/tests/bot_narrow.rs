@@ -48,14 +48,18 @@ fn click(trek: &Trek, cx: &mut TestAppContext, id: impl Into<ElementId>) {
     settle(trek, cx);
 }
 
-/// Scrolls `page` down until `id` is on screen, and all of it fits on the way there.
+/// Scrolls `page` down until the whole of `id` is on screen (a press lands on its middle), and all
+/// of the page fits on the way there.
 fn reach(trek: &Trek, cx: &mut TestAppContext, page: &'static str, id: &'static str) {
     for _ in 0..40 {
-        if trek.visible(cx, id) {
+        let drawn = trek.bounds(cx, page).expect("the page");
+        if (trek.bounds(cx, id))
+            .is_some_and(|b| b.top() >= drawn.top() && b.bottom() <= drawn.bottom())
+        {
             return;
         }
         trek.window(cx, |window, cx| {
-            let down = gpui_kit::point(px(0.), px(-200.));
+            let down = gpui_kit::point(px(0.), px(-160.));
             window.scroll(page, gpui_kit::ScrollDelta::Pixels(down), cx)
         });
         settle(trek, cx);

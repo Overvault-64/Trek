@@ -554,6 +554,8 @@ impl Workspace {
             return;
         }
         let before = t.access.replace(access.clone());
+        // Everything of it turned off, its settings still offer it.
+        t.career |= t.has_career() || (before.as_ref()).is_some_and(desk::any);
         let level = self.bot_level(&access);
         let level_changed = before.as_ref().map(|a| self.bot_level(a)) != Some(level);
         self.events_access_changed(id);

@@ -5,6 +5,7 @@
 //!   ready-then-eof         "ready" on stdout, then read stdin to its end and exit 0
 //!   echo <text…>           args joined by spaces on stdout, with a newline
 //!   print <text…>          the same without the newline
+//!   say-exit <code> <text…> `print`, then exit with `code` (a CLI that answers and fails)
 //!   stderr <text…>         the same on stderr
 //!   exit [<code>]          exit with `code` (0 when absent or not a number); later args ignored
 //!   upper                  stdin, upper-cased, on stdout (a formatter for tests)
@@ -76,6 +77,12 @@ pub fn run() -> i32 {
             print!("{}", args.collect::<Vec<_>>().join(" "));
             std::io::stdout().flush().unwrap();
             0
+        }
+        Some("say-exit") => {
+            let code = args.next().and_then(|c| c.parse().ok()).unwrap_or(1);
+            print!("{}", args.collect::<Vec<_>>().join(" "));
+            std::io::stdout().flush().unwrap();
+            code
         }
         Some("stderr") => {
             eprintln!("{}", args.collect::<Vec<_>>().join(" "));

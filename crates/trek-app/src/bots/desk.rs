@@ -1,6 +1,5 @@
-//! A Trek bot and its owner's professional presence (docs/pr-desk.md): the switches in its
-//! settings' Access (`bot-desk`), each off until it's turned on, and its CV and drafts page: the
-//! CV, what work the owner is looking for, what the bot drafted and the jobs it found. The bot
+//! A Trek bot and its owner's career (docs/career.md), for one made from that template: the
+//! switches in its settings' Access (`bot-desk`), and its CV and drafts page: the CV, what work the owner is looking for, what the bot drafted and the jobs it found. The bot
 //! drafts; what's here is for the owner to copy, send and post themselves.
 
 use super::{BotsView, caption, field_row, section};
@@ -36,7 +35,7 @@ pub(super) struct DeskPage {
 }
 
 /// What each one does, under its name.
-fn what(server: &str) -> &'static str {
+pub(super) fn what(server: &str) -> &'static str {
     match server {
         desk::CV => {
             "Reads the CV you keep here and drafts from it: LinkedIn, cover letters, replies. You send and post them."
@@ -108,6 +107,10 @@ impl BotsView {
         a: &Access,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        // Nothing of it for a bot that has nothing to do with it.
+        if !bot.trek.as_ref().is_some_and(|t| t.has_career()) {
+            return vec![];
+        }
         let theme = cx.theme().clone();
         let (github, weekly) = {
             let ws = self.workspace.read(cx);
@@ -212,7 +215,7 @@ impl BotsView {
             }
         }
         vec![
-            section("Profile and jobs", cx),
+            section("Career", cx),
             v_flex()
                 .id("bot-desk-list")
                 .test_support()

@@ -315,8 +315,9 @@ mod prompt_budget {
     ];
     /// Everything on (computer use in the background and every default family) together
     /// (43,800 measured after the cut of 2026-11-13; 44,883 before; 46,062 with the secret
-    /// tools of 2026-12-10; 51,255 with Android's, which go only where there's an Android SDK).
-    const ALL_CHARS: usize = 53_000;
+    /// tools of 2026-12-10; 51,255 with Android's, which go only where there's an Android SDK;
+    /// about 53,240 with `list_threads`' options, docs/PROMPT_BUDGET.md, "2026-12-21").
+    const ALL_CHARS: usize = 54_500;
 
     fn families() -> Vec<(&'static str, Box<dyn ToolSet>)> {
         vec![

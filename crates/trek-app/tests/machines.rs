@@ -2194,14 +2194,14 @@ fn a_machines_thread_at_work_stays_on_its_machine_with_its_clock_and_sub_agents(
                 || ws.machines.any_at_work()),
             "the sidebar's clock ticks by the second"
         );
-        // Its sub-agents: the pill on its row, and their names for its tooltip.
+        // Its sub-agents: the pill on its row, and their names for its card.
         assert!(trek.visible(cx, format!("live-line-kids-{id}")));
         let sidebar = cx.read(|cx| trek.root.read(cx).sidebar.clone());
         let thread = trek.read(cx, |ws, _| ws.thread(&id).cloned()).unwrap();
-        let (kids, _) = sidebar.read_with(cx, |s, cx| s.at_work(&thread, cx));
-        let names: Vec<&str> = kids.iter().map(|(_, n)| n.as_str()).collect();
-        assert_eq!(names, ["Sol: Review the diff", "Explore the tests"]);
-        // How many sub-agents it has out (the tooltip names its provider and model).
+        let work = sidebar.read_with(cx, |s, cx| s.at_work(&thread, cx));
+        let names: Vec<&str> = work.workers.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["Review the diff", "Explore the tests"]);
+        // How many sub-agents it has out (the card names them).
         assert!(trek.visible(cx, format!("live-line-kids-count-{id}")));
         // It stays under its machine in Devices, after this Mac's projects, as a thread at work
         // here stays in its project.
@@ -2382,7 +2382,10 @@ fn badge(trek: &Trek, cx: &TestAppContext, id: &str) -> usize {
     let t = trek
         .read(cx, |ws, _| ws.thread(id).cloned())
         .expect("the thread");
-    cx.read(|cx| trek.root.read(cx).sidebar.read(cx).at_work(&t, cx).0.len())
+    cx.read(|cx| {
+        let sidebar = trek.root.read(cx).sidebar.read(cx);
+        sidebar.at_work(&t, cx).workers.len()
+    })
 }
 
 /// The working bar's words before its clock ("Waiting on 2 sub-agents").

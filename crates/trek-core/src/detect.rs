@@ -599,6 +599,48 @@ async fn cli_agent(agent: AgentId, binary: &str, hint: &str) -> DetectedAgent {
     }
 }
 
+/// How long Claude Code is given to say whether it's signed in.
+const CLAUDE_SIGN_IN_LIMIT: Duration = Duration::from_secs(4);
+
+/// Whether Claude Code at `path` is signed in, in its own word: `claude auth status --json`,
+/// which reads only what Claude Code keeps on this computer (its sign-in, an API key it's given,
+/// a cloud provider it's set to use), with no network call, and names none of them but by kind.
+/// Nothing of a credential is read here. `None` when it can't be told (a Claude Code from before
+/// the command, or no answer in time): Trek then takes it as signed in, as it did before it
+/// asked.
+pub async fn claude_signed_in(path: &Path) -> Option<bool> {
+    let mut command = crate::procs::async_command(path);
+    command
+        .args(["auth", "status", "--json"])
+        .env("PATH", login_path());
+    auth_status(command, CLAUDE_SIGN_IN_LIMIT).await
+}
+
+/// What `command`, a `claude auth status --json`, says of the sign-in, given `limit` to say it.
+async fn auth_status(mut command: tokio::process::Command, limit: Duration) -> Option<bool> {
+    command
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(limit, command.output())
+        .await
+        .ok()?
+        .ok()?;
+    // Signed out, it exits with 1 and says so on stdout: the words count, not the code.
+    claude_auth_said(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The sign-in `claude auth status --json` printed: its `loggedIn`. A line it printed before the
+/// JSON (a warning) doesn't count; anything else, an older CLI's "unknown option" among them,
+/// says nothing.
+fn claude_auth_said(stdout: &str) -> Option<bool> {
+    let json = stdout.get(stdout.find('{')?..=stdout.rfind('}')?)?;
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()?
+        .get("loggedIn")?
+        .as_bool()
+}
+
 async fn codex_logged_in(path: &Path) -> bool {
     let out = tokio::time::timeout(
         Duration::from_secs(4),
@@ -788,9 +830,19 @@ pub async fn detect_all() -> Vec<DetectedAgent> {
             .map(|h| h.here())
             .unwrap_or_default()
     };
-    // Codex's sign-in is asked once it's found; nothing else waits for that, nor for each
-    // other: the ACP agents and the local servers are looked for alongside, not after (the
-    // sign-in check alone can take 4 s, a local server 1.5 s).
+    // Claude Code's and Codex's sign-ins are asked once they're found; nothing else waits for
+    // that, nor for each other: the ACP agents and the local servers are looked for alongside,
+    // not after (a sign-in check alone can take 4 s, a local server 1.5 s). A Claude Code that
+    // says it's signed out needs signing in, as a Codex that does: it's not ready to answer.
+    let claude = async {
+        let mut claude = cli_agent(AgentId::ClaudeCode, "claude", hint(&AgentId::ClaudeCode)).await;
+        if let (Availability::Ready, Some(path)) = (&claude.availability, &claude.path) {
+            if claude_signed_in(path).await == Some(false) {
+                claude.availability = Availability::NeedsLogin;
+            }
+        }
+        claude
+    };
     let codex = async {
         let mut codex = cli_agent(AgentId::Codex, "codex", hint(&AgentId::Codex)).await;
         if let (Availability::Ready, Some(path)) = (&codex.availability, &codex.path) {
@@ -812,7 +864,7 @@ pub async fn detect_all() -> Vec<DetectedAgent> {
             .map(|p| local_server(p.id)),
     );
     let (claude, codex, opencode, droid, acp, local) = tokio::join!(
-        cli_agent(AgentId::ClaudeCode, "claude", hint(&AgentId::ClaudeCode)),
+        claude,
         codex,
         cli_agent(AgentId::OpenCode, OPENCODE, hint(&AgentId::OpenCode)),
         cli_agent(AgentId::Droid, "droid", hint(&AgentId::Droid)),
@@ -914,6 +966,79 @@ mod tests_listing {
         assert!(!listed_elsewhere("another-server", "deepseek-v3.1:671b"));
         note_listed_elsewhere(server, vec![]);
         assert!(!listed_elsewhere(server, "deepseek-v3.1:671b"));
+    }
+}
+
+// Platform-neutral: whether Claude Code says it's signed in.
+#[cfg(test)]
+mod tests_claude_sign_in {
+    use super::*;
+
+    /// What `claude auth status --json` prints signed out (it exits with 1 then).
+    const SIGNED_OUT: &str = r#"{
+  "loggedIn": false,
+  "authMethod": "none",
+  "apiProvider": "firstParty"
+}"#;
+
+    /// Claude Code's answer is read from what it prints: signed in to an account, with an API
+    /// key, or through a cloud provider; signed out; or, when it can't be told, nothing.
+    #[test]
+    fn claude_code_s_own_word_on_its_sign_in_is_read() {
+        assert_eq!(claude_auth_said(SIGNED_OUT), Some(false));
+        for signed_in in [
+            r#"{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}"#,
+            r#"{"loggedIn": true, "authMethod": "api_key", "apiKeySource": "ANTHROPIC_API_KEY"}"#,
+            r#"{"loggedIn": true, "authMethod": "third_party", "apiProvider": "bedrock"}"#,
+        ] {
+            assert_eq!(claude_auth_said(signed_in), Some(true), "{signed_in}");
+        }
+        // A warning before the JSON doesn't hide it.
+        assert_eq!(
+            claude_auth_said(&format!("Note: a newer version is out\n{SIGNED_OUT}\n")),
+            Some(false)
+        );
+        // Unknown: an older Claude Code, no answer, or one that doesn't say.
+        for unknown in [
+            "",
+            "error: unknown option '--json'",
+            "{}",
+            r#"{"loggedIn": "yes"}"#,
+            "{ not json }",
+        ] {
+            assert_eq!(claude_auth_said(unknown), None, "{unknown}");
+        }
+    }
+
+    /// The command itself: its answer is taken whatever the exit code; an older Claude Code
+    /// that fails on the flag, or one that doesn't answer in time, is "can't tell", and the
+    /// wait for it is cut short.
+    #[test]
+    fn claude_code_is_asked_and_a_silent_one_is_given_up_on() {
+        let bin = trek_test_fixtures::bin("fixture");
+        let ask = |args: &[&str], limit: Duration| {
+            let mut command = crate::procs::async_command(&bin);
+            command.args(args);
+            crate::runtime().block_on(auth_status(command, limit))
+        };
+        let enough = Duration::from_secs(20);
+        assert_eq!(ask(&["print", SIGNED_OUT], enough), Some(false));
+        // As Claude Code says it: signed out, and exit 1.
+        assert_eq!(ask(&["say-exit", "1", SIGNED_OUT], enough), Some(false));
+        assert_eq!(
+            ask(
+                &["print", r#"{"loggedIn": true, "authMethod": "claude.ai"}"#],
+                enough
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            ask(&["fail", "1", "error: unknown option '--json'"], enough),
+            None
+        );
+        let started = std::time::Instant::now();
+        assert_eq!(ask(&["sleep", "30"], Duration::from_millis(300)), None);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }
 

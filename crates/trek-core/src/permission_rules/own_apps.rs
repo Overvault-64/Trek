@@ -31,7 +31,7 @@ pub fn asks() -> Vec<PermissionRule> {
         .to_vec()
 }
 
-/// The rule of a bot that has the owner's GitHub profile (docs/pr-desk.md): its pull request goes
+/// The rule of a bot that has the owner's GitHub profile (docs/career.md): its pull request goes
 /// through Trek's tool, which asks, so no command of its own pushes or speaks to GitHub.
 pub const PUSH: &str = "<pushing to GitHub>";
 /// The rule of a bot that looks for work: pages come through Trek's `read_page`, quoted, and with

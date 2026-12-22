@@ -6,7 +6,7 @@ Groups threads by working folder, remembers per-project defaults, supplies the t
 
 ## Reach it as a user
 
-Use **Add project** in the sidebar, pick a folder (or clone a repository), and open its **Project Settings** to change name, defaults, worktree copy paths, and actions. On a new thread in a Git project, enable **Worktree** before sending.
+Use **Add project** in the sidebar, pick a folder (or clone a repository: the dialog says which folder it goes into, the last one used to start with, and Choose… picks another), and open its **Project Settings** to change name, defaults, worktree copy paths, and actions. On a new thread in a Git project, enable **Worktree** before sending.
 
 ## Reach it with the CLI
 

@@ -69,7 +69,7 @@ struct SideChatSheet: View {
                 .modifier(SideChatBar(parent: parent, close: { dismiss() }))
                 .accessibilityLabel("Looking for this thread's side chat")
         case .unavailable(let why):
-            ContentUnavailableView("No side chat", systemImage: "bubble.left.and.bubble.right", description: Text(why))
+            ContentUnavailableView { Label("No side chat", symbol: TrekSymbol.sideChat) } description: { Text(why) }
                 .background(Trek.background)
                 .modifier(SideChatBar(parent: parent, close: { dismiss() }))
         }
@@ -190,7 +190,7 @@ private struct SideChatDraft: View {
         let agent = thread?.agent.name ?? "The agent"
         ScrollView {
             VStack(spacing: 12) {
-                Image(systemName: "bubble.left.and.bubble.right")
+                Image(symbol: TrekSymbol.sideChat)
                     .font(.system(size: 30, weight: .regular))
                     .foregroundStyle(Trek.muted)
                     .padding(.bottom, 2)
