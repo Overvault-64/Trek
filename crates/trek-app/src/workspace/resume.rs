@@ -412,6 +412,7 @@ impl Workspace {
             {
                 tracing::warn!("settle stopped turn of {id}: {e:#}");
             }
+            self.stop_awaiting(&id);
         }
         for id in out {
             let top_level = self.thread(&id).is_some_and(|t| t.parent_id.is_none());

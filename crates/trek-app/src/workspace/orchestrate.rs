@@ -1882,7 +1882,7 @@ impl Workspace {
         }
         // The quit ended its turn and the user will pick it up: its transcript says what's kept
         // for it, under the turn's "Interrupted" (one parked before says so already).
-        let parked: Vec<(String, (usize, usize))> = self
+        let parked: Vec<(String, (usize, usize), bool)> = self
             .parked
             .iter()
             .filter(|(p, _)| cut_off.contains(p) || waiting_parents.contains(*p))
@@ -1890,7 +1890,9 @@ impl Workspace {
                 let servers = (r.iter())
                     .filter(|r| r.thread.as_deref() == Some(orch::A_SERVER))
                     .count();
-                (p.clone(), (r.len() - servers, servers))
+                let threads =
+                    (r.iter()).all(|r| r.thread.as_deref().is_some_and(|t| t != orch::A_SERVER));
+                (p.clone(), (r.len() - servers, servers), threads)
             })
             .collect();
         for parent in &waiting_parents {
@@ -1901,7 +1903,7 @@ impl Workspace {
                 tracing::warn!("note interrupted {parent}: {e:#}");
             }
         }
-        for (parent, n) in parked {
+        for (parent, n, threads) in parked {
             self.ensure_loaded(&parent, cx);
             let agent = self
                 .thread(&parent)
@@ -1909,7 +1911,10 @@ impl Workspace {
                 .unwrap_or_default();
             if let Some(live) = self.live.get_mut(&parent) {
                 live.items.push(Item::Notice {
-                    text: parked_notice(n, &agent),
+                    text: match threads {
+                        true => threads_notice(&agent),
+                        false => parked_notice(n, &agent),
+                    },
                 });
                 live.revision += 1;
                 self.persist_items(&parent, cx);
@@ -1954,13 +1959,55 @@ impl Workspace {
 
     /// `id` had its turn cut off by the last quit with reports kept for it: a turn of the user's
     /// has ended there since, so they go out now.
+    /// Not after a turn that news of its threads started, once it has had as many as Trek allows:
+    /// the rest waits for the user's next message.
     pub(super) fn unpark_wakes(&mut self, id: &str) {
-        if let Some(reports) = self.parked.remove(id) {
+        if !self.parked.contains_key(id) || self.capped(id) {
+            return;
+        }
+        self.take_parked(id);
+    }
+
+    /// `id`'s parked reports are in line for its next wake-up.
+    fn take_parked(&mut self, id: &str) {
+        if let Some(reports) = self.parked.remove(id).filter(|r| !r.is_empty()) {
             self.wakes
                 .entry(id.to_string())
                 .or_default()
                 .extend(reports);
         }
+    }
+
+    /// Say in `id`'s transcript that news of threads it started is kept for it, unless it says
+    /// so already. `capped`: because it was woken as often as Trek allows.
+    pub(super) fn say_news_kept(&mut self, id: &str, capped: bool, cx: &mut Context<Self>) {
+        self.ensure_loaded(id, cx);
+        let agent = self
+            .thread(id)
+            .map(|t| t.agent.display_name())
+            .unwrap_or_default();
+        let Some(live) = self.live.get_mut(id) else {
+            return;
+        };
+        if still_parked(&live.items.to_vec()) {
+            return;
+        }
+        let why = if capped {
+            format!(
+                "News of its threads has woken {agent} {} times since your last message. ",
+                trek_core::lineage::MAX_PER_REQUEST
+            )
+        } else {
+            String::new()
+        };
+        // What the agent says next starts below it.
+        live.streaming = None;
+        live.reasoning = None;
+        live.items.push(Item::Notice {
+            text: format!("{why}{}", threads_notice(&agent)),
+        });
+        live.revision += 1;
+        self.persist_items(id, cx);
     }
 
     /// A sub-agent of `parent` ended without news for it: if `parent` is a sub-agent itself that
@@ -2009,6 +2056,12 @@ impl Workspace {
         let paused = self.pause(parent).is_some_and(|p| p.resets_at.is_some());
         if busy || paused {
             return;
+        }
+        // Woken by its sub-agents anyway, it hears what was kept of its threads too.
+        if self.parked.contains_key(parent)
+            && self.interrupted_offer(parent).is_none_or(|o| !o.open())
+        {
+            self.take_parked(parent);
         }
         let Some(reports) = self.wakes.remove(parent).filter(|r| !r.is_empty()) else {
             return;
@@ -2227,6 +2280,11 @@ impl Workspace {
         };
         (n > 0).then(|| format!("{them} {verb} with it{stop}."))
     }
+}
+
+/// The same as `parked_notice`, of threads the agent started rather than sub-agents.
+fn threads_notice(agent: &str) -> String {
+    format!("News of threads it started is kept for this thread: {agent} hears it {PARKED_UNTIL}")
 }
 
 /// How a parked notice ends.

@@ -574,7 +574,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "thread_status",
-            "How a thread you started is doing: working, waiting_for_approval (on the user), paused (at a usage limit), finished or failed; and a preview of its last answer.",
+            "How a thread you started is doing: working, waiting_for_approval (on the user), paused (at a usage limit), interrupted (cut off when Trek closed; a message from you or the user picks it up), finished or failed; and a preview of its last answer.",
             json!({ "type": "object", "properties": { "id": { "type": "string", "description": "The thread's id, as start_thread or handoff returned it." } }, "required": ["id"] }),
         ),
         (

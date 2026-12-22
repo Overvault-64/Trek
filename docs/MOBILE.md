@@ -585,7 +585,8 @@ higher seq), `at` (ms or null) and `kind`:
   came from; first in its transcript). `title` and `agent` are the thread's now (its title when
   it was made, once it's gone); `state` (`working` · `needs_approval` · `paused` · `finished` ·
   `failed`) only for `started` and `continued_in`, as it was when the item was sent: the phone
-  reads the thread's own row when it has it, which is live. `open: false`: it was archived or
+  reads the thread's own row when it has it, which is live. `interrupted: true` goes with
+  `finished` for one a quit or a crash cut off that nobody has picked up since. `open: false`: it was archived or
   deleted. Macs before this sent these as a `handoff` or `notice` with the title quoted; older
   phones leave `thread_link` out, as any kind they don't know (that text couldn't open anything).
 - `card`: a live card for work the agent pushed out, as the Mac's transcript draws it

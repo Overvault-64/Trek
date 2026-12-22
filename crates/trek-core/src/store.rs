@@ -1207,6 +1207,10 @@ impl Store {
             params![gone, into],
         )?;
         c.execute(
+            "UPDATE OR REPLACE awaited_threads SET thread_id = ?2 WHERE thread_id = ?1",
+            params![gone, into],
+        )?;
+        c.execute(
             "UPDATE retired_sessions SET thread_id = ?2 WHERE thread_id = ?1",
             params![gone, into],
         )?;
@@ -1682,6 +1686,7 @@ impl Store {
                 "DELETE FROM wakes WHERE child_id = ?1 OR parent_id = ?1",
                 [gone],
             )?;
+            tx.execute("DELETE FROM awaited_threads WHERE thread_id = ?1", [gone])?;
             tx.execute("DELETE FROM threads WHERE id = ?1", [gone])?;
         }
         tx.commit()?;

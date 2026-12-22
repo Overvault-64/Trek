@@ -1132,6 +1132,18 @@ fn links_between_threads() {
         )
     );
     assert_eq!(item.body.kind(), "thread_link");
+    // One a quit cut off: `finished` to those that know no better, and the flag beside it.
+    let item = item_round_trip(
+        r#"{"id":"i8","seq":13,"at":null,"kind":"thread_link","link":"started","thread_id":"t3","title":"Fix the cache","state":"finished","interrupted":true,"open":true}"#,
+    );
+    assert!(matches!(
+        item.body,
+        ItemBody::ThreadLink {
+            state: Some(LinkedThreadState::Finished),
+            interrupted: true,
+            ..
+        }
+    ));
     // Where a thread came from: no state, and one archived since doesn't open.
     let item = item_round_trip(
         r#"{"id":"i0","seq":1,"at":null,"kind":"thread_link","link":"continued_from","thread_id":"t1","title":"Old work","open":false}"#,

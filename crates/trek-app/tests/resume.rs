@@ -1070,3 +1070,157 @@ fn a_parent_left_waiting_on_sub_agents_is_offered_not_woken() {
         );
     });
 }
+
+/// Two threads as the last run left them: an agent's, idle, and one it started, cut off at work.
+fn lead_and_worker(run_: &Run) -> (String, String) {
+    let store = run_.store();
+    let lead = left_by_last_run(
+        &store,
+        &run_.project,
+        RunState::Idle,
+        Some("lead"),
+        vec![user("start a thread")],
+    );
+    let worker = left_by_last_run(
+        &store,
+        &run_.project,
+        RunState::Working,
+        Some("worker"),
+        vec![
+            user("do it"),
+            Item::Assistant {
+                text: "Halfway there.".into(),
+            },
+            tool(ToolStatus::Running),
+        ],
+    );
+    let mut t = store.thread(&worker).unwrap().unwrap();
+    t.started_by = Some(lead.clone());
+    t.notify_starter = true;
+    store.save_thread(&t).unwrap();
+    store.await_thread(&worker).unwrap();
+    (lead, worker)
+}
+
+/// The news of threads `id`'s agent was woken with.
+fn news(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<String> {
+    trek.items(cx, id)
+        .into_iter()
+        .filter_map(|i| match i {
+            Item::User { text, .. } if trek_core::orchestrate::is_thread_wake(&text) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+fn kept(trek: &Trek, cx: &TestAppContext, id: &str) -> usize {
+    trek.read(cx, |ws, _| ws.store.items(id).unwrap())
+        .iter()
+        .filter(|i| matches!(i, Item::Notice { text } if text.contains("kept for this thread")))
+        .count()
+}
+
+async fn quiet_for_a_while(cx: &mut TestAppContext) {
+    cx.background_executor
+        .timer(std::time::Duration::from_millis(1500))
+        .await;
+    cx.run_until_parked();
+}
+
+#[test]
+fn a_started_thread_cut_off_says_so_and_its_starter_hears_once_when_picked_up() {
+    run(async |cx| {
+        let run_ = Run::new("lead");
+        let (lead, worker) = lead_and_worker(&run_);
+        // Trek started twice before anyone looked: still one report, said once.
+        drop(run_.launch(cx, |_| {}));
+        let trek = run_.launch(cx, |_| {});
+        quiet_for_a_while(cx).await;
+        let list = trek.read(cx, |ws, _| ws.list_threads(&lead));
+        assert_eq!(list["threads"][0]["status"], "interrupted", "{list}");
+        let status = trek.read(cx, |ws, _| ws.thread_status(&lead, &worker).unwrap());
+        assert_eq!(status["status"], "interrupted", "{status}");
+        assert_eq!(kept(&trek, cx, &lead), 1);
+        assert!(news(&trek, cx, &lead).is_empty(), "nothing runs by itself");
+        // The user leaves it stopped: it still didn't finish.
+        trek.update(cx, |ws, cx| ws.dismiss_interrupted(&worker, cx));
+        let status = trek.read(cx, |ws, _| ws.thread_status(&lead, &worker).unwrap());
+        assert_eq!(status["status"], "interrupted", "{status}");
+        // The user's next message there, and then the news, once.
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&lead, "how is it going?".into(), vec![], cx)
+        });
+        let id = lead.clone();
+        trek.wait(cx, "the news", move |ws| {
+            ws.live.get(&id).is_some_and(|l| {
+                l.items.iter().any(|i| matches!(i, Item::User { text, .. } if trek_core::orchestrate::is_thread_wake(text)))
+            })
+        })
+        .await;
+        trek.wait_done(cx, &lead, RunState::Idle).await;
+        quiet_for_a_while(cx).await;
+        let heard = news(&trek, cx, &lead);
+        assert!(
+            heard.len() == 1
+                && heard[0].contains("was cut off when Trek closed")
+                && heard[0].contains("Halfway there."),
+            "{heard:?}"
+        );
+        // Nor again at the next launch.
+        let again = run_.launch(cx, |_| {});
+        quiet_for_a_while(cx).await;
+        assert!(again.read(cx, |ws, _| ws.store.held_reports().unwrap().is_empty()));
+        assert_eq!(news(&again, cx, &lead).len(), 1);
+    });
+}
+
+#[test]
+fn news_a_starter_read_or_that_is_over_isnt_told() {
+    run(async |cx| {
+        // It read the thread itself.
+        let run_ = Run::new("lead-read");
+        let (lead, worker) = lead_and_worker(&run_);
+        let trek = run_.launch(cx, |_| {});
+        let (reply, answer) = async_channel::unbounded();
+        trek.update(cx, |ws, cx| {
+            ws.handle_call(
+                trek_app::ipc::Call {
+                    thread: lead.clone(),
+                    method: "read_thread".into(),
+                    params: serde_json::json!({ "id": worker }),
+                    reply,
+                },
+                cx,
+            )
+        });
+        assert!(answer.recv().await.is_ok());
+        assert!(trek.read(cx, |ws, _| ws.store.held_reports().unwrap().is_empty()));
+
+        // The user resumed the thread first: that it was cut off is old, its answer isn't.
+        let run_ = Run::new("lead-resumed");
+        let (lead, worker) = lead_and_worker(&run_);
+        let trek = run_.launch(cx, |_| {});
+        trek.update(cx, |ws, cx| ws.resume_interrupted(&worker, cx));
+        trek.wait_done(cx, &worker, RunState::Idle).await;
+        quiet_for_a_while(cx).await;
+        assert!(
+            news(&trek, cx, &lead).is_empty(),
+            "the lead waits for the user"
+        );
+        trek.update(cx, |ws, cx| ws.send_to(&lead, "go on".into(), vec![], cx));
+        let id = lead.clone();
+        trek.wait(cx, "the news", move |ws| {
+            ws.live.get(&id).is_some_and(|l| {
+                l.items.iter().any(|i| matches!(i, Item::User { text, .. } if trek_core::orchestrate::is_thread_wake(text)))
+            })
+        })
+        .await;
+        trek.wait_done(cx, &lead, RunState::Idle).await;
+        quiet_for_a_while(cx).await;
+        let heard = news(&trek, cx, &lead);
+        assert!(
+            heard.len() == 1 && heard[0].contains(") finished:"),
+            "{heard:?}"
+        );
+    });
+}

@@ -1037,6 +1037,135 @@ fn threads_wake_their_starter_as_asked_and_again_after_each_message() {
             .await;
         cx.run_until_parked();
         assert_eq!(trek.read(cx, |ws, _| wakes_in(ws, &id)), before, "capped");
+        // Not lost: kept, and the transcript says so, once.
+        let another = trek
+            .update(cx, |ws, cx| {
+                ws.start_agent_thread(&id, &json!({ "prompt": "hi" }), cx)
+            })
+            .unwrap();
+        trek.wait_done(cx, &another, RunState::Idle).await;
+        settle(cx).await;
+        assert_eq!(trek.read(cx, |ws, _| wakes_in(ws, &id)), before);
+        assert_eq!(kept_notices(&trek, cx, &id), 1);
+        assert!(
+            !trek.read(cx, |ws, _| ws.waiting(&id)),
+            "it isn't at work for it"
+        );
+        // Read meanwhile, one of them isn't news any more.
+        transcript_call(&trek, cx, &id, "read_thread", json!({ "id": another }))
+            .await
+            .unwrap();
+        // After the user's next message it hears the rest, in one message.
+        trek.update(cx, |ws, cx| ws.send_to(&id, "go on".into(), vec![], cx));
+        let caller = id.clone();
+        trek.wait(cx, "the kept news", move |ws| {
+            wakes_in(ws, &caller) == before + 1
+        })
+        .await;
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        settle(cx).await;
+        assert_eq!(trek.read(cx, |ws, _| wakes_in(ws, &id)), before + 1);
+        assert!(last_wake(&trek, cx).contains(&more));
+        assert!(trek.read(cx, |ws, _| ws.store.held_reports().unwrap().is_empty()));
+    });
+}
+
+/// Long enough for any wake-up on its way to go out.
+async fn settle(cx: &mut TestAppContext) {
+    cx.background_executor
+        .timer(std::time::Duration::from_millis(1500))
+        .await;
+    cx.run_until_parked();
+}
+
+fn kept_notices(trek: &Trek, cx: &TestAppContext, id: &str) -> usize {
+    trek.items(cx, id)
+        .iter()
+        .filter(|i| matches!(i, Item::Notice { text } if text.contains("kept for this thread")))
+        .count()
+}
+
+/// The threads' wake-ups `id` had, in order.
+fn wakes(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<String> {
+    trek.items(cx, id)
+        .into_iter()
+        .filter_map(|i| match i {
+            Item::User { text, .. } if trek_core::orchestrate::is_thread_wake(&text) => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A usage limit pauses a started thread: its starter hears once, however often it's met again,
+/// hears that the thread carries on once it has, and then its answer.
+#[test]
+fn a_starter_hears_of_a_pause_once_and_of_the_thread_carrying_on() {
+    run(async |cx| {
+        let trek = open(cx);
+        let exec = cx.executor();
+        let (start, base) = (exec.now(), trek_core::store::now_ms());
+        trek.update(cx, move |ws, _| {
+            ws.clock = trek_app::workspace::Clock::new(move || {
+                base + (exec.now() - start).as_millis() as i64
+            })
+        });
+        let id = trek.quiet_thread(cx);
+        let new = trek
+            .update(cx, |ws, cx| {
+                ws.start_agent_thread(&id, &json!({ "prompt": "mock:limit 5s" }), cx)
+            })
+            .unwrap();
+        let caller = id.clone();
+        trek.wait(cx, "the pause's wake-up", move |ws| {
+            wakes_in(ws, &caller) == 1
+        })
+        .await;
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert!(
+            wakes(&trek, cx, &id)[0].contains("is paused at its usage limit, which resets"),
+            "{:?}",
+            wakes(&trek, cx, &id)
+        );
+        // Tried again too early, it meets the limit again: not news.
+        trek.update(cx, |ws, cx| ws.end_pause(&new, true, cx));
+        let thread = new.clone();
+        trek.wait(cx, "the limit again", move |ws| {
+            ws.pause(&thread).is_some() && !ws.turn_running(&thread)
+        })
+        .await;
+        settle(cx).await;
+        assert_eq!(wakes(&trek, cx, &id).len(), 1);
+        // The limit gone, it works for more than a minute, and is stopped by nobody.
+        let session = trek
+            .read(cx, |ws, _| {
+                ws.thread(&new).and_then(|t| t.native_id.clone())
+            })
+            .expect("a session");
+        trek_agents::mock::lift_limit(&session);
+        trek.update(cx, |ws, cx| {
+            ws.end_pause(&new, false, cx);
+            ws.send_to(&new, "mock:long 600s".into(), vec![], cx)
+        });
+        for _ in 0..14 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(5));
+            cx.run_until_parked();
+        }
+        let caller = id.clone();
+        trek.wait(cx, "the news that it carries on", move |ws| {
+            wakes_in(ws, &caller) == 2
+        })
+        .await;
+        assert!(wakes(&trek, cx, &id)[1].contains("carries on after its usage limit"));
+        trek.update(cx, |ws, cx| ws.interrupt(&new, cx));
+        trek.wait_done(cx, &new, RunState::Idle).await;
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        settle(cx).await;
+        assert_eq!(
+            wakes(&trek, cx, &id).len(),
+            2,
+            "stopped by the user: no news"
+        );
     });
 }
 

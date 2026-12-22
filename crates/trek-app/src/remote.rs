@@ -3637,9 +3637,11 @@ fn thread_link(ws: &Workspace, row_id: &str, detail: &str) -> tr::ItemBody {
             ThreadState::Working => tr::LinkedThreadState::Working,
             ThreadState::NeedsApproval => tr::LinkedThreadState::NeedsApproval,
             ThreadState::Paused => tr::LinkedThreadState::Paused,
-            ThreadState::Finished => tr::LinkedThreadState::Finished,
+            // Said beside it (`interrupted`): a phone or a Trek from before knows no such state.
+            ThreadState::Finished | ThreadState::Interrupted => tr::LinkedThreadState::Finished,
             ThreadState::Failed => tr::LinkedThreadState::Failed,
         }),
+        interrupted: row.state == Some(ThreadState::Interrupted),
         open: row.open,
     }
 }

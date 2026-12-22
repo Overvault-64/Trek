@@ -3880,7 +3880,7 @@ impl ThreadView {
                         let dot = match state {
                             ThreadState::Working => palette::working(cx),
                             ThreadState::NeedsApproval => palette::needs_you(cx),
-                            ThreadState::Paused => palette::caution(cx),
+                            ThreadState::Paused | ThreadState::Interrupted => palette::caution(cx),
                             ThreadState::Finished => palette::emerald(cx),
                             ThreadState::Failed => palette::red(cx),
                         };

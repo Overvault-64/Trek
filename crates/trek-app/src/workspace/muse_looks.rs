@@ -147,7 +147,7 @@ impl Workspace {
             .filter(|r| r.state == Asked::Waiting && r.about.kind != Kind::Change)
             .map(|r| r.about.kind);
         let doing = match self.thread_state(&t.id) {
-            ThreadState::Finished if asked.is_some() => Doing::Waits {
+            ThreadState::Finished | ThreadState::Interrupted if asked.is_some() => Doing::Waits {
                 what: Wait::Muse(asked.unwrap_or_default()),
                 place: self.muse_place(true),
             },
@@ -164,6 +164,7 @@ impl Workspace {
                     .map(|at| now - at.elapsed().as_millis() as i64),
             },
             ThreadState::Paused => Doing::Paused,
+            ThreadState::Interrupted => Doing::Interrupted,
             ThreadState::Finished => Doing::Finished { at: t.updated_at },
             ThreadState::Failed => Doing::Failed { at: t.updated_at },
         };

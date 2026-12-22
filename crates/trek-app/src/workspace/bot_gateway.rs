@@ -832,6 +832,9 @@ impl Workspace {
                     .unwrap_or_default()
             ),
             ThreadState::Paused => words::limit(&name, None),
+            ThreadState::Interrupted => {
+                format!("{name}'s last task was cut off when Trek closed.")
+            }
             ThreadState::Failed => format!("{name}'s last task stopped with an error."),
             ThreadState::Finished => words::nothing_running(),
         }

@@ -279,6 +279,9 @@ pub fn wake_text(reports: &[Report]) -> String {
                 };
                 return match state.as_str() {
                     "failed" => format!("{WAKE_PREFIX}Thread {who} failed: {said}\n\nCall read_thread for more."),
+                    "interrupted" => format!("{WAKE_PREFIX}Thread {who} was cut off when Trek closed. It had said:\n\n{said}\n\nIt keeps what it did, and stays stopped until the user resumes it or you message it (send_to_thread)."),
+                    "paused" => format!("{WAKE_PREFIX}Thread {who} is paused at its usage limit{said}. You'll hear when it carries on."),
+                    "carried_on" => format!("{WAKE_PREFIX}Thread {who} carries on after its usage limit. You'll hear when it's done."),
                     "waiting_for_approval" => format!("{WAKE_PREFIX}Thread {who} is waiting for the user's approval: {said}\n\nOnly the user can answer it there."),
                     _ => format!("{WAKE_PREFIX}Thread {who} finished:\n\n{said}\n\nCall read_thread for its full answer."),
                 };
@@ -310,6 +313,12 @@ pub fn wake_summary(text: &str) -> String {
             "failed"
         } else if first.contains(") is waiting for the user's approval") {
             "needs your approval"
+        } else if first.contains(") was cut off when Trek closed") {
+            "was interrupted"
+        } else if first.contains(") is paused at its usage limit") {
+            "paused at its usage limit"
+        } else if first.contains(") carries on after its usage limit") {
+            "carries on"
         } else {
             "finished"
         };
@@ -1062,6 +1071,22 @@ mod tests {
         );
         assert!(is_wake(&done) && is_thread_wake(&done));
         assert_eq!(wake_summary(&done), "Thread “Speed up the tests” finished");
+        for (state, said, how) in [
+            ("interrupted", "Halfway.", "was interrupted"),
+            (
+                "paused",
+                ", which resets at 7 PM",
+                "paused at its usage limit",
+            ),
+            ("carried_on", "", "carries on"),
+        ] {
+            let text = wake_text(&[r(state, Outcome::Done(said.into()))]);
+            assert!(is_thread_wake(&text) && text.contains(said), "{text}");
+            assert_eq!(
+                wake_summary(&text),
+                format!("Thread “Speed up the tests” {how}")
+            );
+        }
         let long = wake_text(&[r("finished", Outcome::Done("x ".repeat(5000)))]);
         assert!(
             long.len() < PREVIEW_CAP + 200,
