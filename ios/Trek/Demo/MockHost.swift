@@ -415,6 +415,13 @@ final class MockHost: Backend {
             deliver(.gitStatus(re: id, viewedStatus(DemoMac.gitStatus(thread: gitThread(target)), target)), after: 0.2)
         case .gitDiff(_, let path):
             deliver(.gitDiff(re: id, DemoMac.diff(path)), after: 0.2)
+        case .turnDiff(_, _, let path):
+            deliver(.gitDiff(re: id, DemoMac.diff(path)), after: 0.2)
+        case .toolOutput(let tid, let callId):
+            let output = (items[tid] ?? []).lazy.compactMap { item -> String? in
+                if case .tool(let c) = item.body, c.callId == callId { c.output } else { nil }
+            }.first ?? ""
+            deliver(.toolOutput(re: id, ToolOutput(threadId: tid, callId: callId, output: output, total: output.utf8.count)), after: 0.2)
         case .gitBranches:
             deliver(.gitBranches(re: id, DemoMac.branches))
         case .gitCommit(_, let message):

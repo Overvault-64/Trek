@@ -62,6 +62,8 @@ nonisolated enum LongText {
 struct LongTextSheet: View {
     var title: String
     var text: String
+    /// Said over it: that it isn't all there.
+    var note: String? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     @State private var chunks: [String]?
@@ -72,6 +74,9 @@ struct LongTextSheet: View {
                 if let chunks {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
+                            if let note {
+                                Text(note).font(.ui(.footnote)).foregroundStyle(Trek.muted).padding(.bottom, 12)
+                            }
                             ForEach(chunks.indices, id: \.self) { i in
                                 Text(verbatim: chunks[i])
                                     .font(.code(.footnote))

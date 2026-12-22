@@ -1134,7 +1134,7 @@ struct BlockRow: View, nonisolated Equatable {
         case .subAgent(let call):
             SubAgentCallRow(call: call, threadID: threadID)
         case .changes(let changes):
-            ChangesCard(changes: changes, threadID: threadID, rootName: projectName,
+            ChangesCard(changes: changes, threadID: threadID, itemID: block.id, rootName: projectName,
                         folded: Binding(get: { folded }, set: { fold($0) }))
         case .card(let card):
             TranscriptCard(card: card, threadID: threadID)

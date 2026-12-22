@@ -7364,3 +7364,215 @@ fn a_browser_sign_in_from_the_phone_can_be_opened_again() {
         let _ = std::fs::remove_dir_all(&dir);
     });
 }
+
+/// What a transcript says of request `request_id`, and the ids of the items around it.
+fn approval_state(items: &[tr::Item], request_id: &str) -> Option<(tr::ApprovalState, usize)> {
+    items.iter().enumerate().find_map(|(at, i)| match &i.body {
+        tr::ItemBody::Approval {
+            request_id: r,
+            state,
+            ..
+        } if r == request_id => Some((*state, at)),
+        _ => None,
+    })
+}
+
+/// An approval answered from a phone still says so when the thread is read afresh (another phone,
+/// a paired computer, this phone after its copy went), where it was answered: before what the
+/// agent did next, and on the page it belongs to.
+#[test]
+fn a_thread_read_again_says_what_was_allowed_from_the_phone() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "ask permission first");
+        trek.wait_needs_you(cx, &id).await;
+        trek.update(cx, |ws, _| ws.start_test_remote());
+        let request = trek.request(cx, &id);
+        let asked = trek.items(cx, &id).len();
+        // Answered from a notification: the phone hasn't opened the thread.
+        ask(&trek, cx, |reply| tr::HostRequest::Answer {
+            req: tr::AnswerRequest {
+                thread_id: id.clone(),
+                request_id: request.clone(),
+                response: tr::AnswerResponse::Approval {
+                    decision: tr::Decision::Allow,
+                    read: true,
+                },
+            },
+            reply,
+        })
+        .unwrap();
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert!(trek.items(cx, &id).len() > asked, "the agent carried on");
+
+        for limit in [None, Some(100)] {
+            let read = ask(&trek, cx, transcript_req(&id, None, limit)).unwrap();
+            let (state, at) = approval_state(&read.items, &request).expect("the answered request");
+            assert_eq!(state, tr::ApprovalState::Allowed);
+            assert_eq!(
+                read.items[at + 1].id,
+                format!("i{asked}"),
+                "before what came after it: {:?}",
+                read.items.iter().map(|i| &i.id).collect::<Vec<_>>()
+            );
+        }
+        // The last item alone doesn't bring it; the page before does, once.
+        let last = ask(&trek, cx, transcript_req(&id, None, Some(1))).unwrap();
+        assert_eq!(approval_state(&last.items, &request), None);
+        let page = ask(&trek, cx, page_req(&id, &last.items[0].id, 100)).unwrap();
+        assert_eq!(
+            approval_state(&page.items, &request).map(|(s, _)| s),
+            Some(tr::ApprovalState::Allowed)
+        );
+    });
+}
+
+/// A secret typed as an answer on one device isn't read by the next.
+#[test]
+fn a_secret_answer_is_not_in_the_card_another_device_reads() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "first thread");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let question = |text: &str, secret| trek_agents::Question {
+            question: text.into(),
+            header: text.into(),
+            options: vec![],
+            multi: false,
+            secret,
+        };
+        let asked = trek_agents::Prompt::Questions(vec![
+            question("Password?", true),
+            question("Which account?", false),
+        ]);
+        trek.update(cx, |ws, _| {
+            let live = ws.live.get_mut(&id).unwrap();
+            live.permissions
+                .push(trek_app::workspace::PendingPermission {
+                    request_id: "q".into(),
+                    title: String::new(),
+                    detail: String::new(),
+                    prompt: Some(asked),
+                    after_turn: false,
+                    call: None,
+                });
+            live.revision += 1;
+            ws.start_test_remote();
+        });
+        let typed = "hunter2";
+        let qa = |question: &str, answer: &str| tr::QA {
+            question: question.into(),
+            answer: answer.into(),
+        };
+        ask(&trek, cx, |reply| tr::HostRequest::Answer {
+            req: tr::AnswerRequest {
+                thread_id: id.clone(),
+                request_id: "q".into(),
+                response: tr::AnswerResponse::Questions {
+                    answers: vec![qa("Password?", typed), qa("Which account?", "work")],
+                },
+            },
+            reply,
+        })
+        .unwrap();
+        let read = ask(&trek, cx, transcript_req(&id, None, None)).unwrap();
+        assert!(!serde_json::to_string(&read).unwrap().contains(typed));
+        let card = read.items.iter().find(|i| i.id == "rq").expect("its card");
+        let tr::ItemBody::Question { answers, state, .. } = &card.body else {
+            panic!("{:?}", card.body)
+        };
+        assert_eq!(*state, tr::QuestionState::Answered);
+        assert_eq!(answers.as_ref().unwrap()[1], qa("Which account?", "work"));
+    });
+}
+
+/// `turn_diff` reads what the turn changed, as it left it, and nothing else on the disk.
+#[test]
+fn a_turns_diff_is_of_its_own_files_alone() {
+    run(async |cx| {
+        let trek = open(cx);
+        common::make_repo(&trek, cx);
+        let id = trek.send(cx, "mock:write");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.update(cx, |ws, _| ws.start_test_remote());
+        let end = trek.item_ix(cx, &id, |i| {
+            matches!(i, trek_core::store::Item::TurnEnd { .. })
+        });
+        let diff = |item: String, path: &str| {
+            let req = tr::TurnDiffRequest {
+                thread_id: id.clone(),
+                item_id: item,
+                path: path.into(),
+            };
+            move |reply| tr::HostRequest::TurnDiff { req, reply }
+        };
+        let read = ask_later(&trek, cx, diff(format!("c{end}"), "NOTES.md"))
+            .await
+            .unwrap();
+        assert!(read.diff.contains("+++ b/NOTES.md"), "{}", read.diff);
+        // Something else in the folder, changed since, and paths out of it.
+        std::fs::write(trek.project.join("other.txt"), "private\n").unwrap();
+        for path in ["other.txt", "../secret", "/etc/hosts", ":/", "."] {
+            let refused = ask_later(&trek, cx, diff(format!("c{end}"), path)).await;
+            assert_eq!(refused.unwrap_err().code, tr::ErrorCode::NotFound, "{path}");
+        }
+        for item in [format!("i{end}"), "c0".into(), "c999".into(), "c".into()] {
+            let refused = ask_later(&trek, cx, diff(item.clone(), "NOTES.md")).await;
+            assert_eq!(refused.unwrap_err().code, tr::ErrorCode::NotFound, "{item}");
+        }
+    });
+}
+
+/// `tool_output` has all of a call's output up to a limit, then its end, and says how long it is.
+#[test]
+fn a_calls_output_is_sent_up_to_a_limit() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "first thread");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let long = format!(
+            "{}é{}",
+            "a".repeat(300_000),
+            "z".repeat(tr::TOOL_OUTPUT_LIMIT - 1)
+        );
+        trek.update(cx, |ws, _| {
+            ws.start_test_remote();
+            let live = ws.live.get_mut(&id).unwrap();
+            for (call, output) in [("short", "b".repeat(5000)), ("long", long.clone())] {
+                live.items.push(trek_core::store::Item::Tool {
+                    id: call.into(),
+                    title: "Run command".into(),
+                    detail: "ls".into(),
+                    output,
+                    status: trek_core::store::ToolStatus::Done,
+                });
+            }
+            live.revision += 1;
+        });
+        let read = |call: &str| {
+            let req = tr::ToolOutputRequest {
+                thread_id: id.clone(),
+                call_id: call.into(),
+            };
+            move |reply| tr::HostRequest::ToolOutput { req, reply }
+        };
+        let short = ask(&trek, cx, read("short")).unwrap();
+        assert_eq!((short.output.len(), short.total), (5000, 5000));
+        let cut = ask(&trek, cx, read("long")).unwrap();
+        assert_eq!(cut.output, "z".repeat(tr::TOOL_OUTPUT_LIMIT - 1));
+        assert_eq!(cut.total, long.len() as u64);
+        assert!(ask(&trek, cx, read("none")).is_err());
+        // And the row itself says it's cut.
+        let rows = ask(&trek, cx, transcript_req(&id, None, None)).unwrap();
+        let lens: Vec<Option<u64>> = (rows.items.iter())
+            .filter_map(|i| match &i.body {
+                tr::ItemBody::Tool { output_len, .. } => Some(*output_len),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            lens.ends_with(&[Some(5000), Some(long.len() as u64)]),
+            "{lens:?}"
+        );
+    });
+}

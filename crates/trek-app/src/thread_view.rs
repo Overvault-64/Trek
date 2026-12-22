@@ -1942,6 +1942,7 @@ impl ThreadView {
             lines,
             there,
             elsewhere,
+            cut,
         } = t;
         let theme = cx.theme();
         let kind = tool_kind(&title);
@@ -2065,6 +2066,18 @@ impl ThreadView {
                     })
                     .child(status_el),
             )
+            .when_some(cut.filter(|_| open && has_output), |el, cut| {
+                el.child(
+                    div()
+                        .id(("tool-cut", ix))
+                        .test_support()
+                        .mt_1()
+                        .ml_8()
+                        .text_size(to_rems(text::META))
+                        .text_color(theme.muted_foreground)
+                        .child(cut),
+                )
+            })
             .when(open && has_output, |el| {
                 el.child(
                     div()
@@ -2133,7 +2146,17 @@ impl ThreadView {
                 .update(cx, |ws, cx| ws.load_turn_changes(&at.thread, *ix, cx)),
             _ => None,
         };
-        Self::draw_row(row, row_ix, flash, view, at, md, children, changes, cx)
+        // Another machine's call opened, its output here only the end of it: the rest is asked for.
+        let cut = match &row {
+            Row::Tool { ix, open: true, .. } | Row::SubAgent { ix, open: true, .. }
+                if crate::machines::is_remote(&at.thread) =>
+            {
+                at.workspace
+                    .update(cx, |ws, cx| ws.machine_output_note(&at.thread, *ix, cx))
+            }
+            _ => None,
+        };
+        Self::draw_row(row, row_ix, flash, view, at, md, children, changes, cut, cx)
     }
 
     /// The row itself, once `render_row` has its nested rows: apart from it because this
@@ -2151,6 +2174,7 @@ impl ThreadView {
         md: Option<Entity<TextViewState>>,
         children: Vec<AnyElement>,
         changes: Option<std::sync::Arc<trek_core::changes::TurnChanges>>,
+        cut: Option<String>,
         cx: &App,
     ) -> AnyElement {
         // An answer's row draws its document, not the item's text: that isn't copied each frame
@@ -3049,11 +3073,10 @@ impl ThreadView {
                             });
                         }) as std::rc::Rc<dyn Fn(bool, &mut App)>
                     };
-                    // The diff shows in the Git tool, which only the main window has
-                    // (another machine's git isn't here to ask).
+                    // The diff shows in the Git tool, which only the main window has; another
+                    // machine is asked for it.
                     let elsewhere = crate::machines::is_remote(&at.thread);
                     let view_diff = (c.counted == trek_core::changes::Counted::Checkpoints
-                        && !elsewhere
                         && at.scope.in_main_window())
                     .then(|| {
                         let (ws, thread, end) =
@@ -3346,6 +3369,7 @@ impl ThreadView {
                             Some((there, watch))
                         }),
                         elsewhere: crate::machines::is_remote(&at.thread),
+                        cut,
                     },
                     view,
                     row_ix,
@@ -3616,6 +3640,18 @@ impl ThreadView {
                                     .text_color(muted)
                                     .line_clamp(2)
                                     .child(p),
+                            )
+                        })
+                        .when_some(cut.filter(|_| open && has_result), |el, cut| {
+                            el.child(
+                                div()
+                                    .id(("subagent-cut", ix))
+                                    .test_support()
+                                    .pl(px(32.))
+                                    .pr(px(28.))
+                                    .text_size(to_rems(text::META))
+                                    .text_color(muted)
+                                    .child(cut),
                             )
                         })
                         .when_some(md.filter(|_| open && has_result), |el, md| {
@@ -5427,6 +5463,8 @@ struct ToolRow {
     /// The thread runs on another machine, and what that said a `watch_video` call saw.
     elsewhere: bool,
     there: Option<(crate::there::There, trek_remote::WatchedVideo)>,
+    /// `output` is only the end of what it printed: the line that says so.
+    cut: Option<String>,
 }
 
 fn toggle_row(

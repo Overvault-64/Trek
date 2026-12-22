@@ -377,9 +377,9 @@ final class ThreadStore {
                 // among them was closed while this phone wasn't listening (it went on asking for
                 // an answer the Mac had long had).
                 let kept = Self.closingMissed(Array(items[..<keep]), open: new)
-                replaceAll(kept + new, more: self.more)
+                replaceAll(kept + Self.keepingAnswered(Array(items[keep...]), in: new), more: self.more)
             case .covers:
-                replaceAll(new, more: more)
+                replaceAll(Self.keepingAnswered(items, in: new), more: more)
             case .meets(let kept):
                 replaceAll(Self.closingMissed(kept, open: new) + new, more: kept.isEmpty ? more : self.more)
                 paging += 1

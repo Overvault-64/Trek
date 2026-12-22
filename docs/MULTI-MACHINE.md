@@ -230,15 +230,19 @@ is in `machines::parts::Parts`. A new kind of item is mapped there once.
   pictures are counted in words; before 0.4.84 a Paper card is its one line; a kind of card A
   doesn't know is the line B words for it.
 
-Not the same yet: a tool's output is its last 4 KiB, a turn's files open no diff on A, and a tool
-call that was interrupted reads as failed.
+- **Asked for when it's looked at** (0.4.84, `machines/truth.rs` and `remote/thread_truth.rs`). A
+  row carries the last 4 KiB of its output and how long the whole is: opening it fetches up to the
+  last 256 KiB, and a line says so when even that isn't all. A turn's Review reads each file's diff
+  on B, between the two snapshots B took, and only for the files in that turn's own list. An older B
+  sends neither: the row says its output is only the end, and both say B needs an update.
+- **A call that was interrupted** says so in `interrupted`, beside the `failed` an older A reads.
 
 ## Rendering a remote thread
 
 The protocol's `Item` is a lossy copy of `trek_core::store::Item` (positional ids, output cut to
 4 KiB, images as counts, requests as separate cards). A mapper turns protocol items back into store
 items for display, good enough for the thread view; what it cannot carry (full tool output, images)
-it marks so the view can fetch on demand (`attachment`, `background_output`). A `RemoteSession`
+it marks so the view can fetch on demand (`attachment`, `background_output`, `tool_output`). A `RemoteSession`
 implements the session hooks `LiveThread` uses (send, interrupt, answer, set_prefs) by sending
 protocol messages, and feeds pushed `item`s into the same update path a local agent's events take.
 

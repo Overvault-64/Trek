@@ -149,6 +149,7 @@ async fn open_items(
 #[test]
 fn every_item_a_machine_sends_becomes_the_row_the_same_thing_has_here() {
     let from = machines::Source {
+        says_cut: true,
         host: "h",
         sent: &[],
         pictures: true,
@@ -164,6 +165,8 @@ fn every_item_a_machine_sends_becomes_the_row_the_same_thing_has_here() {
         removed: None,
         watch: None,
         sub_agent: None,
+        interrupted: false,
+        output_len: None,
     };
     // A call whose id says it is a card of Trek's: a card comes as an item of its own.
     let mut posing = run.clone();
