@@ -3393,3 +3393,34 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         passes("gh pr merge", line);
     }
 }
+
+/// A line cut off inside its quotes, as an agent writing one could leave it. It can't be read, so
+/// no allow covers it, one for the shell tool or for every command included, and a deny holds.
+#[test]
+fn a_line_cut_off_after_a_backslash_or_in_a_bracket_is_not_allowed() {
+    for line in [
+        "gh \"\\",
+        "gh \"a\\",
+        "gh \"${x:-\\",
+        "gh ${x:-\\",
+        "gh \"${'",
+        "gh ${'",
+        "gh ${x:-\"\\",
+        "gh $(echo \"\\",
+        "gh `echo \"\\",
+        "cat <<\"\\",
+        "gh pr view > \"\\",
+        "x=\"\\",
+    ] {
+        for in_cmd in [false, true] {
+            let mut call = Call::command("bash", line);
+            call.in_cmd = in_cmd;
+            let action = |rule| decide(&[rule], &call, None).map(|v| v.action);
+            assert_eq!(action(allow("gh")), None, "{line}");
+            assert_eq!(action(allow("*")), None, "{line}");
+            let tool = rule(RuleKind::Tool, "bash", RuleAction::Allow);
+            assert_eq!(action(tool), None, "{line}");
+            assert_eq!(action(deny("rm")), Some(RuleAction::Deny), "{line}");
+        }
+    }
+}
