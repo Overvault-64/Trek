@@ -23,6 +23,11 @@ fn main() {
     static_vcruntime();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         windows();
+        // The window's thread gets the 8 MB it has on macOS and Linux: Windows gives 1 MB, and
+        // drawing recurses once for every element inside another.
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+        }
     }
 }
 

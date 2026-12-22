@@ -2470,7 +2470,7 @@ impl<'a> Parser<'a> {
                                     }
                                     None => self.fail("A quote never closes."),
                                 }
-                                self.pos += 2;
+                                self.pos = (self.pos + 2).min(self.chars.len());
                             }
                             '$' => {
                                 let at = text.len();
@@ -3038,6 +3038,7 @@ impl<'a> Parser<'a> {
             }
             self.pos += 1;
         }
+        self.pos = self.pos.min(self.chars.len());
         self.fail("A bracket never closes.");
         self.chars[start.min(self.chars.len())..].iter().collect()
     }
@@ -3063,6 +3064,7 @@ impl<'a> Parser<'a> {
                 _ => self.pos += 1,
             }
         }
+        self.pos = self.pos.min(self.chars.len());
         self.fail("A quote never closes.");
     }
 

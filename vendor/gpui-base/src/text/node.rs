@@ -19,7 +19,7 @@ use crate::{
     text::{
         CodeBlockActionsFn, CodeBlockHighlighterFn, LinkClickHandlerFn, MarkdownExtensions,
         MarkdownNode, TableActionsFn,
-        document::NodeRenderOptions,
+        document::{NodeRenderOptions, place_in},
         inline::{
             Inline, InlineHighlight, InlineState, combine_highlights, fade_highlights, text_runs,
             text_size_ranges,
@@ -1960,7 +1960,7 @@ impl CodeBlock {
         // under the block needs element state.
         let block = match node_cx.code_block_actions.clone() {
             Some(actions) => block
-                .id(block_element_id("codeblock", self.span, options.ix))
+                .id(block_element_id("codeblock", self.span, options.place))
                 .child(
                     div()
                         .id("actions")
@@ -1992,6 +1992,8 @@ pub(crate) struct NodeContext {
     /// The byte offset of the node in the original markdown text.
     /// Used for incremental updates.
     pub(crate) offset: usize,
+    /// Trek: how many marks the inline text being read is in.
+    pub(crate) mark_depth: usize,
     pub(crate) link_refs: HashMap<SharedString, LinkMark>,
     pub(crate) style: Arc<TextViewStyle>,
     pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
@@ -2130,6 +2132,7 @@ impl Paragraph {
     fn render(
         &self,
         fade_key: Option<TextLeafKey>,
+        place: u64,
         node_cx: &NodeContext,
         _window: &mut Window,
         cx: &mut App,
@@ -2140,7 +2143,7 @@ impl Paragraph {
 
         if self.should_render_inline_flow() {
             return InlineFlow::new(
-                leaf_element_id(fade_key),
+                leaf_element_id(fade_key, place),
                 self.inline_flow_items(fade_key, fades, backgrounds, node_cx, cx),
                 node_cx.link_click_handler.clone(),
             )
@@ -2321,7 +2324,7 @@ impl Paragraph {
         }
 
         div()
-            .id(leaf_element_id(fade_key))
+            .id(leaf_element_id(fade_key, place))
             .children(child_nodes)
             .into_any_element()
     }
@@ -2504,18 +2507,18 @@ impl Paragraph {
 
 /// The element id of a block that needs one, from `kind` and the block's
 /// source start, which is unique across a parsed Markdown document. The HTML
-/// parser records no spans, so its blocks fall back to their index among
-/// their siblings: unique among them, though not across nesting levels.
-fn block_element_id(kind: &'static str, span: Option<Span>, ix: usize) -> ElementId {
-    (kind, span.map_or(ix, |span| span.start)).into()
+/// parser records no spans, so its blocks go by their place (Trek).
+fn block_element_id(kind: &'static str, span: Option<Span>, place: u64) -> ElementId {
+    (kind, span.map_or(place, |span| span.start as u64)).into()
 }
 
 /// The element id of a paragraph that needs one: an inline flow, whose
 /// objects are accessibility nodes, or an image, whose element state is its
 /// animation. The leaf key is unique per paragraph in a parsed Markdown
-/// document; the HTML parser records no spans, so its paragraphs share one.
-fn leaf_element_id(fade_key: Option<TextLeafKey>) -> ElementId {
-    fade_key.map_or_else(|| ElementId::from("p"), ElementId::from)
+/// document; the HTML parser records no spans, so its paragraphs go by their
+/// place (Trek): with one id, they shared the layouts kept under it.
+fn leaf_element_id(fade_key: Option<TextLeafKey>, place: u64) -> ElementId {
+    fade_key.map_or_else(|| ("p", place).into(), ElementId::from)
 }
 
 /// Trek: `block` no wider than the style's measure, when it has one.
@@ -2916,7 +2919,7 @@ impl BlockNode {
                                         depth: options.depth + 1,
                                         todo: checked.is_some(),
                                         is_last: true,
-                                        ..options
+                                        ..options.inside(child_ix)
                                     },
                                     node_cx,
                                     window,
@@ -2926,19 +2929,18 @@ impl BlockNode {
                                 // Continuation paragraph — stack vertically below
                                 // the previous row, indented to align with the text
                                 // column (past bullet/number prefix).
-                                if last_not_list {
-                                    if let Some(preceding_row) = items.pop() {
-                                        items.push(
-                                            div().child(preceding_row).child(
-                                                div()
-                                                    .w_full()
-                                                    .pl(node_cx.style.list_indent())
-                                                    .overflow_hidden()
-                                                    .child(text),
-                                            ),
-                                        );
-                                        continue;
-                                    }
+                                //
+                                // Trek: beside the rows before it, not around them, so a
+                                // long item is no deeper than a short one.
+                                if last_not_list && !items.is_empty() {
+                                    items.push(
+                                        div()
+                                            .w_full()
+                                            .pl(node_cx.style.list_indent())
+                                            .overflow_hidden()
+                                            .child(text),
+                                    );
+                                    continue;
                                 }
 
                                 items.push(Self::render_list_item_row(
@@ -2960,7 +2962,7 @@ impl BlockNode {
                                         depth: options.depth + 1,
                                         todo: checked.is_some(),
                                         is_last: true,
-                                        ..options
+                                        ..options.inside(child_ix)
                                     },
                                     node_cx,
                                     window,
@@ -2980,7 +2982,7 @@ impl BlockNode {
                                         depth: options.depth + 1,
                                         todo: checked.is_some(),
                                         is_last: true,
-                                        ..options
+                                        ..options.inside(child_ix)
                                     },
                                     node_cx,
                                     window,
@@ -3118,7 +3120,7 @@ impl BlockNode {
 
         let scroll_handle = window
             .use_keyed_state(
-                block_element_id("table-scroll", table.span, options.ix),
+                block_element_id("table-scroll", table.span, options.place),
                 cx,
                 |_, _| ScrollHandle::default(),
             )
@@ -3133,6 +3135,7 @@ impl BlockNode {
                 let fade_key = table
                     .span
                     .map(|span| TextLeafKey::table_cell(span.start, cell_ordinal));
+                let place = place_in(options.place, cell_ordinal);
                 cell_ordinal += 1;
                 let align = table.column_align(ix);
                 let is_last_col = ix == row.children.len() - 1;
@@ -3159,7 +3162,7 @@ impl BlockNode {
                             this.border_r_1().border_color(style.border())
                         })
                         .refine_style(&style.table_cell())
-                        .child(cell.children.render(fade_key, node_cx, window, cx)),
+                        .child(cell.children.render(fade_key, place, node_cx, window, cx)),
                 );
             }
             rows.push(
@@ -3195,7 +3198,7 @@ impl BlockNode {
                 // is consumed before an ancestor scroller (`gpui::list` under
                 // `TextView::scrollable`) can take its vertical component.
                 horizontal_scroll_area(
-                    block_element_id("table", table.span, options.ix),
+                    block_element_id("table", table.span, options.place),
                     &scroll_handle,
                     &StyleRefinement::default()
                         .bg(cx.theme().tokens.colors.surface)
@@ -3218,7 +3221,7 @@ impl BlockNode {
             // `"copy"` don't collide across tables (same as code blocks).
             .children(node_cx.table_actions.clone().map(|f| {
                 div()
-                    .id(block_element_id("table-actions", table.span, options.ix))
+                    .id(block_element_id("table-actions", table.span, options.place))
                     .mt_1()
                     .child(f(&table.cached_table_data(), window, cx))
             }))
@@ -3247,6 +3250,7 @@ impl BlockNode {
                 let fade_key = table
                     .span
                     .map(|span| TextLeafKey::table_cell(span.start, cell_ordinal));
+                let place = place_in(options.place, cell_ordinal);
                 cell_ordinal += 1;
                 let align = table.column_align(ix);
                 let is_last_col = ix == row.children.len() - 1;
@@ -3269,7 +3273,7 @@ impl BlockNode {
                             this.border_r_1().border_color(style.border())
                         })
                         .refine_style(&style.table_cell())
-                        .child(cell.children.render(fade_key, node_cx, window, cx)),
+                        .child(cell.children.render(fade_key, place, node_cx, window, cx)),
                 );
             }
 
@@ -3313,7 +3317,7 @@ impl BlockNode {
             // `"copy"` don't collide across tables (same as code blocks).
             .children(node_cx.table_actions.clone().map(|f| {
                 div()
-                    .id(block_element_id("table-actions", table.span, options.ix))
+                    .id(block_element_id("table-actions", table.span, options.place))
                     .mt_1()
                     .child(f(&table.cached_table_data(), window, cx))
             }))
@@ -3336,13 +3340,19 @@ impl BlockNode {
         match self {
             BlockNode::Root { children, .. } => div()
                 .children(children.into_iter().enumerate().map(move |(ix, node)| {
-                    node.render_block(NodeRenderOptions { ix, ..options }, node_cx, window, cx)
+                    node.render_block(
+                        NodeRenderOptions { ix, ..options.inside(ix) },
+                        node_cx,
+                        window,
+                        cx,
+                    )
                 }))
                 .into_any_element(),
             BlockNode::Paragraph(paragraph) => measured(
                 gapped(
                     paragraph.render(
                         paragraph.span.map(|span| TextLeafKey::block(span.start)),
+                        options.place,
                         node_cx,
                         window,
                         cx,
@@ -3380,6 +3390,7 @@ impl BlockNode {
                     .when_some(node_cx.style.measure(), |this, width| this.max_w(width))
                     .child(children.render(
                         span.map(|span| TextLeafKey::block(span.start)),
+                        options.place,
                         node_cx,
                         window,
                         cx,
@@ -3401,7 +3412,7 @@ impl BlockNode {
                             // Trek: each its own index, so only the quote's
                             // first block counts as opening it.
                             c.render_block(
-                                NodeRenderOptions { ix: index, ..options.is_last(is_last) },
+                                NodeRenderOptions { ix: index, ..options.inside(index).is_last(is_last) },
                                 node_cx,
                                 window,
                                 cx,
@@ -3437,7 +3448,7 @@ impl BlockNode {
                                 ix,
                                 ordered: *ordered,
                                 list_start: *start,
-                                ..options
+                                ..options.inside(ix)
                             },
                             node_cx,
                             window,

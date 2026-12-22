@@ -88,7 +88,7 @@ struct InlineFlowFrameState {
     fragment_states: Vec<Arc<Mutex<InlineState>>>,
     /// What `layouts` were laid out from. A frame whose items or typography
     /// differ starts over.
-    key: Option<FlowLayoutKey>,
+    key: Option<Rc<FlowLayoutKey>>,
     /// The layouts of `key`, one per wrap width the flow was measured at:
     /// taffy probes a flow at more than one width in a frame (unconstrained,
     /// then the column's). A frame that changes nothing finds every width
@@ -108,16 +108,14 @@ impl InlineFlowFrameState {
         self.fragment_states[fragment_ix].clone()
     }
 
-    /// Makes `key` the current one, dropping the layouts of another key.
-    fn set_key(&mut self, key: FlowLayoutKey) {
-        if !self
-            .key
-            .as_ref()
-            .is_some_and(|current| current.matches(&key))
-        {
-            self.layouts.clear();
+    /// Makes `key` the current one, dropping the layouts of another key, and
+    /// returns it.
+    fn set_key(&mut self, key: FlowLayoutKey) -> Rc<FlowLayoutKey> {
+        if let Some(current) = self.key.as_ref().filter(|current| current.matches(&key)) {
+            return current.clone();
         }
-        self.key = Some(key);
+        self.layouts.clear();
+        self.key.insert(Rc::new(key)).clone()
     }
 
     /// The layout at `wrap_width`, if the key was laid out there already.
@@ -361,7 +359,10 @@ impl Element for InlineFlow {
             })
             .collect::<Vec<_>>();
         let objects = prepare_objects(&measure_items, &typography.text_style, window, cx);
-        frame_state.borrow_mut().set_key(FlowLayoutKey {
+        // Trek: measured from this element's own key. Another flow under the
+        // same id may set the state's to its own before this one is measured,
+        // and a layout made of its items has places this element's don't.
+        let key = frame_state.borrow_mut().set_key(FlowLayoutKey {
             items: measure_items,
             image_sizes,
             typography: typography.clone(),
@@ -384,13 +385,12 @@ impl Element for InlineFlow {
                     None
                 };
                 let mut state = frame_state.borrow_mut();
-                if let Some(layout) = state.layout_at(wrap_width) {
+                let is_current = (state.key.as_ref()).is_some_and(|k| Rc::ptr_eq(k, &key));
+                if is_current && let Some(layout) = state.layout_at(wrap_width) {
                     let size = layout.size;
                     *current.borrow_mut() = Some(layout);
                     return size;
                 }
-                let state = &mut *state;
-                let key = state.key.as_ref().expect("set by request_layout");
                 let layout = window.with_rem_size(Some(typography.rem_size), |window| {
                     window.with_text_style(
                         Some(typography.text_style.subtract(&Default::default())),
@@ -410,7 +410,9 @@ impl Element for InlineFlow {
                 let size = layout.size;
                 let layout = Rc::new(layout);
                 *current.borrow_mut() = Some(layout.clone());
-                state.push_layout(layout);
+                if is_current {
+                    state.push_layout(layout);
+                }
                 size
             }
         });

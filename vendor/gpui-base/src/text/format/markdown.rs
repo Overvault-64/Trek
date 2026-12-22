@@ -7,7 +7,7 @@ use markdown::{
     unist::{Point, Position},
 };
 
-use super::lenient_links;
+use super::{depth, lenient_links};
 use crate::text::{
     document::ParsedDocument,
     markdown_ext::MarkdownParseContext,
@@ -66,7 +66,10 @@ pub fn parse_lenient(source: &str, options: &ParseOptions) -> Result<Node, Share
 /// handles a message, and a panic can't leave a Windows window procedure: it ended the app. The
 /// panics known are fixed (see "Trek:" in vendor/markdown); this is for one that isn't.
 fn to_mdast(text: &str, options: &ParseOptions) -> Result<Node, markdown::message::Message> {
-    or_plain(text, || markdown::to_mdast(text, options))
+    let mut root = or_plain(text, || markdown::to_mdast(text, options))?;
+    // Before anything walks the tree: every walk from here on recurses.
+    depth::limit_markdown(&mut root);
+    Ok(root)
 }
 
 /// What `parse` makes of `text`, or `text` as one plain paragraph if it panics.
@@ -470,7 +473,14 @@ fn merge_children_with_mark(
     let mut merged_marks = Vec::new();
     let mut merged_source_segments = Vec::new();
 
-    for group in inline_groups(children) {
+    // Trek: tags left as they are past the limit carry no text, so only their marks are lost.
+    cx.mark_depth += 1;
+    let groups = if cx.mark_depth > depth::MAX_NODES {
+        children.iter().map(InlineGroup::Node).collect()
+    } else {
+        inline_groups(children)
+    };
+    for group in groups {
         let mut child_paragraph = Paragraph::default();
         let child_text = match group {
             InlineGroup::Node(child) => parse_paragraph(source, &mut child_paragraph, child, cx),
@@ -531,6 +541,7 @@ fn merge_children_with_mark(
             }
         }
     }
+    cx.mark_depth -= 1;
 
     push_merged(
         paragraph,
@@ -1044,11 +1055,12 @@ fn ast_to_document(source: &str, root: mdast::Node, cx: &mut NodeContext) -> Par
         _ => panic!("expected root node"),
     };
 
-    let blocks = root
+    let mut blocks: Vec<BlockNode> = root
         .children
         .into_iter()
         .flat_map(|c| ast_to_nodes(source, c, cx))
         .collect();
+    depth::limit_blocks(&mut blocks);
     ParsedDocument {
         source: source.to_string().into(),
         blocks: Arc::new(blocks),
