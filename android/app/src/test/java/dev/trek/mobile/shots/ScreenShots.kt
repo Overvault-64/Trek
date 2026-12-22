@@ -1,9 +1,12 @@
 package dev.trek.mobile.shots
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.swipeUp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import dev.trek.mobile.demo.DemoCards
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppearanceKey
@@ -64,6 +68,12 @@ class ScreenShots(private val name: String, private val mode: String) {
         val screens: List<Triple<String, Tab, List<Screen>>> = listOf(
             Triple("list", Tab.Threads, emptyList()),
             Triple("basecamp", Tab.Basecamp, emptyList()),
+            Triple("basecamp-end", Tab.Basecamp, emptyList()),
+            Triple("basecamp-bar", Tab.Basecamp, emptyList()),
+            Triple("basecamp-week", Tab.Basecamp, emptyList()),
+            Triple("basecamp-week-end", Tab.Basecamp, emptyList()),
+            Triple("basecamp-all", Tab.Basecamp, emptyList()),
+            Triple("basecamp-all-end", Tab.Basecamp, emptyList()),
             Triple("notes", Tab.Notes, emptyList()),
             Triple("settings", Tab.Settings, emptyList()),
             Triple("search", Tab.Search, emptyList()),
@@ -86,6 +96,16 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("markdown", Tab.Threads, thread("t-markdown")),
             Triple("changes", Tab.Threads, thread("t-wrap")),
             Triple("failed", Tab.Threads, thread("t-vite")),
+            // The live cards, each held in one state on the `t-card` thread ("card-" and the state).
+            Triple("card-pr-creating", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-pr-checking", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-pr-conflicted", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-pr-ready", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-pr-merged", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-run-running", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-run-failed", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-release-building", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-release-published", Tab.Threads, thread(DemoCards.THREAD)),
             bots("bots-list"),
             bots("bots-list-end"),
             bots("bots-detail", bot("bot-lead")),
@@ -125,9 +145,19 @@ class ScreenShots(private val name: String, private val mode: String) {
             "newthread-project-menu" to { onNodeWithTag("pick-project").performClick() },
             "newthread-study-menu" to { onNodeWithTag("pick-study").performClick() },
             "search-hits" to { onNodeWithTag("search-field").performTextInput("rate") },
-            "search-scrolled" to { onNodeWithTag("search-field").performTextInput("rate"); waitForIdle(); onNodeWithTag("search-list").performTouchInput { swipeUp() } },
+            "search-scrolled" to { onNodeWithTag("search-field").performTextInput("rate")
+                // The computer's finds come after the typing pauses, and make the list long enough to scroll.
+                waitUntil(5_000) { mainClock.advanceTimeBy(100); onAllNodesWithText("sitivity", substring = true).fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithTag("search-list").performTouchInput { swipeUp() } },
             "search-sub-agent" to { onNodeWithTag("search-field").performTextInput("scroll") },
             "search-none" to { onNodeWithTag("search-field").performTextInput("zzqqx") },
+            "basecamp-end" to { foot() },
+            // The hour read: 9 to 10 in the morning.
+            "basecamp-bar" to { onNodeWithTag("turns-chart").performScrollTo().performTouchInput { click(Offset(width * 9.5f / 24, height * 0.4f)) } },
+            "basecamp-week" to { range("week") },
+            "basecamp-week-end" to { range("week"); foot() },
+            "basecamp-all" to { range("all") },
+            "basecamp-all-end" to { range("all"); foot() },
             "bots-list-end" to { end() },
             "appearance-2" to { onNodeWithTag("form-list").performScrollToKey("icon-top") },
             "appearance-3" to { onNodeWithTag("form-list").performScrollToKey("art-classic-top") },
@@ -154,6 +184,17 @@ class ScreenShots(private val name: String, private val mode: String) {
             "look-alpenglow-thread" to mapOf(AppearanceKey.TREK_THEME to "alpenglow", AppearanceKey.BACKGROUND to "builtin:paintings/matterhorn"),
         )
 
+        /** Basecamp over another range, once the computer has answered. */
+        private fun ComposeContentTestRule.range(wire: String) {
+            onNodeWithTag("range-$wire").performClick()
+            repeat(6) { Thread.sleep(100); mainClock.advanceTimeBy(250) }
+        }
+
+        private fun ComposeContentTestRule.foot() {
+            waitForIdle()
+            repeat(4) { onNodeWithTag("basecamp").performTouchInput { swipeUp() } }
+        }
+
         private fun ComposeContentTestRule.end() {
             waitForIdle()
             repeat(4) { onNodeWithTag("form-list").performTouchInput { swipeUp() } }
@@ -178,6 +219,7 @@ class ScreenShots(private val name: String, private val mode: String) {
 
     @Test fun screen() {
         val (_, tab, start) = screens.first { it.first == name }
+        DemoCards.held = name.removePrefix("card-").takeIf { name.startsWith("card-") }
         val model = demo()
         settings[name]?.forEach { (key, value) -> model.looks.set(key, value) }
         // Dark as the phone is set dark: the logos and backdrops have night versions too.

@@ -18,7 +18,7 @@ internal fun MachinePicker(ui: UiState, onPick: (String) -> Unit, onGlass: Boole
     if (ui.hosts.size < 2) return
     var open by remember { mutableStateOf(false) }
     Box {
-        GlassCircle("Machine", { open = true }, Modifier.testTag("machine-picker"), onGlass) {
+        GlassCircle("Machine", { open = true }, Modifier.testTag("machine-picker"), onGlass = onGlass) {
             Symbol(R.drawable.ic_laptopcomputer, BarSymbol, Trek.colors.muted)
         }
         TrekMenu(open, { open = false }) {

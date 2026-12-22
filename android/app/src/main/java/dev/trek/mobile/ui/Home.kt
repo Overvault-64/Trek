@@ -157,9 +157,6 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     val sections = remember(shown) { ThreadSections.of(shown) }
     val hosts = remember(ui.hosts) { ui.hosts.associateBy { it.hostId } }
 
-    // A row left open that isn't in the list any more would swallow the next tap.
-    LaunchedEffect(shown, folded, grouping, settledOpen, showingAll) { swiped.value = null }
-
     fun toggle(name: String, on: List<String>, set: (List<String>) -> Unit) = set(if (name in on) on - name else on + name)
     fun fold(key: String) = toggle(key, folded) { folded = it }
     fun more(key: String) = toggle(key, showingAll) { showingAll = it }

@@ -601,14 +601,12 @@ internal class DemoData(val now: Long) {
 
     /**
      * A thread whose agent opened a pull request, to watch its checks and cut a release. Its live
-     * card (pull request, CI run, release) isn't drawn on this phone yet, so it's left out here.
+     * cards (pull request, CI run, release) come from [DemoCards], which also plays them.
      */
     private fun seedCards() {
-        val id = "t-card"
-        threads += t(id, "Ship the session refresh fix", "p-trek", "claude-code", "claude-opus-5-5", "idle", section = "inbox",
+        threads += t(DemoCards.THREAD, "Ship the session refresh fix", "p-trek", "claude-code", "claude-opus-5-5", "idle", section = "inbox",
             branch = "feat/session-refresh", worktree = true, ago = 0, add = 128, del = 36)
-        add(id, user("Open a PR for the session refresh fix, watch its checks, merge it when it's green, then cut a nightly.", now - 6 * m), timed = false)
-        add(id, assistant("Pushing the branch and opening the pull request."), timed = false)
+        DemoCards.seed(this)
     }
 
     companion object {
