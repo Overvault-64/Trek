@@ -2764,17 +2764,6 @@ async fn settle(trek: &Trek, cx: &mut gpui_kit::TestAppContext) {
     .await;
 }
 
-/// The messages the user has sent in a thread.
-fn sent(trek: &Trek, cx: &gpui_kit::TestAppContext, id: &str) -> Vec<String> {
-    trek.items(cx, id)
-        .into_iter()
-        .filter_map(|i| match i {
-            trek_core::store::Item::User { text, .. } => Some(text),
-            _ => None,
-        })
-        .collect()
-}
-
 /// Nothing is guessed for an empty prompt, even once the agent's turn has ended. A pause in a
 /// word brings its end in grey, written with the conversation in view. It's no part of the
 /// prompt's text until Tab takes it, and taking it sends nothing.
