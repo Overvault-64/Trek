@@ -588,6 +588,10 @@ higher seq), `at` (ms or null) and `kind`:
   reads the thread's own row when it has it, which is live. `open: false`: it was archived or
   deleted. Macs before this sent these as a `handoff` or `notice` with the title quoted; older
   phones leave `thread_link` out, as any kind they don't know (that text couldn't open anything).
+- `notice.paper` (Trek 0.4.83): the notice stands for a Paper card, and this is the card: `file`,
+  `file_id` and `page` (what "Open in Paper" opens), `frames` (`id`, `name`, `width`, `height`,
+  `shot`: a picture on the Mac, fetched with `media`; at most 24), `loading`, `problem`,
+  `created_ms`. A client that doesn't draw it shows the notice's `text`.
 - `card`: a live card for work the agent pushed out, as the Mac's transcript draws it
   (`pr_card.rs`): a pull request it opened, watches or merges (`kind: "pr"`), a workflow run it
   watches (`run`), a release (`release`). It is sent again under the same id whenever it moves on
@@ -1044,7 +1048,9 @@ snapshot: "release":{"version":"0.4.28","note":"Phone: an Update now button"}
 
 **`media`**: a file one of the thread's items names, as the Mac's transcript shows it: an image
 or file an answer links (`![…](target)`, `[…](target)`), a video a message attaches
-(`user.videos`), or what `watch_video` saw (`tool.watch`'s `video` and frames). `path` is absolute
+(`user.videos`), what `watch_video` saw (`tool.watch`'s `video` and frames), a Paper card's
+pictures (`notice.paper`), or a picture an answer names in code (`` `out/shot.png` ``, only with
+`max_px`: made anew, never the file's bytes). `path` is absolute
 or relative to the thread's folder, as the link writes it (`file://` and `%20` as the Mac reads
 links). Any other file is refused, however it's spelled (`..`, a symlink, `/etc/hosts`): `not_found`
 "That file isn't part of this thread". An image (png, jpeg, gif, webp, heic, tiff, bmp, by

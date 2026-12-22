@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-fn is_zero(n: &i64) -> bool {
+pub(super) fn is_zero(n: &i64) -> bool {
     *n == 0
 }
 

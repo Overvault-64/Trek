@@ -12,6 +12,7 @@ mod from_here;
 mod integrations;
 mod look;
 mod machines;
+mod paper;
 mod parity;
 mod phone_sign_in;
 mod phone_update;
@@ -27,6 +28,7 @@ pub use from_here::*;
 pub use integrations::*;
 pub use look::*;
 pub use machines::*;
+pub use paper::*;
 pub use parity::*;
 pub use phone_sign_in::*;
 pub use phone_update::*;
@@ -1963,6 +1965,9 @@ pub enum ItemBody {
     },
     Notice {
         text: String,
+        /// The line stands for a card of what the turn made in Paper: what's on it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paper: Option<PaperShown>,
     },
     Error {
         text: String,

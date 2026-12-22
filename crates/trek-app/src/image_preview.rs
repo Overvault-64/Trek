@@ -293,6 +293,39 @@ pub fn pixels_now(path: &Path) -> Option<(u32, u32)> {
         .ok()
 }
 
+/// The tile of a message's picture (`id` tells it from the transcript's others), in its own
+/// proportions: an image left to size itself draws at its full size, cropped to its corner. A
+/// click previews `all` the message's from this one, the `at`th.
+pub(crate) fn message_tile(
+    id: usize,
+    path: &Path,
+    all: &[PathBuf],
+    at: usize,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let all = all.to_vec();
+    div()
+        .id(("user-img", id))
+        .test_support()
+        .relative()
+        .h(px(120.))
+        .w(tile_width(path, px(120.), px(64.), px(220.)))
+        .rounded(px(crate::fluent::surface(crate::scale::radius::CARD)))
+        .overflow_hidden()
+        .border_1()
+        .border_color(theme.border)
+        .cursor_pointer()
+        .hover(|s| s.border_color(theme.foreground.opacity(0.35)))
+        .child(
+            crate::pictures::picture(path, crate::pictures::Fit::Tile)
+                .size_full()
+                .object_fit(ObjectFit::Cover),
+        )
+        .child(thumb(path))
+        .on_click(move |_, window, cx| open(all.clone(), at, window, cx))
+}
+
 /// How wide a tile `height` tall shows `path` in its own proportions, between `min` and `max`
 /// (a square when its size can't be read). Sent messages draw their images this way.
 pub fn tile_width(path: &Path, height: Pixels, min: Pixels, max: Pixels) -> Pixels {

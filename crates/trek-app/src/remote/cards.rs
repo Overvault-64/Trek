@@ -109,6 +109,30 @@ pub(super) fn remote_card(key: &str, card: &Card) -> tr::RemoteCard {
     }
 }
 
+/// A card of what a turn made in Paper (`paper_card`), as another Trek draws it.
+pub(super) fn paper_shown(card: &crate::paper_card::Card) -> tr::PaperShown {
+    tr::PaperShown {
+        file_id: card.file_id.clone(),
+        file: short(&card.file),
+        page: card.page.clone(),
+        frames: card
+            .frames
+            .iter()
+            .take(tr::MAX_PAPER_FRAMES)
+            .map(|f| tr::PaperFrame {
+                id: f.id.clone(),
+                name: short(&f.name),
+                width: f.width,
+                height: f.height,
+                shot: f.shot.clone(),
+            })
+            .collect(),
+        loading: card.loading,
+        problem: card.problem.as_deref().map(short),
+        created_ms: card.created_ms,
+    }
+}
+
 /// The buttons `card` shows on the Mac right now (its footer's), which the phone may press.
 fn actions(card: &Card) -> Vec<tr::CardActionKind> {
     let mut out = vec![];

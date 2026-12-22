@@ -616,7 +616,7 @@ fn the_phone_is_told_a_secrets_card_has_closed() {
                 .find(|i| i.id == format!("r{request}"))
                 .map(|i| i.body.clone())
         };
-        let Some(tr::ItemBody::Notice { text }) = card(&first) else {
+        let Some(tr::ItemBody::Notice { text, .. }) = card(&first) else {
             panic!("{first:?}");
         };
         assert!(text.contains("Enter it on"), "{text}");
@@ -632,7 +632,7 @@ fn the_phone_is_told_a_secrets_card_has_closed() {
                 _ => None,
             })
         });
-        let Some(tr::ItemBody::Notice { text }) = closed else {
+        let Some(tr::ItemBody::Notice { text, .. }) = closed else {
             panic!("the card's row closes: {closed:?}");
         };
         assert!(!text.contains("Enter it on"), "{text}");

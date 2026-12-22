@@ -1923,6 +1923,8 @@ impl ThreadView {
             output,
             status,
             lines,
+            there,
+            elsewhere,
         } = t;
         let theme = cx.theme();
         let kind = tool_kind(&title);
@@ -1949,13 +1951,14 @@ impl ThreadView {
         };
         let has_output = !output.is_empty();
         // A finished `watch_video` row has the video and its frames under it.
-        let watched =
-            (trek_core::media::is_watch_call(&title) && status == ToolStatus::Done).then(|| {
-                crate::video::WatchedVideo {
-                    output: output.clone(),
-                    ix,
-                }
-            });
+        let watched = (trek_core::media::is_watch_call(&title) && status == ToolStatus::Done)
+            .then(|| crate::video::WatchedVideo {
+                output: output.clone(),
+                ix,
+                there,
+            })
+            // Another machine's manifest isn't here: with nothing said of it, there's no card.
+            .filter(|w| !elsewhere || w.there.is_some());
         let subagent = title == "Subagent";
         // Trek's own orchestration tools read as what they did; their arguments are noise.
         let ours = orch::tool_label(&title).or_else(|| orch::spawn_failed_label(&title));
@@ -2487,12 +2490,19 @@ impl ThreadView {
                 // Videos attached to it (`@path`) play under it. Files sent with it (mentioned
                 // after its words, as the composer sends them) are chips under it rather than
                 // paths in it: the bubble has the words.
-                let (videos, (words, sent_files)) = match own {
+                // Of a thread on another machine they're there: its own item says which it has,
+                // and nothing is looked for here.
+                let sent_there = at.sent_there(ix, if own { said } else { "" }, cx);
+                let (videos, (words, sent_files)) = match own && sent_there.is_none() {
                     true => (
                         trek_core::media::mentioned_videos(said, at.cwd.as_deref()),
                         trek_core::media::split_attached(said, std::path::Path::exists),
                     ),
                     false => (vec![], (said, vec![])),
+                };
+                let words = match &sent_there {
+                    Some(s) if own => s.words,
+                    _ => words,
                 };
                 let sent_files: Vec<std::path::PathBuf> = sent_files
                     .into_iter()
@@ -2552,6 +2562,9 @@ impl ThreadView {
                     );
                     let images: Vec<std::path::PathBuf> =
                         images.iter().map(std::path::PathBuf::from).collect();
+                    let there = sent_there
+                        .as_ref()
+                        .map(|s| (s.there.clone(), s.message.pictures.clone()));
                     action(
                         ("edit-user", ix),
                         Icon::new(crate::assets::Lucide::Pencil),
@@ -2562,14 +2575,26 @@ impl ThreadView {
                         },
                     )
                     .disabled(busy)
-                    .on_click(move |_, _, cx| {
-                        let (thread, scope, item, text, images) = (
+                    .on_click(move |_, window, cx| {
+                        let (thread, scope, item, text, mut images) = (
                             thread.clone(),
                             scope.clone(),
                             item.clone(),
                             text.clone(),
                             images.clone(),
                         );
+                        // On another machine, its pictures come along from their copies here.
+                        if let Some((there, pictures)) = &there {
+                            let missing;
+                            (images, missing) = crate::there::pictures_here(there, pictures, cx);
+                            if missing > 0 {
+                                let what = match missing {
+                                    1 => "An image hasn't come yet, so it isn't attached",
+                                    _ => "Some images haven't come yet, so they aren't attached",
+                                };
+                                crate::toast::push(window, what, cx);
+                            }
+                        }
                         ws.update(cx, |_, cx| {
                             cx.emit(WorkspaceEvent::ComposeIn {
                                 scope,
@@ -2663,54 +2688,30 @@ impl ThreadView {
                             .when(!own, |el| {
                                 el.child(crate::bots::from_muse(at.workspace.read(cx), ix, cx))
                             })
-                            .when(!images.is_empty(), |el| {
-                                // A click previews them here, from that one.
-                                let all: Vec<std::path::PathBuf> =
-                                    images.iter().map(std::path::PathBuf::from).collect();
-                                el.child(h_flex().gap_2().flex_wrap().justify_end().children(
-                                    images.into_iter().enumerate().map(|(i, p)| {
-                                        let all = all.clone();
-                                        let path = std::path::PathBuf::from(&p);
-                                        // In its own proportions: an image left to size itself here draws at
-                                        // its full size, cropped to its corner.
-                                        div()
-                                            .id(("user-img", ix * 100 + i))
-                                            .test_support()
-                                            .relative()
-                                            .h(px(120.))
-                                            .w(crate::image_preview::tile_width(
-                                                &path,
-                                                px(120.),
-                                                px(64.),
-                                                px(220.),
-                                            ))
-                                            .rounded(px(fluent::surface(radius::CARD)))
-                                            .overflow_hidden()
-                                            .border_1()
-                                            .border_color(theme.border)
-                                            .cursor_pointer()
-                                            .hover(|s| {
-                                                s.border_color(theme.foreground.opacity(0.35))
-                                            })
-                                            .child(
-                                                crate::pictures::picture(
-                                                    &path,
-                                                    crate::pictures::Fit::Tile,
-                                                )
-                                                .size_full()
-                                                .object_fit(ObjectFit::Cover),
+                            .map(|el| match &sent_there {
+                                Some(s) => el.when(!s.message.pictures.is_empty(), |el| {
+                                    el.child(crate::there::Pictures {
+                                        there: s.there.clone(),
+                                        ix,
+                                        pictures: s.message.pictures.clone(),
+                                    })
+                                }),
+                                None => el.when(!images.is_empty(), |el| {
+                                    // A click previews them here, from that one.
+                                    let all: Vec<std::path::PathBuf> =
+                                        images.iter().map(std::path::PathBuf::from).collect();
+                                    el.child(h_flex().gap_2().flex_wrap().justify_end().children(
+                                        all.iter().enumerate().map(|(i, path)| {
+                                            crate::image_preview::message_tile(
+                                                ix * 100 + i,
+                                                path,
+                                                &all,
+                                                i,
+                                                cx,
                                             )
-                                            .child(crate::image_preview::thumb(path))
-                                            .on_click(move |_, window, cx| {
-                                                crate::image_preview::open(
-                                                    all.clone(),
-                                                    i,
-                                                    window,
-                                                    cx,
-                                                )
-                                            })
-                                    }),
-                                ))
+                                        }),
+                                    ))
+                                }),
                             })
                             .when(has_text, |el| {
                                 el.child(
@@ -2818,6 +2819,7 @@ impl ThreadView {
                             .when(!videos.is_empty(), |el| {
                                 el.child(crate::video::AttachedVideos { paths: videos, ix })
                             })
+                            .when_some(sent_there, |el, sent| el.children(sent.element(ix, cx)))
                             .when_some(consulting, |el, (agents, line)| {
                                 el.child(
                                     h_flex()
@@ -2894,10 +2896,14 @@ impl ThreadView {
                     .map_or(0, |b| b + 1);
                 let turn = &items[from.min(ix)..ix.min(items.len())];
                 // Did the turn run the project's verification CLI, and did its last run pass?
-                let verdict = at
-                    .verify_probe
-                    .as_ref()
-                    .and_then(|p| trek_core::verification::verdict(turn, p));
+                let verdict = match at.there(ix, cx) {
+                    // On another machine, it says.
+                    Some(there) => live.and_then(|l| l.machine.verified.get(&there.item).cloned()),
+                    None => at
+                        .verify_probe
+                        .as_ref()
+                        .and_then(|p| trek_core::verification::verdict(turn, p)),
+                };
                 let verified = verdict.map(|v| {
                     let color = if v.passed {
                         palette::emerald(cx)
@@ -3029,8 +3035,11 @@ impl ThreadView {
                             });
                         }) as std::rc::Rc<dyn Fn(bool, &mut App)>
                     };
-                    // The diff shows in the Git tool, which only the main window has.
+                    // The diff shows in the Git tool, which only the main window has
+                    // (another machine's git isn't here to ask).
+                    let elsewhere = crate::machines::is_remote(&at.thread);
                     let view_diff = (c.counted == trek_core::changes::Counted::Checkpoints
+                        && !elsewhere
                         && at.scope.in_main_window())
                     .then(|| {
                         let (ws, thread, end) =
@@ -3062,21 +3071,27 @@ impl ThreadView {
                     let root = c.root.clone();
                     let actions = crate::changes_card::Actions {
                         view_diff,
-                        reveal: std::rc::Rc::new(
-                            move |f: &trek_core::changes::FileChange,
-                                  _: &mut Window,
-                                  cx: &mut App| {
-                                let path = root.join(&f.path);
-                                match path.exists() {
-                                    true => cx.reveal_path(&path),
-                                    false => {
-                                        if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
-                                            cx.open_with_system(dir);
+                        reveal: (!elsewhere).then(|| {
+                            std::rc::Rc::new(
+                                move |f: &trek_core::changes::FileChange,
+                                      _: &mut Window,
+                                      cx: &mut App| {
+                                    let path = root.join(&f.path);
+                                    match path.exists() {
+                                        true => cx.reveal_path(&path),
+                                        false => {
+                                            if let Some(dir) = path.parent().filter(|d| d.is_dir())
+                                            {
+                                                cx.open_with_system(dir);
+                                            }
                                         }
                                     }
-                                }
-                            },
-                        ),
+                                },
+                            )
+                                as std::rc::Rc<
+                                    dyn Fn(&trek_core::changes::FileChange, &mut Window, &mut App),
+                                >
+                        }),
                         undo,
                         show_more,
                     };
@@ -3164,7 +3179,7 @@ impl ThreadView {
                         div().id(("answer-text", ix)).test_support().child(
                             crate::md::answer(
                                 &md,
-                                at.cwd.clone(),
+                                at.place(ix, cx),
                                 at.folder,
                                 text_size,
                                 last && at.streaming == Some(ix),
@@ -3191,7 +3206,7 @@ impl ThreadView {
                         .child(
                             crate::md::answer(
                                 &md,
-                                at.cwd.clone(),
+                                at.place(ix, cx),
                                 at.folder,
                                 text_size,
                                 last && at.streaming == Some(ix),
@@ -3240,7 +3255,7 @@ impl ThreadView {
                                 .border_color(theme.border)
                                 .child(crate::md::thought(
                                     &md,
-                                    at.cwd.clone(),
+                                    at.place(ix, cx),
                                     at.folder,
                                     text_size * 0.93,
                                     cx,
@@ -3307,6 +3322,11 @@ impl ThreadView {
                         output,
                         status,
                         lines,
+                        there: at.there(ix, cx).and_then(|there| {
+                            let watch = live?.machine.watched.get(&tool_id)?.clone();
+                            Some((there, watch))
+                        }),
+                        elsewhere: crate::machines::is_remote(&at.thread),
                     },
                     view,
                     row_ix,
@@ -3589,7 +3609,7 @@ impl ThreadView {
                                     .border_color(theme.foreground.opacity(0.07))
                                     .child(crate::md::view(
                                         &md,
-                                        at.cwd.clone(),
+                                        at.place(ix, cx),
                                         at.folder,
                                         text_size * 0.93,
                                         cx,
@@ -3649,23 +3669,26 @@ impl ThreadView {
                 // An interrupted turn can be taken back or tried again from here.
                 let turn = ends_turn
                     && live.is_some_and(|l| trek_core::rewind::turn_start(&l.items, ix).is_some());
-                let setup = notice_fix(text.as_str()).map(|(label, command)| {
-                    let v = view.clone();
-                    Button::new(("notice-fix", ix))
-                        .small()
-                        .outline()
-                        .label(label)
-                        .on_click(move |_, _, cx| {
-                            let _ = v.update(cx, |this, cx| {
-                                this.workspace.update(cx, |_, cx| {
-                                    cx.emit(WorkspaceEvent::RunInTerminal {
-                                        command: command.into(),
-                                        cwd: None,
+                let setup = notice_fix(text.as_str())
+                    // It sets up the machine the thread runs on.
+                    .filter(|_| !crate::machines::is_remote(&at.thread))
+                    .map(|(label, command)| {
+                        let v = view.clone();
+                        Button::new(("notice-fix", ix))
+                            .small()
+                            .outline()
+                            .label(label)
+                            .on_click(move |_, _, cx| {
+                                let _ = v.update(cx, |this, cx| {
+                                    this.workspace.update(cx, |_, cx| {
+                                        cx.emit(WorkspaceEvent::RunInTerminal {
+                                            command: command.into(),
+                                            cwd: None,
+                                        })
                                     })
-                                })
-                            });
-                        })
-                });
+                                });
+                            })
+                    });
                 column(
                     h_flex()
                         .group("turn-end")
@@ -4010,24 +4033,39 @@ impl ThreadView {
                 let thread = at.thread.clone();
                 let ws = at.workspace.clone();
                 let row = row_id.clone();
-                let merge = (card.url.is_some() || card.number.is_some()).then(|| {
+                // On another machine the card's buttons are the ones it offers, pressed there.
+                let elsewhere = crate::machines::is_remote(&thread);
+                let offers = |action| {
+                    !elsewhere
+                        || at
+                            .workspace
+                            .read(cx)
+                            .machine_card_offers(&thread, &row, action)
+                };
+                let merge = (card.url.is_some() || card.number.is_some())
+                    && offers(trek_remote::CardActionKind::Merge);
+                let merge = merge.then(|| {
                     let (ws, thread, row) = (ws.clone(), thread.clone(), row.clone());
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
                         ws.update(cx, |ws, cx| ws.pr_merge(&thread, &row, None, cx));
                     }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
                 });
-                let resolve = {
+                let resolve = offers(trek_remote::CardActionKind::Resolve).then(|| {
                     let (ws, thread, row) = (ws.clone(), thread.clone(), row.clone());
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
                         ws.update(cx, |ws, cx| ws.pr_resolve(&thread, &row, cx));
                     }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
-                };
+                });
                 let open = card.url.clone().map(|url| {
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
                         cx.open_url(&url);
                     }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
                 });
-                let rerun = crate::pr_card::rerun_id(&card).map(|_| {
+                let rerun = match elsewhere {
+                    true => offers(trek_remote::CardActionKind::Rerun),
+                    false => crate::pr_card::rerun_id(&card).is_some(),
+                };
+                let rerun = rerun.then(|| {
                     let (ws, thread, row) = (ws.clone(), thread.clone(), row.clone());
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
                         ws.update(cx, |ws, cx| ws.pr_rerun(&thread, &row, cx));
@@ -4053,7 +4091,7 @@ impl ThreadView {
                 }
                 let actions = crate::pr_card::Actions {
                     merge,
-                    resolve: Some(resolve),
+                    resolve,
                     open,
                     rerun,
                     notes,
@@ -4072,8 +4110,11 @@ impl ThreadView {
                     id: row_id, detail, ..
                 },
             ) => match crate::paper_card::read(&row_id, &detail) {
-                Some(card) => column(div().w_full().child(crate::paper_card::card(ix, &card, cx)))
-                    .into_any_element(),
+                Some(card) => column(div().w_full().map(|el| match at.there(ix, cx) {
+                    Some(there) => el.child(crate::there::Paper { there, ix, card }),
+                    None => el.child(crate::paper_card::card(ix, &card, cx)),
+                }))
+                .into_any_element(),
                 None => div().into_any_element(),
             },
             // The transcript changed under the row (it's rebuilt on the next render).
@@ -4763,6 +4804,7 @@ impl ThreadView {
         }
         let md = self.plan_md.as_ref().map(|(_, m, _)| m.clone());
         let cwd = self.workspace.read(cx).cwd_in(&self.scope);
+        let place = crate::there::place(&id, &format!("plan:{request_id}"), cwd);
         let folder = self
             .workspace
             .read(cx)
@@ -4799,7 +4841,7 @@ impl ThreadView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .children(md.map(|m| crate::md::view(&m, cwd, folder, px(13.5), cx))),
+                    .children(md.map(|m| crate::md::view(&m, place, folder, px(13.5), cx))),
             )
             .child(
                 h_flex()
@@ -5332,6 +5374,9 @@ struct ToolRow {
     output: String,
     status: ToolStatus,
     lines: Option<(u32, u32)>,
+    /// The thread runs on another machine, and what that said a `watch_video` call saw.
+    elsewhere: bool,
+    there: Option<(crate::there::There, trek_remote::WatchedVideo)>,
 }
 
 fn toggle_row(
@@ -5731,6 +5776,15 @@ fn review_open() -> bool {
     *OPEN
 }
 
+/// What a message of a thread on another machine carries (`RowContext::sent_there`).
+struct SentThere<'a> {
+    there: crate::there::There,
+    /// Its text without the files it ends with.
+    words: &'a str,
+    files: Vec<crate::machines::parts::Attached>,
+    message: crate::machines::parts::Message,
+}
+
 /// What every row of one render shares.
 struct RowContext {
     workspace: Entity<Workspace>,
@@ -5769,7 +5823,110 @@ struct RowContext {
     study: bool,
 }
 
+impl SentThere<'_> {
+    /// Its files, as chips, and its videos, under the message.
+    fn element(self, ix: usize, cx: &App) -> Vec<AnyElement> {
+        use crate::machines::parts::Attached;
+        let mut out = vec![];
+        if !self.files.is_empty() {
+            let machine = self.there.machine(cx);
+            let chips = self.files.iter().enumerate().map(|(i, f)| {
+                let id = ("user-file", ix * 100 + i);
+                match f {
+                    Attached::Here(path) => crate::attachments::sent_file_chip(id, path, cx),
+                    Attached::There(path) => {
+                        crate::there::sent_file(id, std::path::Path::new(path), &machine, cx)
+                    }
+                }
+            });
+            out.push(
+                h_flex()
+                    .max_w(relative(0.78))
+                    .gap(px(6.))
+                    .flex_wrap()
+                    .justify_end()
+                    .children(chips)
+                    .into_any_element(),
+            );
+        }
+        if !self.message.videos.is_empty() {
+            let videos = crate::there::Videos {
+                there: self.there,
+                ix,
+                videos: self.message.videos,
+            };
+            out.push(videos.into_any_element());
+        }
+        out
+    }
+}
+
 impl RowContext {
+    /// The item at `ix`, when the thread runs on another machine: its files are there.
+    fn there(&self, ix: usize, cx: &App) -> Option<crate::there::There> {
+        if !crate::machines::is_remote(&self.thread) {
+            return None;
+        }
+        let live = self.workspace.read(cx).live.get(&self.thread);
+        Some(crate::there::There {
+            thread: self.thread.clone(),
+            item: live
+                .and_then(|l| l.items.id_at(ix))
+                .unwrap_or_default()
+                .to_string(),
+        })
+    }
+
+    /// Where the files the item at `ix` names are.
+    fn place(&self, ix: usize, cx: &App) -> crate::there::Place {
+        match self.there(ix, cx) {
+            Some(there) => crate::there::Place::There(there),
+            None => crate::there::Place::Here(self.cwd.clone()),
+        }
+    }
+
+    /// The pictures and videos of the message at `ix`, and the files it ends with, when the
+    /// thread runs on another machine; and what of `said` is its words.
+    fn sent_there<'a>(&self, ix: usize, said: &'a str, cx: &App) -> Option<SentThere<'a>> {
+        use crate::machines::parts::Attached;
+        let there = self.there(ix, cx)?;
+        let ws = self.workspace.read(cx);
+        let message = ws
+            .live
+            .get(&self.thread)
+            .and_then(|l| l.machine.messages.get(&there.item))
+            .cloned()
+            .unwrap_or_default();
+        let sent = crate::machines::split_id(&self.thread)
+            .and_then(|(host, _)| ws.machines.get(host))
+            .map(|m| &m.entry.sent[..])
+            .unwrap_or_default();
+        let (words, files) =
+            trek_core::media::split_attached(said, |p| crate::there::names_file(said, p, sent));
+        let video = |f: &std::path::Path| {
+            message.videos.iter().any(|v| match v {
+                Attached::Here(path) => path == f,
+                Attached::There(path) => std::path::Path::new(path) == f,
+            })
+        };
+        Some(SentThere {
+            words,
+            files: files
+                .into_iter()
+                .filter(|f| !video(f))
+                .map(|f| {
+                    let here = sent.iter().any(|c| std::path::Path::new(&c.here) == f);
+                    match here {
+                        true => Attached::Here(f),
+                        false => Attached::There(f.to_string_lossy().into_owned()),
+                    }
+                })
+                .collect(),
+            message,
+            there,
+        })
+    }
+
     /// A row on screen changes by itself this often: the transcript is drawn again for it, while
     /// it's in sight.
     fn redraw_every(&self, every: Duration) {
@@ -5846,6 +6003,10 @@ impl Render for ThreadView {
         let ws = self.workspace.read(cx);
         let t = ws.thread(&thread);
         let streaming = ws.live.get(&thread).and_then(|l| l.streaming);
+        let cwd = ws
+            .cwd_in(&self.scope)
+            // A thread on another machine runs in a folder there.
+            .filter(|_| !crate::machines::is_remote(&thread));
         let at = RowContext {
             workspace: self.workspace.clone(),
             scope: self.scope.clone(),
@@ -5867,7 +6028,7 @@ impl Render for ThreadView {
             line: window
                 .pixel_snap(px(ws.settings.appearance.transcript_font_size()) * MESSAGE_LINE),
             column: ws.column(),
-            cwd: ws.cwd_in(&self.scope),
+            cwd,
             folder: t.and_then(|t| ws.thread_project_tint(t, cx)),
             animate: self.animate(window, cx),
             pulse: self.animate(window, cx),

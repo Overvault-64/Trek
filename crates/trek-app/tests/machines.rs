@@ -9,6 +9,8 @@
 //! scripts it, to say exactly what B was asked.
 
 mod common;
+#[path = "machines/components.rs"]
+mod components;
 
 use common::{REAL_TIME_LIMIT, Trek, new_project, open, run};
 use gpui_kit::TestAppContext;
@@ -730,7 +732,7 @@ fn a_machines_items_become_the_thread_views_and_requests_its_cards() {
             },
         ),
     ];
-    let mapped = machines::map_items(&items);
+    let mapped = machines::map_items(&items, machines::Source::default());
     let ids: Vec<&str> = mapped.rows.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(
         ids,
@@ -1068,6 +1070,15 @@ fn scripted_machine(asked: Arc<Mutex<Asked>>) -> PairLink {
 /// (`push`). Its pairing link, and the handle (kept, the server runs for the rest of the test).
 fn scripted(
     name: &'static str,
+    answer: impl FnMut(tr::HostRequest, &tr::RemoteHandle) + Send + 'static,
+) -> (PairLink, tr::RemoteHandle) {
+    scripted_with(name, tr::feature::ALL, answer)
+}
+
+/// `scripted`, serving only `features`: an older Trek.
+fn scripted_with(
+    name: &'static str,
+    features: &[&str],
     mut answer: impl FnMut(tr::HostRequest, &tr::RemoteHandle) + Send + 'static,
 ) -> (PairLink, tr::RemoteHandle) {
     let rt = trek_core::runtime();
@@ -1082,7 +1093,7 @@ fn scripted(
     });
     config.bind = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
     config.tls = Some(identity);
-    config.features = tr::feature::ALL.iter().map(|f| f.to_string()).collect();
+    config.features = features.iter().map(|f| f.to_string()).collect();
     let (host, requests) = tr::ChannelHost::new();
     let handle = rt
         .block_on(tr::RemoteServer::start(config, Arc::new(host)))

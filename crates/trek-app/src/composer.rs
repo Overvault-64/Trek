@@ -1638,7 +1638,12 @@ impl Composer {
                 removed,
                 move |_, _, cx| {
                     let (thread, end) = (thread.clone(), end.clone());
-                    ws.update(cx, |_, cx| {
+                    ws.update(cx, |ws, cx| {
+                        // Another machine's git isn't here to ask: its card lists the files.
+                        if crate::machines::is_remote(&thread) {
+                            let end = crate::workspace::ItemRef::Id(end);
+                            return ws.open_thread_at(&thread, end, cx);
+                        }
                         cx.emit(crate::workspace::WorkspaceEvent::ShowTurnDiff {
                             thread,
                             end,
