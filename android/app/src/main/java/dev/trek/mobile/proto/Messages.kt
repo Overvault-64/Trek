@@ -115,6 +115,8 @@ sealed interface ClientMessage {
         val model: String?,
         val text: String,
         val worktree: Boolean,
+        /** A study session of this kind instead of an ordinary thread. */
+        val study: String? = null,
     ) : ClientMessage {
         override fun encode(id: String?) = obj("new_thread", id) {
             put("project_id", projectId)
@@ -122,6 +124,7 @@ sealed interface ClientMessage {
             if (model != null) put("model", model)
             put("text", text)
             put("worktree", worktree)
+            if (study != null) put("study", study)
         }
     }
 

@@ -85,6 +85,10 @@ class ScreenShots(private val name: String, private val mode: String) {
             bots("bots-hire-end", addBot, place(Places.HIRE_BOT, DemoHost.ID)),
             bots("bots-connect", addBot, place(Places.CONNECT_BOT, DemoHost.ID, "telegram")),
             bots("bots-connect-code", addBot, place(Places.CONNECT_BOT, DemoHost.ID, "mausbot")),
+            Triple("study-start", Tab.Basecamp, listOf(place(Places.STUDY))),
+            Triple("study-start-end", Tab.Basecamp, listOf(place(Places.STUDY))),
+            Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn", DemoHost.ID))),
+            Triple("study-session", Tab.Basecamp, listOf(place(Places.STUDY)) + thread("t-study-ratios")),
         )
 
         private val addBot get() = place(Places.ADD_BOT, DemoHost.ID)
@@ -95,6 +99,7 @@ class ScreenShots(private val name: String, private val mode: String) {
         /** What's done on a screen once it's up, before its picture: by name, for those that need it. */
         private val acts: Map<String, ComposeContentTestRule.() -> Unit> = mapOf(
             "bots-list-end" to { end() },
+            "study-start-end" to { end() },
             "bots-remove" to { onNodeWithTag("remove-bot").performClick() },
             "bots-muse-end" to { end() },
             "bots-hire" to { onNodeWithTag("role-lead").performClick() },
