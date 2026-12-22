@@ -15,10 +15,11 @@ Needs JDK 17 or later and the Android SDK (platform 35, build tools 35).
 cd android
 echo "sdk.dir=$ANDROID_HOME" > local.properties   # once, if ANDROID_HOME isn't set for Gradle
 ./gradlew testDebugUnitTest                         # unit tests
+./gradlew recordRoborazziDebug                      # the same, and pictures of every screen
 ./gradlew assembleDebug                             # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-On a shared Mac, run Gradle under the build lock: `lockf -k /tmp/trek-cargo.lock ./gradlew …`.
+On a shared Mac, run Gradle under the build lock: `lockf -k /tmp/trek-gradle.lock ./gradlew …`.
 
 Install the APK on an emulator or a phone (`adb install -r app/build/outputs/apk/debug/app-debug.apk`).
 The debug app's id is `dev.trek.mobile.debug`.
@@ -71,6 +72,22 @@ A screen pushed over the tabs is a `Screen.Place`: give it a name in `ui/Places.
 given (`nav.place(...)`, `nav.openThread(...)`, `nav.pop()`), so none needs a change in `Root.kt`.
 Bots and Study open from Basecamp (`BasecampPlaceRows`), Connections from Settings, as on the
 iPhone.
+
+## The demo
+
+Welcome's "Try the demo" pairs a pretend computer (`demo/DemoHost.kt`) that answers every request
+as a real one does, so each screen has the iPhone demo's content without a computer. Its threads
+and transcripts are in `DemoData.kt`; what it reads back (usage, search, Basecamp, notes) is in
+`DemoReads.kt`. A new request: answer it in `DemoHost.request`, with its content in its own file
+beside these. The iPhone's demo (`ios/Trek/Demo`) is the source for the words.
+
+## Screen pictures
+
+`app/src/test/java/dev/trek/mobile/shots/ScreenShots.kt` draws every screen from the demo, light
+and dark, on the JVM (Robolectric and Roborazzi): no emulator. `./gradlew recordRoborazziDebug`
+writes them to `app/build/outputs/roborazzi/NAME-light.png` and `NAME-dark.png`; a plain test run
+only checks each screen comes up. The Android job on GitHub uploads them as the `android-screens`
+artifact. A new screen: one line in `screens`, with its tab and the screens pushed over it.
 
 ## Security
 

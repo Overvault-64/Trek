@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    // Screens drawn to pictures on the JVM, from the demo, with no emulator: see README.md.
+    id("io.github.takahirom.roborazzi")
 }
 
 android {
@@ -36,6 +38,9 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // The fonts, icons and strings, for the screens drawn in tests.
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { it.systemProperty("robolectric.graphicsMode", "NATIVE") }
     }
 }
 
@@ -73,4 +78,11 @@ dependencies {
     // A real TLS WebSocket server with a self-signed certificate, for the pinning tests.
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
+    // Screens drawn on the JVM: Robolectric runs Compose, Roborazzi saves each as a picture.
+    testImplementation("org.robolectric:robolectric:4.15.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.50.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.50.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-junit-rule:1.50.0")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

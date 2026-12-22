@@ -58,10 +58,11 @@ interface Nav {
     fun tab(to: Tab)
 }
 
+/** The app. [startTab] and [start] open it somewhere other than the list (the screen pictures). */
 @Composable
-fun TrekRoot(model: AppModel) {
+fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> = emptyList()) {
     val ui by model.ui.collectAsStateWithLifecycle()
-    var stack by rememberSaveable(stateSaver = ScreenStackSaver) { mutableStateOf(listOf<Screen>(Screen.Home)) }
+    var stack by rememberSaveable(stateSaver = ScreenStackSaver) { mutableStateOf(listOf<Screen>(Screen.Home) + start) }
     // Each screen and tab keeps its own state (folded sections, scroll) while another is up.
     val screenStates = rememberSaveableStateHolder()
     val tabStates = rememberSaveableStateHolder()
@@ -77,7 +78,7 @@ fun TrekRoot(model: AppModel) {
     fun pop() { if (stack.size > 1) go(stack.dropLast(1)) }
     fun home() { go(listOf(Screen.Home)) }
 
-    var tab by rememberSaveable { mutableStateOf(Tab.Threads) }
+    var tab by rememberSaveable { mutableStateOf(startTab) }
     val nav = remember {
         object : Nav {
             override fun push(screen: Screen) = push(screen)
