@@ -1,5 +1,6 @@
 package dev.trek.mobile.net
 
+import dev.trek.mobile.proto.onlyReads
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.ServerMessage
@@ -246,7 +247,10 @@ class TrekConnection(
         val got = withTimeoutOrNull(timeoutMs) { reply.await() }
         kotlinx.coroutines.withContext(serial) { waiting.remove(id) }
         return when (got) {
-            null -> throw RequestFailed("${name()} didn't answer. Check that it went through before trying again.", RequestFailed.UNSURE)
+            null -> throw RequestFailed(
+                if (message.onlyReads) "${name()} didn't answer." else "${name()} didn't answer. Check that it went through before trying again.",
+                RequestFailed.UNSURE,
+            )
             is ServerMessage.Error -> throw RequestFailed(got.message.ifEmpty { "${name()} refused that (${got.code})." }, got.code)
             else -> got
         }

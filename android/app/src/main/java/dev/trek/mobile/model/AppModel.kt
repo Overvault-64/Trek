@@ -90,6 +90,9 @@ data class ThreadUi(
     val loadingEarlier: Boolean = false,
 )
 
+/** A short message over the screen in front. */
+data class Shown(val text: String, val error: Boolean)
+
 data class UiState(
     val hosts: List<HostUi> = emptyList(),
     val threads: List<HostThread> = emptyList(),
@@ -117,6 +120,8 @@ class AppModel(
     private val deviceName: () -> String,
     /** Whether the demo was left on when the app last ran. */
     private val demoFlag: DemoFlag = DemoFlag.InMemory(),
+    /** Services' logos and bots' pictures, as the computers draw them. */
+    val icons: IconStore = IconStore(null),
 ) {
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -366,6 +371,25 @@ class AppModel(
             noteBases[key] = note.modified
             note
         }
+    }
+
+    private val integrations = java.util.concurrent.ConcurrentHashMap<String, Integrations>()
+
+    /** A computer's Bots and Connections, shared by the pages about them. */
+    fun integrations(hostId: String): Integrations = integrations.getOrPut(hostId) {
+        Integrations(hostId, { message, timeout -> ask(hostId, message, timeout) }, { takesSecrets(hostId) }, scope)
+    }
+
+    /** A key typed here may go to this computer: over an encrypted link, or to the demo, on this phone. */
+    fun takesSecrets(hostId: String): Boolean =
+        hostId == DemoHost.ID || _ui.value.hosts.firstOrNull { it.hostId == hostId }?.encrypted == true
+
+    // Said over whatever is in front: something done, or (error) something that went wrong.
+    private val _shown = Channel<Shown>(8, BufferOverflow.DROP_OLDEST)
+    val shown: Flow<Shown> = _shown.receiveAsFlow()
+
+    fun show(text: String, error: Boolean = false) {
+        _shown.trySend(Shown(text, error))
     }
 
     /** A note's words left unsaved as its screen went: saved from the app's own scope. */
@@ -788,6 +812,7 @@ class AppModel(
     }
 
     private fun forget(hostId: String) {
+        integrations.remove(hostId)
         connections.remove(hostId)?.stop()
         store.remove(hostId)
         _ui.update { s ->
