@@ -183,11 +183,21 @@ pub fn try_again(host: &str, cx: &mut App) {
     });
 }
 
-/// Let go of what threads whose ids start with `thread` showed (the thread was rewritten on its
-/// machine and its items as they are now came, whose ids may name others, or its machine is no
-/// longer paired).
+/// Let go of what `thread` showed: it was rewritten on its machine and its items as they are now
+/// came, whose ids may name others.
 pub fn forget(thread: &str, cx: &mut App) {
-    drop_where(cx, |key, _| key.thread.starts_with(thread));
+    drop_where(cx, |key, _| key.thread == thread);
+}
+
+/// Let go of what one item of `thread` showed: another has its id now.
+pub fn forget_item(thread: &str, item: &str, cx: &mut App) {
+    drop_where(cx, |key, _| key.thread == thread && key.item == item);
+}
+
+/// Let go of what the threads of machine `host` showed: it's no longer paired.
+pub fn forget_machine(host: &str, cx: &mut App) {
+    let of = super::local_id(host, "");
+    drop_where(cx, |key, _| key.thread.starts_with(&of));
 }
 
 fn drop_entry(key: &Key, cx: &mut App) {
@@ -411,24 +421,24 @@ pub fn is_video(path: &str) -> bool {
 
 /// `images` for a composer, whose files stay until they're sent: the copies fetched into this
 /// launch's folder, which go as the thread moves on, are copied to where a composer's pictures
-/// are kept. One that can't be is left as it is.
+/// are kept. One that can't be is left out: its copy may be gone before it's sent.
 pub(crate) fn kept(images: Vec<PathBuf>) -> Vec<PathBuf> {
     let fetched = trek_core::paths::cache_dir().join("machines");
     let keep = trek_core::paths::data_dir().join("snapshots");
     images
         .into_iter()
-        .map(|path| {
+        .filter_map(|path| {
             let Some(name) = path.file_name().filter(|_| path.starts_with(&fetched)) else {
-                return path;
+                return Some(path);
             };
             let id = uuid::Uuid::new_v4().simple().to_string();
             let to = keep.join(format!("{}-{}", &id[..8], name.to_string_lossy()));
             let copied = std::fs::create_dir_all(&keep).and_then(|_| std::fs::copy(&path, &to));
             match copied {
-                Ok(_) => to,
+                Ok(_) => Some(to),
                 Err(e) => {
                     tracing::warn!("a machine's picture couldn't be kept: {e}");
-                    path
+                    None
                 }
             }
         })
@@ -451,7 +461,13 @@ fn safe_name(name: &str) -> String {
         Some((stem, ext)) if !stem.is_empty() && ext.len() <= 16 => (stem, format!(".{ext}")),
         _ => (name, String::new()),
     };
-    let stem: String = stem.chars().take(80).collect();
+    // A file system counts a name's length in bytes (255 at most), a letter being up to four.
+    let mut bytes = 0;
+    let fits = |c: &char| {
+        bytes += c.len_utf8();
+        bytes <= 180
+    };
+    let stem: String = stem.chars().take(80).take_while(fits).collect();
     // A device of Windows' (`con`, `nul`, `com1`) opens the device, whatever its extension.
     let first = stem.split('.').next().unwrap_or_default().to_lowercase();
     let device = matches!(first.as_str(), "con" | "prn" | "aux" | "nul")
@@ -690,6 +706,11 @@ mod tests {
             assert_eq!(safe_name(&file_name(path)), name, "{path}");
         }
         assert!(safe_name(&"x".repeat(5000)).len() <= 100);
+        let long = safe_name(&format!("{}.png", "\u{1F426}".repeat(300)));
+        assert!(
+            long.ends_with("\u{1F426}.png") && long.len() <= 200,
+            "{long}"
+        );
     }
 
     #[test]

@@ -571,6 +571,92 @@ fn a_picture_that_didnt_come_is_asked_for_again_and_a_bad_one_isnt_drawn() {
     });
 }
 
+/// A Paper card's frame that failed says so and is asked for again at a click, and a message
+/// edited there to another picture shows that one.
+#[test]
+fn a_frame_is_asked_for_again_and_an_edited_message_shows_its_new_picture() {
+    run(async |cx| {
+        let trek = open(cx);
+        let asked = Arc::new(Mutex::new((0, 0)));
+        let count = asked.clone();
+        let paper = tr::ItemBody::Notice {
+            text: "Drew in Paper".into(),
+            paper: Some(tr::PaperShown {
+                file: "Landing".into(),
+                frames: vec![tr::PaperFrame {
+                    id: "f".into(),
+                    name: "Hero".into(),
+                    width: 100,
+                    height: 50,
+                    shot: Some("/there/hero.png".into()),
+                }],
+                ..Default::default()
+            }),
+        };
+        let items = vec![message("i0", "look", 1), item("i1", paper)];
+        let (id, c) = open_items(&trek, cx, tr::feature::ALL, items, move |req| match req {
+            tr::HostRequest::Attachment { req, reply } => {
+                count.lock().unwrap().0 += 1;
+                let _ = reply.send(Ok(tr::Attachment {
+                    thread_id: req.thread_id,
+                    item_id: req.item_id,
+                    index: req.index,
+                    mime: "image/jpeg".into(),
+                    data: jpeg(8, 6),
+                    width: 8,
+                    height: 6,
+                    cut: false,
+                }));
+            }
+            tr::HostRequest::Media { req, reply } => {
+                let mut asked = count.lock().unwrap();
+                asked.1 += 1;
+                let _ = reply.send(match asked.1 {
+                    1 => Err(tr::HostError::other("The disk is busy")),
+                    _ => Ok(picture_of(req, jpeg(8, 6))),
+                });
+            }
+            _ => {}
+        })
+        .await;
+        let frame = key(&id, "i1", What::Picture("/there/hero.png".into()));
+        assert!(matches!(
+            settled_media(&trek, cx, &frame).await,
+            Shown::Failed(_)
+        ));
+        trek.render(cx);
+        trek.click(cx, gpui_kit::SharedString::from("paper-frame-1-0"));
+        assert!(matches!(
+            settled_media(&trek, cx, &frame).await,
+            Shown::Ready(_)
+        ));
+
+        let attached = key(&id, "i0", What::Attached(0));
+        assert!(matches!(
+            settled_media(&trek, cx, &attached).await,
+            Shown::Ready(_)
+        ));
+        let mut edited = message("i0", "look", 1);
+        if let tr::ItemBody::User { image_paths, .. } = &mut edited.body {
+            image_paths.push("/there/another.png".into());
+        }
+        c.push(tr::HostEvent::Item {
+            thread_id: "t-1".into(),
+            item: edited,
+        });
+        let started = std::time::Instant::now();
+        while asked.lock().unwrap().0 < 2 {
+            assert!(started.elapsed() < REAL_TIME_LIMIT, "never asked again");
+            trek.render(cx);
+            cx.background_executor
+                .timer(Duration::from_millis(20))
+                .await;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(asked.lock().unwrap().1, 2, "the frame's is kept");
+    });
+}
+
 /// A machine's thread names files this computer has at the same paths. None is drawn, played or
 /// opened from here: each is asked of the machine, which has none.
 #[test]

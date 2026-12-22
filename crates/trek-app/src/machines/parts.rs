@@ -44,11 +44,13 @@ pub enum Attached {
     There(String),
 }
 
-/// The pictures and videos of a message.
+/// The pictures and videos of a message, and the files here its words name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Message {
     pub pictures: Vec<Attached>,
     pub videos: Vec<Attached>,
+    /// This computer's own files it sent, as the message names them.
+    pub files: Vec<PathBuf>,
 }
 
 /// Whether a row with this id would be read as a card or link of Trek's own.
@@ -251,13 +253,22 @@ pub(super) fn changes(files: &[tr::ChangedFile]) -> TurnChanges {
 const MOST: usize = 64;
 
 /// A message's pictures and videos: this computer's own copy of each it sent, the rest there.
+/// `text`: its words as the machine has them.
 pub(super) fn message(
+    text: &str,
     images: u32,
     image_paths: &[String],
     videos: &[String],
     sent: &[SentCopy],
 ) -> Message {
     let here = |there: &String| files::here_of(there, sent).map(|p| Attached::Here(p.into()));
+    let mut named = vec![];
+    if !sent.is_empty() {
+        trek_core::media::rewrite_mentions(text, |word| {
+            named.extend(files::here_of(word, sent).map(PathBuf::from));
+            None
+        });
+    }
     Message {
         pictures: (0..(images as usize).min(MOST))
             .map(|i| {
@@ -272,6 +283,7 @@ pub(super) fn message(
             .take(MOST)
             .map(|v| here(v).unwrap_or_else(|| Attached::There(v.clone())))
             .collect(),
+        files: named,
     }
 }
 

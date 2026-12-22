@@ -77,11 +77,36 @@ pub(super) fn named(items: &[Item]) -> Vec<Named> {
 /// The pictures' paths `text` has in code (`` `out/shot.png` ``), as written.
 fn pictures_in_code(text: &str) -> Vec<String> {
     text.lines()
-        .flat_map(|line| line.split('`').skip(1).step_by(2))
+        .flat_map(code_spans)
         .map(str::trim)
         .filter(|s| !s.is_empty() && crate::mentions::is_image(Path::new(s)))
         .map(str::to_string)
         .collect()
+}
+
+/// What `line` has in code, as Markdown reads it: from a run of backticks to the next run of as
+/// many.
+fn code_spans(line: &str) -> Vec<&str> {
+    let run = |s: &str| s.len() - s.trim_start_matches('`').len();
+    let mut out = vec![];
+    let mut rest = line;
+    while let Some(at) = rest.find('`') {
+        let ticks = run(&rest[at..]);
+        let inner = &rest[at + ticks..];
+        rest = inner;
+        let mut from = 0;
+        while let Some(i) = inner[from..].find('`') {
+            let close = from + i;
+            let n = run(&inner[close..]);
+            from = close + n;
+            if n == ticks {
+                out.push(&inner[..close]);
+                rest = &inner[from..];
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// The targets of the Markdown links and images in `text` (`[…](target)`, `![…](target)`), as
@@ -346,6 +371,15 @@ mod tests {
             ]
         );
         assert!(link_targets("no links [here] (at all)").is_empty());
+    }
+
+    #[test]
+    fn pictures_in_code_are_found_as_markdown_reads_them() {
+        let text = "`out/a.png`, ``out/b.png`` and `` out/`c`.png ``, not `out/d.png``\n`e.txt`";
+        assert_eq!(
+            super::pictures_in_code(text),
+            ["out/a.png", "out/b.png", "out/`c`.png"]
+        );
     }
 
     #[test]

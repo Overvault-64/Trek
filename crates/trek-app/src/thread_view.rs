@@ -1586,14 +1586,19 @@ impl ThreadView {
 
     /// Scroll to the message `Workspace::reveal` asks for, once its thread is on screen and loaded.
     /// Search results open in the main window; a thread window on the same thread keeps its place.
+    /// What was asked of one view (`Workspace::reveal_in`) is that view's alone.
     fn reveal(&mut self, cx: &mut Context<Self>) {
-        if !self.scope.in_main_window() {
-            return;
-        }
         let ws = self.workspace.read(cx);
         let Some(r) = ws.reveal.clone().filter(|r| r.seq > self.revealed) else {
             return;
         };
+        let asked = match &r.scope {
+            Some(scope) => *scope == self.scope,
+            None => self.scope.in_main_window(),
+        };
+        if !asked {
+            return;
+        }
         // Asked for another thread: the user has moved on before it loaded.
         if self.current.as_ref() != Some(&r.thread) {
             self.revealed = r.seq;
@@ -5897,8 +5902,9 @@ impl RowContext {
             .and_then(|(host, _)| ws.machines.get(host))
             .map(|m| &m.entry.sent[..])
             .unwrap_or_default();
-        let (words, files) =
-            trek_core::media::split_attached(said, |p| crate::there::names_file(said, p, sent));
+        let (words, files) = trek_core::media::split_attached_by(said, |raw| {
+            crate::there::names_file(said, raw, sent).then(|| raw.into())
+        });
         let video = |f: &std::path::Path| {
             message.videos.iter().any(|v| match v {
                 Attached::Here(path) => path == f,

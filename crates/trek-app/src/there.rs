@@ -336,12 +336,15 @@ pub(crate) fn for_composer(
             },
         })
         .collect();
-    let missing = match pictures.len() - here.len() {
-        0 => None,
-        1 => Some("An image hasn't come yet, so it isn't attached".to_string()),
+    let come = here.len();
+    let kept = media::kept(here);
+    let missing = match (pictures.len() - come, come - kept.len()) {
+        (0, 0) => None,
+        (0, _) => Some("Not every image could be copied here, so attach it again".to_string()),
+        (1, _) => Some("An image hasn't come yet, so it isn't attached".to_string()),
         _ => Some("Some images haven't come yet, so they aren't attached".to_string()),
     };
-    (media::kept(here), missing)
+    (kept, missing)
 }
 
 impl RenderOnce for Pictures {
@@ -500,6 +503,54 @@ impl RenderOnce for Videos {
     }
 }
 
+/// Why a small picture (a Paper card's frame, a video's) isn't here, where there's no room to
+/// say it: its tooltip does, and a click asks for it again when that can help.
+#[derive(Debug, Clone)]
+pub(crate) struct Missing {
+    why: String,
+    key: Option<Key>,
+}
+
+impl Missing {
+    fn of(key: &Key, shown: &Shown) -> Option<Self> {
+        let (why, key) = match shown {
+            Shown::Failed(why) => (why.clone(), Some(key.clone())),
+            Shown::Held(_) => ("It's too big to come by itself".into(), Some(key.clone())),
+            Shown::Away(why) => (why.clone(), None),
+            Shown::Loading { .. } | Shown::Ready(_) => return None,
+        };
+        Some(Self { why, key })
+    }
+
+    pub(crate) fn says(&self) -> String {
+        match self.key {
+            Some(_) => format!("{} · Try again", self.why),
+            None => self.why.clone(),
+        }
+    }
+
+    pub(crate) fn try_again(&self, cx: &mut App) {
+        if let Some(key) = &self.key {
+            media::load(key, cx);
+        }
+    }
+}
+
+/// The picture at `path` on the machine: its copy here, or, when it isn't coming, why.
+pub(crate) fn small_picture(
+    there: &There,
+    path: String,
+    cx: &mut App,
+) -> (Option<PathBuf>, Option<Missing>) {
+    let key = there.key(What::Picture(path));
+    let shown = media::shown(&key, cx);
+    let missing = Missing::of(&key, &shown);
+    match shown {
+        Shown::Ready(path) => (Some(path), None),
+        _ => (None, missing),
+    }
+}
+
 /// A Paper card with its frames' pictures fetched as they come.
 #[derive(IntoElement)]
 pub struct Paper {
@@ -510,16 +561,17 @@ pub struct Paper {
 
 impl RenderOnce for Paper {
     fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mut missing = vec![];
         for frame in &mut self.card.frames {
             // Its path there is never this disk's.
-            frame.shot = frame.shot.take().and_then(|shot| {
-                match media::shown(&self.there.key(What::Picture(shot)), cx) {
-                    Shown::Ready(path) => Some(path.display().to_string()),
-                    _ => None,
-                }
-            });
+            let (here, why) = match frame.shot.take() {
+                Some(shot) => small_picture(&self.there, shot, cx),
+                None => (None, None),
+            };
+            frame.shot = here.map(|path| path.display().to_string());
+            missing.push(why);
         }
-        crate::paper_card::card(self.ix, &self.card, cx)
+        crate::paper_card::card_missing(self.ix, &self.card, &missing, cx)
     }
 }
 
@@ -539,14 +591,17 @@ pub(crate) fn sent_file(
 }
 
 /// The files a message on a machine ends with, to show as chips: one this computer sent (by its
-/// path here), or one its text names in full. Never by asking this disk what's there.
+/// path here), or one its text names in full, as either system writes a path. Never by asking
+/// this disk what's there.
 pub(crate) fn names_file(
     said: &str,
-    path: &Path,
+    path: &str,
     sent: &[crate::machines::files::SentCopy],
 ) -> bool {
-    let shown = path.to_string_lossy();
-    sent.iter().any(|c| c.here == shown) || path.extension().is_some() && said.contains(&*shown)
+    let full = path.starts_with(['/', '\\']) || md::drive_prefix(path);
+    let name = media::file_name(path);
+    sent.iter().any(|c| c.here == path)
+        || full && Path::new(&name).extension().is_some() && said.contains(path)
 }
 
 /// The place of the item `item` of `thread`, in folder `cwd` when it runs here.
@@ -564,7 +619,6 @@ pub fn place(thread: &str, item: &str, cwd: Option<PathBuf>) -> Place {
 mod tests {
     use super::{is_path, names_file, place};
     use crate::machines::files::SentCopy;
-    use std::path::Path;
 
     #[test]
     fn a_links_target_is_told_from_an_address_without_looking() {
@@ -595,23 +649,15 @@ mod tests {
             there: "/there/a".into(),
             here: "/here/notes".into(),
         }];
-        assert!(names_file(
-            "see @/here/notes",
-            Path::new("/here/notes"),
-            &sent
-        ));
-        assert!(names_file(
-            "see @/x/log.txt",
-            Path::new("/x/log.txt"),
-            &sent
-        ));
-        assert!(!names_file("ping @/all", Path::new("/all"), &sent));
+        assert!(names_file("see @/here/notes", "/here/notes", &sent));
+        assert!(names_file("see @/x/log.txt", "/x/log.txt", &sent));
+        // As the other system writes one, whichever this is.
+        let theirs = r"C:\Users\me\log.txt";
+        assert!(names_file(&format!("see @{theirs}"), theirs, &sent));
+        assert!(!names_file("ping @/all", "/all", &sent));
+        assert!(!names_file("see @src/a.rs", "src/a.rs", &sent));
         // `~` there isn't this user's home.
-        assert!(!names_file(
-            "@~/log.txt",
-            Path::new("/Users/me/log.txt"),
-            &sent
-        ));
+        assert!(!names_file("@~/log.txt", "~/log.txt", &sent));
     }
 
     #[test]

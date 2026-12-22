@@ -901,7 +901,7 @@ pub fn map_items(items: &[tr::Item], from: Source) -> Mapped {
                 image_paths,
                 videos,
             } => {
-                let mut message = parts::message(*images, image_paths, videos, sent);
+                let mut message = parts::message(text, *images, image_paths, videos, sent);
                 let here: Vec<String> = message
                     .pictures
                     .iter()
@@ -1202,10 +1202,10 @@ pub fn background_of(
 
 /// Whether a transcript sent again (`new`) is another conversation than the one held (`old`)
 /// under the same item ids. A machine's ids are positions (`i200`), so after a rewind there
-/// `i200` may be another message: an id both hold that names another kind of item or other
-/// words of the user's, or an item held that lies past where the new one ends. A transcript
-/// sent again as it was (a reconnect), or longer, or starting later (its earlier part is read
-/// in pages), is the same one.
+/// `i200` may be another message: an id both hold that names another kind of item or another
+/// message of the user's (its words or what it attaches), or an item held that lies past where
+/// the new one ends. A transcript sent again as it was (a reconnect), or longer, or starting later
+/// (its earlier part is read in pages), is the same one.
 pub(crate) fn rewritten(old: &[tr::Item], new: &[tr::Item]) -> bool {
     let place = |id: &str| id.strip_prefix('i').and_then(|n| n.parse::<u64>().ok());
     let now: HashMap<&str, &tr::Item> = new.iter().map(|i| (i.id.as_str(), i)).collect();
@@ -1215,7 +1215,7 @@ pub(crate) fn rewritten(old: &[tr::Item], new: &[tr::Item]) -> bool {
     };
     old.iter().any(|was| match now.get(was.id.as_str()) {
         Some(is) => match (&was.body, &is.body) {
-            (tr::ItemBody::User { text: a, .. }, tr::ItemBody::User { text: b, .. }) => a != b,
+            (tr::ItemBody::User { .. }, tr::ItemBody::User { .. }) => was.body != is.body,
             (a, b) => std::mem::discriminant(a) != std::mem::discriminant(b),
         },
         None => place(&was.id).is_some_and(|n| n > end),
@@ -1314,10 +1314,18 @@ fn server_card(mapped: &mut Mapped, row: Option<&tr::ThreadSummary>, serves: boo
 }
 
 /// Put `item` in `items`: in its place when its id is there, else at the end.
-fn upsert(items: &mut Vec<tr::Item>, item: tr::Item) {
+/// Put `item` in by its id. True when it's another one than was held under it: what that one
+/// showed isn't this one's.
+fn upsert(items: &mut Vec<tr::Item>, item: tr::Item) -> bool {
     match items.iter_mut().find(|i| i.id == item.id) {
-        Some(slot) => *slot = item,
-        None => items.push(item),
+        Some(slot) => {
+            let was = std::mem::replace(slot, item);
+            rewritten(std::slice::from_ref(&was), std::slice::from_ref(slot))
+        }
+        None => {
+            items.push(item);
+            false
+        }
     }
 }
 
@@ -1768,6 +1776,8 @@ impl Workspace {
         let listed = matches!(msg, tr::ServerMessage::Thread { .. });
         // Transcripts sent again whose items aren't the ones their ids named (`rewritten`).
         let mut replaced: Vec<String> = vec![];
+        // Items (thread, item) that are others now under the ids they had.
+        let mut others: Vec<(String, String)> = vec![];
         // Transcripts that came without their start: it's read next.
         let mut earlier: Vec<String> = vec![];
         match msg {
@@ -1825,7 +1835,10 @@ impl Workspace {
                     f.paging = None;
                 } else {
                     for item in items {
-                        upsert(&mut f.items, item);
+                        let id = item.id.clone();
+                        if upsert(&mut f.items, item) {
+                            others.push((thread_id.clone(), id));
+                        }
                     }
                 }
                 f.loaded = true;
@@ -1836,7 +1849,10 @@ impl Workspace {
             }
             tr::ServerMessage::Item { thread_id, item } => {
                 if let Some(f) = m.followed.get_mut(&thread_id) {
-                    upsert(&mut f.items, item);
+                    let id = item.id.clone();
+                    if upsert(&mut f.items, item) {
+                        others.push((thread_id.clone(), id));
+                    }
                     touched.push(thread_id);
                 }
             }
@@ -1889,6 +1905,9 @@ impl Workspace {
                 live.replaced += 1;
             }
             media::forget(&local, cx);
+        }
+        for (tid, item) in others {
+            media::forget_item(&local_id(host, &tid), &item, cx);
         }
         for tid in touched {
             self.machine_live(host, &tid, cx);
@@ -2828,7 +2847,7 @@ impl Workspace {
         }
         let prefix = local_id(host, "");
         self.live.retain(|id, _| !id.starts_with(&prefix));
-        media::forget(&prefix, cx);
+        media::forget_machine(host, cx);
         if matches!(&self.route, Route::Thread(id) if id.starts_with(&prefix)) {
             self.route = Route::Draft { project: None };
         }
@@ -3168,6 +3187,14 @@ mod tests {
             user(2, "second, edited"),
         ];
         assert!(rewritten(&held, &edited), "other words under the same id");
+        let mut repictured = held.clone();
+        if let tr::ItemBody::User { image_paths, .. } = &mut repictured[2].body {
+            image_paths.push("/there/other.png".into());
+        }
+        assert!(
+            rewritten(&held, &repictured),
+            "the same words, another picture"
+        );
         let other = vec![user(0, "first"), user(1, "another message")];
         assert!(
             rewritten(&held, &other),

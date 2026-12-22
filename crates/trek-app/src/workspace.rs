@@ -1765,6 +1765,8 @@ fn typed_answers(
 pub struct Reveal {
     pub thread: String,
     pub item: ItemRef,
+    /// The view asked to, by what it's bound to; `None`: the main window's.
+    pub scope: Option<Scope>,
     /// Increases with every request, so the view can tell a new one from one it has handled.
     pub seq: u64,
 }
@@ -4368,13 +4370,26 @@ impl Workspace {
 
     /// Open a thread scrolled to one of its messages (a search result).
     pub fn open_thread_at(&mut self, id: &str, item: ItemRef, cx: &mut Context<Self>) {
+        self.ask_reveal(id, item, None);
+        self.navigate(Route::Thread(id.to_string()), cx);
+    }
+
+    /// Scroll the transcript `scope` shows, wherever it is, to an item of its thread.
+    pub fn reveal_in(&mut self, scope: &Scope, item: ItemRef, cx: &mut Context<Self>) {
+        if let Some(id) = self.thread_id_in(scope).map(str::to_string) {
+            self.ask_reveal(&id, item, Some(scope.clone()));
+            cx.notify();
+        }
+    }
+
+    fn ask_reveal(&mut self, id: &str, item: ItemRef, scope: Option<Scope>) {
         let seq = self.reveal.as_ref().map_or(1, |r| r.seq + 1);
         self.reveal = Some(Reveal {
             thread: id.to_string(),
             item,
+            scope,
             seq,
         });
-        self.navigate(Route::Thread(id.to_string()), cx);
     }
 
     // ---------- search ----------

@@ -10,9 +10,10 @@
 use crate::artifact::Doc;
 use crate::fluent;
 use crate::scale::{radius, text, to_rems};
-use crate::there::{Place, There};
+use crate::there::{Missing, Place, There};
+use crate::ui::Tip as _;
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -283,7 +284,11 @@ impl RenderOnce for WatchedVideo {
             .pl_8()
             .children(player)
             .child({
-                let frames = w.watch.frames.iter().map(|f| (f.t, Some(f.path.clone())));
+                let frames = w
+                    .watch
+                    .frames
+                    .iter()
+                    .map(|f| (f.t, Some(f.path.clone()), None));
                 strip(
                     frames.collect(),
                     w.doc.as_ref().map(|d| d.hash),
@@ -319,11 +324,8 @@ fn watched_there(
         .iter()
         .take(MOST_FRAMES)
         .map(|f| {
-            let key = there.key(What::Picture(f.path.clone()));
-            match remote::shown(&key, cx) {
-                Shown::Ready(path) => (f.t, Some(path)),
-                _ => (f.t, None),
-            }
+            let (here, missing) = crate::there::small_picture(there, f.path.clone(), cx);
+            (f.t, here, missing)
         })
         .collect();
     v_flex()
@@ -338,69 +340,87 @@ fn watched_there(
 }
 
 /// The frames in a row, each with its time; clicked, the player goes there (or the frame opens).
-/// `frames`: the seconds each is at, and its picture (`None` while it isn't here). `hash`: the
-/// player's page.
+/// `frames`: the seconds each is at, its picture (`None` while it isn't here), and why it isn't
+/// coming. `hash`: the player's page.
 fn strip(
-    frames: Vec<(f64, Option<PathBuf>)>,
+    frames: Vec<(f64, Option<PathBuf>, Option<Missing>)>,
     hash: Option<u64>,
     ix: usize,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
     let count = frames.len();
-    let all: Vec<PathBuf> = frames.iter().filter_map(|(_, p)| p.clone()).collect();
+    let all: Vec<PathBuf> = frames.iter().filter_map(|(_, p, _)| p.clone()).collect();
     let mut here = 0;
-    let frames = frames.into_iter().enumerate().map(|(i, (t, path))| {
-        // Its place among the frames that can be opened.
-        let at = path.as_ref().map(|_| {
-            here += 1;
-            here - 1
+    let frames = frames
+        .into_iter()
+        .enumerate()
+        .map(|(i, (t, path, missing))| {
+            // Its place among the frames that can be opened.
+            let at = path.as_ref().map(|_| {
+                here += 1;
+                here - 1
+            });
+            let all = all.clone();
+            let width = match &path {
+                Some(p) => crate::image_preview::tile_width(p, px(THUMB_HEIGHT), px(36.), px(160.)),
+                None => px(THUMB_HEIGHT * 16. / 9.),
+            };
+            v_flex()
+                .id(("watched-frame", ix * 1000 + i))
+                .test_support()
+                .aria_label(format!("Frame at {}", media::clock(t)))
+                .flex_none()
+                .gap(px(3.))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .w(width)
+                        .h(px(THUMB_HEIGHT))
+                        .rounded(px(fluent::control(radius::CONTROL)))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(theme.border)
+                        .hover(|s| s.border_color(theme.foreground.opacity(0.35)))
+                        .map(|el| match &path {
+                            Some(path) => el.child(
+                                crate::pictures::picture(path, crate::pictures::Fit::Tile)
+                                    .size_full()
+                                    .object_fit(ObjectFit::Cover),
+                            ),
+                            None => el
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(theme.foreground.opacity(0.035))
+                                .when(missing.is_some(), |el| {
+                                    el.child(
+                                        Icon::new(crate::assets::Lucide::ImageOff)
+                                            .small()
+                                            .text_color(theme.muted_foreground),
+                                    )
+                                }),
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(text::META))
+                        .text_color(theme.muted_foreground)
+                        .font_family(theme.mono_font_family.clone())
+                        .child(media::clock(t)),
+                )
+                .when_some(missing.as_ref().map(Missing::says), |el, says| el.tip(says))
+                .on_click(move |_, window, cx| {
+                    if let Some(missing) = &missing {
+                        missing.try_again(cx);
+                    }
+                    if !hash.is_some_and(|h| crate::artifact::seek(h, t, window, cx))
+                        && let Some(at) = at
+                    {
+                        crate::image_preview::open(all.clone(), at, window, cx);
+                    }
+                })
         });
-        let all = all.clone();
-        let width = match &path {
-            Some(p) => crate::image_preview::tile_width(p, px(THUMB_HEIGHT), px(36.), px(160.)),
-            None => px(THUMB_HEIGHT * 16. / 9.),
-        };
-        v_flex()
-            .id(("watched-frame", ix * 1000 + i))
-            .test_support()
-            .aria_label(format!("Frame at {}", media::clock(t)))
-            .flex_none()
-            .gap(px(3.))
-            .cursor_pointer()
-            .child(
-                div()
-                    .w(width)
-                    .h(px(THUMB_HEIGHT))
-                    .rounded(px(fluent::control(radius::CONTROL)))
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(theme.border)
-                    .hover(|s| s.border_color(theme.foreground.opacity(0.35)))
-                    .map(|el| match &path {
-                        Some(path) => el.child(
-                            crate::pictures::picture(path, crate::pictures::Fit::Tile)
-                                .size_full()
-                                .object_fit(ObjectFit::Cover),
-                        ),
-                        None => el.bg(theme.foreground.opacity(0.035)),
-                    }),
-            )
-            .child(
-                div()
-                    .text_size(px(text::META))
-                    .text_color(theme.muted_foreground)
-                    .font_family(theme.mono_font_family.clone())
-                    .child(media::clock(t)),
-            )
-            .on_click(move |_, window, cx| {
-                if !hash.is_some_and(|h| crate::artifact::seek(h, t, window, cx))
-                    && let Some(at) = at
-                {
-                    crate::image_preview::open(all.clone(), at, window, cx);
-                }
-            })
-    });
     v_flex()
         .w_full()
         .gap_1()

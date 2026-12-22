@@ -224,8 +224,8 @@ is in `machines::parts::Parts`. A new kind of item is mapped there once.
   drawn with `Place::There`, which has no way to read a file but to ask B; the card's folder on B
   isn't kept, and of its addresses only web ones are.
 - **B sends only what the thread's items name** (`remote/media.rs`). New in 0.4.83: a Paper card's
-  frames, the PDF a link names a page of, and a picture an answer names in code, that last only as
-  a picture made anew, never the file's bytes.
+  frames, the PDF a link names a page of, and a picture an answer names in code. That last goes only
+  as a picture made anew, not the file's bytes, unless the thread also links or attaches the file.
 - **An older B** (or A) leaves out quietly what it doesn't know. Before `attachment` a message's
   pictures are counted in words; before 0.4.83 a Paper card is its one line; a kind of card A
   doesn't know is the line B words for it.

@@ -248,7 +248,8 @@ impl Source {
     fn key(&self) -> String {
         match self {
             Source::File { path, .. } => path.display().to_string(),
-            Source::There { path, .. } => path.clone(),
+            // Apart from a file here at the same path.
+            Source::There { path, .. } => format!("there {path}"),
             Source::Picture { there, number } => format!("{} {number}", there.item),
             Source::Link { url } => url.clone(),
         }
@@ -647,8 +648,10 @@ fn sources_there(thread: &str, live: &crate::workspace::LiveThread) -> Vec<Sourc
                 let Some(item) = live.items.id_at(ix) else {
                     continue;
                 };
-                let message = live.machine.messages.get(item);
-                for picture in message.iter().flat_map(|m| m.pictures.iter().rev()) {
+                let Some(message) = live.machine.messages.get(item) else {
+                    continue;
+                };
+                for picture in message.pictures.iter().rev() {
                     push(match picture {
                         Attached::Here(path) => Source::File {
                             path: path.clone(),
@@ -661,6 +664,12 @@ fn sources_there(thread: &str, live: &crate::workspace::LiveThread) -> Vec<Sourc
                             },
                             number: number.clone(),
                         },
+                    });
+                }
+                for path in message.files.iter().rev() {
+                    push(Source::File {
+                        path: path.clone(),
+                        verb: "Mentioned",
                     });
                 }
             }
@@ -1892,10 +1901,30 @@ mod tests {
         live.items = trek_core::transcript::Transcript::stored(vec![
             call("i0", "Read", &own),
             call("i1", "Edit", "src/a.rs"),
+            (
+                "i2".into(),
+                Item::User {
+                    text: format!("see @{own}"),
+                    images: vec![],
+                    at: None,
+                    resume: None,
+                    aside: false,
+                },
+            ),
         ]);
+        // A file sent from here is this computer's, whatever is at its path there.
+        let sent = crate::machines::parts::Message {
+            files: vec![own.clone().into()],
+            ..Default::default()
+        };
+        live.machine.messages.insert("i2".into(), sent);
         assert_eq!(
             kept_sources("machine:h:t", None, &live)[..],
             [
+                Source::File {
+                    path: own.clone().into(),
+                    verb: "Mentioned"
+                },
                 Source::There {
                     path: "src/a.rs".into(),
                     verb: "Edited"
