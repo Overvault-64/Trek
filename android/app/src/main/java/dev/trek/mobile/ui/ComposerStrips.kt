@@ -340,23 +340,27 @@ private fun BackgroundOutputSheet(task: BackgroundTask?, agentName: String, onDi
     LaunchedEffect(output) { scroll.animateScrollTo(scroll.maxValue) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), containerColor = c.window) {
         Column(Modifier.fillMaxWidth().testTag("background-output")) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
+            // Done and Stop round, either side of the task's kind, as the iPhone's toolbar.
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp)) {
+                GlassCircle(R.drawable.ic_checkmark, "Done", onDismiss, Modifier.align(Alignment.CenterStart))
                 Text(
                     task?.let { BackgroundWords.kind(it.kind) } ?: "Background", style = TrekType.headline, color = c.text,
                     modifier = Modifier.align(Alignment.Center),
                 )
-                if (task?.stoppable == true) TextButton(onStop, Modifier.align(Alignment.CenterEnd), enabled = !task.stopping) {
-                    Icon(painterResource(R.drawable.ic_stop_fill), null, tint = c.danger, modifier = Modifier.size(sym(13f)))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (task.stopping) "Stopping…" else "Stop", color = c.danger, style = TrekType.body)
-                }
+                if (task?.stoppable == true) GlassCircle(
+                    R.drawable.ic_stop_fill, if (task.stopping) "Stopping" else "Stop", onStop,
+                    Modifier.align(Alignment.CenterEnd).testTag("background-output-stop"), enabled = !task.stopping,
+                )
             }
             Column(Modifier.verticalScroll(scroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (task != null) {
-                    Text(
-                        listOfNotNull(BackgroundWords.kind(task.kind), task.since?.let { duration(((now - it) / 1000).coerceAtLeast(0)) }).joinToString(" · "),
-                        style = TrekType.footnote, color = c.muted,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(painterResource(kindIcon(task.kind)), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
+                        Text(
+                            listOfNotNull(BackgroundWords.kind(task.kind), task.since?.let { duration(((now - it) / 1000).coerceAtLeast(0)) }).joinToString(" · "),
+                            style = TrekType.footnote.copy(fontFeatureSettings = TrekType.tabular), color = c.muted,
+                        )
+                    }
                     Text(task.title, style = TrekType.mono(16f, FontWeight.Medium), color = c.text)
                 }
                 val out = output?.takeIf { it.isNotBlank() }
@@ -378,6 +382,13 @@ private fun BackgroundOutputSheet(task: BackgroundTask?, agentName: String, onDi
             }
         }
     }
+}
+
+/** A background task's symbol by its kind, as the iPhone's. */
+private fun kindIcon(kind: String?) = when (kind) {
+    "shell" -> R.drawable.ic_apple_terminal
+    "monitor" -> R.drawable.ic_dot_radiowaves_left_and_right
+    else -> R.drawable.ic_waveform_path_ecg
 }
 
 /** A thin ring turning, as the iPhone's `RingSpinner`: three quarters of a circle over a faint whole one. */
