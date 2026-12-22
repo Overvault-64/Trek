@@ -11857,14 +11857,16 @@ impl Workspace {
     /// its ACP sessions report per folder and stay as they were.
     pub fn apply_devin_status(&mut self, res: anyhow::Result<AgentStatus>, cx: &mut Context<Self>) {
         let key = devin_agent().key();
+        let asked = match self.devin_loading {
+            true => self.devin_status_at,
+            false => self.now(),
+        };
         match res {
+            // Another reading, asked for later (`resume_when_clear`), got here first.
+            Ok(_) if self.read_since(&devin_agent(), None, asked) => {}
             Ok(st) => {
                 self.keep_snapshot(&key, usage::Snapshot::of(&st, self.now()), cx);
                 self.agent_status.insert(key, st);
-                let asked = match self.devin_loading {
-                    true => self.devin_status_at,
-                    false => self.now(),
-                };
                 self.limits_read(&devin_agent(), None, asked, cx);
             }
             // Without a status of its own, Settings keeps what Devin's ACP probe said of its login.
@@ -11910,7 +11912,15 @@ impl Workspace {
     /// session, and stay as they were when this report doesn't include them.
     pub fn apply_grok_status(&mut self, res: anyhow::Result<AgentStatus>, cx: &mut Context<Self>) {
         let key = grok_agent().key();
+        let asked = match self.grok_loading {
+            true => self.grok_status_at,
+            false => self.now(),
+        };
         match res {
+            // Another reading, asked for later (`resume_when_clear`), got here first.
+            Ok(_) if self.read_since(&grok_agent(), None, asked) => {
+                self.usage_unread.remove(&key);
+            }
             Ok(mut st) => {
                 let read = !st.limits.is_empty();
                 if let Some(old) = self.agent_status.get(&key) {
@@ -11941,10 +11951,6 @@ impl Workspace {
                 self.keep_snapshot(&key, usage::Snapshot::of(&st, self.now()), cx);
                 self.agent_status.insert(key, st);
                 if read {
-                    let asked = match self.grok_loading {
-                        true => self.grok_status_at,
-                        false => self.now(),
-                    };
                     self.limits_read(&grok_agent(), None, asked, cx);
                 }
             }
