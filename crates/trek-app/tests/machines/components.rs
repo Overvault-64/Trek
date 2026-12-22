@@ -56,6 +56,7 @@ fn ready(actions: Vec<tr::CardActionKind>) -> tr::RemoteCard {
         checks: vec![tr::CardCheck {
             name: "linux".into(),
             state: tr::CardCheckState::Pass,
+            ..Default::default()
         }],
         actions,
         ..Default::default()

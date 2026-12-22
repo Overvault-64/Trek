@@ -26,7 +26,8 @@ pub(super) fn remote_card(key: &str, card: &Card) -> tr::RemoteCard {
         CheckState::Running => tr::CardCheckState::Running,
         CheckState::Pass => tr::CardCheckState::Pass,
         CheckState::Fail => tr::CardCheckState::Fail,
-        // Cancelled ones too: `step` says so, in words any phone app shows or leaves out.
+        // Cancelled ones too (`cancelled`): `step` says so as well, in words any phone app shows
+        // or leaves out.
         CheckState::Skipped => tr::CardCheckState::Skipped,
     };
     let paths =
@@ -78,6 +79,7 @@ pub(super) fn remote_card(key: &str, card: &Card) -> tr::RemoteCard {
             .map(|c| tr::CardCheck {
                 name: short(&c.name),
                 state: state(c.state),
+                cancelled: c.cancelled,
             })
             .collect(),
         conflicts: paths(&card.conflicts),
@@ -209,6 +211,9 @@ mod tests {
         let states: Vec<_> = sent.checks.iter().map(|c| c.state).collect();
         use tr::CardCheckState::{Pass, Skipped};
         assert_eq!(states, [Pass, Skipped, Skipped]);
+        // Another Trek is told which they were.
+        let cancelled: Vec<_> = sent.checks.iter().map(|c| c.cancelled).collect();
+        assert_eq!(cancelled, [false, true, true]);
         assert!(sent.actions.is_empty(), "neither Merge nor Re-run");
     }
 

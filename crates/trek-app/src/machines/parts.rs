@@ -127,8 +127,8 @@ pub fn card(sent: &tr::RemoteCard) -> Option<(String, String)> {
             .map(|c| Check {
                 name: c.name.clone(),
                 state: state(c.state),
-                // Sent as skipped; the card's step says they were cancelled.
-                cancelled: false,
+                // Never beside a check that failed or is still at work, whatever is sent.
+                cancelled: c.cancelled && c.state == tr::CardCheckState::Skipped,
             })
             .collect(),
         conflicts: sent.conflicts.clone(),
@@ -333,4 +333,45 @@ pub(super) fn moved(was: (&[Item], &Parts), now: &[(String, Item)], parts: &Part
         })
         .map(|(item, _)| item.clone())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pull request's card as another computer sends it, with these checks, read here.
+    fn read(checks: serde_json::Value) -> Card {
+        let sent: tr::RemoteCard = serde_json::from_value(serde_json::json!({
+            "key": "https://github.com/o/r/pull/128",
+            "kind": "pr",
+            "phase": "open",
+            "number": 128,
+            "step": "1 check was cancelled",
+            "checks": checks,
+        }))
+        .unwrap();
+        let (row, detail) = card(&sent).unwrap();
+        pr_card::read(&row, &detail).unwrap()
+    }
+
+    #[test]
+    fn a_cancelled_check_reads_as_one_when_the_other_computer_says_so() {
+        let skipped = serde_json::json!({ "name": "test", "state": "skipped" });
+        let mut cancelled = skipped.clone();
+        cancelled["cancelled"] = true.into();
+        assert_eq!(
+            read(serde_json::json!([cancelled])).chip(),
+            "#128 Checks cancelled"
+        );
+        // An older Trek leaves it out: a skipped check, and the words of the card's step.
+        let older = read(serde_json::json!([skipped]));
+        assert_eq!(older.chip(), "#128 Open");
+        assert_eq!(older.step, "1 check was cancelled");
+        // A check that failed is never passed over for it.
+        let failed = serde_json::json!({ "name": "test", "state": "fail", "cancelled": true });
+        assert_eq!(
+            read(serde_json::json!([failed])).chip(),
+            "#128 1 check failing"
+        );
+    }
 }

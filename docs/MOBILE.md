@@ -605,7 +605,9 @@ higher seq), `at` (ms or null) and `kind`:
   in its thread (a PR's url, `release-<version>`, a run's id) and is what `card_action` names.
   `phase`: `creating` · `open` · `checking` · `conflicted` · `ready` · `merging` · `merged` ·
   `closed` · `releasing` · `published` · `passed` · `failed`; checks' and jobs' `state`: `queued` ·
-  `running` · `pass` · `fail` · `skipped`. Times are ms (0 or missing: not known yet): the phone
+  `running` · `pass` · `fail` · `skipped`; a check that was cancelled is `skipped` with
+  `cancelled: true` (another Trek reads it; the phone goes by `step`). Times are ms (0 or missing:
+  not known yet): the phone
   keeps a running job's and run's clock going between updates. `actions` lists the buttons the
   card shows on the Mac right now (`merge` · `resolve` · `rerun`). Every field may be missing;
   unknown kinds, phases and states read as `other`/`skipped`. Macs before this sent a card as a
