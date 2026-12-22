@@ -3808,7 +3808,13 @@ impl Session {
     /// `mock:start-thread`: a thread of the user's own for whatever follows the keyword, started
     /// through Trek; with `wait`, its answer read back once it's done. With `machine`, on another
     /// computer paired with Trek, in its copy of this thread's project.
-    async fn start_thread(&mut self, text: &str, worktree: bool, wait: bool, machine: bool) -> Step {
+    async fn start_thread(
+        &mut self,
+        text: &str,
+        worktree: bool,
+        wait: bool,
+        machine: bool,
+    ) -> Step {
         let task = after_keyword(
             text,
             &[
@@ -3828,7 +3834,11 @@ impl Session {
         if machine {
             let listed = match self.ipc("list_threads", serde_json::json!({})).await? {
                 Ok(v) => v,
-                Err(e) => return self.say(&format!("I couldn't list the computers: {e}")).await,
+                Err(e) => {
+                    return self
+                        .say(&format!("I couldn't list the computers: {e}"))
+                        .await;
+                }
             };
             let machines = listed["machines"].as_array().cloned().unwrap_or_default();
             let Some(pick) = machines
@@ -3910,7 +3920,10 @@ impl Session {
                 ))
                 .await
             }
-            Err(e) => self.say(&format!("I couldn't check on “{title}”: {e}")).await,
+            Err(e) => {
+                self.say(&format!("I couldn't check on “{title}”: {e}"))
+                    .await
+            }
         }
     }
 

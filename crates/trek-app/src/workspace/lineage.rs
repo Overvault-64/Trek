@@ -844,8 +844,7 @@ impl Workspace {
         self.follows(caller, id)?;
         let mut v = self.thread_json(id, true);
         // On a machine out of reach, no wait would end sooner: its note says so (`machine_json`).
-        let offline =
-            crate::machines::is_remote(id) && self.machines.reachable_row(id).is_none();
+        let offline = crate::machines::is_remote(id) && self.machines.reachable_row(id).is_none();
         if self.thread_state(id) == ThreadState::Working && !offline {
             v["note"] =
                 json!("Still working. Call read_thread with wait true to wait for its answer.");

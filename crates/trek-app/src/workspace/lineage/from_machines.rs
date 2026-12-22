@@ -86,9 +86,7 @@ impl Workspace {
         let model = match &req.model {
             Some(m)
                 if !models.is_empty()
-                    && !models
-                        .iter()
-                        .any(|i| crate::composer::same_model(m, &i.id)) =>
+                    && !models.iter().any(|i| crate::composer::same_model(m, &i.id)) =>
             {
                 return Err(tr::HostError::not_found(format!(
                     "{m} isn't one of {}'s models on {here}",

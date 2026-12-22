@@ -3792,7 +3792,10 @@ fn agent_threads_start_on_a_paired_machine_and_are_followed_from_here() {
         assert!(is_remote(&id), "{started}");
         assert_eq!(started["machine"], "Machine B", "{started}");
         assert!(
-            started["note"].as_str().unwrap().contains("under Machine B"),
+            started["note"]
+                .as_str()
+                .unwrap()
+                .contains("under Machine B"),
             "{started}"
         );
         let (_, theirs) = machines::split_id(&id).unwrap();
@@ -3821,7 +3824,9 @@ fn agent_threads_start_on_a_paired_machine_and_are_followed_from_here() {
                 .is_some_and(|t| t.started_by.as_deref() == Some(caller.as_str()))
         })
         .await;
-        assert!(trek.read(cx, |ws, _| ws.started_threads(&caller).iter().any(|t| t.id == id)));
+        assert!(trek.read(cx, |ws, _| {
+            ws.started_threads(&caller).iter().any(|t| t.id == id)
+        }));
         let status = agent_call(
             &trek,
             cx,
@@ -3832,7 +3837,10 @@ fn agent_threads_start_on_a_paired_machine_and_are_followed_from_here() {
         .await
         .unwrap();
         assert_eq!(
-            (status["machine"].as_str(), status["machine_online"].as_bool()),
+            (
+                status["machine"].as_str(),
+                status["machine_online"].as_bool()
+            ),
             (Some("Machine B"), Some(true)),
             "{status}"
         );
@@ -3917,25 +3925,54 @@ fn agent_threads_are_refused_plainly_when_the_machine_cant_take_them() {
         let count = |trek: &Trek, cx: &TestAppContext| trek.read(cx, |ws, _| ws.threads.len());
         let before = count(&trek, cx);
 
-        let err = agent_call(&trek, cx, &caller, "start_thread", start(serde_json::json!({ "machine": "nowhere" })))
-            .await
-            .unwrap_err();
-        assert!(err.starts_with("No computer “nowhere” is paired with Trek. These are: Machine B."), "{err}");
-        let err = agent_call(&trek, cx, &caller, "start_thread", start(serde_json::json!({ "project": "nope" })))
-            .await
-            .unwrap_err();
+        let err = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "start_thread",
+            start(serde_json::json!({ "machine": "nowhere" })),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.starts_with("No computer “nowhere” is paired with Trek. These are: Machine B."),
+            "{err}"
+        );
+        let err = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "start_thread",
+            start(serde_json::json!({ "project": "nope" })),
+        )
+        .await
+        .unwrap_err();
         assert!(err.starts_with("Machine B has no project “nope”."), "{err}");
 
         // B on an older Trek: named, with the version it needs.
         let features = trek.update(cx, |ws, _| {
-            let m = ws.machines.list.iter_mut().find(|m| m.id() == "machine-b").unwrap();
+            let m = ws
+                .machines
+                .list
+                .iter_mut()
+                .find(|m| m.id() == "machine-b")
+                .unwrap();
             let all = m.entry.paired.features.clone();
-            m.entry.paired.features.retain(|f| f != tr::feature::AGENT_THREADS);
+            m.entry
+                .paired
+                .features
+                .retain(|f| f != tr::feature::AGENT_THREADS);
             all
         });
-        let err = agent_call(&trek, cx, &caller, "start_thread", start(serde_json::json!({})))
-            .await
-            .unwrap_err();
+        let err = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "start_thread",
+            start(serde_json::json!({})),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(
             err,
             "Update Trek on Machine B: it needs Trek 0.4.83 or later to start threads for agents here. Nothing was started."
@@ -3945,21 +3982,45 @@ fn agent_threads_are_refused_plainly_when_the_machine_cant_take_them() {
             .unwrap();
         assert_eq!(listed["machines"][0]["starts_threads"], false, "{listed}");
         trek.update(cx, |ws, _| {
-            let m = ws.machines.list.iter_mut().find(|m| m.id() == "machine-b").unwrap();
+            let m = ws
+                .machines
+                .list
+                .iter_mut()
+                .find(|m| m.id() == "machine-b")
+                .unwrap();
             m.entry.paired.features = features;
         });
 
         // B out of reach: nothing is asked of it.
         trek.update(cx, |ws, _| {
-            let m = ws.machines.list.iter_mut().find(|m| m.id() == "machine-b").unwrap();
+            let m = ws
+                .machines
+                .list
+                .iter_mut()
+                .find(|m| m.id() == "machine-b")
+                .unwrap();
             m.reach = machines::Reach::Connecting;
         });
-        let err = agent_call(&trek, cx, &caller, "start_thread", start(serde_json::json!({})))
-            .await
-            .unwrap_err();
-        assert!(err.starts_with("Machine B is offline, so nothing was started there."), "{err}");
+        let err = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "start_thread",
+            start(serde_json::json!({})),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.starts_with("Machine B is offline, so nothing was started there."),
+            "{err}"
+        );
         trek.update(cx, |ws, _| {
-            let m = ws.machines.list.iter_mut().find(|m| m.id() == "machine-b").unwrap();
+            let m = ws
+                .machines
+                .list
+                .iter_mut()
+                .find(|m| m.id() == "machine-b")
+                .unwrap();
             m.reach = machines::Reach::Connected;
         });
         cx.run_until_parked();
@@ -3996,9 +4057,15 @@ fn agent_threads_are_refused_plainly_when_the_machine_cant_take_them() {
         assert_eq!(count(&trek, cx), before, "nothing started on B");
 
         // One that asks the user: the agent can't answer it with a message, from here or at B.
-        let started = agent_call(&trek, cx, &caller, "start_thread", start(serde_json::json!({ "prompt": "permission", "title": "Asks first" })))
-            .await
-            .unwrap();
+        let started = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "start_thread",
+            start(serde_json::json!({ "prompt": "permission", "title": "Asks first" })),
+        )
+        .await
+        .unwrap();
         let id = started["id"].as_str().unwrap().to_string();
         let (_, theirs) = machines::split_id(&id).unwrap();
         let theirs = theirs.to_string();
@@ -4007,9 +4074,15 @@ fn agent_threads_are_refused_plainly_when_the_machine_cant_take_them() {
             ws.thread_state(&waiting) == trek_app::workspace::ThreadState::NeedsApproval
         })
         .await;
-        let err = agent_call(&trek, cx, &caller, "send_to_thread", serde_json::json!({ "id": id, "prompt": "yes, go ahead" }))
-            .await
-            .unwrap_err();
+        let err = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "send_to_thread",
+            serde_json::json!({ "id": id, "prompt": "yes, go ahead" }),
+        )
+        .await
+        .unwrap_err();
         assert!(err.starts_with("It's waiting on the user"), "{err}");
         let refused = trek.update(cx, |ws, cx| {
             ws.agent_send_from_machine(
@@ -4031,26 +4104,34 @@ fn agent_threads_are_refused_plainly_when_the_machine_cant_take_them() {
         // hears that too.
         let who = caller.clone();
         trek.wait(cx, "the wake-up: it waits on the user", move |ws| {
-            wakes_in(ws, &who).iter().any(|w| w.contains("is waiting for the user's approval"))
+            wakes_in(ws, &who)
+                .iter()
+                .any(|w| w.contains("is waiting for the user's approval"))
         })
         .await;
         // Refused from here, on its card drawn from B's transcript.
         let card = id.clone();
         trek.wait(cx, "its card here", move |ws| {
-            ws.live.get(&card).is_some_and(|l| !l.permissions.is_empty())
+            ws.live
+                .get(&card)
+                .is_some_and(|l| !l.permissions.is_empty())
         })
         .await;
         let request = trek.read(cx, |ws, _| {
-            ws.live.get(&id).and_then(|l| l.permissions.first()).map(|p| p.request_id.clone())
+            ws.live
+                .get(&id)
+                .and_then(|l| l.permissions.first())
+                .map(|p| p.request_id.clone())
         });
         trek.update(cx, |ws, cx| {
             ws.respond(&id, &request.unwrap(), trek_agents::Decision::Deny, cx)
         });
         let who = caller.clone();
         trek.wait(cx, "the wake-up: it finished", move |ws| {
-            wakes_in(ws, &who).iter().any(|w| w.contains("“Asks first”") && w.contains("finished"))
+            wakes_in(ws, &who)
+                .iter()
+                .any(|w| w.contains("“Asks first”") && w.contains("finished"))
         })
         .await;
     });
 }
-

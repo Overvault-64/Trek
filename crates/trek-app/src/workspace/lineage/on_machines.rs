@@ -431,8 +431,7 @@ impl Workspace {
                         key == lower
                             || a.name.to_lowercase() == lower
                             || key.split_once(':').is_some_and(|(_, id)| id == lower)
-                            || (lower == "claude"
-                                && a.key == trek_core::AgentId::ClaudeCode.key())
+                            || (lower == "claude" && a.key == trek_core::AgentId::ClaudeCode.key())
                     })
                     .ok_or_else(|| {
                         let keys: Vec<&str> = m.agents.iter().map(|a| a.key.as_str()).collect();
@@ -513,11 +512,8 @@ impl Workspace {
         let shown = title
             .clone()
             .unwrap_or_else(|| trek_core::import_title(prompt));
-        let agent_ref = tr::AgentRef::new(
-            agent.key.clone(),
-            agent.name.clone(),
-            agent.logo.as_deref(),
-        );
+        let agent_ref =
+            tr::AgentRef::new(agent.key.clone(), agent.name.clone(), agent.logo.as_deref());
         let row = tr::ThreadSummary {
             title: shown.clone(),
             project: tr::ProjectRef {
@@ -596,7 +592,10 @@ impl Workspace {
             self.awaited.insert(local.clone());
         }
         // Any row of it since the start counts: the first that isn't at work ends its turn.
-        self.machines.agents.expecting.insert(local.clone(), i64::MIN);
+        self.machines
+            .agents
+            .expecting
+            .insert(local.clone(), i64::MIN);
         self.follow_machine_thread_quietly(&local, cx);
         // Its row may have come before this answer.
         self.machine_rows_moved(&start.host, vec![(tid.to_string(), None)], cx);
@@ -911,9 +910,11 @@ impl Workspace {
             }
             machines.push(v);
             if online {
-                projects.extend(m.projects.iter().map(|p| {
-                    json!({ "name": p.name, "machine": m.entry.name, "git": p.is_repo })
-                }));
+                projects.extend(
+                    m.projects.iter().map(
+                        |p| json!({ "name": p.name, "machine": m.entry.name, "git": p.is_repo }),
+                    ),
+                );
             }
         }
         (machines, projects)

@@ -2300,14 +2300,17 @@ impl Workspace {
     pub fn machine_interrupt(&mut self, id: &str, cx: &mut Context<Self>) {
         // Its turn's end is the user's doing: not news for an agent that started it. (Not while
         // the machine can't be reached: the stop doesn't go then.)
-        let reachable = split_id(id).is_some_and(|(host, _)| self.machine_unavailable_why(host).is_none());
-        if reachable && self.machines.row_any(id).is_some_and(|r| {
-            split_id(id).is_some_and(|(host, tid)| {
-                self.machines
-                    .get(host)
-                    .is_some_and(|m| m.entry.started.contains_key(tid))
-            }) && r.run_state == tr::RunState::Working
-        }) {
+        let reachable =
+            split_id(id).is_some_and(|(host, _)| self.machine_unavailable_why(host).is_none());
+        if reachable
+            && self.machines.row_any(id).is_some_and(|r| {
+                split_id(id).is_some_and(|(host, tid)| {
+                    self.machines
+                        .get(host)
+                        .is_some_and(|m| m.entry.started.contains_key(tid))
+                }) && r.run_state == tr::RunState::Working
+            })
+        {
             self.machines.agents.stopped_here.insert(id.to_string());
         }
         self.machine_request(

@@ -2753,7 +2753,9 @@ fn agent_threads_as_mobile_md_shows_them() {
     let sent = server_round_trip(
         r#"{"type":"agent_sent","re":"41","thread_id":"01JA…","delivery":"waits_for_turn_end","note":"It's working: your message waits for its turn to end."}"#,
     );
-    assert!(matches!(sent.msg, ServerMessage::AgentSent(AgentSent { ref delivery, .. }) if delivery == "waits_for_turn_end"));
+    assert!(
+        matches!(sent.msg, ServerMessage::AgentSent(AgentSent { ref delivery, .. }) if delivery == "waits_for_turn_end")
+    );
     // `when` left out is `now`; a sender with no title or computer is still named.
     let bare: ClientEnvelope = serde_json::from_str(
         r#"{"type":"agent_send","thread_id":"t","text":"x","from":{"thread":"a","title":"","computer":""}}"#,

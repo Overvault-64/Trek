@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 use crate::protocol::{
     AddNoteImageRequest, NoteAsset, NoteAssetRequest, NoteFileChunk, NoteFileRequest, NoteImage,
 };
+use crate::protocol::{AgentSendRequest, AgentSent, AgentThreadRequest};
 use crate::protocol::{
     AlwaysAllowRequest, RuleActionRequest, RuleTest, RuleTestRequest, RulesList, SetViewedRequest,
     SwitchPreview,
@@ -30,7 +31,6 @@ use crate::protocol::{
     CardActionRequest, CloneProjectRequest, FileUpload, MachineInfo, PhoneUpdate, ServerMessage,
     UpdatePhoneRequest,
 };
-use crate::protocol::{AgentSendRequest, AgentSent, AgentThreadRequest};
 use crate::protocol::{ContextCard, Media, MediaRequest, TurnPreview, TurnPreviewRequest};
 use crate::protocol::{SideChat, SideChatRequest, UploadPart, UploadProgress};
 use crate::protocol::{SubAgentActionRequest, SubAgentRequest, SubAgentView};
