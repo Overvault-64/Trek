@@ -285,6 +285,7 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `phone_sign_in` | `phone_sign_in`: a connection's sign-in finished on the phone (see "Signing in to a connection on the phone"). Announced only over TLS, and not to the web remote |
 | `agent_threads` | `agent_thread` and `agent_send`: threads another Trek's agents start and message here (0.4.84; see "Threads another computer's agents start") |
 | `agent_sign_in` | `agent_sign_in`: an agent's own sign-in opened on this computer, asked for from a phone (see "Signing in to an agent from the phone") |
+| `bot_chats` | `bot_chat`, `bot_send`, `bot_seen`, `bot_page`, and what each bot of `bots` says beside its state: Bots as chats (0.4.84; see "Bots as chats") |
 | `study` | `new_thread.study` (`learn`, `practice`, `quiz`, `solve`…): a study session started as the Mac's Study screen starts one, in the learner's study folder (`project_id`, `worktree`, `access` and `plan` don't apply). Its question cards arrive in answers as `trek-html` pages (`<meta name="trek-bare">`) whose `trek.send` posts the answer as the user's next message; the phone hands each the replies sent after it (`trek.replies`) so an answered card shows its answer again |
 
 `use_reset` to `icon`, and `card_actions` to `consult`, `uploads`, `side_chat` and `sub_agent_view`, are described under "Keeping up with the
@@ -1515,6 +1516,38 @@ other action on Muse is refused with `bad_request`. Its page opens Muse itself a
 ```json
 {"type":"bot_action","id":"14","action":"turn_off","bot_id":"m1"}
   → {"type":"bots","re":"14","bots":[],"platforms":[…],"muse":{"id":"m1","name":"Muse","state":"off","words":"Off","activity":[{"at":1765600000000,"text":"List threads: allowed"}]}}
+```
+
+#### Bots as chats
+
+With `bot_chats` each bot of `bots` also says, where it's known: `last` (`text` on one line, `at`,
+`mine`), `unread`, `thread_id` (Trek's own bots: the thread its chat opens on; never one that
+answers someone in a chat app), `about_thread_id` (another thread of its that needs the user or is
+at work), `look` (`character`, `dressed`, `wears`, and a `mood`: `idle` · `thinking` · `working` ·
+`alert` · `happy` · `sad` · `resting`; missing when it has a picture of its own), `lead`,
+`schedule` in words, `next_run`, `doing` (the step it's at, or what it needs) and `since`. An app
+that doesn't know them reads the row as before; from an older Trek they're missing.
+
+One of Trek's own bots talks in threads: `send` to its `thread_id`. `bot_send` writes its first
+message (the `ack` has the new `thread_id`), and to every bot on another platform. `bot_chat` is a
+page of a conversation with one of those: `before` a message's `id`, `limit` 50 and at most 100,
+each text at most 16 KB (`cut` when there was more). `conversation` is a key the computer made for
+the chat, good until Trek quits, since a platform's own id can be a person's: `not_found` means ask
+again without one. A chat app's bot is written to only with a `conversation`, as it lands on
+someone's phone.
+
+An `error` to `bot_send` means nothing was sent and nothing was kept: the words stay in the box.
+After an `ack`, a message that didn't go is in `unsent` of `bot_chat`, with why, until `bot_seen`
+names it in `taken`; with eight of them kept, no more are sent. `bot_seen` also marks the chat as
+seen. `bot_page` is a bot's page to read: `threads`, what it `did`, its schedule and `routine`,
+what it `may` do, and its `memory`. Nothing is pushed: an open screen asks again.
+
+```json
+{"type":"bot_chat","id":"2","bot_id":"b7"}
+  → {"type":"bot_chat","re":"2","bot_id":"b7","conversation":"5f1c…","messages":[{"id":"1766400000000-0","from":"person","name":"Ana","text":"Thanks","at":1766400000000}]}
+{"type":"bot_send","id":"3","bot_id":"b7","conversation":"5f1c…","text":"And yesterday?"}   → ack
+{"type":"bot_seen","id":"4","bot_id":"b7","conversation":"5f1c…","taken":["u1"]}   → ack
+{"type":"bot_page","id":"5","bot_id":"b1"}   → bot_page
 ```
 
 **`connections`**: Settings › Connections, the MCP servers Trek's agents can use. `connections`

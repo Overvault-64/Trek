@@ -850,6 +850,25 @@ impl Workspace {
                 | B::TurnOff { bot_id }) = req;
                 facts.muse = self.muse_bot().is_none_or(|b| b.id == *bot_id);
             }
+            tr::HostRequest::BotChat {
+                req: tr::BotChatRequest { bot_id, .. },
+                ..
+            }
+            | tr::HostRequest::BotSend {
+                req: tr::BotSendRequest { bot_id, .. },
+                ..
+            }
+            | tr::HostRequest::BotSeen {
+                req: tr::BotSeenRequest { bot_id, .. },
+                ..
+            }
+            | tr::HostRequest::BotPage { bot_id, .. } => {
+                // One that isn't here is ruled as Muse itself: never.
+                facts.muse = true;
+                if let Some(b) = self.bot(bot_id) {
+                    facts = self.muse_bot_facts(b);
+                }
+            }
             tr::HostRequest::StaffAction { req, .. } => {
                 use tr::StaffActionRequest as S;
                 let muse = |id: &String| self.muse_bot().is_none_or(|b| b.id == *id);

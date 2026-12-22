@@ -21,7 +21,7 @@ pub(super) const LEAN: f32 = 0.013;
 
 pub(super) struct Who {
     pub name: &'static str,
-    key: &'static str,
+    pub key: &'static str,
     /// What it wears when dressed.
     pub wears: &'static str,
     /// Its colour, for the tint behind its name.

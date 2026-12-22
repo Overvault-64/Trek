@@ -139,7 +139,7 @@ fn step_of(task: &Task) -> Option<String> {
 }
 
 /// What a task at work is at: the step running, else writing its answer, else thinking.
-fn doing(task: Option<&Task>) -> String {
+pub(super) fn doing(task: Option<&Task>) -> String {
     let Some(task) = task else {
         return "Thinking".into();
     };

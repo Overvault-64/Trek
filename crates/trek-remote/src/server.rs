@@ -2081,6 +2081,19 @@ async fn call<H: RemoteHost>(
         ClientMessage::BotCheck(req) => host.bot_check(req).await.map(ServerMessage::BotCheck),
         ClientMessage::BotAdd(req) => host.bot_add(req).await.map(ServerMessage::Bots),
         ClientMessage::BotHire(req) => host.bot_hire(req).await.map(ServerMessage::Bots),
+        ClientMessage::BotChat(req) => host.bot_chat(req).await.map(ServerMessage::BotChat),
+        ClientMessage::BotSend(req) => {
+            (host.bot_send(req).await).map(|(thread_id, open)| ServerMessage::Ack {
+                thread_id,
+                open,
+                text: None,
+                project_id: None,
+            })
+        }
+        ClientMessage::BotSeen(req) => host.bot_seen(req).await.map(|()| ack(None)),
+        ClientMessage::BotPage { bot_id } => {
+            host.bot_page(bot_id).await.map(ServerMessage::BotPage)
+        }
         ClientMessage::Connections => host.connections().await.map(ServerMessage::Connections),
         ClientMessage::ConnectionCatalog => host
             .connection_catalog()

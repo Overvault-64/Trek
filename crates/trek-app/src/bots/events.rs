@@ -29,7 +29,7 @@ fn at(on: On) -> usize {
     }
 }
 
-fn title(on: On) -> &'static str {
+pub(super) fn title(on: On) -> &'static str {
     match on {
         On::Error => "An error happens too often",
         On::Email => "An email you're waiting for",

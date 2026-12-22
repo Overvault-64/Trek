@@ -24,8 +24,9 @@ use crate::protocol::{
     Transcript, TranscriptPage, TurnActionDone, TurnActionRequest, Usage, WorktreeRemoveRequest,
 };
 use crate::protocol::{
-    BotActionRequest, BotAddRequest, BotCheck, BotCheckRequest, BotHireRequest, BotsList,
-    ConnectionActionRequest, ConnectionCatalog, ConnectionsList, PhoneSignIn, PhoneSignInRequest,
+    BotActionRequest, BotAddRequest, BotChat, BotChatRequest, BotCheck, BotCheckRequest,
+    BotHireRequest, BotPage, BotSeenRequest, BotSendRequest, BotsList, ConnectionActionRequest,
+    ConnectionCatalog, ConnectionsList, PhoneSignIn, PhoneSignInRequest,
 };
 use crate::protocol::{
     CardActionRequest, CloneProjectRequest, FileUpload, MachineInfo, PhoneUpdate, ServerMessage,
@@ -552,6 +553,34 @@ pub trait RemoteHost: Send + Sync + 'static {
         unsupported("make a bot")
     }
 
+    /// A page of a conversation with another platform's bot (feature `bot_chats`).
+    fn bot_chat(&self, req: BotChatRequest) -> impl Future<Output = HostResult<BotChat>> + Send {
+        let _ = req;
+        unsupported("read a bot's chat")
+    }
+
+    /// A message to a bot (feature `bot_chats`): the thread it went to, for one of Trek's own, and
+    /// what `send` answers.
+    fn bot_send(
+        &self,
+        req: BotSendRequest,
+    ) -> impl Future<Output = HostResult<(Option<String>, Option<Open>)>> + Send {
+        let _ = req;
+        unsupported("write to a bot")
+    }
+
+    /// The user is looking at a bot's chat (feature `bot_chats`).
+    fn bot_seen(&self, req: BotSeenRequest) -> impl Future<Output = HostResult<()>> + Send {
+        let _ = req;
+        unsupported("mark a bot's chat as seen")
+    }
+
+    /// A bot's page, to read (feature `bot_chats`).
+    fn bot_page(&self, bot_id: String) -> impl Future<Output = HostResult<BotPage>> + Send {
+        let _ = bot_id;
+        unsupported("show a bot's page")
+    }
+
     /// The user's MCP servers (feature `connections`).
     fn connections(&self) -> impl Future<Output = HostResult<ConnectionsList>> + Send {
         unsupported("show your connections")
@@ -920,6 +949,22 @@ pub enum HostRequest {
     BotHire {
         req: BotHireRequest,
         reply: Reply<BotsList>,
+    },
+    BotChat {
+        req: BotChatRequest,
+        reply: Reply<BotChat>,
+    },
+    BotSend {
+        req: BotSendRequest,
+        reply: Reply<(Option<String>, Option<Open>)>,
+    },
+    BotSeen {
+        req: BotSeenRequest,
+        reply: Reply<()>,
+    },
+    BotPage {
+        bot_id: String,
+        reply: Reply<BotPage>,
     },
     Connections {
         reply: Reply<ConnectionsList>,
@@ -1355,6 +1400,23 @@ impl RemoteHost for ChannelHost {
 
     async fn bot_hire(&self, req: BotHireRequest) -> HostResult<BotsList> {
         self.call(|reply| HostRequest::BotHire { req, reply }).await
+    }
+
+    async fn bot_chat(&self, req: BotChatRequest) -> HostResult<BotChat> {
+        self.call(|reply| HostRequest::BotChat { req, reply }).await
+    }
+
+    async fn bot_send(&self, req: BotSendRequest) -> HostResult<(Option<String>, Option<Open>)> {
+        self.call(|reply| HostRequest::BotSend { req, reply }).await
+    }
+
+    async fn bot_seen(&self, req: BotSeenRequest) -> HostResult<()> {
+        self.call(|reply| HostRequest::BotSeen { req, reply }).await
+    }
+
+    async fn bot_page(&self, bot_id: String) -> HostResult<BotPage> {
+        self.call(|reply| HostRequest::BotPage { bot_id, reply })
+            .await
     }
 
     async fn connections(&self) -> HostResult<ConnectionsList> {

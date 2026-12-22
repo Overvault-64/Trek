@@ -31,9 +31,11 @@ mod muse;
 mod muse_deploy;
 mod muse_settings;
 mod now;
+mod phone;
 mod portrait;
 pub(crate) mod staff;
 pub(crate) use cast::Character;
+pub(crate) use phone::{look, preview, starts, step, wants};
 use portrait::{Mood, portrait};
 
 use crate::scale::{radius, text, to_rems};

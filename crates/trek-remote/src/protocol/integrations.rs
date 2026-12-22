@@ -99,6 +99,9 @@ pub struct BotRow {
     /// A Grok Bot routine's latest verified answer, plain text, for the paired phone's details.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
+    /// What a list of chats says of it (feature `bot_chats`).
+    #[serde(flatten)]
+    pub glance: super::BotGlance,
 }
 
 /// A platform Add offers (Trek's own first).
@@ -840,6 +843,60 @@ mod tests {
         );
     }
 
+    /// All a list of chats says of a bot.
+    fn glance() -> crate::protocol::BotGlance {
+        use crate::protocol::{BotGlance, BotLast, BotLook};
+        BotGlance {
+            last: Some(BotLast {
+                text: "Two things need you today.".into(),
+                at: 1766400000000,
+                mine: false,
+            }),
+            unread: 1,
+            thread_id: Some("t1".into()),
+            about_thread_id: Some("t2".into()),
+            look: Some(BotLook {
+                character: "fox".into(),
+                dressed: true,
+                wears: Some("Beanie".into()),
+                mood: "working".into(),
+            }),
+            lead: true,
+            schedule: Some("every day at 08:30".into()),
+            next_run: Some(1766478600000),
+            doing: Some("Read notes.md".into()),
+            since: Some(1766399760000),
+        }
+    }
+
+    /// An iPhone app from before `bot_chats`: the row as it knew it.
+    #[derive(Deserialize)]
+    struct OldRow {
+        id: String,
+        state: BotState,
+        words: String,
+    }
+
+    #[test]
+    fn a_row_reads_with_and_without_what_a_chat_list_says() {
+        // From an older Trek: nothing of it is known, and nothing is wrong.
+        let old = r#"{"id":"b1","name":"Lead","platform":"trek","detail":"","state":"working","words":"Working","on":true,"can_pause":true}"#;
+        let row: BotRow = serde_json::from_str(old).unwrap();
+        assert_eq!(row.glance, Default::default());
+        // Nothing known, nothing sent.
+        assert_eq!(serde_json::to_string(&row).unwrap(), old);
+        // From this one to an older app: what it reads is where it was.
+        let row = BotRow {
+            glance: glance(),
+            ..row
+        };
+        let json = serde_json::to_string(&row).unwrap();
+        let read: OldRow = serde_json::from_str(&json).unwrap();
+        assert_eq!((read.id.as_str(), read.words.as_str()), ("b1", "Working"));
+        assert_eq!(read.state, BotState::Working);
+        assert_eq!(serde_json::from_str::<BotRow>(&json).unwrap(), row);
+    }
+
     /// What the Mac sends, as `ios/TrekTests/Fixtures/integrations-wire.jsonl` has it: the
     /// iPhone's tests decode that same file, so the two can't drift apart. After a change here,
     /// run with `TREK_WRITE_FIXTURES=1` to write it again.
@@ -860,6 +917,7 @@ mod tests {
                     busy: true,
                     avatar: Some("a1b2".into()),
                     answer: None,
+                    glance: glance(),
                 },
                 BotRow {
                     id: "b2".into(),
@@ -874,6 +932,7 @@ mod tests {
                     busy: false,
                     avatar: None,
                     answer: None,
+                    glance: Default::default(),
                 },
             ],
             platforms: vec![

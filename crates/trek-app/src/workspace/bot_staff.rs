@@ -1574,6 +1574,7 @@ impl Workspace {
                 request: request.to_string(),
                 task: task.to_string(),
             }),
+            false,
             cx,
         )
     }

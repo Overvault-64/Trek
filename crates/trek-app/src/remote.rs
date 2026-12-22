@@ -40,6 +40,7 @@ mod background;
 mod bars;
 mod basecamp;
 pub mod bonjour;
+mod bot_chats;
 mod cards;
 mod commands;
 pub mod firewall;
@@ -1553,6 +1554,19 @@ impl Workspace {
             }
             tr::HostRequest::BotHire { req, reply } => {
                 let _ = reply.send(self.remote_bot_hire(req, cx));
+            }
+            // Bots as chats (`bot_chats.rs`).
+            tr::HostRequest::BotChat { req, reply } => {
+                let _ = reply.send(self.remote_bot_chat(req, cx));
+            }
+            tr::HostRequest::BotSend { req, reply } => {
+                let _ = reply.send(self.remote_bot_send(req, cx));
+            }
+            tr::HostRequest::BotSeen { req, reply } => {
+                let _ = reply.send(self.remote_bot_seen(req, cx));
+            }
+            tr::HostRequest::BotPage { bot_id, reply } => {
+                let _ = reply.send(self.remote_bot_page(&bot_id, cx));
             }
             // Bots › Staff (`staff.rs`).
             tr::HostRequest::Staff { reply } => {
