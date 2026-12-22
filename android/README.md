@@ -5,7 +5,7 @@ you, answer it, and keep threads going while the agents run on the computer. It 
 protocol as Trek on iPhone (docs/MOBILE.md) and trusts the computer the same way: TLS pinned to the
 certificate fingerprint in the pairing code.
 
-Debug builds only for now.
+Debug builds only.
 
 ## Build and run
 
@@ -55,13 +55,13 @@ Use these rather than drawing your own, so every screen matches.
 | iPhone (`ios/Trek/Design`) | Android (`ui/`) |
 |---|---|
 | `Theme.swift`: colours, type | `theme/Theme.kt`: `Trek.colors`, `TrekType` (Inter, JetBrains Mono) |
-| `ScreenChrome.swift`: bars, fades, titles | `Chrome.kt`: `TopGround`, `LargeTitle`, `BottomFade`, `PushedScreen` |
-| The tab bar and its accessory | `Chrome.kt`: `TabBar`, `NewThreadPill` |
+| `ScreenChrome.swift`: bars, fades, titles | `Chrome.kt`: `TopGround`, `LargeTitle`, `PushedScreen`; `BottomBars.kt`: `BottomFade` |
+| The tab bar and its accessory | `BottomBars.kt`: `TabBar`, `NewThreadPill` |
 | Glass, buttons | `Components.kt`: `Modifier.glass`, `pressable`, `EmberButton`, `InkButton`, `QuietButton`, `GlassCircle` |
 | Inset-grouped sections and rows | `Components.kt`: `GroupSection`, `IconRow`, `Hairline`, `Card`, `SectionLabel` |
 | `AgentGlyph`, `ProjectBadge`, `BeaconDot`, `DiffStat` | `Components.kt`: `AgentLogo`, `ProjectBadge`, `StatusDot`, `DiffStat` |
 | `FileChip`, `FileBadge`, `FolderIcon`, `FileTint` | `Steps.kt`: `FileChip`; `FileIcons.kt`: `FileBadge`, `FolderIcon`, `FileTint` |
-| Toasts, haptics | `Chrome.kt`: `Toasts`, `Haptics` |
+| Toasts, haptics | `Toasts.kt`: `Toasts`; `Chrome.kt`: `Haptics` |
 
 Icons are Lucide, as on the iPhone, converted to vector drawables (`res/drawable/lucide_*.xml`).
 File and folder icons are Catppuccin's, as on the iPhone (`res/drawable*/fi_*.xml`, Latte for light and
