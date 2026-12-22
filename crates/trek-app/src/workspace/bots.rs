@@ -524,8 +524,9 @@ impl Workspace {
     }
 
     /// The command `thread` asks to run, whole, and its request, where a yes or no is all it
-    /// takes. Anything else (an edit to look at, a question, a long command, one a rule asks
-    /// about every time) is answered in the thread, where the rest of it is.
+    /// takes. Anything else (an edit to look at, a question, a long command, one its agent only
+    /// described, one a rule asks about every time) is answered in the thread, where the rest of
+    /// it is.
     pub fn bot_thread_may(&self, thread: &str) -> Option<(String, String)> {
         let asked = &self.live.get(thread)?.permissions;
         let [request] = asked.as_slice() else {
@@ -541,6 +542,7 @@ impl Workspace {
         (request.prompt.is_none()
             && !request.after_turn
             && call.kind == trek_core::permission_rules::RuleKind::Command
+            && !call.described
             && !line.is_empty()
             && line.chars().count() <= 90
             && line.chars().all(shown)

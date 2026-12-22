@@ -8,7 +8,7 @@ use super::portrait::{self, Mood, portrait};
 use super::*;
 use crate::thread_view::KEY_GUARD;
 use crate::ui::Tip as _;
-use crate::workspace::turn_changes::edited_paths;
+use crate::workspace::turn_changes::edited;
 use std::path::Path;
 use std::time::Duration;
 use trek_agents::Decision;
@@ -21,11 +21,17 @@ const ANSWER_WIDTH: f32 = 960.;
 const GLAD: Duration = Duration::from_millis(3200);
 /// How work that failed ended.
 const COULDNT: &str = "It couldn't finish";
+/// How work the user stopped ended.
+const STOPPED: &str = "Stopped";
 /// Between two steps.
 const NEXT: &str = "Thinking about the next step";
 /// How long a step stays said once it's over, unless another starts: steps can follow each other
 /// faster than they're read.
 const LINGERS: Duration = Duration::from_millis(1200);
+/// How long what's known of the files under an answer holds before a draw looks again.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+/// The most ", " a file's name is thought to have in it.
+const COMMAS: usize = 4;
 /// The most files named under an answer; the thread has the rest.
 const FILES_SHOWN: usize = 4;
 
@@ -45,6 +51,29 @@ pub(super) struct Now {
     ask: Option<(String, Vec<PathBuf>)>,
     /// Its answer is there, whatever it still has at work.
     answered: bool,
+}
+
+/// What a button beside the character would do. It has to have been there to be read before a press
+/// does it (`BotsView::was_read`): one meant for what stood there before does nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Offer {
+    /// Allow. Requests are numbered anew in each session, so one thread's can have another's id.
+    Allow {
+        thread: String,
+        request: String,
+        command: String,
+    },
+    /// Try again: the thread's last task, sent once more.
+    Again { thread: String },
+}
+
+/// Which of the files a task wrote are there, as last looked for.
+pub(super) struct There {
+    wrote: Vec<String>,
+    files: Vec<PathBuf>,
+    at: std::time::Instant,
+    /// Looking now.
+    look: Option<gpui_kit::Task<()>>,
 }
 
 /// What comes with an answer.
@@ -149,7 +178,7 @@ fn told(
         _ => {
             let task = task?;
             let words = match task.took {
-                _ if task.stopped => "Stopped".into(),
+                _ if task.stopped => STOPPED.into(),
                 Some(took) => format!("Finished in {}", took_words(took)),
                 // Nothing came of it, or it ended without a word.
                 None if task.answer.is_empty() && task.steps.is_empty() => return None,
@@ -179,6 +208,20 @@ impl Now {
             }
             Status::Done => matches!(self.state, ThreadState::Finished | ThreadState::Failed),
             _ => false,
+        }
+    }
+
+    /// What Allow or Try again would do, where there is one.
+    fn offers(&self) -> Option<Offer> {
+        let thread = self.thread.clone()?;
+        match &self.may {
+            Some((request, command)) => Some(Offer::Allow {
+                thread,
+                request: request.clone(),
+                command: command.clone(),
+            }),
+            None => (self.state == ThreadState::Failed && self.ask.is_some())
+                .then_some(Offer::Again { thread }),
         }
     }
 
@@ -219,23 +262,48 @@ fn open_result(path: &Path, cx: &mut App) {
 /// Note in `files` what the tool call `item` wrote, and take out what it deleted.
 pub(super) fn wrote(files: &mut Vec<String>, item: &Item) {
     let gone = matches!(item, Item::Tool { title, .. } if title == "Delete");
-    for path in edited_paths(std::slice::from_ref(item)) {
-        files.retain(|f| *f != path);
+    if let Some(named) = edited(item) {
+        files.retain(|f| f != named);
         if !gone {
-            files.push(path);
+            files.push(named.to_string());
         }
     }
 }
 
-/// `files` where they are: under `cwd`, the thread's folder, unless they say so themselves.
+/// `files` where they are, those that still are: under `cwd`, the thread's folder, unless they say
+/// so themselves. An entry can name several with ", " between them, and a name can have ", " in it:
+/// the longest that is a file is one. Reads the disk, so never as it draws.
 pub(super) fn placed(files: &[String], cwd: Option<&Path>) -> Vec<PathBuf> {
-    (files.iter())
-        .filter_map(|p| match (Path::new(p).is_absolute(), cwd) {
-            (true, _) => Some(PathBuf::from(p)),
-            (false, Some(cwd)) => Some(cwd.join(p)),
-            (false, None) => None,
-        })
-        .collect()
+    let there = |name: &str| {
+        let name = Path::new(name.trim());
+        let path = match (name.is_absolute(), cwd) {
+            (true, _) => name.to_path_buf(),
+            (false, Some(cwd)) => cwd.join(name),
+            (false, None) => return None,
+        };
+        path.is_file().then_some(path)
+    };
+    let mut out: Vec<PathBuf> = vec![];
+    for entry in files {
+        let parts: Vec<&str> = entry.split(", ").collect();
+        let mut from = 0;
+        while from < parts.len() {
+            let longest = parts.len().min(from + 1 + COMMAS);
+            let found = (from + 1..=longest)
+                .rev()
+                .find_map(|to| Some((to, there(&parts[from..to].join(", "))?)));
+            from = match found {
+                Some((to, path)) => {
+                    // Written again, it's the newest.
+                    out.retain(|p| *p != path);
+                    out.push(path);
+                    to
+                }
+                None => from + 1,
+            };
+        }
+    }
+    out
 }
 
 impl BotsView {
@@ -354,6 +422,53 @@ impl BotsView {
         Some(self.doing_now(thread, ws))
     }
 
+    /// The files `wrote` names that are there, under the answer `at`: as last looked for, off the
+    /// main thread. What's found out since is drawn when it's in.
+    pub(super) fn files_there(
+        &self,
+        at: &str,
+        wrote: &[String],
+        cwd: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) -> Vec<PathBuf> {
+        if wrote.is_empty() {
+            return vec![];
+        }
+        let mut all = self.there.borrow_mut();
+        let known = all.get(at).filter(|t| t.wrote == wrote);
+        let files = known.map(|t| t.files.clone()).unwrap_or_default();
+        if known.is_some_and(|t| {
+            t.look.is_some() || self.frame_at.saturating_duration_since(t.at) < LOOK_AGAIN
+        }) {
+            return files;
+        }
+        let (names, cwd) = (wrote.to_vec(), cwd.map(Path::to_path_buf));
+        let found = cx.background_spawn(async move { placed(&names, cwd.as_deref()) });
+        let key = at.to_string();
+        let look = cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(t) = this.there.borrow_mut().get_mut(&key) {
+                    t.look = None;
+                    if t.files != found {
+                        t.files = found;
+                        cx.notify();
+                    }
+                }
+            });
+        });
+        all.insert(
+            at.to_string(),
+            There {
+                wrote: wrote.to_vec(),
+                files: files.clone(),
+                at: self.frame_at,
+                look: Some(look),
+            },
+        );
+        files
+    }
+
     /// What it says as its chat opens is there at once; what it says next fades in.
     pub(super) fn opens_with(&mut self, bot: &Bot, now: Option<&Now>) {
         self.open_with(bot, now.map(|n| &n.words));
@@ -371,11 +486,11 @@ impl BotsView {
     }
 
     /// Notices work ending while its chat is looked at, for the character to be glad about.
-    /// And since when a request has had Allow beside it.
+    /// And since when Allow or Try again has been there, for what it would do now.
     pub(super) fn notice_the_end(&mut self, now: Option<&Now>, cx: &mut Context<Self>) {
-        let request = now.and_then(|n| n.may.as_ref()).map(|(r, _)| r);
-        if self.may_since.as_ref().map(|(r, _)| r) != request {
-            self.may_since = request.map(|r| (r.clone(), std::time::Instant::now()));
+        let offer = now.and_then(Now::offers);
+        if self.offered.as_ref().map(|(o, _)| o) != offer.as_ref() {
+            self.offered = offer.map(|o| (o, std::time::Instant::now()));
         }
         let Some(now) = now else {
             self.at_work = None;
@@ -456,6 +571,11 @@ impl BotsView {
                         })
                         .child(
                             div()
+                                .id(match n.words == STOPPED {
+                                    true => "bot-now-stopped",
+                                    false => "bot-now-told",
+                                })
+                                .test_support()
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(text::LABEL))
@@ -547,8 +667,17 @@ impl BotsView {
             .into_any_element()
     }
 
+    /// `press` is for `offer`: it was there long enough to be read, and this isn't the second half
+    /// of a double click, whose first half was for something else.
+    fn was_read(&self, offer: Option<&Offer>, press: &ClickEvent) -> bool {
+        press.click_count() < 2
+            && (self.offered.as_ref())
+                .is_some_and(|(o, at)| Some(o) == offer && at.elapsed() >= KEY_GUARD)
+    }
+
     /// What can be done about it: Review, Stop, Try again, or its thread.
     fn now_buttons(&self, bot: &Bot, now: Now, cx: &mut Context<Self>) -> AnyElement {
+        let offer = now.offers();
         let Some(thread) = now.thread else {
             return div().into_any_element();
         };
@@ -567,18 +696,20 @@ impl BotsView {
             .text_color(cx.theme().muted_foreground);
         if let Some((request, _)) = now.may {
             let answer = |id: &'static str, label: &'static str, decision: Decision| {
-                let (thread, request) = (thread.clone(), request.clone());
+                let (thread, request, offer) = (thread.clone(), request.clone(), offer.clone());
                 Button::new(id).small().label(label).on_click(cx.listener(
-                    move |this, _, window, cx| {
+                    move |this, press: &ClickEvent, window, cx| {
                         // A press meant for what was there a moment ago never allows.
-                        let read = (this.may_since.as_ref())
-                            .is_some_and(|(r, at)| *r == request && at.elapsed() >= KEY_GUARD);
-                        if decision == Decision::Allow && !read {
+                        if decision == Decision::Allow && !this.was_read(offer.as_ref(), press) {
                             crate::toast::push(
                                 window,
                                 "It has only just asked. Read it, then press Allow again.",
                                 cx,
                             );
+                            return;
+                        }
+                        // Nor does a double click refuse the next thing asked too.
+                        if press.click_count() > 1 {
                             return;
                         }
                         this.workspace
@@ -617,16 +748,23 @@ impl BotsView {
                 let (bot, thread) = (bot.id.clone(), thread.clone());
                 let (ask, files) = now.ask.unwrap_or_default();
                 let button = Button::new("bot-again").small().outline();
-                row.child(
-                    button
-                        .label("Try again")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.workspace.update(cx, |ws, cx| {
-                                let (ask, files) = (ask.clone(), files.clone());
-                                ws.bot_send(&bot, Some(thread.clone()), ask, files, cx)
-                            });
-                        })),
-                )
+                row.child(button.label("Try again").on_click(cx.listener(
+                    move |this, press: &ClickEvent, window, cx| {
+                        // Stop was here: a press meant for it sends nothing again.
+                        if !this.was_read(offer.as_ref(), press) {
+                            crate::toast::push(
+                                window,
+                                "It has only just ended. Press Try again to send it again.",
+                                cx,
+                            );
+                            return;
+                        }
+                        this.workspace.update(cx, |ws, cx| {
+                            let (ask, files) = (ask.clone(), files.clone());
+                            ws.bot_send(&bot, Some(thread.clone()), ask, files, cx)
+                        });
+                    },
+                )))
                 .child(quiet)
             }
             _ => row.child(quiet),
@@ -854,8 +992,20 @@ mod tests {
             status: ToolStatus::Done,
         };
         // Under the folder the thread is in, on any system.
-        let cwd = std::env::temp_dir();
+        let cwd = std::env::temp_dir().join(format!("trek-files-{}", uuid::Uuid::new_v4()));
         let plan = cwd.join("elsewhere").join("plan.txt");
+        std::fs::create_dir_all(cwd.join("elsewhere")).unwrap();
+        for there in [
+            "notes.md",
+            "run.sh",
+            "draft.md",
+            "bees, wasps.md",
+            "a.md",
+            "b.md",
+        ] {
+            std::fs::write(cwd.join(there), "x").unwrap();
+        }
+        std::fs::write(&plan, "x").unwrap();
         let items = [
             user("one"),
             did("Write", "notes.md"),
@@ -864,11 +1014,22 @@ mod tests {
             did("Write", "run.sh"),
             did("Write", "draft.md"),
             did("Delete", "draft.md"),
+            user("three"),
+            did("Edit", "a.md, bees, wasps.md, gone.md, b.md"),
+            did("Edit", "bees, wasps.md"),
+            did("Edit", "elsewhere"),
         ];
         let tasks = turns(&items);
         let files = |i: usize| placed(&tasks[i].files, Some(&cwd));
         assert_eq!(files(0), [cwd.join("notes.md")]);
         assert_eq!(files(1), [plan, cwd.join("run.sh")]);
+        // A name with a comma is one file, and one that isn't there (or is a folder) is none.
+        let named =
+            |names: &[&str]| -> Vec<PathBuf> { names.iter().map(|n| cwd.join(n)).collect() };
+        assert_eq!(files(2), named(&["a.md", "b.md", "bees, wasps.md"]));
+        std::fs::remove_file(cwd.join("a.md")).unwrap();
+        assert_eq!(files(2), named(&["b.md", "bees, wasps.md"]));
+        std::fs::remove_dir_all(&cwd).unwrap();
         assert_eq!(placed(&tasks[0].files, None), Vec::<PathBuf>::new());
         assert!(only_shown(Path::new("a/notes.MD")));
         for risky in ["run.sh", "go.command", "page.html", "tool.app", "x"] {

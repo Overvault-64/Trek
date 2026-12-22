@@ -554,23 +554,28 @@ pub fn stretches(
     out
 }
 
+/// What `item` says it edited or deleted, if it did: a path, or several with ", " between them
+/// (which a file's name can have in it too).
+pub fn edited(item: &Item) -> Option<&str> {
+    let Item::Tool {
+        title,
+        detail,
+        status,
+        ..
+    } = item
+    else {
+        return None;
+    };
+    (!status.fell_short() && (tool_kind(title) == ToolKind::Edit || title == "Delete"))
+        .then_some(detail.trim())
+        .filter(|d| !d.is_empty())
+}
+
 /// The files the agent's edit tools named in `items` (not failed or denied), as it gave them:
 /// absolute, or relative to the thread's folder.
 pub fn edited_paths(items: &[Item]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
-    for item in items {
-        let Item::Tool {
-            title,
-            detail,
-            status,
-            ..
-        } = item
-        else {
-            continue;
-        };
-        if status.fell_short() || (tool_kind(title) != ToolKind::Edit && title != "Delete") {
-            continue;
-        }
+    for detail in items.iter().filter_map(edited) {
         for p in detail.split(", ").map(str::trim).filter(|p| !p.is_empty()) {
             if !out.iter().any(|o| o == p) {
                 out.push(p.to_string());

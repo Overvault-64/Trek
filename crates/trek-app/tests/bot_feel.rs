@@ -134,13 +134,19 @@ fn its_character_says_what_its_doing_then_how_it_went() {
         .await;
         trek.render(cx);
         assert!(!trek.visible(cx, "bot-stop"));
-        // It says it stopped, with its thread a press away.
+        // It says it stopped, not that it finished or couldn't, with its thread a press away and
+        // nothing that would send the task again.
+        assert!(trek.visible(cx, "bot-now-stopped"));
+        assert!(!trek.visible(cx, "bot-now-told"));
+        assert!(!trek.visible(cx, "bot-again"));
         assert!(trek.visible(cx, id(format!("bot-open-{thread}"))));
 
         ask(&trek, cx, &wren, "mock:say Bees see ultraviolet.");
         trek.wait_done(cx, &thread, RunState::Idle).await;
         trek.render(cx);
         assert!(trek.visible(cx, id(format!("bot-result-{thread}"))));
+        assert!(trek.visible(cx, "bot-now-told"));
+        assert!(!trek.visible(cx, "bot-now-stopped"));
         // The answer, ready to use.
         trek.click(cx, id(format!("bot-copy-{thread}#1")));
         let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
@@ -224,6 +230,180 @@ fn a_new_bot_takes_the_keys_and_its_chat_shows_what_it_asks_for() {
         trek.render(cx);
         assert_eq!(opens(cx).map(|b| b.origin.x), Some(was.origin.x));
         assert!(trek.items(cx, &thread).len() > before);
+    });
+}
+
+/// Press `what` as the second half of a double click does.
+fn second_press(trek: &Trek, cx: &mut TestAppContext, what: &'static str) {
+    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+    let position = trek.bounds(cx, what).expect(what).center();
+    trek.window(cx, |window, cx| {
+        window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
+/// Ask `bot` for something it needs an OK for, in a thread of its own, and wait until it asks.
+async fn asks_first(trek: &Trek, cx: &mut TestAppContext, bot: &str) -> String {
+    trek.click(cx, "bot-new-chat");
+    trek.render(cx);
+    let thread = ask(trek, cx, bot, "permission");
+    trek.wait(cx, "it to ask", |ws| ws.bot_thread_may(&thread).is_some())
+        .await;
+    trek.render(cx);
+    thread
+}
+
+/// What `thread` asks to be allowed, by its request's id.
+fn request(trek: &Trek, cx: &TestAppContext, thread: &str) -> Option<String> {
+    trek.read(cx, |ws, _| {
+        let live = ws.live.get(thread)?;
+        live.permissions.first().map(|p| p.request_id.clone())
+    })
+}
+
+#[test]
+fn a_press_allows_only_what_was_there_to_read() {
+    run(async |cx| {
+        let guard = || std::thread::sleep(trek_app::thread_view::KEY_GUARD);
+        let trek = open(cx);
+        let (wren, quill) = (bot(&trek, cx, "Wren"), bot(&trek, cx, "Quill"));
+        show(&trek, cx, &quill);
+        let other = asks_first(&trek, cx, &quill).await;
+        show(&trek, cx, &wren);
+        let one = asks_first(&trek, cx, &wren).await;
+        let two = asks_first(&trek, cx, &wren).await;
+        // Each session numbers its requests from the start.
+        let same = request(&trek, cx, &one).expect("a request");
+        for thread in [&two, &other] {
+            assert_eq!(request(&trek, cx, thread).as_ref(), Some(&same));
+        }
+
+        // Read, the first is allowed. The next press falls on the other thread's request, which
+        // has only just come up.
+        guard();
+        trek.click(cx, "bot-allow");
+        trek.render(cx);
+        let mut left: Vec<&String> = vec![&one, &two];
+        left.retain(|t| request(&trek, cx, t).is_some());
+        assert_eq!(left.len(), 1, "one is allowed");
+        assert!(trek.visible(cx, "bot-allow"));
+        trek.click(cx, "bot-allow");
+        trek.render(cx);
+        assert!(
+            request(&trek, cx, left[0]).is_some(),
+            "nobody read this one yet"
+        );
+        // However slow a double click is, its second half allows nothing.
+        guard();
+        second_press(&trek, cx, "bot-allow");
+        trek.render(cx);
+        assert!(request(&trek, cx, left[0]).is_some());
+
+        // Another bot's, picked just now, wasn't read either.
+        trek.click(cx, id(format!("bot-row-{quill}")));
+        trek.render(cx);
+        trek.click(cx, "bot-allow");
+        trek.render(cx);
+        assert!(request(&trek, cx, &other).is_some());
+        guard();
+        trek.click(cx, "bot-allow");
+        trek.render(cx);
+        assert!(request(&trek, cx, &other).is_none());
+    });
+}
+
+#[test]
+fn a_command_its_agent_only_described_is_answered_in_its_thread() {
+    run(async |cx| {
+        let trek = open(cx);
+        let wren = bot(&trek, cx, "Wren");
+        show(&trek, cx, &wren);
+        let thread = asks_first(&trek, cx, &wren).await;
+        assert!(trek.visible(cx, "bot-allow"));
+        trek.update(cx, |ws, cx| {
+            let live = ws.live.get_mut(&thread).expect("its thread");
+            live.permissions[0].call.as_mut().expect("a call").described = true;
+            cx.notify();
+        });
+        trek.render(cx);
+        assert!(!trek.visible(cx, "bot-allow"));
+        assert!(!trek.visible(cx, "bot-now-command"));
+        assert!(trek.visible(cx, id(format!("bot-open-{thread}"))), "Review");
+    });
+}
+
+#[test]
+fn try_again_sends_nothing_for_a_press_meant_for_stop() {
+    run(async |cx| {
+        let trek = open(cx);
+        let wren = bot(&trek, cx, "Wren");
+        show(&trek, cx, &wren);
+        let thread = ask(&trek, cx, &wren, "mock:error");
+        trek.wait(cx, "it to fail", |ws| {
+            ws.thread_state(&thread) == trek_app::workspace::ThreadState::Failed
+        })
+        .await;
+        trek.render(cx);
+        let sent = |cx: &TestAppContext| {
+            (trek.items(cx, &thread).iter())
+                .filter(|i| matches!(i, Item::User { .. }))
+                .count()
+        };
+        assert_eq!(sent(cx), 1);
+        // It ended as Stop was about to be pressed.
+        trek.click(cx, "bot-again");
+        trek.render(cx);
+        assert_eq!(sent(cx), 1);
+        std::thread::sleep(trek_app::thread_view::KEY_GUARD);
+        second_press(&trek, cx, "bot-again");
+        trek.render(cx);
+        assert_eq!(sent(cx), 1);
+        trek.click(cx, "bot-again");
+        trek.render(cx);
+        assert_eq!(sent(cx), 2);
+    });
+}
+
+#[test]
+fn a_file_under_an_answer_goes_when_the_file_does() {
+    run(async |cx| {
+        let trek = open(cx);
+        let wren = bot(&trek, cx, "Wren");
+        show(&trek, cx, &wren);
+        let thread = ask(&trek, cx, &wren, "mock:write bees.md");
+        trek.wait_done(cx, &thread, RunState::Idle).await;
+        trek.render(cx);
+        let file = || id(format!("bot-file-{thread}#0-0"));
+        trek.wait_until(cx, "the file it wrote", |trek, cx| {
+            trek.render(cx);
+            trek.visible(cx, file())
+        })
+        .await;
+        let cwd = trek.read(cx, |ws, _| ws.thread(&thread).and_then(|t| t.cwd.clone()));
+        std::fs::remove_file(cwd.expect("its folder").join("bees.md")).expect("it's there");
+        cx.executor().advance_clock(Duration::from_secs(3));
+        trek.render(cx);
+        trek.render(cx);
+        assert!(!trek.visible(cx, file()));
     });
 }
 

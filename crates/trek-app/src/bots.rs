@@ -219,8 +219,10 @@ pub struct BotsView {
     /// line now: from what height, and how far.
     listed: std::cell::RefCell<HashSet<String>>,
     folding: std::cell::RefCell<Option<(String, f32, crate::motion::Spring)>>,
-    /// The request with Allow beside the character, and since when.
-    may_since: Option<(String, std::time::Instant)>,
+    /// What Allow or Try again beside the character would do, and since when it's there.
+    offered: Option<(now::Offer, std::time::Instant)>,
+    /// The files under each answer that are there (`files_there`).
+    there: std::cell::RefCell<HashMap<String, now::There>>,
     chat_seen: std::cell::RefCell<Option<(String, Option<String>, usize)>>,
     /// The picked bot's settings sheet is open.
     settings: bool,
@@ -420,7 +422,8 @@ impl BotsView {
             chat_scroll: ScrollHandle::new(),
             at_work: None,
             glad: None,
-            may_since: None,
+            offered: None,
+            there: Default::default(),
             opened: None,
             did: Default::default(),
             frame_at: crate::motion::now(cx),
@@ -1764,7 +1767,7 @@ impl BotsView {
                             let opens = last && told != Some(thread.as_str());
                             let line = now::Came {
                                 answer: &task.answer,
-                                files: now::placed(&task.files, cwd.as_deref()),
+                                files: self.files_there(&at, &task.files, cwd.as_deref(), cx),
                                 model: model.as_deref(),
                                 opens: opens.then_some(thread.as_str()),
                             };
@@ -4695,7 +4698,8 @@ struct Task {
     error: Option<String>,
     /// The user stopped it.
     stopped: bool,
-    /// The files it wrote and left there, as its agent named them.
+    /// The files it wrote and left there, as its agent named them: one entry can name several
+    /// (`now::placed`).
     files: Vec<String>,
 }
 

@@ -582,6 +582,23 @@ fn tool_detail_whole(tc: &Value, kind: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The request holds the command itself, all of it: not only a description or a path
+/// (`tool_detail_whole` falls back to those), nor a program whose arguments are kept apart.
+fn sends_command(tc: &Value) -> bool {
+    let input = &tc["rawInput"];
+    let said = |v: &Value| match v {
+        Value::String(s) => !s.trim().is_empty(),
+        Value::Array(a) => !a.is_empty() && a.iter().all(Value::is_string),
+        _ => false,
+    };
+    let apart = match &input["args"] {
+        Value::Null => false,
+        Value::Array(a) => !a.is_empty(),
+        _ => true,
+    };
+    todo_steps(input).is_none() && !apart && (said(&input["command"]) || said(&input["cmd"]))
+}
+
 /// A to-do tool's list (`rawInput.todos`, as OpenCode's todowrite sends it).
 fn todo_steps(input: &Value) -> Option<Vec<(String, Step)>> {
     let todos = input["todos"].as_array().filter(|t| !t.is_empty())?;
@@ -2262,7 +2279,10 @@ impl Turn {
             title,
             detail,
             options,
-            call: calls.into_iter().next(),
+            call: calls.into_iter().next().map(|call| Call {
+                described: kind == "execute" && !sends_command(tc),
+                ..call
+            }),
         }
     }
 }
@@ -4134,6 +4154,43 @@ mod tests {
             ),
             Ask::User { .. }
         ));
+    }
+
+    #[test]
+    fn a_command_only_described_is_marked_so() {
+        let described = |input: Value| {
+            let ask = json!({
+                "toolCall": { "toolCallId": "c", "kind": "execute", "title": "Run", "rawInput": input },
+                "options": [{ "optionId": "yes", "kind": "allow_once", "name": "Allow" }],
+            });
+            match Turn::default().permission(&ask, HandHolding::Supervised, false) {
+                Ask::User { call: Some(c), .. } => (c.target, c.described),
+                other => panic!("{other:?}"),
+            }
+        };
+        for (input, target) in [
+            (json!({ "command": "make test" }), "make test"),
+            (
+                json!({ "command": ["make", "test"], "args": [] }),
+                "make test",
+            ),
+            (
+                json!({ "cmd": "make test", "description": "Tests" }),
+                "make test",
+            ),
+        ] {
+            assert_eq!(described(input), (target.to_string(), false));
+        }
+        for (input, target) in [
+            (json!({ "description": "Run the tests" }), "Run the tests"),
+            (json!({ "path": "/p/run.sh" }), "/p/run.sh"),
+            (json!({ "query": "tests" }), "tests"),
+            (json!({ "command": "", "description": "Tidy" }), ""),
+            (json!({ "command": "rm", "args": ["-r", "build"] }), "rm"),
+            (json!({}), ""),
+        ] {
+            assert_eq!(described(input), (target.to_string(), true));
+        }
     }
 
     #[test]
