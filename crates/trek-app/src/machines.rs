@@ -313,7 +313,7 @@ pub fn load() -> (String, Vec<MachineEntry>) {
                     .flatten()
                     .filter_map(|m| {
                         serde_json::from_value(m.clone())
-                            .inspect_err(|e| tracing::warn!("machines.json: left one out: {e}"))
+                            .inspect_err(|_| tracing::warn!("machines.json: one left out"))
                             .ok()
                     })
                     .collect(),

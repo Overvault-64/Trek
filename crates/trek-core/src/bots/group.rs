@@ -572,12 +572,23 @@ struct File {
     groups: Vec<Group>,
 }
 
+/// Every group. Where one can't be read, the others are here all the same, and the file as it was
+/// is kept beside this one (`store::keep_unread`).
 pub fn load() -> Vec<Group> {
-    std::fs::read(path())
-        .ok()
-        .and_then(|b| serde_json::from_slice::<File>(&b).ok())
-        .map(|f| f.groups)
-        .unwrap_or_default()
+    load_from(&path())
+}
+
+fn load_from(path: &std::path::Path) -> Vec<Group> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return vec![];
+    };
+    if let Ok(file) = serde_json::from_slice::<File>(&bytes) {
+        return file.groups;
+    }
+    super::store::keep_unread(path);
+    let file: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let each = file["groups"].as_array().into_iter().flatten();
+    each.filter_map(|g| Group::deserialize(g).ok()).collect()
 }
 
 pub fn save(groups: &[Group]) -> std::io::Result<()> {
@@ -645,6 +656,36 @@ mod tests {
             }
         }
         order
+    }
+
+    #[test]
+    fn one_damaged_group_leaves_the_others_and_the_file_as_it_was_is_kept() {
+        let dir = std::env::temp_dir().join(format!("trek-groups-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, kept) = (dir.join("groups.json"), dir.join("groups.unread.json"));
+        let groups = vec![group(), group(), group()];
+        let mut file = serde_json::to_value(File {
+            groups: groups.clone(),
+        })
+        .unwrap();
+        std::fs::write(&path, file.to_string()).unwrap();
+        assert_eq!(load_from(&path), groups);
+        assert!(!kept.exists(), "all of it was read");
+
+        file["groups"][1]["members"] = serde_json::json!("not a list");
+        std::fs::write(&path, file.to_string()).unwrap();
+        assert_eq!(
+            load_from(&path),
+            [groups[0].clone(), groups[2].clone()],
+            "the damaged one alone is left out"
+        );
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), file.to_string());
+
+        // Nothing of it reads: no groups, and it is kept too.
+        std::fs::write(&path, "{\"groups\": [").unwrap();
+        assert!(load_from(&path).is_empty());
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{\"groups\": [");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

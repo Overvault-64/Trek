@@ -63,6 +63,13 @@ impl Workspace {
     pub(super) fn restore_review_notes(&mut self) {
         for (key, data) in self.store.review_notes().unwrap_or_default() {
             let Ok(notes) = serde_json::from_str::<Notes>(&data) else {
+                // A folder's notes are kept by its path, which stays out of the log.
+                let whose = if key.starts_with("dir:") {
+                    "a folder"
+                } else {
+                    key.as_str()
+                };
+                tracing::warn!("the review notes of {whose} can't be read, and are left out");
                 continue;
             };
             if !key.starts_with("dir:") && self.thread(&key).is_none() {
