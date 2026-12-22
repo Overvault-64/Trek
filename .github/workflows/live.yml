@@ -512,6 +512,8 @@ jobs:
         run: |
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           if [ "$RESULTS" = "success success success" ]; then state=success; what="macOS, Windows and Linux passed"
+          # Nothing failed, but not all of it ran: not a pass. A job out of time says "cancelled" too.
+          elif [[ "$RESULTS" == *cancelled* && "$RESULTS" != *failure* ]]; then state=error; what="Cancelled or out of time: macOS, Windows, Linux: $RESULTS"
           else state=failure; what="macOS, Windows, Linux: $RESULTS"; fi
           echo "Live: $state ($what)"
           if [ "$FORK" != true ]; then

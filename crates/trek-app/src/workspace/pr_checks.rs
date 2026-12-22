@@ -580,10 +580,12 @@ pub fn failure_report(card: &Card, gh_path: Option<&Path>) -> Option<Vec<FailedC
     }
     let view: View = serde_json::from_slice(&out.stdout).ok()?;
     let mut failed = vec![];
-    for j in &view.checks {
-        let Some(check) = pr_card::check(j).filter(|c| c.state == CheckState::Fail) else {
+    let run_cancelled = pr_card::cancelled::ask_gh(gh_path, &dir);
+    let checks = pr_card::cancelled::checks(&pr, &view.checks, &run_cancelled);
+    for (check, j) in checks {
+        if check.state != CheckState::Fail {
             continue;
-        };
+        }
         let url = j.url().map(str::to_string);
         let log = (failed.len() < LOGS_MAX)
             .then_some(url.as_deref())
@@ -890,10 +892,11 @@ impl Workspace {
                 cx.notify();
                 let failed = match report {
                     Some(failed) if failed.is_empty() => {
-                        // Passing by now (a re-run): what the row says catches up with the next look.
+                        // Passing, running again or cancelled by now: what the row says catches up
+                        // with the next look.
                         if !auto {
                             cx.emit(WorkspaceEvent::Toast {
-                                message: "Those checks pass now.".into(),
+                                message: "None of those checks is failing now.".into(),
                                 undo: None,
                             });
                         }
@@ -1237,6 +1240,7 @@ mod tests {
         Check {
             name: name.into(),
             state,
+            ..Default::default()
         }
     }
 
@@ -1344,6 +1348,21 @@ mod tests {
         let mut c = card("a", vec![check("test", CheckState::Fail)]);
         c.phase = Phase::Merged;
         assert!(!Watched::new(c, String::new(), 1).open());
+    }
+
+    #[test]
+    fn cancelled_checks_offer_nothing_and_are_never_sent_by_themselves() {
+        let stopped = Check {
+            cancelled: true,
+            ..check("CI result", CheckState::Skipped)
+        };
+        let w = watched("a", vec![check("lint", CheckState::Pass), stopped.clone()]);
+        assert!(!w.open());
+        assert_eq!(w.auto_step(true, true), AutoStep::Nothing);
+        // Beside a real failure, only that one is named.
+        let w = watched("a", vec![check("test", CheckState::Fail), stopped]);
+        assert!(w.open());
+        assert_eq!(pr_card::failing(&w.card), ["test"]);
     }
 
     #[test]

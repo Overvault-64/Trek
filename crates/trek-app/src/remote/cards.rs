@@ -26,6 +26,7 @@ pub(super) fn remote_card(key: &str, card: &Card) -> tr::RemoteCard {
         CheckState::Running => tr::CardCheckState::Running,
         CheckState::Pass => tr::CardCheckState::Pass,
         CheckState::Fail => tr::CardCheckState::Fail,
+        // Cancelled ones too: `step` says so, in words any phone app shows or leaves out.
         CheckState::Skipped => tr::CardCheckState::Skipped,
     };
     let paths =
@@ -199,6 +200,17 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_checks_reach_any_phone_as_skipped_with_the_words_in_the_step() {
+        let sent = remote_card("k", &pr_card::demo("cancelled"));
+        assert_eq!(sent.phase, tr::CardPhase::Open);
+        assert_eq!(sent.step, "2 checks were cancelled");
+        let states: Vec<_> = sent.checks.iter().map(|c| c.state).collect();
+        use tr::CardCheckState::{Pass, Skipped};
+        assert_eq!(states, [Pass, Skipped, Skipped]);
+        assert!(sent.actions.is_empty(), "neither Merge nor Re-run");
+    }
 
     #[test]
     fn a_card_goes_to_the_phone_with_the_buttons_it_shows() {
