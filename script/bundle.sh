@@ -114,6 +114,15 @@ if ! "$BIN_DIR/trek-mcp" predict-helper "$APP/Contents/MacOS/trek-predict-helper
   fi
   echo "• (no prediction helper bundled: Trek builds it on first use)"
 fi
+# The helper dictation listens through (crates/trek-dictate): the same SDK, and the same rule for
+# a release. Without it, and on a Mac before macOS 26, dictation uses the Mac's older recognizer.
+if ! "$BIN_DIR/trek-mcp" dictate-helper "$APP/Contents/MacOS/trek-dictate-helper"; then
+  if [[ ${TREK_RELEASE_BUILD:-} == 1 && ${TREK_TARGET:-} != x86_64-* ]]; then
+    echo "✗ no dictation helper: a release needs an Xcode with the macOS 26 SDK on this machine" >&2
+    exit 1
+  fi
+  echo "• (no dictation helper bundled: Trek builds it on first use)"
+fi
 # What a bot uses of the owner's Contacts, Calendar, Reminders and Messages goes through an app of
 # its own inside Trek's, which macOS gives the permissions to: Trek's own go to every agent's shell
 # (docs/ground-worker.md). trek_codesign_bundle signs it, with its own entitlements.

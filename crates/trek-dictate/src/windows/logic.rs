@@ -52,7 +52,7 @@ impl Phrases {
             return None;
         }
         self.hearing = text.trim().to_string();
-        Some(Heard::Partial(self.text()))
+        Some(Heard::Partial(self.text().into()))
     }
 
     /// A phrase settled. One Windows rejected (too unsure of it, or a result that isn't a
@@ -65,7 +65,7 @@ impl Phrases {
         if !rejected && !text.trim().is_empty() {
             self.settled.push(text.trim().to_string());
         }
-        Some(Heard::Partial(self.text()))
+        Some(Heard::Partial(self.text().into()))
     }
 
     /// ✓ was pressed: the mic stops and the session completes once Windows is done.
@@ -89,7 +89,7 @@ impl Phrases {
             return None;
         }
         Some(match Problem::ending(status, language) {
-            None => Heard::Final(self.text()),
+            None => Heard::Final(self.text().into()),
             Some(problem) => Heard::Failed(problem.sentence()),
         })
     }
@@ -472,7 +472,7 @@ mod tests {
         let mut p = Phrases::default();
         assert_eq!(
             p.completed(status::SUCCESS, ""),
-            Some(Heard::Final(String::new()))
+            Some(Heard::Final(String::new().into()))
         );
     }
 

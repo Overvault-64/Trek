@@ -116,6 +116,8 @@ enum Msg {
     Fetched(Result<PathBuf, Fetch>),
     /// The model was deleted: let go of it.
     Forget,
+    /// A take may be coming: load the model, if it's on disk.
+    Warm,
 }
 
 /// What a take shares with its `Take`: the waveform's level, and how long its passes take.
@@ -180,6 +182,11 @@ pub fn open(reply: Sender<Result<(), String>>) {
     if !post(Msg::Open(reply.clone())) {
         let _ = reply.try_send(Err(Problem::NoAnswer.sentence()));
     }
+}
+
+/// Load the model now, if it's on disk, so a take that comes soon doesn't wait for it.
+pub fn warm() {
+    post(Msg::Warm);
 }
 
 /// The take that starts: what it hears goes to `heard`.
@@ -456,6 +463,9 @@ impl Worker {
             }
             Msg::Fetched(result) => self.fetched(result),
             Msg::Forget => self.model = None,
+            Msg::Warm => {
+                let _ = self.loaded();
+            }
         }
     }
 
@@ -763,13 +773,14 @@ fn decode(model: &Model, rec: &Shared, control: &Control, heard: &Sender<Heard>,
                 (Err(why), _) => heard.try_send(Heard::Failed(Problem::Transcribe(why).sentence())),
                 // The words stay, and the composer says why it stopped.
                 (Ok(_), Some(problem)) => {
-                    let _ = heard.try_send(Heard::Partial(text.text()));
+                    let _ = heard.try_send(Heard::Partial(in_language(text.text(), &language)));
                     heard.try_send(Heard::Failed(problem.sentence()))
                 }
-                (Ok(_), None) => heard.try_send(Heard::Final(super::transcript::finished(
-                    &text.text(),
-                    language.best().and_then(whisper::language),
-                ))),
+                (Ok(_), None) => {
+                    let known = language.best().and_then(whisper::language);
+                    let text = super::transcript::finished(&text.text(), known);
+                    heard.try_send(Heard::Final(in_language(text, &language)))
+                }
             };
             return;
         }
@@ -801,7 +812,7 @@ fn decode(model: &Model, rec: &Shared, control: &Control, heard: &Sender<Heard>,
                     let now = text.text();
                     if now != said {
                         said = now.clone();
-                        let _ = heard.try_send(Heard::Partial(now));
+                        let _ = heard.try_send(Heard::Partial(in_language(now, &language)));
                     }
                 }
                 // Stopped part of the way for ✓ or ✕: the top of the loop sees to it.
@@ -813,6 +824,14 @@ fn decode(model: &Model, rec: &Shared, control: &Control, heard: &Sender<Heard>,
             continue;
         }
         std::thread::sleep(LOOK);
+    }
+}
+
+/// `text` as heard in `language`: only English is written up (`crate::written`).
+fn in_language(text: String, language: &Language) -> crate::Said {
+    crate::Said {
+        foreign: language.best().and_then(whisper::language) != Some("en"),
+        ..text.into()
     }
 }
 
@@ -1038,7 +1057,7 @@ mod tests {
         while let Ok(h) = said.try_recv() {
             match h {
                 Heard::Partial(_) => partials += 1,
-                Heard::Final(t) => text = Some(t),
+                Heard::Final(t) => text = Some(t.text),
                 Heard::Failed(why) => panic!("the take failed: {why}"),
             }
         }
@@ -1107,8 +1126,8 @@ mod tests {
             let (mut partials, mut text) = (vec![], None);
             while let Ok(h) = heard.try_recv() {
                 match h {
-                    Heard::Final(t) => text = Some(t),
-                    Heard::Partial(t) => partials.push(t),
+                    Heard::Final(t) => text = Some(t.text),
+                    Heard::Partial(t) => partials.push(t.text),
                     Heard::Failed(why) => panic!("the take failed: {why}"),
                 }
             }

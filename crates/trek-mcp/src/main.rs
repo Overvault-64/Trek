@@ -50,6 +50,8 @@ USAGE:
     trek-mcp phone-device the iPhone's apps and files over USB, no Xcode (run alone for help)
     trek-mcp predict-helper <out>
                           build the helper for Apple's on-device model (macOS; needs swiftc)
+    trek-mcp dictate-helper <out>
+                          build the helper dictation listens through (macOS; needs swiftc)
     trek-mcp mac-update [--status] [--app PATH]
                           update the installed Trek while it's closed (macOS)
     trek-mcp win-update [--status]
@@ -125,6 +127,35 @@ fn main() {
                     }
                 },
             );
+        }
+        // For script/bundle.sh: the helper dictation listens through (needs swiftc, and a macOS 26
+        // SDK for the recognizers it's for).
+        #[cfg(target_os = "macos")]
+        "dictate-helper" => {
+            let Some(out) = std::env::args().nth(2) else {
+                eprintln!("trek-mcp dictate-helper <out>");
+                std::process::exit(2);
+            };
+            let out = std::path::Path::new(&out);
+            // The same SDK has both frameworks.
+            let xcode = trek_predict::apple::developer_dir();
+            let built = trek_dictate::listen::build(out, xcode.as_deref()).and_then(|()| {
+                if trek_dictate::listen::knows_the_recognizers(out) {
+                    return Ok(());
+                }
+                let _ = std::fs::remove_file(out);
+                Err("no Xcode here has the macOS 26 SDK its recognizers need.".into())
+            });
+            std::process::exit(match built {
+                Ok(()) => {
+                    println!("Built {}.", out.display());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("trek-mcp dictate-helper: {e}");
+                    1
+                }
+            });
         }
         #[cfg(target_os = "macos")]
         "mac-update" => {
