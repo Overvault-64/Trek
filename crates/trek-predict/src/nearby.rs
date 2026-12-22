@@ -110,8 +110,11 @@ fn word_end(texts: &[String], typed: &str) -> Option<String> {
         return None;
     }
     let lower = part.to_lowercase();
-    let mut found: Option<&str> = None;
     let earlier = &typed[..start];
+    let mut found: Option<&str> = None;
+    // The end of the word as the conversation writes it, where it starts letter for letter as
+    // it's typed.
+    let mut as_said: Option<&str> = None;
     for word in texts
         .iter()
         .flat_map(|text| words(text))
@@ -126,18 +129,31 @@ fn word_end(texts: &[String], typed: &str) -> Option<String> {
             Some(_) => {}
             None => found = Some(word),
         }
+        if let Some(rest) = word.strip_prefix(part) {
+            match as_said {
+                // "fetchProfile" and "fetchprofile" were both said: no telling which.
+                Some(seen) if seen != rest => return None,
+                Some(_) => {}
+                None => as_said = Some(rest),
+            }
+        }
     }
     let word = found?;
-    let rest: String = word.chars().skip(part.chars().count()).collect();
-    if rest.chars().count() < WORD_REST {
-        return None;
-    }
-    // Typed in lower case, it goes on in lower case ("git" + "hub", not "Hub").
-    Some(if part.chars().any(char::is_uppercase) {
-        rest
-    } else {
-        rest.to_lowercase()
-    })
+    let rest = match as_said {
+        // "fet" goes on to "fetchProfile" with its capital: a name is only right as it's written.
+        Some(rest) => rest.to_string(),
+        None => {
+            let rest: String = word.chars().skip(part.chars().count()).collect();
+            // Typed in lower case where the conversation has a capital, it goes on in lower case
+            // ("git" + "hub", not "Hub").
+            if part.chars().any(char::is_uppercase) {
+                rest
+            } else {
+                rest.to_lowercase()
+            }
+        }
+    };
+    (rest.chars().count() >= WORD_REST).then_some(rest)
 }
 
 /// A word as it's compared: lower case, without the marks around it.
@@ -145,15 +161,27 @@ fn plain(word: &str) -> String {
     word.trim_matches(AROUND).to_lowercase()
 }
 
+/// Whether a sentence (or the part of one ahead of a colon) ends with `word`, whatever closes
+/// around it ("done.", "done.)", "**done.**").
+fn ends_sentence(word: &str) -> bool {
+    word.trim_end_matches(['"', '\'', '`', ')', ']', '}', '”', '’', '*'])
+        .ends_with(['.', '?', '!', ';', ':', '…'])
+}
+
 /// What followed the last few words typed where the conversation has them in that order (or
 /// what's typed before them does), when that's the same everywhere it does: a name, a path or a
-/// phrase being typed again.
+/// phrase being typed again. All of it within a line, on both sides: a list item, a heading or a
+/// new paragraph is another phrase. Nothing after a sentence that's finished.
 fn phrase(texts: &[String], typed: &str) -> Option<String> {
-    let typed_words: Vec<&str> = typed.split_whitespace().collect();
+    let line = typed.rfind('\n').map_or(0, |i| i + 1);
+    let typed_words: Vec<&str> = typed[line..].split_whitespace().collect();
     if typed_words.len() < PHRASE_KEY {
         return None;
     }
     let (earlier, key) = typed_words.split_at(typed_words.len() - PHRASE_KEY);
+    if key.iter().any(|w| ends_sentence(w)) {
+        return None;
+    }
     let key: Vec<String> = key.iter().map(|w| plain(w)).collect();
     if key.iter().any(String::is_empty) {
         return None;
@@ -161,7 +189,9 @@ fn phrase(texts: &[String], typed: &str) -> Option<String> {
     let mut found: Option<(String, Vec<&str>)> = None;
     for said in texts
         .iter()
-        .map(|text| text.split_whitespace().collect::<Vec<_>>())
+        .flat_map(|text| text.lines())
+        .chain(typed[..line].lines())
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
         .chain(std::iter::once(earlier.to_vec()))
     {
         if !follow(&said, &key, &mut found) {
@@ -169,13 +199,64 @@ fn phrase(texts: &[String], typed: &str) -> Option<String> {
         }
     }
     let (_, next) = found?;
-    let next = next.join(" ");
-    let next = next.trim_end_matches(AROUND).trim_end_matches('-');
+    let next = paired(&next);
+    let next = next.trim_end_matches(['.', ',', ';', ':', '!', '?', '…', '-']);
     (!next.is_empty() && next.chars().any(char::is_alphanumeric)).then(|| next.to_string())
 }
 
-/// Where `said` has `key`'s words in a row, within a sentence, the words after them (to the
-/// sentence's end, at most `PHRASE_MAX`) into `found`. False when they differ from what's there.
+/// `words` in a row, with the marks around them (quotes, brackets, code, bold) only where both
+/// the one that opens and the one that closes are there: "`offline_banner`", but "git push" where
+/// the code goes on after those words.
+fn paired(words: &[&str]) -> String {
+    let text = words.join(" ");
+    // Byte ranges of the marks at the ends of each word. The same mark opens and closes there
+    // (a quote, a backtick, an asterisk); inside a word it's part of it ("don't", "2*3").
+    let mut open: Vec<(char, usize)> = Vec::new();
+    let mut alone: Vec<usize> = Vec::new();
+    let mut at = 0;
+    for (n, word) in words.iter().enumerate() {
+        let head = word.len() - word.trim_start_matches(AROUND).len();
+        let tail = word.trim_end_matches(AROUND).len();
+        for (i, c) in word.char_indices() {
+            let i_text = at + i;
+            let closes = match c {
+                '(' | '[' | '{' | '“' | '‘' => {
+                    open.push((c, i_text));
+                    continue;
+                }
+                ')' => '(',
+                ']' => '[',
+                '}' => '{',
+                '”' => '“',
+                '’' if i >= tail => '‘',
+                '"' | '\'' | '`' | '*' if i < head => {
+                    open.push((c, i_text));
+                    continue;
+                }
+                '"' | '\'' | '`' | '*' if i >= tail => c,
+                _ => continue,
+            };
+            match open.iter().rposition(|&(o, _)| o == closes) {
+                Some(which) => {
+                    open.remove(which);
+                }
+                // "the users' settings": an apostrophe, and part of the word unless it's last.
+                None if matches!(c, '\'' | '’') && n + 1 < words.len() => {}
+                None => alone.push(i_text),
+            }
+        }
+        at += word.len() + 1;
+    }
+    alone.extend(open.into_iter().map(|(_, i)| i));
+    text.char_indices()
+        .filter(|(i, _)| !alone.contains(i))
+        .map(|(_, c)| c)
+        .collect()
+}
+
+/// Where `said` (a line) has `key`'s words in a row, within a sentence, the words after them (to
+/// the sentence's end, at most `PHRASE_MAX`) into `found`. False when they differ from what's
+/// there.
 fn follow<'a>(
     said: &[&'a str],
     key: &[String],
@@ -184,9 +265,7 @@ fn follow<'a>(
     for at in 0..said.len().saturating_sub(key.len()) {
         let window = &said[at..at + key.len()];
         // The sentence ends inside the words matched: what follows is another sentence's.
-        if window
-            .iter()
-            .any(|w| w.ends_with(['.', '?', '!', ';', ':']))
+        if window.iter().any(|w| ends_sentence(w))
             || window.iter().map(|w| plain(w)).ne(key.iter().cloned())
         {
             continue;
@@ -197,7 +276,7 @@ fn follow<'a>(
                 break;
             }
             next.push(*word);
-            if next.len() == PHRASE_MAX || word.ends_with(['.', '?', '!', ':', ';', ',']) {
+            if next.len() == PHRASE_MAX || ends_sentence(word) || word.ends_with(',') {
                 break;
             }
         }
@@ -253,6 +332,123 @@ mod tests {
         assert_eq!(said(&convo, "the of"), None);
         assert_eq!(said(&convo, "the badg"), None);
         assert_eq!(said(&convo, "the zebr"), None);
+    }
+
+    #[test]
+    fn a_name_keeps_the_letters_the_conversation_wrote() {
+        let one = |text, typed| said(&[(text, false)], typed);
+        let code = "I moved fetchProfile into a useEffect";
+        assert_eq!(one(code, "where is fet").as_deref(), Some("chProfile"));
+        assert_eq!(one(code, "drop the use").as_deref(), Some("Effect"));
+        // Typed in lower case where the conversation has a capital: lower case all the way.
+        assert_eq!(
+            one("It's on GitHub", "is it on git").as_deref(),
+            Some("hub")
+        );
+        assert_eq!(one("Sidebar first", "the sideb").as_deref(), Some("ar"));
+        // A type and a function named alike: the one that starts as typed, whichever came first.
+        let both = "FetchProfile is what fetchProfile returns";
+        assert_eq!(one(both, "call fet").as_deref(), Some("chProfile"));
+        assert_eq!(one(both, "the Fet").as_deref(), Some("chProfile"));
+        // Written two ways after the same letters: no telling which.
+        assert_eq!(one("fetchProfile, not fetchprofile", "call fet"), None);
+    }
+
+    #[test]
+    fn a_phrase_ends_with_its_line() {
+        let one = |text, typed| said(&[(text, false)], typed);
+        // A list, a heading, a paragraph: the next line is another phrase.
+        for text in [
+            "- run the tests\n- open the PR",
+            "1. run the tests\n2. open the PR",
+            "## Run the tests\nopen the PR",
+            "run the tests\n\nopen the PR",
+            "run the tests\r\nopen the PR",
+        ] {
+            assert_eq!(one(text, "please run the tests "), None, "{text:?}");
+        }
+        // Nor do the words matched run across one, there or in what's typed.
+        assert_eq!(one("run the\ntests twice today", "run the tests "), None);
+        assert_eq!(one("run the tests twice today", "so run the\ntests "), None);
+        // Within its line it goes on, up to the line's end.
+        assert_eq!(
+            one("- run the tests twice\n- open the PR", "run the tests ").as_deref(),
+            Some("twice")
+        );
+        // The same in the message being typed: its earlier lines are read a line at a time.
+        assert_eq!(
+            said(&[], "run the tests twice\nthen run the tests ").as_deref(),
+            Some("twice")
+        );
+        assert_eq!(said(&[], "run the tests\nthen run the tests "), None);
+    }
+
+    #[test]
+    fn marks_are_offered_in_pairs_or_not_at_all() {
+        let next = |text| said(&[(text, false)], "why rename the flag to ");
+        for (text, offered) in [
+            // Both marks, and the sentence's own full stop left out.
+            ("rename the flag to `offline_banner`.", "`offline_banner`"),
+            (
+                "rename the flag to **offline_banner**, then",
+                "**offline_banner**",
+            ),
+            (
+                "rename the flag to \"offline banner\" now",
+                "\"offline banner\" now",
+            ),
+            ("rename the flag to fetch() first", "fetch() first"),
+            (
+                "rename the flag to [this](docs/a.md) one",
+                "[this](docs/a.md) one",
+            ),
+            // The closing one is past the words offered: neither.
+            (
+                "rename the flag to `git push origin main`",
+                "git push origin",
+            ),
+            ("rename the flag to **what we said before**", "what we said"),
+            ("rename the flag to (as we said before)", "as we said"),
+            // The opening one was ahead of the words matched: neither.
+            ("`rename the flag to offline` soon", "offline soon"),
+            ("(rename the flag to offline)", "offline"),
+            // An apostrophe is no mark.
+            ("rename the flag to the users' word", "the users' word"),
+            ("rename the flag to what don't break", "what don't break"),
+        ] {
+            assert_eq!(next(text).as_deref(), Some(offered), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_goes_on_after_a_finished_sentence() {
+        let convo = [("Please merge the branch into main now", false)];
+        assert_eq!(
+            said(&convo, "Please merge the branch ").as_deref(),
+            Some("into main now")
+        );
+        for typed in [
+            "Please merge the branch. ",
+            "Please merge the branch? ",
+            "Please merge the branch! ",
+            "Please merge the branch: ",
+            "(Please merge the branch.) ",
+            "Please merge the branch.\n",
+            "Please merge the branch\n",
+            "Please merge the branch\n\n",
+            // The sentence ended a word or two back: these words aren't one phrase.
+            "Please merge. the branch ",
+        ] {
+            assert_eq!(said(&convo, typed), None, "{typed:?}");
+        }
+        // The conversation's own sentence, closed by a bracket or a quote after its mark.
+        assert_eq!(
+            said(
+                &[("(Fixed the sidebar badge.) Then we ship it", false)],
+                "and the sidebar badge "
+            ),
+            None
+        );
     }
 
     #[test]
