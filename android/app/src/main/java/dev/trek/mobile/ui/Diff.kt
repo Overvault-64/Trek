@@ -132,7 +132,7 @@ fun DiffSheet(model: AppModel, key: String, files: List<ChangedFile>, opening: S
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Trek.colors.formGround, dragHandle = null,
     ) {
-        Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f).imePadding().testTag("diff-sheet")) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(0.93f).imePadding().testTag("diff-sheet")) {
             DiffCommenting(model, key, onSent = onDismiss) {
                 var open by rememberSaveable(key) { mutableStateOf(opening) }
                 LaunchedEffect(key) { model.git.loadStatus(key) }
@@ -178,7 +178,7 @@ private fun ChangedFiles(model: AppModel, key: String, files: List<ChangedFile>,
                         ) {
                             SheetRow(
                                 textStart = FileRowTextStart, last = i == files.lastIndex, onClick = { onOpen(f.path) },
-                                padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), tag = "file-${f.path}",
+                                padding = PaddingValues(horizontal = 16.dp, vertical = 14.5.dp), tag = "file-${f.path}",
                             ) {
                                 ChangedFileRow(f, Modifier.weight(1f).alpha(if (viewed) 0.6f else 1f))
                                 if (viewed) {
@@ -311,34 +311,43 @@ fun DiffScreen(
         SheetBar(
             file.name, under = under,
             leading = { GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("diff-back")) },
+            titleAtStart = true,
             trailing = {
                 // Ticked viewed, as on the computer: it comes back unviewed if the file changes again.
-                if (marks && inStatus) {
-                    val viewed = status?.isViewed(file.path) == true
-                    GlassCircle(
-                        if (viewed) R.drawable.ic_checkmark_circle_fill else R.drawable.ic_circle,
-                        if (viewed) "Viewed" else "Mark viewed", { onViewed(!viewed) },
-                        Modifier.testTag("mark-viewed"), tint = if (viewed) c.done else c.text,
-                    )
-                }
-                if (files.size > 1 && at >= 0) Row(Modifier.height(44.dp).glass(CircleShape), verticalAlignment = Alignment.CenterVertically) {
-                    BarIcon(R.drawable.ic_chevron_up, "Previous file", at > 0) { onGo(files[at - 1].path) }
-                    BarIcon(R.drawable.ic_chevron_down, "Next file", at < files.lastIndex) { onGo(files[at + 1].path) }
+                val mark = marks && inStatus
+                val moves = files.size > 1 && at >= 0
+                if (mark || moves) Row(Modifier.height(44.dp).glass(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (mark) {
+                        val viewed = status?.isViewed(file.path) == true
+                        BarIcon(
+                            if (viewed) R.drawable.ic_checkmark_circle_fill else R.drawable.ic_circle, if (viewed) "Viewed" else "Mark viewed", true,
+                            tint = if (viewed) c.done else null, tag = "mark-viewed",
+                        ) { onViewed(!viewed) }
+                    }
+                    if (moves) {
+                        BarIcon(R.drawable.ic_chevron_up, "Previous file", at > 0) { onGo(files[at - 1].path) }
+                        BarIcon(R.drawable.ic_chevron_down, "Next file", at < files.lastIndex) { onGo(files[at + 1].path) }
+                    }
                 }
             },
         )
     }
 }
 
-/** One of a pair of buttons on one glass capsule. */
+/** One of the buttons on the bar's glass capsule. */
 @Composable
-private fun BarIcon(icon: Int, label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun BarIcon(icon: Int, label: String, enabled: Boolean, tint: Color? = null, tag: String? = null, onClick: () -> Unit) {
     val c = Trek.colors
     Box(
-        Modifier.size(width = 42.dp, height = 44.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
+        Modifier.size(width = 48.dp, height = 44.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }.then(if (tag != null) Modifier.testTag(tag) else Modifier),
         contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(icon), null, tint = if (enabled) c.text else c.muted.copy(alpha = 0.5f), modifier = Modifier.requiredSize(sym(BarSymbol))) }
+    ) {
+        Icon(
+            painterResource(icon), null, tint = tint ?: if (enabled) c.text else c.muted.copy(alpha = 0.5f),
+            modifier = Modifier.requiredSize(sym(BarSymbol)),
+        )
+    }
 }
 
 @Composable
@@ -502,7 +511,6 @@ val LocalDiffComments = compositionLocalOf<DiffComments?> { null }
 fun DiffCommenting(model: AppModel, key: String, onSent: () -> Unit, content: @Composable () -> Unit) {
     val comments = remember(key) { DiffComments() }
     val ui by model.ui.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             CompositionLocalProvider(LocalDiffComments provides comments) { content() }
@@ -537,16 +545,12 @@ fun DiffCommenting(model: AppModel, key: String, onSent: () -> Unit, content: @C
                             }
                             val working = thread?.runState == RunState.WORKING
                             sending = true
-                            scope.launch {
-                                // Kept until the computer takes them: a refusal leaves them here to send again.
-                                val failed = model.send(key, DiffComment.message(comments.list), if (working) host?.followUp else null)
+                            // Kept until the computer takes them: a refusal leaves them here to send again.
+                            model.git.sendComments(key, DiffComment.message(comments.list), if (working) host?.followUp else null, agent) { failed ->
                                 sending = false
-                                if (failed != null) {
-                                    model.git.show(failed, error = true)
-                                } else {
+                                if (failed == null) {
                                     comments.clear()
                                     onSent()
-                                    model.show("Sent to $agent")
                                 }
                             }
                         }

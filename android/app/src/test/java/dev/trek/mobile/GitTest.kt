@@ -21,6 +21,7 @@ import dev.trek.mobile.proto.SetViewed
 import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.proto.WorktreeMerge
 import dev.trek.mobile.proto.WorktreeRemove
+import dev.trek.mobile.proto.onlyReads
 import dev.trek.mobile.proto.wireJson
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -60,6 +61,14 @@ class GitTest {
         val viewed = obj(SetViewed(thread, "a.rs", false).encode("9"))
         assertEquals("set_viewed", viewed["type"]!!.jsonPrimitive.content)
         assertEquals("false", viewed["viewed"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun readsAreOnlyReads() {
+        assertTrue(GetGitStatus(thread).onlyReads)
+        assertTrue(GetGitDiff(thread, "a").onlyReads)
+        assertTrue(GetGitBranches(thread).onlyReads)
+        assertFalse(GitCommit(thread, "x").onlyReads)
+        assertFalse(GitPush(thread).onlyReads)
     }
 
     @Test fun removingAWorktreeSaysOnlyWhatWasAgreedTo() {

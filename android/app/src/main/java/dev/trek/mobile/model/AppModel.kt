@@ -828,6 +828,7 @@ class AppModel(
 
     private fun forget(hostId: String) {
         integrations.remove(hostId)
+        git.forget(hostId)
         connections.remove(hostId)?.stop()
         store.remove(hostId)
         _ui.update { s ->

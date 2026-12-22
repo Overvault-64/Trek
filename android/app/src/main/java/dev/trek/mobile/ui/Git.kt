@@ -50,6 +50,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +74,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,7 +142,7 @@ fun GitSheet(model: AppModel, key: String, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Trek.colors.formGround, dragHandle = null,
     ) {
-        Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f).imePadding().testTag("git-sheet")) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(0.93f).imePadding().testTag("git-sheet")) {
             DiffCommenting(model, key, onSent = onDismiss) {
                 GitSheetBody(model, key, onDone = onDismiss)
             }
@@ -150,6 +158,8 @@ private fun GitSheetBody(model: AppModel, key: String, onDone: () -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val thread = (ui.threads.firstOrNull { it.key == key } ?: ui.unlisted[key])?.thread
     var open by rememberSaveable(key) { mutableStateOf<String?>(null) }
+    // What removing the worktree would lose, as the computer said: asked here, whichever page is up.
+    var lose by remember(key) { mutableStateOf<Pair<String, Boolean>?>(null) }
     LaunchedEffect(key) { model.git.load(key) }
     BackHandler(enabled = open != null) { open = null }
     val status = git.status[key]
@@ -160,8 +170,9 @@ private fun GitSheetBody(model: AppModel, key: String, onDone: () -> Unit) {
                 onCommit = { msg, done -> model.git.commit(key, msg, done) },
                 onPush = { model.git.push(key) },
                 onMerge = { model.git.merge(key) },
-                onRemove = { branch, force, confirm -> model.git.removeWorktree(key, branch, force, confirm) },
+                onRemove = { branch -> model.git.removeWorktree(key, branch, false) { lose = it to branch } },
                 onSwitch = { model.git.switchBranch(key, it) },
+                onRefresh = { model.git.load(key) },
             )
         } else {
             val files = status?.files.orEmpty()
@@ -171,11 +182,27 @@ private fun GitSheetBody(model: AppModel, key: String, onDone: () -> Unit) {
             )
         }
     }
+    lose?.let { (text, deleteBranch) ->
+        val c = Trek.colors
+        AlertDialog(
+            onDismissRequest = { lose = null },
+            containerColor = c.raised,
+            title = { Text("Lose this work?", style = TrekType.headline, color = c.text) },
+            text = { Text(text, style = TrekType.subheadline, color = c.muted) },
+            confirmButton = {
+                TextButton(onClick = { lose = null; model.git.removeWorktree(key, deleteBranch, true) {} }, modifier = Modifier.testTag("remove-anyway")) {
+                    Text("Remove anyway", style = TrekType.headline, color = c.destructive)
+                }
+            },
+            dismissButton = { TextButton(onClick = { lose = null }) { Text("Cancel", style = TrekType.body, color = c.text) } },
+        )
+    }
 }
 
 /** A stack of two pages in a sheet: the list, and a page pushed over it from the right. */
 @Composable
 internal fun SheetPages(open: String?, page: @Composable (String?) -> Unit) {
+    val pages = rememberSaveableStateHolder()
     AnimatedContent(
         open,
         transitionSpec = {
@@ -185,13 +212,17 @@ internal fun SheetPages(open: String?, page: @Composable (String?) -> Unit) {
             else slideInHorizontally(tween(280)) { -it / 3 } togetherWith slideOutHorizontally(tween(280)) { it }
         },
         label = "sheet-page",
-    ) { page(it) }
+    ) {
+        // Each page keeps what was typed and how far it was scrolled while the other is up.
+        pages.SaveableStateProvider(it ?: "") { page(it) }
+    }
 }
 
 /**
  * The Git panel itself, apart from where its state comes from: what the screen pictures draw too.
- * `onRemove(deleteBranch, force, confirm)`.
+ * `onRemove(deleteBranch)`: what would be lost is confirmed by the sheet.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GitPanel(
     key: String,
@@ -202,8 +233,9 @@ fun GitPanel(
     onCommit: (String, (Boolean) -> Unit) -> Unit,
     onPush: () -> Unit,
     onMerge: () -> Unit,
-    onRemove: (Boolean, Boolean, (String) -> Unit) -> Unit,
+    onRemove: (Boolean) -> Unit,
     onSwitch: (String) -> Unit,
+    onRefresh: () -> Unit = {},
 ) {
     val c = Trek.colors
     val status = git.status[key]
@@ -213,14 +245,30 @@ fun GitPanel(
     val base = worktree?.base ?: thread?.base
     var message by rememberSaveable(key) { mutableStateOf("") }
     var removing by remember { mutableStateOf(false) }
-    var lose by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val scroll = rememberScrollState()
+    val pull = rememberPullToRefreshState()
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
         val why = git.unavailable[key]
         if (status == null && why != null) {
             // Nothing to show, and the computer said why (a thread with no folder of its own).
             Unavailable(why.text)
-        } else Column(Modifier.fillMaxSize().testTag("git-list").verticalScroll(scroll).padding(top = SheetBarRoom, bottom = 32.dp)) {
+        } else PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                onRefresh()
+                scope.launch { delay(800); refreshing = false }
+            },
+            state = pull,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    pull, refreshing, Modifier.align(Alignment.TopCenter).padding(top = SheetBarRoom),
+                    containerColor = c.raised, color = c.text,
+                )
+            },
+        ) { Column(Modifier.fillMaxSize().testTag("git-list").verticalScroll(scroll).padding(top = SheetBarRoom, bottom = 32.dp)) {
             BranchSection(status, thread, base)
             if (status?.is_repo == false) {
                 Section(first = false, footerBefore = false) {
@@ -265,6 +313,7 @@ fun GitPanel(
                 BranchesSection(status, branches, busy, footerBefore = true, onSwitch)
             }
         }
+        }
         SheetBar(
             "Git", under = scroll.value > 0,
             leading = { if (busy) Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { Spinner() } },
@@ -283,30 +332,16 @@ fun GitPanel(
         },
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = { removing = false; onRemove(false, false) { lose = it to false } }, modifier = Modifier.testTag("remove-keep")) {
+                TextButton(onClick = { removing = false; onRemove(false) }, modifier = Modifier.testTag("remove-keep")) {
                     Text("Remove, keep the branch", style = TrekType.body, color = c.destructive)
                 }
-                TextButton(onClick = { removing = false; onRemove(true, false) { lose = it to true } }, modifier = Modifier.testTag("remove-delete")) {
+                TextButton(onClick = { removing = false; onRemove(true) }, modifier = Modifier.testTag("remove-delete")) {
                     Text("Remove and delete the branch", style = TrekType.body, color = c.destructive)
                 }
                 TextButton(onClick = { removing = false }) { Text("Cancel", style = TrekType.headline, color = c.text) }
             }
         },
     )
-    lose?.let { (text, deleteBranch) ->
-        AlertDialog(
-            onDismissRequest = { lose = null },
-            containerColor = c.raised,
-            title = { Text("Lose this work?", style = TrekType.headline, color = c.text) },
-            text = { Text(text, style = TrekType.subheadline, color = c.muted) },
-            confirmButton = {
-                TextButton(onClick = { lose = null; onRemove(deleteBranch, true) {} }, modifier = Modifier.testTag("remove-anyway")) {
-                    Text("Remove anyway", style = TrekType.headline, color = c.destructive)
-                }
-            },
-            dismissButton = { TextButton(onClick = { lose = null }) { Text("Cancel", style = TrekType.body, color = c.text) } },
-        )
-    }
 }
 
 /** "No Git here", and the computer's words for why, where the panel would be. */
@@ -413,7 +448,7 @@ private fun ChangesSection(status: GitStatus?, base: String?, onOpen: (String) -
                 status.files.forEachIndexed { i, f ->
                     SheetRow(
                         textStart = FileRowTextStart, last = i == status.files.lastIndex, onClick = { onOpen(f.path) },
-                        padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), tag = "file-${f.path}",
+                        padding = PaddingValues(horizontal = 16.dp, vertical = 14.5.dp), tag = "file-${f.path}",
                     ) {
                         ChangedFileRow(f, Modifier.weight(1f))
                         Chevron()
@@ -435,6 +470,7 @@ private fun BranchesSection(status: GitStatus?, branches: GitBranches?, busy: Bo
             val ink = if (current || (!busy && status?.can_switch != false)) c.text else c.muted
             SheetRow(
                 last = i == branches.branches.lastIndex, onClick = { onSwitch(b) }, enabled = can, tag = "branch-$b",
+                padding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                 modifier = Modifier.semantics { selected = current },
             ) {
                 Text(b, style = TrekType.mono(15f), color = ink, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false))
@@ -483,10 +519,7 @@ fun ChangedFileRow(file: ChangedFile, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * A file's mark on its row. The iPhone draws each type's own icon here (Rust's crab, Swift's bird);
- * until those are in this app, a page.
- */
+/** A file's mark on its row: a page. */
 @Composable
 internal fun FileMark(path: String, size: Dp) {
     Icon(painterResource(R.drawable.ic_doc_text), null, tint = Trek.colors.muted, modifier = Modifier.requiredSize(size))
@@ -552,6 +585,8 @@ internal fun BoxScope.SheetBar(
     under: Boolean,
     leading: @Composable RowScope.() -> Unit = {},
     trailing: @Composable RowScope.() -> Unit = {},
+    /** The title after the leading button, as a pushed page's with wide buttons on the right has it. */
+    titleAtStart: Boolean = false,
 ) {
     val c = Trek.colors
     Box(
@@ -564,17 +599,21 @@ internal fun BoxScope.SheetBar(
             ),
     ) {
         Row(
-            Modifier.align(Alignment.TopStart).padding(start = 22.dp, top = 15.dp).height(44.dp),
+            Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 15.dp).height(44.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = leading,
         )
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 15.dp, start = 120.dp, end = 120.dp).height(44.dp), contentAlignment = Alignment.Center) {
+        Box(
+            if (titleAtStart) Modifier.align(Alignment.TopStart).padding(top = 15.dp, start = 16.dp + 44.dp + 13.dp, end = 180.dp).height(44.dp)
+            else Modifier.align(Alignment.TopCenter).padding(top = 15.dp, start = 120.dp, end = 120.dp).height(44.dp),
+            contentAlignment = if (titleAtStart) Alignment.CenterStart else Alignment.Center,
+        ) {
             Text(
                 title, style = TrekType.headline, color = c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { heading() },
             )
         }
         Row(
-            Modifier.align(Alignment.TopEnd).padding(end = 22.dp, top = 15.dp).height(44.dp),
+            Modifier.align(Alignment.TopEnd).padding(end = 16.dp, top = 15.dp).height(44.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = trailing,
         )
     }
@@ -609,7 +648,11 @@ internal fun Section(
         if (bare) Column(content = rows)
         else Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Trek.colors.sheetRow), content = rows)
         footer?.let {
-            Text(it, style = TrekType.footnote, color = Trek.colors.sectionName, modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 9.dp))
+            // Lines broken as the iPhone's are: no word left alone on the last.
+            Text(
+                it, style = TrekType.footnote.copy(lineBreak = LineBreak.Paragraph), color = Trek.colors.sectionName,
+                modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 9.dp),
+            )
         }
     }
 }

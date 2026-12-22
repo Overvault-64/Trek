@@ -25,7 +25,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Why a thread's git couldn't be read, in the computer's words. */
 data class GitUnavailable(
@@ -182,7 +184,8 @@ class GitModel(private val app: AppModel, private val scope: CoroutineScope) {
         busy(key, true)
         scope.launch {
             val ok = try {
-                app.tell(host(key), message)
+                // A commit's hooks or a big push take their time: the computer answers when it's done.
+                app.tell(host(key), message, timeoutMs = LONG_WAIT)
                 show(said)
                 then()
                 true
@@ -196,5 +199,30 @@ class GitModel(private val app: AppModel, private val scope: CoroutineScope) {
         }
     }
 
+    /** A computer unpaired: what was read of its threads' git goes with it. */
+    fun forget(hostId: String) = _ui.update { u ->
+        fun <V> Map<String, V>.mine() = filterKeys { it.substringBefore(':') != hostId }
+        u.copy(status = u.status.mine(), branches = u.branches.mine(), unavailable = u.unavailable.mine(), busy = u.busy.filterTo(mutableSetOf()) { it.substringBefore(':') != hostId })
+    }
+
+    /**
+     * Sends a diff's comments to [key]'s agent, carried on when the sheet closes: [done] hears
+     * whether it went (null) or why not, on the main thread.
+     */
+    fun sendComments(key: String, text: String, mode: String?, agent: String, done: (String?) -> Unit) {
+        scope.launch {
+            val failed = app.send(key, text, mode)
+            withContext(Dispatchers.Main) {
+                if (failed != null) show(failed, error = true) else app.show("Sent to $agent")
+                done(failed)
+            }
+        }
+    }
+
     private fun busy(key: String, on: Boolean) = _ui.update { it.copy(busy = if (on) it.busy + key else it.busy - key) }
+
+    private companion object {
+        /** How long Commit, Push and the rest wait for the computer. */
+        const val LONG_WAIT = 600_000L
+    }
 }
