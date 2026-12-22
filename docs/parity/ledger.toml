@@ -2885,7 +2885,7 @@ linux = "crates/trek-app/tests/bot_staff.rs::the_trail_keeps_saying_it_was_chang
 [[feature]]
 id = "staff-digest"
 area = "Notes"
-what = "The staff's product digest: on a schedule Trek reads the owner's Sentry, App Store Connect and GitHub through their connections, with reading calls only, takes out private details by rule and gives a short text to the bot with the role Marketing & R&D, after the owner's OK when that's a routine outside Trek. Posts that bot drafts wait over the requests with Copy and a button that opens the place; Trek posts none"
+what = "The staff's product digest: on a schedule Trek reads the owner's Sentry, App Store Connect and GitHub through their connections, with reading calls only, takes out private details by rule and gives a short text to the bot with the role Product digest, after the owner's OK when that's a routine outside Trek. Posts that bot drafts wait over the requests with Copy and a button that opens the place; Trek posts none"
 macos = "yes"
 windows = "yes"
 linux = "yes"
@@ -3252,7 +3252,7 @@ macos = "yes"
 windows = "n/a"
 linux = "n/a"
 live_macos = ["route bots", "wait 300", "bots demo", "wait 600", "bots day demo", "wait 800", "click bot-header", "wait 400", "reveal-in bot-settings bot-day-list", "count bot-day-row* 5", "count bot-day-needs* 0", "bots day ask", "wait 500", "reveal-in bot-settings bot-day-allow#3", "count bot-day-allow* 3+", "bots day no", "wait 500", "count bot-day-allow* 0", "reveal-in bot-settings bot-day-settings#3", "count bot-day-settings* 3+", "bots day unsigned", "wait 500", "reveal-in bot-settings bot-day-unsigned", "count bot-day-unsigned 1", "count bot-day-settings* 0", "bots day yes", "wait 500", "count bot-day-needs* 0", "click bot-settings-close", "wait 300", "bots day text", "wait permission 10000", "bots day sent 0", "approve", "wait 800", "bots day sent 1", "bots day event", "wait permission 10000", "deny", "wait 500", "bots day sent 1", "bots day clear", "wait 300"]
-how = { macos = "A helper of Trek's own inside its bundle, Trek Bots.app (crates/trek-apple), holds macOS's permissions, so no agent's command has them: it does one thing and quits, answers only a signed Trek, and macOS's prompts name Trek Bots. EventKit, the Contacts framework, and one Apple event to Messages. A copy of Trek that isn't signed says so instead of the switches.", windows = "Contacts, Calendar, Reminders and Messages are the Mac's apps: their switches aren't there. A Google or Outlook calendar is given to a bot under Connections, and school calendars work." }
+how = { macos = "A helper of Trek's own inside its bundle, Trek Bots.app (crates/trek-apple), holds macOS's permissions, so no agent's command has them: it does one thing and quits, answers only a signed Trek, and macOS's prompts name Trek Bots. EventKit, the Contacts framework, and one Apple event to Messages. A copy of Trek that isn't signed says so instead of the switches.", windows = "Contacts, Calendar, Reminders and Messages are the Mac's apps: their switches aren't there. A Google or Outlook calendar is given to a bot under Connections, and calendar feeds work." }
 note = "The isolated app and every test use a stand-in store (`trek_apple::stand_in`), never the Mac's own. A calendar account the bot has a Google or Outlook connection for is left out of Apple's, so each is reached one way."
 code = ["crates/trek-apple/src/lib.rs", "crates/trek-apple/src/main.rs", "crates/trek-core/src/ground.rs", "crates/trek-core/src/ground/elsewhere.rs", "crates/trek-core/src/permission_rules/own_apps.rs", "crates/trek-app/src/apple.rs", "crates/trek-app/src/workspace/ground.rs", "crates/trek-app/src/bots/ground.rs", "crates/trek-mcp/src/computer.rs"]
 tests = ["crates/trek-app/tests/bot_ground.rs", "crates/trek-core/src/ground/tests.rs", "crates/trek-core/src/permission_rules/own_apps.rs", "crates/trek-mcp/src/filter.rs"]
@@ -3288,7 +3288,7 @@ macos = "crates/trek-core/src/permission_rules/own_apps.rs::a_bots_command_never
 [[feature]]
 id = "bot-school"
 area = "Notes"
-what = "A Trek bot can be given school: the owner adds the calendar and assignment addresses their school gives them, the bot lists what's due and when classes are, and Trek reminds the owner a week, two days and the evening before something is due. The addresses are read only and stay in the keychain, and no bot does or hands in graded work"
+what = "A Trek bot can read calendars by their address (a class's, a club's): the owner adds each one, the bot lists what's due and what's on, and Trek reminds the owner a week, two days and the evening before something is due. The addresses are read only and stay in the keychain, and no bot does or hands in graded work"
 macos = "yes"
 windows = "yes"
 linux = "yes"
@@ -3298,13 +3298,13 @@ code = ["crates/trek-core/src/ground/feeds.rs", "crates/trek-core/src/ground/ics
 tests = ["crates/trek-app/tests/bot_ground.rs", "crates/trek-core/src/ground/feeds.rs", "crates/trek-core/src/ground/ics.rs"]
 
 [[feature.promise]]
-what = "A school calendar is read quoted, its address is never shown to the bot, and what's due is said once"
+what = "A calendar given by its address is read quoted, its address is never shown to the bot, and what's due is said once"
 macos = "crates/trek-app/tests/bot_ground.rs::a_school_calendar_is_read_quoted_and_reminds_once"
 windows = "crates/trek-app/tests/bot_ground.rs::a_school_calendar_is_read_quoted_and_reminds_once"
 linux = "crates/trek-app/tests/bot_ground.rs::a_school_calendar_is_read_quoted_and_reminds_once"
 
 [[feature.promise]]
-what = "Where Apple's apps can't be reached, only school is offered"
+what = "Where Apple's apps can't be reached, only calendar feeds are offered"
 macos = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
 windows = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
 linux = "crates/trek-app/tests/bot_ground.rs::elsewhere_only_school_is_offered"
@@ -3378,7 +3378,7 @@ macos = "yes"
 windows = "yes"
 linux = "yes"
 live = ["route bots", "wait 300", "bots demo", "wait 600", "bots events demo", "wait 1500", "click bot-header", "wait 400", "reveal-in bot-settings bot-events", "count bot-event-on* 2+", "count bot-event-project 1", "count bot-event-mailbox 1", "count bot-event-rule 1", "count bot-event-names 1", "reveal-in bot-settings bot-events-most", "count bot-events-most 1", "bots events started 0", "bots events happen", "wait 2500", "bots events started 1", "bots events happen", "wait 1000", "bots events started 1", "reveal-in bot-settings bot-events-last", "count bot-events-last 1", "click bot-settings-close", "wait idle 10000", "bots events clear", "wait 300"]
-how = { macos = "Deadlines and clashes are read from Apple's Calendar and Reminders, as macOS allows, and from school feeds.", windows = "Deadlines and clashes are read from school feeds: Apple's Calendar and Reminders aren't there.", linux = "Deadlines and clashes are read from school feeds: Apple's Calendar and Reminders aren't there." }
+how = { macos = "Deadlines and clashes are read from Apple's Calendar and Reminders, as macOS allows, and from calendar feeds.", windows = "Deadlines and clashes are read from calendar feeds: Apple's Calendar and Reminders aren't there.", linux = "Deadlines and clashes are read from calendar feeds: Apple's Calendar and Reminders aren't there." }
 note = "The isolated app and every test use an invented Sentry, inbox, calendar and feed."
 code = ["crates/trek-core/src/bots/events.rs", "crates/trek-app/src/workspace/bot_events.rs", "crates/trek-app/src/bots/events.rs"]
 tests = ["crates/trek-core/src/bots/events.rs", "crates/trek-app/src/bots/events.rs", "crates/trek-app/tests/bot_events.rs"]

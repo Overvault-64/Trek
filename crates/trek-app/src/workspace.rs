@@ -64,7 +64,7 @@ pub mod staff_digest;
 pub(crate) mod study;
 pub mod sub_agents;
 pub mod switching;
-mod turn_changes;
+pub(crate) mod turn_changes;
 pub mod unsent;
 pub mod usage;
 mod verification;
@@ -3663,7 +3663,8 @@ impl Workspace {
     /// Whether the user is looking at `thread`: it's in the frontmost Trek window, or (when no
     /// Trek window is frontmost) in any of them.
     pub fn viewing(&self, thread: &str, active: Option<AnyWindowHandle>) -> bool {
-        let in_main = self.main_window.is_some() && self.in_main(thread);
+        let in_main =
+            self.main_window.is_some() && (self.in_main(thread) || self.bot_chat_shows(thread));
         viewing(
             in_main,
             self.thread_windows.get(thread).copied(),

@@ -390,7 +390,7 @@ fn it_never_reaches_the_staffs_threads() {
                 };
                 members.push(Member {
                     bot: ws.bot_add_trek(new, cx).expect("a bot"),
-                    role: "Ground worker".into(),
+                    role: "Everyday tasks".into(),
                 });
             }
             let lead = members[0].bot.clone();
@@ -502,7 +502,7 @@ fn no_bot_reads_starts_or_messages_a_thread_of_its() {
         let r = trek.update(cx, |ws, cx| {
             let members = bots.iter().map(|b| Member {
                 bot: b.clone(),
-                role: "Ground worker".into(),
+                role: "Everyday tasks".into(),
             });
             ws.staff_set(&bots[0], members.collect(), cx)
                 .expect("a staff");
@@ -581,7 +581,7 @@ fn no_bot_reads_starts_or_messages_a_thread_of_its() {
                 .clone();
             let members = [bots[0].clone(), muse].map(|bot| Member {
                 bot,
-                role: "Ground worker".into(),
+                role: "Everyday tasks".into(),
             });
             ws.staff_set(&bots[0], members.into(), cx)
         });

@@ -751,7 +751,7 @@ impl Workspace {
         let feed = Feed {
             id: uuid::Uuid::new_v4().to_string(),
             name: match name.trim() {
-                "" => "School".into(),
+                "" => "Calendar".into(),
                 n => n.chars().take(80).collect(),
             },
             deadlines,
@@ -785,11 +785,7 @@ impl Workspace {
                         return ws.feed_gone(&feed.id);
                     }
                     ws.feed_read(&feed.id, Ok(text));
-                    ws.bot_note(
-                        &bot,
-                        format!("Given the school calendar {}", feed.name),
-                        false,
-                    );
+                    ws.bot_note(&bot, format!("Given the calendar {}", feed.name), false);
                     ws.bot_set_school(&bot, cx, |s| s.feeds.push(feed));
                 });
                 told(ws, kept, cx);
@@ -917,7 +913,7 @@ impl Workspace {
     ) {
         let feeds = self.bot_school(&bot.id).unwrap_or_default().feeds;
         if feeds.is_empty() {
-            let none = "No school calendar is set up. The owner adds one in this bot's settings › Access › School.";
+            let none = "No calendar is set up. The owner adds one in this bot's settings › Access › Calendar feeds.";
             return tell(&reply, Err(none.into()));
         }
         let all = feeds.clone();

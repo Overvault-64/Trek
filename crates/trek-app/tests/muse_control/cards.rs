@@ -139,7 +139,7 @@ fn a_bot_held_with_the_staff_takes_no_message() {
         trek.update(cx, |ws, cx| {
             let members = bots.iter().map(|b| Member {
                 bot: b.clone(),
-                role: "Ground worker".into(),
+                role: "Everyday tasks".into(),
             });
             ws.staff_set(&bots[0], members.collect(), cx).unwrap();
             ws.staff_pause(true, cx);
