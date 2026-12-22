@@ -192,6 +192,7 @@ class ScreenShots(private val name: String, private val mode: String) {
         private fun ComposeContentTestRule.range(wire: String) {
             onNodeWithTag("range-$wire").performClick()
             repeat(6) { Thread.sleep(100); mainClock.advanceTimeBy(250) }
+            waitUntil(10_000) { onAllNodesWithText("Reading the trail", substring = true).fetchSemanticsNodes().isEmpty() }
         }
 
         private fun ComposeContentTestRule.foot() {
