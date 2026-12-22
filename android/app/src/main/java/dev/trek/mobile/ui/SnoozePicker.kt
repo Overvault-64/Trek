@@ -38,12 +38,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,11 +92,17 @@ fun SnoozePicker(row: HostThread, actions: ThreadActions, onDismiss: () -> Unit)
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val start = remember { Clock.tomorrowMorning() }
-    var date by remember { mutableStateOf(start.toLocalDate()) }
-    var time by remember { mutableStateOf(start.toLocalTime()) }
+    var day by rememberSaveable { mutableLongStateOf(start.toLocalDate().toEpochDay()) }
+    var second by rememberSaveable { mutableIntStateOf(start.toLocalTime().toSecondOfDay()) }
+    val date = LocalDate.ofEpochDay(day)
+    val time = LocalTime.ofSecondOfDay(second.toLong())
+    var closing by remember { mutableStateOf(false) }
     val at = date.atTime(time).atZone(ZoneId.systemDefault())
     val ready = at.isAfter(ZonedDateTime.now().plusMinutes(1))
     fun close(then: () -> Unit = {}) {
+        // Once: the sheet takes taps until it has slid away.
+        if (closing) return
+        closing = true
         then()
         scope.launch { sheet.hide(); onDismiss() }
     }
@@ -103,7 +113,7 @@ fun SnoozePicker(row: HostThread, actions: ThreadActions, onDismiss: () -> Unit)
                 row.thread.title, style = TrekType.subheadline, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 17.dp),
             )
-            DayAndTime(date, time, { date = it }, { time = it }, Modifier.padding(top = 24.dp))
+            DayAndTime(date, time, { day = it.toEpochDay() }, { second = it.toSecondOfDay() }, Modifier.padding(top = 24.dp))
             Text(
                 "It comes back to the inbox then, or sooner if it needs you.", style = TrekType.footnote, color = c.muted,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
@@ -153,7 +163,7 @@ private fun DayAndTime(date: LocalDate, time: LocalTime, onDate: (LocalDate) -> 
                 // The wheels hold months still to come: the year's own first is the calendar's.
                 fun show(m: YearMonth) = scope.launch { pages.scrollToPage(ChronoUnit.MONTHS.between(first, m).toInt().coerceIn(0, MONTHS - 1)) }
                 Wheel((1..12).map { YearMonth.of(2000, it).month.getDisplayName(TextStyle.FULL_STANDALONE, locale) }, month.monthValue - 1, Modifier.width(150.dp)) { show(month.withMonth(it + 1)) }
-                val years = (0 until MONTHS / 12).map { first.year + it }
+                val years = (first.year..first.plusMonths(MONTHS - 1L).year).toList()
                 Wheel(years.map { "$it" }, (month.year - first.year).coerceIn(years.indices), Modifier.width(90.dp)) { show(month.withYear(years[it])) }
             } else Column {
                 val starts = WeekFields.of(locale).firstDayOfWeek
@@ -254,8 +264,19 @@ private fun Wheel(items: List<String>, at: Int, modifier: Modifier = Modifier, s
             info.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2 - middle) }?.index ?: at
         }
     }
+    var picks by remember { mutableIntStateOf(0) }
     LaunchedEffect(list) {
-        snapshotFlow { list.isScrollInProgress to near }.distinctUntilChanged().collect { (moving, i) -> if (!moving && i != now) pick(i) }
+        snapshotFlow { list.isScrollInProgress to near }.distinctUntilChanged().collect { (moving, i) ->
+            if (!moving && i != now) {
+                pick(i)
+                picks++
+            }
+        }
+    }
+    // Back to what's set, where that isn't what it stopped on: a month gone by, say.
+    LaunchedEffect(at, picks) {
+        repeat(4) { withFrameNanos {} }
+        if (!list.isScrollInProgress && near != now) list.animateScrollToItem(now)
     }
     Box(modifier.height(Wheeled * 5).semantics { says?.let { contentDescription = "$it, ${items[at]}" } }, contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(Wheeled).clip(RoundedCornerShape(9.dp)).background(c.label.copy(alpha = 0.07f)))
