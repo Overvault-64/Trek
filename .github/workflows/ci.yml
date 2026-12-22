@@ -710,7 +710,7 @@ jobs:
           cache-hit: ${{ steps.setup.outputs.cache-hit }}
           save: ${{ needs.plan.outputs.save }}
 
-  # The Android app (android/): its unit tests and a debug build, when android/ or this workflow
+  # The Android app (android/): its unit tests, pictures of its screens and a debug build, when android/ or this workflow
   # changes, and on a full run. No secrets and no signing: a debug build only.
   android:
     name: Android (tests, debug build)
@@ -735,8 +735,17 @@ jobs:
       # against is fetched if it's missing.
       - name: Android SDK
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
-      - name: Unit tests
-        run: ./gradlew --no-daemon --console=plain testDebugUnitTest
+      # The unit tests, with every screen drawn from the demo, light and dark, as pictures.
+      - name: Unit tests and screen pictures
+        run: ./gradlew --no-daemon --console=plain recordRoborazziDebug
+      - name: Upload the screen pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-screens
+          path: android/app/build/outputs/roborazzi/*.png
+          if-no-files-found: warn
+          retention-days: 14
       - name: Debug build
         run: ./gradlew --no-daemon --console=plain assembleDebug
 
