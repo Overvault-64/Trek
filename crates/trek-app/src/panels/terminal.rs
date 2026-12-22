@@ -1945,6 +1945,38 @@ mod tests {
         }
     }
 
+    /// Made narrower with a wide character across the new edge, then written over there.
+    #[test]
+    fn a_wide_character_cut_by_a_narrower_terminal_can_be_written_over() {
+        let line = "x".repeat(60);
+        for (then, shown) in [
+            (format!("\x1b[A\r{line}"), line.as_str()),
+            ("\x1b[A\r\x1b[K".into(), ""),
+            ("\x1b[2J".into(), ""),
+        ] {
+            let screen = new_screen(24, 80, 1000);
+            let mut screen = screen.lock().unwrap();
+            screen.process(format!("{}日 done\r\n$ ", "x".repeat(59)).as_bytes());
+            screen.screen_mut().set_size(24, 60);
+            screen.process(then.as_bytes());
+            let rows: Vec<String> = screen.screen().rows(0, 60).collect();
+            assert_eq!(rows[0], shown, "after {then:?}");
+        }
+    }
+
+    /// The window waits for the screen while output is put on it.
+    #[test]
+    fn the_largest_counts_dont_hold_the_screen() {
+        let screen = new_screen(24, 80, 1000);
+        let mut screen = screen.lock().unwrap();
+        let start = std::time::Instant::now();
+        for what in "@PXLMSTABCDEFG".chars() {
+            screen.process(format!("one\r\ntwo\x1b[A\r\x1b[65535{what}").as_bytes());
+        }
+        // Milliseconds; one of them took seconds.
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
+    }
+
     /// Two copies of one CLI: the profile puts the old one first (as `brew shellenv` does), and
     /// Trek runs the other. A sign-in with the old one can fail on a config the new one wrote.
     #[cfg(unix)]
