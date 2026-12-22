@@ -2397,13 +2397,17 @@ impl Sidebar {
                             .ghost(!in_settings)
                             .small(true)
                             .selected(in_settings)
-                            .tooltip(crate::keys::shared("Settings (⌘,)"))
+                            .tooltip(crate::keys::shared(&trek_i18n::t!("settings-open-tooltip")))
                             .child(
                                 Icon::new(IconName::Settings)
                                     .small()
                                     .text_color(theme.muted_foreground),
                             )
-                            .child(div().text_size(to_rems(text::META)).child("Settings"))
+                            .child(
+                                div()
+                                    .text_size(to_rems(text::META))
+                                    .child(trek_i18n::t!("settings-title")),
+                            )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.workspace.update(cx, |ws, cx| {
                                     ws.navigate(Route::Settings(SettingsPage::General), cx)

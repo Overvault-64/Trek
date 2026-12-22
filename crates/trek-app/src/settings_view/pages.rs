@@ -23,6 +23,7 @@ use trek_core::settings::{
     Channel, FollowUp, NotifyMode, OnUsageLimit, OpenLinks, RunIn, Settings, ThemeChoice, secrets,
 };
 use trek_core::{AgentId, Effort, HandHolding};
+use trek_i18n::t;
 
 impl SettingsView {
     /// The sites the user allowed every page an agent writes ("Always allow" on a page's card,
@@ -57,13 +58,13 @@ impl SettingsView {
                         Button::new(SharedString::from(format!("artifact-site-remove-{i}")))
                             .small()
                             .outline()
-                            .label("Remove")
+                            .label(t!("settings-remove"))
                             .on_click(move |_, window, cx| forget(gone.clone(), window, cx)),
                     )
             }));
         Some(Self::row_with(
-            "Sites pages may load from",
-            "You chose Always allow for these on a page's card. Every page an agent writes may load from them without asking.",
+            t!("settings-general-artifact-sites"),
+            t!("settings-general-artifact-sites-note"),
             Some(list.into_any_element()),
             div(),
             cx,
@@ -146,11 +147,71 @@ pub(super) const LEGAL: &str = concat!(
     "shown only to identify which agent a thread uses."
 );
 
-fn effort_label(e: Effort) -> &'static str {
-    e.label()
+fn effort_label(e: Effort) -> String {
+    match e {
+        Effort::Off => t!("effort-off"),
+        Effort::Minimal => t!("effort-minimal"),
+        Effort::Low => t!("effort-low"),
+        Effort::Medium => t!("effort-medium"),
+        Effort::High => t!("effort-high"),
+        Effort::XHigh => t!("effort-xhigh"),
+        Effort::Max => t!("effort-max"),
+    }
 }
 
 impl SettingsView {
+    /// General's first row: the language Trek's words are in. Same as system, or each language in
+    /// its own name. Shown once there's a language besides English to choose.
+    fn language_row(&self, s: &Settings, cx: &App) -> Option<AnyElement> {
+        if !crate::i18n::offered() {
+            return None;
+        }
+        let listed = crate::i18n::listed();
+        let chosen = s
+            .general
+            .language
+            .as_deref()
+            .and_then(crate::i18n::by_code)
+            .filter(|l| listed.contains(l));
+        let system = crate::i18n::from_system(crate::i18n::system_languages());
+        let mut options: Vec<(Option<String>, String)> = vec![(
+            None,
+            t!(
+                "settings-general-language-system-is",
+                language = system.name
+            ),
+        )];
+        options.extend(
+            listed
+                .iter()
+                .map(|l| (Some(l.code.to_string()), l.name.to_string())),
+        );
+        let w = self.workspace.clone();
+        let control = picker(
+            "language",
+            None,
+            match chosen {
+                Some(l) => l.name.to_string(),
+                None => t!("settings-general-language-system"),
+            },
+            options,
+            Some(chosen.map(|l| l.code.to_string())),
+            move |choice: Option<String>, cx| {
+                w.update(cx, |ws, cx| {
+                    ws.settings.general.language = choice;
+                    ws.save_settings(cx);
+                })
+            },
+            cx,
+        );
+        Some(Self::row(
+            t!("settings-general-language"),
+            t!("settings-general-language-note"),
+            control,
+            cx,
+        ))
+    }
+
     /// The Usage card's providers: automatic, or up to three picked (a fourth is offered
     /// disabled until one is unchecked).
     fn usage_shown_picker(&self, cx: &App) -> AnyElement {
@@ -163,9 +224,9 @@ impl SettingsView {
             .collect::<Vec<_>>()
             .join(", ");
         let label = match (ws.usage_picked(), names.is_empty()) {
-            (false, true) => "Automatic".to_string(),
-            (false, false) => format!("Automatic · {names}"),
-            (true, true) => "None".to_string(),
+            (false, true) => t!("settings-general-usage-automatic"),
+            (false, false) => t!("settings-general-usage-automatic-with", names = &names),
+            (true, true) => t!("settings-general-usage-none"),
             (true, false) => names,
         };
         let workspace = self.workspace.clone();
@@ -200,12 +261,12 @@ impl SettingsView {
                     .max_h(px(360.))
                     .scrollable(true)
                     .label(if full {
-                        "Up to 3 at a time — uncheck one first"
+                        t!("settings-general-usage-up-to-three-full")
                     } else {
-                        "Up to 3 at a time"
+                        t!("settings-general-usage-up-to-three")
                     })
                     .item(
-                        PopupMenuItem::new("Automatic")
+                        PopupMenuItem::new(t!("settings-general-usage-automatic"))
                             .checked(!ws.usage_picked())
                             .on_click(move |_, _, cx| {
                                 w.update(cx, |ws, cx| ws.show_usage_automatically(cx))
@@ -238,25 +299,27 @@ impl SettingsView {
         let size = format!("{} MB", crate::dictate::megabytes(model.bytes, false));
         let downloading = crate::dictate::getting_ready();
         let description = match downloading {
-            Some(progress) => format!(
-                "Speech turns into text on this PC with {}. Its speech model is downloading: {}.",
-                model.name,
-                progress.said()
+            Some(progress) => t!(
+                "settings-general-dictation-downloading-note",
+                model = model.name,
+                progress = progress.said()
             ),
-            None if model.on_disk => format!(
-                "Speech turns into text on this PC with {}, so what you say stays on it. Its speech model takes {size}; removed, it downloads again the next time you click the mic.",
-                model.name
+            None if model.on_disk => t!(
+                "settings-general-dictation-on-disk-note",
+                model = model.name,
+                size = &size
             ),
-            None => format!(
-                "Speech turns into text on this PC with {}, so what you say stays on it. Its speech model ({size}) downloads the first time you click the mic.",
-                model.name
+            None => t!(
+                "settings-general-dictation-not-downloaded-note",
+                model = model.name,
+                size = &size
             ),
         };
         let control = if model.on_disk && downloading.is_none() {
             Button::new("dictation-model-remove")
                 .small()
                 .outline()
-                .label("Remove")
+                .label(t!("settings-remove"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Err(message) = crate::dictate::remove_model() {
                         this.workspace.update(cx, |_, cx| {
@@ -275,13 +338,18 @@ impl SettingsView {
                 .text_size(to_rems(text::META))
                 .text_color(cx.theme().muted_foreground)
                 .child(if downloading.is_some() {
-                    "Downloading"
+                    t!("settings-general-dictation-downloading")
                 } else {
-                    "Not downloaded"
+                    t!("settings-general-dictation-not-downloaded")
                 })
                 .into_any_element()
         };
-        Some(Self::row("Dictation", description, control, cx))
+        Some(Self::row(
+            t!("settings-general-dictation"),
+            description,
+            control,
+            cx,
+        ))
     }
 
     /// General › Composer: the predicted next message. What it does, which model on this
@@ -289,7 +357,6 @@ impl SettingsView {
     fn prediction_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         use crate::workspace::predicting::Source;
         let ws = self.workspace.read(cx);
-        let here = crate::words::words().this_computer;
         // What the switch is about, on or off. Its words name it, and turning it on is a yes to
         // that alone (`Workspace::set_predictions`).
         let source = ws.prediction_offer();
@@ -301,19 +368,19 @@ impl SettingsView {
         } else {
             "Ctrl+→".to_string()
         };
-        let what = format!(
-            "Grey text in the prompt guesses what you'll write next, from the thread's last few messages. Tab takes it, {word} takes a word, Esc puts it away."
-        );
+        let what = t!("settings-general-predict-what", word = &word);
         let whose = match &source {
-            Some(Source::OnDevice) => format!(
-                "Apple's on-device model writes it, so nothing leaves {here} and it costs nothing."
-            ),
+            Some(Source::OnDevice) => t!("settings-general-predict-on-device"),
             Some(Source::Local {
                 name,
                 model,
                 here: true,
                 ..
-            }) => format!("{model} writes it, served by {name} on {here}, so nothing leaves it."),
+            }) => t!(
+                "settings-general-predict-local",
+                model = model,
+                server = name
+            ),
             // A server somewhere else: the words say where the text goes, by its address.
             Some(Source::Local {
                 name, model, url, ..
@@ -322,13 +389,16 @@ impl SettingsView {
                     .as_ref()
                     .and_then(Source::elsewhere)
                     .unwrap_or_else(|| url.clone());
-                format!(
-                    "{model} writes it, served by {name} at {at}. That isn't {here}: with this on, the thread's last few messages and what you type are sent to {at}."
+                t!(
+                    "settings-general-predict-remote",
+                    model = model,
+                    server = name,
+                    at = &at
                 )
             }
-            None => format!(
-                "Only a model on {here} writes it, and none can yet. {}",
-                ws.predictions_off_because().unwrap_or_default()
+            None => t!(
+                "settings-general-predict-none",
+                why = ws.predictions_off_because().unwrap_or_default()
             ),
         };
         // Several models to write it: which one, beside the switch.
@@ -366,7 +436,7 @@ impl SettingsView {
             .disabled(source.is_none())
             .on_click(move |on: &bool, _, cx| w.update(cx, |ws, cx| ws.set_predictions(*on, cx)));
         Self::row(
-            "Predict my next message",
+            t!("settings-general-predict"),
             format!("{what} {whose}"),
             h_flex().gap_2().children(model_picker).child(switch),
             cx,
@@ -391,7 +461,7 @@ impl SettingsView {
                     .find(|i| crate::composer::same_model(m, &i.id))
             })
             .map(|m| m.name.clone())
-            .unwrap_or_else(|| "Agent's default".into());
+            .unwrap_or_else(|| t!("settings-general-model-default"));
         let efforts: Vec<Effort> = {
             let info = model_id
                 .as_ref()
@@ -437,7 +507,7 @@ impl SettingsView {
         );
         let w = self.workspace.clone();
         let mut model_options: Vec<(Option<String>, String)> =
-            vec![(None, "Agent's default".into())];
+            vec![(None, t!("settings-general-model-default"))];
         model_options.extend(models.iter().map(|m| (Some(m.id.clone()), m.name.clone())));
         let model_picker = picker(
             "def-model",
@@ -461,10 +531,7 @@ impl SettingsView {
             "def-effort",
             None,
             effort_label(s.general.default_effort),
-            efforts
-                .iter()
-                .map(|e| (*e, effort_label(*e).to_string()))
-                .collect(),
+            efforts.iter().map(|e| (*e, effort_label(*e))).collect(),
             Some(s.general.default_effort),
             move |e: Effort, cx| {
                 w.update(cx, |ws, cx| {
@@ -478,68 +545,77 @@ impl SettingsView {
             cx,
         );
 
+        let language_row = self.language_row(s, cx);
+
         vec![
             ui::group(
-                vec![
-                    Self::row(
-                        "Agent",
-                        "New threads start with this agent. Any installed agent is one click away in the composer.",
-                        agent_picker,
-                        cx,
-                    ),
-                    Self::row(
-                        "Model",
-                        "Leave on the agent's default to follow whatever it recommends.",
-                        model_picker,
-                        cx,
-                    ),
-                    Self::row(
-                        "Reasoning effort",
-                        "Higher effort thinks longer before answering and uses more of your plan.",
-                        effort_picker,
-                        cx,
-                    ),
-                    Self::row(
-                        "Ask agents for a recap",
-                        "An agent that changed things starts its last answer with what's done, what's still to do and what it found. Sessions that start from now on are asked.",
-                        self.switch("ask-recap", s.general.ask_recap, |s, v| {
-                            s.general.ask_recap = v
-                        }),
-                        cx,
-                    ),
-                    Self::row(
-                        "Interactive artifacts",
-                        "Agents may answer with live HTML (a 3D model, a simulation, a tabbed report), run in a sandboxed web view in the answer. A page loads libraries from cdnjs and Google Fonts; before it loads from any other site, its card asks you. Off, agents aren't told and such blocks show as code. Sessions that start from now on follow it.",
-                        self.switch(
-                            "interactive-artifacts",
-                            s.general.interactive_artifacts,
-                            |s, v| s.general.interactive_artifacts = v,
+                language_row
+                    .into_iter()
+                    .chain(vec![
+                        Self::row(
+                            t!("settings-general-agent"),
+                            t!("settings-general-agent-note"),
+                            agent_picker,
+                            cx,
                         ),
-                        cx,
-                    ),
-                ]
-                .into_iter()
-                .chain(self.artifact_sites(s, cx))
-                .collect(),
+                        Self::row(
+                            t!("settings-general-model"),
+                            t!("settings-general-model-note"),
+                            model_picker,
+                            cx,
+                        ),
+                        Self::row(
+                            t!("settings-general-effort"),
+                            t!("settings-general-effort-note"),
+                            effort_picker,
+                            cx,
+                        ),
+                        Self::row(
+                            t!("settings-general-recap"),
+                            t!("settings-general-recap-note"),
+                            self.switch("ask-recap", s.general.ask_recap, |s, v| {
+                                s.general.ask_recap = v
+                            }),
+                            cx,
+                        ),
+                        Self::row(
+                            t!("settings-general-artifacts"),
+                            t!("settings-general-artifacts-note"),
+                            self.switch(
+                                "interactive-artifacts",
+                                s.general.interactive_artifacts,
+                                |s, v| s.general.interactive_artifacts = v,
+                            ),
+                            cx,
+                        ),
+                    ])
+                    .chain(self.artifact_sites(s, cx))
+                    .collect(),
                 cx,
             ),
-            Self::heading("Composer", cx),
+            Self::heading(&t!("settings-general-composer"), cx),
             ui::group(
                 vec![
                     Self::row(
-                        "Send with",
-                        crate::keys::shared(if s.general.send_with_cmd_enter {
-                            "↩ adds a new line; ⌘↩ sends." // keys::shared
+                        t!("settings-general-send-with"),
+                        crate::keys::shared(&if s.general.send_with_cmd_enter {
+                            t!("settings-general-send-with-command") // keys::shared
                         } else {
-                            "↩ sends; ⇧↩ adds a new line." // keys::shared
+                            t!("settings-general-send-with-return") // keys::shared
                         }),
                         ui::segmented(
                             "send-key",
                             // Windows has no Command key: its second key is Ctrl.
                             if crate::keys::is_mac() {
-                                vec![(false, "↩ Return"), (true, "⌘↩ Command-Return")] // keys::is_mac picks this branch
+                                vec![
+                                    (false, t!("settings-general-send-return")), // keys::is_mac picks this branch
+                                    (true, t!("settings-general-send-command")), // keys::is_mac picks this branch
+                                ]
                             } else {
-                                vec![(false, "Enter"), (true, "Ctrl+Enter")]
+                                vec![
+                                    (false, t!("settings-general-send-enter")),
+                                    (true, t!("settings-general-send-ctrl-enter")),
+                                ]
                             },
                             s.general.send_with_cmd_enter,
                             self.setter(|s, v| s.general.send_with_cmd_enter = v),
@@ -548,13 +624,14 @@ impl SettingsView {
                         cx,
                     ),
                     Self::row(
-                        "Messages sent while an agent works",
-                        crate::keys::shared(
-                            "Steer slips your message in at the agent's next step. Queue holds it until the turn ends. ⌥↩ sends a message the other way.", // keys::shared
-                        ),
+                        t!("settings-general-follow-up"),
+                        crate::keys::shared(&t!("settings-general-follow-up-note")),
                         ui::segmented(
                             "follow-up",
-                            vec![(FollowUp::Steer, "Steer"), (FollowUp::Queue, "Queue")],
+                            vec![
+                                (FollowUp::Steer, t!("settings-general-steer")),
+                                (FollowUp::Queue, t!("settings-general-queue")),
+                            ],
                             s.general.follow_up,
                             self.setter(|s, v| s.general.follow_up = v),
                             cx,
@@ -563,16 +640,16 @@ impl SettingsView {
                     ),
                     self.prediction_row(cx),
                     Self::row(
-                        "Compact Claude's context at",
-                        "Claude models summarize the conversation when it nears this many tokens, on 1M-context models too. Off leaves it to the agent, and a window you set in Claude Code yourself wins. New sessions use it.",
+                        t!("settings-general-compact"),
+                        t!("settings-general-compact-note"),
                         ui::segmented(
                             "compact-claude-at",
                             vec![
-                                (0u64, "Off"),
-                                (200_000, "200K"),
-                                (400_000, "400K"),
-                                (600_000, "600K"),
-                                (800_000, "800K"),
+                                (0u64, t!("settings-off")),
+                                (200_000, "200K".into()),
+                                (400_000, "400K".into()),
+                                (600_000, "600K".into()),
+                                (800_000, "800K".into()),
                             ],
                             s.general.compact_claude_at,
                             self.setter(|s, v| s.general.compact_claude_at = v),
@@ -581,20 +658,22 @@ impl SettingsView {
                         cx,
                     ),
                     Self::row(
-                        "When a usage limit is reached",
+                        t!("settings-general-usage-limit"),
                         match s.general.on_usage_limit {
-                            OnUsageLimit::Ask => {
-                                "The thread pauses, and a bar above the prompt offers to resume it when the limit resets."
-                            }
-                            OnUsageLimit::Resume => {
-                                "The thread pauses, then carries on by itself a minute after the limit resets."
-                            }
+                            OnUsageLimit::Ask => t!("settings-general-usage-limit-ask"),
+                            OnUsageLimit::Resume => t!("settings-general-usage-limit-resume"),
                         },
                         ui::segmented(
                             "on-usage-limit",
                             vec![
-                                (OnUsageLimit::Ask, "Ask"),
-                                (OnUsageLimit::Resume, "Resume automatically at reset"),
+                                (
+                                    OnUsageLimit::Ask,
+                                    t!("settings-general-usage-limit-ask-option"),
+                                ),
+                                (
+                                    OnUsageLimit::Resume,
+                                    t!("settings-general-usage-limit-resume-option"),
+                                ),
                             ],
                             s.general.on_usage_limit,
                             self.setter(|s, v| s.general.on_usage_limit = v),
@@ -603,8 +682,8 @@ impl SettingsView {
                         cx,
                     ),
                     Self::row(
-                        "Wrap up before a usage limit",
-                        "When a working agent's limit is nearly used up, Trek asks it to finish the edit in hand and say what's left, so it isn't cut off mid-edit. The thread then pauses until the reset. For agents that report their usage: Claude Code, Codex and Devin.",
+                        t!("settings-general-wrap-up"),
+                        t!("settings-general-wrap-up-note"),
                         self.switch(
                             "wrap-up-near-limit",
                             s.general.wrap_up_near_limit,
@@ -613,8 +692,8 @@ impl SettingsView {
                         cx,
                     ),
                     Self::row(
-                        "Resume interrupted threads at launch",
-                        "When Trek closes or crashes mid-turn, the next launch offers those threads back. On, they resume by themselves. A thread waiting on your answer stays waiting, and a thread you stopped stays stopped.",
+                        t!("settings-general-resume"),
+                        t!("settings-general-resume-note"),
                         self.switch(
                             "resume-interrupted",
                             s.general.resume_interrupted,
@@ -623,8 +702,8 @@ impl SettingsView {
                         cx,
                     ),
                     Self::row(
-                        "Message when resuming",
-                        "What a resumed thread is sent. Resume on a thread also lets you edit it first.",
+                        t!("settings-general-resume-message"),
+                        t!("settings-general-resume-message-note"),
                         div().w(px(220.)).child(
                             Input::new(&self.resume_message)
                                 .id("resume-message")
@@ -633,8 +712,8 @@ impl SettingsView {
                         cx,
                     ),
                     Self::row(
-                        "Usage card shows",
-                        "The providers the sidebar's Usage card shows, up to three at a time. Automatic shows the first three with usage to show. The card's … button picks them too.",
+                        t!("settings-general-usage-card"),
+                        t!("settings-general-usage-card-note"),
                         self.usage_shown_picker(cx),
                         cx,
                     ),
@@ -644,23 +723,28 @@ impl SettingsView {
                 .collect(),
                 cx,
             ),
-            Self::heading("Inbox", cx),
+            Self::heading(&t!("settings-general-inbox"), cx),
             ui::group(
                 vec![
                     Self::row(
-                        "Name threads automatically",
-                        "After the first answer, a small fast model writes a short title through your Claude Code login. Off, the title is the start of your first message.",
+                        t!("settings-general-auto-title"),
+                        t!("settings-general-auto-title-note"),
                         self.switch("auto-title", s.general.auto_title, |s, v| {
                             s.general.auto_title = v
                         }),
                         cx,
                     ),
                     Self::row(
-                        "Settle finished threads",
-                        "Read threads leave the inbox after this long. Threads waiting on you never settle on their own.",
+                        t!("settings-general-settle"),
+                        t!("settings-general-settle-note"),
                         ui::segmented(
                             "auto-settle",
-                            vec![(0, "Never"), (1, "1 day"), (3, "3 days"), (7, "1 week")],
+                            vec![
+                                (0, t!("settings-general-settle-never")),
+                                (1, t!("settings-general-settle-days", days = 1)),
+                                (3, t!("settings-general-settle-days", days = 3)),
+                                (7, t!("settings-general-settle-week")),
+                            ],
                             s.inbox.auto_settle_days,
                             self.setter(|s, v| s.inbox.auto_settle_days = v),
                             cx,
@@ -668,8 +752,8 @@ impl SettingsView {
                         cx,
                     ),
                     Self::row(
-                        "Settle threads when their work is merged",
-                        "A thread that committed on a branch settles once that branch is merged into the default branch, here or on origin, or when you merge its worktree from the Git tool.",
+                        t!("settings-general-settle-on-merge"),
+                        t!("settings-general-settle-on-merge-note"),
                         self.switch("settle-on-merge", s.inbox.auto_settle_on_merge, |s, v| {
                             s.inbox.auto_settle_on_merge = v
                         }),
@@ -678,27 +762,33 @@ impl SettingsView {
                 ],
                 cx,
             ),
-            Self::heading("Terminal", cx),
+            Self::heading(&t!("settings-general-terminal"), cx),
             ui::group(
                 vec![Self::row(
-                    "Open links in",
+                    t!("settings-general-open-links"),
                     match s.terminal.open_links {
-                        OpenLinks::Ask => crate::keys::shared(
-                            "⌘-click a link in a terminal to open it. The first one asks where.", // keys::shared
-                        ),
-                        OpenLinks::BuiltIn => crate::keys::shared(
-                            "⌘-click a link in a terminal to open it in the Browser tool beside the chat.", // keys::shared
-                        ),
-                        OpenLinks::Default => crate::keys::shared(
-                            "⌘-click a link in a terminal to open it in your default browser.", // keys::shared
-                        ),
+                        OpenLinks::Ask => {
+                            crate::keys::shared(&t!("settings-general-open-links-ask"))
+                        }
+                        OpenLinks::BuiltIn => {
+                            crate::keys::shared(&t!("settings-general-open-links-built-in"))
+                        }
+                        OpenLinks::Default => {
+                            crate::keys::shared(&t!("settings-general-open-links-default"))
+                        }
                     },
                     ui::segmented(
                         "terminal-open-links",
                         vec![
-                            (OpenLinks::Ask, "Ask"),
-                            (OpenLinks::BuiltIn, "Built-in browser"),
-                            (OpenLinks::Default, "Default browser"),
+                            (OpenLinks::Ask, t!("settings-general-open-links-ask-option")),
+                            (
+                                OpenLinks::BuiltIn,
+                                t!("settings-general-open-links-built-in-option"),
+                            ),
+                            (
+                                OpenLinks::Default,
+                                t!("settings-general-open-links-default-option"),
+                            ),
                         ],
                         s.terminal.open_links,
                         self.setter(|s, v| s.terminal.open_links = v),
@@ -708,12 +798,12 @@ impl SettingsView {
                 )],
                 cx,
             ),
-            Self::heading("System", cx),
+            Self::heading(&t!("settings-general-system"), cx),
             ui::group(
                 [
                     Some(Self::row(
-                        crate::words::words().keep_awake_label,
-                        "Stops idle sleep until every running turn has finished. The display can still sleep.",
+                        t!("settings-general-keep-awake"),
+                        t!("settings-general-keep-awake-note"),
                         self.switch(
                             "prevent-sleep",
                             s.general.prevent_sleep_while_running,
@@ -723,17 +813,15 @@ impl SettingsView {
                     )),
                     // Where closing the window would end Trek: stay in the tray instead, which
                     // needs the tray icon to come back through.
-                    crate::words::words().stay_in_tray.map(|(label, note)| {
+                    crate::words::words().stay_in_tray.map(|_| {
+                        let note = t!("settings-general-stay-in-tray-note");
                         let note = if s.notifications.menu_bar_icon {
-                            note.to_string()
+                            note
                         } else {
-                            format!(
-                                "{note} It needs the {} on, in Notifications.",
-                                crate::words::words().tray_label.to_lowercase()
-                            )
+                            format!("{note} {}", t!("settings-general-stay-in-tray-needs-icon"))
                         };
                         Self::row(
-                            label,
+                            t!("settings-general-stay-in-tray"),
                             note,
                             self.switch("stay-in-tray", s.general.stay_in_tray, |s, v| {
                                 s.general.stay_in_tray = v
@@ -742,25 +830,26 @@ impl SettingsView {
                         )
                     }),
                     Some(Self::row(
-                        "Setup",
-                        "Your agents, keys, permissions and phone, in any order. Nothing is reset.",
+                        t!("settings-general-setup"),
+                        t!("settings-general-setup-note"),
                         Button::new("show-setup")
                             .small()
                             .outline()
-                            .label("Go through setup again")
+                            .label(t!("settings-general-setup-again"))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.workspace
-                                    .update(cx, |ws, cx| ws.open_settings(SettingsPage::GetSetUp, cx))
+                                this.workspace.update(cx, |ws, cx| {
+                                    ws.open_settings(SettingsPage::GetSetUp, cx)
+                                })
                             })),
                         cx,
                     )),
                     Some(Self::row(
-                        "Delete all Trek data",
-                        "Threads, settings, notes, keys, pairings, logs and everything else Trek keeps on this computer, then Trek quits. Your projects and their files stay. It lists what goes and what stays before anything is deleted.",
+                        t!("settings-general-delete-all"),
+                        t!("settings-general-delete-all-note"),
                         Button::new("delete-all-data")
                             .small()
                             .outline()
-                            .label("Delete all Trek data…")
+                            .label(t!("settings-general-delete-all-button"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 crate::wipe::confirm(this.workspace.clone(), window, cx)
                             })),

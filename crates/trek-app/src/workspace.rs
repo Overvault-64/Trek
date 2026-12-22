@@ -115,6 +115,7 @@ use trek_core::store::{
 };
 use trek_core::transcript::Transcript;
 use trek_core::{AgentId, Effort, HandHolding, RunState, ThreadSource};
+use trek_i18n::t;
 
 /// The project filter that keeps the threads without a project.
 pub const NO_PROJECT: &str = "";
@@ -243,6 +244,33 @@ impl SettingsPage {
             SettingsPage::Updates => "Updates",
             SettingsPage::Privacy => "Privacy",
             SettingsPage::About => "About",
+        }
+    }
+
+    /// The page's name as Settings shows it, in the user's language. `label` is its English name,
+    /// which links (`settings/<name>`), ids and tests know it by.
+    pub fn title(self) -> String {
+        match self {
+            SettingsPage::Project => t!("settings-page-project"),
+            SettingsPage::GetSetUp => t!("settings-page-get-set-up"),
+            SettingsPage::General => t!("settings-page-general"),
+            SettingsPage::Appearance => t!("settings-page-appearance"),
+            SettingsPage::Notifications => t!("settings-page-notifications"),
+            SettingsPage::Shortcuts => t!("settings-page-shortcuts"),
+            SettingsPage::Snapshots => t!("settings-page-snapshots"),
+            SettingsPage::Plugins => t!("settings-page-plugins"),
+            SettingsPage::Agents => t!("settings-page-agents"),
+            SettingsPage::Models => t!("settings-page-models"),
+            SettingsPage::Permissions => t!("settings-page-permissions"),
+            SettingsPage::Skills => t!("settings-page-skills"),
+            SettingsPage::Connections => t!("settings-page-connections"),
+            SettingsPage::Tools => t!("settings-page-tools"),
+            SettingsPage::Passwords => t!("settings-page-passwords"),
+            SettingsPage::Mobile => t!("settings-page-mobile"),
+            SettingsPage::Import => t!("settings-page-import"),
+            SettingsPage::Updates => t!("settings-page-updates"),
+            SettingsPage::Privacy => t!("settings-page-privacy"),
+            SettingsPage::About => t!("settings-page-about"),
         }
     }
 }

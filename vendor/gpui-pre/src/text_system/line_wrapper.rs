@@ -71,8 +71,14 @@ impl LineWrapper {
                                 last_candidate_width = width;
                             }
                         } else {
-                            // CJK may not be space separated, e.g.: `Hello world你好世界`
-                            if c != ' ' && first_non_whitespace_ix.is_some() {
+                            // CJK may not be space separated, e.g.: `Hello world你好世界`.
+                            // Chinese and Japanese line breaking: a closing mark (`。`, `、`, `）`)
+                            // never starts a line, and an opening one (`「`, `（`) never ends one.
+                            if c != ' '
+                                && first_non_whitespace_ix.is_some()
+                                && !Self::never_starts_a_line(c)
+                                && !Self::never_ends_a_line(prev_c)
+                            {
                                 last_candidate_ix = ix;
                                 last_candidate_width = width;
                             }
@@ -382,7 +388,11 @@ impl LineWrapper {
                     last_candidate_ix = ix;
                     last_candidate_width = width;
                 }
-            } else if c != ' ' && first_non_whitespace_ix.is_some() {
+            } else if c != ' '
+                && first_non_whitespace_ix.is_some()
+                && !Self::never_starts_a_line(c)
+                && !Self::never_ends_a_line(prev_c)
+            {
                 last_candidate_ix = ix;
                 last_candidate_width = width;
             }
@@ -445,6 +455,69 @@ impl LineWrapper {
         (text, Cow::Borrowed(runs))
     }
 
+    /// Chinese and Japanese marks that never start a line: closing punctuation,
+    /// iteration marks and the long-vowel mark.
+    pub(crate) fn never_starts_a_line(c: char) -> bool {
+        matches!(
+            c,
+            '。' | '、'
+                | '，'
+                | '．'
+                | '：'
+                | '；'
+                | '！'
+                | '？'
+                | '）'
+                | '」'
+                | '』'
+                | '】'
+                | '〕'
+                | '〉'
+                | '》'
+                | '〙'
+                | '〗'
+                | '］'
+                | '｝'
+                | '〟'
+                | '・'
+                | '･'
+                | '｡'
+                | '､'
+                | '｣'
+                | 'ー'
+                | '々'
+                | 'ゝ'
+                | 'ゞ'
+                | 'ヽ'
+                | 'ヾ'
+                | '〜'
+                | '～'
+                | '…'
+                | '‥'
+        )
+    }
+
+    /// Chinese and Japanese opening marks, which never end a line.
+    pub(crate) fn never_ends_a_line(c: char) -> bool {
+        matches!(
+            c,
+            '（' | '「'
+                | '『'
+                | '【'
+                | '〔'
+                | '〈'
+                | '《'
+                | '〘'
+                | '〖'
+                | '［'
+                | '｛'
+                | '〝'
+                | '｢'
+                | '“'
+                | '‘'
+        )
+    }
+
     /// Any character in this list should be treated as a word character,
     /// meaning it can be part of a word that should not be wrapped.
     pub(crate) fn is_word_char(c: char) -> bool {
@@ -470,6 +543,13 @@ impl LineWrapper {
 
         // Bengali (https://en.wikipedia.org/wiki/Bengali_(Unicode_block))
         matches!(c, '\u{0980}'..='\u{09FF}') ||
+        // Devanagari, for Hindi, Marathi, etc. Its vowel signs combine with the letter
+        // before them, so a break inside a word would split a syllable.
+        // https://en.wikipedia.org/wiki/Devanagari_(Unicode_block)
+        matches!(c, '\u{0900}'..='\u{097F}') ||
+        // Hangul. Korean puts spaces between words and breaks lines at them.
+        // https://en.wikipedia.org/wiki/Hangul_Syllables
+        matches!(c, '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}') ||
 
         // Some other known special characters that should be treated as word characters,
         // e.g. `a-b`, `var_name`, `I'm`/`won’t`, '@mention`, `#hashtag`, `100%`, `3.1415`,
@@ -1122,6 +1202,31 @@ mod tests {
     }
 
     #[test]
+    fn test_wrap_line_keeps_cjk_marks_with_their_text() {
+        let mut wrapper = build_wrapper();
+        let wraps = |wrapper: &mut LineWrapper, text: &str, chars: f32| {
+            let width = wrapper.width_for_char('あ') * chars + px(0.5);
+            let starts = wrapper
+                .wrap_line(&[LineFragment::text(text)], width)
+                .map(|boundary| text[boundary.ix..].chars().next().unwrap())
+                .collect::<Vec<_>>();
+            starts
+        };
+
+        // Without the rule, `。` would start the second line.
+        let starts = wraps(&mut wrapper, "ああああ。い", 4.);
+        assert!(!starts.contains(&'。'), "{starts:?}");
+        let starts = wraps(&mut wrapper, "あああ、いいい", 3.);
+        assert!(!starts.contains(&'、'), "{starts:?}");
+        // An opening bracket moves to the next line with what it opens.
+        let starts = wraps(&mut wrapper, "あああ「いい」", 4.);
+        assert!(!starts.contains(&'い'), "{starts:?}");
+        assert!(starts.contains(&'「'), "{starts:?}");
+        // Plain CJK still breaks between any two characters.
+        assert_eq!(wraps(&mut wrapper, "あいうえおか", 3.), vec!['え']);
+    }
+
+    #[test]
     fn test_is_word_char() {
         #[track_caller]
         fn assert_word(word: &str) {
@@ -1190,7 +1295,9 @@ mod tests {
 
         // non-word characters
         assert_not_word("你好");
-        assert_not_word("안녕하세요");
+        // Hindi and Korean
+        assert_word("हिन्दी");
+        assert_word("안녕하세요");
         assert_not_word("こんにちは");
         assert_not_word("😀😁😂");
         assert_not_word("()[]{}<>");
