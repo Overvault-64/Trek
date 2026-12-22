@@ -221,7 +221,7 @@ private fun Field(typed: String, onTyped: (String) -> Unit, prompt: String, modi
             .background(if (c.dark) Color(0xFF1C1C1E) else Color(0xFFEEEEEF)).padding(start = 13.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Symbol(R.drawable.ic_magnifyingglass, 15f, c.label)
+        Symbol(R.drawable.ic_magnifyingglass, 16f, c.label)
         Box(Modifier.weight(1f)) {
             if (typed.isEmpty()) Text(prompt, style = TrekType.body, color = c.sectionName, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
@@ -242,12 +242,12 @@ private fun Field(typed: String, onTyped: (String) -> Unit, prompt: String, modi
 private fun NoResults(query: String, modifier: Modifier = Modifier) {
     val c = Trek.colors
     Column(modifier.fillMaxWidth().padding(horizontal = 24.dp).testTag("no-results"), horizontalAlignment = Alignment.CenterHorizontally) {
-        Symbol(R.drawable.ic_magnifyingglass, 35f, c.sectionName)
+        Symbol(R.drawable.ic_magnifyingglass, 38f, c.sectionName)
         Text(
-            if (query.isEmpty()) "No Results" else "No Results for “$query”", style = TrekType.inter(20f, FontWeight.Bold), color = c.label,
-            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.dp),
+            if (query.isEmpty()) "No Results" else "No Results for “$query”", style = EmptyTitle, color = c.label,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 19.dp),
         )
-        Text("Check the spelling or try a new search.", style = TrekType.body, color = c.sectionName, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 3.dp))
+        Text("Check the spelling or try a new search.", style = EmptyWords, color = c.sectionName, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 3.dp))
     }
 }
 

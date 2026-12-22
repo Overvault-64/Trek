@@ -1,6 +1,5 @@
 package dev.trek.mobile.ui
 
-import androidx.compose.material3.Icon
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -45,6 +44,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -60,14 +60,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -81,6 +84,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
@@ -278,13 +282,13 @@ fun BoxScope.BottomFade(height: Dp) {
     )
 }
 
-/** Each tab with the iPhone's symbol, filled as iOS fills it in the tab bar, and its drawing's factor. */
-enum class Tab(val label: String, val icon: Int, val factor: Float = 1.2f) {
-    Threads("Threads", R.drawable.ic_bubble_left_and_text_bubble_right_fill, 1.45f),
-    Basecamp("Basecamp", R.drawable.ic_mountain_2_fill, 1.77f),
-    Notes("Notes", R.drawable.ic_note_text),
-    Settings("Settings", R.drawable.ic_gearshape_fill),
-    Search("Search", R.drawable.ic_magnifyingglass),
+/** Each tab with the iPhone's symbol, filled as iOS fills it in the tab bar, and the points it's drawn at. */
+enum class Tab(val label: String, val icon: Int, val points: Float) {
+    Threads("Threads", R.drawable.ic_bubble_left_and_text_bubble_right_fill, 22f),
+    Basecamp("Basecamp", R.drawable.ic_mountain_2_fill, 22.5f),
+    Notes("Notes", R.drawable.ic_note_text, 22f),
+    Settings("Settings", R.drawable.ic_gearshape_fill, 23.5f),
+    Search("Search", R.drawable.ic_magnifyingglass, 23f),
 }
 
 /**
@@ -298,17 +302,24 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
     Row(
         Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .padding(WindowInsets.navigationBars.asPaddingValues())
-            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+            .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
             .height(62.dp)
-            .glass(CircleShape).padding(6.dp).testTag("tab-bar"),
+            .glass(CircleShape).padding(horizontal = 13.dp, vertical = 5.dp).testTag("tab-bar"),
     ) {
         Tab.entries.forEach { t ->
             val source = remember { MutableInteractionSource() }
             val chosen = t == tab
             Box(
-                // Each tab hugs its item, as on the iPhone; the bar wraps them, centred.
-                Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
-                    .background(if (chosen) (if (c.dark) c.window.copy(alpha = 0.85f) else c.text.copy(alpha = 0.08f)) else Color.Transparent)
+                // The pill is wider than its tab, reaching under the ones beside it, as on the iPhone.
+                Modifier.weight(1f).fillMaxHeight()
+                    .drawBehind {
+                        if (!chosen) return@drawBehind
+                        val over = 8.5.dp.toPx()
+                        drawRoundRect(
+                            if (c.dark) c.window.copy(alpha = 0.85f) else c.text.copy(alpha = 0.08f), Offset(-over, 0f),
+                            Size(size.width + 2 * over, size.height), CornerRadius(size.height / 2),
+                        )
+                    }
                     .pressable(source, small = true)
                     .clickable(source, indication = null, role = Role.Tab) {
                         if (!chosen) Haptics.tick(view)
@@ -324,14 +335,14 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     // One height for every tab, so the labels line up: the wide drawings spill sideways.
                     Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
-                        Icon(painterResource(t.icon), null, tint = c.text, modifier = Modifier.requiredSize(sym(19f, t.factor)))
+                        Icon(painterResource(t.icon), null, tint = c.text, modifier = Modifier.requiredSize(symbolSize(t.icon, t.points)))
                         if (t == Tab.Threads && needsYou > 0) {
                             Text(
                                 if (needsYou > 99) "99+" else "$needsYou",
                                 style = TrekType.inter(12f, FontWeight.SemiBold), color = Color.White,
                                 textAlign = TextAlign.Center,
                                 // The tab's own description says the count: the badge isn't read twice.
-                                modifier = Modifier.clearAndSetSemantics {}.align(Alignment.TopEnd).offset(x = 10.dp, y = (-5).dp)
+                                modifier = Modifier.clearAndSetSemantics {}.align(Alignment.TopEnd).offset(x = 18.dp, y = (-5).dp)
                                     .clip(CircleShape).background(Badge).widthIn(min = 17.dp).padding(horizontal = 4.dp, vertical = 1.dp),
                             )
                         }

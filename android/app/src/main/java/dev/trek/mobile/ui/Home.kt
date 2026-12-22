@@ -34,7 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -77,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
@@ -91,6 +92,8 @@ import dev.trek.mobile.model.ThreadGroups
 import dev.trek.mobile.model.ThreadSections
 import dev.trek.mobile.model.UiState
 import dev.trek.mobile.net.ConnectionState
+import dev.trek.mobile.ui.form.label
+import dev.trek.mobile.ui.form.sectionName
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 import kotlinx.coroutines.delay
@@ -477,17 +480,24 @@ private fun LazyItemScope.SettledLabel(g: ProjectGroup) {
     }
 }
 
+/** What an empty page says, at the size of iOS's own: its system font's 20 points in Inter, which runs wider. */
+internal val EmptyTitle get() = TrekType.inter(19f, FontWeight.Bold)
+internal val EmptyWords get() = TrekType.inter(18f).copy(lineHeight = 24.5.sp)
+
+/** How wide those words run before they wrap. */
+internal val EmptyWidth = 334.dp
+
 /** Nothing to show, and why: a symbol, a title, a line, and perhaps a way on. */
 @Composable
 private fun Empty(icon: Int, title: String, text: String, action: @Composable () -> Unit = {}) {
     val c = Trek.colors
     Column(
-        Modifier.fillMaxWidth().padding(top = 72.dp, bottom = 24.dp, start = 32.dp, end = 32.dp).testTag("empty"),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().padding(top = 30.dp, bottom = 62.dp, start = 32.dp, end = 32.dp).testTag("empty"),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Symbol(icon, 44f, c.muted, Modifier.padding(bottom = 4.dp))
-        Text(title, style = TrekType.inter(19f, FontWeight.SemiBold), color = c.text, textAlign = TextAlign.Center)
-        Text(text, style = TrekType.inter(18f), color = c.muted, textAlign = TextAlign.Center)
+        Symbol(icon, 38f, c.sectionName, Modifier.padding(bottom = 18.dp))
+        Text(title, style = EmptyTitle, color = c.label, textAlign = TextAlign.Center)
+        Text(text, style = EmptyWords, color = c.sectionName, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = EmptyWidth))
         action()
     }
 }
@@ -535,7 +545,7 @@ internal fun ConnectionBanner(h: HostUi, onRetry: () -> Unit, onPairAgain: () ->
     ) {
         if (searching != null && !searching.waiting) Spinner(c.muted)
         // Body size and the words' own colour: what the iPhone's glass makes of its caution.
-        else Symbol(if (h.notLetIn) R.drawable.ic_exclamationmark_bubble else R.drawable.ic_wifi_exclamationmark, 17f, c.text)
+        else Symbol(if (h.notLetIn) R.drawable.ic_exclamationmark_bubble else R.drawable.ic_wifi_exclamationmark, 18.5f, c.text)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(h.name, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
             Text(h.stateWords(), style = TrekType.caption, color = c.muted)
@@ -566,8 +576,8 @@ internal fun IdentityChangedCard(name: String, state: ConnectionState.IdentityCh
             .testTag("identity-changed"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(17.dp)) {
-            Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) { Symbol(R.drawable.ic_exclamationmark_shield_fill, 17f, c.failed) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Symbol(R.drawable.ic_exclamationmark_shield_fill, 20.5f, c.failed)
             Text("This computer's identity changed", style = TrekType.headline, color = c.text)
         }
         Text(
