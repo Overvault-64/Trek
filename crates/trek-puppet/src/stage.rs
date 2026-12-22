@@ -5,6 +5,7 @@
 //! to greets it in its own way; and the one a card speaks of stands up straight.
 
 use crate::actor::{Actor, Attention, Blink, Dice, Greeting, Hold};
+use crate::rig::sstep;
 
 /// What is going on around the row at one moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -37,7 +38,9 @@ struct Seat {
     follows: Option<f64>,
     /// Until when it stays with the pointer after that has come to rest.
     lingers: f64,
-    /// When the pointer came to it, and when it last greeted one.
+    /// When the pointer came to it, if it hasn't made up its mind about that yet.
+    came: Option<f64>,
+    /// When it greeted the pointer that is on it, and when it last greeted one.
     greeted: Option<f64>,
     last_greeting: f64,
     /// What it attended to last, to tell a new look from a held one.
@@ -47,7 +50,10 @@ struct Seat {
 /// Blinks nearer than this to each other read as one.
 const APART: f64 = 0.32;
 /// From one hop to the next, at least.
-const BETWEEN_HOPS: f64 = 28.;
+const BETWEEN_HOPS: f64 = 45.;
+/// A pointer has to stay this long with one of them to be greeted: one that only passes is
+/// looked at.
+const DWELL: f64 = 0.45;
 /// Two heads that set off within this of each other turn in step.
 const IN_STEP: f64 = 0.34;
 
@@ -72,7 +78,7 @@ impl Stage {
     /// A row of `count`. `seed` sets what happens when.
     pub fn new(count: usize, seed: u64) -> Self {
         let mut dice = Dice::new(seed);
-        let next = dice.between(2.2, 3.6) as f64;
+        let next = dice.between(3.5, 6.) as f64;
         let seat = || Seat {
             last_greeting: -60.,
             ..Seat::default()
@@ -131,7 +137,7 @@ impl Stage {
                 seat.follows = None;
                 seat.lingers = t + self.dice.between(0., 0.9) as f64;
             }
-            self.next = t + self.dice.between(3., 5.) as f64;
+            self.next = t + self.dice.between(4., 7.) as f64;
         }
         self.moving = moving;
 
@@ -155,17 +161,24 @@ impl Stage {
             self.perk = perk;
         }
 
-        // The one the pointer comes to greets it, if it hasn't just done so.
+        // The one the pointer stays with greets it, if it hasn't just done so.
         if over != self.over {
             if let Some(i) = self.over {
                 self.seats[i].greeted = None;
+                self.seats[i].came = None;
             }
-            if let Some(i) = over.filter(|i| t - self.seats[*i].last_greeting > 4.) {
-                self.seats[i].greeted = Some(t);
-                self.seats[i].last_greeting = t;
-                self.greet(actors, i);
+            if let Some(i) = over {
+                self.seats[i].came = Some(t);
             }
             self.over = over;
+        }
+        if let Some(i) = over.filter(|i| self.seats[*i].came.is_some_and(|at| t - at >= DWELL)) {
+            self.seats[i].came = None;
+            if t - self.seats[i].last_greeting > 6. {
+                self.seats[i].greeted = Some(t);
+                self.seats[i].last_greeting = t;
+                self.greet(actors, i, pointer);
+            }
         }
 
         // Left alone, the row has its own small business, one thing at a time.
@@ -254,24 +267,42 @@ impl Stage {
         }
     }
 
-    /// What `i` does as the pointer comes to it.
-    fn greet(&mut self, actors: &mut [&mut Actor], i: usize) {
+    /// What `i` does for the pointer that has stayed with it.
+    fn greet(&mut self, actors: &mut [&mut Actor], i: usize, pointer: Option<(f32, f32)>) {
         let t = self.t;
+        let mut slow_blink = |actor: &mut Actor, after: f32| {
+            if free(&self.blinks, t + after as f64) {
+                actor.blink(after, Blink::Slow);
+                self.blinks.push(t + after as f64);
+            }
+        };
         match actors[i].temper.greeting {
             Greeting::Hop => self.hop_now(actors, i, None),
             Greeting::EarsUp => self.hop_now(actors, i, Some(0.075)),
-            Greeting::SlowBlink | Greeting::Shy => {
-                if free(&self.blinks, t + 0.3) {
-                    actors[i].blink(0.3, Blink::Slow);
-                    self.blinks.push(t + 0.3);
-                }
+            Greeting::SlowBlink => slow_blink(actors[i], 0.3),
+            Greeting::Shy => {
+                // Down and away first, then back up at it from under its brows.
+                let away = match pointer {
+                    Some((x, _)) if x > actors[i].place.x => -1.,
+                    _ => 1.,
+                };
+                slow_blink(actors[i], 1.05);
+                self.seats[i].cues.push(Cue {
+                    from: t + 0.08,
+                    until: t + 1.5,
+                    at: Attention::Toward(0.62 * away, 0.6),
+                    pace: 0.75,
+                    first: true,
+                });
+                actors[i].bob(0.05, 0.1);
             }
             Greeting::Wiggle => {
                 actors[i].bob(0.05, 0.05);
                 actors[i].bob(0.04, 0.42);
             }
-            Greeting::Nod => actors[i].bob(0.03, 0.1),
-            Greeting::Puff => actors[i].bob(-0.055, 0.03),
+            Greeting::Nod => actors[i].bob(0.045, 0.14),
+            Greeting::Croak => actors[i].bob(0.05, 0.08),
+            Greeting::Puff => actors[i].bob(-0.06, 0.03),
         }
     }
 
@@ -312,21 +343,21 @@ impl Stage {
         };
         let kind = self.dice.roll();
         let mut end = t;
-        if kind < 0.42 {
+        if kind < 0.45 {
             // A glance to one side. Sometimes the one beside it notices and looks who it was.
             let to = Attention::Toward(
                 side as f32 * self.dice.between(0.5, 0.9),
                 self.dice.between(-0.22, 0.2),
             );
-            let held = self.dice.between(1.4, 2.5);
+            let held = self.dice.between(1.8, 3.);
             end = self.cue(who, t, held, to, 0.8);
-            if let Some(n) = beside.filter(|_| self.dice.roll() < 0.4) {
+            if let Some(n) = beside.filter(|_| self.dice.roll() < 0.3) {
                 let face = actors[who].face();
                 let from = after(who, t, 0.8, n, 0.9, self.dice.between(0.5, 0.8));
                 let held = self.dice.between(1., 1.5);
                 end = end.max(self.cue(n, from, held, Attention::At(face.0, face.1), 0.9));
             }
-        } else if kind < 0.68 {
+        } else if kind < 0.6 {
             // Two of them share a look. Now and then that is reason enough for a hop.
             let Some(n) = beside else {
                 return;
@@ -336,7 +367,7 @@ impl Stage {
             end = self.cue(who, t, held, Attention::At(b.0, b.1), 0.85);
             let from = after(who, t, 0.85, n, 0.8, 0.46);
             end = end.max(self.cue(n, from, held + 0.1, Attention::At(a.0, a.1), 0.8));
-            if t > 8. && t - self.last_hop > BETWEEN_HOPS && self.dice.roll() < 0.6 {
+            if t > 12. && t - self.last_hop > BETWEEN_HOPS && self.dice.roll() < 0.5 {
                 let off = from + 0.6;
                 self.hop = Some((off, who));
                 self.last_hop = off;
@@ -352,9 +383,9 @@ impl Stage {
                 }
                 end = end.max(off + 1.6);
             }
-        } else if kind < 0.88 {
+        } else if kind < 0.72 {
             // Something off to one side: they turn to it one after the other, and not all.
-            let reach = 2 + (self.dice.roll() * 2.) as usize;
+            let reach = 1 + (self.dice.roll() * 2.) as usize;
             let high = self.dice.between(-0.38, -0.12);
             let (mut i, mut from, mut pace) = (who, t, self.dice.between(0.7, 0.95));
             for step in 0..=reach {
@@ -374,7 +405,7 @@ impl Stage {
         }
         // Else nothing at all: standing is most of what they do.
         self.busy_until = end + 0.9;
-        self.next = self.busy_until + self.dice.between(2.4, 5.5) as f64;
+        self.next = self.busy_until + self.dice.between(5., 10.) as f64;
     }
 }
 
@@ -387,9 +418,10 @@ fn free(taken: &[f64], at: f64) -> bool {
 fn hold(greeting: Greeting, seat: &Seat, over: bool, perk: bool, t: f64) -> Hold {
     let mut hold = Hold::default();
     if perk {
-        // Ready: taller, brows and ears up.
-        hold.brow = 3.2;
-        hold.pop = 0.035;
+        // Ready: taller, brows and ears up, eyes wide.
+        hold.tall = 0.06;
+        hold.brow = 4.5;
+        hold.pop = 0.05;
         hold.ears = (1.5, -4.);
         hold.cheek = 0.4;
         return hold;
@@ -402,8 +434,10 @@ fn hold(greeting: Greeting, seat: &Seat, over: bool, perk: bool, t: f64) -> Hold
     match greeting {
         Greeting::Hop => hold.brow = 1.5,
         Greeting::EarsUp => {
-            hold.ears = (1., -6.);
-            hold.brow = 2.5;
+            // Ears together and up, as one that listens.
+            hold.ears = (-2.5, -4.);
+            hold.brow = 3.;
+            hold.tall = 0.03;
         }
         Greeting::SlowBlink => {
             hold.tilt = 0.055;
@@ -412,25 +446,41 @@ fn hold(greeting: Greeting, seat: &Seat, over: bool, perk: bool, t: f64) -> Hold
             hold.cheek = 0.9;
         }
         Greeting::Shy => {
-            hold.tilt = -0.045;
-            hold.nod = 0.22;
+            // Smaller, chin down.
+            hold.tall = -0.05;
+            hold.tilt = -0.06;
+            hold.nod = 0.3;
             hold.lids = (0.08, 0.25);
             hold.lid_speed = 7.;
         }
         Greeting::Wiggle => {
+            // Hips and head from side to side, and it dies away.
+            let ring = (-1.1 * since).exp();
             hold.ears = (4.5, -1.5);
             hold.cheek = 1.;
-            hold.sway = 5. * (-1.6 * since).exp() * (9. * since).sin();
+            hold.sway = 22. * ring * (6. * since).sin();
+            hold.tilt = 0.09 * ring * (6. * since + 0.6).sin();
         }
         Greeting::Nod => {
-            // Down and up once, then it listens.
-            let u = (since / 0.55).clamp(0., 1.);
-            hold.nod = 0.42 * (std::f32::consts::PI * u).sin();
+            // Down, held a moment, and up again; then it listens.
+            hold.nod = 0.95 * sstep(0., 0.22, since) * (1. - sstep(0.6, 1.05, since));
             hold.brow = 1.5;
         }
+        Greeting::Croak => {
+            // Twice, low in its body, and then it only looks.
+            let swell =
+                |at: f32| sstep(at, at + 0.12, since) * (1. - sstep(at + 0.2, at + 0.45, since));
+            hold.chest = 0.14 * (swell(0.1) + swell(0.62));
+            hold.tall = -0.02;
+            hold.pop = 0.06;
+            hold.brow = 2.;
+        }
         Greeting::Puff => {
+            // Chest out, a little taller, eyes wide.
+            hold.chest = 0.13;
+            hold.tall = 0.035;
             hold.pop = 0.05;
-            hold.brow = 3.;
+            hold.brow = 3.5;
             hold.lean = -0.012;
         }
     }
@@ -517,16 +567,22 @@ mod tests {
             let looks = starts(&frames, |was, is| {
                 was.gx.abs() < 0.2 && is.gx.abs() >= 0.2 && is.yaw.abs() < 0.03
             });
-            assert!(looks.len() >= 20, "something happens: {}", looks.len());
+            assert!(looks.len() >= 12, "something happens: {}", looks.len());
             assert!(nearest(&looks) >= 12, "{} frames apart", nearest(&looks));
             let turns = starts(&frames, |was, is| {
                 was.yaw.abs() < 0.05 && is.yaw.abs() >= 0.05
             });
             assert!(nearest(&turns) >= 6, "{} frames apart", nearest(&turns));
-            // Most of the time most of them look ahead.
-            let ahead = |pose: &&Pose| pose.yaw.abs() < 0.05;
-            let share = frames.iter().flatten().filter(ahead).count() as f32;
-            assert!(share > 0.75 * (frames.len() * 8) as f32, "{share}");
+            // Calm: nearly always nearly all of them look ahead, and more than half the time
+            // every one of them does.
+            let ahead = |pose: &Pose| pose.yaw.abs() < 0.05 && pose.gx.abs() < 0.2;
+            let share = frames.iter().flatten().filter(|pose| ahead(pose)).count() as f32;
+            assert!(share > 0.9 * (frames.len() * 8) as f32, "{share}");
+            let all = frames
+                .iter()
+                .filter(|poses| poses.iter().all(ahead))
+                .count();
+            assert!(all * 2 > frames.len(), "{all} of {}", frames.len());
         }
     }
 
@@ -539,7 +595,7 @@ mod tests {
         let hops = starts(&frames, |was, is| was.lift <= 1. && is.lift > 1.);
         assert!((1..=20).contains(&hops.len()), "{hops:?}");
         for pair in hops.windows(2) {
-            assert!(pair[1].0 - pair[0].0 > 25 * 60, "{hops:?}");
+            assert!(pair[1].0 - pair[0].0 > 40 * 60, "{hops:?}");
         }
     }
 
@@ -571,6 +627,54 @@ mod tests {
     }
 
     #[test]
+    fn a_pointer_that_only_passes_is_looked_at_and_no_more() {
+        let (mut stage, mut row) = (Stage::new(8, 4), row());
+        play(&mut stage, &mut row, 1.5, Around::default());
+        let mut frames = vec![];
+        // Across all of them, a third of a second on each.
+        for i in 0..8 {
+            let on = Around {
+                pointer: Some((row[i].place.x, 150.)),
+                moving: true,
+                over: Some(i),
+                perk: None,
+            };
+            frames.extend(play(&mut stage, &mut row, 0.33, on));
+        }
+        frames.extend(play(&mut stage, &mut row, 1.5, Around::default()));
+        let poses = || frames.iter().flatten();
+        assert!(poses().all(|pose| pose.lift == 0. && pose.cheek.abs() < 0.05));
+        assert!(poses().all(|pose| pose.lid_lo < 0.02 && pose.squash.abs() < 0.03));
+        assert!(poses().any(|pose| pose.gx.abs() > 0.3), "they did look");
+    }
+
+    #[test]
+    fn time_away_brings_no_jump_and_no_burst() {
+        let (mut stage, mut row) = (Stage::new(8, 2), row());
+        let before = play(&mut stage, &mut row, 20., Around::default())
+            .pop()
+            .unwrap();
+        // An hour on another page, or asleep, comes as one long step.
+        let mut all: Vec<&mut Actor> = row.iter_mut().collect();
+        stage.direct(&mut all, 3600., Around::default());
+        let after: Vec<Pose> = all
+            .iter_mut()
+            .map(|actor| actor.step(3600., None))
+            .collect();
+        for (was, is) in before.iter().zip(&after) {
+            assert!((is.yaw - was.yaw).abs() < 0.1 && (is.lift - was.lift).abs() < 1.);
+            assert!((is.sway - was.sway).abs() < 2. && (is.squash - was.squash).abs() < 0.05);
+        }
+        // And what follows is as calm as ever.
+        let frames = play(&mut stage, &mut row, 4., Around::default());
+        let blinks = starts(&frames, |was, is| was.lid < 0.5 && is.lid >= 0.5);
+        assert!(blinks.len() <= 14 && nearest(&blinks) >= 12, "{blinks:?}");
+        assert!(frames.iter().flatten().all(|pose| pose.lift == 0.));
+        let turned = |poses: &Vec<Pose>| poses.iter().filter(|pose| pose.yaw.abs() > 0.05).count();
+        assert!(frames.iter().all(|poses| turned(poses) <= 3));
+    }
+
+    #[test]
     fn each_greets_the_pointer_in_its_own_way() {
         let mut ways = vec![];
         for i in 0..8 {
@@ -582,24 +686,28 @@ mod tests {
                 over: Some(i),
                 perk: None,
             };
-            let frames = play(&mut stage, &mut row, 1.6, on);
+            let frames = play(&mut stage, &mut row, 2.2, on);
             let most = |of: fn(&Pose) -> f32| {
                 let all = frames.iter().map(|poses| of(&poses[i]));
                 all.fold(0f32, f32::max)
             };
             assert!(most(|p| p.cheek) > 0.4, "{} is glad", NAMES[i]);
             ways.push((
+                most(|p| p.lift) > 50.,
                 most(|p| p.lift) > 4.,
                 most(|p| p.roll.abs()) > 0.03,
-                most(|p| p.brow) > 2.,
-                most(|p| p.pop) > 0.03,
+                most(|p| p.pitch) > 0.1,
+                most(|p| p.breath) > 0.18,
+                most(|p| p.squash) > 0.035,
                 most(|p| p.lid_lo) > 0.1,
-                most(|p| p.ear[0].1.abs()) > 2.5,
+                most(|p| p.sway.abs()) > 5.,
             ));
         }
+        // Each in a way of its own that shows: no two alike.
+        let all = ways.len();
         ways.sort();
         ways.dedup();
-        assert!(ways.len() >= 5, "{ways:?}");
+        assert_eq!(ways.len(), all, "{ways:?}");
     }
 
     #[test]

@@ -58,6 +58,8 @@ pub enum Greeting {
     Nod,
     /// Taller, chest out, eyes wide.
     Puff,
+    /// Its throat swells twice, eyes wide.
+    Croak,
 }
 
 /// Quick and curious.
@@ -113,7 +115,7 @@ pub const BUNNY_TEMPER: Temper = Temper {
     follow: (0.7, 0.05, 0.9),
     tilt: 0.040,
     body_speed: 6.,
-    ears: [(8.5, 0.24, 1.0), (7., 0.21, 1.25)],
+    ears: [(8.5, 0.24, 0.75), (7., 0.21, 0.9)],
     accessory: (15., 0.4, 0.),
     arms: [(15., 0.40, 0.40), (16.5, 0.42, 0.36)],
     legs: (16., 0.45, 0.30),
@@ -178,12 +180,12 @@ pub const FROG_TEMPER: Temper = Temper {
     body_speed: 4.,
     ears: [(15., 0.4, 0.), (15., 0.4, 0.)],
     accessory: (15., 0.4, 0.),
-    arms: [(13., 0.45, 0.40), (14.5, 0.45, 0.38)],
+    arms: [(13., 0.45, 0.30), (14.5, 0.45, 0.28)],
     legs: (17., 0.40, 0.35),
     breath: (4.0, 0.120),
     blink: (4.5, 9.0),
-    hop: 0.21,
-    greeting: Greeting::Hop,
+    hop: 0.17,
+    greeting: Greeting::Croak,
 };
 
 /// Steady and thoughtful: measured turns, small round ears that barely give.
@@ -319,6 +321,10 @@ pub struct Hold {
     pub nod: f32,
     pub lean: f32,
     pub sway: f32,
+    /// Taller than it stands, as a share of its legs and belly. Less than 0: it sinks.
+    pub tall: f32,
+    /// A breath held on top of its own.
+    pub chest: f32,
     /// It blinks by itself.
     pub blinks: bool,
 }
@@ -336,6 +342,8 @@ impl Default for Hold {
             nod: 0.,
             lean: 0.,
             sway: 0.,
+            tall: 0.,
+            chest: 0.,
             blinks: true,
         }
     }
@@ -454,6 +462,8 @@ pub struct Actor {
     turn: Spring,
     sway: Spring,
     lids: Spring2,
+    tall: Spring,
+    chest: Spring,
     brow: Spring,
     pop: Spring,
     cheek: Spring,
@@ -524,6 +534,8 @@ impl Actor {
             turn: Spring::default(),
             sway: Spring::default(),
             lids: Spring2::default(),
+            tall: Spring::default(),
+            chest: Spring::default(),
             brow: Spring::default(),
             pop: Spring::default(),
             cheek: Spring::default(),
@@ -627,6 +639,8 @@ impl Actor {
             || fast(&self.turn, 0.12)
             || fast(&self.roll, 0.1)
             || fast(&self.sway, 15.)
+            || fast(&self.tall, 0.12)
+            || fast(&self.chest, 0.12)
     }
 
     /// Whether anything but breath and drift is going on, its eyes and lids included: a page
@@ -674,7 +688,7 @@ impl Actor {
             return Hop::default();
         };
         // Down into the legs, off, in the air, and the landing rings out.
-        let (crouch, launch, flight, deep) = (0.21, 0.07, 0.36, 0.19);
+        let (crouch, launch, flight, deep) = (0.21, 0.07, 0.36, 0.15);
         let u = (t - from) as f32;
         if u < crouch {
             let e = sstep(0., 1., u / crouch);
@@ -714,7 +728,7 @@ impl Actor {
             return Hop::default();
         }
         Hop {
-            squash: 0.40 * (-10.5 * v).exp() * (21. * v).sin() - 0.07 * (-34. * v).exp(),
+            squash: 0.30 * (-10.5 * v).exp() * (21. * v).sin() - 0.07 * (-34. * v).exp(),
             nod: 0.35 * (-9. * v).exp(),
             lean: 0.013 * (-7. * v).exp() * (13. * v).cos(),
             ..Hop::default()
@@ -832,6 +846,8 @@ impl Actor {
         let pop = self.pop.step(self.hold.pop, 20., 0.6, dt);
         let ears = self.ears.step(self.hold.ears, 20., 0.5, dt);
         let cheek = self.cheek.step(self.hold.cheek, 13., 0.8, dt);
+        let tall = self.tall.step(self.hold.tall, 13., 0.55, dt);
+        let chest = self.chest.step(self.hold.chest, 14., 0.7, dt);
         // Breath: in a little quicker than out, and it never stops.
         let (period, deep) = temper.breath;
         self.breath = (self.breath + dt / period).fract();
@@ -840,7 +856,7 @@ impl Actor {
         } else {
             0.5 + 0.5 * (std::f32::consts::PI * (self.breath - 0.40) / 0.60).cos()
         };
-        let breath = deep * full * awake;
+        let breath = deep * full * awake + chest;
         let head_breath = self.head_breath.step(breath, 6.5, 1., dt);
         // An eye has an end to its turn, and nears it softly.
         let reach = temper.eye_reach;
@@ -860,7 +876,7 @@ impl Actor {
             pop,
             cheek,
             breath,
-            squash: hop.squash,
+            squash: hop.squash - tall,
             lift: hop.lift,
             byaw: turn,
             sway,
@@ -896,13 +912,24 @@ impl Actor {
         }
         let [e0, e1, acc, a0, a1, legs] = behind;
         pose.legs = legs.1 + hop.reach;
-        // Ears splay as they are pushed down and draw in as they float.
+        // Ears splay as they are pushed down and draw in as they float. What is loose only
+        // goes so far from where it grows: further would pull it out of shape.
+        let soft = |v: f32, most: f32| most * (v / most).tanh();
         pose.ear = [
-            (e0.0 - 0.45 * e0.1 - ears.0, 0.7 * e0.1 + ears.1),
-            (e1.0 + 0.45 * e1.1 + ears.0, 0.7 * e1.1 + ears.1),
+            (
+                soft(e0.0 - 0.45 * e0.1, 14.) - ears.0,
+                soft(0.7 * e0.1, 9.) + ears.1,
+            ),
+            (
+                soft(e1.0 + 0.45 * e1.1, 14.) + ears.0,
+                soft(0.7 * e1.1, 9.) + ears.1,
+            ),
         ];
         pose.acc = (acc.0, acc.1 * 0.6);
-        pose.arm = [(a0.0 + 0.55 * a0.1, a0.1), (a1.0 - 0.55 * a1.1, a1.1)];
+        pose.arm = [
+            (soft(a0.0 + 0.3 * a0.1, 16.), soft(a0.1, 16.)),
+            (soft(a1.0 - 0.3 * a1.1, 16.), soft(a1.1, 16.)),
+        ];
         self.air = hop.air;
         self.pose = pose;
     }

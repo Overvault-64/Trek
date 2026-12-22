@@ -37,10 +37,12 @@ pub type Loose = &'static [(Capsule, f32)];
 
 /// How much of a swing a point takes, and how much of it is one of the parts at all.
 pub(crate) fn loose(parts: Loose, x: f32, y: f32) -> (f32, f32) {
-    parts.iter().fold((0., 0.), |(swing, there), (part, gain)| {
+    // Where two parts meet a point takes the larger share, not both: a sum would stretch it.
+    let (swing, there) = parts.iter().fold((0., 0.), |(swing, there), (part, gain)| {
         let w = part.weight(x, y);
-        (swing + gain * w, there + w)
-    })
+        (swing + (gain * w).powi(4), there + w)
+    });
+    (swing.powf(0.25), there)
 }
 
 /// What it wears that moves by itself.
@@ -128,7 +130,7 @@ mod cast {
     };
     pub const BUNNY: Rig = Rig {
         head: (258., 270., 160., 100.), depth: 120., muzzle: (250., 305., 40., 0.15), neck: (330., 365.), pivot: (256., 340.),
-        ears: [&[(cap((168., 140.), (160., 25.), 34.), 1.)], &[(cap((300., 180.), (345., 85.), 48.), 1.), (cap((345., 88.), (395., 115.), 28.), 0.8)]], ear_depth: 0.35,
+        ears: [&[(cap((168., 140.), (160., 25.), 40.), 1.)], &[(cap((300., 180.), (345., 85.), 48.), 1.), (cap((345., 88.), (395., 115.), 28.), 0.8)]], ear_depth: 0.35,
         accessory: Accessory::None,
         arms: [cap((115., 375.), (95., 420.), 30.), cap((397., 375.), (418., 420.), 30.)],
         body: (256., 420., 180., 100.), hip: 435., chest: 395.,
