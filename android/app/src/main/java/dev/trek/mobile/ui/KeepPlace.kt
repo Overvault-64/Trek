@@ -1,0 +1,84 @@
+package dev.trek.mobile.ui
+
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+/** A row in view: its key, and how far down the list's view it starts. */
+internal data class PlacedRow(val key: String, val offset: Int)
+
+/**
+ * Where the rows that were in view are now: the index of one of them, and where in the view it
+ * was. The first whose neighbour is still the one it had: the row at the top may be the one that
+ * moved (a thread that now needs the user), and following it would take the reader along.
+ */
+internal fun findPlace(inView: List<PlacedRow>, keys: List<String>): Pair<Int, Int>? {
+    val at = HashMap<String, Int>(keys.size)
+    keys.forEachIndexed { i, k -> at.putIfAbsent(k, i) }
+    for ((row, next) in inView.zipWithNext()) {
+        val i = at[row.key] ?: continue
+        if (at[next.key] == i + 1) return i to row.offset
+    }
+    return inView.firstNotNullOfOrNull { row -> at[row.key]?.let { it to row.offset } }
+}
+
+/**
+ * A LazyColumn that keeps what's being read where it is as its rows come, go and change places, and
+ * when it comes back after another screen: by its rows, not by their number. At its very top it
+ * stays there. Every item needs a key.
+ */
+@Composable
+internal fun KeptColumn(modifier: Modifier = Modifier, state: LazyListState, contentPadding: PaddingValues = PaddingValues(0.dp), content: LazyListScope.() -> Unit) {
+    KeepPlace(state, content)
+    LazyColumn(modifier, state, contentPadding, content = content)
+}
+
+@Composable
+private fun KeepPlace(list: LazyListState, content: LazyListScope.() -> Unit) {
+    val keys = Keys().apply(content).keys
+    fun inView() = if (list.canScrollBackward) list.layoutInfo.visibleItemsInfo.map { PlacedRow(it.key.toString(), it.offset) } else emptyList()
+    // What was in view as the list was left, until its rows are back.
+    val left = rememberSaveable(
+        list,
+        saver = Saver(
+            save = { held: Array<List<PlacedRow>> -> held[0].ifEmpty { inView() }.flatMap { listOf(it.key, it.offset.toString()) }.let { ArrayList(it) } },
+            restore = { s -> arrayOf(s.chunked(2).map { (k, o) -> PlacedRow(k, o.toInt()) }) },
+        ),
+    ) { arrayOf(emptyList<PlacedRow>()) }
+    val before = remember(list) { arrayOfNulls<List<String>>(1) }
+    SideEffect {
+        val had = before[0]
+        before[0] = keys
+        // A finger on the list has it.
+        if (list.isScrollInProgress) {
+            left[0] = emptyList()
+            return@SideEffect
+        }
+        val rows = left[0].ifEmpty { if (had != null && had != keys) inView() else emptyList() }
+        val (index, offset) = findPlace(rows, keys) ?: return@SideEffect
+        left[0] = emptyList()
+        list.requestScrollToItem(index, -offset)
+    }
+}
+
+/** Reads the keys of a list's items, in order. */
+private class Keys : LazyListScope {
+    val keys = mutableListOf<String>()
+
+    override fun item(key: Any?, contentType: Any?, content: @Composable LazyItemScope.() -> Unit) {
+        keys.add(key?.toString() ?: "#${keys.size}")
+    }
+
+    override fun items(count: Int, key: ((index: Int) -> Any)?, contentType: (index: Int) -> Any?, itemContent: @Composable LazyItemScope.(index: Int) -> Unit) {
+        repeat(count) { keys.add(key?.invoke(it)?.toString() ?: "#${keys.size}") }
+    }
+}
