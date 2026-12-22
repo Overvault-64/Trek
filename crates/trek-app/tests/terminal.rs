@@ -690,3 +690,25 @@ fn a_slow_clipboard_pastes_when_it_answers() {
         assert_eq!(sent.lock().unwrap().as_slice(), b"lslsx");
     });
 }
+
+/// When reading its output fails for good, a terminal says so and starts anew on Return, with a
+/// screen of its own.
+#[test]
+fn a_terminal_that_stopped_says_so_and_return_starts_a_new_one() {
+    run(async |cx| {
+        let trek = open(cx);
+        let term = dock_terminal(&trek, cx);
+        print(&trek, cx, &term, "half a 日 screen".as_bytes());
+        term.update(cx, |t, cx| t.stop(cx));
+        trek.render(cx);
+        let text = term.read_with(cx, |t, _| t.recent_output(5));
+        assert!(
+            text.contains("[This terminal stopped because of an error in Trek. Press "),
+            "{text}"
+        );
+        assert!(!text.contains("half"), "{text}");
+        trek.press(cx, "enter");
+        trek.render(cx);
+        assert!(!term.read_with(cx, |t, _| t.has_exited()), "a new shell");
+    });
+}

@@ -561,6 +561,23 @@ fn paste_bytes(text: &str, bracketed: bool, windows: bool) -> String {
     }
 }
 
+/// Held by the thread that reads the shell's output: when that thread panics, says so and closes
+/// `wake`, so that the panel ends (`TerminalPanel::ended`) instead of standing still for good with
+/// its program waiting to be read. The panic itself is reported as any is (trek_logging).
+struct Reading {
+    stopped: Arc<AtomicBool>,
+    wake: async_channel::Sender<()>,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.stopped.store(true, Ordering::SeqCst);
+            self.wake.close();
+        }
+    }
+}
+
 /// Ends the shell when the terminal goes away. The output thread holds duplicates of the pty's
 /// master, so dropping the panel hangs nothing up by itself: an idle shell would stay at its
 /// prompt and the thread would stay blocked in `read` for good. Once the shell is gone the pty
@@ -586,6 +603,8 @@ struct Session {
     hangup: Hangup,
     /// Ends after the shell has: the child is reaped and `wake` closed.
     thread: std::thread::JoinHandle<()>,
+    /// The output can't be read any more: see `Reading`.
+    stopped: Arc<AtomicBool>,
 }
 
 /// How long a shell's last output has to come in after it exits, before its session ends.
@@ -618,7 +637,13 @@ fn start_session(
     // the pseudoconsole is closed, which the panel does once it knows. So a thread waits on the
     // shell itself and closes `wake` (the panel's word that it's over) once its last output is in.
     let ended = wake.clone();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let reading = Reading {
+        stopped: stopped.clone(),
+        wake: wake.clone(),
+    };
     std::thread::spawn(move || {
+        let _reading = reading;
         // Only ConPTY asks where the cursor is, and a Mac's shells never got an answer.
         pump(reader, &screen, &wake, |bytes| {
             if cfg!(windows) {
@@ -637,6 +662,7 @@ fn start_session(
         master: pty.master,
         hangup,
         thread,
+        stopped,
     })
 }
 
@@ -963,6 +989,7 @@ impl TerminalPanel {
             master,
             hangup,
             thread,
+            stopped,
         } = session;
         drop(thread); // detached: it ends by itself once the shell has
         self.writer = Some(writer);
@@ -975,18 +1002,33 @@ impl TerminalPanel {
                 }
                 cx.background_executor().timer(FRAME).await;
             }
-            let _ = this.update(cx, |this, cx| this.ended(cx));
+            let stopped = stopped.load(Ordering::SeqCst);
+            let _ = this.update(cx, |this, cx| this.ended(stopped, cx));
         }));
         Ok(())
     }
 
-    /// The process ended. A plain shell says so, and how to start a new one; a command's
-    /// terminal already said how it finished.
-    fn ended(&mut self, cx: &mut Context<Self>) {
+    /// The process ended, or its output can't be read any more (`stopped`). A plain shell says so,
+    /// and how to start a new one; a command's terminal already said how it finished.
+    fn ended(&mut self, stopped: bool, cx: &mut Context<Self>) {
         self.exited = true;
+        if stopped {
+            // What the panic left of the screen isn't safe to draw or write on, and the shell
+            // would wait for a reader for good.
+            self.parser = new_screen(self.size.0, self.size.1, 2000);
+            self.selection = None;
+            self.hovered = None;
+            self.seen_scrollback = 0;
+            self._hangup = None;
+        }
         // Closes the pseudoconsole, and with it the output the reading thread waits on.
         self.master = None;
         self.writer = None;
+        let what = if stopped {
+            "This terminal stopped because of an error in Trek."
+        } else {
+            "The shell exited."
+        };
         if self.relaunch.is_some() {
             let key = if crate::fluent::WINDOWS {
                 "Enter"
@@ -994,11 +1036,12 @@ impl TerminalPanel {
                 "Return"
             };
             self.screen().process(
-                format!(
-                    "\r\n\x1b[2m[The shell exited. Press {key} to start a new one.]\x1b[0m\r\n"
-                )
-                .as_bytes(),
+                format!("\r\n\x1b[2m[{what} Press {key} to start a new one.]\x1b[0m\r\n")
+                    .as_bytes(),
             );
+        } else if stopped {
+            self.screen()
+                .process(format!("\r\n\x1b[2m[{what}]\x1b[0m\r\n").as_bytes());
         }
         if let Some(f) = self.on_exit.take() {
             f(self.recent_output(EXIT_OUTPUT_LINES), cx);
@@ -1009,7 +1052,13 @@ impl TerminalPanel {
     /// The process ends, as when it exits (a test has no shell to exit).
     #[cfg(any(test, feature = "test-support"))]
     pub fn end(&mut self, cx: &mut Context<Self>) {
-        self.ended(cx);
+        self.ended(false, cx);
+    }
+
+    /// The thread that reads its output panicked.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.ended(true, cx);
     }
 
     /// Whether the process has ended (and Return hasn't started a new shell since).
@@ -1938,12 +1987,14 @@ impl Render for TerminalPanel {
 #[cfg(test)]
 mod tests {
     use super::{
-        Flavor, Job, Screen, Shortcut, choose_shell, cursor_queries, cursor_report,
+        Flavor, Job, Reading, Screen, Shortcut, choose_shell, cursor_queries, cursor_report,
         execution_policy_args, flavor, home_end, new_screen, paste_bytes, plain_path,
         powershell_quote, pump, shell_args, shell_cwd, shell_for, shortcut, wheel_report,
     };
     use gpui_kit::Modifiers;
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn found(names: &'static [&'static str]) -> impl Fn(&str) -> Option<PathBuf> {
         move |n| {
@@ -1951,6 +2002,38 @@ mod tests {
                 .contains(&n)
                 .then(|| PathBuf::from(format!(r"C:\bin\{n}.exe")))
         }
+    }
+
+    /// Made narrower with a wide character across the new edge, then written over there.
+    #[test]
+    fn a_wide_character_cut_by_a_narrower_terminal_can_be_written_over() {
+        let line = "x".repeat(60);
+        for (then, shown) in [
+            (format!("\x1b[A\r{line}"), line.as_str()),
+            ("\x1b[A\r\x1b[K".into(), ""),
+            ("\x1b[2J".into(), ""),
+        ] {
+            let screen = new_screen(24, 80, 1000);
+            let mut screen = screen.lock().unwrap();
+            screen.process(format!("{}日 done\r\n$ ", "x".repeat(59)).as_bytes());
+            screen.screen_mut().set_size(24, 60);
+            screen.process(then.as_bytes());
+            let rows: Vec<String> = screen.screen().rows(0, 60).collect();
+            assert_eq!(rows[0], shown, "after {then:?}");
+        }
+    }
+
+    /// The window waits for the screen while output is put on it.
+    #[test]
+    fn the_largest_counts_dont_hold_the_screen() {
+        let screen = new_screen(24, 80, 1000);
+        let mut screen = screen.lock().unwrap();
+        let start = std::time::Instant::now();
+        for what in "@PXLMSTABCDEFG".chars() {
+            screen.process(format!("one\r\ntwo\x1b[A\r\x1b[65535{what}").as_bytes());
+        }
+        // Milliseconds; one of them took seconds.
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 
     /// Two copies of one CLI: the profile puts the old one first (as `brew shellenv` does), and
@@ -2141,6 +2224,7 @@ mod tests {
             master,
             hangup,
             thread,
+            stopped: _,
         } = session;
         // What the panel keeps and what it hands the thread; dropping them is closing the tab.
         let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -2540,6 +2624,30 @@ mod tests {
         let mut parser = screen.lock().unwrap();
         parser.screen_mut().set_scrollback(usize::MAX);
         assert_eq!(parser.screen().scrollback(), 2000);
+    }
+
+    #[test]
+    fn a_reader_that_panics_ends_the_terminal() {
+        struct Breaks;
+        impl std::io::Read for Breaks {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                panic!("a panic of the test's own")
+            }
+        }
+        let (tx, rx) = async_channel::bounded::<()>(1);
+        // Another sender is still there, as the one that waits for the shell is.
+        let _waiting = tx.clone();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let reading = Reading {
+            stopped: stopped.clone(),
+            wake: tx.clone(),
+        };
+        let read = std::thread::spawn(move || {
+            let _reading = reading;
+            pump(Breaks, &new_screen(24, 80, 0), &tx, |_| ());
+        });
+        assert!(read.join().is_err());
+        assert!(rx.is_closed() && stopped.load(Ordering::SeqCst));
     }
 
     #[test]
