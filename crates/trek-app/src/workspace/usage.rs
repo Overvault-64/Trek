@@ -671,7 +671,8 @@ impl Workspace {
                         },
                     };
                     self.agent_status.insert(key.clone(), st);
-                } else if with_usage {
+                // Not when another reading, asked for later, got here first.
+                } else if with_usage && !self.read_since(&agent, None, asked) {
                     self.keep_snapshot(&key, Snapshot::of(&st, now), cx);
                     self.agent_status.insert(key.clone(), st);
                     self.limits_read(&agent, None, asked, cx);
