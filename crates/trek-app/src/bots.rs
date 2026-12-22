@@ -3655,6 +3655,8 @@ impl BotsView {
         let folder = hiring.folder.clone();
         let error = hiring.error.clone();
         let mut body: Vec<AnyElement> = vec![];
+        // Under the form, always in sight: Make, and what keeps it from being made.
+        let mut foot: Vec<AnyElement> = vec![];
         let narrow = self.narrow();
         body.push(
             h_flex()
@@ -3855,18 +3857,11 @@ impl BotsView {
             } else {
                 name.trim().to_string()
             };
-            body.push(
-                h_flex()
-                    .gap(px(8.))
-                    .pt(px(4.))
-                    .child(
-                        Button::new("hire-go")
-                            .primary()
-                            .label(format!("Make {name}"))
-                            .on_click(cx.listener(|this, _, window, cx| this.hire(window, cx))),
-                    )
-                    .when(!schedule, |el| {
-                        el.child(
+            // Where its fields come.
+            if !schedule {
+                body.push(
+                    h_flex()
+                        .child(
                             Button::new("hire-schedule")
                                 .ghost()
                                 .small()
@@ -3879,12 +3874,23 @@ impl BotsView {
                                     cx.notify();
                                 })),
                         )
-                    })
+                        .into_any_element(),
+                );
+            }
+            foot.push(
+                h_flex()
+                    .child(
+                        Button::new("hire-go")
+                            .primary()
+                            .label(format!("Make {name}"))
+                            .on_click(cx.listener(|this, _, window, cx| this.hire(window, cx))),
+                    )
                     .into_any_element(),
             );
         }
         if let Some(e) = error {
-            body.push(
+            foot.insert(
+                0,
                 div()
                     .id("add-error")
                     .test_support()
@@ -3918,23 +3924,48 @@ impl BotsView {
                 .into_any_element(),
         );
         v_flex()
-            .id("bots-hire")
-            .test_support()
             .flex_1()
             .min_w_0()
             .h_full()
             .min_h_0()
-            .overflow_y_scroll()
-            .items_center()
             .child(
                 v_flex()
+                    .id("bots-hire")
+                    .test_support()
+                    .flex_1()
                     .w_full()
-                    .max_w(px(640.))
-                    .px(self.form_margin())
-                    .py(px(26.))
-                    .gap(px(12.))
-                    .children(body),
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .items_center()
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .max_w(px(640.))
+                            .px(self.form_margin())
+                            .py(px(26.))
+                            .gap(px(12.))
+                            .children(body),
+                    ),
             )
+            .when(!foot.is_empty(), |el| {
+                el.child(
+                    v_flex()
+                        .flex_none()
+                        .w_full()
+                        .items_center()
+                        .border_t_1()
+                        .border_color(theme.foreground.opacity(0.06))
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .max_w(px(640.))
+                                .px(self.form_margin())
+                                .py(px(12.))
+                                .gap(px(8.))
+                                .children(foot),
+                        ),
+                )
+            })
             .into_any_element()
     }
 
