@@ -14,6 +14,7 @@ use crate::{Access, Heard, Progress};
 use async_channel::Sender;
 use std::cell::RefCell;
 use std::rc::Rc;
+use trek_i18n::Said;
 
 thread_local! {
     static FAKE: RefCell<Option<Rc<RefCell<State>>>> = const { RefCell::new(None) };
@@ -24,12 +25,12 @@ struct State {
     /// With `available` off: the system's own dictation is there (`fallback`).
     fallback: bool,
     /// What asking answers instead of `Ok`.
-    refusal: Option<String>,
+    refusal: Option<Said>,
     /// Asks wait for `answer` instead of being answered at once.
     holding: bool,
-    pending: Vec<Sender<Result<(), String>>>,
+    pending: Vec<Sender<Result<(), Said>>>,
     /// What `start` fails with.
-    start_error: Option<String>,
+    start_error: Option<Said>,
     /// Asks allowed whose mic no take has claimed (or abandoned) yet.
     readied: usize,
     asked: usize,
@@ -87,14 +88,14 @@ impl Drop for Fake {
 
 impl Fake {
     /// Asking is turned down: `why` is what the composer says.
-    pub fn refuse(&self, why: &str) {
+    pub fn refuse(&self, why: impl Into<Said>) {
         self.0.borrow_mut().refusal = Some(why.into());
     }
 
     /// Trek can't dictate here (no recognizer): no mic, except a dimmed one pointing to the
     /// system's own dictation where the platform the test pretends to be has one. Asking says
     /// `why`.
-    pub fn unavailable(&self, why: &str) {
+    pub fn unavailable(&self, why: impl Into<Said>) {
         let mut s = self.0.borrow_mut();
         s.available = false;
         s.fallback = true;
@@ -119,7 +120,7 @@ impl Fake {
     }
 
     /// The take fails to start, saying `why`.
-    pub fn fail_start(&self, why: &str) {
+    pub fn fail_start(&self, why: impl Into<Said>) {
         self.0.borrow_mut().start_error = Some(why.into());
     }
 
@@ -186,7 +187,7 @@ fn installed() -> Option<Rc<RefCell<State>>> {
     FAKE.with(|f| f.borrow().clone())
 }
 
-fn answer(state: &Rc<RefCell<State>>, reply: Sender<Result<(), String>>) {
+fn answer(state: &Rc<RefCell<State>>, reply: Sender<Result<(), Said>>) {
     let refusal = state.borrow().refusal.clone();
     let answer = match refusal {
         Some(why) => Err(why),
@@ -205,17 +206,14 @@ pub(crate) fn available() -> bool {
     installed().is_some_and(|s| s.borrow().available)
 }
 
-pub(crate) fn fallback() -> Option<&'static str> {
-    let s = installed()?;
-    let s = s.borrow();
-    if !s.available && s.fallback {
-        trek_words::words().dictate_fallback
-    } else {
-        None
-    }
+pub(crate) fn fallback() -> bool {
+    installed().is_some_and(|s| {
+        let s = s.borrow();
+        !s.available && s.fallback && trek_words::words().dictate_fallback.is_some()
+    })
 }
 
-pub(crate) fn ensure_permission(reply: Sender<Result<(), String>>) {
+pub(crate) fn ensure_permission(reply: Sender<Result<(), Said>>) {
     let Some(state) = installed() else {
         let _ = reply.try_send(Err(NONE_HERE.into()));
         return;
@@ -232,8 +230,8 @@ pub(crate) fn ensure_permission(reply: Sender<Result<(), String>>) {
     }
 }
 
-pub(crate) fn start(heard: Sender<Heard>) -> Result<Take, String> {
-    let state = installed().ok_or_else(|| NONE_HERE.to_string())?;
+pub(crate) fn start(heard: Sender<Heard>) -> Result<Take, Said> {
+    let state = installed().ok_or(NONE_HERE)?;
     let mut s = state.borrow_mut();
     if let Some(why) = s.start_error.clone() {
         return Err(why);
@@ -271,8 +269,8 @@ pub(crate) fn abandon() {
     }
 }
 
-pub(crate) fn tip() -> &'static str {
-    crate::DICTATE
+pub(crate) fn online() -> bool {
+    false
 }
 
 pub(crate) fn getting_ready() -> Option<Progress> {
@@ -283,7 +281,7 @@ pub(crate) fn model() -> Option<crate::Model> {
     None
 }
 
-pub(crate) fn remove_model() -> Result<(), String> {
+pub(crate) fn remove_model() -> Result<(), Said> {
     Ok(())
 }
 
@@ -340,10 +338,10 @@ mod tests {
     #[test]
     fn without_a_fake_there_is_no_dictation() {
         assert!(!crate::available());
-        assert_eq!(crate::fallback(), None);
+        assert!(!crate::fallback());
         let (reply, answer) = async_channel::bounded(1);
         crate::ensure_permission(reply);
-        assert_eq!(answer.try_recv().unwrap(), Err(NONE_HERE.to_string()));
+        assert_eq!(answer.try_recv().unwrap(), Err(NONE_HERE.into()));
         let (heard, _) = async_channel::unbounded();
         assert!(crate::start(heard).is_err());
         assert_eq!(crate::mic_access(), Access::Unavailable);
@@ -431,6 +429,6 @@ mod tests {
         // Dropping the fake puts things back as they were: no dictation.
         drop(fake);
         assert!(!crate::available());
-        assert_eq!(crate::fallback(), None);
+        assert!(!crate::fallback());
     }
 }

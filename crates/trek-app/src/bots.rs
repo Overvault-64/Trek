@@ -34,6 +34,7 @@ pub(crate) mod staff;
 pub(crate) use cast::Character;
 use portrait::{Mood, portrait};
 
+use crate::activity::title_label;
 use crate::scale::{radius, text, to_rems};
 use crate::ui;
 use crate::workspace::bots::{MausBotSignIn, NewTrekBot};
@@ -59,6 +60,7 @@ use trek_core::bots::{
 };
 use trek_core::store::{Item, ToolStatus};
 use trek_core::{AgentId, Effort};
+use trek_i18n::{Said, t};
 
 /// The widest a chat's messages get, centred in a wide window.
 const CHAT_W: f32 = 760.;
@@ -130,11 +132,11 @@ impl Field {
         }
     }
 
-    fn view(&self, label: &'static str) -> AnyElement {
+    fn view(&self, label: impl Into<SharedString>) -> AnyElement {
         match self {
             Field::Line(s) => Input::new(s).small().into_any_element(),
             Field::Text(s) => Textarea::new(s)
-                .aria_label(label)
+                .aria_label(label.into())
                 .text_size(px(text::BODY))
                 .into_any_element(),
         }
@@ -221,7 +223,7 @@ pub struct BotsView {
     saving: bool,
     note: Option<(String, bool)>,
     /// What went wrong turning a routine's replies on.
-    replies_error: Option<String>,
+    replies_error: Option<Said>,
     /// The workspace's pick count last seen (`BotsState::picks`).
     picks: u64,
     /// The bot whose Remove was pressed once (the second press removes it).
@@ -248,87 +250,65 @@ pub struct BotsView {
 
 impl BotsView {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let line = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+        let line = |placeholder: String, window: &mut Window, cx: &mut Context<Self>| {
             Field::Line(cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)))
         };
-        let text = |placeholder: &'static str,
-                    rows: usize,
-                    window: &mut Window,
-                    cx: &mut Context<Self>| {
-            Field::Text(cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .auto_grow(rows, 12)
-                    .placeholder(placeholder)
-            }))
-        };
+        let text =
+            |placeholder: String, rows: usize, window: &mut Window, cx: &mut Context<Self>| {
+                Field::Text(cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .auto_grow(rows, 12)
+                        .placeholder(placeholder)
+                }))
+            };
         let fields = Fields {
-            name: line("Name", window, cx),
-            instructions: text("What it should always do", 4, window, cx),
-            model: line("Model", window, cx),
-            description: text("What people see before they start the bot", 2, window, cx),
-            short: line("A line for its profile", window, cx),
-            commands: text(
-                "start - Start the bot\nhelp - What it can do",
-                3,
-                window,
-                cx,
-            ),
-            role: line("Its job, e.g. Weekly summary", window, cx),
-            schedule: line(
-                "daily 09:00, weekdays 08:30 or every 4h (empty: none)",
-                window,
-                cx,
-            ),
-            routine: text("What it does when it runs on its own", 3, window, cx),
+            name: line(t!("managers-key-name"), window, cx),
+            instructions: text(t!("bot-field-instructions"), 4, window, cx),
+            model: line(t!("settings-general-model"), window, cx),
+            description: text(t!("bot-field-description"), 2, window, cx),
+            short: line(t!("bot-field-short"), window, cx),
+            commands: text(t!("bot-field-commands"), 3, window, cx),
+            role: line(t!("bot-field-role"), window, cx),
+            schedule: line(t!("bot-field-schedule"), window, cx),
+            routine: text(t!("bot-field-routine"), 3, window, cx),
             secret: Field::Line(cx.new(|cx| {
                 InputState::new(window, cx)
                     .masked(true)
-                    .placeholder("Paste it here")
+                    .placeholder(t!("managers-key-paste"))
             })),
-            endpoint: line("https://…", window, cx),
-            remote: line("Optional", window, cx),
-            relay: line(trek_core::bots::reply::RELAY_HINT, window, cx),
-            worker: line(trek_core::bots::muse_control::ADDRESS_HINT, window, cx),
+            endpoint: line("https://…".into(), window, cx),
+            remote: line(t!("market-ask-optional"), window, cx),
+            relay: line(trek_core::bots::reply::RELAY_HINT.into(), window, cx),
+            worker: line(
+                trek_core::bots::muse_control::ADDRESS_HINT.into(),
+                window,
+                cx,
+            ),
             message: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(1, 8)
-                    .placeholder("Message")
+                    .placeholder(t!("composer-message"))
                     .submit_on_enter(true)
             }),
-            search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
-            group_name: cx.new(|cx| InputState::new(window, cx).placeholder("Launch notes")),
-            memory_add: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder("Add a note, e.g. Release notes stay under 200 words")
-            }),
+            search: cx.new(|cx| InputState::new(window, cx).placeholder(t!("sidebar-search"))),
+            group_name: cx.new(|cx| InputState::new(window, cx).placeholder(t!("bot-field-group"))),
+            memory_add: cx
+                .new(|cx| InputState::new(window, cx).placeholder(t!("bot-field-memory"))),
             memory_edit: cx.new(|cx| InputState::new(window, cx)),
-            bot_rule: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("tool mcp__github__* or command git push")
-            }),
-            vendor: cx
-                .new(|cx| InputState::new(window, cx).placeholder("For downloads and proceeds")),
-            feed_name: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("What to call it, e.g. Assignments")
-            }),
+            bot_rule: cx.new(|cx| InputState::new(window, cx).placeholder(t!("bot-field-rule"))),
+            vendor: cx.new(|cx| InputState::new(window, cx).placeholder(t!("bot-field-vendor"))),
+            feed_name: cx
+                .new(|cx| InputState::new(window, cx).placeholder(t!("bot-field-feed-name"))),
             // It usually has a token in it.
             feed_address: cx.new(|cx| {
                 InputState::new(window, cx)
                     .masked(true)
-                    .placeholder("Paste the calendar's address (https or webcal)")
+                    .placeholder(t!("bot-field-feed"))
             }),
-            criteria: text(
-                "What work, where, how much it should pay, and what to leave out",
-                3,
-                window,
-                cx,
-            ),
-            people: line(
-                "Names, addresses or domains, with commas between",
-                window,
-                cx,
-            ),
-            about: line("Words in the subject, e.g. rent, school trip", window, cx),
-            events: [(); 4].map(|()| text("What the bot does", 2, window, cx)),
+            criteria: text(t!("bot-field-criteria"), 3, window, cx),
+            people: line(t!("bot-field-people"), window, cx),
+            about: line(t!("bot-field-about"), window, cx),
+            events: [(); 4].map(|()| text(t!("bot-event-ask"), 2, window, cx)),
         };
         let mut subs = vec![cx.observe(&workspace, |this: &mut Self, _, cx| {
             this.sync_muse(cx);
@@ -496,8 +476,11 @@ impl BotsView {
     fn hire_role(&mut self, role: &'static Job, window: &mut Window, cx: &mut Context<Self>) {
         let f = &self.fields;
         f.name.set(role.name, window, cx);
-        f.role
-            .set(if role.key == "own" { "" } else { role.title }, window, cx);
+        let title = match role.key {
+            "own" => String::new(),
+            _ => role.title().shown().into_owned(),
+        };
+        f.role.set(&title, window, cx);
         f.instructions.set(role.instructions, window, cx);
         // A Study partner starts from its guide and the study folder, with its daily review
         // nudge on the schedule. Any role's is shown, so it can be changed or cleared.
@@ -517,7 +500,10 @@ impl BotsView {
                 f.routine.set(&t.routine, window, cx);
                 None
             }
-            Some(Err(e)) => Some(format!("Couldn't set up the study folder: {e}")),
+            Some(Err(e)) => Some(t!(
+                "bot-study-folder-failed",
+                error = Said::of(e.as_ref()).shown().into_owned()
+            )),
             None => None,
         };
         if let Some(h) = self.hiring.as_mut() {
@@ -680,7 +666,7 @@ impl BotsView {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Attach".into()),
+            prompt: Some(t!("composer-attach").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -700,7 +686,7 @@ impl BotsView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Use picture".into()),
+            prompt: Some(t!("bot-picture-use").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -723,7 +709,7 @@ impl BotsView {
                     .workspace
                     .update(cx, |ws, cx| ws.bot_set_avatar(id, avatar, cx));
                 if let Err(e) = result {
-                    self.note = Some((e, true));
+                    self.note = Some((e.shown().into_owned(), true));
                 }
             }
             None => {
@@ -748,9 +734,11 @@ impl BotsView {
         let endpoint = Some(self.fields.endpoint.value(cx)).filter(|e| !e.trim().is_empty());
         if secret.trim().is_empty() && platform != Platform::Custom {
             if let Some(a) = self.adding.as_mut() {
-                a.error = Some(format!(
-                    "Paste the {} first.",
-                    platform.credential().unwrap_or("credential")
+                a.error = Some(t!(
+                    "bot-paste-first",
+                    credential = platform
+                        .credential()
+                        .map_or_else(|| t!("bot-credential"), |c| c.shown().into_owned())
                 ));
             }
             cx.notify();
@@ -775,7 +763,7 @@ impl BotsView {
                             a.picked = vec![true; account.bots.len()];
                             a.account = Some(account);
                         }
-                        Err(e) => a.error = Some(e.to_string()),
+                        Err(e) => a.error = Some(e.said().shown().into_owned()),
                     }
                 }
                 cx.notify();
@@ -800,7 +788,7 @@ impl BotsView {
             let sign_in = match task.await {
                 Ok(s) => s,
                 Err(e) => {
-                    let _ = this.update(cx, |this, cx| this.mausbot_failed(e.to_string(), cx));
+                    let _ = this.update(cx, |this, cx| this.mausbot_failed(e.said(), cx));
                     return;
                 }
             };
@@ -837,7 +825,7 @@ impl BotsView {
                         return;
                     }
                     Err(e) => {
-                        let _ = this.update(cx, |this, cx| this.mausbot_failed(e.to_string(), cx));
+                        let _ = this.update(cx, |this, cx| this.mausbot_failed(e.said(), cx));
                         return;
                     }
                 }
@@ -846,11 +834,11 @@ impl BotsView {
         .detach();
     }
 
-    fn mausbot_failed(&mut self, error: String, cx: &mut Context<Self>) {
+    fn mausbot_failed(&mut self, error: Said, cx: &mut Context<Self>) {
         if let Some(a) = self.adding.as_mut() {
             a.checking = false;
             a.signing = None;
-            a.error = Some(error);
+            a.error = Some(error.shown().into_owned());
         }
         cx.notify();
     }
@@ -877,7 +865,7 @@ impl BotsView {
                         }
                         Err(e) => {
                             a.session = None;
-                            a.error = Some(e.to_string());
+                            a.error = Some(e.said().shown().into_owned());
                         }
                     }
                 }
@@ -965,7 +953,7 @@ impl BotsView {
             Ok(None) => {}
             Err(e) => {
                 if let Some(a) = self.adding.as_mut() {
-                    a.error = Some(e.to_string());
+                    a.error = Some(Said::of(e.as_ref()).shown().into_owned());
                 }
                 cx.notify();
             }
@@ -981,7 +969,7 @@ impl BotsView {
             Ok(s) => s,
             Err(e) => {
                 if let Some(h) = self.hiring.as_mut() {
-                    h.error = Some(e);
+                    h.error = Some(e.shown().into_owned());
                 }
                 cx.notify();
                 return;
@@ -1000,12 +988,12 @@ impl BotsView {
             let why = match picked {
                 // Not signed in yet, or its search is switched off.
                 true => {
-                    "Trek can't look in that inbox yet: open it in Settings › Connections first, or leave out whose emails start it."
+                    t!("bot-inbox-unread")
                 }
-                false => "Pick the inbox it looks in, or leave out whose emails start it.",
+                false => t!("bot-inbox-pick"),
             };
             if let Some(h) = self.hiring.as_mut() {
-                h.error = Some(why.into());
+                h.error = Some(why);
             }
             cx.notify();
             return;
@@ -1051,7 +1039,7 @@ impl BotsView {
             }
             Err(e) => {
                 if let Some(h) = self.hiring.as_mut() {
-                    h.error = Some(e.to_string());
+                    h.error = Some(Said::of(e.as_ref()).shown().into_owned());
                 }
                 cx.notify();
             }
@@ -1088,7 +1076,7 @@ impl BotsView {
                     ..t
                 }),
                 Err(e) => {
-                    self.note = Some((e, true));
+                    self.note = Some((e.shown().into_owned(), true));
                     cx.notify();
                     return;
                 }
@@ -1106,8 +1094,8 @@ impl BotsView {
             let _ = this.update(cx, |this, cx| {
                 this.saving = false;
                 this.note = Some(match result {
-                    Ok(()) => ("Saved.".into(), false),
-                    Err(e) => (e, true),
+                    Ok(()) => (t!("bot-saved"), false),
+                    Err(e) => (e.shown().into_owned(), true),
                 });
                 // Read back what the platform has now.
                 this.filled_for = None;
@@ -1135,7 +1123,7 @@ impl BotsView {
             ws.bot_set_prefs(&bot.id, agent, model, effort, cx)
         });
         if let Err(e) = result {
-            self.note = Some((e, true));
+            self.note = Some((e.shown().into_owned(), true));
             cx.notify();
         }
     }
@@ -1206,22 +1194,22 @@ impl BotsView {
                     && self.hiring.is_none()
                     && !elsewhere;
                 let id = bot.id.clone();
-                let said = ws.muse_trouble(bot).or(last.as_ref().map(|l| l.1.as_str()));
-                let line = row_line(bot, status, said, cx);
+                let trouble = ws.muse_trouble(bot).map(|why| why.shown().into_owned());
+                let said = trouble.or(last.as_ref().map(|l| l.1.clone()));
+                let line = row_line(bot, status, said.as_deref(), cx);
                 let row = v_flex()
                     .id(SharedString::from(format!("bot-row-{}", bot.id)))
                     .test_support()
                     .role(Role::Button)
-                    .aria_label(format!(
-                        "{}, {}{}",
-                        bot.name,
-                        status.label(),
-                        if unread > 0 {
-                            format!(", {unread} new")
-                        } else {
-                            String::new()
-                        }
-                    ))
+                    .aria_label(match unread {
+                        0 => t!("bot-row", bot = &bot.name, status = status_name(status)),
+                        n => t!(
+                            "bot-row-new",
+                            bot = &bot.name,
+                            status = status_name(status),
+                            count = n
+                        ),
+                    })
                     .child(
                         h_flex()
                             .px(px(10.))
@@ -1336,26 +1324,36 @@ impl BotsView {
                         ),
                     )
                     .child(
-                        ui::icon_button("bot-board", crate::assets::Lucide::Columns2, "Columns")
-                            .selected(self.board)
-                            .disabled(self.board_bots(cx).is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.board = !this.board;
-                                this.adding = None;
-                                this.hiring = None;
-                                this.settings = false;
-                                cx.notify();
-                            })),
+                        ui::icon_button(
+                            "bot-board",
+                            crate::assets::Lucide::Columns2,
+                            t!("bot-board"),
+                        )
+                        .selected(self.board)
+                        .disabled(self.board_bots(cx).is_empty())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.board = !this.board;
+                            this.adding = None;
+                            this.hiring = None;
+                            this.settings = false;
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        ui::icon_button("group-add", crate::assets::Lucide::Users, "New group")
-                            .selected(self.grouping.as_ref().is_some_and(|g| g.editing.is_none()))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        ui::icon_button(
+                            "group-add",
+                            crate::assets::Lucide::Users,
+                            t!("bot-group-new"),
+                        )
+                        .selected(self.grouping.as_ref().is_some_and(|g| g.editing.is_none()))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.start_grouping(None, window, cx)
-                            })),
+                            }),
+                        ),
                     )
                     .child(
-                        ui::icon_button("bot-add", crate::assets::Lucide::Plus, "New bot")
+                        ui::icon_button("bot-add", crate::assets::Lucide::Plus, t!("bot-new"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.start_hiring(window, cx)),
                             ),
@@ -1382,7 +1380,7 @@ impl BotsView {
                                 .p(px(12.))
                                 .text_size(px(text::LABEL))
                                 .text_color(theme.muted_foreground)
-                                .child("Your bots show here."),
+                                .child(t!("bot-list-empty")),
                         )
                     })
                     .when(has_search && rows.is_empty() && !empty, |el| {
@@ -1391,7 +1389,7 @@ impl BotsView {
                                 .p(px(12.))
                                 .text_size(px(text::LABEL))
                                 .text_color(theme.muted_foreground)
-                                .child("No bot by that name."),
+                                .child(t!("bot-list-no-match")),
                         )
                     })
                     .children(rows),
@@ -1417,7 +1415,7 @@ impl BotsView {
             .map(|b| b.name.clone());
         let sub = match (bot.platform, answers) {
             (Platform::Trek | Platform::Muse, _) => bot.role(),
-            (p, Some(a)) => format!("{} · {a} answers", p.label()),
+            (p, Some(a)) => t!("bot-platform-answered-by", platform = p.label(), bot = a),
             (p, None) if bot.role().is_empty() => p.label().to_string(),
             (p, None) => format!("{} · {}", bot.role(), p.label()),
         };
@@ -1442,7 +1440,7 @@ impl BotsView {
                     .id("bot-header")
                     .test_support()
                     .role(Role::Button)
-                    .aria_label(format!("{}: settings", bot.name))
+                    .aria_label(t!("bot-row-settings", bot = &bot.name))
                     .flex_1()
                     .min_w_0()
                     .gap(px(11.))
@@ -1483,7 +1481,7 @@ impl BotsView {
             .when(trek && Self::has_desk(bot), |el| {
                 let bid = id.clone();
                 el.child(
-                    ui::icon_button("bot-desk-open", crate::icons::Mark::Cv, "CV and drafts")
+                    ui::icon_button("bot-desk-open", crate::icons::Mark::Cv, t!("bot-tool-cv"))
                         .selected(self.desk.open)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             match this.desk.open {
@@ -1500,7 +1498,7 @@ impl BotsView {
                     ui::icon_button(
                         "bot-browser",
                         crate::assets::Lucide::Globe,
-                        format!("{}'s browser: sign in for it, or watch it work", bot.name),
+                        t!("bot-browser-tip", bot = &bot.name),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.workspace
@@ -1510,14 +1508,18 @@ impl BotsView {
             })
             .when(trek, |el| {
                 el.child(
-                    ui::icon_button("bot-new-chat", crate::icons::Mark::NewThread, "New thread")
-                        .selected(fresh)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.fresh.remove(&id) {
-                                this.fresh.insert(id.clone());
-                            }
-                            cx.notify();
-                        })),
+                    ui::icon_button(
+                        "bot-new-chat",
+                        crate::icons::Mark::NewThread,
+                        t!("palette-new-thread"),
+                    )
+                    .selected(fresh)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.fresh.remove(&id) {
+                            this.fresh.insert(id.clone());
+                        }
+                        cx.notify();
+                    })),
                 )
             })
             .when(bot.platform == Platform::Muse, |el| {
@@ -1527,7 +1529,7 @@ impl BotsView {
                 ui::icon_button(
                     "bot-settings-open",
                     gpui_kit::component::IconName::Ellipsis,
-                    "Settings",
+                    t!("settings-title"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings = !this.settings;
@@ -1565,7 +1567,7 @@ impl BotsView {
                     (
                         ws.bot_transcript(&thread),
                         ws.thread_state(&thread),
-                        ws.bot_thread_asks(&thread),
+                        ws.bot_thread_asks(&thread).map(|a| a.shown().into_owned()),
                         thread_model(ws, &thread),
                         ws.thread(&thread)
                             .map(|t| task_title(&bot.name, &t.title))
@@ -1582,7 +1584,7 @@ impl BotsView {
                     if i == 0
                         && let Some(from) = &from
                     {
-                        out.push(aside_right(format!("From {from}"), cx));
+                        out.push(aside_right(t!("bot-asked-from", chat = from), cx));
                     }
                     if !task.ask.is_empty() {
                         out.push(mine(&task.ask, compact, cx));
@@ -1669,7 +1671,7 @@ impl BotsView {
                         .text_size(to_rems(text::META))
                         .text_color(cx.theme().muted_foreground)
                         .when(m.author == Author::You, |el| el.text_right())
-                        .child(format!("Attached: {}", m.attachments.join(", ")))
+                        .child(t!("bot-attached", files = m.attachments.join(", ")))
                         .into_any_element(),
                 );
             }
@@ -1692,22 +1694,18 @@ impl BotsView {
         let at = clock(run.at);
         let is_event = trek_core::bots::reply::is_event_id(&run.id);
         if ws.bot_answered(bot, &run.id) {
-            return format!("Run started {at}.");
+            return t!("bot-run-started", when = at);
         }
         if bot.replies.is_none() || !is_event || !bot.reply_events.contains(&run.id) {
             return match (newest, bot.replies.is_none()) {
-                (true, true) => format!(
-                    "Run started {at}. Its answer is in Grok Bot: turn on Replies in settings to see answers here."
-                ),
-                _ => format!("Run started {at}. Its answer is in Grok Bot."),
+                (true, true) => t!("bot-run-replies-off", when = at),
+                _ => t!("bot-run-elsewhere", when = at),
             };
         }
         if ws.bot_run_awaiting_reply(bot, &run.id, run.at) {
-            format!("Run started {at}. Its answer comes back here.")
+            t!("bot-run-awaited", when = at)
         } else {
-            format!(
-                "Run started {at}. No answer came back: check the routine has Trek's reply instructions (settings › Replies)."
-            )
+            t!("bot-run-unanswered", when = at)
         }
     }
 
@@ -1772,7 +1770,7 @@ impl BotsView {
                         log.conversation(c)
                             .first()
                             .map(|m| one_line(&m.text, 24))
-                            .unwrap_or_else(|| "Chat".into())
+                            .unwrap_or_else(|| t!("bot-chat"))
                     } else {
                         title.clone()
                     };
@@ -1807,9 +1805,9 @@ impl BotsView {
             let id = bot.id.clone();
             banner(
                 "bot-offline",
-                why,
+                why.shown().into_owned(),
                 Some((
-                    "Try now",
+                    t!("composer-offline-try-now"),
                     Box::new(cx.listener(move |this, _, _, cx| {
                         this.workspace.update(cx, |ws, cx| ws.bot_retry(&id, cx))
                     })) as Click,
@@ -1821,9 +1819,9 @@ impl BotsView {
         let conflict_banner = conflict.map(|words| {
             banner(
                 "bot-conflict",
-                words,
+                words.shown().into_owned(),
                 Some((
-                    "Take over",
+                    t!("bot-take-over"),
                     Box::new(cx.listener(|this, _, _, cx| this.control(Control::TakeOver, cx)))
                         as Click,
                 )),
@@ -1834,9 +1832,9 @@ impl BotsView {
         let error_banner = error.map(|e| {
             banner(
                 "bot-error",
-                e,
+                e.shown().into_owned(),
                 Some((
-                    "Dismiss",
+                    t!("composer-dismiss"),
                     Box::new(cx.listener(move |this, _, _, cx| {
                         this.workspace
                             .update(cx, |ws, cx| ws.bot_clear_error(&id, cx))
@@ -1889,27 +1887,14 @@ impl BotsView {
         }
         let theme = cx.theme();
         let line = match bot.platform {
-            Platform::Trek => format!(
-                "Ask {} something. It runs as a thread, and the answer shows here.",
-                bot.name
-            ),
-            Platform::Telegram => format!(
-                "When someone writes to {}, it shows here, and you answer as the bot.",
-                bot.name
-            ),
-            Platform::GrokBot if bot.replies.is_some() => format!(
-                "Send to run {}'s routine in Grok Bot. What you type goes with the run as a note, and its answer comes back here.",
-                bot.name
-            ),
-            Platform::GrokBot => format!(
-                "Send to run {}'s routine in Grok Bot. What you type goes with the run as a note. Turn on Replies in its settings to see its answers here.",
-                bot.name
-            ),
-            Platform::MausBot => format!(
-                "Ask {} something. It works in MausBot on this computer, and its answer shows here.",
-                bot.name
-            ),
-            _ => format!("Nothing with {} yet.", bot.name),
+            Platform::Trek => t!("bot-hello-trek", bot = &bot.name),
+            Platform::Telegram => t!("bot-hello-telegram", bot = &bot.name),
+            Platform::GrokBot if bot.replies.is_some() => {
+                t!("bot-hello-grok-replies", bot = &bot.name)
+            }
+            Platform::GrokBot => t!("bot-hello-grok", bot = &bot.name),
+            Platform::MausBot => t!("bot-hello-mausbot", bot = &bot.name),
+            _ => t!("bot-hello-other", bot = &bot.name),
         };
         v_flex()
             .id("bot-hello")
@@ -1952,10 +1937,10 @@ impl BotsView {
             Platform::Trek => self.model_picker(bot, cx),
             _ => platform_chip(bot, cx),
         };
-        let send_words = if bot.platform == Platform::GrokBot {
-            "Run"
+        let send_words: String = if bot.platform == Platform::GrokBot {
+            t!("settings-project-action-run")
         } else {
-            "Send"
+            t!("keys-send")
         };
         v_flex()
             .flex_none()
@@ -1985,13 +1970,13 @@ impl BotsView {
                                         .flex_1()
                                         .text_size(px(text::LABEL))
                                         .text_color(theme.muted_foreground)
-                                        .child(format!("{} is paused.", bot.name)),
+                                        .child(t!("bot-is-paused", bot = &bot.name)),
                                 )
                                 .child(
                                     Button::new("bot-resume")
                                         .xsmall()
                                         .outline()
-                                        .label("Resume")
+                                        .label(t!("sidebar-resume"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.control(Control::Resume, cx)
                                         })),
@@ -2004,7 +1989,7 @@ impl BotsView {
                                 .px(px(4.))
                                 .text_size(px(text::LABEL))
                                 .text_color(theme.muted_foreground)
-                                .child("Your next message starts a new thread."),
+                                .child(t!("bot-next-new-thread")),
                         )
                     })
                     .when(!self.files.is_empty(), |el| {
@@ -2049,7 +2034,7 @@ impl BotsView {
                                     ui::icon_button(
                                         "bot-attach",
                                         crate::assets::Lucide::Paperclip,
-                                        "Attach files",
+                                        t!("bot-attach-files"),
                                     )
                                     .on_click(cx.listener(
                                         |this, _, window, cx| this.pick_files(window, cx),
@@ -2064,7 +2049,7 @@ impl BotsView {
                                     // Send is ember everywhere (docs/COLOUR.md).
                                     .map(|b| crate::ui::ember_button(b, cx))
                                     .icon(Icon::new(gpui_kit::component::IconName::ArrowUp))
-                                    .accessibility_label(send_words)
+                                    .accessibility_label(send_words.clone())
                                     .tooltip(send_words)
                                     .loading(busy)
                                     .disabled(blocked)
@@ -2152,7 +2137,7 @@ impl BotsView {
                                 .child(
                                     div()
                                         .text_color(theme.muted_foreground)
-                                        .child(effort.label()),
+                                        .child(crate::composer::pickers::effort_name(effort)),
                                 ),
                         )
                     }),
@@ -2165,7 +2150,7 @@ impl BotsView {
                     menu = menu.submenu(a.display_name(), window, cx, move |mut sub, _, _| {
                         let (me1, a1) = (me.clone(), a2.clone());
                         sub = sub.item(
-                            PopupMenuItem::new("Its default model")
+                            PopupMenuItem::new(t!("bot-default-model"))
                                 .checked(on && now_model.is_none())
                                 .on_click(move |_, _, cx| {
                                     let _ = me1.update(cx, |this, cx| {
@@ -2194,12 +2179,12 @@ impl BotsView {
                     });
                 }
                 if has_effort {
-                    menu = menu.separator().label("Effort");
+                    menu = menu.separator().label(t!("composer-model-effort"));
                     for e in &efforts {
                         let (me, e2, a2, m2) =
                             (me.clone(), *e, now_agent.clone(), now_model.clone());
                         menu = menu.item(
-                            PopupMenuItem::new(e.label())
+                            PopupMenuItem::new(crate::composer::pickers::effort_name(*e))
                                 .checked(*e == effort)
                                 .on_click(move |_, _, cx| {
                                     let _ = me.update(cx, |this, cx| {
@@ -2222,8 +2207,9 @@ impl BotsView {
         for b in &bots {
             if !self.columns.contains_key(&b.id) {
                 let name = b.name.clone();
-                let state =
-                    cx.new(|cx| InputState::new(window, cx).placeholder(format!("Ask {name}")));
+                let state = cx.new(|cx| {
+                    InputState::new(window, cx).placeholder(t!("bot-ask-bot", bot = name))
+                });
                 let id = b.id.clone();
                 self._subs.push(cx.subscribe_in(
                     &state,
@@ -2316,7 +2302,7 @@ impl BotsView {
                                         .text_center()
                                         .text_size(px(text::LABEL))
                                         .text_color(theme.muted_foreground)
-                                        .child(format!("Nothing with {} yet.", bot.name)),
+                                        .child(t!("bot-hello-other", bot = &bot.name)),
                                 )
                             })
                             .children(messages),
@@ -2340,7 +2326,7 @@ impl BotsView {
                                     .xsmall()
                                     .ghost()
                                     .icon(Icon::new(gpui_kit::component::IconName::ArrowUp))
-                                    .accessibility_label(format!("Send to {}", bot.name))
+                                    .accessibility_label(t!("bot-send-to", bot = &bot.name))
                                     .disabled(paused)
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.send_column(&send, window, cx)
@@ -2367,7 +2353,7 @@ impl BotsView {
                         ui::icon_button(
                             "bot-board",
                             crate::assets::Lucide::Columns2,
-                            "Back to the list",
+                            t!("bot-board-back"),
                         )
                         .selected(true)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -2379,14 +2365,14 @@ impl BotsView {
                         div()
                             .text_size(px(text::TITLE))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Columns"),
+                            .child(t!("bot-board")),
                     )
                     .when(!self.narrow(), |el| {
                         el.child(
                             div()
                                 .text_size(px(text::LABEL))
                                 .text_color(theme.muted_foreground)
-                                .child("The bot you picked and the ones busiest lately"),
+                                .child(t!("bot-board-note")),
                         )
                     }),
             )
@@ -2411,7 +2397,7 @@ impl BotsView {
     fn replies_section(&self, bot: &Bot, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use trek_core::bots::reply;
         let theme = cx.theme().clone();
-        let mut out = vec![section("Replies", cx)];
+        let mut out = vec![section(t!("bot-replies"), cx)];
         let id = bot.id.clone();
         match &bot.replies {
             Some(relay) => out.push(
@@ -2419,15 +2405,12 @@ impl BotsView {
                     .id("bot-replies")
                     .test_support()
                     .child(control_row(
-                        "Answers come back here",
-                        format!(
-                            "Through {}. Each run carries where to answer and this bot's own reply token; Trek takes only answers signed with it, as plain text.",
-                            reply::host(relay)
-                        ),
+                        t!("bot-replies-on"),
+                        t!("bot-replies-on-note", relay = reply::host(relay)),
                         Button::new("bot-replies-off")
                             .small()
                             .outline()
-                            .label("Turn off")
+                            .label(t!("bot-muse-turn-off"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.workspace
                                     .update(cx, |ws, cx| ws.bot_replies_off(&id, cx));
@@ -2438,23 +2421,17 @@ impl BotsView {
                     .into_any_element(),
             ),
             None => {
-                out.push(caption(
-                    "Grok Bot has no way for Trek to read a run's answer, so the bot sends it back to a relay of your own, which Trek reads. Trek runs no server of its own.",
-                    cx,
-                ));
+                out.push(caption(t!("bot-replies-why"), cx));
                 out.push(field_row(
-                    "Relay",
+                    t!("bot-relay"),
                     div()
                         .id("bot-replies-relay")
                         .test_support()
-                        .child(self.fields.relay.view("Relay"))
+                        .child(self.fields.relay.view(t!("bot-relay")))
                         .into_any_element(),
                     cx,
                 ));
-                out.push(caption(
-                    "The relay is a small Cloudflare Worker in your own account (docs/bot-replies.md): its address goes here. It keeps answers for Trek to read, and can't fake one.",
-                    cx,
-                ));
+                out.push(caption(t!("bot-relay-note"), cx));
                 // The error wraps beside the button: a long one (the relay's address it wants)
                 // stays inside the sheet, however narrow.
                 out.push(
@@ -2466,7 +2443,7 @@ impl BotsView {
                             Button::new("bot-replies-on")
                                 .small()
                                 .primary()
-                                .label("Turn on replies")
+                                .label(t!("bot-replies-turn-on"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let relay = this.fields.relay.value(cx);
                                     let result = this
@@ -2485,7 +2462,7 @@ impl BotsView {
                                 .pt(px(2.))
                                 .text_size(px(text::LABEL))
                                 .text_color(crate::palette::failed(cx))
-                                .child(e)
+                                .child(e.shown().into_owned())
                         }))
                         .into_any_element(),
                 );
@@ -2504,13 +2481,13 @@ impl BotsView {
                         .min_w_0()
                         .text_size(px(text::LABEL))
                         .text_color(theme.muted_foreground)
-                        .child("Paste this into the routine's instruction (in Grok Bot, ask it to edit the routine). It holds no secret: where to answer comes with each run."),
+                        .child(t!("bot-replies-paste")),
                 )
                 .child(
                     Button::new("bot-replies-copy")
                         .small()
                         .outline()
-                        .label("Copy")
+                        .label(t!("connections-copy"))
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                         }),
@@ -2575,9 +2552,9 @@ impl BotsView {
                                         .text_size(px(text::LABEL))
                                         .text_color(theme.muted_foreground)
                                         .child(match bot.platform {
-                                            Platform::Trek => "One of Trek's bots".to_string(),
+                                            Platform::Trek => t!("bot-of-trek"),
                                             Platform::Muse => bot.role(),
-                                            p => format!("On {}", p.label()),
+                                            p => t!("bot-on-platform", platform = p.label()),
                                         }),
                                 ),
                         ),
@@ -2586,39 +2563,51 @@ impl BotsView {
                 .into_any_element(),
         );
         if caps.edit_name.yes() {
-            body.push(field_row("Name", self.fields.name.view("Name"), cx));
+            body.push(field_row(
+                t!("managers-key-name"),
+                self.fields.name.view(t!("managers-key-name")),
+                cx,
+            ));
         }
         if trek {
-            body.push(field_row("Role", self.fields.role.view("Role"), cx));
+            body.push(field_row(
+                t!("bot-role"),
+                self.fields.role.view(t!("bot-role")),
+                cx,
+            ));
         }
         if caps.edit_instructions.yes() {
             body.push(field_row(
                 if trek {
-                    "Standing instructions"
+                    t!("bot-instructions")
                 } else {
-                    "Instructions"
+                    t!("context-instructions")
                 },
-                self.fields.instructions.view("Instructions"),
+                self.fields.instructions.view(t!("context-instructions")),
                 cx,
             ));
         }
         if caps.edit_model.yes() && !trek {
-            body.push(field_row("Model", self.fields.model.view("Model"), cx));
+            body.push(field_row(
+                t!("settings-general-model"),
+                self.fields.model.view(t!("settings-general-model")),
+                cx,
+            ));
         }
         if caps.edit_profile.yes() {
             body.push(field_row(
-                "Description",
-                self.fields.description.view("Description"),
+                t!("bot-description"),
+                self.fields.description.view(t!("bot-description")),
                 cx,
             ));
             body.push(field_row(
-                "Short description",
-                self.fields.short.view("Short description"),
+                t!("bot-short"),
+                self.fields.short.view(t!("bot-short")),
                 cx,
             ));
             body.push(field_row(
-                "Commands",
-                self.fields.commands.view("Commands"),
+                t!("palette-commands"),
+                self.fields.commands.view(t!("palette-commands")),
                 cx,
             ));
         }
@@ -2627,17 +2616,21 @@ impl BotsView {
                 .schedule
                 .and_then(|s| s.next_ms(t.last_run.unwrap_or(bot.created)));
             let when = match (t.schedule, next, bot.paused) {
-                (None, _, _) => "No schedule: it runs when you ask it something.".to_string(),
-                (Some(_), _, true) => "Paused: its schedule waits until you resume it.".into(),
-                (Some(_), Some(n), false) => format!("Next run {}.", next_words(n)),
-                (Some(s), None, false) => s.text(),
+                (None, _, _) => t!("bot-schedule-none"),
+                (Some(_), _, true) => t!("bot-schedule-paused"),
+                (Some(_), Some(n), false) => t!("bot-schedule-next", when = next_words(n)),
+                (Some(s), None, false) => schedule_words(s),
             };
-            body.push(section("Schedule", cx));
-            body.push(field_row("When", self.fields.schedule.view("Schedule"), cx));
+            body.push(section(t!("bot-schedule"), cx));
+            body.push(field_row(
+                t!("bot-digest-when"),
+                self.fields.schedule.view(t!("bot-schedule")),
+                cx,
+            ));
             body.push(caption(when, cx));
             body.push(field_row(
-                "What it does then",
-                self.fields.routine.view("Routine"),
+                t!("bot-routine-then"),
+                self.fields.routine.view(t!("bot-routine")),
                 cx,
             ));
         }
@@ -2665,9 +2658,9 @@ impl BotsView {
                             .small()
                             .primary()
                             .label(if remote {
-                                format!("Save to {}", bot.platform.label())
+                                t!("bot-save-to", platform = bot.platform.label())
                             } else {
-                                "Save".into()
+                                t!("connections-save")
                             })
                             .loading(self.saving)
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
@@ -2678,7 +2671,7 @@ impl BotsView {
                         Button::new("bot-reload")
                             .small()
                             .outline()
-                            .label(format!("Read from {}", bot.platform.label()))
+                            .label(t!("bot-read-from", platform = bot.platform.label()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.filled_for = None;
                                 this.workspace
@@ -2728,12 +2721,12 @@ impl BotsView {
             let reached = self.reached_section(bot, cx);
             body.extend(reached);
         }
-        body.push(section("Controls", cx));
+        body.push(section(t!("bot-controls"), cx));
         if let Some(t) = &bot.trek {
             let lead_id = bot.id.clone();
             body.push(control_row(
-                "Lead",
-                "In a group chat, what you say without @ goes to it, and it splits bigger requests into parts for the others.",
+                t!("bot-lead"),
+                t!("bot-lead-note"),
                 Switch::new("bot-lead")
                     .checked(t.lead)
                     .small()
@@ -2748,19 +2741,19 @@ impl BotsView {
         }
         if caps.run_now.yes() {
             body.push(control_row(
-                "Run now",
+                t!("bot-run-now"),
                 if bot.platform == Platform::GrokBot && bot.replies.is_some() {
-                    "Starts the routine in Grok Bot. Its answer comes back to the chat."
+                    t!("bot-run-now-replies")
                 } else if bot.platform == Platform::GrokBot {
-                    "Starts the routine in Grok Bot. Its answer shows there."
+                    t!("bot-run-now-grok")
                 } else {
-                    "Does what it does on its schedule, now."
+                    t!("bot-run-now-trek")
                 },
                 Button::new("bot-run-now")
                     .small()
                     .outline()
                     .icon(Icon::new(crate::assets::Lucide::Play))
-                    .label("Run now")
+                    .label(t!("bot-run-now"))
                     .loading(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.control(Control::RunNow, cx)))
                     .into_any_element(),
@@ -2769,16 +2762,16 @@ impl BotsView {
         }
         if let Some(webhook) = conflict {
             body.push(control_row(
-                "Take over",
+                t!("bot-take-over"),
                 if webhook {
-                    "Removes the bot's webhook so its messages come to Trek."
+                    t!("bot-take-over-webhook")
                 } else {
-                    "Stop the other program first. Then Trek reads the bot's messages."
+                    t!("bot-take-over-other")
                 },
                 Button::new("bot-take-over")
                     .small()
                     .outline()
-                    .label("Take over")
+                    .label(t!("bot-take-over"))
                     .on_click(cx.listener(|this, _, _, cx| this.control(Control::TakeOver, cx)))
                     .into_any_element(),
                 cx,
@@ -2786,8 +2779,12 @@ impl BotsView {
         }
         if caps.pause.yes() {
             body.push(control_row(
-                if bot.paused { "Paused" } else { "Pause" },
-                bot.platform.pause_means(),
+                if bot.paused {
+                    t!("sidebar-paused")
+                } else {
+                    t!("bot-pause")
+                },
+                bot.platform.pause_means().shown().into_owned(),
                 Button::new("bot-pause")
                     .small()
                     .outline()
@@ -2796,7 +2793,11 @@ impl BotsView {
                     } else {
                         crate::assets::Lucide::Pause
                     }))
-                    .label(if bot.paused { "Resume" } else { "Pause" })
+                    .label(if bot.paused {
+                        t!("sidebar-resume")
+                    } else {
+                        t!("bot-pause")
+                    })
                     .on_click(cx.listener(|this, _, _, cx| {
                         let paused = this.selected(cx).is_some_and(|b| b.paused);
                         this.control(
@@ -2815,12 +2816,12 @@ impl BotsView {
         if bot.platform == Platform::GrokBot {
             let link = trek_core::bots::grok_bot::deep_link(bot.remote_id.as_deref(), "");
             body.push(control_row(
-                "Open in Grok Bot",
-                "Its chat, its schedule and what the routine does.",
+                t!("bot-open-grok"),
+                t!("bot-open-grok-note"),
                 Button::new("bot-open-grok")
                     .small()
                     .outline()
-                    .label("Open")
+                    .label(t!("settings-open"))
                     .on_click(move |_, _, cx| cx.open_url(&link))
                     .into_any_element(),
                 cx,
@@ -2828,13 +2829,13 @@ impl BotsView {
         }
         let id = bot.id.clone();
         body.push(control_row(
-            "Remove",
+            t!("settings-remove"),
             if trek {
-                "Trek forgets this bot. Its threads stay, as any thread."
+                t!("bot-remove-trek")
             } else if bot.platform == Platform::Muse {
-                "Trek forgets this bot and signs it out here. Muse itself stays as it is."
+                t!("bot-remove-muse")
             } else {
-                "Trek forgets this bot and deletes its credential from the keychain. The bot itself stays on its platform."
+                t!("bot-remove-other")
             },
             {
                 let asking = self.confirm_remove.as_deref() == Some(bot.id.as_str());
@@ -2842,7 +2843,11 @@ impl BotsView {
                     .small()
                     .outline()
                     .when(asking, |b| b.danger())
-                    .label(if asking { "Remove, sure?" } else { "Remove" })
+                    .label(if asking {
+                        t!("bot-remove-sure")
+                    } else {
+                        t!("settings-remove")
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // Asked once: the second press removes it.
                         if this.confirm_remove.as_deref() != Some(id.as_str()) {
@@ -2906,13 +2911,13 @@ impl BotsView {
                                     .flex_1()
                                     .text_size(px(text::TITLE))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Settings"),
+                                    .child(t!("settings-title")),
                             )
                             .child(
                                 ui::icon_button(
                                     "bot-settings-close",
                                     crate::assets::Lucide::X,
-                                    "Close",
+                                    t!("palette-close"),
                                 )
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
@@ -2975,7 +2980,7 @@ impl BotsView {
                     .id(("bot-avatar", n as usize))
                     .test_support()
                     .role(Role::Button)
-                    .aria_label(cast::CAST[n as usize - 1].name)
+                    .aria_label(cast::CAST[n as usize - 1].name())
                     .p(px(2.))
                     .rounded(px(radius::CARD))
                     .cursor_pointer()
@@ -2996,7 +3001,7 @@ impl BotsView {
         let mut below = h_flex().gap(px(6.)).flex_wrap();
         if let Some(n) = current {
             let who = &cast::CAST[n as usize - 1];
-            for (i, (label, on)) in [("Plain", false), (who.wears, true)]
+            for (i, (label, on)) in [(t!("bot-wears-plain"), false), (who.wears(), true)]
                 .into_iter()
                 .enumerate()
             {
@@ -3007,7 +3012,7 @@ impl BotsView {
                         .id(("bot-outfit", i))
                         .test_support()
                         .role(Role::Button)
-                        .aria_label(label)
+                        .aria_label(label.clone())
                         .pl(px(6.))
                         .pr(px(10.))
                         .py(px(3.))
@@ -3032,7 +3037,7 @@ impl BotsView {
                 Button::new("bot-shuffle")
                     .small()
                     .ghost()
-                    .label("Shuffle")
+                    .label(t!("bot-shuffle"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let start = uuid::Uuid::new_v4().as_bytes()[0];
                         let bots = &this.workspace.read(cx).bots.bots;
@@ -3056,7 +3061,7 @@ impl BotsView {
                     .ghost()
                     .selected(matches!(now, Avatar::Image(_)))
                     .icon(Icon::new(crate::assets::Lucide::ImagePlus))
-                    .label("Your picture")
+                    .label(t!("bot-picture-yours"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick_picture(id.clone(), window, cx)
                     })),
@@ -3085,8 +3090,8 @@ impl BotsView {
                 .map(|s| {
                     (
                         s.to_string(),
-                        trek_core::bots::access::shown_name(s),
-                        desk::what(s).to_string(),
+                        trek_core::bots::access::shown_name(s).shown().into_owned(),
+                        desk::what(s),
                     )
                 })
                 .collect(),
@@ -3094,11 +3099,7 @@ impl BotsView {
                 .filter(|o| (o.kind).is_some_and(|(id, _)| id == trek_core::desk::mail::KIND))
                 .map(|o| {
                     let account = o.account.clone().unwrap_or_else(|| o.shown.clone());
-                    (
-                        o.name,
-                        account,
-                        "Reads mail and writes drafts, never sends".to_string(),
-                    )
+                    (o.name, account, t!("bot-connection-mail"))
                 })
                 .collect(),
         };
@@ -3111,15 +3112,12 @@ impl BotsView {
                     .test_support()
                     .flex_wrap()
                     .gap(px(8.))
-                    .child(caption(
-                        "It needs a Gmail account you've added to Trek.",
-                        cx,
-                    ))
+                    .child(caption(t!("bot-mail-none"), cx))
                     .child(
                         Button::new("hire-add-mail")
                             .xsmall()
                             .outline()
-                            .label("Add Gmail")
+                            .label(t!("bot-mail-add"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.workspace.update(cx, |ws, cx| {
                                     ws.navigate(Route::Settings(SettingsPage::Connections), cx)
@@ -3175,13 +3173,17 @@ impl BotsView {
             );
         }
         let mut all = vec![field_row(
-            if mail { "Inbox" } else { "It can use" },
+            if mail {
+                t!("bot-mail-inbox")
+            } else {
+                t!("bot-can-use")
+            },
             v_flex().w_full().children(out).into_any_element(),
             cx,
         )];
         if mail {
             all.push(field_row(
-                "Starts on an email",
+                t!("bot-starts-on-mail"),
                 v_flex()
                     .id("hire-names")
                     .test_support()
@@ -3217,14 +3219,11 @@ impl BotsView {
                     div()
                         .text_size(px(text::DISPLAY_S))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("New bot"),
+                        .child(t!("bot-new")),
                 )
                 .into_any_element(),
         );
-        body.push(caption(
-            "Pick a role. What you ask it runs as a thread on the agent you choose, and asks before it acts.",
-            cx,
-        ));
+        body.push(caption(t!("bot-new-note"), cx));
         let roles: Vec<AnyElement> = ROLES
             .iter()
             .map(|r| {
@@ -3233,7 +3232,11 @@ impl BotsView {
                     .id(SharedString::from(format!("hire-role-{}", r.key)))
                     .test_support()
                     .role(Role::Button)
-                    .aria_label(format!("{}: {}", r.title, r.blurb))
+                    .aria_label(t!(
+                        "bot-role-line",
+                        role = r.title().shown(),
+                        note = r.blurb().shown()
+                    ))
                     .map(|el| match narrow {
                         true => el.w_full(),
                         false => el.w(px(184.)),
@@ -3255,14 +3258,14 @@ impl BotsView {
                             div()
                                 .text_size(px(text::BODY))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(r.title),
+                                .child(r.title().shown().into_owned()),
                         ),
                     )
                     .child(
                         div()
                             .text_size(px(text::LABEL))
                             .text_color(theme.muted_foreground)
-                            .child(r.blurb),
+                            .child(r.blurb().shown().into_owned()),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| this.hire_role(r, window, cx)))
                     .into_any_element()
@@ -3279,7 +3282,7 @@ impl BotsView {
         );
         if let Some(role) = role {
             let picker = self.avatar_picker(None, &now, cx);
-            body.push(section("Character", cx));
+            body.push(section(t!("bot-character"), cx));
             body.push(
                 h_flex()
                     .when(narrow, |el| el.flex_wrap())
@@ -3294,29 +3297,38 @@ impl BotsView {
                     )
                     .into_any_element(),
             );
-            body.push(field_row("Name", self.fields.name.view("Name"), cx));
-            body.push(field_row("Role", self.fields.role.view("Role"), cx));
             body.push(field_row(
-                "Standing instructions",
-                self.fields.instructions.view("Standing instructions"),
+                t!("managers-key-name"),
+                self.fields.name.view(t!("managers-key-name")),
+                cx,
+            ));
+            body.push(field_row(
+                t!("bot-role"),
+                self.fields.role.view(t!("bot-role")),
+                cx,
+            ));
+            body.push(field_row(
+                t!("bot-instructions"),
+                self.fields.instructions.view(t!("bot-instructions")),
                 cx,
             ));
             if let Some(folder) = &folder {
                 body.push(field_row(
-                    "Works in",
+                    t!("bot-works-in"),
                     div()
                         .id("hire-folder")
                         .test_support()
                         .text_size(px(text::BODY))
-                        .child(format!(
-                            "{} (your study folder: its conversations are study sessions)",
-                            folder
+                        .child(t!(
+                            "bot-study-folder",
+                            folder = folder
                                 .strip_prefix(trek_core::paths::home())
                                 .map_or_else(
                                     |_| folder.clone(),
                                     |r| std::path::Path::new("~").join(r)
                                 )
                                 .display()
+                                .to_string()
                         ))
                         .into_any_element(),
                     cx,
@@ -3328,13 +3340,16 @@ impl BotsView {
                 (
                     ws.bot_agents(),
                     agent.as_ref().map(|a| a.display_name()).unwrap_or_else(|| {
-                        format!("{} (your default)", ws.draft_prefs.agent.display_name())
+                        t!(
+                            "bot-agent-default",
+                            agent = ws.draft_prefs.agent.display_name()
+                        )
                     }),
                 )
             };
             let me = cx.entity().downgrade();
             body.push(field_row(
-                "Runs on",
+                t!("bot-runs-on"),
                 h_flex()
                     .child(
                         Button::new("hire-agent")
@@ -3364,13 +3379,13 @@ impl BotsView {
             ));
             if schedule {
                 body.push(field_row(
-                    "Runs on its own",
-                    self.fields.schedule.view("Schedule"),
+                    t!("bot-runs-alone"),
+                    self.fields.schedule.view(t!("bot-schedule")),
                     cx,
                 ));
                 body.push(field_row(
-                    "What it does then",
-                    self.fields.routine.view("Routine"),
+                    t!("bot-routine-then"),
+                    self.fields.routine.view(t!("bot-routine")),
                     cx,
                 ));
             }
@@ -3387,7 +3402,7 @@ impl BotsView {
                     .child(
                         Button::new("hire-go")
                             .primary()
-                            .label(format!("Make {name}"))
+                            .label(t!("bot-make", bot = name))
                             .on_click(cx.listener(|this, _, window, cx| this.hire(window, cx))),
                     )
                     .when(!schedule, |el| {
@@ -3396,7 +3411,7 @@ impl BotsView {
                                 .ghost()
                                 .small()
                                 .icon(Icon::new(crate::assets::Lucide::CalendarClock))
-                                .label("Run it on a schedule")
+                                .label(t!("bot-make-scheduled"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(h) = this.hiring.as_mut() {
                                         h.schedule = true;
@@ -3426,15 +3441,15 @@ impl BotsView {
                 .pt(px(12.))
                 .border_t_1()
                 .border_color(theme.foreground.opacity(0.06))
-                .child(caption("Have a bot already?", cx))
+                .child(caption(t!("bot-have-one"), cx))
                 .child(
                     Button::new("hire-connect")
                         .xsmall()
                         .ghost()
                         .label(if narrow {
-                            "Connect it"
+                            t!("bot-connect-it")
                         } else {
-                            "Connect one from Telegram, MausBot, Manus, OpenAI, xAI, Grok Bot or your own endpoint"
+                            t!("bot-connect-one")
                         })
                         .on_click(
                             cx.listener(|this, _, window, cx| this.start_connecting(window, cx)),
@@ -3471,17 +3486,15 @@ impl BotsView {
             return div().into_any_element();
         }
         let Some(sign_in) = &adding.signing else {
-            let mut note = h_flex()
-                .flex_wrap()
-                .gap_x(px(10.))
-                .child(div().max_w_full().child(caption(
-                    "Chat only. Kept in your system keychain, never in a file or a log.",
-                    cx,
-                )));
+            let mut note = h_flex().flex_wrap().gap_x(px(10.)).child(
+                div()
+                    .max_w_full()
+                    .child(caption(t!("bot-mausbot-kept"), cx)),
+            );
             if let Some(url) = Platform::MausBot.credential_page() {
                 note = note.child(ui::web_link(
                     "add-credential-page",
-                    "Get MausBot",
+                    t!("bot-mausbot-get"),
                     url.to_string(),
                     cx,
                 ));
@@ -3494,7 +3507,7 @@ impl BotsView {
                         Button::new("add-check")
                             .small()
                             .outline()
-                            .label("Connect to MausBot")
+                            .label(t!("bot-mausbot-connect"))
                             .loading(adding.checking)
                             .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
                     ),
@@ -3513,12 +3526,9 @@ impl BotsView {
                 div()
                     .text_size(px(text::BODY))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Press Allow in MausBot"),
+                    .child(t!("bot-mausbot-allow")),
             )
-            .child(caption(
-                "MausBot shows a card asking to let Trek in, with this code. Check it matches, then press Allow.",
-                cx,
-            ))
+            .child(caption(t!("bot-mausbot-code"), cx))
             .child(
                 div()
                     .id("add-mausbot-code")
@@ -3533,7 +3543,7 @@ impl BotsView {
                 h_flex()
                     .gap(px(8.))
                     .child(Spinner::new().xsmall().color(crate::palette::working(cx)))
-                    .child(caption("Waiting for Allow", cx)),
+                    .child(caption(t!("bot-mausbot-waiting"), cx)),
             )
             .into_any_element()
     }
@@ -3553,7 +3563,7 @@ impl BotsView {
                             ui::icon_button(
                                 "add-back",
                                 gpui_kit::component::IconName::ChevronLeft,
-                                "Back to New bot",
+                                t!("bot-back-to-new"),
                             )
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.start_hiring(window, cx)),
@@ -3563,14 +3573,11 @@ impl BotsView {
                             div()
                                 .text_size(px(text::DISPLAY_S))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Connect a bot"),
+                                .child(t!("bot-connect")),
                         )
                         .into_any_element(),
                 );
-                body.push(caption(
-                    "Pick where it lives. Its key goes in your system keychain, nowhere else.",
-                    cx,
-                ));
+                body.push(caption(t!("bot-connect-note"), cx));
                 for p in Platform::ALL.into_iter().filter(|p| *p != Platform::Trek) {
                     body.push(
                         h_flex()
@@ -3580,7 +3587,11 @@ impl BotsView {
                             )))
                             .test_support()
                             .role(Role::Button)
-                            .aria_label(format!("{}: {}", p.label(), p.blurb()))
+                            .aria_label(t!(
+                                "bot-role-line",
+                                role = p.label(),
+                                note = p.blurb().shown()
+                            ))
                             .gap(px(12.))
                             .px(px(14.))
                             .py(px(10.))
@@ -3604,7 +3615,7 @@ impl BotsView {
                                         div()
                                             .text_size(px(text::LABEL))
                                             .text_color(theme.muted_foreground)
-                                            .child(p.blurb()),
+                                            .child(p.blurb().shown().into_owned()),
                                     ),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -3630,7 +3641,7 @@ impl BotsView {
                             ui::icon_button(
                                 "add-back",
                                 gpui_kit::component::IconName::ChevronLeft,
-                                "Back to platforms",
+                                t!("bot-back-to-platforms"),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(a) = this.adding.as_mut() {
@@ -3648,31 +3659,31 @@ impl BotsView {
                             div()
                                 .text_size(px(text::DISPLAY_S))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("Connect a {} bot", p.label())),
+                                .child(t!("bot-connect-platform", platform = p.label())),
                         )
                         .into_any_element(),
                 );
-                body.push(caption(p.blurb(), cx));
+                body.push(caption(p.blurb().shown().into_owned(), cx));
                 if p == Platform::MausBot {
                     body.push(self.mausbot_sign_in_view(adding, cx));
                 } else {
                     if let Some(e) = p.endpoint() {
-                        body.push(field_row(e, self.fields.endpoint.view(e), cx));
+                        let e = e.shown().into_owned();
+                        body.push(field_row(e.clone(), self.fields.endpoint.view(e), cx));
                     }
-                    let label = p.credential().unwrap_or("Credential");
-                    body.push(field_row(label, self.fields.secret.view(label), cx));
-                    let mut note =
-                        h_flex()
-                            .flex_wrap()
-                            .gap_x(px(10.))
-                            .child(div().max_w_full().child(caption(
-                                "Kept in your system keychain only. Never in a file or a log.",
-                                cx,
-                            )));
+                    let label = p
+                        .credential()
+                        .map_or_else(|| t!("bot-credential-label"), |c| c.shown().into_owned());
+                    body.push(field_row(label.clone(), self.fields.secret.view(label), cx));
+                    let mut note = h_flex().flex_wrap().gap_x(px(10.)).child(
+                        div()
+                            .max_w_full()
+                            .child(caption(t!("bot-credential-note"), cx)),
+                    );
                     if let Some(url) = p.credential_page() {
                         note = note.child(ui::web_link(
                             "add-credential-page",
-                            "Where to get it",
+                            t!("bot-credential-page"),
                             url.to_string(),
                             cx,
                         ));
@@ -3685,8 +3696,8 @@ impl BotsView {
                                     .small()
                                     .outline()
                                     .label(match p {
-                                        Platform::GrokBot | Platform::Telegram => "Check",
-                                        _ => "Check and list bots",
+                                        Platform::GrokBot | Platform::Telegram => t!("bot-check"),
+                                        _ => t!("bot-check-list"),
                                     })
                                     .loading(adding.checking)
                                     .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
@@ -3699,11 +3710,11 @@ impl BotsView {
                         div()
                             .text_size(px(text::BODY))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(account.name.clone())
+                            .child(account.name.shown().into_owned())
                             .into_any_element(),
                     );
                     if let Some(n) = &account.note {
-                        body.push(caption(n.clone(), cx));
+                        body.push(caption(n.shown().into_owned(), cx));
                     }
                     for (i, r) in account.bots.iter().enumerate() {
                         let on = adding.picked.get(i).copied().unwrap_or(false);
@@ -3730,20 +3741,28 @@ impl BotsView {
                     // A MausBot bot is made in MausBot: with none, there's nothing to add.
                     let named = account.bots.is_empty() && p != Platform::MausBot;
                     if named {
-                        body.push(field_row("Name", self.fields.name.view("Name"), cx));
+                        body.push(field_row(
+                            t!("managers-key-name"),
+                            self.fields.name.view(t!("managers-key-name")),
+                            cx,
+                        ));
                         if p.capabilities().edit_model.yes() {
-                            body.push(field_row("Model", self.fields.model.view("Model"), cx));
+                            body.push(field_row(
+                                t!("settings-general-model"),
+                                self.fields.model.view(t!("settings-general-model")),
+                                cx,
+                            ));
                             if !account.models.is_empty() {
                                 body.push(caption(
-                                    format!("It can use: {}", short_list(&account.models, 8)),
+                                    t!("bot-models", models = short_list(&account.models, 8)),
                                     cx,
                                 ));
                             }
                         }
                         if p == Platform::GrokBot {
                             body.push(field_row(
-                                "Bot ID (for Open in Grok Bot)",
-                                self.fields.remote.view("Bot ID"),
+                                t!("bot-grok-id-label"),
+                                self.fields.remote.view(t!("bot-grok-id")),
                                 cx,
                             ));
                         }
@@ -3756,12 +3775,9 @@ impl BotsView {
                                     Button::new("add-import")
                                         .small()
                                         .primary()
-                                        .label(if account.bots.is_empty() {
-                                            "Add bot".to_string()
-                                        } else if count == 1 {
-                                            "Add 1 bot".into()
-                                        } else {
-                                            format!("Add {count} bots")
+                                        .label(match account.bots.is_empty() {
+                                            true => t!("bot-add"),
+                                            false => t!("bot-add-count", count = count),
                                         })
                                         .disabled(!account.bots.is_empty() && count == 0)
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -3928,7 +3944,7 @@ impl BotsView {
                     .text_size(px(text::DISPLAY))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_center()
-                    .child("A bot is a thread with a standing job."),
+                    .child(t!("bot-empty-title")),
             )
             .child(
                 div()
@@ -3936,7 +3952,7 @@ impl BotsView {
                     .text_center()
                     .text_size(px(text::BODY))
                     .text_color(theme.muted_foreground)
-                    .child("Set its role and instructions once. What you ask it runs as a thread on your agent, and comes to your inbox when it needs you."),
+                    .child(t!("bot-empty-note")),
             )
             .child(
                 h_flex()
@@ -3946,7 +3962,7 @@ impl BotsView {
                         // Ink, not ember: ember is only "needs you" and Send (docs/COLOUR.md).
                         Button::new("bots-empty-add")
                             .outline()
-                            .label("New bot")
+                            .label(t!("bot-new"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.start_hiring(window, cx)),
                             ),
@@ -3954,10 +3970,12 @@ impl BotsView {
                     .child(
                         Button::new("bots-empty-connect")
                             .ghost()
-                            .label("Connect a bot")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.start_connecting(window, cx)
-                            })),
+                            .label(t!("bot-connect"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.start_connecting(window, cx)
+                                }),
+                            ),
                     ),
             )
             .into_any_element()
@@ -4051,7 +4069,7 @@ impl BotsView {
         {
             self.named_for = Some(format!("group:{}", g.id));
             self.fields.message.update(cx, |s, cx| {
-                s.set_placeholder("Message the group · @ names a bot", window, cx)
+                s.set_placeholder(t!("bot-group-placeholder"), window, cx)
             });
         }
         if shown_staff && self.named_for.as_deref() != Some("staff") {
@@ -4178,7 +4196,7 @@ fn turns(items: &[Item]) -> Vec<Task> {
             }
             Item::Error { text } => {
                 if let Some(t) = out.last_mut() {
-                    t.error = Some(text.clone());
+                    t.error = Some(text.shown().into_owned());
                 }
             }
             _ => {}
@@ -4228,25 +4246,25 @@ fn row_line(bot: &Bot, status: Status, last: Option<&str>, cx: &App) -> AnyEleme
         }
         Status::NeedsYou => (
             if said.is_empty() {
-                "Needs you".to_string()
+                t!("mark-needs-you")
             } else {
                 said
             },
             crate::palette::needs_you_text(cx),
         ),
-        Status::Paused => ("Paused".to_string(), theme.muted_foreground),
+        Status::Paused => (t!("sidebar-paused"), theme.muted_foreground),
         Status::Scheduled if said.is_empty() => (
             bot.trek
                 .as_ref()
                 .and_then(|t| t.schedule)
-                .map(|s| format!("Runs {}", s.text()))
-                .unwrap_or_else(|| "Scheduled".into()),
+                .map(|s| t!("bot-runs", when = schedule_words(s)))
+                .unwrap_or_else(|| t!("bot-scheduled")),
             theme.muted_foreground,
         ),
         _ if bot.platform == Platform::Muse && said.is_empty() => {
-            ("Meta's assistant".to_string(), theme.muted_foreground)
+            (t!("bot-muse-role"), theme.muted_foreground)
         }
-        _ if said.is_empty() => ("Nothing yet".to_string(), theme.muted_foreground),
+        _ if said.is_empty() => (t!("bot-staff-nothing-yet"), theme.muted_foreground),
         _ => (said, theme.muted_foreground),
     };
     div()
@@ -4486,10 +4504,10 @@ fn state_chip(bot: &Bot, status: Status, mood: Mood, cx: &App) -> AnyElement {
                 })
                 .child(match (status, bot.trek.as_ref().and_then(|t| t.schedule)) {
                     // A bot on a timer says when: "weekdays 08:30".
-                    (Status::Scheduled, Some(when)) => when.text(),
-                    _ if mood == Mood::Sad => "Failed".into(),
-                    _ if mood == Mood::Thinking => "Thinking".into(),
-                    _ => status.label().to_string(),
+                    (Status::Scheduled, Some(when)) => schedule_words(when),
+                    _ if mood == Mood::Sad => t!("mark-failed"),
+                    _ if mood == Mood::Thinking => t!("doing-thinking"),
+                    _ => status_name(status),
                 }),
         )
         .into_any_element()
@@ -4627,7 +4645,7 @@ fn steps(steps: &[(String, ToolStatus)], compact: bool, cx: &App) -> AnyElement 
                 div()
                     .text_size(to_rems(text::META))
                     .text_color(theme.muted_foreground)
-                    .child(format!("and {hidden} earlier steps")),
+                    .child(t!("bot-steps-before", count = hidden)),
             )
         })
         .children(steps.iter().skip(hidden).map(|(title, status)| {
@@ -4670,7 +4688,7 @@ fn steps(steps: &[(String, ToolStatus)], compact: bool, cx: &App) -> AnyElement 
                         .truncate()
                         .text_size(to_rems(text::META))
                         .text_color(theme.foreground.opacity(0.7))
-                        .child(one_line(title, 90)),
+                        .child(one_line(&title_label(title).shown(), 90)),
                 )
         }))
         .into_any_element()
@@ -4682,7 +4700,7 @@ fn working_line(bot: &Bot, steps: &[(String, ToolStatus)], cx: &App) -> AnyEleme
         .iter()
         .rev()
         .find(|(_, s)| *s == ToolStatus::Running)
-        .map(|(t, _)| one_line(t, 60));
+        .map(|(t, _)| one_line(&title_label(t).shown(), 60));
     h_flex()
         .id("bot-working")
         .test_support()
@@ -4704,9 +4722,9 @@ fn working_line(bot: &Bot, steps: &[(String, ToolStatus)], cx: &App) -> AnyEleme
                 .text_color(theme.muted_foreground)
                 .child(now.unwrap_or_else(|| {
                     if steps.is_empty() {
-                        "Thinking…".into()
+                        t!("bot-thinking")
                     } else {
-                        "Working…".into()
+                        t!("bot-working")
                     }
                 })),
         )
@@ -4730,7 +4748,7 @@ fn result_card(
         ThreadState::NeedsApproval => (
             dot(crate::palette::needs_you(cx)),
             asks.unwrap_or_else(|| title.to_string()),
-            "Needs you".into(),
+            t!("mark-needs-you"),
             true,
         ),
         ThreadState::Finished if task.took.is_some() => (
@@ -4740,8 +4758,8 @@ fn result_card(
                 .into_any_element(),
             title.to_string(),
             task.took
-                .map(|s| format!("Finished in {}", took_words(s)))
-                .unwrap_or_else(|| "Finished".into()),
+                .map(|s| t!("bot-finished-in", took = took_words(s)))
+                .unwrap_or_else(|| t!("thread-finished")),
             false,
         ),
         ThreadState::Failed => (
@@ -4749,7 +4767,7 @@ fn result_card(
                 .size(px(14.))
                 .text_color(crate::palette::failed(cx))
                 .into_any_element(),
-            "Failed".into(),
+            t!("mark-failed"),
             task.error
                 .as_deref()
                 .map(|e| one_line(e, 90))
@@ -4762,7 +4780,7 @@ fn result_card(
                 .text_color(theme.muted_foreground)
                 .into_any_element(),
             title.to_string(),
-            "Paused at a usage limit".into(),
+            t!("thread-paused-at-limit"),
             false,
         ),
         _ => return None,
@@ -4832,7 +4850,11 @@ fn result_card(
                         true => crate::ui::ember_button(b, cx),
                         false => b.ghost(),
                     })
-                    .label(if main { "Review" } else { "Open" })
+                    .label(if main {
+                        t!("changes-review")
+                    } else {
+                        t!("settings-open")
+                    })
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.open_thread(open.clone(), cx)),
                     ),
@@ -4865,9 +4887,9 @@ fn platform_chip(bot: &Bot, cx: &App) -> AnyElement {
 /// What the composer's box says for `bot`.
 fn ask_words(bot: &Bot) -> String {
     match bot.platform {
-        Platform::GrokBot => format!("Run {} with a note", bot.name),
-        Platform::Telegram => format!("Write as {}", bot.name),
-        _ => format!("Ask {}", bot.name),
+        Platform::GrokBot => t!("bot-ask-run", bot = &bot.name),
+        Platform::Telegram => t!("bot-ask-as", bot = &bot.name),
+        _ => t!("bot-ask-bot", bot = &bot.name),
     }
 }
 
@@ -4888,7 +4910,7 @@ type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 fn banner(
     id: &'static str,
     s: impl Into<SharedString>,
-    action: Option<(&'static str, Click)>,
+    action: Option<(String, Click)>,
     failed: bool,
     cx: &App,
 ) -> AnyElement {
@@ -4938,7 +4960,13 @@ fn local_day(ms: i64) -> Option<chrono::NaiveDate> {
 }
 
 fn day_divider(d: chrono::NaiveDate, cx: &App) -> AnyElement {
-    let words = d.format("%A %-d %B").to_string();
+    use chrono::Datelike as _;
+    let words = t!(
+        "bot-long-date",
+        weekday = t!("bot-weekday", weekday = d.weekday().number_from_monday()),
+        day = d.day(),
+        month = t!("bot-month", month = d.month())
+    );
     div()
         .w_full()
         .pt(px(4.))
@@ -4951,15 +4979,19 @@ fn day_divider(d: chrono::NaiveDate, cx: &App) -> AnyElement {
 
 /// When, for a row: the time today, the weekday this week, else the date.
 fn clock(ms: i64) -> String {
-    use chrono::TimeZone as _;
+    use chrono::{Datelike as _, TimeZone as _};
     let Some(t) = chrono::Local.timestamp_millis_opt(ms).single() else {
         return String::new();
     };
     let days = (chrono::Local::now().date_naive() - t.date_naive()).num_days();
     match days {
         0 => t.format("%H:%M").to_string(),
-        1..=6 => t.format("%a").to_string(),
-        _ => t.format("%-d %b").to_string(),
+        1..=6 => t!("time-weekday", weekday = t.weekday().number_from_monday()),
+        _ => t!(
+            "bot-clock-day",
+            day = t.day(),
+            month = t!("time-month", month = t.month())
+        ),
     }
 }
 
@@ -4971,7 +5003,34 @@ fn took_words(secs: u32) -> String {
     }
 }
 
-fn parse_schedule(text: &str) -> Result<Option<Schedule>, String> {
+/// `status` as the page says it.
+fn status_name(status: Status) -> String {
+    match status {
+        Status::Idle => t!("bot-status-idle"),
+        Status::Working => t!("mark-working"),
+        Status::NeedsYou => t!("mark-needs-you"),
+        Status::Done => t!("thread-finished"),
+        Status::Scheduled => t!("bot-status-timer"),
+        Status::Paused => t!("sidebar-paused"),
+    }
+}
+
+/// When `schedule` runs, as the page says it: the field takes `Schedule::text`'s words.
+fn schedule_words(schedule: Schedule) -> String {
+    let at = |hour: u32, minute: u32| format!("{hour:02}:{minute:02}");
+    match schedule {
+        Schedule::Day { hour, minute } => t!("bot-when-daily", time = at(hour, minute)),
+        Schedule::Weekday { hour, minute } => t!("bot-when-weekdays", time = at(hour, minute)),
+        Schedule::Week { day, hour, minute } => t!(
+            "bot-when-weekly",
+            weekday = day.min(6) + 1,
+            time = at(hour, minute)
+        ),
+        Schedule::Hours { hours } => t!("bot-when-hours", hours = hours),
+    }
+}
+
+fn parse_schedule(text: &str) -> Result<Option<Schedule>, Said> {
     if text.trim().is_empty() {
         Ok(None)
     } else {
@@ -4984,11 +5043,11 @@ fn platform_key(p: Platform) -> String {
 }
 
 fn short_list(items: &[String], n: usize) -> String {
-    let mut out = items.iter().take(n).cloned().collect::<Vec<_>>().join(", ");
-    if items.len() > n {
-        out.push_str(&format!(" and {} more", items.len() - n));
+    let some = items.iter().take(n).cloned().collect::<Vec<_>>().join(", ");
+    match items.len().saturating_sub(n) {
+        0 => some,
+        more => t!("bot-list-more", items = some, count = more),
     }
-    out
 }
 
 /// A line of markdown as a preview reads it: without its marks (`#`, `*`, backticks).
@@ -5009,13 +5068,19 @@ fn one_line(s: &str, n: usize) -> String {
 
 /// When a run comes, in words.
 fn next_words(ms: i64) -> String {
-    use chrono::TimeZone as _;
+    use chrono::{Datelike as _, TimeZone as _};
     match chrono::Local.timestamp_millis_opt(ms).single() {
         Some(t) if t.date_naive() == chrono::Local::now().date_naive() => {
-            format!("today at {}", t.format("%H:%M"))
+            t!("bot-next-today", time = t.format("%H:%M").to_string())
         }
-        Some(t) => t.format("%a %-d %b at %H:%M").to_string(),
-        None => "soon".into(),
+        Some(t) => t!(
+            "bot-next-day",
+            weekday = t!("time-weekday", weekday = t.weekday().number_from_monday()),
+            day = t.day(),
+            month = t!("time-month", month = t.month()),
+            time = t.format("%H:%M").to_string()
+        ),
+        None => t!("bot-next-soon"),
     }
 }
 
@@ -5046,7 +5111,7 @@ fn section(s: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn field_row(label: &'static str, field: AnyElement, cx: &App) -> AnyElement {
+fn field_row(label: impl Into<SharedString>, field: AnyElement, cx: &App) -> AnyElement {
     v_flex()
         .gap(px(5.))
         .child(
@@ -5054,7 +5119,7 @@ fn field_row(label: &'static str, field: AnyElement, cx: &App) -> AnyElement {
                 .text_size(px(text::LABEL))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(cx.theme().muted_foreground)
-                .child(label),
+                .child(label.into()),
         )
         .child(field)
         .into_any_element()

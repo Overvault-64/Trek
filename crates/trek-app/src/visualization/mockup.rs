@@ -10,6 +10,7 @@ use std::cell::Cell;
 use trek_core::visualization::{
     MockDevice, MockNode, MockNodeKind, SemanticTone, progress_fraction,
 };
+use trek_i18n::t;
 
 use crate::assets::Lucide;
 use crate::fluent::{self, PillExt as _};
@@ -667,61 +668,64 @@ impl Mock<'_> {
             }
             MockDevice::Browser | MockDevice::Window => {
                 let browser = device == MockDevice::Browser;
-                let bar = h_flex()
-                    .w_full()
-                    .h(px(if browser { 38. } else { 32. }))
-                    .px(px(12.))
-                    .gap(px(12.))
-                    .border_b_1()
-                    .border_color(look.hairline)
-                    .bg(look.fg.opacity(if look.dark { 0.04 } else { 0.03 }))
-                    .child(lights())
-                    .when(browser, |el| {
-                        el.child(
-                            Icon::new(gpui_kit::component::IconName::ChevronLeft)
-                                .size(px(13.))
-                                .text_color(look.muted.opacity(0.7)),
-                        )
-                        .child(
-                            h_flex().flex_1().justify_center().child(
-                                h_flex()
-                                    .w_full()
-                                    .max_w(px(340.))
-                                    .h(px(24.))
-                                    .px(px(10.))
-                                    .gap(px(6.))
-                                    .justify_center()
-                                    .rounded(px(fluent::control(radius::BUTTON)))
-                                    .bg(look.fg.opacity(0.06))
-                                    .child(
-                                        Icon::new(Lucide::Lock)
-                                            .size(px(10.))
-                                            .text_color(look.muted),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(text::META))
-                                            .text_color(look.muted)
-                                            .child(title.clone().unwrap_or_else(|| "app".into())),
-                                    ),
-                            ),
-                        )
-                        .child(div().w(px(46.)))
-                    })
-                    .when(!browser, |el| {
-                        el.child(
-                            div()
-                                .flex_1()
-                                .text_center()
-                                .truncate()
-                                .text_size(px(text::LABEL))
-                                .font_medium()
-                                .text_color(look.fg.opacity(0.8))
-                                .child(title.clone().unwrap_or_default()),
-                        )
-                        .child(div().w(px(46.)))
-                    });
+                let bar =
+                    h_flex()
+                        .w_full()
+                        .h(px(if browser { 38. } else { 32. }))
+                        .px(px(12.))
+                        .gap(px(12.))
+                        .border_b_1()
+                        .border_color(look.hairline)
+                        .bg(look.fg.opacity(if look.dark { 0.04 } else { 0.03 }))
+                        .child(lights())
+                        .when(browser, |el| {
+                            el.child(
+                                Icon::new(gpui_kit::component::IconName::ChevronLeft)
+                                    .size(px(13.))
+                                    .text_color(look.muted.opacity(0.7)),
+                            )
+                            .child(
+                                h_flex().flex_1().justify_center().child(
+                                    h_flex()
+                                        .w_full()
+                                        .max_w(px(340.))
+                                        .h(px(24.))
+                                        .px(px(10.))
+                                        .gap(px(6.))
+                                        .justify_center()
+                                        .rounded(px(fluent::control(radius::BUTTON)))
+                                        .bg(look.fg.opacity(0.06))
+                                        .child(
+                                            Icon::new(Lucide::Lock)
+                                                .size(px(10.))
+                                                .text_color(look.muted),
+                                        )
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(text::META))
+                                                .text_color(look.muted)
+                                                .child(title.clone().unwrap_or_else(|| {
+                                                    t!("viz-mockup-app").into()
+                                                })),
+                                        ),
+                                ),
+                            )
+                            .child(div().w(px(46.)))
+                        })
+                        .when(!browser, |el| {
+                            el.child(
+                                div()
+                                    .flex_1()
+                                    .text_center()
+                                    .truncate()
+                                    .text_size(px(text::LABEL))
+                                    .font_medium()
+                                    .text_color(look.fg.opacity(0.8))
+                                    .child(title.clone().unwrap_or_default()),
+                            )
+                            .child(div().w(px(46.)))
+                        });
                 v_flex()
                     .w_full()
                     .rounded(px(fluent::surface(radius::CARD)))

@@ -3,12 +3,13 @@
 //! used to be sent again without its tools, which a model then "answered" with no way to act.
 
 use std::time::Duration;
+use trek_i18n::{Said, said};
 
 /// A failed model request, classified.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RequestFailure {
     pub kind: FailureKind,
-    pub message: String,
+    pub message: Said,
     /// How long the provider asked to wait.
     pub retry_after: Option<Duration>,
     /// The usage limit this is, if tries run out (a rate limit, waited out first).
@@ -36,7 +37,7 @@ pub enum FailureKind {
 }
 
 impl RequestFailure {
-    pub fn transient(message: impl Into<String>) -> Self {
+    pub fn transient(message: impl Into<Said>) -> Self {
         RequestFailure {
             kind: FailureKind::Transient,
             message: message.into(),
@@ -140,11 +141,12 @@ fn is_out_of_credit(message: &str) -> bool {
 /// A response with `status` and error text `message`, classified.
 pub fn classify_status(
     status: u16,
-    message: &str,
+    message: impl Into<Said>,
     retry_after: Option<Duration>,
 ) -> RequestFailure {
+    let message = message.into();
     let kind = match status {
-        _ if is_context_overflow(message) => FailureKind::ContextOverflow,
+        _ if is_context_overflow(&message) => FailureKind::ContextOverflow,
         413 => FailureKind::ContextOverflow,
         // A request may simply have collided with others spending the same credit.
         402 if message.to_lowercase().contains("in-flight") => FailureKind::Transient,
@@ -152,7 +154,7 @@ pub fn classify_status(
         401 | 402 | 403 | 404 | 405 => FailureKind::Fatal,
         // A rate limit is a wait. A long wait, or being out of quota, is a usage limit.
         429 => {
-            if is_out_of_credit(message) || retry_after.is_some_and(|w| w > MAX_RETRY_AFTER) {
+            if is_out_of_credit(&message) || retry_after.is_some_and(|w| w > MAX_RETRY_AFTER) {
                 FailureKind::Fatal
             } else {
                 FailureKind::Transient
@@ -164,7 +166,7 @@ pub fn classify_status(
     };
     RequestFailure {
         kind,
-        message: message.to_string(),
+        message,
         retry_after,
         limit: None,
     }
@@ -176,11 +178,10 @@ pub fn classify_stream_error(error: &serde_json::Value) -> RequestFailure {
     let message = error["message"]
         .as_str()
         .or(error.as_str())
-        .unwrap_or("the provider reported an error")
-        .to_string();
+        .map_or_else(|| said!("error-provider-reported"), Said::from);
     if let Some(status) = error["code"].as_u64().and_then(|c| u16::try_from(c).ok()) {
         if (100..600).contains(&status) {
-            return classify_status(status, &message, None);
+            return classify_status(status, message, None);
         }
     }
     let code = error["code"]

@@ -14,6 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 use trek_core::settings::{DEFAULT_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT};
+use trek_i18n::t;
 
 /// The dock takes at most this much of the window.
 const MAX_SHARE: f32 = 0.6;
@@ -380,8 +381,8 @@ impl Render for TerminalDock {
                         .is_some();
                     let title = t.title().map(str::to_string);
                     match (title, done) {
-                        (Some(title), true) => Some(format!("{title} · Signed in")),
-                        (None, true) => Some("Signed in".to_string()),
+                        (Some(title), true) => Some(t!("terminal-signed-in", title = title)),
+                        (None, true) => Some(t!("settings-signed-in")),
                         (title, false) => title,
                     }
                 })
@@ -407,7 +408,7 @@ impl Render for TerminalDock {
                     .items_center()
                     .text_size(px(text::META))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("TERMINAL")
+                    .child(t!("palette-terminal").to_uppercase())
                     .when(!many, |el| {
                         el.child(
                             div()
@@ -485,7 +486,7 @@ impl Render for TerminalDock {
             })
             .child(div().flex_1())
             .child(
-                crate::ui::icon_button("terminal-dock-new", IconName::Plus, "New terminal")
+                crate::ui::icon_button("terminal-dock-new", IconName::Plus, t!("terminal-new"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.new_terminal(cx);
                         this.show(window, cx);
@@ -495,7 +496,7 @@ impl Render for TerminalDock {
                 crate::ui::icon_button(
                     "terminal-dock-kill",
                     crate::assets::Lucide::Trash,
-                    "Kill terminal",
+                    t!("terminal-kill"),
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.kill_terminal(window, cx))),
             )
@@ -503,9 +504,9 @@ impl Render for TerminalDock {
                 crate::ui::icon_button(
                     "terminal-dock-close",
                     IconName::Close,
-                    format!(
-                        "Hide terminal ({})",
-                        crate::keys::hint(crate::keys::Id::ToggleTerminal)
+                    t!(
+                        "terminal-hide",
+                        keys = crate::keys::hint(crate::keys::Id::ToggleTerminal)
                     ),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.hide(cx))),
@@ -531,7 +532,7 @@ impl Render for TerminalDock {
                             crate::ui::icon_button(
                                 "terminal-login-close",
                                 IconName::Close,
-                                "Close this terminal",
+                                t!("terminal-close"),
                             )
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.kill_terminal(window, cx)),
@@ -547,8 +548,7 @@ impl Render for TerminalDock {
                         .child(t.cached(fill)),
                 )
                 .into_any_element(),
-            None => crate::panels::empty("No terminal. + starts one in this folder.", cx)
-                .into_any_element(),
+            None => crate::panels::empty(t!("terminal-none"), cx).into_any_element(),
         };
 
         v_flex()

@@ -161,8 +161,8 @@ fn card(trek: &Trek, cx: &TestAppContext) -> Option<(String, String, String, Str
             Some((
                 t.clone(),
                 p.request_id.clone(),
-                p.title.clone(),
-                p.detail.clone(),
+                p.title.to_string(),
+                p.detail.to_string(),
             ))
         })
     })
@@ -181,7 +181,7 @@ fn activity(trek: &Trek, cx: &TestAppContext, bot: &str) -> Vec<String> {
     trek.read(cx, |ws, _| {
         ws.bots
             .log(bot)
-            .map(|l| l.activity.iter().map(|a| a.text.clone()).collect())
+            .map(|l| l.activity.iter().map(|a| a.text.to_string()).collect())
             .unwrap_or_default()
     })
 }
@@ -2753,7 +2753,7 @@ fn the_phone_sees_how_it_stands_and_never_the_way_in() {
             (State::Connecting, tr::MuseState::Connecting, "Connecting…"),
             (State::Connected, tr::MuseState::Connected, "Connected"),
             (
-                State::Unreachable(format!("no answer from {WORKER}")),
+                State::Unreachable(format!("no answer from {WORKER}").into()),
                 tr::MuseState::CantReach,
                 "Can't reach the Worker",
             ),
@@ -2892,7 +2892,8 @@ fn alerts(trek: &Trek, cx: &mut TestAppContext) -> Rc<RefCell<Vec<(String, Strin
                 message, thread, ..
             } = event
             {
-                sink.borrow_mut().push((message.clone(), thread.clone()));
+                sink.borrow_mut()
+                    .push((message.to_string(), thread.clone()));
             }
         })
         .detach()

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use trek_i18n::{Said, said};
 
 /// How much the user supervises the agent. Mapped onto each backend's own permission model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -23,6 +24,16 @@ impl HandHolding {
         HandHolding::Auto,
         HandHolding::FullAccess,
     ];
+
+    /// Its name as Trek shows it; [`Self::label`] is what agents and phones read.
+    pub fn said(self) -> Said {
+        match self {
+            HandHolding::Supervised => said!("palette-supervised"),
+            HandHolding::AutoAcceptEdits => said!("palette-edits"),
+            HandHolding::Auto => said!("palette-auto"),
+            HandHolding::FullAccess => said!("palette-full"),
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {

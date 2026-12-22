@@ -25,6 +25,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use trek_i18n::t;
 
 pub mod split;
 
@@ -526,7 +527,7 @@ impl TrekWindow {
                                 Some(editor) => editor.update(cx, |e, cx| e.format(window, cx)),
                                 None => this.workspace.update(cx, |_, cx| {
                                     cx.emit(WorkspaceEvent::Toast {
-                                        message: "Open a file to format it".into(),
+                                        message: t!("window-format-nothing"),
                                         undo: None,
                                     })
                                 }),
@@ -945,13 +946,13 @@ fn mode_switch(mode: crate::workspace::Mode, cx: &App) -> impl IntoElement {
             [
                 (
                     Mode::Agents,
-                    "Agents",
+                    t!("settings-group-agents"),
                     Icon::new(crate::assets::Lucide::MessageSquare),
                     "mode-agents",
                 ),
                 (
                     Mode::Editor,
-                    "Editor",
+                    t!("window-editor"),
                     Icon::new(crate::assets::Lucide::CodeXml),
                     "mode-editor",
                 ),
@@ -983,10 +984,10 @@ fn mode_switch(mode: crate::workspace::Mode, cx: &App) -> impl IntoElement {
                     })
                     .child(icon.size(px(13.)))
                     .child(label)
-                    .tip(crate::keys::shared(if m == Mode::Agents {
-                        "Agents (⌥⌘E)" // keys::shared
+                    .tip(crate::keys::shared(&if m == Mode::Agents {
+                        t!("window-agents-tip") // keys::shared
                     } else {
-                        "Editor (⌥⌘E)" // keys::shared
+                        t!("window-editor-tip") // keys::shared
                     }))
                     .on_click(move |_, _, cx| {
                         let ws = crate::workspace::workspace_global(cx);
@@ -1010,15 +1011,12 @@ impl WindowTitle {
                 .unwrap_or_else(|| r.display().to_string())
         });
         let transparent = ws.see_through();
-        let toggle = |id: &'static str,
-                      icon: IconName,
-                      tip: &'static str,
-                      on: bool,
-                      action: Box<dyn Action>| {
-            crate::ui::icon_button(id, icon, tip)
-                .when(on, |b| b.selected(true))
-                .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
-        };
+        let toggle =
+            |id: &'static str, icon: IconName, tip: String, on: bool, action: Box<dyn Action>| {
+                crate::ui::icon_button(id, icon, tip)
+                    .when(on, |b| b.selected(true))
+                    .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+            };
         crate::chrome::title_bar(transparent, cx)
             .child(
                 h_flex()
@@ -1086,7 +1084,7 @@ impl WindowTitle {
                                                 div()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .child("Go to file, command…"),
+                                                    .child(t!("window-go-to")),
                                             )
                                             .child(
                                                 div()
@@ -1116,21 +1114,21 @@ impl WindowTitle {
                             .child(toggle(
                                 "toggle-primary",
                                 IconName::PanelLeft,
-                                "Primary side bar (⌘B)", // icon_button( localizes
+                                t!("window-primary-bar-tip"), // icon_button( localizes
                                 layout.primary_open,
                                 Box::new(ToggleSidebar),
                             ))
                             .child(toggle(
                                 "toggle-panel",
                                 IconName::PanelBottom,
-                                "Panel (⌘J)", // icon_button( localizes
+                                t!("window-panel-tip"), // icon_button( localizes
                                 layout.panel_open,
                                 Box::new(ToggleRightPanel),
                             ))
                             .child(toggle(
                                 "toggle-ai",
                                 IconName::PanelRight,
-                                "AI side bar (⌥⌘B)", // icon_button( localizes
+                                t!("window-ai-bar-tip"), // icon_button( localizes
                                 layout.ai_open,
                                 Box::new(crate::ToggleAiBar),
                             ))
@@ -1138,7 +1136,7 @@ impl WindowTitle {
                                 crate::ui::icon_button(
                                     "ide-settings",
                                     IconName::Settings,
-                                    "Settings (⌘,)", // icon_button( localizes
+                                    t!("settings-open-tooltip"), // icon_button( localizes
                                 )
                                 .on_click(|_, window, cx| {
                                     window.dispatch_action(Box::new(OpenSettings), cx)
@@ -1183,7 +1181,7 @@ impl Render for WindowTitle {
         let study = trek_core::study::root();
         let project_name = |p: &std::path::Path| {
             if p.starts_with(&study) {
-                return "Study".to_string();
+                return t!("palette-study");
             }
             p.file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -1207,15 +1205,15 @@ impl Render for WindowTitle {
                 },
                 Route::Draft { project } => (
                     project.as_deref().map(project_name),
-                    "New thread".into(),
+                    t!("palette-new-thread"),
                     project.clone(),
                 ),
                 Route::Settings(_) => (None, trek_i18n::t!("settings-title").into(), None),
-                Route::Basecamp => (None, "Basecamp".into(), None),
-                Route::Notes => (None, "Notes".into(), None),
-                Route::Study => (None, "Study".into(), None),
+                Route::Basecamp => (None, t!("sidebar-basecamp"), None),
+                Route::Notes => (None, t!("palette-notes"), None),
+                Route::Study => (None, t!("palette-study"), None),
                 Route::StudyPage(page) => (None, crate::study::page_title(page).into(), None),
-                Route::Bots => (None, "Bots".into(), None),
+                Route::Bots => (None, t!("palette-bots"), None),
                 Route::Page { plugin, page } => (
                     None,
                     crate::plugins::page::page_of(plugin, page, cx)
@@ -1225,7 +1223,7 @@ impl Render for WindowTitle {
                                 .find(|p| &p.id == page)
                                 .map(|p| p.title.clone())
                         })
-                        .unwrap_or_else(|| "Page".into())
+                        .unwrap_or_else(|| t!("window-plugin-page"))
                         .into(),
                     None,
                 ),
@@ -1252,8 +1250,8 @@ impl Render for WindowTitle {
                     .ghost()
                     .small()
                     .icon(IconName::Check)
-                    .label("Settle")
-                    .tooltip(crate::keys::shared("Settle (⌘E)"))
+                    .label(t!("menu-settle"))
+                    .tooltip(crate::keys::shared(&t!("window-settle-tip")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
                         this.workspace.update(cx, |ws, cx| ws.settle(&id, cx))
@@ -1326,7 +1324,7 @@ impl Render for WindowTitle {
                         let toggle = crate::ui::icon_button(
                             "toggle-sidebar",
                             IconName::PanelLeft,
-                            "Toggle sidebar (⌘B)", // icon_button( localizes
+                            t!("window-sidebar-tip"), // icon_button( localizes
                         )
                         .on_click(cx.listener(|this, _, window, cx| {
                             let (ws, panel) = (this.workspace.clone(), this.right_panel.clone());
@@ -1457,7 +1455,7 @@ impl Render for WindowTitle {
                         crate::ui::icon_button(
                             "toggle-tools",
                             IconName::PanelRight,
-                            "Tools panel (⌘J)", // icon_button( localizes
+                            t!("window-tools-tip"), // icon_button( localizes
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.right_panel.update(cx, |p, cx| {
@@ -1541,9 +1539,10 @@ pub fn open_main(workspace: Entity<Workspace>, focus: bool, cx: &mut App) -> any
 /// saved now, and what to do, for a damaged file too (it used to speak only of another Trek).
 pub fn database_error_detail(error: &str, file: &std::path::Path) -> String {
     let first = error.lines().next().unwrap_or(error).trim();
-    format!(
-        "{first}\n\nAnything you do now won't be saved. Quit, close any other copy of Trek, and open it again. If it still can't open it, the file may be damaged: it's {}. Moving it somewhere else lets Trek start with a new, empty one, and keeps the old one for help getting your threads back.",
-        trek_core::paths::tildify(file)
+    t!(
+        "window-database-detail",
+        error = first,
+        file = trek_core::paths::tildify(file)
     )
 }
 
@@ -1553,9 +1552,12 @@ fn database_error(error: &str, window: &mut Window, cx: &mut App) {
     let detail = database_error_detail(error, &trek_core::paths::database_file());
     let answer = window.prompt(
         gpui_kit::PromptLevel::Critical,
-        "Trek couldn't open its database",
+        &t!("window-database-title"),
         Some(&detail),
-        &["Quit", "Continue Without Saving"],
+        &[
+            PromptButton::new(t!("window-quit")),
+            PromptButton::new(t!("window-continue-unsaved")),
+        ],
         cx,
     );
     cx.spawn(async move |cx| {
@@ -1649,7 +1651,13 @@ pub fn init(workspace: Entity<Workspace>, cx: &mut App) {
             button,
         } => {
             ws.update(cx, |ws, _| ws.push_alert(message, thread));
-            attention(&ws, message.clone(), thread, *button, cx)
+            attention(
+                &ws,
+                message.shown().into_owned(),
+                thread,
+                button.clone(),
+                cx,
+            )
         }
         WorkspaceEvent::ActivateMain => show_main(ws, cx),
         WorkspaceEvent::OpenPalette => show_palette(ws, cx),
@@ -1750,7 +1758,11 @@ pub fn close_main(window: &mut Window, cx: &mut App) {
         PromptLevel::Info,
         &title,
         Some(&detail),
-        &["Keep Working", "Quit", "Cancel"],
+        &[
+            PromptButton::new(t!("window-keep-working")),
+            PromptButton::new(t!("window-quit")),
+            PromptButton::cancel(t!("connections-cancel")),
+        ],
         cx,
     );
     let main = window.window_handle();
@@ -1809,20 +1821,20 @@ pub fn main_window_should_close(window: &mut Window, cx: &mut App) -> bool {
 
 /// The question a quit asks with edits not saved in `names` (one file's name, or several): the
 /// title and the buttons, as closing an editor tab asks it.
-pub fn unsaved_question(names: &[String]) -> (String, &'static [&'static str]) {
-    match names {
-        [one] => (
-            format!("Do you want to save the changes you made to {one}?"),
-            &["Save", "Don't Save", "Cancel"],
-        ),
+pub fn unsaved_question(names: &[String]) -> (String, [PromptButton; 3]) {
+    let (title, save) = match names {
+        [one] => (t!("window-save-file", file = one), t!("connections-save")),
         many => (
-            format!(
-                "Do you want to save the changes you made to {} files?",
-                many.len()
-            ),
-            &["Save All", "Don't Save", "Cancel"],
+            t!("window-save-files", count = many.len()),
+            t!("window-save-all"),
         ),
-    }
+    };
+    let buttons = [
+        PromptButton::new(save),
+        PromptButton::new(t!("window-save-not")),
+        PromptButton::cancel(t!("connections-cancel")),
+    ];
+    (title, buttons)
 }
 
 /// Before Trek quits or its editor closes with the window: with files that have unsaved edits,
@@ -1850,8 +1862,8 @@ pub fn settle_unsaved(window: &mut Window, cx: &mut App, then: impl FnOnce(&mut 
     let answer = window.prompt(
         PromptLevel::Warning,
         &title,
-        Some("Your changes will be lost if you don't save them."),
-        buttons,
+        Some(&t!("window-save-note")),
+        &buttons,
         cx,
     );
     cx.spawn(async move |cx| {
@@ -1875,46 +1887,31 @@ pub fn settle_unsaved(window: &mut Window, cx: &mut App, then: impl FnOnce(&mut 
 /// What closing the main window would stop, as the question `close_main` asks it (title, detail):
 /// the threads at work (`titles`), and an agent's update `updating`. `None` when nothing would.
 pub fn still_working(titles: &[String], updating: bool) -> Option<(String, String)> {
-    let quoted = |t: &String| format!("“{t}”");
-    // What's at work, and the words that stand for it after.
-    let (title, work, it, done) = match titles {
-        [] if updating => (
-            "An agent is being updated",
-            "Trek is updating an agent.".to_string(),
-            "it",
-            "it's",
-        ),
+    let (title, work) = match titles {
+        [] if updating => (t!("window-updating-title"), t!("window-updating")),
         [] => return None,
         [one] => (
-            "An agent is still working",
-            format!("An agent is working on {}.", quoted(one)),
-            "it",
-            "it's",
+            t!("window-working-title", count = 1),
+            t!("window-working-one", thread = one),
         ),
         [a, b] => (
-            "Agents are still working",
-            format!("Agents are working on {} and {}.", quoted(a), quoted(b)),
-            "them",
-            "they're",
+            t!("window-working-title", count = 2),
+            t!("window-working-two", first = a, second = b),
         ),
         [a, b, rest @ ..] => (
-            "Agents are still working",
-            format!(
-                "Agents are working on {}, {} and {} more.",
-                quoted(a),
-                quoted(b),
-                rest.len()
+            t!("window-working-title", count = titles.len()),
+            t!(
+                "window-working-more",
+                first = a,
+                second = b,
+                count = rest.len()
             ),
-            "them",
-            "they're",
         ),
     };
-    Some((
-        title.to_string(),
-        format!(
-            "{work} Trek can keep {it} going with its windows closed, and quit once {done} done; opening Trek meanwhile brings the window back. Quitting now stops {it}."
-        ),
-    ))
+    // The one agent, updated or at work, or all of them.
+    let count = titles.len().max(1);
+    let detail = t!("window-working-detail", work = work, count = count);
+    Some((title, detail))
 }
 
 /// Set while Trek works on with its windows closed (`keep_working`), until a window of its is
@@ -2164,7 +2161,7 @@ fn attention(
     workspace: &Entity<Workspace>,
     message: String,
     thread: &str,
-    button: Option<&'static str>,
+    button: Option<String>,
     cx: &mut App,
 ) {
     let front = key_window(cx);
@@ -2232,7 +2229,7 @@ fn attention(
                         )
                         .child(
                             Button::new("toast-open-thread")
-                                .label(label)
+                                .label(label.clone())
                                 .small()
                                 .flex_none()
                                 .on_click(move |_, _, cx| reveal_thread(&ws, &thread, cx)),
@@ -2297,8 +2294,8 @@ fn tray_notice(cx: &mut App) {
     register_toast_identity();
     cx.show_system_notification(SystemNotification {
         tag: TRAY_TAG.into(),
-        title: "Trek is still running".into(),
-        body: "It's in the tray, behind the ^ arrow if Windows tucked its icon away. Click the icon to bring Trek back, or right-click it to quit. Settings › General changes this.".into(),
+        title: t!("window-tray-title").into(),
+        body: t!("window-tray-note").into(),
         actions: Vec::new(),
     });
 }
@@ -2394,12 +2391,12 @@ fn thread_in_front(workspace: &Entity<Workspace>, cx: &mut App) -> Option<String
         .or_else(|| ws.focused_thread().map(str::to_string))
 }
 
-fn go_or_say(workspace: &Entity<Workspace>, target: Result<String, &'static str>, cx: &mut App) {
+fn go_or_say(workspace: &Entity<Workspace>, target: Result<String, String>, cx: &mut App) {
     match target {
         Ok(id) => reveal_thread(workspace, &id, cx),
         Err(message) => workspace.update(cx, |_, cx| {
             cx.emit(WorkspaceEvent::Toast {
-                message: message.into(),
+                message,
                 undo: None,
             })
         }),
@@ -2526,20 +2523,20 @@ fn toast(
 }
 
 /// What the button on a toast says.
-pub fn toast_button_label(action: &UndoAction) -> &'static str {
+pub fn toast_button_label(action: &UndoAction) -> String {
     match action {
-        UndoAction::CancelRestart | UndoAction::CancelMove => "Not now",
-        UndoAction::MaintainVerification(_) => "Maintain",
-        UndoAction::MoveTrek => "Move Trek",
-        UndoAction::RemoveOldCopy(_) => "Remove old copy",
-        UndoAction::OpenThread(_) => "Open thread",
-        UndoAction::OpenPlugins => "Manage",
-        UndoAction::RevealFile(_) => crate::words::words().show_in_file_manager,
-        UndoAction::OpenPrivacy(_) => "Open Settings",
-        UndoAction::SendFeedback => "Send feedback…",
-        UndoAction::RestartToUpdate => "Restart",
-        UndoAction::InstallWhenFree => "When they finish",
-        _ => "Undo",
+        UndoAction::CancelRestart | UndoAction::CancelMove => t!("toast-not-now"),
+        UndoAction::MaintainVerification(_) => t!("toast-maintain"),
+        UndoAction::MoveTrek => t!("toast-move-trek"),
+        UndoAction::RemoveOldCopy(_) => t!("toast-remove-old-copy"),
+        UndoAction::OpenThread(_) => t!("toast-open-thread"),
+        UndoAction::OpenPlugins => t!("toast-manage"),
+        UndoAction::RevealFile(_) => t!("platform-show-in-file-manager"),
+        UndoAction::OpenPrivacy(_) => t!("toast-open-settings"),
+        UndoAction::SendFeedback => t!("palette-feedback"),
+        UndoAction::RestartToUpdate => t!("updater-restart"),
+        UndoAction::InstallWhenFree => t!("toast-when-they-finish"),
+        _ => t!("toast-undo"),
     }
 }
 
@@ -3476,9 +3473,9 @@ impl TrekWindow {
                                 crate::ui::icon_button(
                                     "editor-close",
                                     IconName::Close,
-                                    format!(
-                                        "Close ({})",
-                                        crate::keys::hint(crate::keys::Id::CloseTab)
+                                    t!(
+                                        "window-editor-close-tip",
+                                        keys = crate::keys::hint(crate::keys::Id::CloseTab)
                                     ),
                                 )
                                 .on_click(cx.listener(

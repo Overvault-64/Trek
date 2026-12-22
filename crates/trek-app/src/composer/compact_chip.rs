@@ -11,6 +11,7 @@ use crate::workspace::compact_offer::CompactOffer;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex};
 use gpui_kit::*;
 use std::time::Duration;
+use trek_i18n::t;
 
 impl Composer {
     /// The offer standing for `id`: the thread is large, its cache has gone, and the user hasn't
@@ -56,13 +57,13 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme().clone();
-        let why = SharedString::from(offer.why());
+        let why = SharedString::from(offer.why().shown().into_owned());
         let thread = id.to_string();
         let at = offer.last_active;
         h_flex()
             .id("compact-chip")
             .test_support()
-            .aria_label("Compact the conversation")
+            .aria_label(t!("composer-compact-spoken"))
             .flex_none()
             .h(px(31.))
             .pl(px(12.))
@@ -84,12 +85,16 @@ impl Composer {
                     .size(px(12.))
                     .text_color(theme.muted_foreground),
             )
-            .child(div().text_color(theme.foreground).child("Compact"))
+            .child(
+                div()
+                    .text_color(theme.foreground)
+                    .child(t!("composer-compact")),
+            )
             .child(
                 div()
                     .id("compact-chip-dismiss")
                     .test_support()
-                    .aria_label("Dismiss")
+                    .aria_label(t!("composer-dismiss"))
                     .flex_none()
                     .size(px(16.))
                     .flex()

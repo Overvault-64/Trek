@@ -33,7 +33,7 @@ impl Workspace {
             .flatten()
             .map(|offer| tr::Needs {
                 kind: tr::NeedsKind::Failed,
-                text: offer.row_words(),
+                text: offer.row_words().into(),
             })
     }
 
@@ -41,7 +41,7 @@ impl Workspace {
     pub(super) fn remote_other_account(&self, id: &str) -> Option<tr::OtherAccount> {
         self.next_account(id).map(|c| tr::OtherAccount {
             account: c.id,
-            label: c.label,
+            label: c.label.into(),
         })
     }
 
@@ -53,7 +53,7 @@ impl Workspace {
             window: offer.window,
             last_active: offer.last_active,
             lapses_at: offer.lapses_at(),
-            why: offer.why(),
+            why: offer.why().into(),
         })
     }
 
@@ -70,8 +70,8 @@ impl Workspace {
                 .as_deref()
                 .map(|m| crate::composer::model_name(&models, m)),
             effort: Some(pending.effort.as_str().to_string()),
-            to,
-            from,
+            to: to.into(),
+            from: from.into(),
         })
     }
 

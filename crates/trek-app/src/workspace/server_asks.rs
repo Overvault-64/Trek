@@ -28,6 +28,7 @@ use trek_core::server_form::{self, ServerForm};
 use trek_core::settings::McpServerConfig;
 use trek_core::store::{WaitKind, WaitOutcome};
 use trek_core::{AgentId, RunState};
+use trek_i18n::{Said, said};
 
 /// A server's questions: their ids start so, which keeps them apart from an agent's own.
 const ASK_PREFIX: &str = "trek-server-ask-";
@@ -152,7 +153,7 @@ impl Person {
         let begin = mcp_remote::begin(target, &self.tool, self.arguments.clone());
         let mut answer = match begin.await {
             Ok(answer) => answer,
-            Err(failed) => return Came::Server(Err(failed.words)),
+            Err(failed) => return Came::Server(Err(failed.words.into())),
         };
         for round in 0.. {
             let asks = match answer {
@@ -192,7 +193,7 @@ impl Person {
                         self.tool
                     ));
                 }
-                Err(failed) => return Came::Server(Err(failed.words)),
+                Err(failed) => return Came::Server(Err(failed.words.into())),
             };
         }
         Came::Trek(format!("{} kept asking. {PERHAPS}", self.from))
@@ -481,12 +482,12 @@ impl Workspace {
             })
             .card = Some((request_id.clone(), told));
         let prompt = Prompt::Server(form);
-        let why = super::attention::Why::asking(&title, "", Some(&prompt));
+        let why = super::attention::Why::asking(title.clone(), "", Some(&prompt));
         if let Some(live) = self.live.get_mut(&thread) {
             live.ask(PendingPermission {
                 request_id,
                 title,
-                detail: String::new(),
+                detail: Said::default(),
                 prompt: Some(prompt),
                 after_turn: late,
                 call: None,
@@ -623,10 +624,10 @@ impl Workspace {
         request_id: &str,
         given: &Map<String, Value>,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Said> {
         let form = self.server_form(id, request_id);
         let Some(form) = form else {
-            return Err("It isn't asking any more.".into());
+            return Err(said!("server-over"));
         };
         let answer = form.check(given)?;
         if crate::machines::is_remote(id) {
@@ -641,17 +642,18 @@ impl Workspace {
             .find(|c| c.card.as_ref().is_some_and(|(rid, _)| rid == request_id))
             .and_then(|c| c.card.take());
         let Some((_, told)) = told else {
-            return Err("It isn't asking any more.".into());
+            return Err(said!("server-over"));
         };
         // What was picked, when that's all there was to it: what's typed stays out of the chat.
         let picked = form.buttons().and_then(|(field, choices)| {
             let value = answer.get(&field.key)?.as_str()?;
             choices.iter().find(|c| c.value == value)
         });
-        let said = match picked {
-            Some(choice) => format!("{}: {}", form.over(), choice.title),
-            None => format!("{}: answered", form.over()),
+        let what = match picked {
+            Some(choice) => (&choice.title).into(),
+            None => said!("notice-server-answered"),
         };
+        let said = form.over().and(": ", what);
         self.settle_server_card(id, request_id, Some(said), no, cx);
         let _ = told.try_send(Told::Answer(answer));
         Ok(())
@@ -733,14 +735,12 @@ impl Workspace {
             c.person.from.clone(),
             c.person.label.clone(),
         );
-        let nothing = match c.person.said_yes.load(Ordering::Relaxed) {
-            true => "",
-            false => ", nothing done",
+        let unanswered = match c.person.said_yes.load(Ordering::Relaxed) {
+            true => said!("notice-server-unanswered"),
+            false => said!("notice-server-unanswered-undone"),
         };
         let said = match how {
-            Told::No => Some(format!(
-                "{from} asked before “{tool}”: not answered{nothing}"
-            )),
+            Told::No => Some(server_form::asked_before(&from, &tool).and(": ", unanswered)),
             _ => None,
         };
         self.settle_server_card(&thread, &request_id, said, true, cx);
@@ -752,7 +752,7 @@ impl Workspace {
         &mut self,
         id: &str,
         request_id: &str,
-        said: Option<String>,
+        said: Option<Said>,
         no: bool,
         cx: &mut Context<Self>,
     ) {

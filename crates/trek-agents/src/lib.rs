@@ -61,6 +61,7 @@ pub use status::{
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use trek_core::{AgentId, Effort, HandHolding, TokenUsage, UsageCost};
+use trek_i18n::{Said, said};
 
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
@@ -315,15 +316,50 @@ impl McpServer {
 
 /// What a thread says when an agent's program isn't there: where Trek installs it, and the
 /// line that does (the catalog's, as Settings runs it).
-pub(crate) fn not_installed(name: &str, key: &str) -> String {
-    let at = "Settings › Agents & Subscriptions";
+pub(crate) fn not_installed(name: &str, key: &str) -> Said {
     match trek_core::catalog::install_hint(key) {
-        Some(hint) => format!(
-            "{name} isn't installed. Install it in {at}, or run: {}",
-            hint.here()
+        Some(hint) => said!(
+            "error-not-installed-command",
+            agent = name,
+            command = hint.here()
         ),
-        None => format!("{name} isn't installed. Install it in {at}."),
+        None => said!("error-not-installed", agent = name),
     }
+}
+
+/// `program` that didn't start, and `why`.
+pub(crate) fn start_failed(
+    program: impl std::fmt::Display,
+    why: impl std::fmt::Display,
+) -> anyhow::Error {
+    anyhow::anyhow!(said!(
+        "error-start-failed",
+        program = program.to_string(),
+        why = why.to_string()
+    ))
+}
+
+/// What Trek shows of `error`: the message it carries, else its words.
+pub fn error_said(error: &anyhow::Error) -> Said {
+    if let Some(failed) = error.downcast_ref::<direct::failure::RequestFailure>() {
+        return failed.message.clone();
+    }
+    if let Some(codex::ResponseTimeout(said)) = error.downcast_ref() {
+        return said.clone();
+    }
+    trek_core::registry::why(error)
+}
+
+/// "a, b and c"; `None` for no items.
+pub(crate) fn listed(items: &[Said]) -> Option<Said> {
+    let (last, rest) = items.split_last()?;
+    let Some((first, rest)) = rest.split_first() else {
+        return Some(last.clone());
+    };
+    let first = rest
+        .iter()
+        .fold(first.clone(), |all, one| all.and(", ", one.clone()));
+    Some(said!("notice-and", first = first, last = last))
 }
 
 /// Keep Trek's own channel variables out of an agent process's environment. They belong to the
@@ -352,7 +388,7 @@ pub(crate) fn strip_channel_env(cmd: &mut tokio::process::Command) {
 pub(crate) fn mcp_servers_json(
     servers: &[McpServer],
     agent: BatchHandOff,
-) -> (serde_json::Value, Vec<String>) {
+) -> (serde_json::Value, Vec<Said>) {
     mcp_servers_json_with(servers, agent, cfg!(windows), |name| {
         trek_core::detect::which_in(trek_core::detect::login_path(), name)
     })
@@ -365,7 +401,7 @@ pub(crate) fn mcp_servers_json_with(
     agent: BatchHandOff,
     windows: bool,
     resolve: impl Fn(&str) -> Option<PathBuf>,
-) -> (serde_json::Value, Vec<String>) {
+) -> (serde_json::Value, Vec<Said>) {
     let mut out = serde_json::Map::new();
     let mut left_out = vec![];
     for server in servers {
@@ -378,7 +414,7 @@ pub(crate) fn mcp_servers_json_with(
                 }
                 Ok(None) => {}
                 Err(problem) => {
-                    left_out.push(mcp_left_out_notice(&server.name, &problem));
+                    left_out.push(mcp_left_out_notice(&server.name, problem));
                     continue;
                 }
             }
@@ -389,8 +425,8 @@ pub(crate) fn mcp_servers_json_with(
 }
 
 /// What the user is told about a stdio server `agent_stdio_command` found a `problem` with.
-pub(crate) fn mcp_left_out_notice(server: &str, problem: &str) -> String {
-    format!("MCP server {server} wasn't started: {problem}")
+pub(crate) fn mcp_left_out_notice(server: &str, problem: Said) -> Said {
+    said!("notice-server-left-out", server = server, why = problem)
 }
 
 /// How an agent can start a stdio MCP server whose command is a batch script (`npx.cmd`).
@@ -414,7 +450,7 @@ fn agent_stdio_command(
     args: &[String],
     windows: bool,
     resolve: &dyn Fn(&str) -> Option<PathBuf>,
-) -> Result<Option<(String, Vec<String>)>, String> {
+) -> Result<Option<(String, Vec<String>)>, Said> {
     if !windows {
         return Ok(None);
     }
@@ -470,7 +506,7 @@ fn agent_stdio_command(
 }
 
 /// Why `cmd /c <target> <args>` can't carry a batch script's command as written, if it can't.
-fn cmd_wrapper_problem(program: &Path, target: &str, args: &[String]) -> Option<String> {
+fn cmd_wrapper_problem(program: &Path, target: &str, args: &[String]) -> Option<Said> {
     if let Some(problem) = trek_core::detect::batch_script_problem(program, args) {
         return Some(problem);
     }
@@ -479,20 +515,15 @@ fn cmd_wrapper_problem(program: &Path, target: &str, args: &[String]) -> Option<
         .chain(args.iter().map(String::as_str))
         .position(|a| a.contains(['&', '|', '<', '>', '^', '%', '"']))
     {
-        let which = if n == 0 {
-            "its name".to_string()
+        return Some(if n == 0 {
+            said!("error-batch-name", script = name)
         } else {
-            format!("argument {n}")
-        };
-        return Some(format!(
-            "{name} is a batch script, which the agent can only start through cmd.exe, and cmd.exe would act on a character in {which} (one of & | < > ^ % or a quote)."
-        ));
+            said!("error-batch-argument", script = name, argument = n)
+        });
     }
-    target.contains(' ').then(|| {
-        format!(
-            "{name} is a batch script in a folder with a space in its name, which can't be handed through cmd.exe; use its name (it's on your PATH) instead."
-        )
-    })
+    target
+        .contains(' ')
+        .then(|| said!("error-batch-space", script = name))
 }
 
 /// What an npm shim runs: Node, and the script. Two kinds: cmd-shim's, beside each global
@@ -791,11 +822,8 @@ impl SubAgentControl {
     }
 
     /// Why there's no message for `agent`'s own sub-agents, in the words the row says it.
-    pub fn no_message(agent: &AgentId) -> String {
-        format!(
-            "{} doesn't take messages for its sub-agents while they run. Write to the thread, and its agent can pass it on.",
-            agent.display_name()
-        )
+    pub fn no_message(agent: &AgentId) -> Said {
+        said!("sub-agent-no-message", agent = agent.display_name())
     }
 }
 
@@ -880,7 +908,7 @@ pub enum AgentEvent {
     /// A turn ended (`error`: why it failed, or "Interrupted"). What it cost came before it, in
     /// its `Usage` reports.
     TurnComplete {
-        error: Option<String>,
+        error: Option<Said>,
     },
     /// Tokens currently in the context window, and the window size.
     Context {
@@ -963,7 +991,7 @@ pub enum AgentEvent {
     /// and Trek's own loop knows; an ACP agent only answers it.
     Read(String),
     /// Something the user should know that isn't an error (the transcript shows it as a note).
-    Notice(String),
+    Notice(Said),
     /// The latest point the session can be taken back to, for `SessionConfig::resume_at`: the
     /// last message's id (Claude Code) or the last finished turn's (Codex).
     Mark(String),
@@ -984,7 +1012,7 @@ pub enum AgentEvent {
     },
     /// Something went wrong. It ends no turn by itself (an unreadable image, a refused model
     /// change): a turn that fails says so as it completes, or its session ends.
-    Error(String),
+    Error(Said),
     Exited,
 }
 
@@ -1448,11 +1476,14 @@ fn supervise(
     events: async_channel::Sender<AgentEvent>,
 ) {
     trek_core::runtime().spawn(async move {
-        let result = tokio::spawn(session)
-            .await
-            .unwrap_or_else(|e| Err(anyhow::anyhow!("the agent session crashed: {e}")));
+        let result = tokio::spawn(session).await.unwrap_or_else(|e| {
+            Err(anyhow::anyhow!(said!(
+                "error-session-crashed",
+                why = e.to_string()
+            )))
+        });
         if let Err(e) = result {
-            let _ = events.send(AgentEvent::Error(format!("{e:#}"))).await;
+            let _ = events.send(AgentEvent::Error(error_said(&e))).await;
         }
         let _ = events.send(AgentEvent::Exited).await;
     });
@@ -1509,9 +1540,7 @@ pub(crate) fn plan_row(steps: &[(String, Step)]) -> (String, String) {
 
 /// Said when an agent can't reopen a saved conversation and starts over.
 pub(crate) fn lost_session(agent: &str) -> AgentEvent {
-    AgentEvent::Notice(format!(
-        "{agent} couldn't reopen this conversation, so it continues in a new session without the earlier context."
-    ))
+    AgentEvent::Notice(said!("notice-lost-session", agent = agent))
 }
 
 /// A plan's title for its row: its first non-empty line, without the Markdown heading marks.
@@ -2028,8 +2057,8 @@ impl StderrTail {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match tail.iter().rev().map(|l| l.trim()).find(|l| !l.is_empty()) {
-            Some(l) => anyhow::anyhow!("{name} exited: {l}"),
-            None => anyhow::anyhow!("{name} exited unexpectedly"),
+            Some(l) => anyhow::anyhow!(said!("error-agent-exited", agent = name, why = l)),
+            None => anyhow::anyhow!(said!("error-agent-exited-silently", agent = name)),
         }
     }
 }
@@ -2146,10 +2175,19 @@ pub(crate) fn load_image(path: &std::path::Path) -> anyhow::Result<(&'static str
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
-        other => anyhow::bail!("unsupported image type .{other} ({})", path.display()),
+        other => anyhow::bail!(said!(
+            "error-image-type",
+            type = other,
+            path = path.display().to_string()
+        )),
     };
-    let bytes = std::fs::read(path)
-        .map_err(|e| anyhow::anyhow!("can't read image {}: {e}", path.display()))?;
+    let bytes = std::fs::read(path).map_err(|e| {
+        anyhow::anyhow!(said!(
+            "error-image-unread",
+            path = path.display().to_string(),
+            why = e.to_string()
+        ))
+    })?;
     Ok((
         media_type,
         base64::engine::general_purpose::STANDARD.encode(bytes),
@@ -3588,7 +3626,7 @@ mod mcp_hand_off_tests {
         agent: BatchHandOff,
         command: &str,
         args: &[&str],
-    ) -> Result<Option<(String, Vec<String>)>, String> {
+    ) -> Result<Option<(String, Vec<String>)>, Said> {
         agent_stdio_command(agent, command, &strings(args), true, &found)
     }
 

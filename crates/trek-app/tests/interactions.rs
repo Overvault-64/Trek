@@ -272,7 +272,7 @@ fn a_plans_feedback_from_the_phone_waits_for_a_secrets_card_too() {
                 .push(PendingPermission {
                     request_id: "plan-1".into(),
                     title: "Plan".into(),
-                    detail: String::new(),
+                    detail: "".into(),
                     prompt: Some(trek_agents::Prompt::Plan("1. Do it".into())),
                     after_turn: false,
                     call: None,
@@ -949,7 +949,7 @@ fn an_account_picked_with_a_switch_waiting_goes_with_the_switch() {
                 &Scope::Main,
                 &ws.chosen_prefs_in(&Scope::Main)
             )),
-            Some("Work".to_string())
+            Some("Work".into())
         );
         trek.send(cx, "go on");
         assert_eq!(
@@ -1087,7 +1087,7 @@ fn diff_comments_wait_for_a_question_and_make_the_switch() {
                 .push(PendingPermission {
                     request_id: "q1".into(),
                     title: "Question".into(),
-                    detail: String::new(),
+                    detail: "".into(),
                     prompt: Some(trek_agents::Prompt::Questions(vec![
                         trek_agents::Question {
                             header: "DB".into(),

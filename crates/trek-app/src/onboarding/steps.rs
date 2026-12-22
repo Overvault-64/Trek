@@ -14,7 +14,9 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, IconName, StyledExt as _};
 use std::cell::Cell;
 use trek_core::HandHolding;
+use trek_core::bots::access::level_name;
 use trek_core::settings::{AppIcon, ThemeChoice};
+use trek_i18n::{Said, t};
 
 /// The intro's length: the hiker walks up to the signpost while it puts itself up, then the
 /// words come.
@@ -58,7 +60,7 @@ pub(super) fn drag_tile(id: impl Into<ElementId>, size: f32, cx: &App) -> AnyEle
 }
 
 /// A step's title and what it's for.
-fn header(title: &str, body: impl Into<SharedString>, cx: &App) -> AnyElement {
+fn header(title: impl Into<SharedString>, body: impl Into<SharedString>, cx: &App) -> AnyElement {
     v_flex()
         .gap(px(8.))
         .pb(px(24.))
@@ -67,7 +69,7 @@ fn header(title: &str, body: impl Into<SharedString>, cx: &App) -> AnyElement {
                 .text_size(px(text::DISPLAY))
                 .font_semibold()
                 .line_height(relative(1.2))
-                .child(title.to_string()),
+                .child(title.into()),
         )
         .child(
             div()
@@ -141,14 +143,14 @@ fn row(
 }
 
 /// A muted heading over a card.
-fn section(text: &str, cx: &App) -> AnyElement {
+fn section(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     div()
         .pt(px(26.))
         .pb(px(10.))
         .text_size(px(text::BODY))
         .font_semibold()
         .text_color(cx.theme().foreground)
-        .child(text.to_string())
+        .child(text.into())
         .into_any_element()
 }
 
@@ -163,7 +165,12 @@ fn note(text: impl Into<SharedString>, cx: &App) -> AnyElement {
 }
 
 /// "Allowed ✓", "Connected ✓": a state in its colour.
-fn state_label(id: impl Into<ElementId>, text: &str, color: Hsla, check: bool) -> AnyElement {
+fn state_label(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    color: Hsla,
+    check: bool,
+) -> AnyElement {
     h_flex()
         .id(id)
         .test_support()
@@ -173,7 +180,7 @@ fn state_label(id: impl Into<ElementId>, text: &str, color: Hsla, check: bool) -
         .when(check, |el| {
             el.child(Icon::new(IconName::Check).size(px(13.)).text_color(color))
         })
-        .child(text.to_string())
+        .child(text.into())
         .into_any_element()
 }
 
@@ -218,10 +225,10 @@ fn command_chip(id: &str, command: &str, cx: &App) -> AnyElement {
                 .ghost()
                 .xsmall()
                 .icon(Icon::new(IconName::Copy).text_color(theme.muted_foreground))
-                .tooltip("Copy the command")
+                .tooltip(t!("settings-verification-copy"))
                 .on_click(move |_, window, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                    crate::toast::push(window, "Command copied", cx);
+                    crate::toast::push(window, t!("settings-verification-copied"), cx);
                 }),
         )
         .into_any_element()
@@ -248,11 +255,10 @@ fn install_agent(ws: &Entity<Workspace>, line: &str, cx: &mut App) {
 pub(crate) fn node_setup_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
     let setup = ws.read(cx).node_setup.clone()?;
     let theme = cx.theme().clone();
-    let this = crate::words::words().this_computer;
     let then = setup.then().map(str::to_string);
     let ws = ws.clone();
     // The fix, and a way to put it away.
-    let install = move |label: &'static str| {
+    let install = move |label: String| {
         let (fix, dismiss, then) = (ws.clone(), ws.clone(), then.clone());
         h_flex()
             .gap(px(4.))
@@ -271,7 +277,7 @@ pub(crate) fn node_setup_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyEle
                     .small()
                     .ghost()
                     .icon(Icon::new(IconName::Close).text_color(theme.muted_foreground))
-                    .tooltip("Not now")
+                    .tooltip(t!("toast-not-now"))
                     .on_click(move |_, _, cx| {
                         dismiss.update(cx, |ws, cx| ws.dismiss_node_setup(cx))
                     }),
@@ -286,28 +292,31 @@ pub(crate) fn node_setup_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyEle
     let content = match &setup {
         NodeSetup::Installing { progress, .. } => row(
             Some(Spinner::new().small().into_any_element()),
-            "Node.js isn't installed. Trek is installing it for its agents…",
-            progress
-                .as_ref()
-                .map_or_else(|| "Starting…".to_string(), |p| p.label()),
+            t!("onboarding-node-installing"),
+            progress.as_ref().map_or_else(
+                || t!("connections-starting"),
+                |p| p.said().shown().into_owned(),
+            ),
             div(),
             cx,
         ),
         NodeSetup::Missing { .. } => {
-            let who = setup.agent().unwrap_or_else(|| "This install".into());
+            let who = setup
+                .agent()
+                .unwrap_or_else(|| t!("settings-privacy-install"));
             row(
                 Some(warn()),
-                format!("{who} needs Node.js, which isn't on {this}"),
-                "npm wasn't found, so the install couldn't run. Trek can install Node.js for its agents (from nodejs.org, into its own folder, no password needed) and run the install again.",
-                install("Install Node.js"),
+                t!("onboarding-node-missing", agent = who),
+                t!("onboarding-node-missing-note"),
+                install(t!("onboarding-node-install")),
                 cx,
             )
         }
         NodeSetup::Failed { error, .. } => row(
             Some(warn()),
-            "Trek couldn't install Node.js",
+            t!("onboarding-node-failed"),
             error.clone(),
-            install("Try again"),
+            install(t!("connections-try-again")),
             cx,
         ),
     };
@@ -365,7 +374,7 @@ impl Onboarding {
         let hiker = crate::mascot::crossing(0.65 + 0.35 * eased, walk > 0. && walk < 1., cx);
         let words = span(t, 0.45, 0.8);
         let rise = |el: Div, k: f32| el.opacity(k).mt(px(8. * (1. - k)));
-        let point = |icon: Icon, title: &str, body: &str| {
+        let point = |icon: Icon, title: String, body: String| {
             v_flex()
                 .w(px((COLUMN - 20.) / 3.))
                 .flex_none()
@@ -374,21 +383,15 @@ impl Onboarding {
                 .rounded(px(crate::fluent::surface(radius::CARD)))
                 .bg(look::chip_fill(cx))
                 .child(icon.size(px(16.)).text_color(theme.muted_foreground))
-                .child(
-                    div()
-                        .text_size(px(text::BODY))
-                        .font_medium()
-                        .child(title.to_string()),
-                )
+                .child(div().text_size(px(text::BODY)).font_medium().child(title))
                 .child(
                     div()
                         .text_size(px(text::BODY))
                         .line_height(relative(1.45))
                         .text_color(theme.muted_foreground)
-                        .child(body.to_string()),
+                        .child(body),
                 )
         };
-        let this = crate::words::words().this_computer;
         v_flex()
             .id("ob-welcome")
             .test_support()
@@ -415,7 +418,7 @@ impl Onboarding {
                         div()
                             .text_size(px(text::DISPLAY))
                             .font_semibold()
-                            .child("Welcome to Trek"),
+                            .child(t!("onboarding-welcome-title")),
                     )
                     .child(
                         div()
@@ -424,7 +427,7 @@ impl Onboarding {
                             .text_size(px(text::TITLE))
                             .line_height(relative(1.55))
                             .text_color(theme.muted_foreground)
-                            .child("Every coding agent you use, in one place. Use the AI plan you already pay for, or start free; the rest of setup waits in Settings."),
+                            .child(t!("onboarding-welcome-note")),
                     ),
             )
             .child(
@@ -433,9 +436,21 @@ impl Onboarding {
                     .w(px(COLUMN))
                     .pt(px(30.))
                     .gap(px(10.))
-                    .child(point(Icon::new(crate::icons::Mark::Agents), "Your agents", "Claude Code, Codex and more, on a plan you pay for, or free models to start."))
-                    .child(point(Icon::new(crate::assets::Lucide::Laptop), &format!("Kept on {this}"), "Threads, keys and settings stay here. Nothing goes through Trek's servers."))
-                    .child(point(Icon::new(crate::assets::Lucide::ShieldCheck), "You decide", "How much an agent may do on its own, per thread.")),
+                    .child(point(
+                        Icon::new(crate::icons::Mark::Agents),
+                        t!("onboarding-point-agents"),
+                        t!("onboarding-point-agents-note"),
+                    ))
+                    .child(point(
+                        Icon::new(crate::assets::Lucide::Laptop),
+                        t!("onboarding-point-kept"),
+                        t!("onboarding-point-kept-note"),
+                    ))
+                    .child(point(
+                        Icon::new(crate::assets::Lucide::ShieldCheck),
+                        t!("onboarding-point-decide"),
+                        t!("onboarding-point-decide-note"),
+                    )),
             )
             // The one thing to do: as wide as the cards above it, on the theme's primary fill
             // under its own ink (4.5:1 or more in every theme, `themes` tests). It goes straight
@@ -451,7 +466,7 @@ impl Onboarding {
                             .large()
                             .w_full()
                             .h(px(44.))
-                            .label("Get started")
+                            .label(t!("onboarding-start"))
                             .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
                     )
                     .child(
@@ -459,8 +474,8 @@ impl Onboarding {
                             Button::new("ob-setup-first")
                                 .ghost()
                                 .small()
-                                .label("Set up first")
-                                .tooltip("Theme, agents, keys, local models, approvals and phone, one step at a time")
+                                .label(t!("onboarding-setup-first"))
+                                .tooltip(t!("onboarding-setup-first-tip"))
                                 .on_click(cx.listener(|this, _, _, cx| this.advance(cx))),
                         ),
                     ),
@@ -495,7 +510,7 @@ impl Onboarding {
                 div()
                     .text_size(to_rems(text::META))
                     .text_color(theme.muted_foreground)
-                    .child("Clear"),
+                    .child(t!("settings-glass-clear")),
             )
             .child(div().flex_1().child(
                 gpui_kit::component::slider::Slider::new(&self.glass_slider).disabled(!glass),
@@ -504,7 +519,7 @@ impl Onboarding {
                 div()
                     .text_size(to_rems(text::META))
                     .text_color(theme.muted_foreground)
-                    .child("Frosted"),
+                    .child(t!("settings-glass-frosted")),
             );
         let sample = div()
             .mt(px(10.))
@@ -514,48 +529,80 @@ impl Onboarding {
             .bg(look::chip_fill(cx))
             .text_size(px(s.appearance.transcript_font_size()))
             .line_height(relative(1.5))
-            .child("Conversations read like this. Agents answer in the same size.");
+            .child(t!("onboarding-text-sample"));
         let mut window_rows: Vec<AnyElement> = Vec::new();
         // Windows starts opaque, with glass to turn on in Settings, so there's no glass to choose.
         if !cfg!(windows) {
             window_rows.extend([
-                row(None, "Liquid glass", crate::words::words().glass_note, switch("ob-glass", glass, |s, v| s.appearance.glass = v), cx).into_any_element(),
-                row(None, "Frost", "Clear lets more of your desktop through; frosted keeps more of the theme's colour.", frost, cx).into_any_element(),
+                row(
+                    None,
+                    t!("settings-glass"),
+                    t!("platform-glass-note"),
+                    switch("ob-glass", glass, |s, v| s.appearance.glass = v),
+                    cx,
+                )
+                .into_any_element(),
+                row(
+                    None,
+                    t!("settings-glass-frost"),
+                    t!("settings-glass-frost-note"),
+                    frost,
+                    cx,
+                )
+                .into_any_element(),
             ]);
         }
         window_rows.push(
             row(
                 None,
-                "Reduce motion",
-                "Fades instead of slides, and the working animations hold still. Trek also follows the system's setting.",
-                switch("ob-reduce-motion", s.appearance.reduce_motion, |s, v| s.appearance.reduce_motion = v),
+                t!("settings-motion-reduce"),
+                t!("onboarding-motion-note"),
+                switch("ob-reduce-motion", s.appearance.reduce_motion, |s, v| {
+                    s.appearance.reduce_motion = v
+                }),
                 cx,
             )
             .into_any_element(),
         );
         v_flex()
             .child(header(
-                "How Trek looks",
-                "Pick a theme and how the window looks. It changes as you choose, and it's all in Settings › Appearance later.",
+                t!("onboarding-appearance-title"),
+                t!("onboarding-appearance-note"),
                 cx,
             ))
-            .child(crate::settings_view::theme_tiles(s.appearance.theme, set_theme, cx))
-            .child(section("Window", cx))
+            .child(crate::settings_view::theme_tiles(
+                s.appearance.theme,
+                set_theme,
+                cx,
+            ))
+            .child(section(t!("menu-window"), cx))
             .child(card(window_rows, cx))
-            .child(section("Text size", cx))
+            .child(section(t!("settings-size"), cx))
             .child(card(
                 [v_flex()
                     .px(px(16.))
                     .py(px(14.))
                     .child(
                         h_flex()
-                            .child(div().flex_1().text_size(px(text::TITLE)).font_medium().child("Conversation text"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(text::TITLE))
+                                    .font_medium()
+                                    .child(t!("settings-size-text")),
+                            )
                             .child(ui::segmented(
                                 "ob-text-size",
-                                vec![(0u8, "Small"), (1, "Default"), (2, "Large"), (3, "Larger")],
+                                vec![
+                                    (0u8, t!("settings-size-small")),
+                                    (1, t!("settings-size-default")),
+                                    (2, t!("settings-size-large")),
+                                    (3, t!("settings-size-larger")),
+                                ],
                                 text_size,
                                 self.setter(|s, v: u8| {
-                                    s.appearance.transcript_font_size = [13.5, 14.5, 16.0, 17.5][v as usize]
+                                    s.appearance.transcript_font_size =
+                                        [13.5, 14.5, 16.0, 17.5][v as usize]
                                 }),
                                 cx,
                             )),
@@ -596,13 +643,13 @@ impl Onboarding {
             let trail: AnyElement = match status {
                 Status::Granted => state_label(
                     SharedString::from(format!("ob-perm-{id}-on")),
-                    "Allowed",
+                    t!("settings-allowed"),
                     palette::emerald(cx),
                     true,
                 ),
                 Status::NeedsApp => state_label(
                     SharedString::from(format!("ob-perm-{id}-app")),
-                    "In the installed app",
+                    t!("onboarding-permission-installed-app"),
                     theme.muted_foreground,
                     false,
                 ),
@@ -611,7 +658,7 @@ impl Onboarding {
                     Button::new(SharedString::from(format!("ob-perm-{id}-restart")))
                         .small()
                         .outline()
-                        .label("Restart Trek")
+                        .label(t!("settings-restart-trek"))
                         .on_click(cx.listener(|_, _, _, cx| permissions::restart_trek(cx)))
                         .into_any_element()
                 }
@@ -619,11 +666,11 @@ impl Onboarding {
                     let prompt =
                         p.grant(status, self.asked.contains(&p)) == permissions::Grant::Prompt;
                     let label = if prompt {
-                        "Allow…"
+                        t!("onboarding-permission-allow")
                     } else if status == Status::Unknown {
-                        "Settings…"
+                        t!("menu-settings")
                     } else {
-                        "Open Settings…"
+                        t!("onboarding-permission-open")
                     };
                     let button = Button::new(SharedString::from(format!("ob-perm-{id}")))
                         .small()
@@ -641,10 +688,10 @@ impl Onboarding {
             };
             let detail = match status {
                 Status::Denied => {
-                    format!("{} Turned off: turn Trek on in System Settings.", p.why())
+                    t!("onboarding-permission-denied", why = p.why())
                 }
-                Status::Replaced => format!("{} {}", p.why(), permissions::REPLACED_NOTE),
-                _ => p.why().to_string(),
+                Status::Replaced => format!("{} {}", p.why(), permissions::replaced_note()),
+                _ => p.why(),
             };
             let drop_hint = (p.takes_a_drop()
                 && !matches!(
@@ -664,7 +711,7 @@ impl Onboarding {
                         div()
                             .text_size(px(text::LABEL))
                             .text_color(theme.muted_foreground)
-                            .child("Not in the list? Drag Trek into it, then turn it on."),
+                            .child(t!("onboarding-permission-drop")),
                     )
             });
             h_flex()
@@ -699,7 +746,9 @@ impl Onboarding {
                                         .font_medium()
                                         .child(p.title()),
                                 )
-                                .when(p.optional(), |el| el.child(pill("Optional", cx))),
+                                .when(p.optional(), |el| {
+                                    el.child(pill(t!("market-ask-optional"), cx))
+                                }),
                         )
                         .child(
                             div()
@@ -715,18 +764,16 @@ impl Onboarding {
         });
         v_flex()
             .child(header(
-                "Allow what Trek uses",
-                format!(
-                    "macOS asks for each one once. All of them can wait: Trek works without them, minus the feature each is for. {granted} of {} allowed.",
-                    required.len()
+                t!("onboarding-permissions-title"),
+                t!(
+                    "onboarding-permissions-note",
+                    granted = granted,
+                    count = required.len()
                 ),
                 cx,
             ))
             .child(card(rows.collect::<Vec<_>>(), cx))
-            .child(note(
-                "Allow… shows macOS's own prompt. Open Settings… goes straight to the right list in System Settings, with Trek's icon beside it to drag in. This page updates the moment a permission changes. Screen Recording can ask you to reopen Trek once it's on.",
-                cx,
-            ))
+            .child(note(t!("onboarding-permissions-how"), cx))
             .into_any_element()
     }
 
@@ -734,7 +781,6 @@ impl Onboarding {
         let ws = self.workspace.read(cx);
         let theme = cx.theme().clone();
         let detecting = ws.detecting;
-        let this = crate::words::words().this_computer;
         let scan = scan_agents(&ws.agents, &ws.agent_status, &ws.acp_info, detecting);
         let authenticating = ws.authenticating_agents.clone();
         let node_setup = ws.node_setup.clone();
@@ -746,16 +792,14 @@ impl Onboarding {
             .filter(|a| a.state == AgentState::Connected)
             .count();
         let body = if detecting {
-            format!("Looking on {this} for the agents you already use…")
+            t!("onboarding-agents-looking")
         } else if found.is_empty() {
-            format!(
-                "None of the agents Trek runs is on {this} yet. Install one below, sign in to it, and it's ready: Trek uses each vendor's own CLI with your login."
-            )
+            t!("onboarding-agents-none")
         } else {
-            format!(
-                "{connected} of {} found on {this} {} ready. Trek runs each vendor's own CLI with the login you have, so subscriptions just work; your credentials never pass through Trek.",
-                found.len(),
-                if connected == 1 { "is" } else { "are" }
+            t!(
+                "onboarding-agents-found",
+                connected = connected,
+                found = found.len()
             )
         };
         let ws_entity = self.workspace.clone();
@@ -771,7 +815,7 @@ impl Onboarding {
                 let trail: AnyElement = match a.state {
                     AgentState::Connected => state_label(
                         SharedString::from(format!("ob-agent-{id}-ok")),
-                        "Connected",
+                        t!("connections-connected"),
                         palette::emerald(cx),
                         true,
                     ),
@@ -783,7 +827,11 @@ impl Onboarding {
                             .small()
                             .outline()
                             .loading(signing)
-                            .label(if signing { "Signing in…" } else { "Sign in" })
+                            .label(if signing {
+                                t!("settings-signing-in")
+                            } else {
+                                t!("settings-sign-in")
+                            })
                             .on_click(move |_, _, cx| match &agent {
                                 AgentId::Acp(_) => {
                                     let k = agent.key();
@@ -799,9 +847,9 @@ impl Onboarding {
                     }
                 };
                 let detail = if a.state == AgentState::NotSignedIn && a.detail.is_empty() {
-                    "Not signed in".to_string()
+                    t!("settings-not-signed-in")
                 } else if a.state == AgentState::NotSignedIn {
-                    format!("Not signed in · {}", a.detail)
+                    t!("onboarding-agent-not-signed-in", detail = a.detail)
                 } else {
                     a.detail.clone()
                 };
@@ -906,14 +954,18 @@ impl Onboarding {
                             .outline()
                             .loading(waiting)
                             .icon(crate::assets::Lucide::Download)
-                            .label(if waiting { "Installing…" } else { "Install" })
+                            .label(if waiting {
+                                t!("connections-installing")
+                            } else {
+                                t!("connections-install")
+                            })
                             .on_click(move |_, _, cx| install_agent(&ws, &cmd, cx))
                     }))
                     .into_any_element()
             })
             .collect();
         v_flex()
-            .child(header("Your agents and subscriptions", body, cx))
+            .child(header(t!("onboarding-agents-title"), body, cx))
             .children(node_setup_card(&self.workspace, cx))
             .when(detecting, |el| {
                 el.child(
@@ -923,12 +975,12 @@ impl Onboarding {
                         .text_size(px(text::BODY))
                         .text_color(theme.muted_foreground)
                         .child(Spinner::new().small())
-                        .child("Scanning for agent CLIs and their logins…"),
+                        .child(t!("onboarding-agents-scanning")),
                 )
             })
             .when(!found_rows.is_empty(), |el| el.child(card(found_rows, cx)))
             .when(!missing_rows.is_empty(), |el| {
-                el.child(section("Not installed", cx))
+                el.child(section(t!("onboarding-agents-not-installed"), cx))
                     .child(card(missing_rows, cx))
             })
             .child(
@@ -940,7 +992,7 @@ impl Onboarding {
                             Button::new("ob-agents-more")
                                 .small()
                                 .ghost()
-                                .label(format!("Show {more} more"))
+                                .label(t!("sidebar-show-count-more", count = more))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.all_missing = true;
                                     cx.notify();
@@ -953,7 +1005,7 @@ impl Onboarding {
                             .outline()
                             .loading(detecting)
                             .icon(IconName::RefreshCw)
-                            .label("Scan again")
+                            .label(t!("settings-scan-again"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.workspace.update(cx, |ws, cx| ws.detect_agents(cx))
                             })),
@@ -964,7 +1016,7 @@ impl Onboarding {
                             .small()
                             .ghost()
                             .icon(IconName::Plus)
-                            .label("Add another agent…")
+                            .label(t!("onboarding-agents-add"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 crate::add_agent::open(
                                     this.workspace.clone(),
@@ -975,10 +1027,7 @@ impl Onboarding {
                             })),
                     ),
             )
-            .child(note(
-                "Install and Sign in run in the terminal below; Trek looks again when they finish.",
-                cx,
-            ))
+            .child(note(t!("onboarding-agents-note"), cx))
             .into_any_element()
     }
 
@@ -986,7 +1035,6 @@ impl Onboarding {
         let ws = self.workspace.read(cx);
         let theme = cx.theme().clone();
         let settings = ws.settings.clone();
-        let store = crate::words::words().your_credential_store;
         let providers: Vec<_> = DIRECT_PROVIDERS
             .iter()
             .filter(|p| !p.local)
@@ -1002,11 +1050,11 @@ impl Onboarding {
                 });
                 let status: SharedString = match state {
                     KeyState::Saved => match self.workspace.read(cx).key_check_note(id) {
-                        Some((note, _)) => format!("Saved in {store} · {note}").into(),
-                        None => format!("Saved in {store}").into(),
+                        Some((note, _)) => t!("onboarding-key-saved-in-note", note = note).into(),
+                        None => t!("onboarding-key-saved-in").into(),
                     },
-                    KeyState::FromEnv(k) => format!("Using ${k} from your shell").into(),
-                    KeyState::NotSet => "Not set".into(),
+                    KeyState::FromEnv(k) => t!("settings-keys-from-shell", variable = k).into(),
+                    KeyState::NotSet => t!("settings-keys-not-set").into(),
                 };
                 let title = h_flex().gap(px(8.)).child(p.name).children(
                     key_page(id)
@@ -1018,7 +1066,7 @@ impl Onboarding {
                                 .text_color(theme.muted_foreground)
                                 .cursor_pointer()
                                 .hover(|s| s.text_color(theme.foreground))
-                                .child("Get a key ↗")
+                                .child(t!("onboarding-key-get"))
                                 .on_click(move |_, _, cx| cx.open_url(url))
                         }),
                 );
@@ -1027,7 +1075,7 @@ impl Onboarding {
                         .gap(px(6.))
                         .child(state_label(
                             SharedString::from(format!("ob-key-{id}-saved")),
-                            "Saved",
+                            t!("settings-keys-saved"),
                             palette::emerald(cx),
                             true,
                         ))
@@ -1035,7 +1083,7 @@ impl Onboarding {
                             Button::new(SharedString::from(format!("ob-key-del-{id}")))
                                 .small()
                                 .ghost()
-                                .label("Remove")
+                                .label(t!("settings-remove"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let removed = this
                                         .workspace
@@ -1043,7 +1091,10 @@ impl Onboarding {
                                     cx.spawn_in(window, async move |this, cx| {
                                         let Err(e) = removed.await else { return };
                                         let _ = this.update_in(cx, |_, window, cx| {
-                                            let why = format!("Couldn't remove the key: {e}");
+                                            let why = t!(
+                                                "settings-keys-not-removed",
+                                                error = Said::of(e.as_ref()).shown().into_owned()
+                                            );
                                             crate::toast::push(window, why, cx)
                                         });
                                     })
@@ -1061,7 +1112,7 @@ impl Onboarding {
                             Button::new(SharedString::from(format!("ob-key-save-{id}")))
                                 .small()
                                 .outline()
-                                .label("Save")
+                                .label(t!("connections-save"))
                                 .loading(self.saving_keys.contains(id))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.save_key(id, window, cx)
@@ -1087,8 +1138,8 @@ impl Onboarding {
             .collect();
         v_flex()
             .child(header(
-                "Bring your own API keys",
-                format!("Optional. Use models straight from a provider, billed to your key. Keys are kept in {store}, never in Trek's files. A subscription through an agent above needs none."),
+                t!("onboarding-keys-title"),
+                t!("onboarding-keys-note"),
                 cx,
             ))
             .child(card(rows, cx))
@@ -1098,7 +1149,7 @@ impl Onboarding {
                         Button::new("ob-keys-more")
                             .small()
                             .ghost()
-                            .label(format!("{hidden} more providers"))
+                            .label(t!("onboarding-keys-more", count = hidden))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.all_providers = true;
                                 cx.notify();
@@ -1121,7 +1172,7 @@ impl Onboarding {
         };
         let key = input.read(cx).value().trim().to_string();
         if key.is_empty() {
-            crate::toast::push(window, "Paste a key first", cx);
+            crate::toast::push(window, t!("settings-keys-empty"), cx);
             return;
         }
         // Return in the field while the last one is still being saved.
@@ -1138,13 +1189,16 @@ impl Onboarding {
                 match saved {
                     Ok(()) => {
                         input.update(cx, |s, cx| s.set_value("", window, cx));
-                        crate::toast::push(
-                            window,
-                            format!("Saved to {}", crate::words::words().your_credential_store),
-                            cx,
-                        );
+                        crate::toast::push(window, t!("settings-keys-saved-to"), cx);
                     }
-                    Err(e) => crate::toast::push(window, format!("Couldn't save the key: {e}"), cx),
+                    Err(e) => crate::toast::push(
+                        window,
+                        t!(
+                            "settings-keys-not-saved",
+                            error = Said::of(e.as_ref()).shown().into_owned()
+                        ),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -1157,7 +1211,6 @@ impl Onboarding {
         let ws = self.workspace.read(cx);
         let theme = cx.theme().clone();
         let detecting = ws.detecting;
-        let this = crate::words::words().this_computer;
         let clis = self.local_clis.clone().unwrap_or_default();
         let servers = scan_local(&ws.agents, &clis, &ws.settings.disabled_agents);
         let models: usize = servers
@@ -1175,8 +1228,7 @@ impl Onboarding {
                 let (detail, trail): (String, AnyElement) = if s.running {
                     let detail = match s.models.len() {
                         0 => s.no_models_yet(),
-                        1 => "Running · 1 model".to_string(),
-                        n => format!("Running · {n} models"),
+                        n => t!("onboarding-local-running", count = n),
                     };
                     let ws = ws_entity.clone();
                     let toggle = Switch::new(SharedString::from(format!("ob-local-{id}-on")))
@@ -1199,7 +1251,7 @@ impl Onboarding {
                                 div()
                                     .text_size(px(text::BODY))
                                     .text_color(theme.muted_foreground)
-                                    .child("Use in Trek"),
+                                    .child(t!("onboarding-local-use")),
                             )
                             .child(toggle)
                             .into_any_element(),
@@ -1211,26 +1263,25 @@ impl Onboarding {
                             .small()
                             .outline()
                             .icon(Icon::new(crate::assets::Lucide::Play))
-                            .label("Start")
+                            .label(t!("settings-local-models-start"))
                             .on_click(move |_, _, cx| run_in_terminal(&ws, cmd, cx))
                             .into_any_element()
                     });
                     (
-                        "Installed, not running. Start it and Trek finds it on its usual port."
-                            .to_string(),
+                        t!("onboarding-local-installed"),
                         start.unwrap_or_else(|| div().into_any_element()),
                     )
                 } else {
                     let url = s.download();
                     (
-                        "Not installed.".to_string(),
+                        t!("onboarding-local-not-installed"),
                         Button::new(SharedString::from(format!("ob-local-{id}-get")))
                             .small()
                             .ghost()
                             .icon(IconName::ExternalLink)
-                            .label(format!(
-                                "Get {}",
-                                s.name.split(" /").next().unwrap_or(s.name)
+                            .label(t!(
+                                "settings-local-models-get",
+                                name = s.name.split(" /").next().unwrap_or(s.name)
                             ))
                             .on_click(move |_, _, cx| cx.open_url(url))
                             .into_any_element(),
@@ -1299,11 +1350,11 @@ impl Onboarding {
             .collect();
         v_flex()
             .child(header(
-                "Models on this machine",
+                t!("onboarding-local-title"),
                 if models > 0 {
-                    format!("Free, private, and offline. {models} models found on {this}: pick them in the composer like any other.")
+                    t!("onboarding-local-found", count = models)
                 } else {
-                    format!("Free, private, and offline. Trek finds {} on {this} on their usual ports; there's nothing to set up.", crate::words::words().local_servers)
+                    t!("onboarding-local-none")
                 },
                 cx,
             ))
@@ -1315,7 +1366,7 @@ impl Onboarding {
                         .outline()
                         .loading(detecting)
                         .icon(IconName::RefreshCw)
-                        .label("Scan again")
+                        .label(t!("settings-scan-again"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.local_clis = None;
                             this.find_local_clis(cx);
@@ -1351,33 +1402,39 @@ impl Onboarding {
                         el.child(div().size(px(8.)).rounded_full().bg(accent))
                     });
                 let detail = if locked {
-                    "No prompts and no sandbox. Unlock it later in Settings › Permissions."
+                    t!("onboarding-approvals-locked")
                 } else {
-                    h.description()
+                    crate::settings_view::level_note(h)
                 };
-                row(Some(radio.into_any_element()), h.label(), detail, div(), cx)
-                    .id(SharedString::from(format!("ob-hh-{h:?}")))
-                    .test_support()
-                    .when(locked, |el| el.opacity(0.5))
-                    .when(!locked, |el| {
-                        el.cursor_pointer()
-                            .hover(|s| s.bg(theme.foreground.opacity(0.03)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.workspace.update(cx, |ws, cx| {
-                                    ws.draft_prefs.hand_holding = h;
-                                    ws.settings.general.hand_holding = h;
-                                    ws.save_settings(cx);
-                                    cx.notify();
-                                })
-                            }))
-                    })
-                    .into_any_element()
+                row(
+                    Some(radio.into_any_element()),
+                    level_name(h).shown().into_owned(),
+                    detail,
+                    div(),
+                    cx,
+                )
+                .id(SharedString::from(format!("ob-hh-{h:?}")))
+                .test_support()
+                .when(locked, |el| el.opacity(0.5))
+                .when(!locked, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.bg(theme.foreground.opacity(0.03)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.workspace.update(cx, |ws, cx| {
+                                ws.draft_prefs.hand_holding = h;
+                                ws.settings.general.hand_holding = h;
+                                ws.save_settings(cx);
+                                cx.notify();
+                            })
+                        }))
+                })
+                .into_any_element()
             })
             .collect();
         v_flex()
             .child(header(
-                "How much should agents ask first?",
-                "The default for new threads. Change it for any thread from the composer.",
+                t!("onboarding-approvals-title"),
+                t!("onboarding-approvals-note"),
                 cx,
             ))
             .child(card(rows, cx))
@@ -1387,7 +1444,6 @@ impl Onboarding {
     pub(super) fn phone_step(&self, cx: &mut Context<Self>) -> AnyElement {
         let ws = self.workspace.read(cx);
         let theme = cx.theme().clone();
-        let this = crate::words::words().this_computer;
         let enabled = ws.settings.mobile.enabled;
         let running = ws
             .remote
@@ -1403,7 +1459,7 @@ impl Onboarding {
         };
         let pairing: Option<AnyElement> = match (enabled, running) {
             (false, _) => None,
-            (true, None) => Some(note("Starting the phone server…", cx)),
+            (true, None) => Some(note(t!("onboarding-phone-starting"), cx)),
             (true, Some((Some(offer), _))) => {
                 let ws = ws_entity.clone();
                 // A phone's browser (an Android phone's: the web remote is for Android) takes the web remote's
@@ -1413,7 +1469,10 @@ impl Onboarding {
                     let view = cx.entity().downgrade();
                     h_flex().px(px(16.)).pt(px(14.)).child(ui::segmented(
                         "ob-pair-for",
-                        vec![(false, "Trek on iPhone"), (true, "A phone's browser")],
+                        vec![
+                            (false, t!("mobile-pair-iphone")),
+                            (true, t!("mobile-pair-browser")),
+                        ],
                         browser,
                         move |v, _, cx| {
                             let _ = view.update(cx, |this, cx| {
@@ -1426,17 +1485,14 @@ impl Onboarding {
                 });
                 let (title, how, code) = if browser {
                     (
-                        "Scan this with your phone's camera",
-                        format!(
-                            "It opens Trek's web remote in an Android phone's browser, which pairs with {this}. When the browser asks to look for devices on your network, allow it. No camera? Open this link on the phone (it holds the code, so send it only to yourself):"
-                        ),
+                        t!("mobile-pair-web-scan"),
+                        t!("onboarding-pair-web-how"),
                         offer.web_url.clone().unwrap_or_default(),
                     )
                 } else {
                     (
-                        "Scan this with Trek on your iPhone",
-                        "No camera? Choose “Enter address and code” on the phone and type:"
-                            .to_string(),
+                        t!("mobile-pair-scan"),
+                        t!("onboarding-pair-type"),
                         offer.code.clone(),
                     )
                 };
@@ -1495,7 +1551,7 @@ impl Onboarding {
                                             Button::new("ob-pair-cancel")
                                                 .small()
                                                 .ghost()
-                                                .label("Cancel")
+                                                .label(t!("connections-cancel"))
                                                 .on_click(move |_, _, cx| {
                                                     ws.update(cx, |ws, cx| ws.cancel_pairing(cx))
                                                 }),
@@ -1511,16 +1567,16 @@ impl Onboarding {
                     row(
                         None,
                         if devices > 0 {
-                            format!("{devices} paired")
+                            t!("onboarding-phones-paired", count = devices)
                         } else {
-                            "Pair a phone".to_string()
+                            t!("mobile-pair")
                         },
-                        "A code to scan with a phone, in Trek on iPhone or in its browser; it works once, for a few minutes.",
+                        t!("onboarding-pair-note"),
                         Button::new("ob-pair")
                             .small()
                             .outline()
                             .icon(Icon::new(crate::assets::Lucide::Smartphone))
-                            .label("Show pairing code")
+                            .label(t!("mobile-pair-show"))
                             .on_click(move |_, _, cx| ws.update(cx, |ws, cx| ws.offer_pairing(cx))),
                         cx,
                     )
@@ -1530,9 +1586,14 @@ impl Onboarding {
         };
         let mut rows = vec![
             row(
-                Some(Icon::new(crate::assets::Lucide::Smartphone).size(px(16.)).text_color(theme.muted_foreground).into_any_element()),
-                "Let your phone connect",
-                "Follow every thread, answer approvals and questions, and start work from your phone. Off, nothing listens.",
+                Some(
+                    Icon::new(crate::assets::Lucide::Smartphone)
+                        .size(px(16.))
+                        .text_color(theme.muted_foreground)
+                        .into_any_element(),
+                ),
+                t!("mobile-connect"),
+                t!("onboarding-connect-note"),
                 phone_on,
                 cx,
             )
@@ -1542,26 +1603,37 @@ impl Onboarding {
         let ws = ws_entity.clone();
         rows.push(
             row(
-                Some(Icon::new(crate::assets::Lucide::Laptop).size(px(16.)).text_color(theme.muted_foreground).into_any_element()),
-                if machines > 0 { format!("Other machines · {machines} paired") } else { "Another machine".to_string() },
-                format!("Start threads on another computer running Trek from {this}: they run there and show here."),
+                Some(
+                    Icon::new(crate::assets::Lucide::Laptop)
+                        .size(px(16.))
+                        .text_color(theme.muted_foreground)
+                        .into_any_element(),
+                ),
+                if machines > 0 {
+                    t!("onboarding-machines-paired", count = machines)
+                } else {
+                    t!("onboarding-machine-another")
+                },
+                t!("onboarding-machine-note"),
                 Button::new("ob-add-machine")
                     .small()
                     .outline()
-                    .label("Add a machine…")
-                    .on_click(move |_, window, cx| crate::machines::sheets::open_pair(ws.clone(), window, cx)),
+                    .label(t!("mobile-machine-add"))
+                    .on_click(move |_, window, cx| {
+                        crate::machines::sheets::open_pair(ws.clone(), window, cx)
+                    }),
                 cx,
             )
             .into_any_element(),
         );
         v_flex()
             .child(header(
-                "Your phone and other machines",
-                format!("Optional. The agents keep running on {this}; these just reach them from elsewhere. Connections are encrypted, and each device checks it's talking to {this}."),
+                t!("onboarding-phone-title"),
+                t!("onboarding-phone-note"),
                 cx,
             ))
             .child(card(rows, cx))
-            .child(note("An iPhone or iPad uses Trek from the App Store. An Android phone uses it in its browser. All of this is in Settings › Phone & Machines.", cx))
+            .child(note(t!("onboarding-phone-where"), cx))
             .into_any_element()
     }
 
@@ -1570,18 +1642,15 @@ impl Onboarding {
         let theme = cx.theme().clone();
         let s = &ws.settings;
         let theme_name = match s.appearance.theme {
-            ThemeChoice::System => "Match the system",
-            ThemeChoice::Night => "Night",
-            ThemeChoice::Paper => "Paper",
+            ThemeChoice::System => t!("onboarding-theme-system"),
+            ThemeChoice::Night => t!("settings-theme-night"),
+            ThemeChoice::Paper => t!("settings-theme-paper"),
         };
-        let appearance = format!(
-            "{theme_name}{}",
-            if s.appearance.glass && !cfg!(windows) {
-                " · Liquid glass"
-            } else {
-                ""
-            }
-        );
+        let appearance = if s.appearance.glass && !cfg!(windows) {
+            format!("{theme_name} · {}", t!("settings-glass"))
+        } else {
+            theme_name
+        };
         let scan = scan_agents(&ws.agents, &ws.agent_status, &ws.acp_info, ws.detecting);
         let ready: Vec<String> = scan
             .iter()
@@ -1589,7 +1658,7 @@ impl Onboarding {
             .map(|a| a.name.clone())
             .collect();
         let agents = if ready.is_empty() {
-            "None yet".to_string()
+            t!("onboarding-agents-none-yet")
         } else {
             ready.join(", ")
         };
@@ -1599,7 +1668,7 @@ impl Onboarding {
             .map(|p| p.name)
             .collect();
         let keys = if keys.is_empty() {
-            "None".to_string()
+            t!("onboarding-keys-none")
         } else {
             keys.join(", ")
         };
@@ -1607,26 +1676,34 @@ impl Onboarding {
         let local: Vec<String> = local
             .iter()
             .filter(|l| l.running && l.enabled)
-            .map(|l| format!("{} · {} models", l.name, l.models.len()))
+            .map(|l| {
+                t!(
+                    "onboarding-local-server",
+                    server = l.name,
+                    count = l.models.len()
+                )
+            })
             .collect();
         let local = if local.is_empty() {
-            "None running".to_string()
+            t!("onboarding-local-none-running")
         } else {
             local.join(", ")
         };
         let phone = match (&ws.remote, s.mobile.enabled) {
-            (Some(r), _) if !r.devices.is_empty() => format!("{} paired", r.devices.len()),
-            (_, true) => "On".to_string(),
-            _ => "Off".to_string(),
+            (Some(r), _) if !r.devices.is_empty() => {
+                t!("onboarding-phones-paired", count = r.devices.len())
+            }
+            (_, true) => t!("onboarding-phone-on"),
+            _ => t!("settings-off"),
         };
         let imported = ws
             .import_summary
             .as_ref()
             .map(|i| i.claude_code + i.codex + i.opencode)
             .filter(|n| *n > 0)
-            .map(|n| format!("{n} threads from your other agents are in the sidebar."));
-        let mut summary: Vec<(Step, &str, String)> =
-            vec![(Step::Appearance, "Appearance", appearance)];
+            .map(|n| t!("onboarding-imported", count = n));
+        let mut summary: Vec<(Step, String, String)> =
+            vec![(Step::Appearance, t!("settings-page-appearance"), appearance)];
         if self.here.contains(&Step::Permissions) {
             let required: Vec<Permission> = Permission::ALL
                 .into_iter()
@@ -1638,20 +1715,24 @@ impl Onboarding {
                 .count();
             summary.push((
                 Step::Permissions,
-                "Permissions",
-                format!("{on} of {} allowed", required.len()),
+                t!("settings-page-permissions"),
+                t!(
+                    "onboarding-permissions-allowed",
+                    on = on,
+                    count = required.len()
+                ),
             ));
         }
         summary.extend([
-            (Step::Agents, "Agents", agents),
-            (Step::Providers, "API keys", keys),
-            (Step::LocalModels, "Local models", local),
+            (Step::Agents, t!("settings-group-agents"), agents),
+            (Step::Providers, t!("settings-keys"), keys),
+            (Step::LocalModels, t!("onboarding-step-local-models"), local),
             (
                 Step::Approvals,
-                "Approvals",
-                ws.draft_prefs.hand_holding.label().to_string(),
+                t!("onboarding-step-approvals"),
+                level_name(ws.draft_prefs.hand_holding).shown().into_owned(),
             ),
-            (Step::Phone, "Phone", phone),
+            (Step::Phone, t!("onboarding-summary-phone"), phone),
         ]);
         let summary_rows: Vec<AnyElement> = summary
             .into_iter()
@@ -1682,7 +1763,7 @@ impl Onboarding {
                         Button::new(SharedString::from(format!("ob-change-{}", step.key())))
                             .xsmall()
                             .ghost()
-                            .label("Change")
+                            .label(t!("onboarding-change"))
                             .on_click(cx.listener(move |this, _, _, cx| this.go(step, cx))),
                     )
                     .into_any_element()
@@ -1735,15 +1816,13 @@ impl Onboarding {
                 reduce,
             )))
             .child(header(
-                "You're set",
-                imported.unwrap_or_else(|| {
-                    "Here's what you chose. Everything can be changed in Settings.".to_string()
-                }),
+                t!("onboarding-finish-title"),
+                imported.unwrap_or_else(|| t!("onboarding-finish-note")),
                 cx,
             ))
             .child(card(summary_rows, cx))
             .children(self.coming_from(cx))
-            .child(section("Start your first thread in", cx))
+            .child(section(t!("onboarding-first-thread"), cx))
             .when(!project_rows.is_empty(), |el| {
                 el.child(card(project_rows, cx))
             })
@@ -1753,7 +1832,7 @@ impl Onboarding {
                         .small()
                         .outline()
                         .icon(IconName::FolderOpen)
-                        .label("Open folder…")
+                        .label(t!("sidebar-open-folder"))
                         .on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx))),
                 ),
             )
@@ -1770,7 +1849,7 @@ impl Onboarding {
                 let ws = self.workspace.clone();
                 let theme = cx.theme().clone();
                 [
-                    section(&format!("Coming from {}", app.name()), cx),
+                    section(&t!("settings-coming-from", app = app.name()), cx),
                     card(
                         [h_flex()
                             .w_full()
@@ -1797,9 +1876,10 @@ impl Onboarding {
                                             .truncate()
                                             .text_size(px(text::BODY))
                                             .text_color(theme.muted_foreground)
-                                            .child(format!(
-                                                "In {folder}. Nothing moves, and {} goes on working.",
-                                                app.name()
+                                            .child(t!(
+                                                "onboarding-coming-from-note",
+                                                folder = folder,
+                                                app = app.name()
                                             )),
                                     ),
                             )
@@ -1810,10 +1890,12 @@ impl Onboarding {
                                 )))
                                 .small()
                                 .outline()
-                                .label("Review…")
-                                .on_click(move |_, window, cx| {
-                                    crate::worktree_apps_ui::review(ws.clone(), app, window, cx)
-                                }),
+                                .label(t!("settings-review-ask"))
+                                .on_click(
+                                    move |_, window, cx| {
+                                        crate::worktree_apps_ui::review(ws.clone(), app, window, cx)
+                                    },
+                                ),
                             )
                             .into_any_element()],
                         cx,
@@ -1829,7 +1911,7 @@ impl Onboarding {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose Project".into()),
+            prompt: Some(t!("onboarding-choose-project").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {

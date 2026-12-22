@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
+use trek_i18n::{Said, said};
 
 /// How long an open recording waits for its take before it lets go of the mic.
 const CLAIM: Duration = Duration::from_secs(3);
@@ -67,7 +68,7 @@ fn folder() -> Option<PathBuf> {
 pub fn model() -> crate::Model {
     let folder = folder();
     crate::Model {
-        name: BASE.name,
+        name: said!("dictation-model"),
         bytes: BASE.bytes,
         on_disk: folder
             .as_deref()
@@ -78,20 +79,21 @@ pub fn model() -> crate::Model {
 }
 
 /// Delete the model from disk, and from memory once no take uses it.
-pub fn remove_model() -> Result<(), String> {
+pub fn remove_model() -> Result<(), Said> {
     if getting_ready().is_some() {
-        return Err("The speech model is downloading. Try again once it's done.".into());
+        return Err(said!("dictation-model-downloading"));
     }
     post(Msg::Forget);
     let Some(folder) = folder() else {
         return Ok(());
     };
-    model::remove(&BASE, &folder).map_err(|e| format!("Couldn't delete the speech model: {e}"))
+    model::remove(&BASE, &folder)
+        .map_err(|e| said!("dictation-model-not-deleted", error = e.to_string()))
 }
 
 enum Msg {
     /// An ask: get the model ready and open the mic, and answer once it's recording.
-    Open(Sender<Result<(), String>>),
+    Open(Sender<Result<(), Said>>),
     /// `start`: take `take` takes an open recording (or opens one), hearing through `heard`.
     Claim {
         take: u64,
@@ -176,14 +178,14 @@ static TAKES: AtomicU64 = AtomicU64::new(1);
 
 /// Get the model ready and open the mic; `reply` hears `Ok` once it's recording, or why it
 /// couldn't (and `super::settle` has done what that calls for).
-pub fn open(reply: Sender<Result<(), String>>) {
+pub fn open(reply: Sender<Result<(), Said>>) {
     if !post(Msg::Open(reply.clone())) {
         let _ = reply.try_send(Err(Problem::NoAnswer.sentence()));
     }
 }
 
 /// The take that starts: what it hears goes to `heard`.
-pub fn claim(heard: Sender<Heard>) -> Result<Take, String> {
+pub fn claim(heard: Sender<Heard>) -> Result<Take, Said> {
     let take = TAKES.fetch_add(1, Ordering::Relaxed);
     let gauge = Arc::new(Gauge::default());
     let claimed = post(Msg::Claim {
@@ -262,7 +264,7 @@ pub fn transcribe_wav(models: &Path, wav: &Path) -> Result<Vec<crate::Phrase>, S
 }
 
 /// A take over a recording in a WAV file: no mic, and its text comes once, when it's decoded.
-pub fn transcribe_file(file: PathBuf, heard: Sender<Heard>) -> Result<Take, String> {
+pub fn transcribe_file(file: PathBuf, heard: Sender<Heard>) -> Result<Take, Said> {
     let sound = read_wav(&file)?;
     let take = TAKES.fetch_add(1, Ordering::Relaxed);
     let gauge = Arc::new(Gauge::default());
@@ -316,7 +318,7 @@ struct Fetching {
 /// What waits for the model.
 enum Waiting {
     /// An ask, to open the mic once it's ready.
-    Ask(Sender<Result<(), String>>),
+    Ask(Sender<Result<(), Said>>),
     /// A recording to decode.
     File {
         take: u64,
@@ -657,9 +659,7 @@ impl Worker {
             match self.loaded() {
                 Ok(Some(_)) => {}
                 Ok(None) => {
-                    return fail(&Problem::ModelDownload(
-                        "it hasn't been downloaded yet".into(),
-                    ));
+                    return fail(&Problem::ModelDownload(said!("dictation-model-not-yet")));
                 }
                 Err(problem) => return fail(&problem),
             }

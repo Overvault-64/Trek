@@ -25,8 +25,8 @@ fn gemini() -> AgentId {
     AgentId::Acp("gemini".into())
 }
 
-fn refused(r: Result<impl std::fmt::Debug, String>) -> String {
-    let err = r.expect_err("refused");
+fn refused(r: Result<impl std::fmt::Debug, impl std::fmt::Debug + Into<String>>) -> String {
+    let err: String = r.expect_err("refused").into();
     assert!(err.contains(REFUSED), "{err}");
     assert!(err.contains(trek_core::google::DOC_URL), "{err}");
     assert!(err.contains("API key"), "{err}");

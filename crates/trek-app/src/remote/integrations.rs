@@ -14,7 +14,7 @@
 use crate::bots::Character;
 use crate::settings_view::connections::Tone;
 use crate::settings_view::mcp_groups::{
-    Fix, UNTICKED, account_status, other_client_label, sign_in_words, tools_words,
+    Fix, account_status, other_client_label, sign_in_words, tools_words,
 };
 use crate::workspace::bots::NewTrekBot;
 use crate::workspace::{McpCheck, McpSignIn, Workspace};
@@ -132,7 +132,7 @@ fn wire_check(id: &str, c: &Check, ws: &Workspace) -> tr::BotCheck {
         check_id: id.to_string(),
         code: c.code.clone(),
         account: c.account.as_ref().map(|a| tr::BotAccount {
-            name: a.name.clone(),
+            name: a.name.to_string(),
             bots: a
                 .bots
                 .iter()
@@ -145,7 +145,7 @@ fn wire_check(id: &str, c: &Check, ws: &Workspace) -> tr::BotCheck {
                     }),
                 })
                 .collect(),
-            note: a.note.clone(),
+            note: a.note.clone().map(String::from),
             models: a.models.clone(),
         }),
         error: c.error.clone(),
@@ -184,9 +184,9 @@ impl Workspace {
                         missing_key_words(b.platform).to_string(),
                     )
                 } else if let Some(words) = conflict.clone() {
-                    (tr::BotState::Error, words)
+                    (tr::BotState::Error, words.into())
                 } else if let Some(e) = self.bots.errors.get(&b.id) {
-                    (tr::BotState::Error, e.clone())
+                    (tr::BotState::Error, e.to_string())
                 } else {
                     let state = match status {
                         Status::Paused => tr::BotState::Paused,
@@ -244,10 +244,10 @@ impl Workspace {
                 credential: p
                     .credential()
                     .filter(|_| p != Platform::MausBot)
-                    .map(str::to_string),
+                    .map(String::from),
                 credential_page: p.credential_page().map(str::to_string),
                 credential_optional: p == Platform::Custom,
-                endpoint: p.endpoint().map(str::to_string),
+                endpoint: p.endpoint().map(String::from),
                 signs_in: p == Platform::MausBot,
                 picks_model: p.capabilities().edit_model.yes(),
                 remote_id: (p == Platform::GrokBot)
@@ -258,8 +258,8 @@ impl Workspace {
         let roles = bots::plain_roles()
             .map(|r| tr::BotRole {
                 key: r.key.to_string(),
-                title: r.title.to_string(),
-                blurb: r.blurb.to_string(),
+                title: r.title().into(),
+                blurb: r.blurb().into(),
                 name: r.name.to_string(),
                 pal: r.pal,
                 instructions: r.instructions.to_string(),
@@ -378,7 +378,9 @@ impl Workspace {
         }
         if secret.is_empty() && platform != Platform::Custom {
             checks(|all| all.remove(&id));
-            let what = platform.credential().unwrap_or("credential");
+            let what = platform
+                .credential()
+                .map_or_else(|| "credential".to_string(), String::from);
             let _ = reply.send(Err(bad(format!(
                 "Paste the {} first.",
                 what.to_lowercase()
@@ -609,7 +611,7 @@ impl Workspace {
         let new = NewTrekBot {
             name: req.name,
             role: match role {
-                Some(r) if req.role.trim().is_empty() && r.key != "own" => r.title.to_string(),
+                Some(r) if req.role.trim().is_empty() && r.key != "own" => r.title().into(),
                 _ => req.role,
             },
             instructions,
@@ -707,8 +709,8 @@ impl Workspace {
                     remote: m.is_http(),
                     on: m.enabled,
                     state,
-                    words,
-                    detail,
+                    words: words.into(),
+                    detail: detail.map(String::from),
                     next,
                     sign_in: step,
                     logo: entry.and_then(|e| logo_hash(e.id)),
@@ -736,7 +738,7 @@ impl Workspace {
                 let at = self.mcp_sign_ins.get(&key)?;
                 let (_, words, _, _) = sign_in_words(at);
                 Some(tr::ConnectionAdding {
-                    words,
+                    words: words.into(),
                     failed: matches!(at, McpSignIn::Failed(_)),
                     sign_in: sign_in_step(at),
                     other_client: self.remote_other_client(&key),
@@ -760,7 +762,7 @@ impl Workspace {
     /// What starting sign-in `key` over as the other client is called, as the Mac's row has it.
     fn remote_other_client(&self, key: &str) -> Option<String> {
         self.other_client(key)
-            .map(|own| other_client_label(own).to_string())
+            .map(|own| other_client_label(own).into())
     }
 
     fn remote_connection_account(
@@ -805,7 +807,7 @@ impl Workspace {
                     (Tone::Bad, _) => tr::ConnectionState::Error,
                     (Tone::Good | Tone::Quiet, _) => calm,
                 };
-                (state, words, next)
+                (state, String::from(words), next)
             }
         };
         let apps = match family.has_apps() {
@@ -820,12 +822,14 @@ impl Workspace {
                         logo: logo_hash(a.entry.id),
                         on: a.state == AppState::On,
                         words: match refused {
-                            true => UNTICKED.to_string(),
+                            true => trek_i18n::said!("mcp-unticked-app").into(),
                             false => (a.lead().filter(|_| a.state == AppState::On))
                                 .and_then(|n| {
                                     let m = servers.iter().find(|s| s.name == n)?;
                                     match self.mcp_checks.get(n)? {
-                                        McpCheck::Works(tools) => Some(tools_words(m, tools)),
+                                        McpCheck::Works(tools) => {
+                                            Some(tools_words(m, tools).into())
+                                        }
                                         _ => None,
                                     }
                                 })

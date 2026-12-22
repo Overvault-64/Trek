@@ -15,16 +15,19 @@
 //! ([`own_apps`]): no command drives the owner's messages, contacts, calendar or reminders.
 
 mod desk_paths;
+mod opaque;
 pub mod own_apps;
 mod own_secrets;
 pub mod shell;
 
+pub use opaque::Opaque;
 pub use shell::{Line, Part, Word, WordKind, parse as parse_line, program_name};
 
 use crate::HandHolding;
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
+use trek_i18n::{Said, said};
 
 /// What a rule looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -88,15 +91,20 @@ pub struct PermissionRule {
 
 impl PermissionRule {
     /// "Deny command “rm”", for where a backtick would show as one.
-    pub fn shown(&self) -> String {
-        if let Some(name) = self.built_in_name() {
-            return name.to_string();
+    pub fn named(&self) -> Said {
+        if let Some(own) = self.built_in_said() {
+            return own;
         }
-        format!(
-            "{} {} “{}”",
-            self.action.label(),
-            self.kind.label().to_lowercase(),
-            self.pattern
+        said!(
+            "rules-named",
+            action = self.action.label(),
+            kind = match self.kind {
+                RuleKind::Command => "command",
+                RuleKind::Edit => "edit",
+                RuleKind::Fetch => "fetch",
+                RuleKind::Tool => "tool",
+            },
+            pattern = &self.pattern
         )
     }
 
@@ -110,43 +118,46 @@ impl PermissionRule {
 
     /// Whether this is one of Trek's own rules ([`built_in`]) rather than one the user wrote.
     pub fn is_built_in(&self) -> bool {
-        self.built_in_name().is_some()
+        self.built_in_said().is_some()
     }
 
     /// What one of Trek's own rules is called wherever a rule is named.
-    fn built_in_name(&self) -> Option<&'static str> {
+    fn built_in_said(&self) -> Option<Said> {
         if own_apps::is_of_trek(self) {
-            return Some("Trek's own rule: no bot changes what Trek has of your bots and phones");
+            return Some(said!("notice-rule-own-files"));
         }
         if *self == own_apps::pages() {
-            return Some("Trek's own rule: a bot that looks for jobs reads pages through Trek");
+            return Some(said!("notice-rule-own-pages"));
         }
         if self.kind != RuleKind::Command || self.action != RuleAction::Deny {
             return None;
         }
         match self.pattern.as_str() {
-            own_apps::PUSH => {
-                Some("Trek's own rule: a bot changes your GitHub profile only with Trek's tool")
-            }
-            own_secrets::PATTERN => Some("Trek's own rule: no reading Trek's Keychain items"),
-            own_apps::PATTERN => Some(
-                "Trek's own rule: no command of a bot's uses your messages, contacts, calendar or reminders",
-            ),
+            own_apps::PUSH => Some(said!("notice-rule-own-push")),
+            own_secrets::PATTERN => Some(said!("notice-rule-own-keychain")),
+            own_apps::PATTERN => Some(said!("notice-rule-own-apps")),
             _ => None,
         }
     }
 
     /// "Deny command `rm`".
     pub fn describe(&self) -> String {
-        if let Some(name) = self.built_in_name() {
-            return name.to_string();
+        self.said().into()
+    }
+
+    /// `describe`, in a notice.
+    pub fn said(&self) -> Said {
+        if let Some(own) = self.built_in_said() {
+            return own;
         }
-        format!(
-            "{} {} `{}`",
-            self.action.label(),
-            self.kind.label().to_lowercase(),
-            self.pattern
-        )
+        let pattern = &self.pattern;
+        let action = self.action.label();
+        match self.kind {
+            RuleKind::Command => said!("notice-rule-command", action = action, pattern = pattern),
+            RuleKind::Edit => said!("notice-rule-edit", action = action, pattern = pattern),
+            RuleKind::Fetch => said!("notice-rule-fetch", action = action, pattern = pattern),
+            RuleKind::Tool => said!("notice-rule-tool", action = action, pattern = pattern),
+        }
     }
 }
 
@@ -168,19 +179,19 @@ pub fn with_built_in(rules: &[PermissionRule]) -> Vec<PermissionRule> {
 }
 
 /// What's wrong with `pattern` as a rule, in words for the page. `None`: it's fine.
-pub fn problem(kind: RuleKind, pattern: &str) -> Option<&'static str> {
+pub fn problem(kind: RuleKind, pattern: &str) -> Option<Said> {
     let pattern = pattern.trim();
     if pattern.is_empty() {
-        return Some("Type what the rule is for.");
+        return Some(said!("rules-problem-empty"));
     }
     match kind {
         RuleKind::Command => {
             if pattern.starts_with('-') {
-                return Some("Start with the program's name.");
+                return Some(said!("rules-problem-option"));
             }
             // A rule names one command; a line is several.
             if pattern.contains([';', '|', '&', '<', '>', '`', '\n']) || pattern.contains("$(") {
-                return Some("One command at a time. Make a rule for each.");
+                return Some(said!("rules-problem-several"));
             }
             None
         }
@@ -257,7 +268,7 @@ pub struct Verdict {
     /// The part of the call it caught (`rm -rf x` of `rm -rf x; echo y`). `None`: all of it.
     pub part: Option<String>,
     /// It counted because this can't be read, not because it's known to match.
-    pub unreadable: Option<&'static str>,
+    pub unreadable: Option<Said>,
 }
 
 /// The rule that decides `call`: deny first, then ask, then allow, whatever their places in the
@@ -320,16 +331,19 @@ fn catches(
     call: &Call,
     line: Option<&Line>,
     cwd: Option<&Path>,
-) -> Option<(Option<String>, Option<&'static str>)> {
+) -> Option<(Option<String>, Option<Said>)> {
     match rule.kind {
         RuleKind::Tool => (call.tool.is_empty()
             || glob(&rule.pattern.to_lowercase(), &call.tool.to_lowercase()))
         .then_some((None, None)),
-        RuleKind::Command if rule.is_built_in() => match rule.pattern.as_str() {
-            own_apps::PATTERN => own_apps::catches(line?, &call.target, cwd),
-            own_apps::PUSH => own_apps::pushes(line?, &call.target),
-            _ => own_secrets::catches(line?, &call.target),
-        },
+        RuleKind::Command if rule.is_built_in() => {
+            let (part, why) = match rule.pattern.as_str() {
+                own_apps::PATTERN => own_apps::catches(line?, &call.target, cwd),
+                own_apps::PUSH => own_apps::pushes(line?, &call.target),
+                _ => own_secrets::catches(line?, &call.target),
+            }?;
+            Some((part, why.map(Into::into)))
+        }
         RuleKind::Fetch if rule.is_built_in() => {
             (call.kind == RuleKind::Fetch).then_some((None, None))
         }
@@ -342,26 +356,27 @@ fn catches(
                 .map(|p| counted(p, part_fit(&pattern, p)))
                 .collect();
             // A part known to fit names what was caught; one that only might says why.
-            for (want, why) in [(Fit::Yes, None), (Fit::Maybe, Some(UNKNOWN_WORDS))] {
+            for want in [Fit::Yes, Fit::Maybe] {
                 if let Some(at) = fits.iter().position(|f| *f == want) {
+                    let why = (want == Fit::Maybe).then(|| said!("rules-unread-words"));
                     return Some((Some(line.parts[at].display()), why));
                 }
             }
             // What can't be read only in a string that may not run doesn't count.
             if let Some(why) = line.opaque.filter(|_| !line.opaque_guessed) {
-                return Some((None, Some(why)));
+                return Some((None, Some(why.said())));
             }
             call.target
                 .trim()
                 .is_empty()
-                .then_some((None, Some("The agent didn't say what it would run.")))
+                .then(|| (None, Some("The agent didn't say what it would run.".into())))
         }
         RuleKind::Edit => {
             if call.kind != RuleKind::Edit {
                 return None;
             }
             if call.target.trim().is_empty() {
-                return Some((None, Some("The agent didn't say which file.")));
+                return Some((None, Some("The agent didn't say which file.".into())));
             }
             path_matches(&rule.pattern, &call.target, cwd, true).then_some((None, None))
         }
@@ -373,7 +388,7 @@ fn catches(
                 Some(address) => {
                     address_matches(&rule.pattern, &address, true).then_some((None, None))
                 }
-                None => Some((None, Some("Trek can't read this address."))),
+                None => Some((None, Some(said!("rules-unread-address")))),
             }
         }
     }
@@ -445,9 +460,6 @@ fn covered_by_allow(
 fn command_pattern(pattern: &str) -> Vec<String> {
     pattern.split_whitespace().map(str::to_string).collect()
 }
-
-/// Why a command counts for a deny when a word of it isn't known until it runs.
-const UNKNOWN_WORDS: &str = "Some of its words are only known when it runs.";
 
 /// How a command fits a deny's or ask's words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1303,46 +1315,32 @@ pub fn refusal_for(rule: &PermissionRule, verdict: &Verdict) -> String {
 pub const UNSURE: &str = "Trek can't tell what this line runs,";
 
 /// What the user sees in the transcript when a rule stops something.
-pub fn stopped_note(rule: &PermissionRule, call: &Call) -> String {
+pub fn stopped_note(rule: &PermissionRule, call: &Call) -> Said {
     let target = if call.target.is_empty() {
         call.tool.as_str()
     } else {
         call.target.as_str()
     };
     let one_line: String = target.split_whitespace().collect::<Vec<_>>().join(" ");
-    let shown: String = one_line.chars().take(120).collect();
-    let cut = if one_line.chars().count() > 120 {
-        "…"
-    } else {
-        ""
-    };
+    let mut shown: String = one_line.chars().take(120).collect();
+    if one_line.chars().count() > 120 {
+        shown.push('…');
+    }
     if own_apps::is_of_trek(rule) {
-        return format!(
-            "Trek stopped a change to `{shown}{cut}`: bots don't change what Trek has of your bots and phones."
-        );
+        return said!("notice-rule-stopped-own-files", what = shown);
     }
     match rule.pattern.as_str() {
-        own_apps::PUSH => {
-            return format!(
-                "Trek stopped `{shown}{cut}`: this bot changes your GitHub profile only with the tool that asks you."
-            );
-        }
-        own_apps::PAGES => {
-            return format!("Trek stopped `{shown}{cut}`: this bot reads pages through Trek.");
-        }
+        own_apps::PUSH => return said!("notice-rule-stopped-push", what = shown),
+        own_apps::PAGES => return said!("notice-rule-stopped-pages", what = shown),
         _ => {}
     }
     if rule.is_built_in() && rule.pattern == own_apps::PATTERN {
-        return format!(
-            "Trek stopped `{shown}{cut}`: a bot's commands don't use your messages, contacts, calendar or reminders."
-        );
+        return said!("notice-rule-stopped-own-apps", what = shown);
     }
     if rule.is_built_in() {
-        return format!(
-            "Trek stopped `{shown}{cut}`: agents don't read Trek's own Keychain items."
-        );
+        return said!("notice-rule-stopped-keychain", what = shown);
     }
-    format!("Your rule stopped `{shown}{cut}` ({}).", rule.describe())
+    said!("notice-rule-stopped", what = shown, rule = rule.said())
 }
 
 /// The rule "Always allow…" offers for `call`, or `None` when no allow could cover it (more than

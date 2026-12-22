@@ -134,7 +134,7 @@ async fn asks(
     .await;
     let card = trek.read(cx, |ws, _| {
         let p = ws.live.get(thread)?.permissions.first()?;
-        Some((p.request_id.clone(), p.detail.clone()))
+        Some((p.request_id.clone(), p.detail.to_string()))
     });
     let came = match card {
         Some((request, detail)) => {
@@ -171,13 +171,13 @@ async fn allow(
     trek.update(cx, |ws, cx| {
         assert!(ws.session_approval_offered(thread, &request));
         let card = &ws.live[thread].permissions[0];
-        assert!(trek_app::remote::detail_for_phone(card).ends_with(&longer));
+        assert!(trek_app::remote::detail_for_phone(card).ends_with(longer.as_str()));
         ws.secret_allow_for(thread, &request, length, cx)
     });
     trek.wait(cx, "the secret's use", |_| !told.is_empty())
         .await;
     given(told.try_recv().unwrap()).unwrap();
-    longer
+    longer.into()
 }
 
 async fn unasked(trek: &Trek, cx: &mut TestAppContext, thread: &str, call: (&str, Value)) {

@@ -305,20 +305,6 @@ impl ToolKind {
             _ => ToolKind::Other,
         }
     }
-
-    /// "Commands", "Edits", …
-    pub fn label(self) -> &'static str {
-        match self {
-            ToolKind::Command => "Commands",
-            ToolKind::Edit => "Edits",
-            ToolKind::Read => "Reads",
-            ToolKind::Search => "Searches",
-            ToolKind::Web => "Web",
-            ToolKind::Agent => "Sub-agents",
-            ToolKind::PullRequest => "Pull requests",
-            ToolKind::Other => "Other tools",
-        }
-    }
 }
 
 /// The row id prefix of pull request cards (`pr_card` in the app).

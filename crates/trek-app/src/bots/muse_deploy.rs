@@ -12,6 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use trek_core::bots::muse_control as control;
+use trek_i18n::t;
 
 /// A deploy, from the press until the Worker is turned on.
 pub(super) struct Deploy {
@@ -96,10 +97,10 @@ impl BotsView {
             self.fields.worker.set(address, window, cx);
         }
         deploy.ended = Some(match (to, &on) {
-            (Some(address), Some(at)) if address != *at => Err(format!(
-                "It's at {address} now. Turn off, then turn on there."
-            )),
-            (to, _) => to.ok_or_else(|| "It didn't deploy. The terminal says why.".into()),
+            (Some(address), Some(at)) if address != *at => {
+                Err(t!("bot-muse-moved", address = address))
+            }
+            (to, _) => to.ok_or_else(|| t!("bot-muse-not-deployed").into()),
         });
         if let (Some(Ok(address)), Some(_)) = (deploy.ended.clone(), on) {
             self.muse_turn_on(&address, cx);
@@ -132,7 +133,7 @@ impl BotsView {
         match &ws.node_setup {
             Some(NodeSetup::Installing { .. }) => {}
             Some(NodeSetup::Failed { error, .. }) => {
-                deploy.ended = Some(Err(format!("Trek couldn't install Node.js: {error}")));
+                deploy.ended = Some(Err(t!("bot-muse-no-node", error = error)));
             }
             _ => {
                 let (view, at) = (cx.weak_entity(), deploy.window);
@@ -160,7 +161,7 @@ impl BotsView {
         let copy = Button::new("muse-copy-command")
             .small()
             .ghost()
-            .label("Copy command")
+            .label(t!("bot-muse-copy-command"))
             .on_click(cx.listener(|this, _, _, cx| {
                 match this.workspace.update(cx, |ws, cx| ws.muse_worker(cx)) {
                     Ok(command) => {
@@ -175,7 +176,7 @@ impl BotsView {
             true => Button::new("muse-deploy-stop")
                 .small()
                 .outline()
-                .label("Stop")
+                .label(t!("composer-stop"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.deploy = None;
                     cx.notify();
@@ -183,7 +184,7 @@ impl BotsView {
             false => Button::new("muse-deploy")
                 .small()
                 .map(|b| if next { b.primary() } else { b.outline() })
-                .label("Deploy")
+                .label(t!("bot-muse-deploy"))
                 .on_click(cx.listener(|this, _, window, cx| this.muse_deploy(window, cx))),
         };
         h_flex()
@@ -218,8 +219,8 @@ impl BotsView {
             let how_far = match &self.workspace.read(cx).node_setup {
                 Some(NodeSetup::Installing {
                     progress: Some(p), ..
-                }) => p.label(),
-                _ => "Installing Node.js first…".into(),
+                }) => p.said().shown().into_owned(),
+                _ => t!("bot-muse-node-first"),
             };
             out.push(
                 h_flex()

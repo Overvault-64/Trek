@@ -355,7 +355,7 @@ fn workspace_sources() -> Vec<PathBuf> {
     out
 }
 
-/// Each `t!("key", a = …, b = …)` in the code: where, the key and the argument names.
+/// Each `t!("key", a = …, b = …)` or `said!` in the code: where, the key and the argument names.
 fn calls() -> Vec<(String, String, BTreeSet<String>)> {
     let mut out = vec![];
     let own = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -365,12 +365,15 @@ fn calls() -> Vec<(String, String, BTreeSet<String>)> {
     {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let bytes = text.as_bytes();
-        for (at, _) in text.match_indices("t!(") {
+        let asks = ["t!(", "said!("]
+            .into_iter()
+            .flat_map(|name| text.match_indices(name));
+        for (at, name) in asks {
             // `t!` itself, not `print!(` or `assert!(`.
             if at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_') {
                 continue;
             }
-            let rest = text[at + 3..].trim_start();
+            let rest = text[at + name.len()..].trim_start();
             let Some(rest) = rest.strip_prefix('"') else {
                 continue;
             };
@@ -496,12 +499,70 @@ fn a_message_formats_with_its_arguments_and_plurals() {
 }
 
 #[test]
+fn italian_uses_the_selected_platform_and_day_count() {
+    trek_i18n::test::preview(true);
+    trek_i18n::apply(Some("it"));
+    let _pc = trek_words::pretend_os(trek_words::Os::Windows);
+    assert_eq!(
+        trek_i18n::t!("settings-general-keep-awake"),
+        "Mantieni attivo il PC mentre gli agenti lavorano"
+    );
+    let days = |days: i32| trek_i18n::t!("settings-general-settle-days", days = days);
+    assert_eq!(days(1), "1 giorno");
+    assert_eq!(days(2), "2 giorni");
+    trek_i18n::set(trek_i18n::english());
+    trek_i18n::test::preview(false);
+}
+
+/// A saved text keeps its English and follows the language it's read in, through JSON, joined to
+/// other words, and with its secrets taken out.
+#[test]
+fn a_saved_text_shows_in_the_language_of_the_day() {
+    use trek_i18n::{Said, said};
+    let rule = said!("notice-rule-command", action = "Deny", pattern = "rm");
+    let note = said!("notice-rule-stopped", what = "rm x", rule = rule);
+    let whole = Said::from("boom").and(" · ", note);
+    assert_eq!(
+        whole,
+        "boom · Your rule stopped `rm x` (Deny command `rm`)."
+    );
+    assert_eq!(whole.shown(), whole.as_str());
+
+    let json = serde_json::to_string(&whole).unwrap();
+    let read: Said = serde_json::from_str(&json).unwrap();
+    assert_eq!(read, whole);
+    let clean = read.clone().rewritten(|t| t.replace("rm x", "•••"));
+    assert_eq!(clean, "boom · Your rule stopped `•••` (Deny command `rm`).");
+
+    trek_i18n::test::preview(true);
+    trek_i18n::apply(Some("it"));
+    assert_eq!(
+        read.shown(),
+        "boom · La tua regola ha bloccato `rm x` (Nega il comando `rm`)."
+    );
+    assert!(!clean.shown().contains("rm x"));
+    // Words of an agent's, a message a later build has and an argument that went stay in English.
+    for (json, shown) in [
+        (r#"{"text":"boom"}"#, "boom"),
+        (r#"{"text":"New","said":{"key":"no-such-key"}}"#, "New"),
+        (r#"{"text":"New","said":{"later":true}}"#, "New"),
+        (r#"{"text":"Old","said":{"key":"notice-restarted"}}"#, "Old"),
+    ] {
+        let said: Said = serde_json::from_str(json).unwrap();
+        assert_eq!(said.shown(), shown);
+    }
+    trek_i18n::set(trek_i18n::english());
+    trek_i18n::test::preview(false);
+}
+
+#[test]
 fn the_system_language_is_the_first_one_trek_lists() {
     trek_i18n::test::preview(true);
     let pick = |tags: &[&str]| trek_i18n::from_system(tags.iter().copied()).code;
     assert_eq!(pick(&["de-DE", "en-US"]), "de");
     assert_eq!(pick(&["en-GB", "de-DE"]), "en");
     assert_eq!(pick(&["ja_JP.UTF-8"]), "ja");
+    assert_eq!(pick(&["it-IT", "en"]), "it");
     assert_eq!(pick(&["xx-YY"]), "en");
     trek_i18n::test::preview(false);
     // Not listed yet, so the system's German isn't taken.

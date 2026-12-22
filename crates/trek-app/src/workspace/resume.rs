@@ -16,6 +16,7 @@ use std::time::Duration;
 use trek_core::interrupted::{self, Interrupted};
 use trek_core::store::{Item, Thread};
 use trek_core::{AgentId, RunState};
+use trek_i18n::{Said, said, t};
 
 /// What's being done about a cut-off turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,7 +29,7 @@ pub enum ResumeState {
     /// has its tries counted.
     Going,
     /// The resume failed: why, and Retry.
-    Failed(String),
+    Failed(Said),
 }
 
 /// A chat cut off, and where its offer stands.
@@ -55,27 +56,27 @@ pub struct InterruptedNotice {
 }
 
 impl InterruptedNotice {
-    pub fn headline(&self) -> Option<String> {
+    pub fn headline(&self) -> Option<Said> {
         interrupted::headline(self.working.len(), self.waiting.len())
     }
 
-    pub fn waiting_too(&self) -> Option<String> {
+    pub fn waiting_too(&self) -> Option<Said> {
         interrupted::waiting_too(self.working.len(), self.waiting.len())
     }
 }
 
 /// How `t`'s agent comes back: what the user can expect, honestly.
-pub fn how_it_resumes(t: &Thread) -> String {
+pub fn how_it_resumes(t: &Thread) -> Said {
     if t.native_id.is_none() {
-        return "Starts again from a recap of this thread".into();
+        return said!("resume-recap");
     }
     let name = t.agent.display_name();
     match &t.agent {
         AgentId::ClaudeCode | AgentId::Codex | AgentId::Direct(_) => {
-            format!("Reopens its {name} session")
+            said!("resume-session", agent = name)
         }
         AgentId::OpenCode | AgentId::Droid | AgentId::Acp(_) => {
-            format!("Reopens its {name} session if it can, or starts from a recap")
+            said!("resume-session-or-recap", agent = name)
         }
     }
 }
@@ -138,10 +139,7 @@ impl Workspace {
         if due.is_empty() {
             return;
         }
-        let message = match due.len() {
-            1 => "Resuming 1 interrupted thread.".to_string(),
-            n => format!("Resuming {n} interrupted threads."),
-        };
+        let message = t!("resume-at-launch", count = due.len());
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(super::limits::LAUNCH_DELAY_MS as u64))
@@ -231,10 +229,10 @@ impl Workspace {
             return;
         }
         if let Some(why) = self.bot_of_thread(id).and_then(|b| {
-            self.staff_halted(&b).or_else(|| {
+            self.staff_halted(&b).map(Said::from).or_else(|| {
                 self.bot(&b)
                     .filter(|b| b.paused)
-                    .map(|b| format!("{} is paused.", b.name))
+                    .map(|b| said!("bot-is-paused", bot = &b.name))
             })
         }) {
             if let Some(o) = self.interrupted.get_mut(id) {
@@ -255,9 +253,7 @@ impl Workspace {
             .is_some_and(|t| t.worktree.as_ref().is_some_and(|w| w.is_missing()));
         if missing {
             if let Some(o) = self.interrupted.get_mut(id) {
-                o.state = ResumeState::Failed(
-                    "Its worktree is missing. Restore it, then try again.".into(),
-                );
+                o.state = ResumeState::Failed(said!("resume-worktree-missing"));
             }
             cx.notify();
             return;
@@ -359,7 +355,7 @@ impl Workspace {
                         _ => None,
                     })
                 })
-                .unwrap_or_else(|| "The agent stopped unexpectedly.".into());
+                .unwrap_or_else(|| said!("error-agent-stopped"));
             if let Some(o) = self.interrupted.get_mut(id) {
                 o.state = ResumeState::Failed(why);
             }
@@ -394,7 +390,7 @@ impl Workspace {
                 live.streaming = None;
                 live.reasoning = None;
                 live.items.push(Item::Notice {
-                    text: "Interrupted".into(),
+                    text: trek_core::store::interrupted(),
                 });
                 stopped.push(id.clone());
             } else if live.turn_started.is_none()

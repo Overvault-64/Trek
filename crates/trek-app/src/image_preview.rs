@@ -26,6 +26,7 @@ use gpui_kit::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use trek_i18n::t;
 
 /// The slim bar along the top: name, size, actions.
 const HEADER: f32 = 52.;
@@ -667,9 +668,9 @@ impl ImagePreview {
                     format_of(&path),
                     bytes,
                 )));
-                crate::toast::push(window, "Image copied", cx);
+                crate::toast::push(window, t!("preview-copied"), cx);
             }
-            Err(e) => crate::toast::push(window, format!("Couldn't copy the image: {e}"), cx),
+            Err(e) => crate::toast::push(window, t!("preview-not-copied", why = e.to_string()), cx),
         }
     }
 
@@ -809,7 +810,7 @@ pub fn file_size(bytes: u64) -> String {
         b if b >= 1_000_000_000 => format!("{:.1} GB", b as f64 / 1e9),
         b if b >= 1_000_000 => format!("{:.1} MB", b as f64 / 1e6),
         b if b >= 1_000 => format!("{} KB", (b as f64 / 1e3).round() as u64),
-        b => format!("{b} bytes"),
+        b => t!("attachment-bytes", count = b),
     }
 }
 
@@ -818,7 +819,11 @@ fn meta(s: &Showing) -> String {
     let item = &s.items[s.index];
     let mut parts = vec![];
     if s.items.len() > 1 {
-        parts.push(format!("{} of {}", s.index + 1, s.items.len()));
+        parts.push(t!(
+            "preview-position",
+            index = s.index + 1,
+            count = s.items.len()
+        ));
     }
     if let Some((w, h)) = item.pixels {
         parts.push(format!("{w} × {h}"));
@@ -1012,9 +1017,9 @@ impl ImagePreview {
     ) -> AnyElement {
         let theme = cx.theme().clone();
         let (icon, tip) = if by < 0 {
-            (IconName::ChevronLeft, "Previous (←)")
+            (IconName::ChevronLeft, t!("preview-previous-tip"))
         } else {
-            (IconName::ChevronRight, "Next (→)")
+            (IconName::ChevronRight, t!("preview-next-tip"))
         };
         let inset = px((SIDE - 36.) / 2.);
         keep_press(div().id(id))
@@ -1094,7 +1099,7 @@ impl ImagePreview {
                         ui::icon_button(
                             "preview-open",
                             Icon::new(crate::assets::Lucide::SquareArrowOutUpRight),
-                            crate::words::words().open_in_viewer,
+                            t!("platform-open-in-viewer"),
                         )
                         .on_click(move |_, _, cx| cx.open_with_system(&open_path)),
                     )
@@ -1102,7 +1107,7 @@ impl ImagePreview {
                         ui::icon_button(
                             "preview-reveal",
                             IconName::FolderOpen,
-                            crate::words::words().reveal_in_file_manager,
+                            t!("platform-reveal-in-file-manager"),
                         )
                         .on_click(move |_, _, cx| cx.reveal_path(&reveal_path)),
                     )
@@ -1110,7 +1115,7 @@ impl ImagePreview {
                         ui::icon_button(
                             "preview-copy",
                             IconName::Copy,
-                            crate::keys::shared("Copy image (⌘C)"),
+                            crate::keys::shared(&t!("preview-copy-tip")),
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.copy(window, cx))),
                     )
@@ -1119,7 +1124,7 @@ impl ImagePreview {
                             ui::icon_button(
                                 "preview-remove",
                                 Icon::new(crate::assets::Lucide::Trash),
-                                crate::keys::shared("Remove from message (⌘⌫)"),
+                                crate::keys::shared(&t!("preview-remove-tip")),
                             )
                             .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
                         )
@@ -1132,7 +1137,7 @@ impl ImagePreview {
                             .bg(theme.foreground.opacity(0.12)),
                     )
                     .child(
-                        ui::icon_button("preview-close", IconName::Close, "Close (Esc)")
+                        ui::icon_button("preview-close", IconName::Close, t!("preview-close-tip"))
                             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     ),
             )

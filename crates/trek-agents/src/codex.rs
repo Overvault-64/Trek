@@ -7,7 +7,7 @@ use crate::{
     SessionConfig, StderrTail, Step, TaskEntry, clip, diff_stat, mcp_servers_json, plan_row,
     plan_title,
 };
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,9 @@ use tokio::io::{AsyncBufRead, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
 use trek_core::catalog::ModelInfo;
 use trek_core::permission_rules::{self, Call as RuleCall, PermissionRule};
+use trek_core::store::{INTERRUPTED, interrupted};
 use trek_core::{Effort, HandHolding, TokenUsage, UsageCost, detect};
+use trek_i18n::{Said, said};
 
 pub(crate) struct Rpc {
     pub(crate) stdin: ChildStdin,
@@ -64,24 +66,17 @@ pub(crate) async fn await_response<R: AsyncBufRead + Unpin>(
         }
         backlog.push(v);
     }
-    bail!("codex app-server exited")
+    bail!(said!("usage-exited", agent = "codex app-server"))
 }
 
 const RESPONSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Debug)]
-struct ResponseTimeout {
-    method: String,
-    seconds: u64,
-}
+pub(crate) struct ResponseTimeout(pub(crate) Said);
 
 impl std::fmt::Display for ResponseTimeout {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "codex app-server didn't answer {} in {}s",
-            self.method, self.seconds
-        )
+        f.write_str(&self.0)
     }
 }
 
@@ -96,10 +91,12 @@ async fn response_with_timeout<R: AsyncBufRead + Unpin>(
 ) -> Result<Value> {
     match tokio::time::timeout(timeout, await_response(lines, id, backlog)).await {
         Ok(response) => response,
-        Err(_) => Err(ResponseTimeout {
-            method: method.to_string(),
-            seconds: timeout.as_secs(),
-        }
+        Err(_) => Err(ResponseTimeout(said!(
+            "error-no-answer",
+            agent = "codex app-server",
+            method = method,
+            seconds = timeout.as_secs()
+        ))
         .into()),
     }
 }
@@ -141,7 +138,8 @@ pub(crate) async fn start_app_server(
     opt_out: &[&str],
     backlog: &mut Vec<Value>,
 ) -> Result<(GroupChild, Rpc, RpcLines, StderrTail)> {
-    let bin = detect::which("codex").with_context(|| crate::not_installed("Codex", "codex"))?;
+    let bin =
+        detect::which("codex").ok_or_else(|| anyhow!(crate::not_installed("Codex", "codex")))?;
     let mut command = trek_core::procs::async_command(bin);
     command
         .arg("app-server")
@@ -152,7 +150,8 @@ pub(crate) async fn start_app_server(
         .stderr(Stdio::piped());
     crate::strip_channel_env(&mut command);
     crate::sign_in_as_account(&mut command);
-    let mut child = crate::spawn_group(&mut command).context("failed to start codex app-server")?;
+    let mut child =
+        crate::spawn_group(&mut command).map_err(|e| crate::start_failed("codex app-server", e))?;
     let stderr = StderrTail::capture(child.stderr.take().unwrap(), "codex");
     let mut rpc = Rpc {
         stdin: child.stdin.take().unwrap(),
@@ -694,7 +693,7 @@ fn bot_config(servers: Value, own: &[String]) -> Value {
 /// default minute.
 ///
 /// Along with a notice for each server that can't be handed to Codex (left out).
-fn codex_mcp_servers(servers: &[crate::McpServer]) -> (Value, Vec<String>) {
+fn codex_mcp_servers(servers: &[crate::McpServer]) -> (Value, Vec<Said>) {
     codex_mcp_servers_with(
         servers,
         mcp_servers_json(servers, BatchHandOff::ResolvedPath),
@@ -704,8 +703,8 @@ fn codex_mcp_servers(servers: &[crate::McpServer]) -> (Value, Vec<String>) {
 /// `codex_mcp_servers` on top of the servers' JSON as handed over (see `mcp_servers_json_with`).
 fn codex_mcp_servers_with(
     servers: &[crate::McpServer],
-    (mut out, left_out): (Value, Vec<String>),
-) -> (Value, Vec<String>) {
+    (mut out, left_out): (Value, Vec<Said>),
+) -> (Value, Vec<Said>) {
     for s in servers {
         let Some(entry) = out.get_mut(&s.name) else {
             continue;
@@ -973,9 +972,9 @@ struct Out {
 }
 
 /// What's said of messages the turn was stopped before Codex took.
-fn unread(inputs: &[Value]) -> String {
+fn unread(inputs: &[Value]) -> Said {
     let texts: Vec<String> = inputs.iter().map(input_text).collect();
-    format!("Stopped before Codex read this: {}", texts.join("\n\n"))
+    said!("notice-codex-unread", messages = texts.join("\n\n"))
 }
 
 /// One Codex thread: app-server messages become events, commands become requests.
@@ -1431,9 +1430,9 @@ impl Session {
                     );
                     out.send.push(m);
                 }
-                None => out.events.push(AgentEvent::Notice(
-                    "The sub-agent had finished before your message reached it.".into(),
-                )),
+                None => out
+                    .events
+                    .push(AgentEvent::Notice(said!("notice-codex-sub-agent-finished"))),
             },
             Command::Replying | Command::Shutdown => {}
         }
@@ -1545,12 +1544,13 @@ impl Session {
                     .chain(self.after_stop.drain(..))
                     .map(|i| input_text(&i))
                     .collect();
-                let e = if unsent.is_empty() {
-                    e
-                } else {
-                    format!("{e}\nNot sent to Codex: {}", unsent.join(", "))
-                };
-                out.events.push(AgentEvent::TurnComplete { error: Some(e) });
+                let mut error = Said::from(e);
+                if !unsent.is_empty() {
+                    let unsent = said!("error-codex-not-sent", messages = unsent.join(", "));
+                    error = error.and("\n", unsent);
+                }
+                out.events
+                    .push(AgentEvent::TurnComplete { error: Some(error) });
             }
             (
                 Call::Steer {
@@ -1570,16 +1570,20 @@ impl Session {
             (Call::Terminate(id), None) if v["result"]["terminated"] == true => {
                 self.command_ended(&id, out)
             }
-            (Call::Terminate(_), None) => out.events.push(AgentEvent::Notice(
-                "Codex couldn't stop the background command: it had no terminal running it".into(),
+            (Call::Terminate(_), None) => out.events.push(AgentEvent::Notice(said!(
+                "notice-codex-command-no-terminal"
+            ))),
+            (Call::Terminate(_), Some(e)) => out.events.push(AgentEvent::Notice(said!(
+                "notice-codex-command-not-stopped",
+                why = e
+            ))),
+            (Call::SubAgent { stop: true }, Some(e)) => out.events.push(AgentEvent::Notice(said!(
+                "notice-codex-sub-agent-not-stopped",
+                why = e
+            ))),
+            (Call::SubAgent { stop: false }, Some(e)) => out.events.push(AgentEvent::Notice(
+                said!("notice-codex-sub-agent-not-told", why = e),
             )),
-            (Call::Terminate(_), Some(e)) => out.events.push(AgentEvent::Notice(format!(
-                "Codex couldn't stop the background command: {e}"
-            ))),
-            (Call::SubAgent { stop, .. }, Some(e)) => out.events.push(AgentEvent::Notice(format!(
-                "Codex couldn't {} its sub-agent: {e}",
-                if stop { "stop" } else { "pass your message to" }
-            ))),
             (_, Some(e)) => tracing::debug!("codex request failed: {e}"),
             _ => {}
         }
@@ -1930,7 +1934,7 @@ impl Session {
                     self.turn_error = Some(msg);
                     None
                 } else {
-                    Some(AgentEvent::Error(msg))
+                    Some(AgentEvent::Error(msg.into()))
                 }
             }
             _ => None,
@@ -2008,9 +2012,9 @@ impl Session {
                     .as_str()
                     .map(readable_error)
                     .or(self.turn_error.take())
-                    .unwrap_or_else(|| "The turn failed.".into()),
+                    .map_or_else(|| said!("error-turn-failed"), Said::from),
             ),
-            Some("interrupted") => Some("Interrupted".to_string()),
+            Some("interrupted") => Some(interrupted()),
             _ => None,
         };
         self.turn_error = None;
@@ -2022,7 +2026,7 @@ impl Session {
         let cut = self.cut_short.is_some()
             && self.cut_short.as_deref() == turn["id"].as_str()
             && !steers.is_empty();
-        let goes_on = cut && matches!(error.as_deref(), None | Some("Interrupted"));
+        let goes_on = cut && matches!(error.as_deref(), None | Some(INTERRUPTED));
         // It failed, rather: they aren't sent into the failure, and the user is told.
         if cut && !goes_on {
             out.events.push(AgentEvent::Notice(unread(&steers)));
@@ -2030,14 +2034,14 @@ impl Session {
         let limited = std::mem::take(&mut self.limited) || is_limit_error(&turn["error"]);
         if let Some(message) = error
             .as_ref()
-            .filter(|e| limited || (*e != "Interrupted" && crate::limits::looks_like_limit(e)))
+            .filter(|e| limited || (*e != INTERRUPTED && crate::limits::looks_like_limit(e)))
         {
             let (resets_at, scope) = limit_reset(&self.rate_limits, self.model.as_deref());
             let now = trek_core::store::now_ms();
             let scope = scope.unwrap_or_else(|| crate::limits::scope_of(message));
             let resets_at = resets_at.or_else(|| crate::limits::reset_from_text(message, now));
             out.events.push(AgentEvent::LimitReached {
-                message: message.clone(),
+                message: message.to_string(),
                 resets_at,
                 scope,
             });
@@ -2202,9 +2206,9 @@ impl Session {
         };
         let rule = &rules[verdict.rule];
         let rule = if rule.is_built_in() {
-            rule.describe()
+            rule.said()
         } else {
-            format!("your rule ({})", rule.describe())
+            said!("notice-rule-yours", rule = rule.said())
         };
         let shown: String = call
             .target
@@ -2216,13 +2220,9 @@ impl Session {
             .collect();
         let deny = verdict.action == permission_rules::RuleAction::Deny;
         out.events.push(AgentEvent::Notice(if deny {
-            format!(
-                "Codex ran `{shown}` inside its sandbox without asking, so {rule} couldn't stop it. Trek stopped the turn."
-            )
+            said!("notice-codex-ran-stopped", command = shown, rule = rule)
         } else {
-            format!(
-                "Codex ran `{shown}` inside its sandbox without asking, so {rule} couldn't ask first."
-            )
+            said!("notice-codex-ran", command = shown, rule = rule)
         }));
         if deny && let Turn::Running(turn) = self.turn.clone() {
             let m = self.request(
@@ -2286,7 +2286,7 @@ impl Session {
                     && !std::mem::replace(&mut self.sandbox_told, true)
                 {
                     out.events
-                        .push(AgentEvent::Notice(SANDBOX_SETUP_NOTICE.into()));
+                        .push(AgentEvent::Notice(said!("notice-codex-sandbox-setup")));
                 }
                 return;
             }
@@ -2708,7 +2708,7 @@ pub async fn run(
     if (lost || cut_off) && config.recap.is_some() {
         s.recap = config.recap.clone();
         events
-            .send(AgentEvent::Notice("Codex couldn't take its thread back to that point, so it continues in a new thread with a recap of this conversation.".into()))
+            .send(AgentEvent::Notice(said!("notice-codex-not-cut-back")))
             .await?;
     } else if lost {
         events.send(crate::lost_session("Codex")).await?;
@@ -4657,7 +4657,7 @@ mod tests {
             vec![
                 AgentEvent::Mark("turn-1".into()),
                 AgentEvent::TurnComplete {
-                    error: Some("Interrupted".into())
+                    error: Some(interrupted())
                 }
             ]
         );
@@ -4695,7 +4695,7 @@ mod tests {
                 },
                 AgentEvent::Mark("01a0fe5c-0a11-7c2e-9d41-5b7f0e2d1a90".into()),
                 AgentEvent::TurnComplete {
-                    error: Some(message)
+                    error: Some(message.into())
                 },
             ]
         );
@@ -4875,11 +4875,10 @@ mod tests {
         });
         let out =
             s.incoming(&json!({"id":4,"error":{"code":-32600,"message":"thread not loaded"}}));
-        assert_eq!(
-            out.events,
-            vec![AgentEvent::TurnComplete {
-                error: Some("thread not loaded\nNot sent to Codex: “and this”, an image".into())
-            }]
+        assert!(
+            matches!(&out.events[..], [AgentEvent::TurnComplete { error: Some(e) }] if e == "thread not loaded\nNot sent to Codex: “and this”, an image"),
+            "{:?}",
+            out.events
         );
         assert!(s.held.is_empty());
     }

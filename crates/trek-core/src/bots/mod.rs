@@ -45,6 +45,7 @@ pub mod telegram;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use trek_i18n::{Said, said};
 
 pub use group::Group;
 pub use schedule::Schedule;
@@ -59,10 +60,10 @@ pub const PALS: u8 = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Role {
     pub key: &'static str,
-    /// The role as it shows under the bot's name.
-    pub title: &'static str,
-    /// A line about what it does, on its card.
-    pub blurb: &'static str,
+    /// The message with the role as it shows under the bot's name ([`Role::title`]).
+    title: &'static str,
+    /// The message with a line about what it does, on its card ([`Role::blurb`]).
+    blurb: &'static str,
     /// The name it's offered with.
     pub name: &'static str,
     pub pal: u8,
@@ -71,6 +72,16 @@ pub struct Role {
     pub schedule: &'static str,
     pub routine: &'static str,
     pub uses: Uses,
+}
+
+impl Role {
+    pub fn title(&self) -> Said {
+        Said::message(self.title, [])
+    }
+
+    pub fn blurb(&self) -> Said {
+        Said::message(self.blurb, [])
+    }
 }
 
 /// What a role needs to be given before it can do its work: New bot shows the switches for it.
@@ -88,8 +99,8 @@ pub enum Uses {
 pub const ROLES: &[Role] = &[
     Role {
         key: "brief",
-        title: "Morning check",
-        blurb: "Each morning, lists what needs you across your projects.",
+        title: "bot-role-brief",
+        blurb: "bot-role-brief-note",
         name: "Maple",
         pal: 8,
         instructions: "Each morning, list what needs the user across their projects, most urgent first, with the thread or pull request for each.",
@@ -99,8 +110,8 @@ pub const ROLES: &[Role] = &[
     },
     Role {
         key: "weekly",
-        title: "Weekly summary",
-        blurb: "Every Friday, says what got done and what's still open.",
+        title: "bot-role-weekly",
+        blurb: "bot-role-weekly-note",
         name: "Linden",
         pal: 2,
         instructions: "Sum up the user's week from their threads and projects: what got done, what's still open, and what to start with next. Ten lines at most.",
@@ -110,8 +121,8 @@ pub const ROLES: &[Role] = &[
     },
     Role {
         key: "inbox",
-        title: "Inbox helper",
-        blurb: "Starts when an email you're waiting for comes in, and drafts your reply.",
+        title: "bot-role-inbox",
+        blurb: "bot-role-inbox-note",
         name: "Briar",
         pal: 4,
         instructions: "Say what an email is about and what it needs from the user, in a few lines. Then draft a reply in their voice. Never send one, and say what you weren't sure of.",
@@ -121,8 +132,8 @@ pub const ROLES: &[Role] = &[
     },
     Role {
         key: "researcher",
-        title: "Sources and facts",
-        blurb: "Looks things up and answers with its sources.",
+        title: "bot-role-researcher",
+        blurb: "bot-role-researcher-note",
         name: "Wren",
         pal: 5,
         instructions: "Find out what's asked from good sources. Answer in a few bullets, each with its source, and say what you couldn't confirm.",
@@ -132,8 +143,8 @@ pub const ROLES: &[Role] = &[
     },
     Role {
         key: "docs",
-        title: "Docs and notes",
-        blurb: "Keeps the README, changelog and release notes up to date.",
+        title: "bot-role-docs",
+        blurb: "bot-role-docs-note",
         name: "Quill",
         pal: 6,
         instructions: "Write plainly and briefly, in the user's voice. Ask before publishing anything outside the project.",
@@ -143,8 +154,8 @@ pub const ROLES: &[Role] = &[
     },
     Role {
         key: "reviewer",
-        title: "Code review",
-        blurb: "Reads diffs and pull requests for real bugs.",
+        title: "bot-role-reviewer",
+        blurb: "bot-role-reviewer-note",
         name: "Flint",
         pal: 7,
         instructions: "Review what you're given for real bugs first, then clarity. Quote the line, say why it's wrong and what to do. Don't change code unless asked.",
@@ -154,8 +165,8 @@ pub const ROLES: &[Role] = &[
     },
     Role {
         key: "issues",
-        title: "Issue triage",
-        blurb: "Reads new issues, reproduces them and drafts replies.",
+        title: "bot-role-issues",
+        blurb: "bot-role-issues-note",
         name: "Juniper",
         pal: 4,
         instructions: "Label new issues, try to reproduce each one, and draft a reply. Ask before posting anything.",
@@ -165,8 +176,8 @@ pub const ROLES: &[Role] = &[
     },
     Role {
         key: "release",
-        title: "Release scout",
-        blurb: "Checks merged work and failing runs, on a schedule.",
+        title: "bot-role-release",
+        blurb: "bot-role-release-note",
         name: "Cairn",
         pal: 2,
         instructions: "Check what changed since the last run: merged work, open pull requests, failing checks. Say it in five bullets or fewer.",
@@ -176,8 +187,8 @@ pub const ROLES: &[Role] = &[
     },
     Role {
         key: partner::KEY,
-        title: "Study partner",
-        blurb: "Tutors you as Study does, from your phone too.",
+        title: "bot-role-study",
+        blurb: "bot-role-study-note",
         name: "Sage",
         pal: 1,
         // Written when it's picked: they name where the guide and the study folder are
@@ -189,8 +200,8 @@ pub const ROLES: &[Role] = &[
     },
     Role {
         key: "career",
-        title: "Career",
-        blurb: "Drafts from your CV, keeps your profiles current and looks for jobs. You send and apply.",
+        title: "bot-role-career",
+        blurb: "bot-role-career-note",
         name: "Rowan",
         pal: 5,
         instructions: "Help the user with their work and career: their CV, their profiles, letters, and finding jobs that fit. Draft everything for them to check.",
@@ -200,8 +211,8 @@ pub const ROLES: &[Role] = &[
     },
     Role {
         key: "own",
-        title: "Your own",
-        blurb: "A role and instructions you write.",
+        title: "bot-role-own",
+        blurb: "bot-role-own-note",
         name: "Pebble",
         pal: 3,
         instructions: "",
@@ -276,50 +287,50 @@ impl Platform {
     }
 
     /// A line under the platform's name where one is picked.
-    pub fn blurb(self) -> &'static str {
+    pub fn blurb(self) -> Said {
         match self {
             Platform::Trek => {
-                "A role and standing instructions, on any agent or model Trek runs, on a schedule if you like."
+                said!("bot-platform-trek")
             }
             Platform::Telegram => {
-                "Reach one of your Trek bots from Telegram: write to it on your phone, and it works on this computer and answers there."
+                said!("bot-platform-telegram")
             }
             Platform::Openai => {
-                "A model with instructions on your OpenAI API key; OpenAI keeps the conversation."
+                said!("bot-platform-openai")
             }
             Platform::Xai => {
-                "A Grok model with instructions on your xAI API key; xAI keeps the conversation."
+                said!("bot-platform-xai")
             }
             Platform::Manus => {
-                "Your Manus agents: message them and read what they say, by a Manus API key."
+                said!("bot-platform-manus")
             }
             Platform::GrokBot => {
-                "Start a Grok Bot routine from Trek, by its webhook. With replies on, its answer comes back here."
+                said!("bot-platform-grok")
             }
             Platform::MausBot => {
-                "Your MausBot bots on this computer: message them and read what they say, once you allow Trek in MausBot."
+                said!("bot-platform-mausbot")
             }
             Platform::Muse => {
-                "Your Muse, with its connectors, approvals and files. You sign in once, on its own page."
+                said!("bot-platform-muse")
             }
             Platform::Custom => {
-                "Any bot behind an OpenAI-compatible endpoint: OpenClaw's gateway, Meta's Model API, a local server."
+                said!("bot-platform-custom")
             }
         }
     }
 
     /// What the credential is called where it's asked for; `None` for Trek's own, and for Muse,
     /// which the person signs in to on its page.
-    pub fn credential(self) -> Option<&'static str> {
+    pub fn credential(self) -> Option<Said> {
         match self {
             Platform::Trek | Platform::Muse => None,
-            Platform::Telegram => Some("Bot token from @BotFather"),
-            Platform::Openai => Some("OpenAI API key"),
-            Platform::Xai => Some("xAI API key"),
-            Platform::Manus => Some("Manus API key"),
-            Platform::GrokBot => Some("The routine's webhook key"),
-            Platform::MausBot => Some("A sign-in you allow in MausBot"),
-            Platform::Custom => Some("Bearer token (optional)"),
+            Platform::Telegram => Some(said!("bot-credential-telegram")),
+            Platform::Openai => Some(said!("bot-credential-openai")),
+            Platform::Xai => Some(said!("bot-credential-xai")),
+            Platform::Manus => Some(said!("bot-credential-manus")),
+            Platform::GrokBot => Some(said!("bot-credential-grok")),
+            Platform::MausBot => Some(said!("bot-credential-mausbot")),
+            Platform::Custom => Some(said!("bot-credential-custom")),
         }
     }
 
@@ -355,28 +366,28 @@ impl Platform {
     }
 
     /// The address it's reached at, asked for with the credential (custom bots, Grok Bot routines).
-    pub fn endpoint(self) -> Option<&'static str> {
+    pub fn endpoint(self) -> Option<Said> {
         match self {
-            Platform::Custom => Some("Base URL (https://…/v1)"),
-            Platform::GrokBot => Some("The routine's “POST to” URL"),
+            Platform::Custom => Some(said!("bot-endpoint-custom")),
+            Platform::GrokBot => Some(said!("bot-endpoint-grok")),
             _ => None,
         }
     }
 
     /// What Pause does here, in words.
-    pub fn pause_means(self) -> &'static str {
+    pub fn pause_means(self) -> Said {
         match self {
-            Platform::Trek => "Pausing stops its schedule; you can still message it.",
+            Platform::Trek => said!("bot-pause-trek"),
             Platform::Manus => {
-                "Pausing stops its current run in Manus and Trek stops reading it; a message resumes it."
+                said!("bot-pause-manus")
             }
             Platform::Telegram => {
-                "Pausing stops Trek reading it. Messages wait at Telegram until you resume."
+                said!("bot-pause-telegram")
             }
             Platform::MausBot => {
-                "Pausing stops what it's doing in MausBot, and Trek stops reading it until you resume."
+                said!("bot-pause-mausbot")
             }
-            _ => "Pausing stops Trek sending to it or reading it.",
+            _ => said!("bot-pause-other"),
         }
     }
 }
@@ -490,10 +501,10 @@ pub struct Remote {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     /// The account or bot, in words ("@trek_helper_bot", "OpenAI project").
-    pub name: String,
+    pub name: Said,
     pub bots: Vec<Remote>,
     /// Said under the list (a platform with nothing to import says what to do instead).
-    pub note: Option<String>,
+    pub note: Option<Said>,
     /// The models the credential can use, where the platform lists them.
     pub models: Vec<String>,
 }
@@ -582,37 +593,37 @@ pub struct Poll {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The credential was refused.
-    Credential(String),
+    Credential(Said),
     /// The platform can't do this (`Capabilities`).
-    Unsupported(&'static str),
+    Unsupported(Said),
     /// Slow down: try again after this many seconds.
     Limited(u64),
     /// Something else takes the bot's messages (Telegram's 409): a webhook when `webhook`, else
     /// another program reading them. Trek stops reading until the user takes over.
     Conflict { webhook: bool },
-    /// Anything else the platform said, or couldn't be reached.
-    Other(String),
+    /// It couldn't be reached.
+    Unreachable(Said),
+    /// Anything else the platform said.
+    Other(Said),
+}
+
+impl Error {
+    /// It in words: English for who isn't at the window, as `Display` puts it.
+    pub fn said(&self) -> Said {
+        match self {
+            Error::Credential(why) => said!("bot-error-credential", why = why),
+            Error::Unsupported(why) | Error::Other(why) => why.clone(),
+            Error::Unreachable(why) => said!("bot-error-unreachable", why = why),
+            Error::Limited(s) => said!("bot-error-limited", seconds = *s),
+            Error::Conflict { webhook: true } => said!("bot-error-webhook"),
+            Error::Conflict { webhook: false } => said!("bot-error-conflict"),
+        }
+    }
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::Credential(why) => write!(f, "The credential was refused: {why}"),
-            Error::Unsupported(why) => f.write_str(why),
-            Error::Limited(s) => write!(
-                f,
-                "The platform asked Trek to wait {s} s before trying again."
-            ),
-            Error::Conflict { webhook: true } => {
-                f.write_str("This bot's messages go to a webhook. Take over brings them to Trek.")
-            }
-            Error::Conflict { webhook: false } => {
-                f.write_str(
-                    "Another program is reading this bot's messages, so they go to it, not to Trek. Stop it where it runs, then press Take over.",
-                )
-            }
-            Error::Other(why) => f.write_str(why),
-        }
+        std::fmt::Display::fmt(&self.said(), f)
     }
 }
 
@@ -620,7 +631,7 @@ impl std::error::Error for Error {}
 
 impl From<http::Unreachable> for Error {
     fn from(e: http::Unreachable) -> Error {
-        Error::Other(format!("Couldn't reach it: {}", e.0))
+        Error::Unreachable(e.0)
     }
 }
 
@@ -693,7 +704,7 @@ pub trait Provider: Send + Sync {
         };
         Box::pin(async move {
             Err(Error::Unsupported(
-                why.why_not().unwrap_or("Not on this platform."),
+                why.why_not().unwrap_or("Not on this platform.").into(),
             ))
         })
     }
@@ -926,9 +937,9 @@ pub(crate) fn status_error(r: &http::Response, said: Option<String>) -> Error {
         .map(|s| clip(&s))
         .unwrap_or_else(|| format!("HTTP {}", r.status));
     match r.status {
-        401 | 403 => Error::Credential(said),
+        401 | 403 => Error::Credential(said.into()),
         429 => Error::Limited(r.retry_after.unwrap_or(30)),
-        _ => Error::Other(said),
+        _ => Error::Other(said.into()),
     }
 }
 
@@ -1010,7 +1021,7 @@ mod tests {
         let mut keys = std::collections::HashSet::new();
         for r in ROLES {
             assert!(keys.insert(r.key), "{}", r.key);
-            assert!(!r.name.is_empty() && !r.title.is_empty() && r.blurb.ends_with('.'));
+            assert!(!r.name.is_empty() && !r.title().is_empty() && r.blurb().ends_with('.'));
             assert!((1..=PALS).contains(&r.pal), "{}", r.key);
             assert!(r.instructions.is_empty() || r.instructions.ends_with('.'));
             assert_eq!(r.schedule.is_empty(), r.routine.is_empty(), "{}", r.key);

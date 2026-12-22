@@ -25,6 +25,7 @@ use trek_core::orchestrate::{
 use trek_core::queue::Queued;
 use trek_core::store::{Item, Thread, ToolStatus, now_ms};
 use trek_core::{AgentId, Effort, HandHolding, RunState};
+use trek_i18n::{Said, said, t};
 
 /// What Trek keeps about a sub-agent it started this run.
 pub struct Delegation {
@@ -71,13 +72,13 @@ pub enum TaskState {
 }
 
 impl TaskState {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> Said {
         match self {
-            TaskState::Running => "Running",
-            TaskState::NeedsYou => "Needs your approval",
-            TaskState::Done => "Done",
-            TaskState::Failed => "Failed",
-            TaskState::Cancelled => "Stopped",
+            TaskState::Running => said!("task-running"),
+            TaskState::NeedsYou => said!("task-needs-you"),
+            TaskState::Done => said!("task-done"),
+            TaskState::Failed => said!("mark-failed"),
+            TaskState::Cancelled => said!("notice-stopped"),
         }
     }
 
@@ -155,15 +156,13 @@ pub fn waiting_label(waited: &[Waited]) -> String {
         }
     }
     let theirs = waited.iter().filter(|w| w.model.is_none()).count();
-    let who = match (models.as_slice(), theirs) {
-        ([], 0) => return String::new(),
-        ([one], 0) if waited.len() == 1 => one.to_string(),
-        ([a, b], 0) if waited.len() == 2 => format!("{a} and {b}"),
-        ([one], 1) if waited.len() == 2 => format!("{one} and a sub-agent"),
-        ([], 1) => "a sub-agent".to_string(),
-        _ => format!("{} sub-agents", waited.len()),
-    };
-    format!("Waiting on {who}")
+    match (models.as_slice(), theirs) {
+        ([], 0) => String::new(),
+        ([one], 0) if waited.len() == 1 => t!("waiting-on-one", model = *one),
+        ([a, b], 0) if waited.len() == 2 => t!("waiting-on-two", model = *a, other = *b),
+        ([one], 1) if waited.len() == 2 => t!("waiting-on-mixed", model = *one),
+        _ => t!("waiting-on-count", count = waited.len()),
+    }
 }
 
 impl Workspace {
@@ -448,21 +447,18 @@ impl Workspace {
 
     /// Why an agent of `agent` can't consult other models (it wouldn't get `delegate_task`), for
     /// the composer: `None` when it can.
-    pub fn consult_unavailable(&self, agent: &AgentId) -> Option<String> {
+    pub fn consult_unavailable(&self, agent: &AgentId) -> Option<Said> {
         let mock = matches!(agent, AgentId::Direct(p) if p == catalog::MOCK_PROVIDER);
         if !self.settings.tools.orchestration {
-            Some("Sub-agent tools are off in Settings → Tools".into())
+            Some(said!("consult-tools-off"))
         } else if self.ipc.is_none() {
-            Some("Trek couldn't open its sub-agent channel this run".into())
+            Some(said!("consult-no-channel"))
         } else if matches!(agent, AgentId::Direct(_)) && !mock {
-            Some(format!(
-                "{} can't use Trek's tools: pick Claude Code, Codex or an ACP agent to consult",
-                agent.display_name()
-            ))
+            Some(said!("consult-agent-cannot", agent = agent.display_name()))
         } else if google::personal(agent, None) {
             Some(google::refusal(&agent.display_name(), Driver::Orchestrator))
         } else if !mock && super::trek_mcp_binary().is_none() {
-            Some("Trek's tool server (trek-mcp) is missing from this build".into())
+            Some(said!("consult-no-server"))
         } else {
             None
         }
@@ -677,7 +673,7 @@ impl Workspace {
         let depth = self.depth(caller);
         let not_offered: Vec<Value> = held
             .iter()
-            .map(|a| json!({ "agent": a.key(), "name": a.display_name(), "why": google::refusal(&a.display_name(), Driver::SubAgent) }))
+            .map(|a| json!({ "agent": a.key(), "name": a.display_name(), "why": google::refusal(&a.display_name(), Driver::SubAgent).as_str() }))
             .collect();
         json!({
             "agents": agents,
@@ -1528,7 +1524,7 @@ impl Workspace {
                 live.streaming = None;
                 live.reasoning = None;
                 live.items.push(Item::Notice {
-                    text: "Stopped".into(),
+                    text: said!("notice-stopped"),
                 });
             }
             live.lose_background();
@@ -2213,48 +2209,47 @@ impl Workspace {
         })
     }
 
-    /// What archiving or deleting `id` does to its sub-agents, for the confirmation: `None`
+    /// What archiving `id`, or deleting it, does to its sub-agents, for the confirmation: `None`
     /// without any.
-    pub fn sub_agents_note(&self, id: &str, verb: &str) -> Option<String> {
+    pub fn sub_agents_note(&self, id: &str, deleting: bool) -> Option<Said> {
         let all = self.children(id);
         let running = all.iter().filter(|t| self.task_state(&t.id).live()).count();
         let n = all.len();
-        let them = if n == 1 {
-            "Its sub-agent is".to_string()
-        } else {
-            format!("Its {n} sub-agents are")
-        };
         let stop = match running {
-            0 => String::new(),
-            1 if n == 1 => ", and stopped".into(),
-            r => format!("; {r} still at work stop"),
+            0 => "none",
+            _ if n == 1 => "it",
+            _ => "some",
         };
-        (n > 0).then(|| format!("{them} {verb} with it{stop}."))
+        (n > 0).then(|| match deleting {
+            true => said!(
+                "sub-agents-deleted",
+                count = n,
+                stop = stop,
+                running = running
+            ),
+            false => said!(
+                "sub-agents-archived",
+                count = n,
+                stop = stop,
+                running = running
+            ),
+        })
     }
 }
 
-/// How a parked notice ends.
+/// How the English of a parked notice ends, whichever Trek wrote it.
 const PARKED_UNTIL: &str = "once your next message here is answered.";
 
 /// Said in a thread whose turn a quit cut off while it waited on `n` sub-agents' reports: its
 /// agent hears them after the user's next message there.
 /// `servers` are answers to calls that waited for the user (`server_asks`).
-fn parked_notice((n, servers): (usize, usize), agent: &str) -> String {
+fn parked_notice((n, servers): (usize, usize), agent: &str) -> Said {
     match n {
-        0 => format!(
-            "What came of a call that waited for you is kept for this thread: {agent} hears it \
-             {PARKED_UNTIL}"
-        ),
-        _ if servers > 0 => format!(
-            "{} reports are kept for this thread: {agent} hears them {PARKED_UNTIL}",
-            n + servers
-        ),
-        1 => {
-            format!("A sub-agent's report is kept for this thread: {agent} hears it {PARKED_UNTIL}")
+        0 => said!("notice-parked-call", agent = agent),
+        _ if servers > 0 => {
+            said!("notice-parked-reports", count = n + servers, agent = agent)
         }
-        _ => format!(
-            "{n} sub-agents' reports are kept for this thread: {agent} hears them {PARKED_UNTIL}"
-        ),
+        _ => said!("notice-parked-sub-agents", count = n, agent = agent),
     }
 }
 
@@ -2281,7 +2276,7 @@ impl Workspace {
         thread: &str,
         row: &str,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Said> {
         if crate::machines::is_remote(thread) {
             return self.machine_stop_sub_agent(thread, row, cx);
         }
@@ -2290,36 +2285,34 @@ impl Workspace {
                 .thread(child)
                 .is_none_or(|t| t.parent_id.as_deref() != Some(thread))
             {
-                return Err("That sub-agent isn't this thread's.".into());
+                return Err(said!("sub-agent-not-its"));
             }
             if self.task_state(child).live() {
                 self.stop_task(child, cx);
             }
             return Ok(());
         }
+        let gone = || said!("sub-agent-no-thread");
         let agent = self
             .thread(thread)
             .map(|t| t.agent.clone())
-            .ok_or("No such thread.")?;
-        let live = self.live.get(thread).ok_or("No such thread.")?;
+            .ok_or_else(gone)?;
+        let live = self.live.get(thread).ok_or_else(gone)?;
         if !live.tasks.iter().any(|t| t.id == row && t.done.is_none()) {
-            return Err("It has already finished.".into());
+            return Err(said!("sub-agent-finished"));
         }
         let background = live
             .background_agents()
             .find(|b| b.task.call.as_deref() == Some(row) && b.task.stoppable)
             .map(|b| b.task.id.clone());
-        let tx = live.commands.clone().ok_or("Its session has ended.")?;
+        let tx = (live.commands.clone()).ok_or_else(|| said!("sub-agent-session-ended"))?;
         // One out in the background stops as background work does (Stop in the working bar).
         if let Some(task) = background {
             self.stop_background(thread, &task, cx);
             return Ok(());
         }
         if !trek_agents::SubAgentControl::of(&agent).stop {
-            return Err(format!(
-                "{} doesn't let Trek stop its sub-agents.",
-                agent.display_name()
-            ));
+            return Err(said!("sub-agent-no-stop", agent = agent.display_name()));
         }
         let _ = tx.try_send(Command::StopTask { id: row.into() });
         Ok(())
@@ -2333,31 +2326,33 @@ impl Workspace {
         row: &str,
         text: &str,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Said> {
         let text = text.trim();
         if text.is_empty() {
-            return Err("Write something to send.".into());
+            return Err(said!("sub-agent-write-something"));
         }
         if crate::machines::is_remote(thread) {
             return self.machine_message_sub_agent(thread, row, text, cx);
         }
+        let gone = || said!("sub-agent-no-thread");
+        let ended = || said!("sub-agent-session-ended");
         let agent = self
             .thread(thread)
             .map(|t| t.agent.clone())
-            .ok_or("No such thread.")?;
+            .ok_or_else(gone)?;
         if !trek_agents::SubAgentControl::of(&agent).message {
             return Err(trek_agents::SubAgentControl::no_message(&agent));
         }
-        let live = self.live.get_mut(thread).ok_or("No such thread.")?;
+        let live = self.live.get_mut(thread).ok_or_else(gone)?;
         if !live.tasks.iter().any(|t| t.id == row && t.done.is_none()) {
-            return Err("It has already finished.".into());
+            return Err(said!("sub-agent-finished"));
         }
-        let tx = live.commands.clone().ok_or("Its session has ended.")?;
+        let tx = live.commands.clone().ok_or_else(ended)?;
         tx.try_send(Command::MessageTask {
             id: row.into(),
             text: text.into(),
         })
-        .map_err(|_| "Its session has ended.".to_string())?;
+        .map_err(|_| ended())?;
         live.sub_logs
             .entry(row.to_string())
             .or_default()
@@ -2437,6 +2432,10 @@ mod tests {
             },
             notice.clone()
         ]));
+        for n in [(1, 0), (2, 1), (0, 1)] {
+            let text = parked_notice(n, "Codex");
+            assert!(still_parked(&[user("go"), Item::Notice { text }]), "{n:?}");
+        }
         assert!(
             !still_parked(&[user("go"), notice.clone(), user("carry on")]),
             "picked up"

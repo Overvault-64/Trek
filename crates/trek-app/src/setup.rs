@@ -30,6 +30,7 @@ use std::path::Path;
 use trek_core::AgentId;
 use trek_core::catalog::DIRECT_PROVIDERS;
 use trek_core::detect::{Availability, DetectedAgent};
+use trek_i18n::t;
 
 /// A feature that needs macOS permissions, asked for when it's first used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,26 +77,20 @@ impl Feature {
     /// The card's title.
     pub fn title(&self) -> String {
         match self {
-            Feature::ComputerUse => "Computer use needs Accessibility and Screen Recording".into(),
-            Feature::Dictation => "Dictation needs the Microphone and Speech Recognition".into(),
-            Feature::Banners => "Banners need Notifications".into(),
-            Feature::ProtectedFolder(folder) => format!("macOS kept the agent out of {folder}"),
+            Feature::ComputerUse => t!("feature-computer-use"),
+            Feature::Dictation => t!("feature-dictation"),
+            Feature::Banners => t!("feature-banners"),
+            Feature::ProtectedFolder(folder) => t!("feature-protected-folder", folder = folder),
         }
     }
 
     /// Why the feature needs them, in one line.
-    pub fn why(&self) -> &'static str {
+    pub fn why(&self) -> String {
         match self {
-            Feature::ComputerUse => {
-                "So the agent can click and type in other apps, and see the windows it works in."
-            }
-            Feature::Dictation => "So Trek can hear you and turn what you say into text.",
-            Feature::Banners => {
-                "So Trek can tell you when a thread finishes while you're in another app."
-            }
-            Feature::ProtectedFolder(_) => {
-                "Full Disk Access lets agents work in Documents, Desktop and iCloud Drive without a prompt for each folder."
-            }
+            Feature::ComputerUse => t!("feature-computer-use-why"),
+            Feature::Dictation => t!("feature-dictation-why"),
+            Feature::Banners => t!("feature-banners-why"),
+            Feature::ProtectedFolder(_) => t!("feature-protected-folder-why"),
         }
     }
 
@@ -226,7 +221,7 @@ pub enum Stage {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub step: Step,
-    pub title: &'static str,
+    pub title: String,
     pub detail: String,
     pub done: bool,
 }
@@ -290,51 +285,49 @@ pub fn checklist(f: &Facts, mac: bool) -> Vec<Item> {
     let mut items = vec![
         Item {
             step: Step::Agents,
-            title: "Your agents",
+            title: t!("onboarding-point-agents"),
             detail: match &f.ready_agent {
-                Some(name) => format!("{name} is ready. Add others and their logins."),
-                None => {
-                    "Install an agent CLI and sign in, or use an API key or a local model.".into()
-                }
+                Some(name) => t!("setup-agents-ready", name = name),
+                None => t!("setup-agents-none"),
             },
             done: f.ready_agent.is_some(),
         },
         Item {
             step: Step::Appearance,
-            title: "Appearance",
-            detail: "Theme, glass, motion and text size.".into(),
+            title: t!("settings-page-appearance"),
+            detail: t!("setup-appearance"),
             done: seen(Step::Appearance),
         },
         Item {
             step: Step::Approvals,
-            title: "Approvals",
-            detail: "How much an agent may do before it asks you.".into(),
+            title: t!("onboarding-step-approvals"),
+            detail: t!("setup-approvals"),
             done: seen(Step::Approvals),
         },
         Item {
             step: Step::Providers,
-            title: "API keys",
-            detail: "Models by the token, from OpenRouter, Anthropic, OpenAI and more.".into(),
+            title: t!("settings-keys"),
+            detail: t!("setup-api-keys"),
             done: f.keys || seen(Step::Providers),
         },
         Item {
             step: Step::LocalModels,
-            title: "Local models",
-            detail: "Ollama, LM Studio, llama.cpp or MLX on this computer.".into(),
+            title: t!("onboarding-step-local-models"),
+            detail: t!("setup-local-models"),
             done: f.local_models || seen(Step::LocalModels),
         },
         Item {
             step: Step::Phone,
-            title: "Phone & machines",
-            detail: "Follow and steer threads from your phone or another computer.".into(),
+            title: t!("onboarding-step-phone"),
+            detail: t!("setup-phone"),
             done: f.phone || seen(Step::Phone),
         },
     ];
     if mac {
         items.push(Item {
             step: Step::Permissions,
-            title: "Mac permissions",
-            detail: "Optional: each is asked for when a feature first needs it.".into(),
+            title: t!("setup-mac-permissions"),
+            detail: t!("setup-mac-permissions-note"),
             done: f.permissions || seen(Step::Permissions),
         });
     }
@@ -384,9 +377,9 @@ pub fn ask_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
     let buttons = missing.iter().map(|(p, status)| {
         let p = *p;
         let label = match (status, p.grant(*status, prompted.contains(&p))) {
-            (Status::Replaced, _) => "Restart Trek".to_string(),
-            (_, Grant::Prompt) => format!("Allow {}", short_name(p)),
-            (_, Grant::Pane) => format!("Open {} settings", short_name(p)),
+            (Status::Replaced, _) => t!("settings-restart-trek"),
+            (_, Grant::Prompt) => t!("permission-allow", permission = short_name(p)),
+            (_, Grant::Pane) => t!("permission-open-settings", permission = short_name(p)),
         };
         let ws = ws.clone();
         Button::new(SharedString::from(format!("ask-grant-{}", p.key())))
@@ -446,10 +439,14 @@ pub fn ask_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                                     ),
                             )
                             .child(
-                                crate::ui::icon_button("ask-dismiss", IconName::Close, "Not now")
-                                    .on_click(move |_, _, cx| {
-                                        dismiss.update(cx, |ws, cx| ws.dismiss_permission_ask(cx))
-                                    }),
+                                crate::ui::icon_button(
+                                    "ask-dismiss",
+                                    IconName::Close,
+                                    t!("toast-not-now"),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    dismiss.update(cx, |ws, cx| ws.dismiss_permission_ask(cx))
+                                }),
                             ),
                     ),
             )
@@ -458,10 +455,10 @@ pub fn ask_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
 }
 
 /// What a button calls a permission.
-fn short_name(p: Permission) -> &'static str {
+fn short_name(p: Permission) -> String {
     match p {
-        Permission::ScreenRecording => "Screen Recording",
-        Permission::FullDiskAccess => "Full Disk Access",
+        Permission::ScreenRecording => t!("platform-screen-recording"),
+        Permission::FullDiskAccess => t!("permission-full-disk"),
         other => other.title(),
     }
 }
@@ -483,13 +480,13 @@ pub struct Choice {
     /// Its button's id.
     pub go: &'static str,
     pub agent: AgentId,
-    pub title: &'static str,
+    pub title: String,
     /// What it needs, in one line.
     pub needs: String,
     /// What's here already, if anything.
-    pub mark: Option<&'static str>,
+    pub mark: Option<String>,
     /// Its button, when there's something to do.
-    pub action: Option<&'static str>,
+    pub action: Option<String>,
 }
 
 /// The ways to start, as `agents` (what the last look found) and `free_ready` (OpenRouter has a
@@ -502,27 +499,28 @@ pub fn choices(agents: &[DetectedAgent], free_ready: bool, off: &[String]) -> Ve
             .find(|a| a.agent == *agent)
             .map_or(Availability::NotInstalled, |a| a.availability.clone())
     };
-    let plan = |id, go, agent: AgentId, title, plan: &str, app: &str| {
+    // `plan`: the plan's name in the messages, which have its agent's too.
+    let plan = |id, go, agent: AgentId, title, plan: &str| {
         let (mark, action, needs) = match found(&agent) {
             Availability::Ready if off.contains(&agent.key()) => (
-                Some("Turned off"),
-                Some("Turn on"),
-                format!("Uses your {plan} through {app}."),
+                Some(t!("bot-log-muse-off")),
+                Some(t!("bot-muse-turn-on")),
+                t!("setup-plan-used", plan = plan),
             ),
             Availability::Ready => (
-                Some("Signed in"),
+                Some(t!("settings-signed-in")),
                 None,
-                format!("Uses your {plan} through {app}."),
+                t!("setup-plan-used", plan = plan),
             ),
             Availability::NeedsLogin => (
-                Some("Installed, not signed in"),
-                Some("Sign in"),
-                format!("Needs a {plan}. {app} is installed: sign in with your account."),
+                Some(t!("setup-not-signed-in")),
+                Some(t!("settings-sign-in")),
+                t!("setup-plan-sign-in", plan = plan),
             ),
             _ => (
                 None,
-                Some("Set up"),
-                format!("Needs a {plan}. Trek installs {app}, then you sign in."),
+                Some(t!("connections-set-up")),
+                t!("setup-plan-install", plan = plan),
             ),
         };
         Choice {
@@ -540,26 +538,24 @@ pub fn choices(agents: &[DetectedAgent], free_ready: bool, off: &[String]) -> Ve
             "connect-claude",
             "connect-claude-go",
             AgentId::ClaudeCode,
-            "I pay for Claude",
-            "paid Claude plan",
-            "Claude Code",
+            t!("setup-have-claude"),
+            "claude",
         ),
         plan(
             "connect-chatgpt",
             "connect-chatgpt-go",
             AgentId::Codex,
-            "I pay for ChatGPT",
-            "ChatGPT plan",
-            "Codex",
+            t!("setup-have-chatgpt"),
+            "chatgpt",
         ),
         Choice {
             id: "connect-free",
             go: "connect-free-go",
             agent: free_agent(),
-            title: "Start free",
-            needs: "Needs a free OpenRouter account, made in your browser with no card. Free models are slower and have a daily limit.".into(),
-            mark: free_ready.then_some("Ready"),
-            action: (!free_ready).then_some("Start free"),
+            title: t!("setup-start-free"),
+            needs: t!("setup-free-needs"),
+            mark: free_ready.then(|| t!("settings-ready")),
+            action: (!free_ready).then(|| t!("setup-start-free")),
         },
     ]
 }
@@ -588,18 +584,18 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
     };
     let (title, body, action): (String, String, AnyElement) = match &connect.stage {
         Stage::Installing => (
-            format!("Installing {name}…"),
+            t!("setup-installing", name = name),
             connect.line.clone(),
             cancel_button(ws),
         ),
         Stage::SigningIn => (
-            format!("Finish signing in to {name} in your browser"),
+            t!("setup-signing-in", name = name),
             // "Start free" says how it's going in Trek's words; a CLI's own lines (its prompt
             // for a pasted code) mean nothing here.
             if free && !connect.line.is_empty() {
                 connect.line.clone()
             } else {
-                "Trek picks it up as soon as you're signed in.".into()
+                t!("setup-signing-in-note")
             },
             h_flex()
                 .gap(px(8.))
@@ -607,14 +603,14 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                     Button::new("connect-open-page")
                         .small()
                         .outline()
-                        .label("Open the sign-in page")
+                        .label(t!("setup-open-sign-in"))
                         .on_click(move |_, _, cx| cx.open_url(&url))
                 }))
                 .child(cancel_button(ws))
                 .into_any_element(),
         ),
         Stage::Failed(why) => (
-            format!("{name} isn't ready yet"),
+            t!("setup-not-ready", name = name),
             why.clone(),
             h_flex()
                 .gap(px(8.))
@@ -622,7 +618,7 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                     Button::new("connect-retry")
                         .small()
                         .primary()
-                        .label("Try again")
+                        .label(t!("connections-try-again"))
                         .on_click(go.clone()),
                 )
                 .child({
@@ -633,7 +629,7 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                         Button::new("connect-keys")
                             .small()
                             .ghost()
-                            .label("Use a key instead")
+                            .label(t!("setup-use-key"))
                             .on_click(move |_, _, cx| {
                                 ws.update(cx, |ws, cx| {
                                     ws.cancel_connect(cx);
@@ -644,7 +640,7 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                         Button::new("connect-terminal")
                             .small()
                             .ghost()
-                            .label("Do it in a terminal")
+                            .label(t!("setup-use-terminal"))
                             .on_click(move |_, _, cx| {
                                 ws.update(cx, |ws, cx| ws.connect_in_terminal(&agent, cx))
                             })
@@ -775,7 +771,7 @@ fn choices_card(ws: &Entity<Workspace>, cx: &App) -> AnyElement {
                 )
                 .children(button)
         });
-    let link = |id: &'static str, label: &'static str, place: SettingsPlace| {
+    let link = |id: &'static str, label: String, place: SettingsPlace| {
         let ws = ws.clone();
         Button::new(id)
             .ghost()
@@ -788,7 +784,7 @@ fn choices_card(ws: &Entity<Workspace>, cx: &App) -> AnyElement {
         Button::new("connect-others")
             .ghost()
             .xsmall()
-            .label("Other ways")
+            .label(t!("setup-other-ways"))
             .icon(
                 Icon::new(if others_open {
                     IconName::ChevronDown
@@ -817,14 +813,14 @@ fn choices_card(ws: &Entity<Workspace>, cx: &App) -> AnyElement {
                     div()
                         .text_size(px(text::TITLE))
                         .font_medium()
-                        .child("How do you want to start?"),
+                        .child(t!("setup-how")),
                 )
                 .child(
                     div()
                         .text_size(px(text::BODY))
                         .line_height(relative(1.45))
                         .text_color(muted)
-                        .child("Trek works with the AI you already pay for. No plan? Start free."),
+                        .child(t!("setup-how-note")),
                 ),
         )
         .children(rows)
@@ -842,17 +838,17 @@ fn choices_card(ws: &Entity<Workspace>, cx: &App) -> AnyElement {
                 .when(others_open, |el| {
                     el.child(link(
                         "connect-keys",
-                        "An API key",
+                        t!("setup-way-key"),
                         SettingsSection::ApiKeys.into(),
                     ))
                     .child(link(
                         "connect-local",
-                        "A model on this computer",
+                        t!("setup-way-local"),
                         SettingsSection::LocalModels.into(),
                     ))
                     .child(link(
                         "connect-other",
-                        "Another agent",
+                        t!("setup-way-agent"),
                         SettingsPage::Agents.into(),
                     ))
                 }),
@@ -865,7 +861,7 @@ fn cancel_button(ws: &Entity<Workspace>) -> AnyElement {
     Button::new("connect-cancel")
         .small()
         .ghost()
-        .label("Cancel")
+        .label(t!("connections-cancel"))
         .on_click(move |_, _, cx| ws.update(cx, |ws, cx| ws.cancel_connect(cx)))
         .into_any_element()
 }
@@ -883,8 +879,8 @@ pub fn setup_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
     let next = items
         .iter()
         .find(|i| !i.done)
-        .map(|i| i.title)
-        .unwrap_or("");
+        .map(|i| i.title.as_str())
+        .unwrap_or_default();
     let (open, dismiss) = (ws.clone(), ws.clone());
     Some(
         // The composer card's own surface: background art can be behind it, in any colour.
@@ -909,16 +905,18 @@ pub fn setup_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                     .truncate()
                     .text_size(px(text::BODY))
                     .text_color(theme.muted_foreground)
-                    .child(format!(
-                        "Set up the rest when you like · {done} of {} done · next: {next}",
-                        items.len()
+                    .child(t!(
+                        "setup-card",
+                        done = done,
+                        total = items.len(),
+                        next = next
                     )),
             )
             .child(
                 Button::new("setup-card-open")
                     .ghost()
                     .xsmall()
-                    .label("Get set up")
+                    .label(t!("setup-card-open"))
                     .on_click(move |_, _, cx| {
                         open.update(cx, |ws, cx| {
                             ws.navigate(Route::Settings(SettingsPage::GetSetUp), cx)
@@ -926,9 +924,13 @@ pub fn setup_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                     }),
             )
             .child(
-                crate::ui::icon_button("setup-card-dismiss", IconName::Close, "Finish setup")
-                    .xsmall()
-                    .on_click(move |_, _, cx| dismiss.update(cx, |ws, cx| ws.hide_setup(cx))),
+                crate::ui::icon_button(
+                    "setup-card-dismiss",
+                    IconName::Close,
+                    t!("settings-setup-finish"),
+                )
+                .xsmall()
+                .on_click(move |_, _, cx| dismiss.update(cx, |ws, cx| ws.hide_setup(cx))),
             )
             .into_any_element(),
     )
@@ -1050,7 +1052,7 @@ mod tests {
             install_hint: None,
         };
         let fresh = choices(&[], false, &[]);
-        let titles: Vec<&str> = fresh.iter().map(|c| c.title).collect();
+        let titles: Vec<&str> = fresh.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(
             titles,
             ["I pay for Claude", "I pay for ChatGPT", "Start free"]
@@ -1071,10 +1073,10 @@ mod tests {
                 );
             }
         }
-        assert_eq!(fresh[0].action, Some("Set up"));
+        assert_eq!(fresh[0].action.as_deref(), Some("Set up"));
         assert!(fresh[0].needs.starts_with("Needs a paid Claude plan."));
         assert!(fresh[1].needs.starts_with("Needs a ChatGPT plan."));
-        assert_eq!(fresh[2].action, Some("Start free"));
+        assert_eq!(fresh[2].action.as_deref(), Some("Start free"));
         // Claude Code installed but signed out, Codex signed in, a free key kept.
         let here = choices(
             &[
@@ -1084,9 +1086,9 @@ mod tests {
             true,
             &[],
         );
-        assert_eq!(here[0].mark, Some("Installed, not signed in"));
-        assert_eq!(here[0].action, Some("Sign in"));
-        assert_eq!(here[1].mark, Some("Signed in"));
+        assert_eq!(here[0].mark.as_deref(), Some("Installed, not signed in"));
+        assert_eq!(here[0].action.as_deref(), Some("Sign in"));
+        assert_eq!(here[1].mark.as_deref(), Some("Signed in"));
         assert_eq!(here[1].action, None);
         // Signed in but turned off in Settings: there's something to press.
         let off = choices(
@@ -1094,9 +1096,9 @@ mod tests {
             false,
             &[AgentId::Codex.key()],
         );
-        assert_eq!(off[1].mark, Some("Turned off"));
-        assert_eq!(off[1].action, Some("Turn on"));
-        assert_eq!(here[2].mark, Some("Ready"));
+        assert_eq!(off[1].mark.as_deref(), Some("Turned off"));
+        assert_eq!(off[1].action.as_deref(), Some("Turn on"));
+        assert_eq!(here[2].mark.as_deref(), Some("Ready"));
         assert_eq!(here[2].action, None);
         assert_eq!(
             first_url("Opening browser… If it didn't open, visit: https://claude.ai/oauth/authorize?code=true&x=1 ").as_deref(),

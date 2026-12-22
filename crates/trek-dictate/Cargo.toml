@@ -12,6 +12,7 @@ test-support = []
 
 [dependencies]
 async-channel.workspace = true
+trek-i18n = { path = "../trek-i18n" }
 trek-words = { path = "../trek-words" }
 
 [target.'cfg(target_os = "macos")'.dependencies]

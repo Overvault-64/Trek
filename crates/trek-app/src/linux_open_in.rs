@@ -5,6 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// The label of every terminal in `PROGRAMS`.
+const TERMINAL: &str = "Terminal";
+
 /// (label, program, whether the folder goes as an argument): editors take it, a terminal starts
 /// in it.
 const PROGRAMS: &[(&str, &str, bool)] = &[
@@ -14,9 +17,9 @@ const PROGRAMS: &[(&str, &str, bool)] = &[
     ("Zed", "zeditor", true),
     ("Zed", "zed", true),
     ("Sublime Text", "subl", true),
-    ("Terminal", "x-terminal-emulator", false),
-    ("Terminal", "gnome-terminal", false),
-    ("Terminal", "konsole", false),
+    (TERMINAL, "x-terminal-emulator", false),
+    (TERMINAL, "gnome-terminal", false),
+    (TERMINAL, "konsole", false),
 ];
 
 /// A program found on the PATH, for the folder it opens.
@@ -28,6 +31,15 @@ pub struct Opener {
 }
 
 impl Opener {
+    /// Its label in the menus: a program's name, or "Terminal" in Trek's language.
+    pub fn shown(&self) -> String {
+        if self.label == TERMINAL {
+            trek_i18n::t!("palette-terminal")
+        } else {
+            self.label.to_string()
+        }
+    }
+
     /// Start it on `dir`, detached from Trek's own input and output, in a process group of its
     /// own: the editor or terminal stays open when Trek quits.
     pub fn open(&self, dir: &Path) {

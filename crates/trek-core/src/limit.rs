@@ -3,6 +3,7 @@
 //! quitting Trek.
 
 use serde::{Deserialize, Serialize};
+use trek_i18n::{Said, said};
 
 /// Which of an agent's limits was reached.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -20,13 +21,17 @@ pub enum LimitScope {
 
 impl LimitScope {
     /// "5-hour limit", "Weekly limit", "Opus limit", "Usage limit".
-    pub fn label(&self) -> String {
+    pub fn said(&self) -> Said {
         match self {
-            LimitScope::Session => "5-hour limit".into(),
-            LimitScope::Weekly => "Weekly limit".into(),
-            LimitScope::Model(name) => format!("{name} limit"),
-            LimitScope::Other => "Usage limit".into(),
+            LimitScope::Session => said!("limit-session"),
+            LimitScope::Weekly => said!("limit-weekly"),
+            LimitScope::Model(name) => said!("limit-model", model = name),
+            LimitScope::Other => said!("limit-other"),
         }
+    }
+
+    pub fn label(&self) -> String {
+        self.said().into()
     }
 
     /// The same in running text: "5-hour limit", "weekly limit", "Opus limit", "usage limit".

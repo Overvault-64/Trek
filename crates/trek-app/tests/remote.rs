@@ -354,6 +354,43 @@ fn send(id: &str, text: &str) -> impl FnOnce(tr::Reply<Option<tr::Open>>) -> tr:
     move |reply| tr::HostRequest::Send { req, reply }
 }
 
+/// A notice kept in a thread, and as a paired Trek gets it, reads in the language Trek is in then;
+/// its English is what's saved beside it, for phones and earlier builds.
+#[test]
+fn a_notice_reads_in_the_language_of_whoever_shows_it() {
+    use trek_core::store::Item;
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.update(cx, |ws, _| ws.start_test_remote());
+        ask(&trek, cx, send(&id, "/permissions auto")).unwrap();
+        let english =
+            "Hand-holding set to **Auto**. Works on its own. Checks with you before risky actions.";
+        let stored = trek.read(cx, |ws, _| ws.store.items(&id).unwrap());
+        let Some(Item::Notice { text: kept }) = stored.last() else {
+            panic!("{stored:?}");
+        };
+        let sent = ask(&trek, cx, transcript_req(&id, None, None)).unwrap();
+        let sent = serde_json::to_string(sent.items.last().unwrap()).unwrap();
+        let sent: tr::Item = serde_json::from_str(&sent).unwrap();
+        let tr::ItemBody::Notice { text: sent, .. } = sent.body else {
+            panic!("{sent:?}");
+        };
+        trek_i18n::test::preview(true);
+        trek_i18n::apply(Some("it"));
+        for text in [kept, &sent] {
+            assert_eq!(*text, english);
+            assert_eq!(
+                text.shown(),
+                "Livello di autonomia impostato su **Automatico**. Lavora da solo. Ti chiede conferma prima delle azioni rischiose."
+            );
+        }
+        trek_i18n::set(trek_i18n::english());
+        trek_i18n::test::preview(false);
+    });
+}
+
 /// The last notice in `id`: how Trek answered one of its own commands.
 fn last_notice(trek: &common::Trek, cx: &gpui_kit::TestAppContext, id: &str) -> String {
     trek.items(cx, id)
@@ -361,7 +398,7 @@ fn last_notice(trek: &common::Trek, cx: &gpui_kit::TestAppContext, id: &str) -> 
         .rev()
         .find_map(|i| {
             if let trek_core::store::Item::Notice { text } = i {
-                Some(text)
+                Some(text.into())
             } else {
                 None
             }
@@ -2337,8 +2374,8 @@ fn clipped_secret_questions_are_restored_before_they_are_answered() {
             live.permissions
                 .push(trek_app::workspace::PendingPermission {
                     request_id: "secret".into(),
-                    title: String::new(),
-                    detail: String::new(),
+                    title: "".into(),
+                    detail: "".into(),
                     prompt: Some(trek_agents::Prompt::Questions(vec![
                         trek_agents::Question {
                             question: question.clone(),
@@ -6035,8 +6072,8 @@ fn ask_a_question(ws: &mut trek_app::workspace::Workspace, id: &str, request_id:
     live.permissions
         .push(trek_app::workspace::PendingPermission {
             request_id: request_id.into(),
-            title: String::new(),
-            detail: String::new(),
+            title: "".into(),
+            detail: "".into(),
             prompt: Some(trek_agents::Prompt::Questions(vec![
                 trek_agents::Question {
                     question: "Skip postings for other graduation windows?".into(),

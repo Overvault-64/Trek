@@ -5,6 +5,7 @@
 use crate::catalog::ModelInfo;
 use crate::store::Item;
 use crate::types::{AgentId, Effort};
+use trek_i18n::{Said, SaidValue, said};
 
 /// How many levels of sub-agents may stack under a thread the user started: its sub-agents may
 /// start their own, those may not.
@@ -306,7 +307,12 @@ pub fn wake_text(reports: &[Report]) -> String {
 }
 
 /// The wake-up note as the transcript shows it: "Sol reported back on “Review the cache”".
-pub fn wake_summary(text: &str) -> String {
+pub fn wake_summary(text: &str) -> Said {
+    // What the note names, or `else_` when it can't be read.
+    let named = |name: Option<&str>, else_: Said| match name {
+        Some(name) => SaidValue::from(name),
+        None => else_.into(),
+    };
     let n = text.matches(WAKE_PREFIX).count();
     // A thread the agent started: "Thread “Speed up the tests” finished".
     if let Some(first) = text
@@ -315,22 +321,25 @@ pub fn wake_summary(text: &str) -> String {
     {
         let title = first
             .split_once('”')
-            .map(|(t, _)| t.trim_start_matches('“'))
-            .unwrap_or("a thread");
+            .map(|(t, _)| t.trim_start_matches('“'));
         let how = if first.contains(") failed: ") {
             "failed"
         } else if first.contains(") is waiting for the user's approval") {
-            "needs your approval"
+            "approval"
         } else if first.contains(") was interrupted before it finished") {
-            "was interrupted"
+            "interrupted"
         } else if first.contains(") can't be followed any more") {
-            "can't be followed any more"
+            "lost"
         } else {
             "finished"
         };
         return match n {
-            0 | 1 => format!("Thread “{title}” {how}"),
-            n => format!("{n} threads and sub-agents reported back"),
+            0 | 1 => said!(
+                "wake-thread",
+                title = named(title, said!("wake-a-thread")),
+                how = how
+            ),
+            n => said!("wake-threads", count = n),
         };
     }
     // A call a server asked about first: "Gmail (me@example.com) answered about trash_thread".
@@ -339,12 +348,18 @@ pub fn wake_summary(text: &str) -> String {
         .and_then(|t| t.strip_prefix("Call “"))
         .and_then(|t| t.split_once("” to "))
     {
-        let server = rest
-            .split_once(", which waited")
-            .map_or("A server", |(s, _)| s);
+        let server = named(
+            rest.split_once(", which waited").map(|(s, _)| s),
+            said!("wake-a-server"),
+        );
         return match n {
-            0 | 1 => format!("What came of {tool} at {server}"),
-            n => format!("What came of {tool} at {server}, and {} more", n - 1),
+            0 | 1 => said!("wake-call", tool = tool, server = server),
+            n => said!(
+                "wake-call-more",
+                tool = tool,
+                server = server,
+                count = n - 1
+            ),
         };
     }
     let first = text
@@ -353,23 +368,26 @@ pub fn wake_summary(text: &str) -> String {
         .unwrap_or_default();
     let title = first
         .split_once('”')
-        .map(|(t, _)| t.trim_start_matches('“'))
-        .unwrap_or("a task");
+        .map(|(t, _)| t.trim_start_matches('“'));
     let model = first
         .split_once("” (")
         .and_then(|(_, rest)| rest.split_once(','))
-        .map(|(m, _)| m)
-        .unwrap_or("A sub-agent");
-    let verb = if first.contains(" failed: ") {
-        "failed on"
+        .map(|(m, _)| m);
+    let how = if first.contains(" failed: ") {
+        "failed"
     } else if first.contains(" was stopped ") {
-        "was stopped on"
+        "stopped"
     } else {
-        "reported back on"
+        "done"
     };
     match n {
-        0 | 1 => format!("{model} {verb} “{title}”"),
-        n => format!("{n} sub-agents reported back"),
+        0 | 1 => said!(
+            "wake-sub-agent",
+            model = named(model, said!("wake-a-sub-agent")),
+            how = how,
+            title = named(title, said!("wake-a-task"))
+        ),
+        n => said!("wake-sub-agents", count = n),
     }
 }
 
@@ -681,23 +699,21 @@ pub fn pick_judge(
 
 /// Whether an arena can run as picked: two designs at least, no more than run at once, and a
 /// judge. Else what's missing, to tell the user.
-pub fn arena_problem(consult: &Consult) -> Option<String> {
+pub fn arena_problem(consult: &Consult) -> Option<Said> {
     if consult.style != Style::Arena {
         return None;
     }
     let n = consult.consultants.len();
     if n < 2 {
-        Some("An arena needs two designs at least: pick another model to draft one".into())
+        Some(said!("composer-arena-too-few"))
     } else if n > MAX_RUNNING {
-        Some(format!(
-            "An arena drafts {MAX_RUNNING} designs at most, all at once: drop {}",
-            n - MAX_RUNNING
+        Some(said!(
+            "composer-arena-too-many",
+            most = MAX_RUNNING,
+            extra = n - MAX_RUNNING
         ))
     } else if consult.judge.is_none() {
-        Some(
-            "An arena needs a judge on another model than the thread's, and there's none on offer"
-                .into(),
-        )
+        Some(said!("composer-arena-no-judge"))
     } else {
         None
     }

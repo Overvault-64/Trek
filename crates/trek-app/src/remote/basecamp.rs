@@ -185,7 +185,7 @@ impl Workspace {
                         tr::ReviewStatus::Failed,
                         Some(self.pr_checks_offer(&t.id).map_or_else(
                             || Waiting::Checks.label().to_string(),
-                            |o| o.row_words(),
+                            |o| o.row_words().into(),
                         )),
                     ),
                     (RunState::Idle, _) if t.paused.is_some() => {
@@ -270,12 +270,12 @@ impl Workspace {
 fn chart(chart: &screen::Chart) -> tr::BasecampChart {
     let turns: usize = chart.bars.iter().map(|b| b.turns).sum();
     tr::BasecampChart {
-        step: chart.step.noun(),
+        step: chart.step.noun().to_string(),
         bars: chart
             .bars
             .iter()
             .map(|b| tr::BasecampBar {
-                label: b.label.clone(),
+                label: b.label.to_string(),
                 turns: b.turns as u32,
                 tokens: b.tokens,
                 line: b.line(),
@@ -286,7 +286,7 @@ fn chart(chart: &screen::Chart) -> tr::BasecampChart {
             .iter()
             .map(|(bar, label)| tr::BasecampTick {
                 bar: *bar as u32,
-                label: label.clone(),
+                label: label.to_string(),
             })
             .collect(),
         turns: turns as u32,

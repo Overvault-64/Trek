@@ -3,6 +3,7 @@
 
 use trek_agents::Billing;
 use trek_core::pricing::{ModelSpend, Provider, Spend};
+use trek_i18n::{Said, said};
 
 /// What a thread spent, and what the sub-agents it started (and theirs) spent.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -60,9 +61,9 @@ pub fn usd(x: f64) -> String {
 }
 
 /// A price per million tokens: "$2", "$0.20", "$0.075".
-fn rate(x: f64) -> String {
+fn rate(x: f64) -> Said {
     if x == 0.0 {
-        return "free".into();
+        return said!("cost-rate-free");
     }
     let s = if x >= 1.0 && x.fract() == 0.0 {
         format!("{x:.0}")
@@ -71,26 +72,25 @@ fn rate(x: f64) -> String {
     } else {
         format!("{x}")
     };
-    format!("${s}/M")
+    format!("${s}/M").into()
 }
 
 /// "your Claude Max plan", or "your subscription" when the plan has no name.
-pub fn plan_phrase(plan: &Option<String>) -> String {
-    plan.as_deref()
-        .map(|p| format!("your {p} plan"))
-        .unwrap_or_else(|| "your subscription".into())
+pub fn plan_phrase(plan: &Option<String>) -> Said {
+    match plan {
+        Some(plan) => said!("cost-plan", plan = plan),
+        None => said!("cost-subscription"),
+    }
 }
 
 /// How a session is billed, in words: the tooltip over the agent's name under the composer.
-pub fn billing_note(billing: Option<&Billing>) -> Option<String> {
-    match billing? {
-        Billing::Plan(plan) => Some(format!("Included in {}", plan_phrase(plan))),
-        Billing::Metered => Some("Billed per token by your API provider".to_string()),
-        Billing::Local => Some(format!(
-            "Runs on {}, nothing is billed",
-            crate::words::words().this_computer
-        )),
-    }
+pub fn billing_note(billing: Option<&Billing>) -> Option<Said> {
+    Some(match billing? {
+        Billing::Plan(plan) => said!("cost-included", plan = plan_phrase(plan)),
+        Billing::Metered => said!("cost-metered"),
+        // Said of this computer, and never saved.
+        Billing::Local => said!("cost-local"),
+    })
 }
 
 /// The status strip's text: "≈ $1.24 at API prices · included in plan" (a plan covers it: the
@@ -99,30 +99,31 @@ pub fn billing_note(billing: Option<&Billing>) -> Option<String> {
 /// may run on a plan, spent some of it), "12.3K tokens · price unknown" (nothing has a price),
 /// "202K tokens · free" (the models are free), or nothing (no tokens yet, or a model on this
 /// Mac).
-pub fn label(billing: Option<&Billing>, s: &ThreadSpend) -> Option<String> {
+pub fn label(billing: Option<&Billing>, s: &ThreadSpend) -> Option<Said> {
     if matches!(billing, Some(Billing::Local)) || s.tokens() == 0 && s.usd() == 0.0 {
         return None;
     }
     if !s.priced() {
-        return Some(format!(
-            "{} tokens · price unknown",
-            fmt_tokens(s.unpriced())
+        return Some(said!(
+            "cost-tokens-unpriced",
+            tokens = fmt_tokens(s.unpriced())
         ));
     }
     if s.usd() == 0.0 {
-        return Some(format!("{} tokens · free", fmt_tokens(s.tokens())));
+        return Some(said!("cost-tokens-free", tokens = fmt_tokens(s.tokens())));
     }
     Some(match billing {
         // Sub-agents may run on a plan: only the thread's own spend is what was billed.
-        Some(Billing::Metered) if s.subs.usd() > 0.0 => format!(
-            "{} + ≈ {} from {}",
-            usd(s.own.usd()),
-            usd(s.subs.usd()),
-            if s.consults { "consults" } else { "sub-agents" }
-        ),
-        Some(Billing::Metered) => usd(s.usd()),
-        Some(Billing::Plan(_)) => format!("≈ {} at API prices · included in plan", usd(s.usd())),
-        _ => format!("≈ {} at API prices", usd(s.usd())),
+        Some(Billing::Metered) if s.subs.usd() > 0.0 => {
+            let (own, subs) = (usd(s.own.usd()), usd(s.subs.usd()));
+            match s.consults {
+                true => said!("cost-with-consults", own = own, consults = subs),
+                false => said!("cost-with-sub-agents", own = own, sub_agents = subs),
+            }
+        }
+        Some(Billing::Metered) => usd(s.usd()).into(),
+        Some(Billing::Plan(_)) => said!("cost-in-plan", cost = usd(s.usd())),
+        _ => said!("cost-at-api-prices", cost = usd(s.usd())),
     })
 }
 
@@ -160,7 +161,7 @@ impl CacheHits {
     }
 
     /// The status strip's text: "82% cached".
-    pub fn label(&self) -> String {
+    pub fn label(&self) -> Said {
         let pct = self.ratio() * 100.0;
         // 99.6% isn't "100%": all of it is only all of it.
         let shown = if self.read > 0 && pct < 1.0 {
@@ -170,66 +171,66 @@ impl CacheHits {
         } else {
             format!("{pct:.0}")
         };
-        format!("{shown}% cached")
+        said!("cost-cached", percent = shown)
     }
 
     /// Its tooltip, in words.
-    pub fn detail(&self) -> String {
-        let mut s = format!(
-            "{} of {} prompt tokens came from the prompt cache, cheaper and faster than sending them again.",
-            fmt_tokens(self.read),
-            fmt_tokens(self.prompt())
+    pub fn detail(&self) -> Said {
+        let read = said!(
+            "cost-cached-detail",
+            read = fmt_tokens(self.read),
+            all = fmt_tokens(self.prompt())
         );
-        if self.written > 0 {
-            s.push_str(&format!(
-                " {} were written to it for later turns.",
-                fmt_tokens(self.written)
-            ));
+        match self.written {
+            0 => read,
+            written => read.and(
+                " ",
+                said!("cost-cached-written", written = fmt_tokens(written)),
+            ),
         }
-        s
     }
 }
 
 /// One kind of token in a model's line: what it is, how many, at what price.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    pub kind: &'static str,
+    pub kind: Said,
     pub tokens: String,
-    pub rate: Option<String>,
+    pub rate: Option<Said>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelLine {
-    pub name: String,
+    pub name: Said,
     /// What it cost, or "price unknown".
-    pub amount: String,
+    pub amount: Said,
     pub rows: Vec<Row>,
 }
 
 /// What the tooltip over the label says.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Breakdown {
-    pub headline: String,
+    pub headline: Said,
     /// How it's billed: "Included in your Claude Max plan", "Billed per token by your API provider".
-    pub billing: Option<String>,
+    pub billing: Option<Said>,
     pub models: Vec<ModelLine>,
     /// "+ $0.30 from 2 consults".
-    pub subs: Option<String>,
+    pub subs: Option<Said>,
     /// Tokens left out of the total, for want of a price.
-    pub unpriced: Option<String>,
+    pub unpriced: Option<Said>,
     /// Where the figures come from: the agent's own pricing, the price tables and their dates.
-    pub sources: Vec<String>,
+    pub sources: Vec<Said>,
 }
 
 fn model_line(m: &ModelSpend) -> ModelLine {
     let name = match (m.price, &m.model) {
-        (Some(p), _) => p.name.to_string(),
-        (None, Some(id)) => id.clone(),
-        (None, None) => "Unnamed model".into(),
+        (Some(p), _) => p.name.into(),
+        (None, Some(id)) => id.into(),
+        (None, None) => said!("cost-unnamed-model"),
     };
     let rates = m.price.map(|p| p.rates);
     let mut rows = Vec::new();
-    let mut row = |kind: &'static str, n: u64, r: Option<String>| {
+    let mut row = |kind: Said, n: u64, r: Option<Said>| {
         if n > 0 {
             rows.push(Row {
                 kind,
@@ -238,33 +239,53 @@ fn model_line(m: &ModelSpend) -> ModelLine {
             });
         }
     };
-    row("Input", m.tokens.input, rates.map(|r| rate(r.input)));
     row(
-        "Cache write",
+        said!("cost-input"),
+        m.tokens.input,
+        rates.map(|r| rate(r.input)),
+    );
+    row(
+        said!("cost-cache-write"),
         m.tokens.cache_write,
         rates.map(|r| match r.cache_write_1h {
-            Some(long) => format!("{} (1h: {})", rate(r.cache_write), rate(long)),
+            Some(long) => said!(
+                "cost-rate-long",
+                rate = rate(r.cache_write),
+                long = rate(long)
+            ),
             None => rate(r.cache_write),
         }),
     );
     row(
-        "Cache read",
+        said!("cost-cache-read"),
         m.tokens.cache_read,
         rates.map(|r| rate(r.cache_read)),
     );
-    row("Output", m.tokens.output, rates.map(|r| rate(r.output)));
+    row(
+        said!("cost-output"),
+        m.tokens.output,
+        rates.map(|r| rate(r.output)),
+    );
     let amount = if m.unpriced >= m.tokens.total() && m.usd == 0.0 {
-        "price unknown".into()
+        said!("cost-price-unknown")
     } else {
-        usd(m.usd)
+        usd(m.usd).into()
     };
     ModelLine { name, amount, rows }
 }
 
 /// "Oct 3, 2026" from "2026-10-03".
-fn day(d: &str) -> String {
+fn day(d: &str) -> Said {
+    use chrono::Datelike as _;
     chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
-        .map(|d| d.format("%b %-d, %Y").to_string())
+        .map(|d| {
+            said!(
+                "time-day",
+                month = crate::time::month(d.month()),
+                day = d.day(),
+                year = d.year()
+            )
+        })
         .unwrap_or_else(|_| d.into())
 }
 
@@ -272,46 +293,38 @@ fn day(d: &str) -> String {
 pub fn breakdown(billing: Option<&Billing>, s: &ThreadSpend) -> Option<Breakdown> {
     label(billing, s)?;
     let headline = if !s.priced() {
-        format!("{} tokens · price unknown", fmt_tokens(s.unpriced()))
+        said!("cost-tokens-unpriced", tokens = fmt_tokens(s.unpriced()))
     } else if s.usd() == 0.0 {
-        format!("{} tokens · free", fmt_tokens(s.tokens()))
+        said!("cost-tokens-free", tokens = fmt_tokens(s.tokens()))
     } else if matches!(billing, Some(Billing::Metered)) {
-        format!("{} so far", usd(s.own.usd()))
+        said!("cost-so-far", cost = usd(s.own.usd()))
     } else {
-        format!("≈ {} at API prices", usd(s.usd()))
+        said!("cost-at-api-prices", cost = usd(s.usd()))
     };
     let billing_line = match billing {
-        Some(Billing::Plan(plan)) => Some(format!("Included in {}", plan_phrase(plan))),
-        Some(Billing::Metered) => Some("Billed per token by your API provider".into()),
+        Some(Billing::Plan(plan)) => Some(said!("cost-included", plan = plan_phrase(plan))),
+        Some(Billing::Metered) => Some(said!("cost-metered")),
         _ => None,
     };
     let models = s.own.sorted().into_iter().map(model_line).collect();
     let subs = (s.sub_threads > 0 && !s.subs.is_empty()).then(|| {
-        let who = match (s.consults, s.sub_threads) {
-            (true, 1) => "1 consult".to_string(),
-            (true, n) => format!("{n} consults"),
-            (false, 1) => "1 sub-agent".to_string(),
-            (false, n) => format!("{n} sub-agents"),
+        let who = match s.consults {
+            true => said!("cost-consults", count = s.sub_threads),
+            false => said!("cost-sub-agents", count = s.sub_threads),
         };
+        let (tokens, cost) = (fmt_tokens(s.subs.tokens()), usd(s.subs.usd()));
         if !s.subs.priced() {
-            format!(
-                "+ {} tokens from {who}, price unknown",
-                fmt_tokens(s.subs.tokens())
-            )
+            said!("cost-subs-unpriced", tokens = tokens, who = who)
         } else if s.subs.usd() == 0.0 {
-            format!("+ {} tokens from {who}, free", fmt_tokens(s.subs.tokens()))
+            said!("cost-subs-free", tokens = tokens, who = who)
         } else if matches!(billing, Some(Billing::Metered)) {
-            format!("+ ≈ {} from {who} at API prices", usd(s.subs.usd()))
+            said!("cost-subs-metered", cost = cost, who = who)
         } else {
-            format!("+ {} from {who}", usd(s.subs.usd()))
+            said!("cost-subs", cost = cost, who = who)
         }
     });
-    let unpriced = (s.priced() && s.unpriced() > 0).then(|| {
-        format!(
-            "Not counted: {} tokens without a known price",
-            fmt_tokens(s.unpriced())
-        )
-    });
+    let unpriced = (s.priced() && s.unpriced() > 0)
+        .then(|| said!("cost-not-counted", tokens = fmt_tokens(s.unpriced())));
     let mut sources = Vec::new();
     let all: Vec<&ModelSpend> = s.own.models.iter().chain(&s.subs.models).collect();
     let mut agents: Vec<String> = all
@@ -321,8 +334,8 @@ pub fn breakdown(billing: Option<&Billing>, s: &ThreadSpend) -> Option<Breakdown
         .collect();
     agents.dedup();
     for a in agents {
-        if !sources.iter().any(|s: &String| s.starts_with(&a)) {
-            sources.push(format!("{a} prices its own usage"));
+        if !sources.iter().any(|s: &Said| s.starts_with(&a)) {
+            sources.push(said!("cost-agent-prices", agent = a));
         }
     }
     let mut providers: Vec<Provider> = Vec::new();
@@ -338,10 +351,11 @@ pub fn breakdown(billing: Option<&Billing>, s: &ThreadSpend) -> Option<Breakdown
             .split('/')
             .next()
             .unwrap_or_default();
-        sources.push(format!(
-            "{} prices as of {} · {host}",
-            p.name(),
-            day(p.checked())
+        sources.push(said!(
+            "cost-provider-prices",
+            provider = p.name(),
+            day = day(p.checked()),
+            site = host
         ));
     }
     Some(Breakdown {
@@ -355,33 +369,32 @@ pub fn breakdown(billing: Option<&Billing>, s: &ThreadSpend) -> Option<Breakdown
 }
 
 /// The breakdown as plain text, for `/cost`.
-pub fn reply(b: &Breakdown) -> String {
-    let mut out = vec![b.headline.clone()];
+pub fn reply(b: &Breakdown) -> Said {
+    let mut out = b.headline.clone();
     if let Some(l) = &b.billing {
-        out.push(format!("{l}."));
+        out = out.and("\n", l.clone()).and("", ".");
     }
     for m in &b.models {
-        out.push(String::new());
-        out.push(format!("**{}** · {}", m.name, m.amount));
+        out = out.and("\n\n**", m.name.clone());
+        out = out.and("** · ", m.amount.clone());
         for r in &m.rows {
-            out.push(match &r.rate {
-                Some(rate) => format!("- {}: {} × {rate}", r.kind, r.tokens),
-                None => format!("- {}: {}", r.kind, r.tokens),
-            });
+            out = out.and("\n- ", r.kind.clone()).and(": ", &r.tokens);
+            if let Some(rate) = &r.rate {
+                out = out.and(" × ", rate.clone());
+            }
         }
     }
     if let Some(s) = &b.subs {
-        out.push(String::new());
-        out.push(s.clone());
+        out = out.and("\n\n", s.clone());
     }
     if let Some(u) = &b.unpriced {
-        out.push(u.clone());
+        out = out.and("\n", u.clone());
     }
-    if !b.sources.is_empty() {
-        out.push(String::new());
-        out.push(b.sources.join(". ") + ".");
+    for (i, s) in b.sources.iter().enumerate() {
+        out = out.and(if i == 0 { "\n\n" } else { " " }, s.clone());
+        out = out.and("", ".");
     }
-    out.join("\n")
+    out
 }
 
 #[cfg(test)]
@@ -624,29 +637,16 @@ mod tests {
             (m.name.as_str(), m.amount.as_str()),
             ("Claude Sonnet 5.5", "$1.23")
         );
+        let rows: Vec<_> = (m.rows.iter())
+            .map(|r| (r.kind.as_str(), r.tokens.as_str(), r.rate.as_deref()))
+            .collect();
         assert_eq!(
-            m.rows,
-            vec![
-                Row {
-                    kind: "Input",
-                    tokens: "2.4K".into(),
-                    rate: Some("$2/M".into())
-                },
-                Row {
-                    kind: "Cache write",
-                    tokens: "12.6K".into(),
-                    rate: Some("$2.50/M (1h: $4/M)".into())
-                },
-                Row {
-                    kind: "Cache read",
-                    tokens: "182K".into(),
-                    rate: Some("$0.20/M".into())
-                },
-                Row {
-                    kind: "Output",
-                    tokens: "1.9K".into(),
-                    rate: Some("$10/M".into())
-                },
+            rows,
+            [
+                ("Input", "2.4K", Some("$2/M")),
+                ("Cache write", "12.6K", Some("$2.50/M (1h: $4/M)")),
+                ("Cache read", "182K", Some("$0.20/M")),
+                ("Output", "1.9K", Some("$10/M")),
             ]
         );
         assert_eq!(b.subs.as_deref(), Some("+ $0.30 from 2 consults"));

@@ -1145,7 +1145,7 @@ fn a_failed_turn_s_error_can_be_copied_and_stays_short() {
             .collect::<Vec<_>>()
             .join("\n");
         trek.update(cx, |ws, cx| {
-            ws.apply_events(&id, vec![AgentEvent::Error(long)], cx)
+            ws.apply_events(&id, vec![AgentEvent::Error(long.into())], cx)
         });
         trek.render(cx);
         let last = trek.item_ix(

@@ -2,6 +2,7 @@
 
 use crate::fluent::{self, PillExt as _};
 use crate::scale::{radius, text, to_rems};
+use chrono::Datelike as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tactile;
 use gpui_kit::component::{
@@ -10,6 +11,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use trek_core::AgentId;
+use trek_i18n::t;
 
 /// What a window's glass is made of, which decides how much of the theme's colour the panels on
 /// it keep.
@@ -1043,9 +1045,13 @@ pub fn releases_notes(
             v_flex()
                 .gap(px(14.))
                 .children(releases.iter().enumerate().map(|(i, r)| {
-                    let date = chrono::DateTime::parse_from_rfc3339(&r.date)
-                        .ok()
-                        .map(|d| d.format("%B %-d").to_string());
+                    let date = chrono::DateTime::parse_from_rfc3339(&r.date).ok().map(|d| {
+                        t!(
+                            "time-short-date",
+                            month = t!("bot-month", month = d.month()),
+                            day = d.day()
+                        )
+                    });
                     v_flex()
                         .gap(px(4.))
                         .when(i > 0, |el| {
@@ -1068,7 +1074,7 @@ pub fn releases_notes(
                                         el.child(
                                             div()
                                                 .text_color(theme.muted_foreground)
-                                                .child("· Installed"),
+                                                .child(t!("release-installed")),
                                         )
                                     }),
                             )

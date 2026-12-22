@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use trek_core::settings::Settings;
+use trek_i18n::t;
 use trek_passkeys::vault::{Entry, Vault, VaultError};
 use zeroize::Zeroizing;
 
@@ -76,7 +77,7 @@ struct Editing {
 impl Page {
     pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Page {
         Page {
-            search: cx.new(|cx| InputState::new(window, cx).placeholder("Search passwords")),
+            search: cx.new(|cx| InputState::new(window, cx).placeholder(t!("passwords-search"))),
             list: None,
             reading: None,
             shown: None,
@@ -146,7 +147,11 @@ impl SettingsView {
         self.passwords.read_after = CHANGED.load(Ordering::Relaxed);
         let task = cx.spawn(async move |this, cx| {
             let list = cx
-                .background_spawn(async move { Vault::default().list().map_err(|e| e.to_string()) })
+                .background_spawn(async move {
+                    Vault::default()
+                        .list()
+                        .map_err(|e| e.said().shown().into_owned())
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.passwords.list = Some(list);
@@ -191,7 +196,9 @@ impl SettingsView {
                 this.passwords.verifying = None;
                 match found {
                     Some(Ok(found)) => then(this, found, cx),
-                    Some(Err(e)) => this.passwords.said = Some((e.to_string(), true)),
+                    Some(Err(e)) => {
+                        this.passwords.said = Some((e.said().shown().into_owned(), true))
+                    }
                     None => {}
                 }
                 cx.notify();
@@ -202,10 +209,10 @@ impl SettingsView {
 
     fn passwords_show(&mut self, entry: &Entry, cx: &mut Context<Self>) {
         let id = entry.id.clone();
-        let reason = format!(
-            "show your password for {} on {}",
-            entry.username,
-            entry.site()
+        let reason = t!(
+            "passwords-reason-show",
+            account = &entry.username,
+            site = entry.site()
         );
         let its = id.clone();
         let read = move |vault: &Vault| vault.password(&its);
@@ -233,29 +240,26 @@ impl SettingsView {
 
     fn passwords_copy(&mut self, entry: &Entry, cx: &mut Context<Self>) {
         let id = entry.id.clone();
-        let reason = format!(
-            "copy your password for {} on {}",
-            entry.username,
-            entry.site()
+        let reason = t!(
+            "passwords-reason-copy",
+            account = &entry.username,
+            site = entry.site()
         );
         let read = move |vault: &Vault| vault.password(&id);
         self.passwords_verified(&entry.id.clone(), reason, cx, read, move |this, pw, _| {
             if let Some(pw) = pw {
                 copy_concealed(&pw);
-                this.passwords.said = Some((
-                    "Password copied. It leaves the clipboard in a minute.".into(),
-                    false,
-                ));
+                this.passwords.said = Some((t!("passwords-copied"), false));
             }
         });
     }
 
     fn passwords_edit(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
         let entry = entry.clone();
-        let reason = format!(
-            "edit your password for {} on {}",
-            entry.username,
-            entry.site()
+        let reason = t!(
+            "passwords-reason-edit",
+            account = &entry.username,
+            site = entry.site()
         );
         let handle = window.window_handle();
         let its = entry.id.clone();
@@ -302,7 +306,7 @@ impl SettingsView {
         let password = Zeroizing::new(read(&e.password, cx));
         let note = Zeroizing::new(read(&e.note, cx));
         if password.is_empty() {
-            self.passwords.said = Some(("A saved password can't be empty.".into(), true));
+            self.passwords.said = Some((t!("passwords-empty"), true));
             return cx.notify();
         }
         if let Some(e) = self.passwords.editing.as_mut() {
@@ -328,7 +332,7 @@ impl SettingsView {
                             e.saving = false;
                             this.passwords.editing = Some(e);
                         }
-                        this.passwords.said = Some((e.to_string(), true));
+                        this.passwords.said = Some((e.said().shown().into_owned(), true));
                     }
                 }
                 cx.notify();
@@ -344,7 +348,8 @@ impl SettingsView {
             let gone = gone.await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(e) = gone {
-                    this.passwords.said = Some((format!("It wasn't deleted: {e}"), true));
+                    this.passwords.said =
+                        Some((t!("passwords-not-deleted", error = e.said().shown()), true));
                 }
                 this.passwords_refresh(cx);
                 cx.notify();
@@ -360,44 +365,49 @@ impl SettingsView {
             .as_ref()
             .and_then(|l| l.as_ref().ok())
             .map_or(0, Vec::len);
-        let reason = format!("export {count} saved passwords as plain text");
+        let reason = t!("passwords-reason-export", count = count);
         let handle = window.window_handle();
-        self.passwords_verified("export", reason, cx, |_| Ok(()), move |_, (), cx| {
-            let dir = std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join("Downloads"))
-                .filter(|d| d.is_dir())
-                .unwrap_or_else(std::env::temp_dir);
-            let asked = cx.prompt_for_new_path(&dir, Some("Trek Passwords.csv"));
-            let _ = handle;
-            cx.spawn(async move |this, cx| {
-                let Ok(Ok(Some(path))) = asked.await else {
-                    return;
-                };
-                let written = cx
-                    .background_spawn({
-                        let path = path.clone();
-                        async move {
-                            let csv = Vault::default().export_csv().map_err(|e| e.to_string())?;
-                            write_private(&path, csv.as_bytes())
-                        }
-                    })
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.passwords.said = Some(match written {
-                        Ok(()) => (
-                            format!(
-                                "Exported to {}. It is plain text: anyone who can open it can read every password in it. Import it where you need it, then delete it.",
-                                path.display()
+        self.passwords_verified(
+            "export",
+            reason,
+            cx,
+            |_| Ok(()),
+            move |_, (), cx| {
+                let dir = std::env::var_os("HOME")
+                    .map(|h| PathBuf::from(h).join("Downloads"))
+                    .filter(|d| d.is_dir())
+                    .unwrap_or_else(std::env::temp_dir);
+                let asked = cx.prompt_for_new_path(&dir, Some("Trek Passwords.csv"));
+                let _ = handle;
+                cx.spawn(async move |this, cx| {
+                    let Ok(Ok(Some(path))) = asked.await else {
+                        return;
+                    };
+                    let written = cx
+                        .background_spawn({
+                            let path = path.clone();
+                            async move {
+                                let csv = Vault::default()
+                                    .export_csv()
+                                    .map_err(|e| e.said().shown().into_owned())?;
+                                write_private(&path, csv.as_bytes())
+                            }
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.passwords.said = Some(match written {
+                            Ok(()) => (
+                                t!("passwords-exported", path = path.display().to_string()),
+                                false,
                             ),
-                            false,
-                        ),
-                        Err(e) => (format!("The export failed: {e}"), true),
+                            Err(e) => (t!("passwords-export-failed", error = e), true),
+                        });
+                        cx.notify();
                     });
-                    cx.notify();
-                });
-            })
-            .detach();
-        });
+                })
+                .detach();
+            },
+        );
     }
 
     /// What the Browser signs in with: the switch, then the saved passwords when there are any.
@@ -415,8 +425,8 @@ impl SettingsView {
         }
         let on = !s.browser.passwords_off;
         let (about, list) = match &self.passwords.list {
-            None => ("Reading…".to_string(), vec![]),
-            Some(Err(_)) => ("Trek couldn't read them.".to_string(), vec![]),
+            None => (t!("connections-reading"), vec![]),
+            Some(Err(_)) => (t!("passwords-unreadable"), vec![]),
             Some(Ok(list)) => (about_saved(on, list.len()), list.clone()),
         };
         let failed = match &self.passwords.list {
@@ -434,13 +444,13 @@ impl SettingsView {
         let mut out = vec![
             self.section(
                 Some(SettingsSection::WebsitePasswords),
-                "Website passwords",
-                "What Trek's Browser signs you in with.",
+                &t!("passwords-title"),
+                &t!("passwords-note"),
                 cx,
             ),
             ui::group(
                 vec![Self::row_with(
-                    "Save and fill passwords",
+                    t!("passwords-save"),
                     about,
                     failed,
                     self.switch("browser-passwords", on, |s, v| {
@@ -475,7 +485,7 @@ impl SettingsView {
         let export = Button::new("passwords-export")
             .small()
             .outline()
-            .label("Export…")
+            .label(t!("passwords-export"))
             .on_click(cx.listener(|this, _, window, cx| this.passwords_export(window, cx)));
         out.push(
             h_flex()
@@ -515,7 +525,7 @@ impl SettingsView {
                 .as_ref()
                 .filter(|ed| ed.id == entry.id)
             {
-                let field = |label: &'static str, input: &Entity<InputState>| {
+                let field = |label: String, input: &Entity<InputState>| {
                     h_flex()
                         .gap(px(10.))
                         .child(
@@ -537,10 +547,10 @@ impl SettingsView {
                         .id(("password-editing", ix))
                         .py(px(12.))
                         .gap(px(8.))
-                        .child(field("Address", &ed.origin))
-                        .child(field("User name", &ed.username))
-                        .child(field("Password", &ed.password))
-                        .child(field("Note", &ed.note))
+                        .child(field(t!("passwords-address"), &ed.origin))
+                        .child(field(t!("passwords-user-name"), &ed.username))
+                        .child(field(t!("passwords-password"), &ed.password))
+                        .child(field(t!("passwords-field-note"), &ed.note))
                         .child(
                             h_flex()
                                 .gap(px(8.))
@@ -549,7 +559,11 @@ impl SettingsView {
                                     Button::new("password-edit-save")
                                         .small()
                                         .primary()
-                                        .label(if ed.saving { "Saving…" } else { "Save" })
+                                        .label(if ed.saving {
+                                            t!("connections-saving")
+                                        } else {
+                                            t!("connections-save")
+                                        })
                                         .disabled(ed.saving)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.passwords_save_edit(cx)
@@ -559,7 +573,7 @@ impl SettingsView {
                                     Button::new("password-edit-cancel")
                                         .small()
                                         .outline()
-                                        .label("Cancel")
+                                        .label(t!("connections-cancel"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.passwords.editing = None;
                                             cx.notify();
@@ -571,16 +585,19 @@ impl SettingsView {
                 continue;
             }
             let mut about = vec![if entry.username.is_empty() {
-                "no user name".to_string()
+                t!("passwords-no-user-name")
             } else {
                 entry.username.clone()
             }];
-            about.push(format!(
-                "added {}",
-                relative_ago(entry.created as i64 * 1000)
+            about.push(t!(
+                "passwords-added",
+                when = relative_ago(entry.created as i64 * 1000)
             ));
             if let Some(used) = entry.last_used {
-                about.push(format!("last filled {}", relative_ago(used as i64 * 1000)));
+                about.push(t!(
+                    "passwords-last-filled",
+                    when = relative_ago(used as i64 * 1000)
+                ));
             }
             if !entry.source.is_empty() {
                 about.push(entry.source.clone());
@@ -602,7 +619,11 @@ impl SettingsView {
                     Button::new(("password-show", ix))
                         .small()
                         .outline()
-                        .label(if revealed.is_some() { "Hide" } else { "Show" })
+                        .label(if revealed.is_some() {
+                            t!("connections-hide")
+                        } else {
+                            t!("connections-show")
+                        })
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this
@@ -622,7 +643,7 @@ impl SettingsView {
                     Button::new(("password-copy", ix))
                         .small()
                         .outline()
-                        .label("Copy")
+                        .label(t!("connections-copy"))
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, _, cx| this.passwords_copy(&e2, cx))),
                 )
@@ -630,7 +651,7 @@ impl SettingsView {
                     Button::new(("password-edit", ix))
                         .small()
                         .outline()
-                        .label("Edit")
+                        .label(t!("connections-edit"))
                         .disabled(busy)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.passwords_edit(&e3, window, cx)
@@ -640,7 +661,7 @@ impl SettingsView {
                     Button::new(("password-delete", ix))
                         .small()
                         .outline()
-                        .label("Delete")
+                        .label(t!("connections-delete"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             confirm_delete(cx.entity().downgrade(), &e4, window, cx);
                             let _ = this;
@@ -666,11 +687,11 @@ impl SettingsView {
         }
         if matching.len() > ROWS {
             rows.push(Self::note(
-                &format!("{} more: search to find them.", matching.len() - ROWS),
+                &t!("passwords-more", count = matching.len() - ROWS),
                 cx,
             ));
         } else if matching.is_empty() {
-            rows.push(Self::note("No saved password matches.", cx));
+            rows.push(Self::note(&t!("passwords-no-match"), cx));
         }
         out.push(ui::group(rows, cx));
         out
@@ -679,19 +700,11 @@ impl SettingsView {
 
 /// What the switch's row says of the passwords kept, `n` of them.
 fn about_saved(on: bool, n: usize) -> String {
-    let kept = match n {
-        0 if on => return "None saved yet. Trek offers when you sign in to a site.".into(),
-        0 => return "None saved, and Trek won't offer to save one.".into(),
-        1 => "1 saved".to_string(),
-        n => format!("{n} saved"),
-    };
-    if on {
-        format!(
-            "{kept}. Trek fills one only on the site it belongs to, after Touch ID or your password. They stay on {}.",
-            crate::words::words().this_computer
-        )
-    } else {
-        format!("{kept}, and none filled while this is off.")
+    match (n, on) {
+        (0, true) => t!("passwords-none"),
+        (0, false) => t!("passwords-none-off"),
+        (_, true) => t!("passwords-saved", count = n),
+        (_, false) => t!("passwords-saved-off", count = n),
     }
 }
 
@@ -720,37 +733,36 @@ fn confirm_delete(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (id, site, account) = (
-        entry.id.clone(),
-        entry.site().to_string(),
-        if entry.username.is_empty() {
-            "no user name".to_string()
-        } else {
-            entry.username.clone()
-        },
-    );
+    let id = entry.id.clone();
+    let title = if entry.username.is_empty() {
+        t!("passwords-delete-title-no-user-name", site = entry.site())
+    } else {
+        t!(
+            "passwords-delete-title",
+            account = &entry.username,
+            site = entry.site()
+        )
+    };
     window.open_alert_dialog(cx, move |alert, _, _| {
         let (view, id) = (view.clone(), id.clone());
         use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
         alert
-            .title(format!("Delete the password for {account} on {site}?"))
-            .description(
-                "Trek won't offer it on that site again. The account itself is not changed.",
-            )
+            .title(title.clone())
+            .description(t!("passwords-delete-note"))
             .footer(
                 DialogFooter::new()
                     .child(
                         DialogClose::new().child(
                             Button::new("password-delete-cancel")
                                 .outline()
-                                .label("Cancel"),
+                                .label(t!("connections-cancel")),
                         ),
                     )
                     .child(
                         DialogAction::new().child(
                             Button::new("password-delete-ok")
                                 .with_variant(gpui_kit::component::button::ButtonVariant::Danger)
-                                .label("Delete")
+                                .label(t!("connections-delete"))
                                 .on_click(move |_, _, cx| {
                                     let id = id.clone();
                                     let _ =

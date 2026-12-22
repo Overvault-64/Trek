@@ -9,6 +9,7 @@ use gpui_kit::Context;
 use std::time::Duration;
 use trek_core::AgentId;
 use trek_core::detect::{Availability, DetectedAgent};
+use trek_i18n::{Said, t};
 
 /// How long an install or a sign-in may take before Trek stops waiting for it.
 const CONNECT_LIMIT: Duration = Duration::from_secs(15 * 60);
@@ -168,7 +169,7 @@ impl Workspace {
             self.navigate(Route::Settings(SettingsPage::General), cx);
         }
         cx.emit(WorkspaceEvent::Toast {
-            message: "Setup is in Settings › General if you want it again.".into(),
+            message: t!("setup-hidden"),
             undo: None,
         });
     }
@@ -261,7 +262,7 @@ impl Workspace {
             if let Some(line) = install {
                 if let Err(why) = run_for_panel(&this, shell(&line), cx).await {
                     let _ = this.update(cx, |ws, cx| {
-                        ws.connect_failed(format!("The install stopped: {why}"), cx)
+                        ws.connect_failed(t!("setup-install-stopped", why = why), cx)
                     });
                     return;
                 }
@@ -273,10 +274,7 @@ impl Workspace {
                     Some(Availability::NeedsLogin) => {}
                     _ => {
                         let _ = this.update(cx, |ws, cx| {
-                            ws.connect_failed(
-                                "It installed, but Trek can't find it yet. Try again, or open a new terminal and run it once.".into(),
-                                cx,
-                            )
+                            ws.connect_failed(t!("setup-installed-not-found"), cx)
                         });
                         return;
                     }
@@ -306,8 +304,8 @@ impl Workspace {
                 }
                 _ => {
                     let why = match signed {
-                        Err(why) => format!("The sign-in stopped: {why}"),
-                        Ok(()) => "The sign-in ended, but the agent still says it isn't signed in.".into(),
+                        Err(why) => t!("setup-sign-in-stopped", why = why),
+                        Ok(()) => t!("setup-sign-in-no-effect"),
                     };
                     let _ = this.update(cx, |ws, cx| ws.connect_failed(why, cx));
                 }
@@ -339,9 +337,9 @@ impl Workspace {
                 let sign_in = trek_agents::free_start::begin().await?;
                 let _ = tx.send(Free::Page(sign_in.url.clone())).await;
                 let key = sign_in.finish().await?;
-                let _ = tx.send(Free::Line("Choosing a free model…".into())).await;
+                let _ = tx.send(Free::Line(t!("setup-choosing-model"))).await;
                 let model = trek_agents::free_start::free_model().await;
-                Ok::<_, String>((key, model))
+                Ok::<_, Said>((key, model))
             };
             // The panel's Cancel, or Trek closing: the port closes with the sign-in.
             let closed = async {
@@ -356,7 +354,7 @@ impl Workspace {
             let _ = tx
                 .send(match done {
                     Ok((key, model)) => Free::Key { key, model },
-                    Err(why) => Free::Failed(why),
+                    Err(why) => Free::Failed(why.shown().into_owned()),
                 })
                 .await;
         });
@@ -396,7 +394,7 @@ impl Workspace {
                                         // Not another agent's setup, started since a Cancel.
                                         if ws.starting_free() {
                                             ws.connect_failed(
-                                                format!("Trek couldn't keep the key: {e}"),
+                                                t!("setup-key-not-kept", error = e.to_string()),
                                                 cx,
                                             )
                                         }
@@ -442,7 +440,7 @@ impl Workspace {
         self.settings.general.default_model = Some(model);
         self.save_settings(cx);
         cx.emit(WorkspaceEvent::Toast {
-            message: "You're set up with a free model. Ask it anything.".into(),
+            message: t!("setup-free-ready"),
             undo: None,
         });
         cx.emit(WorkspaceEvent::FocusComposer);
@@ -523,7 +521,7 @@ impl Workspace {
             self.save_settings(cx);
         }
         cx.emit(WorkspaceEvent::Toast {
-            message: format!("{} is ready. Ask it anything.", agent.display_name()),
+            message: t!("setup-agent-ready", agent = agent.display_name()),
             undo: None,
         });
         cx.emit(WorkspaceEvent::FocusComposer);
@@ -644,12 +642,12 @@ async fn run_for_panel(
             } => match status {
                 Ok(s) if s.success() => Ok(()),
                 Ok(s) => Err(match s.code() {
-                    Some(code) => format!("it exited with code {code}"),
-                    None => "it was stopped".into(),
+                    Some(code) => t!("setup-exited", code = code),
+                    None => t!("setup-stopped"),
                 }),
                 Err(e) => Err(e.to_string()),
             },
-            _ = tokio::time::sleep(CONNECT_LIMIT) => Err("it took too long".into()),
+            _ = tokio::time::sleep(CONNECT_LIMIT) => Err(t!("setup-too-long")),
             // The panel's Cancel, or Trek closing: the process ends with `child` (kill_on_drop).
             _ = closed => return,
         };
@@ -680,7 +678,7 @@ async fn run_for_panel(
             Out::Done(done) => return done,
         }
     }
-    Err("it was stopped".into())
+    Err(t!("setup-stopped"))
 }
 
 /// Look for agents again and wait for the scan: where `agent` stands now.

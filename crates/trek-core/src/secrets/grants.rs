@@ -22,6 +22,7 @@
 use super::{Mode, Reference, reference::Pattern};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use trek_i18n::{Said, said};
 
 /// The Keychain's name for the key "always" grants are sealed with.
 pub const KEY_ACCOUNT: &str = "secret-grants";
@@ -35,20 +36,20 @@ pub enum Length {
 }
 
 impl Length {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> Said {
         match self {
-            Length::Hour => "For an hour",
-            Length::UntilQuit => "Until Trek quits",
-            Length::Always => "Always",
+            Length::Hour => said!("approval-hour"),
+            Length::UntilQuit => said!("approval-until-quit"),
+            Length::Always => said!("approval-always"),
         }
     }
 
     /// The same, within a sentence.
-    pub fn words(self) -> &'static str {
+    pub fn words(self) -> Said {
         match self {
-            Length::Hour => "for an hour",
-            Length::UntilQuit => "until Trek quits",
-            Length::Always => "always",
+            Length::Hour => said!("secret-an-hour"),
+            Length::UntilQuit => said!("secret-until-quit"),
+            Length::Always => said!("secret-always"),
         }
     }
 }
@@ -353,7 +354,7 @@ pub struct Use<'a> {
     pub mode: Mode,
     /// The hosts the command reaches (`hosts::of`): `Err` when they can't be read. For a fill, its
     /// one [`fill_target`].
-    pub hosts: Option<&'a Result<std::collections::BTreeSet<String>, String>>,
+    pub hosts: Option<&'a Result<std::collections::BTreeSet<String>, Said>>,
     /// What's run, where a command is.
     pub command: Option<&'a Exact>,
     /// Only a grant for this very command will do: the thread's level would ask about any other.
@@ -437,7 +438,7 @@ mod tests {
     fn a_grant_covers_its_project_mode_and_hosts_alone() {
         let r = Reference::parse("op://Dev/Stripe/key").unwrap();
         let grants = vec![grant("op://Dev/*", Some(vec!["api.stripe.com"]))];
-        let hosts = |h: &[&str]| -> Result<BTreeSet<String>, String> {
+        let hosts = |h: &[&str]| -> Result<BTreeSet<String>, Said> {
             Ok(h.iter().map(|s| s.to_string()).collect())
         };
         let to_stripe = hosts(&["api.stripe.com"]);
@@ -464,7 +465,7 @@ mod tests {
         );
         let elsewhere = hosts(&["api.stripe.com", "evil.example"]);
         assert!(covering(&grants, &use_(Some("p1"), Mode::Run, Some(&elsewhere))).is_none());
-        let unreadable: Result<BTreeSet<String>, String> = Err("opaque".into());
+        let unreadable: Result<BTreeSet<String>, Said> = Err("opaque".into());
         assert!(covering(&grants, &use_(Some("p1"), Mode::Run, Some(&unreadable))).is_none());
         // `printf %s "$K" | xxd -p`, a script, a host Trek doesn't read: it may go anywhere.
         let none = hosts(&[]);
@@ -613,7 +614,7 @@ mod tests {
     #[test]
     fn a_bots_grant_is_that_bots_alone_and_a_projects_no_bots() {
         let r = Reference::parse("op://Dev/Stripe/key").unwrap();
-        let to: Result<BTreeSet<String>, String> = Ok(BTreeSet::from(["api.stripe.com".into()]));
+        let to: Result<BTreeSet<String>, Said> = Ok(BTreeSet::from(["api.stripe.com".into()]));
         let covered = |g: &Grant, whose| {
             let u = Use {
                 whose,
@@ -651,7 +652,7 @@ mod tests {
     #[test]
     fn a_grant_for_one_command_covers_that_command_in_that_folder() {
         let r = Reference::parse("op://Dev/Stripe/key").unwrap();
-        let to: Result<BTreeSet<String>, String> = Ok(BTreeSet::from(["api.stripe.com".into()]));
+        let to: Result<BTreeSet<String>, Said> = Ok(BTreeSet::from(["api.stripe.com".into()]));
         let run = |command: &str, folder: &str| Exact {
             command: command.into(),
             variable: "KEY".into(),

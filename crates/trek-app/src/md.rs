@@ -21,6 +21,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use trek_i18n::t;
 
 /// The transcript column's widest, in multiples of the text size: 870 pt at the default 14.5 pt,
 /// so answers use a big window instead of leaving half of it empty, and a larger text size
@@ -461,10 +462,10 @@ fn dress(
                     .ghost()
                     .xsmall()
                     .icon(Icon::new(IconName::Copy).text_color(muted))
-                    .tooltip("Copy")
+                    .tooltip(t!("connections-copy"))
                     .on_click(move |_, window, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                        crate::toast::push(window, "Copied", cx);
+                        crate::toast::push(window, t!("connections-copied"), cx);
                     }),
             )
     })
@@ -509,8 +510,8 @@ impl PathRef {
                     tip: shown,
                 };
             }
-            Ok(_) | Err(NotFound | NotADirectory) => format!("Not found: {shown}"),
-            Err(_) => format!("Unavailable: {shown}"),
+            Ok(_) | Err(NotFound | NotADirectory) => t!("answer-path-missing", shown = shown),
+            Err(_) => t!("answer-path-unavailable", shown = shown),
         };
         PathChip {
             resolved: None,
@@ -587,35 +588,25 @@ pub(crate) fn follow(what: Click, url: &str, window: &mut Window, cx: &mut App) 
         Click::Open(path) => cx.open_with_system(&path),
         Click::Web => cx.open_url(url),
         Click::AskOpen(path) => {
-            let detail = format!(
-                "{}\n\nOpening it runs a program. Only open it if you know what it does.",
-                path.display()
+            let detail = t!(
+                "answer-open-program-note",
+                path = path.display().to_string()
             );
-            ask_then(
-                window,
-                cx,
-                "Open a file that runs a program?",
-                &detail,
-                move |cx| cx.open_with_system(&path),
-            );
+            ask_then(window, cx, &t!("answer-open-program"), &detail, move |cx| {
+                cx.open_with_system(&path)
+            });
         }
         Click::AskUrl(scheme) => {
-            let detail = format!(
-                "{url}\n\nThis link opens in the app that takes {scheme}: links. Only open it if you know where it goes."
-            );
+            let detail = t!("answer-open-link-note", url = url, scheme = scheme);
             let url = url.to_string();
-            ask_then(
-                window,
-                cx,
-                "Open a link in another app?",
-                &detail,
-                move |cx| cx.open_url(&url),
-            );
+            ask_then(window, cx, &t!("answer-open-link"), &detail, move |cx| {
+                cx.open_url(&url)
+            });
         }
         Click::Refuse(scheme) => {
-            crate::toast::push(window, format!("Trek doesn't open {scheme}: links"), cx)
+            crate::toast::push(window, t!("answer-link-refused", scheme = scheme), cx)
         }
-        Click::Nothing => crate::toast::push(window, format!("No file or URL at {url}"), cx),
+        Click::Nothing => crate::toast::push(window, t!("answer-link-nowhere", url = url), cx),
     }
 }
 
@@ -631,7 +622,10 @@ fn ask_then(
         PromptLevel::Warning,
         title,
         Some(detail),
-        &["Open", "Cancel"],
+        &[
+            PromptButton::new(t!("palette-open")),
+            PromptButton::cancel(t!("connections-cancel")),
+        ],
         cx,
     );
     cx.spawn(async move |cx| {
@@ -1064,7 +1058,7 @@ impl MarkdownPlugin for PathChips {
             .child(label);
         let raw = path_part(&data.raw);
         let tip = match there {
-            Some(there) => format!("On {}: {raw}", there.machine(cx)).into(),
+            Some(there) => t!("answer-on-machine", machine = there.machine(cx), path = raw).into(),
             None => tip,
         };
         let ask = there.and_then(|there| crate::there::path_click(there, raw));
@@ -1344,9 +1338,9 @@ pub(crate) fn drawn_image(
 /// site or file it names, the link in full as its tip.
 fn unshown_image(data: &UnshownImage, context: &InlineRenderContext, cx: &App) -> InlineElement {
     let headline = match data.why {
-        Unshown::Web => "Web image not loaded",
-        Unshown::Missing => "Image not found",
-        Unshown::Unreadable => "Can't show this image here",
+        Unshown::Web => t!("answer-image-web"),
+        Unshown::Missing => t!("answer-image-missing"),
+        Unshown::Unreadable => t!("answer-image-unreadable"),
     };
     let label = unshown_label(&data.link, data.why);
     let name = match data.alt.trim() {

@@ -4,6 +4,7 @@
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Weekday};
 use serde::{Deserialize, Serialize};
+use trek_i18n::{Said, said};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "every")]
@@ -31,15 +32,15 @@ const DAYS: [&str; 7] = [
 
 impl Schedule {
     /// "daily 09:00", "weekdays 8:30", "every 4h" (what the schedule field takes).
-    pub fn parse(text: &str) -> Result<Schedule, String> {
+    pub fn parse(text: &str) -> Result<Schedule, Said> {
         let t = text.trim().to_lowercase();
-        let time = |s: &str| -> Result<(u32, u32), String> {
+        let time = |s: &str| -> Result<(u32, u32), Said> {
             let s = s.trim();
             let (h, m) = s.split_once(':').unwrap_or((s, "0"));
             let (h, m) = (h.trim().parse::<u32>(), m.trim().parse::<u32>());
             match (h, m) {
                 (Ok(h), Ok(m)) if h < 24 && m < 60 => Ok((h, m)),
-                _ => Err(format!("“{s}” isn't a time: write it as 09:00.")),
+                _ => Err(said!("bot-schedule-not-a-time", text = s)),
             }
         };
         if let Some(rest) = t
@@ -83,13 +84,10 @@ impl Schedule {
             };
             return match hours {
                 Ok(h) if (1..=24).contains(&h) => Ok(Schedule::Hours { hours: h }),
-                _ => Err("Every 1 to 24 hours: write it as “every 4h”.".into()),
+                _ => Err(said!("bot-schedule-hours")),
             };
         }
-        Err(
-            "Write a schedule as “daily 09:00”, “weekdays 08:30”, “mondays 09:00” or “every 4h”."
-                .into(),
-        )
+        Err(said!("bot-schedule-shape"))
     }
 
     /// In words, as `parse` takes it.

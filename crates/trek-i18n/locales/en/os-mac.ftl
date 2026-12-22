@@ -6,3 +6,4 @@
 -this-computer = this Mac
 -the-computer = the Mac
 -tray-icon = menu bar icon
+-credential-store = your Keychain

@@ -85,9 +85,12 @@ fn events(trek: &Trek, cx: &mut TestAppContext) -> Rc<RefCell<Vec<String>>> {
     let sink = seen.clone();
     cx.update(|cx| {
         cx.subscribe(&trek.ws, move |_, event: &WorkspaceEvent, _| match event {
-            WorkspaceEvent::Attention { message, .. }
-            | WorkspaceEvent::Toast { message, .. }
-            | WorkspaceEvent::Failure { message } => sink.borrow_mut().push(message.clone()),
+            WorkspaceEvent::Attention { message, .. } => {
+                sink.borrow_mut().push(message.to_string())
+            }
+            WorkspaceEvent::Toast { message, .. } | WorkspaceEvent::Failure { message } => {
+                sink.borrow_mut().push(message.clone())
+            }
             _ => {}
         })
         .detach()
@@ -1388,12 +1391,12 @@ fn wrap_up_notes(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<String> {
         .into_iter()
         .filter_map(|i| {
             if let Item::Notice { text } = i {
-                Some(text)
+                Some(text.into())
             } else {
                 None
             }
         })
-        .filter(|t| t.contains("asked the agent to wrap up"))
+        .filter(|t: &String| t.contains("asked the agent to wrap up"))
         .collect()
 }
 
@@ -1922,7 +1925,7 @@ fn meet_limit(
             resets_at,
             scope,
         };
-        let error = Some(message);
+        let error = Some(message.into());
         ws.apply_events(id, vec![limit, AgentEvent::TurnComplete { error }], cx)
     });
     cx.run_until_parked();

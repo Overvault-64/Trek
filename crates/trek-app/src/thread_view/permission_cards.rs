@@ -7,6 +7,7 @@ use super::*;
 use crate::scale::{radius, text, to_rems};
 use crate::workspace::{PendingPermission, WorkspaceEvent};
 use trek_core::permission_rules::{self as rules, RuleAction};
+use trek_i18n::t;
 
 /// The rule being written on an approval card.
 pub(super) struct AlwaysAllow {
@@ -186,19 +187,11 @@ impl ThreadView {
             return false;
         }
         if card.since.elapsed() < KEY_GUARD {
-            crate::toast::push(
-                window,
-                "That card has only just come up. Read it, then press the key again.",
-                cx,
-            );
+            crate::toast::push(window, t!("approval-key-too-soon"), cx);
             return true;
         }
         if card.unread && matches!(key, CardKey::Allow | CardKey::AllowForSession) {
-            crate::toast::push(
-                window,
-                "Scroll to the end of it first, then press the key again.",
-                cx,
-            );
+            crate::toast::push(window, t!("approval-key-unread"), cx);
             return true;
         }
         let (thread, request) = (card.thread.clone(), card.request.clone());
@@ -255,22 +248,20 @@ impl ThreadView {
         request: &PendingPermission,
         cwd: Option<&std::path::Path>,
         cx: &App,
-    ) -> Result<rules::PermissionRule, &'static str> {
-        let writing = self.always_allow.as_ref().ok_or("")?;
+    ) -> Result<rules::PermissionRule, String> {
+        let writing = self.always_allow.as_ref().ok_or_else(String::new)?;
         let pattern = writing.input.read(cx).value().trim().to_string();
         if let Some(problem) = rules::problem(writing.kind, &pattern) {
-            return Err(problem);
+            return Err(problem.shown().into_owned());
         }
         let rule = rules::PermissionRule::new(writing.kind, pattern, RuleAction::Allow);
-        let call = request.call.as_ref().ok_or("")?;
+        let call = request.call.as_ref().ok_or_else(String::new)?;
         let mut all = self.workspace.read(cx).settings.permissions.rules.clone();
         all.push(rule.clone());
         match rules::decide(&all, call, cwd).map(|v| v.action) {
             Some(RuleAction::Allow) => Ok(rule),
-            Some(RuleAction::Deny | RuleAction::Ask) => {
-                Err("Another of your rules would still stop this.")
-            }
-            None => Err("That wouldn't cover what's on this card."),
+            Some(RuleAction::Deny | RuleAction::Ask) => Err(t!("approval-rule-stopped")),
+            None => Err(t!("approval-rule-not-covering")),
         }
     }
 
@@ -325,13 +316,19 @@ impl ThreadView {
         let writing = self.always_allow.as_ref()?;
         let theme = cx.theme().clone();
         let check = self.always_allow_rule(request, cwd, cx);
-        let label = format!("Allow {}", writing.kind.label().to_lowercase());
-        let hint: SharedString = match &check {
-            Ok(_) => "It runs without asking from now on. Settings › Permissions lists it, and it can be removed there."
-                .into(),
-            Err(problem) => (*problem).into(),
+        let kind = match writing.kind {
+            rules::RuleKind::Command => "command",
+            rules::RuleKind::Edit => "edit",
+            rules::RuleKind::Fetch => "fetch",
+            rules::RuleKind::Tool => "tool",
         };
-        let (off, input) = (check.is_err(), writing.input.clone());
+        let label = t!("approval-rule-allow", kind = kind);
+        let off = check.is_err();
+        let hint = match check {
+            Ok(_) => t!("approval-rule-note"),
+            Err(problem) => problem,
+        };
+        let input = writing.input.clone();
         Some(
             v_flex()
                 .gap_1()
@@ -358,7 +355,7 @@ impl ThreadView {
                                 .small()
                                 .ghost()
                                 .map(card_button)
-                                .label("Cancel")
+                                .label(t!("connections-cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.always_allow = None;
                                     this.workspace
@@ -370,7 +367,7 @@ impl ThreadView {
                             Button::new("always-allow-add")
                                 .small()
                                 .map(|b| go_button(b, off, cx))
-                                .label("Add rule and allow")
+                                .label(t!("approval-rule-add"))
                                 .disabled(off)
                                 .on_click(cx.listener(|this, _, _, cx| this.add_always_allow(cx))),
                         ),
@@ -427,7 +424,11 @@ impl ThreadView {
                             .small()
                             .text_color(theme.muted_foreground),
                     )
-                    .child(div().font_semibold().child(format!("{agent} needs a secret"))),
+                    .child(
+                        div()
+                            .font_semibold()
+                            .child(t!("secret-card-title", agent = agent)),
+                    ),
             )
             .child(
                 v_flex()
@@ -463,14 +464,14 @@ impl ThreadView {
                             .min_w_0()
                             .text_size(to_rems(text::META))
                             .text_color(theme.muted_foreground)
-                            .child("Trek keeps it in a private file until it quits and tells the agent where. It stays out of the conversation."),
+                            .child(t!("secret-card-note")),
                     )
                     .child(
                         Button::new("secret-decline")
                             .small()
                             .ghost()
                             .map(card_button)
-                            .label("Decline")
+                            .label(t!("secret-card-decline"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.clear_secrets(window, cx);
                                 this.workspace.update(cx, |ws, cx| {
@@ -482,7 +483,7 @@ impl ThreadView {
                         Button::new("secret-save")
                             .small()
                             .map(|b| go_button(b, !complete, cx))
-                            .label("Save")
+                            .label(t!("connections-save"))
                             .disabled(!complete)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.submit_answers(window, cx)),

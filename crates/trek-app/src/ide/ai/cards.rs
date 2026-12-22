@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use trek_agents::{Decision, Question};
 use trek_core::changes::{Counted, FileStatus, TurnChanges};
+use trek_i18n::{Said, t};
 
 /// The frame every card shares: a hairline box with a tinted rule on the left.
 fn frame(id: &'static str, tint: Hsla, cx: &App) -> Stateful<Div> {
@@ -56,8 +57,8 @@ pub fn approval(
     thread: &str,
     request_id: &str,
     agent: &str,
-    title: &str,
-    detail: &str,
+    title: &Said,
+    detail: &Said,
     asked_by: Option<EveryTime>,
     seen: crate::thread_view::CardShown,
     cx: &App,
@@ -76,11 +77,7 @@ pub fn approval(
         .child(heading(
             Icon::new(crate::assets::Lucide::ShieldCheck),
             ember,
-            crate::workspace::permission_requests::card_heading(
-                agent,
-                request_id,
-                &trek_core::approval_text::shown(title),
-            ),
+            crate::workspace::permission_requests::card_heading(agent, request_id, title),
         ))
         .when(!detail.is_empty(), |el| {
             el.child(
@@ -96,7 +93,7 @@ pub fn approval(
                     .bg(theme.foreground.opacity(0.05))
                     .font_family(theme.mono_font_family.clone())
                     .text_size(px(text::LABEL))
-                    .child(trek_core::approval_text::shown(detail)),
+                    .child(trek_core::approval_text::shown(&detail.shown())),
             )
         })
         .when(seen.more, |el| {
@@ -106,7 +103,7 @@ pub fn approval(
                     .test_support()
                     .text_size(px(text::LABEL))
                     .text_color(theme.muted_foreground)
-                    .child("There's more: scroll to read it all"),
+                    .child(t!("server-more")),
             )
         })
         .when_some(asked_by.clone(), |el, why| {
@@ -127,7 +124,7 @@ pub fn approval(
                     Button::new("ai-deny")
                         .xsmall()
                         .ghost()
-                        .label("Deny")
+                        .label(t!("rules-deny"))
                         .on_click(respond(Decision::Deny)),
                 )
                 .when(asked_by.is_none(), |el| {
@@ -135,7 +132,11 @@ pub fn approval(
                         Button::new("ai-allow-session")
                             .xsmall()
                             .outline()
-                            .label(crate::workspace::muse_control::more_label(request_id))
+                            .label(
+                                crate::workspace::muse_control::more_label(request_id)
+                                    .shown()
+                                    .into_owned(),
+                            )
                             .disabled(unread)
                             .on_click(respond(Decision::AllowForSession)),
                     )
@@ -146,8 +147,8 @@ pub fn approval(
                         .map(|b| crate::ui::ember_button(b, cx))
                         .label(
                             match crate::workspace::muse_control::offers_hour(request_id) {
-                                true => "Allow once",
-                                false => "Allow",
+                                true => t!("approval-once"),
+                                false => t!("rules-allow"),
                             },
                         )
                         .disabled(unread)
@@ -193,7 +194,7 @@ pub fn questions(
                         div()
                             .text_size(px(text::META))
                             .text_color(theme.muted_foreground)
-                            .child("Choose any that apply."),
+                            .child(t!("question-multi")),
                     )
                 })
                 .children(q.options.iter().enumerate().map(|(oi, (label, desc))| {
@@ -291,7 +292,7 @@ pub fn questions(
         .child(heading(
             Icon::new(crate::assets::Lucide::MessageSquare),
             ember,
-            format!("{agent} has a question"),
+            t!("question-title", agent = agent),
         ))
         .child(
             div()
@@ -309,13 +310,13 @@ pub fn questions(
                         .flex_1()
                         .text_size(px(text::META))
                         .text_color(theme.muted_foreground)
-                        .child("Or type an answer below."),
+                        .child(t!("ide-question-hint")),
                 )
                 .child(
                     Button::new("ai-q-skip")
                         .xsmall()
                         .ghost()
-                        .label("Skip")
+                        .label(t!("question-skip"))
                         .on_click(move |_, _, cx| {
                             ws.update(cx, |ws, cx| ws.respond(&id, &rid, Decision::Deny, cx))
                         }),
@@ -324,7 +325,7 @@ pub fn questions(
                     Button::new("ai-q-send")
                         .xsmall()
                         .map(|b| crate::ui::ember_button(b, cx))
-                        .label("Answer")
+                        .label(t!("server-answer"))
                         .disabled(!complete)
                         .on_click(move |_, window, cx| submit(window, cx)),
                 ),
@@ -353,7 +354,7 @@ pub fn plan(
         .child(heading(
             Icon::new(crate::assets::Lucide::ListChecks),
             indigo,
-            format!("{agent}'s plan"),
+            t!("plan-title", agent = agent),
         ))
         .child(
             div()
@@ -371,13 +372,13 @@ pub fn plan(
                         .flex_1()
                         .text_size(px(text::META))
                         .text_color(theme.muted_foreground)
-                        .child("Nothing has been changed yet."),
+                        .child(t!("plan-untouched")),
                 )
                 .child(
                     Button::new("ai-plan-revise")
                         .xsmall()
                         .ghost()
-                        .label("Keep planning")
+                        .label(t!("plan-keep"))
                         .on_click(move |_, _, cx| {
                             ws2.update(cx, |ws, cx| ws.respond(&id2, &rid2, Decision::Deny, cx))
                         }),
@@ -386,7 +387,7 @@ pub fn plan(
                     Button::new("ai-plan-build")
                         .xsmall()
                         .map(|b| crate::ui::ember_button(b, cx))
-                        .label("Approve and start")
+                        .label(t!("plan-approve"))
                         .on_click(move |_, _, cx| {
                             ws3.update(cx, |ws, cx| ws.approve_plan(&id3, &rid3, cx))
                         }),
@@ -440,7 +441,7 @@ pub fn changes(
             .test_support()
             .cursor_pointer()
             .hover(|s| s.text_color(theme.foreground))
-            .child("Review")
+            .child(t!("changes-review"))
             .on_click(move |_, _, cx| ws.update(cx, |ws, cx| ws.open_review(&id, cx)))
     };
     let head = h_flex()
@@ -456,7 +457,7 @@ pub fn changes(
                 .truncate()
                 .font_medium()
                 .text_color(theme.foreground)
-                .child(format!("{n} file{} changed", if n == 1 { "" } else { "s" })),
+                .child(t!("git-turn-files", count = n)),
         )
         .child(crate::line_breakdown::hover(
             format!("ai-changes-lines-{ix}"),
@@ -520,12 +521,12 @@ pub fn changes(
                     Button::new(SharedString::from(format!("ai-undo-{ix}-{i}")))
                         .xsmall()
                         .ghost()
-                        .label("Undo")
+                        .label(t!("toast-undo"))
                         .disabled(busy)
                         .tooltip(if busy {
-                            "Stop the running turn to undo"
+                            t!("turn-undo-running")
                         } else {
-                            "Put this file back as it was"
+                            t!("ide-undo-file-tip")
                         })
                         .on_click(move |_, _, cx| {
                             ws_undo.update(cx, |ws, cx| {
@@ -540,7 +541,7 @@ pub fn changes(
                         .xsmall()
                         .ghost()
                         .text_color(accent)
-                        .label("Keep")
+                        .label(t!("ide-keep"))
                         .on_click(move |_, _, cx| {
                             ws_keep.update(cx, |ws, cx| {
                                 ws.keep_files(&id_keep, Some(vec![p_keep.clone()]), cx)
@@ -576,7 +577,7 @@ pub fn changes(
                     .border_color(line)
                     .text_size(px(text::META))
                     .text_color(muted)
-                    .child(format!("and {} more", n - 12)),
+                    .child(t!("composer-restore-more", count = n - 12)),
             )
         })
         .into_any_element()

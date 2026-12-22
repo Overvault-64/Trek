@@ -33,7 +33,7 @@ fn attention(trek: &Trek, cx: &mut TestAppContext) -> Rc<RefCell<Vec<String>>> {
     cx.update(|cx| {
         cx.subscribe(&trek.ws, move |_, event: &WorkspaceEvent, _| {
             if let WorkspaceEvent::Attention { message, .. } = event {
-                sink.borrow_mut().push(message.clone());
+                sink.borrow_mut().push(message.to_string());
             }
         })
         .detach()
@@ -51,7 +51,7 @@ fn finish(trek: &Trek, cx: &mut TestAppContext, id: &str, error: Option<&str>) {
     let events = vec![
         AgentEvent::TextDelta("Done.".into()),
         AgentEvent::TurnComplete {
-            error: error.map(String::from),
+            error: error.map(Into::into),
         },
     ];
     trek.update(cx, |ws, cx| ws.apply_events(id, events, cx));

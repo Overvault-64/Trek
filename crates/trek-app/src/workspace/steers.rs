@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use trek_agents::{Command, STEER_GRACE};
 use trek_core::orchestrate as orch;
 use trek_core::store::{Item, ToolStatus};
+use trek_i18n::{Said, said};
 use trek_remote as tr;
 
 /// How often a step that couldn't make way yet is asked again: Claude Code can't move a command
@@ -130,28 +131,26 @@ impl LiveThread {
 
 /// What the user knows a step by: "gh pr checks 12 --watch", "“Run the tests”", "linear
 /// wait_for_issue".
-fn step_name(title: &str, detail: &str) -> String {
+fn step_name(title: &str, detail: &str) -> Said {
     let detail = detail.trim();
-    let name = match activity::tool_kind(title) {
-        ToolKind::Agent => return "its sub-agent".into(),
+    match activity::tool_kind(title) {
+        ToolKind::Agent => said!("steer-its-sub-agent"),
         ToolKind::Command if super::attention::is_sentence(detail) => {
-            return format!("“{}”", clip(detail));
+            format!("“{}”", clip(detail)).into()
         }
         ToolKind::Command => {
             let line = super::attention::without_cd(detail);
             (line.lines().map(str::trim))
                 .find(|l| !l.is_empty() && !l.starts_with('#'))
-                .unwrap_or("its command")
-                .to_string()
+                .map_or_else(|| said!("steer-its-command"), |l| clip(l).into())
         }
         // Trek's own say what they did, not what they are.
-        _ if activity::labelled(title) => return "this step".into(),
+        _ if activity::labelled(title) => said!("steer-its-step"),
         _ => match activity::op(title, detail, None) {
             op if op.text.is_empty() => op.verb,
-            op => format!("{} {}", op.verb, op.text),
+            op => clip(&format!("{} {}", op.verb, op.text)).into(),
         },
-    };
-    clip(&name)
+    }
 }
 
 fn clip(text: &str) -> String {
@@ -308,8 +307,17 @@ impl Workspace {
     }
 
     /// The messages the user sent into `id`'s running turn that have waited there, each with what
-    /// it waits on.
+    /// it waits on, for a phone.
     pub fn steers(&self, id: &str) -> Vec<tr::Steer> {
+        self.steers_saying(id, String::from)
+    }
+
+    /// `steers` for the composer: what each waits on is in the language the app shows.
+    pub fn steers_shown(&self, id: &str) -> Vec<tr::Steer> {
+        self.steers_saying(id, |s| s.shown().into_owned())
+    }
+
+    fn steers_saying(&self, id: &str, words: fn(Said) -> String) -> Vec<tr::Steer> {
         let Some(live) = self.live.get(id) else {
             return vec![];
         };
@@ -326,7 +334,7 @@ impl Workspace {
             let name = step_name(title, detail);
             match calls.len() - 1 {
                 0 => name,
-                more => format!("{name} and {more} more"),
+                more => said!("steer-steps", step = name, more = more),
             }
         });
         let asks = !live.permissions.is_empty();
@@ -336,17 +344,17 @@ impl Workspace {
             .map(|s| {
                 let read = s.read.is_some();
                 let says = match &step {
-                    _ if read => "Read".to_string(),
-                    _ if asks => "Read once you've answered".into(),
-                    Some(step) if s.now.is_some() => format!("Stopping {step}"),
-                    None if s.now.is_some() => "Sending it now".into(),
-                    Some(step) => format!("Waiting for {step} to finish"),
-                    None => "Read at its next step".into(),
+                    _ if read => said!("steer-read"),
+                    _ if asks => said!("steer-after-answer"),
+                    Some(step) if s.now.is_some() => said!("steer-stopping", step = step),
+                    None if s.now.is_some() => said!("steer-sending"),
+                    Some(step) => said!("steer-waiting", step = step),
+                    None => said!("steer-next-step"),
                 };
                 tr::Steer {
                     text: s.text.clone(),
                     images: s.images as u32,
-                    says,
+                    says: words(says),
                     read,
                     send_now: !read && !asks && !stopping && s.now.is_none(),
                 }

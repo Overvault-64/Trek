@@ -87,8 +87,12 @@ fn redact_item(item: Item, r: &Redact) -> Item {
             output: red(output),
             status,
         },
-        Item::Notice { text } => Item::Notice { text: red(text) },
-        Item::Error { text } => Item::Error { text: red(text) },
+        Item::Notice { text } => Item::Notice {
+            text: text.rewritten(|s| redact_text(s, r)),
+        },
+        Item::Error { text } => Item::Error {
+            text: text.rewritten(|s| redact_text(s, r)),
+        },
         Item::Limit {
             text,
             resets_at,
@@ -286,7 +290,7 @@ pub fn plain_text(title: &str, agent: &str, items: &[Item]) -> String {
         let (who, text) = match item {
             Item::User { text, .. } => ("You", trek_core::restate::as_written(text).to_string()),
             Item::Assistant { text } => (agent, text.clone()),
-            Item::Error { text } => ("Error", text.clone()),
+            Item::Error { text } => ("Error", text.to_string()),
             Item::Limit { text, .. } => ("Usage limit", text.clone()),
             _ => continue,
         };

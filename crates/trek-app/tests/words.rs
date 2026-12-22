@@ -387,10 +387,7 @@ fn the_composer_has_a_mic_only_where_trek_can_dictate() {
             trek.render(cx);
             assert!(!trek.visible(cx, "dictate"), "windows: {windows}");
             assert_eq!(trek.visible(cx, "dictate-elsewhere"), windows);
-            assert_eq!(
-                trek_app::dictate::fallback(),
-                windows.then_some("Press Win+H to dictate")
-            );
+            assert_eq!(trek_app::dictate::fallback(), windows);
         }
         let _windows = pretend(true);
         trek.render(cx);

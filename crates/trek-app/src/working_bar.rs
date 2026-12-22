@@ -29,6 +29,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use trek_core::store::{Item, ToolStatus};
 use trek_core::{AgentId, RunState};
+use trek_i18n::Said;
 
 /// The header's height: the trail plus the gap above the composer.
 pub const HEIGHT: f32 = crate::mascot::HEIGHT + 6.;
@@ -105,9 +106,9 @@ struct Header {
 
 #[derive(Clone, PartialEq)]
 pub struct Group {
-    summary: String,
+    summary: Said,
     kind: ToolKind,
-    phrase: String,
+    phrase: Said,
     /// The last `ROWS` calls, oldest first.
     rows: Vec<LiveRow>,
     /// Calls before those.
@@ -217,8 +218,8 @@ impl Group {
     pub fn wire(&self) -> trek_remote::SubAgentActivity {
         use trek_remote::ToolKind as W;
         trek_remote::SubAgentActivity {
-            summary: self.summary.clone(),
-            phrase: self.phrase.clone(),
+            summary: self.summary.to_string(),
+            phrase: self.phrase.to_string(),
             kind: match self.kind {
                 ToolKind::Command => W::Command,
                 ToolKind::Edit => W::Edit,
@@ -247,7 +248,7 @@ impl Group {
     pub fn from_wire(a: &trek_remote::SubAgentActivity) -> Group {
         use trek_remote::ToolKind as W;
         Group {
-            summary: a.summary.clone(),
+            summary: (&a.summary).into(),
             kind: match a.kind {
                 W::Command => ToolKind::Command,
                 W::Edit => ToolKind::Edit,
@@ -257,7 +258,7 @@ impl Group {
                 W::Agent => ToolKind::Agent,
                 W::Other => ToolKind::Other,
             },
-            phrase: a.phrase.clone(),
+            phrase: (&a.phrase).into(),
             rows: a
                 .steps
                 .iter()
@@ -265,7 +266,7 @@ impl Group {
                 .map(|(n, s)| LiveRow {
                     id: format!("step-{}", a.earlier as usize + n),
                     op: activity::Op {
-                        verb: s.verb.clone(),
+                        verb: (&s.verb).into(),
                         text: s.text.clone(),
                         file: s.file.clone(),
                     },
@@ -929,7 +930,7 @@ impl WorkingBar {
                     .min_w_0()
                     .truncate()
                     .text_color(theme.foreground.opacity(0.85))
-                    .child(g.summary.clone()),
+                    .child(g.summary.shown().into_owned()),
             )
             .child(
                 h_flex()
@@ -939,7 +940,7 @@ impl WorkingBar {
                     .opacity(phrase_opacity)
                     .child(div().child("·"))
                     .child(div().min_w_0().truncate().child(shimmer(
-                        g.phrase.clone().into(),
+                        g.phrase.shown().into_owned().into(),
                         clock,
                         still || !live,
                         muted,
@@ -1038,7 +1039,8 @@ fn row(
             el.relative().top(px(5. * (1. - t))).opacity(t)
         })
         .when(!r.op.verb.is_empty(), |el| {
-            el.child(div().flex_none().text_color(muted).child(r.op.verb.clone()))
+            let verb = r.op.verb.shown().into_owned();
+            el.child(div().flex_none().text_color(muted).child(verb))
         })
         .map(|el| {
             let label = div()
@@ -1687,7 +1689,7 @@ impl WorkingBar {
             .as_ref()?
             .folding
             .as_ref()
-            .map(|(g, _)| g.summary.clone())
+            .map(|(g, _)| g.summary.to_string())
     }
 
     /// How often the bar redraws now (`None`: it doesn't).

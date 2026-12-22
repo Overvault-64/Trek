@@ -49,10 +49,11 @@ mod live {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::Duration;
+    use trek_i18n::Said;
 
     /// Why Windows' own recognizer can't dictate on this PC, once something lasting said so
     /// (`Problem::lasting`): it's set aside for the rest of the session.
-    static GONE: Mutex<Option<String>> = Mutex::new(None);
+    static GONE: Mutex<Option<Said>> = Mutex::new(None);
 
     /// What takes dictation in this process.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,12 +100,9 @@ mod live {
         answer != APPMODEL_ERROR_NO_PACKAGE
     }
 
-    /// The mic's tip: Windows' own recognizer is online, so it says so.
-    pub fn tip() -> &'static str {
-        match engine() {
-            Engine::Windows => "Dictate with Windows' online speech recognition",
-            Engine::Local | Engine::None => crate::DICTATE,
-        }
+    /// Windows' own recognizer is online.
+    pub fn online() -> bool {
+        engine() == Engine::Windows
     }
 
     /// Open Windows' own voice typing (Win+H) into the text field that has the focus: the last
@@ -145,18 +143,14 @@ mod live {
         sent as usize == keys.len()
     }
 
-    /// Where Trek can't dictate, Windows' own dictation still can: the dimmed mic's tip.
-    pub fn fallback() -> Option<&'static str> {
-        if available() {
-            None
-        } else {
-            trek_words::words().dictate_fallback
-        }
+    /// Where Trek can't dictate, Windows' own dictation still can.
+    pub fn fallback() -> bool {
+        !available()
     }
 
     /// Why Trek can't dictate here: neither engine can run, and the on-device one is the one
     /// that could have.
-    fn why_not() -> String {
+    fn why_not() -> Said {
         Problem::CantRun.sentence()
     }
 
@@ -187,7 +181,7 @@ mod live {
     /// `reply` hears `Ok` once the engine is ready and the mic open, or why not: a switch
     /// that's off (read first, so nothing is loaded for nothing), then whatever the engine says
     /// as it gets ready. The on-device engine downloads its model first, the first time.
-    pub fn ensure_permission(reply: Sender<Result<(), String>>) {
+    pub fn ensure_permission(reply: Sender<Result<(), Said>>) {
         let engine = engine();
         if engine == Engine::None {
             let _ = reply.try_send(Err(why_not()));
@@ -211,7 +205,7 @@ mod live {
 
     /// The take: it takes the recording `ensure_permission` opened (or opens one, failing as
     /// `Heard::Failed`), so it never waits here.
-    pub fn start(heard: Sender<Heard>) -> Result<Dictation, String> {
+    pub fn start(heard: Sender<Heard>) -> Result<Dictation, Said> {
         match engine() {
             Engine::None => Err(why_not()),
             Engine::Local => local::claim(heard).map(Dictation::Local),
@@ -250,7 +244,7 @@ mod live {
         (engine() == Engine::Local).then(local::model)
     }
 
-    pub fn remove_model() -> Result<(), String> {
+    pub fn remove_model() -> Result<(), Said> {
         local::remove_model()
     }
 
@@ -354,7 +348,7 @@ mod live {
     pub fn transcribe_file(
         file: std::path::PathBuf,
         heard: Sender<Heard>,
-    ) -> Result<Dictation, String> {
+    ) -> Result<Dictation, Said> {
         if !local::can_run() {
             return Err(why_not());
         }

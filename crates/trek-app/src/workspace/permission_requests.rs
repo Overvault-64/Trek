@@ -17,6 +17,7 @@ use std::sync::{LazyLock, Mutex};
 use trek_agents::{AgentEvent, Command, Decision, Prompt};
 use trek_core::permission_rules::{self, PermissionRule, RuleAction};
 use trek_core::{RunState, session_secrets};
+use trek_i18n::{Said, said, t};
 
 /// Requests for a secret: their ids start so, which keeps them apart from an agent's own.
 const ASK_PREFIX: &str = "trek-secret-ask-";
@@ -26,10 +27,15 @@ const MAX_WHY: usize = 400;
 
 /// An approval card's heading: who wants to do what. A bot's card, and Muse's, already says whose
 /// it is (`title`): the agent in the thread isn't the one asking.
-pub fn card_heading(agent: &str, request_id: &str, title: &str) -> String {
+pub fn card_heading(agent: &str, request_id: &str, title: &Said) -> String {
+    let title = trek_core::approval_text::shown(&title.shown());
     match super::browser_use::is_bot_ask(request_id) {
-        true => title.to_string(),
-        false => format!("{agent} wants to: {title}"),
+        true => title,
+        false => t!(
+            "approval-wants",
+            agent = agent,
+            title = crate::activity::title_label(&title).shown()
+        ),
     }
 }
 
@@ -39,10 +45,6 @@ pub fn card_heading(agent: &str, request_id: &str, title: &str) -> String {
 pub(super) fn new_id(prefix: &str) -> String {
     format!("{prefix}{}", uuid::Uuid::new_v4().simple())
 }
-
-/// What the composer says when it keeps a message back from a secret's card.
-pub const SECRET_IN_CARD: &str =
-    "The secret goes in the card, not the chat. Decline the card to say something else.";
 
 /// Why a message from elsewhere (the phone) can't go while a secret's card is up.
 pub fn secret_waits_here() -> String {
@@ -108,26 +110,21 @@ pub(super) fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules
     .rules_before(&ws.settings.permissions.rules)
 }
 
-/// What Trek asks about on every call, as [`EveryTime::Trek`] names it.
-const EVERY_CALL_REASON: &str = "App Store Connect changes that publish or can't be undone";
-/// The same for what's paid for: Link's purchases, Shop's checkouts.
-const PAID_FOR_REASON: &str = "anything you'd pay for";
-
 /// Why a card is asked every time, with no "Allow for session".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EveryTime {
     /// The user's rule (or the bot's own), as Settings shows it.
-    Rule(String),
+    Rule(Said),
     /// What Trek always asks about, whatever the user's settings.
-    Trek(&'static str),
+    Trek(Said),
 }
 
 impl EveryTime {
     /// The card's line about it.
     pub fn line(&self) -> String {
         match self {
-            Self::Rule(rule) => format!("Your rule asks about this every time: {rule}."),
-            Self::Trek(what) => format!("Trek always asks about {what}."),
+            Self::Rule(rule) => t!("asks-always-rule", rule = rule.shown()),
+            Self::Trek(what) => t!("asks-always", what = what.shown()),
         }
     }
 
@@ -295,27 +292,27 @@ impl Workspace {
             return None;
         }
         if super::muse_control::is_card(request_id) {
-            return Some(EveryTime::Trek(super::muse_control::EVERY_TIME_REASON));
+            return Some(EveryTime::Trek(super::muse_control::every_time_reason()));
         }
         if super::browser_use::is_bot_ask(request_id) {
-            return Some(EveryTime::Trek(super::bot_access::EVERY_CALL_REASON));
+            return Some(EveryTime::Trek(super::bot_access::every_call_reason()));
         }
         if super::purchase::is_card(request_id) || super::shop::is_card(request_id) {
-            return Some(EveryTime::Trek(PAID_FOR_REASON));
+            return Some(EveryTime::Trek(said!("asks-always-paid")));
         }
         if super::browser_use::never_for_session(request_id) {
-            return Some(EveryTime::Trek(EVERY_CALL_REASON));
+            return Some(EveryTime::Trek(said!("asks-always-app-store")));
         }
         if let Some(why) = super::secret_use::each_time(request_id) {
             return Some(EveryTime::Trek(why));
         }
         if request.prompt.is_none() && self.asks_always_for_muse(id) {
-            return Some(EveryTime::Trek(super::muse_control::THREAD_REASON));
+            return Some(EveryTime::Trek(super::muse_control::thread_reason()));
         }
         let cwd = self.thread(id).and_then(|t| t.cwd.clone());
         let rules = &thread_rules(self, id);
         let verdict = permission_rules::decide(rules, request.call.as_ref()?, cwd.as_deref())?;
-        (verdict.action == RuleAction::Ask).then(|| EveryTime::Rule(rules[verdict.rule].shown()))
+        (verdict.action == RuleAction::Ask).then(|| EveryTime::Rule(rules[verdict.rule].named()))
     }
 
     /// The user typed a reply while cards wait on `id`: they're declined, for the words to go
@@ -353,7 +350,7 @@ impl Workspace {
             return false;
         }
         cx.emit(WorkspaceEvent::Toast {
-            message: SECRET_IN_CARD.into(),
+            message: t!("secret-in-card"),
             undo: None,
         });
         cx.emit(WorkspaceEvent::RestoreQueued {
@@ -427,12 +424,12 @@ impl Workspace {
             name: name.to_string(),
             why,
         };
-        let title = format!("Secret: {name}");
-        let reason = super::attention::Why::asking(&title, "", Some(&prompt));
+        let title = said!("secret-card-name", name = name);
+        let reason = super::attention::Why::asking(title.clone(), "", Some(&prompt));
         live.ask(PendingPermission {
             request_id,
             title,
-            detail: String::new(),
+            detail: Said::default(),
             prompt: Some(prompt),
             after_turn: false,
             call: None,
@@ -491,7 +488,7 @@ impl Workspace {
                     )));
                 }
                 live.items.push(Item::Notice {
-                    text: format!("{name} saved for this session. The agent has its file's path, not the value."),
+                    text: said!("notice-secret-saved", name = name),
                 });
             }
             Err(e) => {
@@ -502,7 +499,7 @@ impl Workspace {
                     ))));
                 }
                 cx.emit(WorkspaceEvent::Failure {
-                    message: format!("Trek couldn't save {name}."),
+                    message: t!("secret-not-saved", name = name),
                 });
             }
         }
@@ -526,11 +523,12 @@ impl Workspace {
 pub(super) fn scrub_event(ev: &mut AgentEvent, secrets: &[(String, String)]) {
     use session_secrets::scrub_string as clean;
     match ev {
-        AgentEvent::TextDelta(t)
-        | AgentEvent::TextDone(t)
-        | AgentEvent::ReasoningDelta(t)
-        | AgentEvent::Notice(t)
-        | AgentEvent::Error(t) => clean(t, secrets),
+        AgentEvent::TextDelta(t) | AgentEvent::TextDone(t) | AgentEvent::ReasoningDelta(t) => {
+            clean(t, secrets)
+        }
+        AgentEvent::Notice(t) | AgentEvent::Error(t) => {
+            *t = std::mem::take(t).rewritten(|s| session_secrets::scrub(s, secrets).into_owned());
+        }
         AgentEvent::ToolStarted { title, detail, .. }
         | AgentEvent::TaskStep { title, detail, .. } => {
             clean(title, secrets);
@@ -580,7 +578,7 @@ mod tests {
         PendingPermission {
             request_id: "r".into(),
             title: "t".into(),
-            detail: String::new(),
+            detail: Said::default(),
             prompt,
             after_turn,
             call: None,
@@ -591,9 +589,9 @@ mod tests {
     fn a_card_says_who_asks() {
         let muse = format!("{}1", crate::workspace::browser_use::MUSE_PREFIX);
         let title = "Muse wants to start this thread";
-        assert_eq!(card_heading("Codex", &muse, title), title);
+        assert_eq!(card_heading("Codex", &muse, &title.into()), title);
         assert_eq!(
-            card_heading("Codex", "toolu_1", "Run command"),
+            card_heading("Codex", "toolu_1", &"Run command".into()),
             "Codex wants to: Run command"
         );
     }
@@ -689,7 +687,7 @@ mod tests {
             AgentEvent::TextDone("b s3cret-value".into()),
             AgentEvent::ReasoningDelta("c s3cret-value".into()),
             AgentEvent::Notice("d s3cret-value".into()),
-            AgentEvent::Error("e s3cret-value".into()),
+            AgentEvent::Error(said!("error-session-crashed", why = "e s3cret-value")),
             AgentEvent::ToolStarted {
                 id: "i".into(),
                 title: "curl s3cret-value".into(),

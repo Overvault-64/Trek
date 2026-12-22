@@ -18,6 +18,7 @@ use gpui_kit::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
+use trek_i18n::t;
 
 /// The tallest an image in a note is drawn: a phone's screenshot narrows instead, and a longer
 /// one shows its top (`long_picture`).
@@ -665,13 +666,13 @@ fn placeholder(
 ) -> AnyElement {
     let theme = cx.theme();
     let (icon, headline) = match problem {
-        Problem::Loading => (crate::assets::Lucide::Image, "Loading image…"),
-        Problem::Missing => (crate::assets::Lucide::ImageOff, "Image not found"),
+        Problem::Loading => (crate::assets::Lucide::Image, t!("note-image-loading")),
+        Problem::Missing => (crate::assets::Lucide::ImageOff, t!("answer-image-missing")),
         Problem::Unreadable => (
             crate::assets::Lucide::ImageOff,
-            "Can't show this image here",
+            t!("answer-image-unreadable"),
         ),
-        Problem::Unreachable => (crate::assets::Lucide::ImageOff, "Couldn't load this image"),
+        Problem::Unreachable => (crate::assets::Lucide::ImageOff, t!("note-image-not-loaded")),
     };
     let name = if alt.trim().is_empty() {
         label(source)
@@ -827,7 +828,7 @@ fn file_tile(i: usize, file: &trek_core::notes::FileRef, dir: &Path, cx: &App) -
                         div()
                             .text_size(px(text::BODY))
                             .text_color(theme.foreground.opacity(0.8))
-                            .child("File not found"),
+                            .child(t!("note-file-missing")),
                     )
                     .child(
                         div()

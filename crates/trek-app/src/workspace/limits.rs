@@ -9,11 +9,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use trek_agents::{AgentStatus, LimitScope, UsageLimit};
-use trek_core::google::Driver;
+use trek_core::google::{self, Driver};
 use trek_core::limit::{Pause, Queued};
 use trek_core::settings::OnUsageLimit;
 use trek_core::store::{Item, Thread, now_ms};
 use trek_core::{AgentId, RunState};
+use trek_i18n::{Said, said, t};
 
 /// Wall-clock time (unix ms) for usage limits. Tests run on a clock of their own.
 #[derive(Clone)]
@@ -228,17 +229,17 @@ impl Workspace {
         };
         pause.resume |= !pause.queued.is_empty();
         let notice = match pause.resets_at {
-            Some(at) if pause.resume => format!(
-                "Paused until {}: {}",
-                crate::time::reset_clock(at, now),
-                thread.title
+            Some(at) if pause.resume => said!(
+                "limit-paused-until",
+                time = crate::time::reset_clock(at, now),
+                title = &thread.title
             ),
-            Some(at) => format!(
-                "Usage limit reached, resets {}: {}",
-                crate::time::reset_clock(at, now),
-                thread.title
+            Some(at) => said!(
+                "limit-reached-resets",
+                time = crate::time::reset_clock(at, now),
+                title = &thread.title
             ),
-            None => format!("Usage limit reached: {}", thread.title),
+            None => said!("limit-reached", title = &thread.title),
         };
         let unknown = pause.resets_at.is_none();
         self.mutate_thread(id, cx, |t| {
@@ -273,7 +274,11 @@ impl Workspace {
         {
             self.continue_on_account(id, next.id, cx);
             cx.emit(WorkspaceEvent::Attention {
-                message: format!("Continued on {}: {}", next.label, thread.title),
+                message: said!(
+                    "limit-continued",
+                    account = next.label,
+                    title = &thread.title
+                ),
                 thread: id.to_string(),
                 button: None,
             });
@@ -407,17 +412,15 @@ impl Workspace {
         }
         let reset = w.resets_at.map(|at| crate::time::reset_clock(at, now));
         let prompt = trek_core::limit::wrap_up_prompt(&w.scope, w.percent, reset.as_deref());
-        let note = match &reset {
-            Some(at) => format!(
-                "{} {}% used (resets {at}): asked the agent to wrap up",
-                w.scope.label(),
-                w.percent.floor() as u32
+        let (limit, percent) = (w.scope.said(), w.percent.floor() as u32);
+        let note = match reset {
+            Some(at) => said!(
+                "notice-wrap-up-resets",
+                limit = limit,
+                percent = percent,
+                at = at
             ),
-            None => format!(
-                "{} {}% used: asked the agent to wrap up",
-                w.scope.label(),
-                w.percent.floor() as u32
-            ),
+            None => said!("notice-wrap-up", limit = limit, percent = percent),
         };
         live.wrap_up = Some(w);
         live.streaming = None;
@@ -717,7 +720,7 @@ impl Workspace {
     pub fn resume_at_reset(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(why) = self.schedule_refusal(id) {
             cx.emit(WorkspaceEvent::Toast {
-                message: why,
+                message: why.shown().into_owned(),
                 undo: None,
             });
             return;
@@ -735,9 +738,10 @@ impl Workspace {
     }
 
     /// Why no schedule may run `id` (`trek_core::google`): `None` when one may.
-    fn schedule_refusal(&self, id: &str) -> Option<String> {
+    fn schedule_refusal(&self, id: &str) -> Option<Said> {
         let t = self.thread(id)?;
-        trek_core::google::check(&t.agent, t.cwd.as_deref(), Driver::Schedule).err()
+        google::personal(&t.agent, t.cwd.as_deref())
+            .then(|| google::refusal(&t.agent.display_name(), Driver::Schedule))
     }
 
     /// Call the scheduled resume off. What was queued for it goes back to the composer (what
@@ -792,14 +796,14 @@ impl Workspace {
         let Some(at) = self.pause(id).and_then(|p| p.resets_at) else {
             return;
         };
-        let label = crate::time::reset_clock(at, self.now());
+        let time = crate::time::reset_clock(at, self.now());
         self.mutate_thread(id, cx, |t| {
             t.snoozed_until = Some(at);
             t.settled_at = None;
             t.branch = None;
         });
         cx.emit(WorkspaceEvent::Toast {
-            message: format!("Snoozed until {label}"),
+            message: t!("limit-snoozed", time = time.shown()),
             undo: None,
         });
     }
@@ -1028,7 +1032,7 @@ impl Workspace {
                 .is_some_and(|t| t.side_of.is_none() && t.parent_id.is_none())
         {
             cx.emit(WorkspaceEvent::Attention {
-                message: format!("Resumed: {title}"),
+                message: said!("limit-resumed", title = title),
                 thread: id.to_string(),
                 button: None,
             });
@@ -1075,14 +1079,7 @@ impl Workspace {
             .count();
         if overdue > 0 {
             self.resumes_from = now + LAUNCH_DELAY_MS;
-            let message = if overdue == 1 {
-                "A usage limit reset while Trek was closed: its thread resumes in a moment."
-                    .to_string()
-            } else {
-                format!(
-                    "Usage limits reset while Trek was closed: {overdue} threads resume in a moment."
-                )
-            };
+            let message = t!("limit-overdue", count = overdue);
             // Spawned so it lands after the window has subscribed to workspace events.
             cx.spawn(async move |this, cx| {
                 let _ = this.update(cx, |_, cx| {

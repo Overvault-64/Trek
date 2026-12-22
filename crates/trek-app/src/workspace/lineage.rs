@@ -29,6 +29,7 @@ use trek_core::orchestrate::{self as orch, Outcome, Report};
 use trek_core::queue::{Queued, Sender};
 use trek_core::store::{Item, Thread, now_ms};
 use trek_core::{RunState, ThreadSource};
+use trek_i18n::t;
 
 /// Whether an agent started `t` (`start_thread`), or it took over another thread's work (`handoff`).
 pub fn agent_started(t: &Thread) -> bool {
@@ -69,13 +70,13 @@ impl ThreadState {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            ThreadState::Working => "Working",
-            ThreadState::NeedsApproval => "Needs your approval",
-            ThreadState::Paused => "Paused at a usage limit",
-            ThreadState::Finished => "Finished",
-            ThreadState::Failed => "Failed",
+            ThreadState::Working => t!("mark-working"),
+            ThreadState::NeedsApproval => t!("task-needs-you"),
+            ThreadState::Paused => t!("thread-paused-at-limit"),
+            ThreadState::Finished => t!("thread-finished"),
+            ThreadState::Failed => t!("mark-failed"),
         }
     }
 }
@@ -626,7 +627,7 @@ impl Workspace {
             }
         } else {
             cx.emit(WorkspaceEvent::Toast {
-                message: format!("Handed off to a new thread · {title}"),
+                message: t!("handed-off", title = title),
                 undo: Some(UndoAction::OpenThread(id.clone())),
             });
         }
@@ -778,7 +779,7 @@ impl Workspace {
             "title": t.title,
             "status": state.key(),
             "model": self.model_label(t),
-            (if ended { "ended" } else { "since" }): trek_time::relative(t.updated_at),
+            (if ended { "ended" } else { "since" }): trek_time::since(t.updated_at).said().as_str(),
         })
     }
 
@@ -1211,7 +1212,7 @@ impl Workspace {
                     .and_then(|l| l.permissions.first())
                     .map(|p| {
                         if p.detail.is_empty() {
-                            p.title.clone()
+                            p.title.to_string()
                         } else {
                             format!("{}: {}", p.title, p.detail)
                         }

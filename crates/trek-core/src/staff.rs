@@ -54,18 +54,6 @@ impl Outward {
         Outward::Calendar,
     ];
 
-    /// What it does, for the card's title ("Maple wants to send something").
-    pub fn doing(self) -> &'static str {
-        match self {
-            Outward::Send => "send something another person gets",
-            Outward::Submit => "submit or make something final",
-            Outward::Delete => "delete something",
-            Outward::Spend => "spend money",
-            Outward::Share => "change who can see or do things",
-            Outward::Calendar => "change your calendar",
-        }
-    }
-
     /// One word, for lists ("Sends, submits, deletes…").
     pub fn label(self) -> &'static str {
         match self {

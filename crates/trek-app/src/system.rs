@@ -148,7 +148,7 @@ fn sync(workspace: &Entity<Workspace>, applied: &mut Applied, cx: &mut App) {
     let main = ws.main_window;
 
     if awake != applied.awake.is_some() {
-        applied.awake = awake.then(|| cx.prevent_idle_sleep("Agents are working in Trek"));
+        applied.awake = awake.then(|| cx.prevent_idle_sleep(&trek_i18n::t!("keep-awake-reason")));
         tracing::debug!("keep awake: {awake}");
     }
     // A taskbar badge sits on a window's button, so a window opened after the count rose (or
@@ -193,6 +193,7 @@ fn sync(workspace: &Entity<Workspace>, applied: &mut Applied, cx: &mut App) {
         applied.language = Some(language);
         if changed {
             cx.set_menus(crate::menus());
+            crate::tray::relabel(workspace, cx);
             cx.refresh_windows();
         }
     }

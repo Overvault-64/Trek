@@ -7,7 +7,7 @@ use super::is_trek_command;
 use crate::composer::{
     consult_split, consultant, default_model, find_model, model_name, restate_command, same_model,
 };
-use crate::workspace::{BUILTIN_COMMANDS, Scope, Workspace};
+use crate::workspace::{Scope, Workspace, builtin_about};
 use trek_core::orchestrate::{Consult, Style};
 use trek_core::store::Thread;
 use trek_core::{AgentId, Effort};
@@ -159,7 +159,7 @@ impl Workspace {
                 )));
             };
             if let Some(why) = crate::composer::consult_refusal(&agent) {
-                return Err(tr::HostError::bad_request(why));
+                return Err(tr::HostError::bad_request(why.as_str()));
             }
             consult.consultants.push(consultant(agent, &model, effort));
         }
@@ -188,7 +188,7 @@ impl Workspace {
             consult.judge =
                 trek_core::orchestrate::pick_judge((agent, &main), &consult.consultants, &options);
             if let Some(why) = trek_core::orchestrate::arena_problem(&consult) {
-                return Err(tr::HostError::bad_request(format!("{why}.")));
+                return Err(tr::HostError::bad_request(why.as_str()));
             }
         }
         if consult.consultants.is_empty() {
@@ -214,19 +214,21 @@ impl Workspace {
         let t = self
             .thread(id)
             .ok_or_else(|| tr::HostError::not_found("No such thread"))?;
-        let trek: Vec<&str> = BUILTIN_COMMANDS.iter().map(|(n, _)| *n).collect();
         Ok(self
             .slash_commands(&Scope::Thread(id.to_string()), &t.agent)
             .into_iter()
-            .map(|c| tr::CommandInfo {
-                trek: trek.contains(&c.name.as_str()),
-                kind: match c.kind {
-                    trek_agents::CommandKind::Command => tr::CommandKind::Command,
-                    trek_agents::CommandKind::Skill => tr::CommandKind::Skill,
-                    trek_agents::CommandKind::Agent => tr::CommandKind::Agent,
-                },
-                name: c.name,
-                description: c.description,
+            .map(|c| {
+                let about = builtin_about(&c.name);
+                tr::CommandInfo {
+                    trek: about.is_some(),
+                    kind: match c.kind {
+                        trek_agents::CommandKind::Command => tr::CommandKind::Command,
+                        trek_agents::CommandKind::Skill => tr::CommandKind::Skill,
+                        trek_agents::CommandKind::Agent => tr::CommandKind::Agent,
+                    },
+                    name: c.name,
+                    description: about.map_or(c.description, String::from),
+                }
             })
             .collect())
     }

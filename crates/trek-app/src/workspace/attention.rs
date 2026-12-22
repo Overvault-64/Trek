@@ -7,14 +7,7 @@ use std::collections::HashSet;
 use trek_agents::Prompt;
 use trek_core::RunState;
 use trek_core::store::{Item, Section, Thread, now_ms};
-
-/// What the jump key says when there's nowhere to go.
-const NOTHING_NEEDS_YOU: &str = "Nothing needs you.";
-const ONLY_THIS_ONE: &str = "Only this thread needs you.";
-/// What the key back to the last prompt says when it can't go anywhere.
-const NO_PROMPT_YET: &str = "No prompt sent since Trek opened.";
-const PROMPT_THREAD_GONE: &str = "The thread you last sent a prompt to is gone.";
-const ALREADY_THERE: &str = "You last sent a prompt here.";
+use trek_i18n::{Said, said, t};
 
 /// Long enough for any row and most banners; the rest of a long command is on the transcript's card.
 const MOST_WORDS: usize = 120;
@@ -23,20 +16,20 @@ const MOST_WORDS: usize = 120;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
     /// An approval, in words ("run cargo test", "create an empty file").
-    Approval(String),
+    Approval(Said),
     /// A question, as the agent put it.
-    Question(String),
+    Question(Said),
     Plan,
     /// A sub-agent of its own waits on an approval (sub-agents have no rows of their own).
     SubAgent,
     /// It waits on the user, as a machine's row put it; none: what for isn't known here.
-    Waiting(Option<String>),
+    Waiting(Option<Said>),
     /// Its turn failed; the error, when its transcript is at hand.
-    Failed(Option<String>),
+    Failed(Option<Said>),
     /// Trek closed in the middle of its turn, or while it waited on a card.
     CutShort,
     /// Its pull request has failing checks, in words (`pr_checks`).
-    Checks(String),
+    Checks(Said),
     /// Its turn is over and the user hasn't looked.
     Finished,
     /// The network stopped its turn, and Trek waits for the connection to send it again
@@ -46,50 +39,65 @@ pub enum Why {
 
 impl Why {
     /// What a thread that's asking for something is asking for.
-    pub fn asking(title: &str, detail: &str, prompt: Option<&Prompt>) -> Why {
+    pub fn asking(title: impl Into<Said>, detail: &str, prompt: Option<&Prompt>) -> Why {
         match prompt {
             Some(Prompt::Questions(questions)) => Why::Question(
                 questions
                     .first()
-                    .map(|q| clip(one_line(&q.question)))
+                    .map(|q| clip(one_line(&q.question)).into())
                     .unwrap_or_default(),
             ),
             Some(Prompt::Plan(_)) => Why::Plan,
             // The name alone, after "Waiting:": this can reach a banner and the phone, and a row
             // has room for little more.
-            Some(Prompt::Secret { name, .. }) => Why::Question(clip(name)),
+            Some(Prompt::Secret { name, .. }) => Why::Question(clip(name).into()),
             // Who asks, and before what: the server's own words wait for the card.
-            Some(Prompt::Server(form)) => Why::Question(clip(&form.title())),
+            Some(Prompt::Server(form)) => Why::Question(clipped(form.title())),
             None => Why::Approval(approval_words(title, detail)),
         }
     }
 
     pub(crate) fn of_request(request: &PendingPermission) -> Why {
-        Why::asking(&request.title, &request.detail, request.prompt.as_ref())
+        Why::asking(
+            request.title.clone(),
+            &request.detail,
+            request.prompt.as_ref(),
+        )
+    }
+
+    /// What it asks the user ("run cargo test?"), when that's known.
+    pub fn asks(&self) -> Option<Said> {
+        Some(match self {
+            Why::Approval(what) if what.ends_with('?') => what.clone(),
+            Why::Approval(what) => said!("waiting-approval", what = what),
+            Why::Question(question) if question.is_empty() => said!("waiting-question"),
+            Why::Question(question) => question.clone(),
+            Why::Plan => said!("waiting-plan"),
+            Why::Waiting(Some(what)) => what.clone(),
+            _ => return None,
+        })
     }
 
     /// What a row says, and (with the thread's name, `alert`) what the banner said.
-    pub fn words(&self) -> String {
+    pub fn words(&self) -> Said {
+        if let Some(what) = self.asks() {
+            return said!("waiting-for", what = what);
+        }
         match self {
-            Why::Approval(what) => format!("Waiting: {}?", what.trim_end_matches('?')),
-            Why::Question(question) if question.is_empty() => "Waiting: a question for you".into(),
-            Why::Question(question) => format!("Waiting: {question}"),
-            Why::Plan => "Waiting: a plan to review".into(),
-            Why::SubAgent => "Sub-agent needs you".into(),
-            Why::Waiting(Some(what)) => format!("Waiting: {what}"),
-            Why::Waiting(None) => "Needs you".into(),
-            Why::Failed(Some(error)) => format!("Failed: {error}"),
-            Why::Failed(None) => "Failed".into(),
-            Why::CutShort => "Cut short when Trek closed".into(),
+            Why::SubAgent => said!("waiting-sub-agent"),
+            Why::Failed(Some(error)) => said!("waiting-failed", error = error),
+            Why::Failed(None) => said!("mark-failed"),
+            Why::CutShort => said!("waiting-cut-short"),
             Why::Checks(words) => words.clone(),
-            Why::Finished => "Finished".into(),
-            Why::Offline => trek_core::recover::OFFLINE_TITLE.into(),
+            Why::Finished => said!("thread-finished"),
+            Why::Offline => said!("composer-offline"),
+            _ => said!("mark-needs-you"),
         }
     }
 
     /// The banner for a thread that just started waiting: the row's words, then which thread.
-    pub fn alert(&self, title: &str) -> String {
-        format!("{} · {title}", self.words())
+    pub fn alert(&self, title: &str) -> Said {
+        self.words().and(" · ", title)
     }
 
     /// It can't go on without the user, or it failed. What the Dock badge counts; what's merely
@@ -113,35 +121,85 @@ impl Why {
 /// An approval in a few plain words, to follow "Waiting:": "run cargo test", "edit main.rs". The
 /// agents give a tool's name and what it would act on (`tool_title` and its like), or their own
 /// words for the call when they have them (Claude Code does for a command), which read best.
-pub fn approval_words(title: &str, detail: &str) -> String {
-    let title = title.trim();
+pub fn approval_words(title: impl Into<Said>, detail: &str) -> Said {
+    let title = title.into();
     let detail = one_line(detail);
     if detail.is_empty() {
-        return clip(tool_words(title));
+        return tool_words(title);
     }
     let said = is_sentence(detail);
-    clip(match title {
-        "Run command" if said => lower_first(detail),
-        "Run command" => format!("run {}", without_cd(detail)),
-        "Read" | "Edit" | "Write" if said && !detail.contains(['/', '\\']) => lower_first(detail),
-        "Read" | "Edit" | "Write" => format!("{} {}", title.to_lowercase(), files_in(detail)),
-        "Search" | "Fetch" | "List files" => format!("{} {detail}", title.to_lowercase()),
-        "Search the web" => format!("search the web for {detail}"),
-        "Network access" => format!("network access to {detail}"),
-        "" => detail.to_string(),
+    match title.trim() {
+        "Run command" if said => clip(lower_first(detail)).into(),
+        "Run command" => cut_to_fit(without_cd(detail), |c| said!("asks-run", command = c)),
+        "Read" | "Edit" | "Write" if said && !detail.contains(['/', '\\']) => {
+            clip(lower_first(detail)).into()
+        }
+        action @ ("Read" | "Edit" | "Write") => {
+            let mut files = detail.split(", ");
+            let first = files.next().unwrap_or(detail);
+            let name = first
+                .rsplit(['/', '\\'])
+                .find(|p| !p.is_empty())
+                .unwrap_or(first);
+            let more = files.count();
+            cut_to_fit(name, |name| {
+                said!(
+                    "asks-file",
+                    action = action.to_lowercase(),
+                    files = match more {
+                        0 => Said::from(name),
+                        more => said!("asks-files-more", file = name, count = more),
+                    }
+                )
+            })
+        }
+        "Search" => cut_to_fit(detail, |d| said!("asks-search", query = d)),
+        "Fetch" => cut_to_fit(detail, |d| said!("asks-fetch", url = d)),
+        "List files" => cut_to_fit(detail, |d| said!("asks-list", pattern = d)),
+        "Search the web" => cut_to_fit(detail, |d| said!("asks-web", query = d)),
+        "Network access" => cut_to_fit(detail, |d| said!("asks-network", host = d)),
+        "" => clip(detail).into(),
         // Anything else names itself; its detail is whatever the tool took (JSON, often).
         _ => tool_words(title),
-    })
+    }
 }
 
 /// A tool's name as words: an MCP tool without its server's prefix, anything else as it reads.
-fn tool_words(title: &str) -> String {
-    match title.rsplit_once("__") {
-        Some((_, tool)) if title.starts_with("mcp__") => format!("use {tool}"),
+fn tool_words(title: Said) -> Said {
+    let name = title.trim();
+    match name.rsplit_once("__") {
+        Some((_, tool)) if name.starts_with("mcp__") => {
+            cut_to_fit(tool, |tool| said!("asks-tool", tool = tool))
+        }
         // It opens with a name: whose wish it is ("Muse wants to start this thread").
-        _ if title.contains(" wants to ") => title.to_string(),
-        _ => lower_first(title),
+        _ if name.contains(" wants to ") => clipped(title),
+        _ => match name {
+            "Run command" => said!("asks-unnamed", action = "run"),
+            "Grant permissions" => said!("asks-unnamed", action = "permissions"),
+            "Read" | "Edit" | "Write" => said!("asks-unnamed", action = name.to_lowercase()),
+            // Its English opens mid-sentence; what the message is given stays as it is.
+            _ => {
+                let mut opening = true;
+                clipped(title.rewritten(|text| match std::mem::take(&mut opening) {
+                    true => lower_first(text.trim()),
+                    false => text.to_string(),
+                }))
+            }
+        },
     }
+}
+
+/// What `say` makes of `text`, cut so the whole fits a row.
+fn cut_to_fit(text: &str, say: impl Fn(&str) -> Said) -> Said {
+    let said = say(text);
+    let over = said.chars().count().saturating_sub(MOST_WORDS);
+    if over == 0 {
+        return said;
+    }
+    let kept: String = (text.chars())
+        .take(text.chars().count().saturating_sub(over))
+        .collect();
+    say(&format!("{}…", kept.trim_end()))
 }
 
 /// `text` to go mid-sentence. Left as it is when it opens with an acronym ("URL…").
@@ -174,20 +232,6 @@ pub(super) fn without_cd(command: &str) -> &str {
         .map_or(command, |(_, rest)| rest.trim_start())
 }
 
-/// The file an edit is about, by name ("main.rs"); several as the first and how many more.
-fn files_in(detail: &str) -> String {
-    let mut files = detail.split(", ");
-    let first = files.next().unwrap_or(detail);
-    let name = first
-        .rsplit(['/', '\\'])
-        .find(|p| !p.is_empty())
-        .unwrap_or(first);
-    match files.count() {
-        0 => name.to_string(),
-        more => format!("{name} and {more} more"),
-    }
-}
-
 fn one_line(text: &str) -> &str {
     text.lines()
         .map(str::trim)
@@ -200,6 +244,15 @@ fn clip(text: impl Into<String>) -> String {
     match text.char_indices().nth(MOST_WORDS) {
         Some((at, _)) => format!("{}…", text[..at].trim_end()),
         None => text,
+    }
+}
+
+/// `text` as it is when it fits a row on one line, else the start of its English.
+fn clipped(text: Said) -> Said {
+    if text.trim().contains('\n') || text.chars().count() > MOST_WORDS {
+        clip(one_line(&text)).into()
+    } else {
+        text
     }
 }
 
@@ -270,7 +323,8 @@ impl Workspace {
                 self.interrupted_offer(&t.id)
                     .and_then(|o| o.turn.asked.as_deref())
                     .map(one_line)
-                    .map(clip),
+                    .map(clip)
+                    .map(Said::from),
             ),
             Some(at) if *at == t.updated_at => Why::CutShort,
             _ => Why::Finished,
@@ -288,9 +342,9 @@ impl Workspace {
                 .is_some_and(|o| o.turn.waiting)
     }
 
-    fn last_error(&self, id: &str) -> Option<String> {
+    fn last_error(&self, id: &str) -> Option<Said> {
         self.live.get(id)?.items.iter().rev().find_map(|i| match i {
-            Item::Error { text } => Some(clip(one_line(text))).filter(|e| !e.is_empty()),
+            Item::Error { text } => Some(clipped(text.clone())).filter(|e| !e.is_empty()),
             _ => None,
         })
     }
@@ -307,7 +361,12 @@ impl Workspace {
             .filter(|m| m.reachable())
             .flat_map(|m| m.listed())
             .filter_map(|t| {
-                let said = || self.machines.needs_text(&t.id).map(one_line).map(clip);
+                let said = || {
+                    (self.machines.needs_text(&t.id))
+                        .map(one_line)
+                        .map(clip)
+                        .map(Said::from)
+                };
                 let why = match t.run_state {
                     RunState::NeedsYou => Why::Waiting(said()),
                     _ if sub_agents.contains(&t.id) => Why::SubAgent,
@@ -339,17 +398,17 @@ impl Workspace {
     /// The thread the jump key goes to from `from`: the one after it in `needing_you`, round to the
     /// first. A finished thread leaves the list as it's opened, so the next press carries on from
     /// where it was (`jumped_to`) rather than from the top. `Err`: what to say instead.
-    pub fn next_needing_you(&mut self, from: Option<&str>) -> Result<String, &'static str> {
+    pub fn next_needing_you(&mut self, from: Option<&str>) -> Result<String, String> {
         let list: Vec<String> = self
             .needing_you()
             .into_iter()
             .map(|(t, _)| t.id.clone())
             .collect();
         if list.is_empty() {
-            return Err(NOTHING_NEEDS_YOU);
+            return Err(t!("jump-nothing"));
         }
         let at = match from.and_then(|id| list.iter().position(|t| t == id)) {
-            Some(_) if list.len() == 1 => return Err(ONLY_THIS_ONE),
+            Some(_) if list.len() == 1 => return Err(t!("jump-only-this")),
             Some(at) => (at + 1) % list.len(),
             None => self
                 .jumped_to
@@ -376,13 +435,13 @@ impl Workspace {
 
     /// The thread the user last sent a prompt to, unless it's gone or `from` is it. `Err`: what to
     /// say instead.
-    pub fn last_prompt_thread(&self, from: Option<&str>) -> Result<String, &'static str> {
-        let id = self.last_prompt.as_deref().ok_or(NO_PROMPT_YET)?;
+    pub fn last_prompt_thread(&self, from: Option<&str>) -> Result<String, String> {
+        let id = (self.last_prompt.as_deref()).ok_or_else(|| t!("jump-no-prompt"))?;
         if self.thread(id).is_none_or(|t| t.archived_at.is_some()) {
-            return Err(PROMPT_THREAD_GONE);
+            return Err(t!("jump-prompt-gone"));
         }
         if from == Some(id) {
-            return Err(ALREADY_THERE);
+            return Err(t!("jump-already-there"));
         }
         Ok(id.to_string())
     }

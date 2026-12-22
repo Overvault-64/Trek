@@ -9,15 +9,22 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use trek_core::AgentId;
+use trek_i18n::t;
 
 const CARD_WIDTH: f32 = 400.;
 
 /// What's shared, as the card and Settings › Privacy say it.
-pub const SHARED: &str = "Anonymous usage counts (how often Trek opens, which agents and tools you use), crash and error reports, the app version, OS and architecture.";
+pub fn shared() -> String {
+    t!("privacy-shared")
+}
 /// What usage totals add, which have a yes of their own.
-pub const TOTALS: &str = "Each day's token counts and their cost at API prices, by agent and model; which of Trek's features you use; how many projects, threads and agents you have, and your theme.";
+pub fn totals() -> String {
+    t!("privacy-totals")
+}
 /// What never is.
-pub const NEVER: &str = "Prompts, code, file names, paths, transcripts, keys or account emails.";
+pub fn never() -> String {
+    t!("privacy-never")
+}
 
 /// Start telemetry for this run, once the workspace has read the settings. A send that
 /// finishes redraws the windows (Settings › Privacy shows what went).
@@ -185,7 +192,7 @@ fn asking() -> bool {
 }
 
 /// One of a card's two lines: a label over what it covers.
-fn card_line(label: &'static str, text: &'static str, cx: &App) -> Div {
+fn card_line(label: String, text: String, cx: &App) -> Div {
     v_flex()
         .gap(px(2.))
         .child(div().text_size(px(text::BODY)).font_medium().child(label))
@@ -220,23 +227,23 @@ pub fn open_totals_card(window: &mut Window, cx: &mut App) {
                                 div()
                                     .text_size(px(text::HEADING))
                                     .font_semibold()
-                                    .child("Share usage totals too?"),
+                                    .child(t!("privacy-totals-title")),
                             )
                             .child(
                                 div()
                                     .text_size(px(text::BODY))
                                     .line_height(relative(1.5))
                                     .text_color(muted)
-                                    .child("You already share anonymous usage data. Trek can now add totals that show how much it's used, and for what."),
+                                    .child(t!("privacy-totals-note")),
                             ),
                     )
-                    .child(card_line("Added with a yes", TOTALS, cx))
-                    .child(card_line("Never shared", NEVER, cx))
+                    .child(card_line(t!("privacy-totals-added"), totals(), cx))
+                    .child(card_line(t!("privacy-never-label"), never(), cx))
                     .child(
                         div()
                             .text_size(px(text::LABEL))
                             .text_color(muted)
-                            .child("Nothing from before today is sent. You can change this in Settings › Privacy."),
+                            .child(t!("privacy-totals-change")),
                     )
                     .child(
                         h_flex()
@@ -246,13 +253,13 @@ pub fn open_totals_card(window: &mut Window, cx: &mut App) {
                             .child(
                                 Button::new("totals-no")
                                     .outline()
-                                    .label("No")
+                                    .label(t!("server-no"))
                                     .on_click(|_, window, cx| answer_totals(false, window, cx)),
                             )
                             .child(
                                 Button::new("totals-yes")
                                     .primary()
-                                    .label("Yes")
+                                    .label(t!("server-yes"))
                                     .on_click(|_, window, cx| answer_totals(true, window, cx)),
                             ),
                     ),
@@ -271,18 +278,6 @@ fn answer_totals(yes: bool, window: &mut Window, cx: &mut App) {
 pub fn open_card(window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let muted = cx.theme().muted_foreground;
-        let line = |label: &'static str, text: &'static str| {
-            v_flex()
-                .gap(px(2.))
-                .child(div().text_size(px(text::BODY)).font_medium().child(label))
-                .child(
-                    div()
-                        .text_size(px(text::BODY))
-                        .line_height(relative(1.5))
-                        .text_color(muted)
-                        .child(text),
-                )
-        };
         dialog
             .w(px(CARD_WIDTH))
             .close_button(false)
@@ -300,24 +295,24 @@ pub fn open_card(window: &mut Window, cx: &mut App) {
                                 div()
                                     .text_size(px(text::HEADING))
                                     .font_semibold()
-                                    .child("Share anonymous usage data?"),
+                                    .child(t!("privacy-title")),
                             )
                             .child(
                                 div()
                                     .text_size(px(text::BODY))
                                     .line_height(relative(1.5))
                                     .text_color(muted)
-                                    .child("It shows what breaks and how many people use Trek."),
+                                    .child(t!("privacy-note")),
                             ),
                     )
-                    .child(line("Shared", SHARED))
-                    .child(line("And usage totals", TOTALS))
-                    .child(line("Never shared", NEVER))
+                    .child(card_line(t!("privacy-shared-label"), shared(), cx))
+                    .child(card_line(t!("privacy-totals-label"), totals(), cx))
+                    .child(card_line(t!("privacy-never-label"), never(), cx))
                     .child(
                         div()
                             .text_size(px(text::LABEL))
                             .text_color(muted)
-                            .child("You can change this in Settings › Privacy."),
+                            .child(t!("privacy-change")),
                     )
                     .child(
                         h_flex()
@@ -327,13 +322,13 @@ pub fn open_card(window: &mut Window, cx: &mut App) {
                             .child(
                                 Button::new("consent-no")
                                     .outline()
-                                    .label("No")
+                                    .label(t!("server-no"))
                                     .on_click(|_, window, cx| answer(false, window, cx)),
                             )
                             .child(
                                 Button::new("consent-yes")
                                     .primary()
-                                    .label("Yes")
+                                    .label(t!("server-yes"))
                                     .on_click(|_, window, cx| answer(true, window, cx)),
                             ),
                     ),
@@ -460,8 +455,7 @@ pub fn count_tool(tool: crate::workspace::PanelTool) {
 
 #[cfg(test)]
 mod tests {
-    // Not `super::*`: GPUI's `test` attribute would come with it.
-    use super::{NEVER, SHARED};
+    // Not `use super::*`: GPUI's `test` attribute would come with it.
 
     #[test]
     fn the_card_names_what_never_leaves() {
@@ -474,10 +468,10 @@ mod tests {
             "keys",
             "account emails",
         ] {
-            assert!(NEVER.contains(never), "{never}");
+            assert!(super::never().contains(never), "{never}");
         }
         for totals in ["token counts", "cost at API prices", "features"] {
-            assert!(super::TOTALS.contains(totals), "{totals}");
+            assert!(super::totals().contains(totals), "{totals}");
         }
         for shared in [
             "usage counts",
@@ -487,7 +481,7 @@ mod tests {
             "OS",
             "architecture",
         ] {
-            assert!(SHARED.contains(shared), "{shared}");
+            assert!(super::shared().contains(shared), "{shared}");
         }
     }
 }

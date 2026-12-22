@@ -136,7 +136,7 @@ pub fn card(sent: &tr::RemoteCard) -> Option<(String, String)> {
         resolving: sent.resolving,
         merging: sent.merging,
         branch_deleted: sent.branch_deleted,
-        step: sent.step.clone(),
+        step: sent.step.clone().into(),
         version: sent.version.clone(),
         channel: sent.channel.clone(),
         stages: sent
@@ -204,7 +204,7 @@ pub fn paper(item: &str, shown: &tr::PaperShown) -> Option<(String, String)> {
             .collect(),
         nodes: vec![],
         loading: shown.loading,
-        problem: shown.problem.clone(),
+        problem: shown.problem.clone().map(Into::into),
         created_ms: shown.created_ms,
     };
     Some((

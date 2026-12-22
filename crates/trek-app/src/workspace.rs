@@ -90,7 +90,6 @@ pub use node_setup::NodeSetup;
 pub use orchestrate::{TaskState, waiting_label};
 pub use sign_in::{SignedIn, offers_sign_in, without_hint};
 pub use turn_changes::{TurnRange, TurnSpans};
-pub use verification::ago;
 
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Task,
@@ -116,7 +115,7 @@ use trek_core::store::{
 };
 use trek_core::transcript::Transcript;
 use trek_core::{AgentId, Effort, HandHolding, RunState, ThreadSource};
-use trek_i18n::t;
+use trek_i18n::{Said, said, t};
 
 /// The project filter that keeps the threads without a project.
 pub const NO_PROJECT: &str = "";
@@ -339,9 +338,9 @@ impl Unready {
     /// What the menu says of an agent named `name`.
     pub fn says(self, name: &str) -> String {
         match self {
-            Unready::SignedOut => format!("{name} needs you to sign in."),
-            Unready::NotRunning => format!("{name} isn't running."),
-            Unready::NotInstalled => format!("{name} isn't installed."),
+            Unready::SignedOut => t!("unready-signed-out", name = name),
+            Unready::NotRunning => t!("unready-not-running", name = name),
+            Unready::NotInstalled => t!("unready-not-installed", name = name),
         }
     }
 }
@@ -364,8 +363,8 @@ pub struct Prefs {
 #[derive(Debug, Clone)]
 pub struct PendingPermission {
     pub request_id: String,
-    pub title: String,
-    pub detail: String,
+    pub title: Said,
+    pub detail: Said,
     /// A question or a plan, when the agent asked for more than yes/no.
     pub prompt: Option<trek_agents::Prompt>,
     /// Offered once its turn was over (Codex's plan): it outlives the session that offered it,
@@ -809,24 +808,24 @@ pub enum NoCheckpoint {
 
 impl NoCheckpoint {
     /// Why, for a tooltip.
-    pub fn short(&self) -> &'static str {
+    pub fn short(&self) -> String {
         match self {
-            NoCheckpoint::NotGit => "files aren't restored: not a git repository",
-            NoCheckpoint::Steered => "files aren't restored: sent mid-turn",
-            NoCheckpoint::Failed(_) => "files aren't restored: the checkpoint failed",
-            NoCheckpoint::Missing => "files aren't restored: no checkpoint",
-            NoCheckpoint::WorktreeMissing => "files aren't restored: the worktree is missing",
+            NoCheckpoint::NotGit => t!("files-not-git"),
+            NoCheckpoint::Steered => t!("files-steered"),
+            NoCheckpoint::Failed(_) => t!("files-checkpoint-failed"),
+            NoCheckpoint::Missing => t!("files-no-checkpoint"),
+            NoCheckpoint::WorktreeMissing => t!("files-worktree-missing"),
         }
     }
 
     /// Why, in full.
-    pub fn explain(&self) -> String {
+    pub fn explain(&self) -> Said {
         match self {
-            NoCheckpoint::NotGit => "This folder isn't a git repository, so Trek keeps no file checkpoints for it.".into(),
-            NoCheckpoint::Steered => "This message was sent while a turn was running, so it has no file checkpoint of its own; undo that turn to put the files back.".into(),
-            NoCheckpoint::Failed(why) => format!("Trek couldn't take a file checkpoint when this was sent ({why}), so the files stay as they are."),
-            NoCheckpoint::Missing => "There's no file checkpoint from before this message (it was sent before Trek kept them, outside Trek, or in a worktree since removed), so the files stay as they are.".into(),
-            NoCheckpoint::WorktreeMissing => "This thread's worktree is missing, so its files can't be restored now. To put them back too, recreate it from its branch first.".into(),
+            NoCheckpoint::NotGit => said!("checkpoint-not-git"),
+            NoCheckpoint::Steered => said!("checkpoint-steered"),
+            NoCheckpoint::Failed(why) => said!("checkpoint-failed", why = why),
+            NoCheckpoint::Missing => said!("checkpoint-missing"),
+            NoCheckpoint::WorktreeMissing => said!("checkpoint-worktree-missing"),
         }
     }
 
@@ -879,32 +878,31 @@ pub const SAVE_WARNING_EVERY: Duration = Duration::from_secs(120);
 /// What the user is told when Trek couldn't save, from what went wrong (`error`).
 pub fn save_failure_message(error: &str) -> String {
     let lower = error.to_lowercase();
-    let why = if lower.contains("disk is full")
+    if lower.contains("disk is full")
         || lower.contains("no space left")
         || lower.contains("os error 28")
         || lower.contains("os error 112")
     {
-        "the disk is full. Free some space and Trek saves again as you go".to_string()
+        t!("save-failed-full")
     } else if lower.contains("readonly")
         || lower.contains("read-only")
         || lower.contains("permission denied")
     {
-        format!(
-            "it can't write to its data folder ({}). Check that the folder is yours and not read-only",
-            trek_core::paths::tildify(&trek_core::paths::data_dir())
+        t!(
+            "save-failed-read-only",
+            folder = trek_core::paths::tildify(&trek_core::paths::data_dir())
         )
     } else {
         let first = error.lines().next().unwrap_or(error).trim();
-        format!("{first}. Until it can, what changes now may be gone after a restart")
-    };
-    format!("Trek couldn't save your work: {why}.")
+        t!("save-failed", why = first)
+    }
 }
 
 /// What a turn says when the folder its thread works in isn't there.
-pub fn folder_gone_message(folder: &std::path::Path) -> String {
-    format!(
-        "The folder this thread works in isn't there any more: {}. If it was moved or renamed, put it back and send again, or start a new thread in the folder where it is now.",
-        trek_core::paths::tildify(folder)
+fn folder_gone_message(folder: &std::path::Path) -> Said {
+    said!(
+        "error-folder-gone",
+        folder = trek_core::paths::tildify(folder)
     )
 }
 
@@ -932,9 +930,6 @@ pub enum ForkAt {
 pub const CHECKPOINT_WAIT: Duration = Duration::from_millis(100);
 
 pub use crate::idle_sessions::IDLE_SESSION;
-
-/// Said under calls an earlier run left going in the background when Trek quit.
-pub const ORPHANS_ENDED: &str = "Work left running in the background stopped when Trek closed";
 
 /// A task the agent left running in the background, as a thread keeps it.
 #[derive(Debug, Clone, PartialEq)]
@@ -1497,9 +1492,10 @@ impl LiveThread {
             .collect();
         let notice = match work[..] {
             [] => None,
-            [one] => Some(format!(
-                "{} stopped with the session",
-                one.lines()
+            [one] => Some(said!(
+                "notice-task-stopped",
+                task = one
+                    .lines()
                     .next()
                     .unwrap_or_default()
                     .trim()
@@ -1507,10 +1503,7 @@ impl LiveThread {
                     .take(80)
                     .collect::<String>()
             )),
-            _ => Some(format!(
-                "{} background tasks stopped with the session",
-                work.len()
-            )),
+            _ => Some(said!("notice-tasks-stopped", count = work.len())),
         };
         let out: Vec<String> = self
             .background_agents()
@@ -1559,7 +1552,7 @@ impl LiveThread {
         }
         if ended {
             self.items.push(Item::Notice {
-                text: ORPHANS_ENDED.into(),
+                text: said!("notice-orphans-ended"),
             });
             self.revision += 1;
         }
@@ -1948,13 +1941,20 @@ pub enum MakeThreadError {
     Create(String),
 }
 
+impl MakeThreadError {
+    pub fn said(&self) -> Said {
+        match self {
+            MakeThreadError::Folder(e) => said!("thread-folder-not-made", error = e),
+            MakeThreadError::Worktree(e) => said!("thread-worktree-not-started", error = e),
+            MakeThreadError::Create(e) => said!("thread-not-created", error = e),
+        }
+    }
+}
+
+/// In English, for an agent or a phone: `said` has the user's language.
 impl std::fmt::Display for MakeThreadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            MakeThreadError::Folder(e) => write!(f, "Couldn't make a folder for the thread: {e}"),
-            MakeThreadError::Worktree(e) => write!(f, "Couldn't start a worktree: {e}"),
-            MakeThreadError::Create(e) => write!(f, "Couldn't create thread: {e}"),
-        }
+        f.write_str(self.said().as_str())
     }
 }
 
@@ -2010,9 +2010,10 @@ pub enum WorkspaceEvent {
     /// A thread needs the user or finished: an in-app toast when it's off screen, plus a system
     /// banner / sound per the notification settings.
     Attention {
-        message: String,
+        /// A phone is sent its English.
+        message: Said,
         thread: String,
-        button: Option<&'static str>,
+        button: Option<String>,
     },
     FocusComposer,
     /// The editor's AI side bar takes the keys (a chat tab switched or opened, the editor shown).
@@ -2312,7 +2313,7 @@ pub fn read_git_info(cwd: &std::path::Path) -> GitInfo {
 
 /// What git said went wrong, for a toast: its `error:`/`fatal:` line without the prefix, with the
 /// files it names (local changes a checkout would overwrite), else `fallback`.
-pub fn git_error(stderr: &str, fallback: &str) -> String {
+pub fn git_error(stderr: &str, fallback: &str) -> Said {
     let lines: Vec<&str> = stderr.lines().collect();
     let Some(at) = lines
         .iter()
@@ -2325,18 +2326,19 @@ pub fn git_error(stderr: &str, fallback: &str) -> String {
             .filter(|l| !l.trim().is_empty())
             .unwrap_or(fallback)
             .trim()
-            .to_string();
+            .into();
     };
     let head = lines[at]
         .split_once(':')
         .map_or(lines[at], |(_, rest)| rest)
         .trim();
-    let mut msg: String = head
+    let line: String = head
         .chars()
         .take(1)
         .flat_map(char::to_uppercase)
         .chain(head.chars().skip(1))
         .collect();
+    let mut msg = Said::from(&line);
     let files: Vec<&str> = lines[at + 1..]
         .iter()
         .take_while(|l| l.starts_with(char::is_whitespace))
@@ -2344,16 +2346,15 @@ pub fn git_error(stderr: &str, fallback: &str) -> String {
         .filter(|l| !l.is_empty())
         .collect();
     if !files.is_empty() {
-        let shown = files.iter().take(5).copied().collect::<Vec<_>>().join(", ");
-        let more = if files.len() > 5 {
-            format!(" and {} more", files.len() - 5)
-        } else {
-            String::new()
-        };
-        msg = format!("{} {shown}{more}.", msg.trim_end_matches(':'));
+        msg = said!(
+            "git-named-files",
+            what = line.trim_end_matches(':'),
+            files = files.iter().take(5).copied().collect::<Vec<_>>().join(", "),
+            more = files.len().saturating_sub(5)
+        );
     }
     if stderr.contains("commit your changes or stash them") {
-        msg.push_str(" Commit or stash them first.");
+        msg = msg.and(" ", said!("git-commit-first"));
     }
     msg
 }
@@ -2560,7 +2561,7 @@ pub struct Workspace {
     /// Grok's plan and quota are being read.
     pub grok_loading: bool,
     /// What each installed ACP agent reported (models, login state), keyed by `AgentId::key()`.
-    pub acp_info: HashMap<String, Result<AcpInfo, String>>,
+    pub acp_info: HashMap<String, Result<AcpInfo, Said>>,
     /// ACP agents currently performing an authentication flow.
     pub authenticating_agents: HashSet<String>,
     /// The ACP Registry and the agents being added from it (Settings › Agents › Add agent).
@@ -2811,12 +2812,14 @@ impl Workspace {
         cx.background_executor()
             .spawn(async { trek_core::procs::reap_stale() })
             .detach();
-        let mut launch_toasts: Vec<String> =
-            settings_problem.map(|p| p.message()).into_iter().collect();
+        let mut launch_toasts: Vec<String> = settings_problem
+            .map(|p| p.message().shown().into_owned())
+            .into_iter()
+            .collect();
         // The last run ended in an internal error: said once, with a way to report it.
         let crash = crate::logging::take_crash_note(&trek_core::paths::data_dir());
         if store.newer_schema().is_some() {
-            launch_toasts.push("This data folder was last used by a newer Trek. Threads it saved may show only in part here, and rewinding or editing them is off until you update.".into());
+            launch_toasts.push(t!("launch-newer-data"));
         }
         // Two Treks on one data folder would each write their own copy of the settings over the
         // other's: the one that came second leaves the file alone.
@@ -2824,7 +2827,7 @@ impl Workspace {
             settings
                 .guard
                 .block("another Trek is using this data folder");
-            launch_toasts.push("Another Trek is using this data folder. Settings and bots changed in this one aren't saved, and your bots run in the other.".into());
+            launch_toasts.push(t!("launch-another-trek"));
         }
         // Side chats an earlier run started from a draft can't be reopened: they go before any
         // opens. Their file checkpoints go in the background, with those of threads put away
@@ -2900,8 +2903,8 @@ impl Workspace {
             // Windows: trek-update couldn't swap the update in, and put this version back.
             if let Some(failure) = trek_core::update::take_install_failure() {
                 match relocate::failure_offer(&failure, windows) {
-                    Some(undo) => launch_actions.push((failure, undo)),
-                    None => launch_toasts.push(failure),
+                    Some(undo) => launch_actions.push((failure.shown().into_owned(), undo)),
+                    None => launch_toasts.push(failure.shown().into_owned()),
                 }
             }
             // A first launch has nothing new to show; one after an update shows what it brought
@@ -2941,10 +2944,7 @@ impl Workspace {
         if let Some(from) = after_update {
             tracing::info!("updated from {from} to {}", trek_core::VERSION);
             // Spawned so it lands after the window has subscribed to workspace events.
-            let message = format!(
-                "Trek updated to {} (from {from}). See what changed under What's new, at the bottom of the sidebar.",
-                trek_core::VERSION
-            );
+            let message = t!("launch-updated", version = trek_core::VERSION, from = from);
             cx.spawn(async move |this, cx| {
                 let _ = this.update(cx, |_, cx| {
                     cx.emit(WorkspaceEvent::Toast {
@@ -3452,12 +3452,12 @@ impl Workspace {
                     });
                 }
                 cx.emit(WorkspaceEvent::Toast {
-                    message: format!("“{}” is in the sidebar", t.title),
+                    message: t!("import-in-sidebar", title = t.title),
                     undo: None,
                 });
             }
             Err(e) => cx.emit(WorkspaceEvent::Failure {
-                message: format!("Couldn't show it: {e}"),
+                message: t!("import-not-shown", error = e.to_string()),
             }),
         }
         self.reload(cx);
@@ -3854,7 +3854,7 @@ impl Workspace {
             use trek_core::update::closed::task;
             let name = update_task_name();
             if want {
-                let mcp = mcp.ok_or_else(|| anyhow::anyhow!("trek-mcp isn't beside Trek"))?;
+                let mcp = mcp.ok_or_else(|| said!("update-error-no-mcp"))?;
                 task::register(name, &mcp)
             } else {
                 task::unregister(name)
@@ -3866,11 +3866,17 @@ impl Workspace {
                 let _ = this.update(cx, |ws, cx| {
                     ws.update_task = None;
                     cx.emit(WorkspaceEvent::Failure {
-                        message: format!(
-                            "Couldn't {} the update while Trek is closed: {e}",
-                            if want { "set up" } else { "stop" }
-                        )
-                        .into(),
+                        message: if want {
+                            t!(
+                                "update-closed-not-set-up",
+                                error = Said::of(e.as_ref()).shown()
+                            )
+                        } else {
+                            t!(
+                                "update-closed-not-stopped",
+                                error = Said::of(e.as_ref()).shown()
+                            )
+                        },
                     })
                 });
             }
@@ -4248,22 +4254,22 @@ impl Workspace {
 
     /// Why another branch can't be checked out in `cwd` right now, if it can't: an agent working
     /// anywhere in that checkout would have its files changed mid-turn.
-    pub fn switch_blocked(&self, cwd: &Path) -> Option<String> {
+    pub fn switch_blocked(&self, cwd: &Path) -> Option<Said> {
         if self
             .switching
             .contains(&trek_core::worktree::checkout_root(cwd))
         {
-            return Some("Switching branches…".into());
+            return Some(said!("branch-switching"));
         }
         self.working_in_checkout(cwd, "")
-            .map(|_| "A thread is working in this folder: switch once it's done.".to_string())
+            .map(|_| said!("branch-folder-busy"))
     }
 
     /// `git switch <branch>` in `cwd`: never under a working agent, one at a time per checkout.
     pub fn switch_branch(&mut self, cwd: PathBuf, branch: String, cx: &mut Context<Self>) {
         if let Some(why) = self.switch_blocked(&cwd) {
             cx.emit(WorkspaceEvent::Toast {
-                message: why,
+                message: why.shown().into_owned(),
                 undo: None,
             });
             return;
@@ -4291,8 +4297,10 @@ impl Workspace {
                     Ok(o) => cx.emit(WorkspaceEvent::Failure {
                         message: git_error(
                             &String::from_utf8_lossy(&o.stderr),
-                            "git switch failed",
-                        ),
+                            &t!("hub-git-failed", command = "git switch"),
+                        )
+                        .shown()
+                        .into_owned(),
                     }),
                     // No git here: how to get one, rather than "No such file or directory".
                     Err(e) => cx.emit(WorkspaceEvent::Failure {
@@ -4712,7 +4720,7 @@ impl Workspace {
         }
         if let Err(e) = self.store.rename_project(id, name) {
             cx.emit(WorkspaceEvent::Failure {
-                message: format!("Couldn't rename: {e}"),
+                message: t!("project-not-renamed", error = e.to_string()),
             });
         }
         self.reload(cx);
@@ -4763,7 +4771,7 @@ impl Workspace {
             self.navigate(Route::Draft { project: None }, cx);
         }
         cx.emit(WorkspaceEvent::Toast {
-            message: format!("Removed {} from Trek", project.name),
+            message: t!("project-removed", project = project.name),
             undo: None,
         });
     }
@@ -5056,7 +5064,7 @@ impl Workspace {
                 Ok((items, to_index)) => (items, to_index),
                 Err(e) => (
                     vec![Item::Error {
-                        text: format!("Couldn't load this thread: {e}"),
+                        text: said!("error-thread-not-loaded", why = e.to_string()),
                     }],
                     None,
                 ),
@@ -5215,7 +5223,7 @@ impl Workspace {
                         // session would otherwise be sent it, interrupted as it shows.
                         live.held.retain(|c| !matches!(c, Command::Prompt { .. }));
                         live.items.push(Item::Notice {
-                            text: "Interrupted".into(),
+                            text: trek_core::store::interrupted(),
                         });
                         live.revision += 1;
                         cut = true;
@@ -5552,7 +5560,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Open Folder".into()),
+            prompt: Some(t!("open-folder").into()),
         });
         let task = cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
@@ -5570,7 +5578,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Open File".into()),
+            prompt: Some(t!("open-file").into()),
         });
         let task = cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
@@ -5666,7 +5674,7 @@ impl Workspace {
                 self.save_settings(cx);
             }
             Err(e) => cx.emit(WorkspaceEvent::Failure {
-                message: format!("Couldn't use that image: {e}"),
+                message: t!("background-not-used", error = e.to_string()),
             }),
         }
     }
@@ -5676,7 +5684,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Use as Background".into()),
+            prompt: Some(t!("background-use").into()),
         });
         let task = cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
@@ -5835,15 +5843,13 @@ impl Workspace {
         if let trek_agents::KeyCheck::Refused(_) = found {
             let name = catalog::direct_provider(id).map_or(id, |p| p.name);
             cx.emit(WorkspaceEvent::Failure {
-                message: format!(
-                    "{name} says this key isn't valid. It's saved; paste another to replace it."
-                ),
+                message: t!("key-refused-toast", name = name),
             });
         }
         if let trek_agents::KeyCheck::NeedsWorkspace = found {
             self.anthropic_wants_workspace = true;
             cx.emit(WorkspaceEvent::Failure {
-                message: "This Anthropic key is for an organization. Paste its workspace ID (wrkspc_…) under the key in Settings › Models. The key itself is fine.".into(),
+                message: t!("key-needs-workspace-toast"),
             });
         }
         self.key_checks.insert(id.to_string(), Some(found));
@@ -5869,15 +5875,14 @@ impl Workspace {
         let bad = matches!(found, Some(KeyCheck::Refused(_)));
         Some((
             match found {
-                None => "Checking…".to_string(),
-                Some(KeyCheck::Works(0)) => "Works".to_string(),
-                Some(KeyCheck::Works(1)) => "Works · 1 model".to_string(),
-                Some(KeyCheck::Works(n)) => format!("Works · {n} models"),
-                Some(KeyCheck::Refused(_)) => format!("{name} says it isn't valid"),
+                None => t!("connections-checking"),
+                Some(KeyCheck::Works(0)) => t!("key-works"),
+                Some(KeyCheck::Works(n)) => t!("key-works-models", count = *n),
+                Some(KeyCheck::Refused(_)) => t!("key-refused", name = name),
                 Some(KeyCheck::NeedsWorkspace) => {
-                    "Needs a workspace ID. The key is valid.".to_string()
+                    t!("key-needs-workspace")
                 }
-                Some(KeyCheck::Unchecked(_)) => "Saved, not checked".to_string(),
+                Some(KeyCheck::Unchecked(_)) => t!("key-unchecked"),
             },
             bad,
         ))
@@ -6071,7 +6076,7 @@ impl Workspace {
     pub fn plan_unavailable(&self, agent: &AgentId) -> Option<String> {
         let reported = self.acp_info.get(&agent.key())?.as_ref().ok()?;
         (reported.plan == Some(false))
-            .then(|| format!("{} has no plan mode.", agent.display_name()))
+            .then(|| t!("plan-mode-missing", agent = agent.display_name()))
     }
 
     /// Agents the model menu can't offer, and why, so it can say so and point at Settings: signed
@@ -6126,7 +6131,7 @@ impl Workspace {
             if let Some(reply) = self.run_builtin_command(None, &text, cx) {
                 if !reply.is_empty() {
                     cx.emit(WorkspaceEvent::Toast {
-                        message: reply.replace("**", "").replace('`', ""),
+                        message: reply.shown().replace("**", "").replace('`', ""),
                         undo: None,
                     });
                 }
@@ -6195,7 +6200,7 @@ impl Workspace {
             }
             Err(e) => {
                 cx.emit(WorkspaceEvent::Toast {
-                    message: e.to_string(),
+                    message: e.said().shown().into_owned(),
                     undo: None,
                 });
                 // The message goes back to the composer (which let go of it as it was sent).
@@ -6514,7 +6519,7 @@ impl Workspace {
                 // A secret (a token, a password) goes to the agent and nowhere else.
                 live.items.push(if secret {
                     Item::Notice {
-                        text: "Private answer sent".into(),
+                        text: said!("notice-private-answer"),
                     }
                 } else {
                     Item::User {
@@ -7334,7 +7339,7 @@ impl Workspace {
         // to the composer instead, so the user can rethink them.
         let mut continue_queue = false;
         let mut muse_again = false;
-        let mut notify_text: Option<String> = None;
+        let mut notify_text: Option<Said> = None;
         // What the agent did to a simulator, for the Simulator tool.
         let mut sim: Vec<crate::panels::simulator::SimActivity> = vec![];
         // What a tool call says about the Mac's permissions: computer use started, or a protected
@@ -7863,8 +7868,8 @@ impl Workspace {
                         let after_turn = live.turn_started.is_none();
                         live.ask(PendingPermission {
                             request_id,
-                            title,
-                            detail,
+                            title: title.into(),
+                            detail: detail.into(),
                             prompt,
                             after_turn,
                             call,
@@ -7892,7 +7897,7 @@ impl Workspace {
                         // Asked to stop, an agent may put it its own way ("exit status 130"): the
                         // user stopped it, and nothing failed.
                         let error = error.map(|e| match asked_to_stop {
-                            true => "Interrupted".to_string(),
+                            true => trek_core::store::interrupted(),
                             false => e,
                         });
                         // Models that hide their reasoning leave empty "Thought" rows behind. Removing
@@ -7927,7 +7932,10 @@ impl Workspace {
                         }
                         if let Some(e) = &error {
                             // Paused at a usage limit isn't failed, but its time on the trail counts.
-                            stopped = Some((took, e != "Interrupted" && live.limit.is_none()));
+                            stopped = Some((
+                                took,
+                                e != trek_core::store::INTERRUPTED && live.limit.is_none(),
+                            ));
                         }
                         let wrap_up = live.wrap_up.take();
                         if let Some(h) = live.limit.take() {
@@ -7937,13 +7945,13 @@ impl Workspace {
                             continue_queue = false;
                         } else if let Some(e) = error {
                             live.resuming = None;
-                            if e != "Interrupted" {
+                            if e != trek_core::store::INTERRUPTED {
                                 live.items.push(Item::Error { text: e });
                                 run_state = Some(RunState::Failed);
                                 continue_queue = false;
                             } else {
                                 live.items.push(Item::Notice {
-                                    text: "Interrupted".into(),
+                                    text: trek_core::store::interrupted(),
                                 });
                                 run_state = Some(RunState::Idle);
                                 continue_queue = false;
@@ -8001,14 +8009,14 @@ impl Workspace {
                             } else if asked {
                                 live.turn_error = false;
                                 live.items.push(Item::Notice {
-                                    text: "Interrupted".into(),
+                                    text: trek_core::store::interrupted(),
                                 });
                                 run_state = Some(RunState::Idle);
                                 interrupted = true;
                             } else {
                                 if !std::mem::take(&mut live.turn_error) {
                                     live.items.push(Item::Error {
-                                        text: "The agent stopped unexpectedly.".into(),
+                                        text: said!("error-agent-stopped"),
                                     });
                                 }
                                 run_state.get_or_insert(RunState::Failed);
@@ -8032,7 +8040,7 @@ impl Workspace {
         // reason that passes (the network, a crash, the output limit) is taken up again
         // (`recover`): stopped, not failed, unless recovery gives up.
         let mut recovery: Option<recover::Plan> = None;
-        let mut stop_reason: Option<String> = None;
+        let mut stop_reason: Option<Said> = None;
         if let Some((took, failed)) = stopped {
             stop_reason = self
                 .live
@@ -8392,10 +8400,10 @@ impl Workspace {
                     // A thread an agent started (or handed off to) the user may not have seen
                     // start: it says so, with a way to it.
                     let message = match (failed, lineage::agent_started(t)) {
-                        (false, false) => format!("Finished: {}", t.title),
-                        (true, false) => format!("Failed: {}", t.title),
-                        (false, true) => format!("Thread completed · {}", t.title),
-                        (true, true) => format!("Thread failed · {}", t.title),
+                        (false, false) => said!("alert-finished", title = &t.title),
+                        (true, false) => said!("alert-failed", title = &t.title),
+                        (false, true) => said!("alert-thread-finished", title = &t.title),
+                        (true, true) => said!("alert-thread-failed", title = &t.title),
                     };
                     notify_text.get_or_insert(message);
                     if let Some(l) = self.live.get_mut(id).filter(|_| woke) {
@@ -8460,7 +8468,7 @@ impl Workspace {
             let button = self
                 .thread(id)
                 .filter(|t| lineage::agent_started(t))
-                .map(|_| "Open thread");
+                .map(|_| t!("toast-open-thread"));
             cx.emit(WorkspaceEvent::Attention {
                 message,
                 thread: id.to_string(),
@@ -8910,10 +8918,10 @@ impl Workspace {
                         let why = out
                             .and_then(|o| {
                                 let e = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                                (!e.is_empty()).then_some(e)
+                                (!e.is_empty()).then(|| Said::from(e))
                             })
-                            .unwrap_or_else(|| "couldn't merge".into());
-                        c.step = format!("Merge failed: {why}");
+                            .unwrap_or_else(|| said!("pr-merge-refused"));
+                        c.step = said!("pr-merge-failed").and(": ", why);
                         c.phase = crate::pr_card::Phase::Open;
                     }
                 });
@@ -8991,10 +8999,10 @@ impl Workspace {
                         let why = out
                             .and_then(|o| {
                                 let e = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                                (!e.is_empty()).then_some(e)
+                                (!e.is_empty()).then(|| Said::from(e))
                             })
-                            .unwrap_or_else(|| "gh isn't available".into());
-                        c.step = format!("Couldn't re-run: {why}");
+                            .unwrap_or_else(|| said!("pr-gh-unavailable"));
+                        c.step = said!("pr-rerun-failed", why = why);
                     }
                 });
                 if let Some(item) = live.items.id_at(ix) {
@@ -9347,7 +9355,7 @@ impl Workspace {
             }
             if secret {
                 live.items.push(Item::Notice {
-                    text: "Private answer sent".into(),
+                    text: said!("notice-private-answer"),
                 });
             }
         }
@@ -9393,7 +9401,10 @@ impl Workspace {
             };
             self.mutate_thread(id, cx, |t| t.run_state = state);
             if !taken {
-                cx.emit(WorkspaceEvent::Toast { message: "The agent's session had ended before it took the answer. Send a message to carry on.".into(), undo: None });
+                cx.emit(WorkspaceEvent::Toast {
+                    message: t!("answer-session-ended"),
+                    undo: None,
+                });
             }
         }
         cx.notify();
@@ -9424,10 +9435,7 @@ impl Workspace {
             .map(|t| t.agent.clone())
             .filter(|a| after_turn && self.agent_updating(&a.key()))
         {
-            let message = format!(
-                "{} is updating. Approve the plan once it's done.",
-                agent.display_name()
-            );
+            let message = t!("plan-agent-updating", agent = agent.display_name());
             cx.emit(WorkspaceEvent::Toast {
                 message,
                 undo: None,
@@ -9529,7 +9537,7 @@ impl Workspace {
             self.apply_events(
                 id,
                 vec![AgentEvent::TurnComplete {
-                    error: Some("Interrupted".into()),
+                    error: Some(trek_core::store::interrupted()),
                 }],
                 cx,
             );
@@ -9589,7 +9597,7 @@ impl Workspace {
             self.apply_events(
                 id,
                 vec![AgentEvent::TurnComplete {
-                    error: Some("Interrupted".into()),
+                    error: Some(trek_core::store::interrupted()),
                 }],
                 cx,
             );
@@ -9849,7 +9857,7 @@ impl Workspace {
                 live.revision += 1;
                 if first {
                     cx.emit(WorkspaceEvent::Failure {
-                        message: format!("Couldn't checkpoint the files: {e:#}"),
+                        message: t!("checkpoint-not-taken", error = format!("{:#}", e)),
                     });
                 }
             }
@@ -9877,7 +9885,7 @@ impl Workspace {
                     }
                 });
                 let failed = match &result {
-                    Err(e) => Some(format!("Couldn't restore the files: {e:#}")),
+                    Err(e) => Some(t!("restore-failed", error = format!("{:#}", e))),
                     Ok(_) => restored
                         .and_then(|r| {
                             r.failed
@@ -9890,12 +9898,7 @@ impl Workspace {
                             } else {
                                 format!("{path}: {why}")
                             };
-                            let more = if n > 1 {
-                                format!(" and {} more", n - 1)
-                            } else {
-                                String::new()
-                            };
-                            format!("Couldn't restore {what}{more}")
+                            t!("restore-some-failed", what = what, more = n - 1)
                         }),
                 };
                 // Restoring went wrong: the checkpoints it would have dropped stay, so the
@@ -9907,15 +9910,9 @@ impl Workspace {
                 let n = restored.map_or(0, |r| r.restored());
                 let message = match (n, failed) {
                     (0, Some(f)) => Some(f),
-                    (n, Some(f)) => Some(format!(
-                        "Restored {n} file{} · {f}",
-                        if n == 1 { "" } else { "s" }
-                    )),
+                    (n, Some(f)) => Some(format!("{} · {f}", t!("restore-done", count = n))),
                     (0, None) => None,
-                    (n, None) => Some(format!(
-                        "Restored {n} file{}",
-                        if n == 1 { "" } else { "s" }
-                    )),
+                    (n, None) => Some(t!("restore-done", count = n)),
                 };
                 let undo = restored.and_then(|r| {
                     let paths = r
@@ -10016,7 +10013,7 @@ impl Workspace {
         }
         if self.turn_running(id) {
             cx.emit(WorkspaceEvent::Toast {
-                message: "Stop the running turn first.".into(),
+                message: t!("stop-turn-first"),
                 undo: None,
             });
             return None;
@@ -10031,7 +10028,7 @@ impl Workspace {
                 .and_then(|c| self.working_in_checkout(c, id))
             {
                 cx.emit(WorkspaceEvent::Toast {
-                    message: format!("“{other}” is working in this folder: restoring files now would change them under it. Wait for it, or rewind without restoring files."),
+                    message: t!("restore-folder-busy", thread = other),
                     undo: None,
                 });
                 return None;
@@ -10290,7 +10287,7 @@ impl Workspace {
         }
         if at == ForkAt::End && self.turn_running(id) {
             cx.emit(WorkspaceEvent::Toast {
-                message: "Wait for the turn to finish, or fork from an earlier message.".into(),
+                message: t!("fork-turn-running"),
                 undo: None,
             });
             return None;
@@ -10420,7 +10417,7 @@ impl Workspace {
             Ok(t) => t,
             Err(e) => {
                 cx.emit(WorkspaceEvent::Failure {
-                    message: format!("Couldn't fork: {e}"),
+                    message: t!("fork-failed", error = e.to_string()),
                 });
                 return None;
             }
@@ -10448,7 +10445,7 @@ impl Workspace {
         if let Err(e) = self.events_forked(id, &fork.id) {
             let _ = self.store.delete_thread(&fork.id);
             cx.emit(WorkspaceEvent::Failure {
-                message: format!("Couldn't fork: {e}"),
+                message: t!("fork-failed", error = e.to_string()),
             });
             return None;
         }
@@ -10518,11 +10515,11 @@ impl Workspace {
         });
         // Named, so a stray ⌘E is noticed (and undone) before the thread leaves sight.
         let message = match self.thread(id) {
-            Some(t) => format!(
-                "Settled “{}”",
-                trek_core::orchestrate::preview(&t.title, 48)
+            Some(t) => t!(
+                "thread-settled",
+                title = trek_core::orchestrate::preview(&t.title, 48)
             ),
-            None => "Settled".into(),
+            None => t!("thread-settled-unnamed"),
         };
         cx.emit(WorkspaceEvent::Toast {
             message,
@@ -10566,7 +10563,7 @@ impl Workspace {
 
     /// Out of the inbox until then; when it wakes it's back in the inbox, settled or not before.
     pub fn snooze(&mut self, id: &str, hours: i64, cx: &mut Context<Self>) {
-        let said = format!("Snoozed for {hours} h");
+        let said = t!("thread-snoozed-hours", hours = hours);
         self.snooze_at(id, now_ms() + hours * 3_600_000, Some(said), cx);
     }
 
@@ -10594,7 +10591,7 @@ impl Workspace {
         }
         self.archive_quietly(id, cx);
         cx.emit(WorkspaceEvent::Toast {
-            message: "Archived".into(),
+            message: t!("thread-archived"),
             undo: Some(UndoAction::Unarchive(id.into())),
         });
     }
@@ -10625,7 +10622,7 @@ impl Workspace {
                 live.streaming = None;
                 live.reasoning = None;
                 live.items.push(Item::Notice {
-                    text: "Interrupted".into(),
+                    text: trek_core::store::interrupted(),
                 });
                 cut = true;
             }
@@ -10741,17 +10738,9 @@ impl Workspace {
             t.settled_at = None;
             t.branch = None;
         });
-        let when = chrono::DateTime::from_timestamp_millis(at)
-            .map(|t| t.with_timezone(&chrono::Local))
-            .map(|t| {
-                let today = t.date_naive() == chrono::Local::now().date_naive();
-                t.format(if today { "%-I:%M %p" } else { "%a %-I:%M %p" })
-                    .to_string()
-            })
-            .unwrap_or_default();
-        let said = said.unwrap_or_else(|| format!("Snoozed until {when}"));
+        let said = said.unwrap_or_else(|| snoozed_until(at));
         let message = match before.1 {
-            Some(_) => format!("{said}. It's out of Settled."),
+            Some(_) => t!("thread-snoozed-unsettled", snoozed = said),
             None => said,
         };
         cx.emit(WorkspaceEvent::Toast {
@@ -10917,7 +10906,7 @@ impl Workspace {
         };
         if let Err(e) = result {
             cx.emit(WorkspaceEvent::Failure {
-                message: format!("Couldn't delete: {e}"),
+                message: t!("thread-not-deleted", error = e.to_string()),
             });
         }
         // The main window may be on the thread, a side chat or a sub-agent that went with it.
@@ -11005,7 +10994,10 @@ impl Workspace {
         if !claude {
             if announce {
                 self.rename(id, trek_core::import_title(&request), cx);
-                cx.emit(WorkspaceEvent::Toast { message: "Titles are written with Claude Code, which isn't available. Used the first message instead.".into(), undo: None });
+                cx.emit(WorkspaceEvent::Toast {
+                    message: t!("title-no-claude"),
+                    undo: None,
+                });
             }
             return;
         }
@@ -11028,7 +11020,7 @@ impl Workspace {
                 Ok(_) if !announce && this.thread(&id).map(|t| t.title.clone()) != asked_over => {}
                 Ok(title) => this.rename(&id, title, cx),
                 Err(e) if announce => cx.emit(WorkspaceEvent::Failure {
-                    message: format!("Couldn't write a title: {e}"),
+                    message: t!("title-failed", error = e),
                 }),
                 Err(e) => tracing::warn!("auto title: {e}"),
             });
@@ -11105,7 +11097,7 @@ impl Workspace {
             // Not under a running turn: the agent's edits since would be lost under it.
             UndoAction::Unrestore { thread, .. } if self.turn_running(&thread) => {
                 cx.emit(WorkspaceEvent::Toast {
-                    message: "Stop the running turn first.".into(),
+                    message: t!("stop-turn-first"),
                     undo: None,
                 });
             }
@@ -11155,7 +11147,7 @@ impl Workspace {
                     cx.notify();
                 }
                 Err(e) => cx.emit(WorkspaceEvent::Failure {
-                    message: format!("Couldn't bring the note back: {e}"),
+                    message: t!("note-not-restored", error = e.to_string()),
                 }),
             },
             UndoAction::RestoreComments { key, drafts } => self.restore_comments(&key, drafts, cx),
@@ -11427,7 +11419,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Open Project".into()),
+            prompt: Some(t!("open-project").into()),
         });
         let task = cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
@@ -11460,7 +11452,7 @@ impl Workspace {
                 );
             }
             Err(e) => cx.emit(WorkspaceEvent::Failure {
-                message: format!("Couldn't open folder: {e}"),
+                message: t!("project-not-opened", error = e.to_string()),
             }),
         }
     }
@@ -11493,22 +11485,22 @@ impl Workspace {
         // Cloned before: it's there already, so it opens as it is rather than failing.
         if dest.join(".git").exists() {
             cx.emit(WorkspaceEvent::Toast {
-                message: format!("{name} is already in {shown}. Opened it."),
+                message: t!("clone-already-there", name = name, folder = shown),
                 undo: None,
             });
             return self.add_project(dest, cx);
         }
         if dest.exists() {
             cx.emit(WorkspaceEvent::Failure {
-                message: format!(
-                    "{} is already there and isn't a Git folder.",
-                    trek_core::paths::tildify(&dest)
+                message: t!(
+                    "clone-folder-taken",
+                    folder = trek_core::paths::tildify(&dest)
                 ),
             });
             return;
         }
         cx.emit(WorkspaceEvent::Toast {
-            message: format!("Cloning {spec} into {shown}. It opens when it's done."),
+            message: t!("clone-started", repository = &spec, folder = shown),
             undo: None,
         });
         let spec_shown = spec.clone();
@@ -11548,13 +11540,17 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => {
                     cx.emit(WorkspaceEvent::Toast {
-                        message: format!("Cloned {name}"),
+                        message: t!("clone-done", name = name),
                         undo: None,
                     });
                     this.add_project(dest, cx)
                 }
                 Err(e) => cx.emit(WorkspaceEvent::Failure {
-                    message: format!("Couldn't clone {spec_shown}: {}", clone_failure(&e)),
+                    message: t!(
+                        "clone-failed",
+                        repository = spec_shown,
+                        why = clone_failure(&e)
+                    ),
                 }),
             });
         });
@@ -11668,11 +11664,11 @@ impl Workspace {
                 .iter()
                 .find(|a| a.agent == id && a.availability != Availability::NotInstalled);
             let message = match found.map(|a| &a.availability) {
-                None => format!("{name} didn't install. The terminal shows why."),
+                None => t!("agent-not-installed", name = name),
                 Some(Availability::NeedsLogin) => {
-                    format!("{name} is installed. Sign in to start using it.")
+                    t!("agent-installed-sign-in", name = name)
                 }
-                Some(_) => format!("{name} is installed."),
+                Some(_) => t!("agent-installed", name = name),
             };
             cx.emit(WorkspaceEvent::Toast {
                 message,
@@ -11690,11 +11686,11 @@ impl Workspace {
     pub fn use_reset_credit_then(
         &mut self,
         credit_id: String,
-        done: impl FnOnce(Result<(), String>) + 'static,
+        done: impl FnOnce(Result<(), Said>) + 'static,
         cx: &mut Context<Self>,
     ) {
         if !self.reset_credits_in_flight.insert(credit_id.clone()) {
-            done(Err("That reset is being used already".into()));
+            done(Err(said!("reset-in-use")));
             return;
         }
         cx.notify();
@@ -11737,6 +11733,8 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 this.reset_credits_in_flight.remove(&credit_id);
                 cx.notify();
+                let res =
+                    res.map_err(|e| said!("reset-failed", error = trek_agents::error_said(&e)));
                 match &res {
                     Ok(()) => {
                         // Spent: gone from the list now, not when the re-read lands.
@@ -11750,15 +11748,15 @@ impl Workspace {
                         // Re-read now (past the 30-second throttle) so the bars jump to 0%.
                         this.refresh_usage_now(cx);
                         cx.emit(WorkspaceEvent::Toast {
-                            message: "Usage limits reset".into(),
+                            message: t!("reset-used"),
                             undo: None,
                         });
                     }
                     Err(e) => cx.emit(WorkspaceEvent::Failure {
-                        message: format!("Couldn't use the reset: {e:#}"),
+                        message: e.shown().into_owned(),
                     }),
                 }
-                done(res.map_err(|e| format!("Couldn't use the reset: {e:#}")));
+                done(res);
             });
         })
         .detach();
@@ -11812,7 +11810,7 @@ impl Workspace {
             // Without a status of its own, Settings keeps what Devin's ACP probe said of its login.
             Err(e) => {
                 if let Some(st) = self.agent_status.get_mut(&key) {
-                    st.error = Some(e.to_string());
+                    st.error = Some(trek_agents::error_said(&e));
                 }
             }
         }
@@ -11873,10 +11871,7 @@ impl Workspace {
                         if st.note.is_none() {
                             st.note = old.note.clone();
                         }
-                        st.error = Some(
-                            "Couldn't refresh this just now. These are from the last reading."
-                                .into(),
-                        );
+                        st.error = Some(said!("usage-old-reading"));
                     }
                 }
                 self.usage_unread.remove(&key);
@@ -11892,7 +11887,7 @@ impl Workspace {
             }
             Err(e) => {
                 if let Some(st) = self.agent_status.get_mut(&key) {
-                    st.error = Some(e.to_string());
+                    st.error = Some(trek_agents::error_said(&e));
                 }
             }
         }
@@ -11940,7 +11935,7 @@ impl Workspace {
         trek_core::runtime().spawn(async move {
             let r = trek_agents::acp_authenticate(&p_id, method_id.as_deref())
                 .await
-                .map_err(|e| format!("{e:#}"));
+                .map_err(|e| trek_agents::error_said(&e));
             let _ = tx.send(r).await;
         });
         let task = cx.spawn(async move |this, cx| {
@@ -11951,19 +11946,23 @@ impl Workspace {
                         Ok(info) => {
                             this.acp_info.insert(key_str.clone(), Ok(info.clone()));
                             cx.emit(WorkspaceEvent::Toast {
-                                message: format!(
-                                    "Signed in to {}",
-                                    trek_core::catalog::acp_display_name(&probe_id)
+                                message: t!(
+                                    "agent-signed-in",
+                                    agent = trek_core::catalog::acp_display_name(&probe_id)
                                 ),
                                 undo: None,
                             });
                         }
                         Err(e) => {
                             cx.emit(WorkspaceEvent::Failure {
-                                message: format!(
-                                    "Couldn't sign in to {}: {}",
-                                    trek_core::catalog::acp_display_name(&probe_id),
-                                    e.lines().next().unwrap_or("it didn't answer")
+                                message: t!(
+                                    "agent-sign-in-failed",
+                                    agent = trek_core::catalog::acp_display_name(&probe_id),
+                                    why = e
+                                        .shown()
+                                        .lines()
+                                        .next()
+                                        .map_or_else(|| t!("agent-no-answer"), str::to_string)
                                 ),
                             });
                         }
@@ -12016,7 +12015,7 @@ impl Workspace {
                 } else {
                     trek_agents::acp_probe(&probe_id).await
                 }
-                .map_err(|e| format!("{e:#}"));
+                .map_err(|e| trek_agents::error_said(&e));
                 let _ = tx.send(r).await;
             });
             let task = cx.spawn(async move |this, cx| {
@@ -12036,9 +12035,9 @@ impl Workspace {
     pub fn slash_commands(&self, scope: &Scope, agent: &AgentId) -> Vec<SlashCommand> {
         let mut out: Vec<SlashCommand> = BUILTIN_COMMANDS
             .iter()
-            .map(|(n, d)| SlashCommand {
+            .map(|n| SlashCommand {
                 name: n.to_string(),
-                description: d.to_string(),
+                description: (builtin_about(n).unwrap_or_default().shown()).into_owned(),
                 kind: trek_agents::CommandKind::Command,
             })
             .collect();
@@ -12098,12 +12097,9 @@ impl Workspace {
         id: Option<&str>,
         level: HandHolding,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Said> {
         if level == HandHolding::FullAccess && !self.settings.permissions.full_access_unlocked {
-            return Err(
-                "Full access is off. Turn on “Allow Full access” in Settings → Permissions first."
-                    .into(),
-            );
+            return Err(said!("error-full-access-off"));
         }
         // One Muse started, as in `set_prefs_in`.
         if let Some(id) = id.filter(|_| level != HandHolding::Supervised) {
@@ -12113,10 +12109,10 @@ impl Workspace {
         if let Some(bot) = id.and_then(|id| self.thread_bot(id))
             && level != bot.access.level()
         {
-            return Err(format!(
-                "This is {}'s thread: it runs at the bot's own level ({}). Change it in the bot's settings › Access.",
-                bot.name,
-                bot.access.level().label()
+            return Err(said!(
+                "error-bot-level",
+                bot = &bot.name,
+                level = bot.access.level().said()
             ));
         }
         match id {
@@ -12145,17 +12141,14 @@ impl Workspace {
         id: Option<&str>,
         arg: Option<&str>,
         cx: &mut Context<Self>,
-    ) -> String {
+    ) -> Said {
         let current = id
             .and_then(|i| self.thread(i))
             .map(|t| t.hand_holding)
             .unwrap_or(self.draft_prefs.hand_holding);
         let level = match arg.map(|a| a.to_lowercase()) {
             None => {
-                return format!(
-                    "Hand-holding is **{}**. Switch with `/permissions supervised`, `/permissions edits`, `/permissions auto` or `/permissions full`.",
-                    current.label()
-                );
+                return said!("notice-level", level = current.said());
             }
             Some(a) => match a.as_str() {
                 "supervised" | "ask" | "default" => HandHolding::Supervised,
@@ -12165,17 +12158,20 @@ impl Workspace {
                 "auto" => HandHolding::Auto,
                 "full" | "full-access" | "bypass" | "yolo" => HandHolding::FullAccess,
                 other => {
-                    return format!(
-                        "Unknown level “{other}”. Use supervised, edits, auto or full."
-                    );
+                    return said!("notice-level-unknown", level = other);
                 }
             },
         };
         match self.set_hand_holding(id, level, cx) {
-            Ok(()) => format!(
-                "Hand-holding set to **{}**. {}",
-                level.label(),
-                level.description()
+            Ok(()) => said!(
+                "notice-level-set",
+                level = level.said(),
+                means = match level {
+                    HandHolding::Supervised => said!("level-supervised"),
+                    HandHolding::AutoAcceptEdits => said!("level-edits"),
+                    HandHolding::Auto => said!("level-auto"),
+                    HandHolding::FullAccess => said!("level-full"),
+                }
             ),
             Err(e) => e,
         }
@@ -12188,7 +12184,7 @@ impl Workspace {
         id: Option<&str>,
         text: &str,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
+    ) -> Option<Said> {
         let cmd = text.strip_prefix('/')?.split_whitespace().next()?;
         let thread = match id {
             Some(id) => Some(self.thread(id)?.clone()),
@@ -12217,7 +12213,7 @@ impl Workspace {
                     None => draft_project,
                 };
                 self.navigate(Route::Draft { project }, cx);
-                Some(String::new())
+                Some(Said::default())
             }
             "usage" => {
                 self.refresh_usage_now(cx);
@@ -12232,50 +12228,52 @@ impl Workspace {
                 }
                 let Some(st) = self.usage_status(&agent.key()) else {
                     // In a thread the agent may answer it itself; a draft has no agent to ask.
-                    return thread.is_none().then(|| {
-                        format!("{} hasn't reported its usage yet.", agent.display_name())
-                    });
+                    return (thread.is_none())
+                        .then(|| said!("notice-usage-unknown", agent = agent.display_name()));
                 };
-                let mut lines = vec![format!(
-                    "**{}** · {}",
-                    agent.display_name(),
-                    st.plan.clone().unwrap_or_else(|| "no plan reported".into())
-                )];
+                let plan = match &st.plan {
+                    Some(plan) => plan.into(),
+                    None => said!("notice-no-plan"),
+                };
+                let mut reply =
+                    Said::from(format!("**{}**", agent.display_name())).and(" · ", plan);
                 for l in &st.limits {
-                    lines.push(format!(
-                        "- {}: {:.0}% used{}",
-                        l.label,
-                        l.percent,
-                        l.resets_at
-                            .map(|r| format!(", resets {}", crate::time::until(r)))
-                            .unwrap_or_default()
-                    ));
+                    let percent = format!("{:.0}", l.percent);
+                    let line = match l.resets_at {
+                        Some(at) => said!(
+                            "notice-usage-limit-resets",
+                            limit = &l.label,
+                            percent = percent,
+                            at = crate::time::until(at)
+                        ),
+                        None => said!("notice-usage-limit", limit = &l.label, percent = percent),
+                    };
+                    reply = reply.and("\n- ", line);
                 }
-                lines.extend(st.note.clone());
-                Some(lines.join("\n"))
+                if let Some(note) = &st.note {
+                    reply = reply.and("\n", note.clone());
+                }
+                Some(reply)
             }
             "context" => match live.and_then(|l| l.context) {
-                Some((used, window)) => Some(format!(
-                    "{} of {} tokens in context ({:.0}%).",
-                    fmt_tokens(used),
-                    fmt_tokens(window),
-                    used as f64 / window.max(1) as f64 * 100.
+                Some((used, window)) => Some(said!(
+                    "notice-context",
+                    used = fmt_tokens(used),
+                    window = fmt_tokens(window),
+                    percent = format!("{:.0}", used as f64 / window.max(1) as f64 * 100.)
                 )),
-                None => thread
-                    .is_none()
-                    .then(|| "Nothing is in context yet: this thread hasn't started.".to_string()),
+                None => thread.is_none().then(|| said!("notice-context-empty")),
             },
             "cost" => match &thread {
-                None => Some("Nothing is spent yet: this thread hasn't started.".into()),
+                None => Some(said!("notice-cost-unstarted")),
                 Some(t) => {
                     let spend = self.spend_of(&t.id);
                     Some(cost_reply(self.billing_of(t).as_ref(), &spend))
                 }
             },
-            "model" => Some(format!(
-                "{} · {}",
-                agent.display_name(),
-                model.unwrap_or_else(|| "default model".into())
+            "model" => Some(Said::from(agent.display_name()).and(
+                " · ",
+                model.map_or_else(|| said!("notice-default-model"), Said::from),
             )),
             _ => None,
         }
@@ -12649,7 +12647,7 @@ impl Workspace {
                 .send(
                     trek_core::update::check(&urls, channel)
                         .await
-                        .map_err(|e| format!("{e:#}")),
+                        .map_err(|e| trek_core::update::why(&e)),
                 )
                 .await;
         });
@@ -12767,7 +12765,7 @@ impl Workspace {
         let version = update.version.to_string();
         cx.notify();
         // The error, and whether it may pass (offline) so it's worth retrying within the hour.
-        let (tx, rx) = async_channel::bounded::<Result<PathBuf, (String, bool)>>(1);
+        let (tx, rx) = async_channel::bounded::<Result<PathBuf, (Said, bool)>>(1);
         let (ptx, prx) = async_channel::unbounded::<f32>();
         trek_core::runtime().spawn(async move {
             let staged = async {
@@ -12782,7 +12780,10 @@ impl Workspace {
                 .await?
             };
             let result = staged.await.map_err(|e: anyhow::Error| {
-                (format!("{e:#}"), trek_core::update::is_transient(&e))
+                (
+                    trek_core::update::why(&e),
+                    trek_core::update::is_transient(&e),
+                )
             });
             let _ = tx.send(result).await;
         });
@@ -12817,7 +12818,7 @@ impl Workspace {
                         message: if running.any() {
                             this.update_view(cx).line
                         } else {
-                            format!("Trek {version} is ready. It's installed when Trek quits.")
+                            t!("update-ready", version = version)
                         },
                         undo: Some(if running.any() {
                             UndoAction::InstallWhenFree
@@ -12995,8 +12996,10 @@ impl Workspace {
             Ok(installed) => installed,
             Err(e) => {
                 tracing::warn!("update install failed: {e:#}");
-                self.updater.status =
-                    UpdateStatus::Failed(format!("Couldn't install the update: {e:#}"));
+                self.updater.status = UpdateStatus::Failed(said!(
+                    "update-not-installed",
+                    error = trek_core::update::why(&e)
+                ));
                 cx.notify();
                 return;
             }
@@ -13008,9 +13011,9 @@ impl Workspace {
             // On Windows the relaunch is the install (trek-update swaps the folder once Trek has
             // quit): nothing changed, and the next check downloads the update again.
             let message = if cfg!(windows) {
-                format!("Couldn't install the update: {e:#}")
+                said!("update-not-installed", error = trek_core::update::why(&e))
             } else {
-                "The update is installed. Quit and reopen Trek to start it.".into()
+                said!("update-installed")
             };
             self.updater.status = UpdateStatus::Failed(message);
             cx.notify();
@@ -13027,7 +13030,7 @@ impl Workspace {
         if self.work_in_flight() {
             self.restart_wanted = true;
             cx.emit(WorkspaceEvent::Toast {
-                message: "Trek will restart when your agents finish.".into(),
+                message: t!("restart-later"),
                 undo: None,
             });
             cx.notify();
@@ -13040,7 +13043,7 @@ impl Workspace {
         if let Err(e) = trek_core::update::restart(crate::system::app_is_active()) {
             tracing::warn!("restart failed: {e:#}");
             cx.emit(WorkspaceEvent::Failure {
-                message: format!("Couldn't restart Trek: {e:#}"),
+                message: t!("restart-failed", error = trek_core::update::why(&e).shown()),
             });
             return;
         }
@@ -13206,13 +13209,32 @@ fn chat_at_work(l: &LiveThread) -> bool {
         || !l.left_over.is_empty()
 }
 
+/// Until when a thread is snoozed: its time, and its day unless that's today.
+fn snoozed_until(at: i64) -> String {
+    use chrono::{Datelike as _, Timelike as _};
+    let Some(at) = chrono::DateTime::from_timestamp_millis(at) else {
+        return String::new();
+    };
+    let at = at.with_timezone(&chrono::Local);
+    let time = t!(
+        "time-clock",
+        hour = at.hour(),
+        minute = format!("{:02}", at.minute())
+    );
+    if at.date_naive() == chrono::Local::now().date_naive() {
+        t!("thread-snoozed-until-time", time = time)
+    } else {
+        t!(
+            "thread-snoozed-until-day",
+            weekday = t!("time-weekday", weekday = at.weekday().number_from_monday()),
+            time = time
+        )
+    }
+}
+
 /// The toast before an update restart, naming the background work it will end.
 fn restart_message(secs: u64, to_update: bool, work: &[&str]) -> String {
-    let restarts = if to_update {
-        "restarts to update"
-    } else {
-        "restarts"
-    };
+    let why = if to_update { "update" } else { "plain" };
     let name = |t: &str| {
         t.lines()
             .next()
@@ -13223,21 +13245,25 @@ fn restart_message(secs: u64, to_update: bool, work: &[&str]) -> String {
             .collect::<String>()
     };
     match work {
-        [] => format!("Trek {restarts} in {secs} seconds."),
-        [one] => format!("Trek {restarts} in {secs} seconds, stopping {}.", name(one)),
-        _ => format!(
-            "Trek {restarts} in {secs} seconds, stopping {} background tasks.",
-            work.len()
+        [] => t!("restart-in", why = why, seconds = secs),
+        [one] => t!(
+            "restart-stops-one",
+            why = why,
+            seconds = secs,
+            task = name(one)
+        ),
+        _ => t!(
+            "restart-stops",
+            why = why,
+            seconds = secs,
+            count = work.len()
         ),
     }
 }
 
 /// Said in a transcript whose next session starts with a recap.
-fn recap_notice(agent: &AgentId) -> String {
-    format!(
-        "{} can't take its own session back to this point, so your next message starts a new session with a recap of the conversation so far.",
-        agent.display_name()
-    )
+fn recap_notice(agent: &AgentId) -> Said {
+    said!("notice-recap", agent = agent.display_name())
 }
 
 /// One round of background indexing: everything waiting in the backfill, then up to 16 imported
@@ -13287,10 +13313,8 @@ fn start_session(
     }
     let (commands, _) = async_channel::unbounded();
     let (tx, events) = async_channel::unbounded();
-    let _ = tx.try_send(AgentEvent::Error(format!(
-        "{} isn't started in tests.",
-        config.agent.display_name()
-    )));
+    let why = format!("{} isn't started in tests.", config.agent.display_name());
+    let _ = tx.try_send(AgentEvent::Error(why.into()));
     let _ = tx.try_send(AgentEvent::Exited);
     trek_agents::SessionHandle {
         commands,
@@ -13408,9 +13432,8 @@ fn item_bytes(item: &Item) -> usize {
         Item::User { text, .. }
         | Item::Assistant { text }
         | Item::Reasoning { text }
-        | Item::Notice { text }
-        | Item::Error { text }
         | Item::Limit { text, .. } => text.len(),
+        Item::Notice { text } | Item::Error { text } => text.len(),
         Item::Tool {
             title,
             detail,
@@ -13449,39 +13472,41 @@ pub fn init(cx: &mut App) -> Entity<Workspace> {
 }
 
 /// Commands Trek handles itself, shown first in the `/` menu.
-pub const BUILTIN_COMMANDS: &[(&str, &str)] = &[
-    ("new", "Start a new thread in this project"),
-    ("usage", "Show plan usage and reset times"),
-    ("context", "Show how much of the context window is used"),
-    ("cost", "Show this session's estimated cost"),
-    ("model", "Show the model this thread uses"),
-    (
-        "permissions",
-        "Show or change how much the agent asks first",
-    ),
-    (
-        "permissions supervised",
-        "Ask before every edit and command",
-    ),
-    ("permissions edits", "Apply file edits; ask before commands"),
-    (
-        "permissions auto",
-        "Work on its own; check before risky actions",
-    ),
-    ("permissions full", "No prompts and no sandbox"),
-    (
-        "consult",
-        "Ask other models first: /consult sol high, opus max: your message",
-    ),
-    (
-        "consult arena",
-        "Have other models each design it, judged blind: /consult arena: your message",
-    ),
-    (
-        "restate",
-        "Have the agent say back what you asked before it starts: /restate your message, or /restate alone for the thread so far",
-    ),
+pub const BUILTIN_COMMANDS: &[&str] = &[
+    "new",
+    "usage",
+    "context",
+    "cost",
+    "model",
+    "permissions",
+    "permissions supervised",
+    "permissions edits",
+    "permissions auto",
+    "permissions full",
+    "consult",
+    "consult arena",
+    "restate",
 ];
+
+/// What Trek's own command `name` does, as the `/` menu and a phone's say it.
+pub fn builtin_about(name: &str) -> Option<Said> {
+    Some(match name {
+        "new" => said!("command-new"),
+        "usage" => said!("command-usage"),
+        "context" => said!("command-context"),
+        "cost" => said!("command-cost"),
+        "model" => said!("command-model"),
+        "permissions" => said!("command-permissions"),
+        "permissions supervised" => said!("command-supervised"),
+        "permissions edits" => said!("command-edits"),
+        "permissions auto" => said!("command-auto"),
+        "permissions full" => said!("command-full"),
+        "consult" => said!("command-consult"),
+        "consult arena" => said!("command-arena"),
+        "restate" => said!("command-restate"),
+        _ => return None,
+    })
+}
 
 /// The thread `scope` shows: a thread window's own, or whatever thread the main window is on.
 fn scope_thread<'a>(scope: &'a Scope, route: &'a Route) -> Option<&'a str> {
@@ -13512,19 +13537,15 @@ fn shown_in(id: &str, main: Option<Scope>, own_window: bool, main_open: bool) ->
 /// What a failed clone says: the last line of what git or gh wrote (it names the cause), without
 /// its "fatal:", and for a repository it couldn't see, what to check.
 fn clone_failure(stderr: &str) -> String {
-    let last = stderr
-        .lines()
-        .map(str::trim)
-        .rev()
-        .find(|l| !l.is_empty())
-        .unwrap_or("it didn't say why");
+    let Some(last) = stderr.lines().map(str::trim).rev().find(|l| !l.is_empty()) else {
+        return t!("error-claude-no-reason");
+    };
     let last = last
         .trim_start_matches("fatal: ")
         .trim_start_matches("error: ");
     let lower = last.to_lowercase();
     if lower.contains("not found") || lower.contains("could not read username") {
-        "check the name, and that you can see it (for a private one, sign in with gh auth login)"
-            .to_string()
+        t!("clone-not-seen")
     } else {
         last.to_string()
     }
@@ -13691,19 +13712,15 @@ pub fn grok_agent() -> AgentId {
 const DEVIN_STATUS_EVERY: i64 = 10 * 60_000;
 
 /// The `/cost` answer: the breakdown the status strip's tooltip shows, as text.
-fn cost_reply(billing: Option<&Billing>, spend: &crate::cost::ThreadSpend) -> String {
+fn cost_reply(billing: Option<&Billing>, spend: &crate::cost::ThreadSpend) -> Said {
     match (billing, crate::cost::breakdown(billing, spend)) {
-        (Some(Billing::Local), _) => {
-            "This session runs on a local model, so nothing is billed.".into()
-        }
+        (Some(Billing::Local), _) => said!("notice-cost-local"),
         (_, Some(b)) => crate::cost::reply(&b),
-        (Some(Billing::Plan(plan)), None) => format!(
-            "Nothing used yet. This thread is included in {}.",
-            crate::cost::plan_phrase(plan)
+        (Some(Billing::Plan(plan)), None) => said!(
+            "notice-cost-unused-plan",
+            plan = crate::cost::plan_phrase(plan)
         ),
-        (_, None) => {
-            "Nothing used yet: the agent hasn't reported any tokens in this thread.".into()
-        }
+        (_, None) => said!("notice-cost-unused"),
     }
 }
 
@@ -14280,7 +14297,7 @@ mod tests {
             call: None,
             request_id: rid.into(),
             title: "Plan".into(),
-            detail: String::new(),
+            detail: Said::default(),
             prompt: None,
             after_turn,
         };

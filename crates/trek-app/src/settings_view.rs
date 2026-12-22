@@ -26,7 +26,7 @@ pub(crate) mod rules;
 mod setup;
 pub mod shop;
 pub(crate) use mobile::{qr, qr_low};
-pub(crate) use pages::theme_tiles;
+pub(crate) use pages::{level_note, theme_tiles};
 
 /// What the settings pages said, in words, since the last `take`: row titles and descriptions,
 /// headings and notes. The test harness sees elements, not text, so a test asks this instead.
@@ -48,6 +48,8 @@ pub mod shown {
             text(t);
         } else if let Some(t) = title.downcast_ref::<String>() {
             text(t);
+        } else if let Some(t) = title.downcast_ref::<gpui_kit::SharedString>() {
+            text(t);
         }
         text(description);
     }
@@ -61,6 +63,7 @@ use crate::fluent::{self, PillExt as _};
 use crate::icons::Mark;
 use crate::palette;
 use crate::scale::{radius, text, to_rems};
+use crate::time::Since;
 use crate::ui;
 use crate::ui::KeyboardReachable as _;
 use crate::workspace::{
@@ -83,14 +86,11 @@ use trek_core::catalog::DIRECT_PROVIDERS;
 use trek_core::detect::Availability;
 use trek_core::import::{ImportedThread, Skip};
 use trek_core::settings::Settings;
-use trek_i18n::t;
+use trek_i18n::{Said, t};
 
 /// What the iOS Simulator section says where there's no Mac: Windows, Linux.
 fn simulator_needs_a_mac() -> String {
-    format!(
-        "The iOS Simulator needs macOS, so Trek doesn't offer it on {}.",
-        crate::words::words().os_name
-    )
+    t!("settings-simulator-needs-a-mac")
 }
 
 /// The page's mark, the same one wherever what it's about turns up.
@@ -408,9 +408,6 @@ impl Render for SettingsNav {
     }
 }
 
-/// What Trek says before an Allow access button brings up macOS's password prompt.
-pub(crate) const LOCKED_KEYS_NOTE: &str = "Some saved keys are locked: an earlier copy of Trek saved them, and macOS lets only that copy read them. Trek never asks for them on its own. Paste a key again, or click Allow access and enter your Mac's login password when macOS asks; Trek then keeps a copy of its own, so it won't ask again.";
-
 /// What the Keychain holds for a provider, as its row on Models shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SavedKey {
@@ -564,14 +561,6 @@ pub struct SettingsView {
 /// again is pressed, or `STARTED_FOR` has passed; then it can be tried again.
 type Started = std::rc::Rc<std::cell::RefCell<HashMap<String, std::time::Instant>>>;
 
-/// Tools › Browser › Keep tabs between launches: what it keeps on this platform
-/// (`trek_core::browser_tabs`).
-const KEEP_TABS_ABOUT: &str = if cfg!(target_os = "macos") {
-    "After Trek quits, crashes or restarts to update, the Browser opens again with its tabs, each with its Back and Forward history. Only the tab in front loads; the others load when you open them. Not kept: local files, what you typed into forms, and pages an agent opened that you haven't looked at. Turning this off deletes the tabs it kept. Sign-ins stay either way: ⋯ › Clear cookies and site data signs you out."
-} else {
-    "After Trek quits, crashes or restarts to update, the Browser opens again with its tabs, each on the page it showed (Back and Forward start over). Only the tab in front loads; the others load when you open them. Not kept: local files, what you typed into forms, and pages an agent opened that you haven't looked at. Turning this off deletes the tabs it kept. Sign-ins stay either way: ⋯ › Clear cookies and site data signs you out."
-};
-
 const STARTED_FOR: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Whether `key`'s `command` is still going: started a moment ago, and not seen to end since
@@ -714,7 +703,7 @@ impl SettingsView {
                 cx.new(|cx| {
                     InputState::new(window, cx)
                         .masked(true)
-                        .placeholder("Paste key")
+                        .placeholder(t!("settings-keys-paste"))
                 }),
             );
             saved_keys.insert(p.id, SavedKey::Reading);
@@ -748,27 +737,25 @@ impl SettingsView {
                 },
             ));
         }
-        let mcp_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. github"));
-        let mcp_find = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search apps, or paste a server's address")
-        });
-        let mcp_command = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Its address, or the command to run")
-        });
-        let mcp_header_name = cx.new(|cx| InputState::new(window, cx).placeholder("Header name"));
+        let mcp_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-mcp-name")));
+        let mcp_find =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-mcp-find")));
+        let mcp_command =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-mcp-command")));
+        let mcp_header_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-mcp-header-name")));
         let mcp_header_value = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder(format!(
-                    "Value, kept in {} (optional)",
-                    crate::words::words().your_credential_store
-                ))
+                .placeholder(t!("settings-mcp-header-value"))
         });
-        let skill_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter skills"));
+        let skill_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-skills-filter")));
         let skill_name =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. Review pull requests"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-skills-name")));
         let skill_desc =
-            cx.new(|cx| InputState::new(window, cx).placeholder("When should an agent use it?"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings-skills-when")));
         subs.push(cx.observe(&skill_filter, |_, _, cx| cx.notify()));
         #[cfg(target_os = "macos")]
         let passwords = passwords::Page::new(window, cx);
@@ -910,10 +897,13 @@ impl SettingsView {
                 }
             },
         ));
-        let project_name = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
-        let action_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. Test"));
-        let worktree_copy =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Nothing is copied"));
+        let project_name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("settings-project-name-placeholder"))
+        });
+        let action_name = cx
+            .new(|cx| InputState::new(window, cx).placeholder(t!("settings-project-action-name")));
+        let worktree_copy = cx
+            .new(|cx| InputState::new(window, cx).placeholder(t!("settings-project-copied-none")));
         subs.push(cx.subscribe_in(
             &worktree_copy,
             window,
@@ -944,8 +934,9 @@ impl SettingsView {
                 }
             },
         ));
-        let action_command =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Command, e.g. cargo test"));
+        let action_command = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("settings-project-action-command"))
+        });
         let frost = frost_of(workspace.read(cx).settings.appearance.glass_tint);
         let (sizes, size_subs) = keyboard::Sizes::new(window, cx);
         subs.extend(size_subs);
@@ -1172,7 +1163,11 @@ impl SettingsView {
             return None;
         }
         let waiting = self.unlocking_secrets;
-        let text = format!("{LOCKED_KEYS_NOTE} Locked: {}.", locked.join(", "));
+        let text = format!(
+            "{} {}",
+            t!("settings-keys-locked"),
+            t!("settings-keys-locked-names", names = locked.join(", "))
+        );
         Some(
             v_flex()
                 .id(id)
@@ -1186,9 +1181,9 @@ impl SettingsView {
                         .small()
                         .outline()
                         .label(if waiting {
-                            "Waiting for macOS…"
+                            t!("settings-keys-waiting")
                         } else {
-                            "Allow access"
+                            t!("managers-allow-access")
                         })
                         .loading(waiting)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1335,7 +1330,7 @@ impl SettingsView {
         let blocker = blocker.read(cx);
         let (imported, busy, error) = (
             blocker.imported.clone(),
-            blocker.busy,
+            blocker.busy.clone(),
             blocker.error.clone(),
         );
         let theme = cx.theme().clone();
@@ -1351,14 +1346,9 @@ impl SettingsView {
                 .child(text)
                 .into_any_element()
         };
-        let what = if crate::words::is_windows() {
-            "Block ads with your own copy of uBlock Origin: pick its folder. It works until Edge \
-             drops Manifest V2 extensions, planned for 2027."
-        } else {
-            "Block ads with your own copy of uBlock Origin: pick its folder, or a .zip or .crx of it."
-        };
-        let extra = match (busy, &error) {
-            (Some(busy), _) => Some(status(busy.to_string(), false)),
+        let what = t!("settings-adblock-note");
+        let extra = match (&busy, &error) {
+            (Some(busy), _) => Some(status(busy.clone(), false)),
             (None, Some(e)) => Some(status(e.clone(), true)),
             (None, None) => None,
         };
@@ -1367,14 +1357,20 @@ impl SettingsView {
             let import = Button::new("adblock-import")
                 .small()
                 .outline()
-                .label("Import uBlock Origin…")
+                .label(t!("settings-adblock-import"))
                 .disabled(busy.is_some())
                 .on_click(move |_, _, cx| browser_adblock::pick_and_import(ws.clone(), cx));
-            return vec![Self::row_with("Ad blocker", what, extra, import, cx)];
+            return vec![Self::row_with(
+                t!("settings-adblock"),
+                what,
+                extra,
+                import,
+                cx,
+            )];
         };
         // An extension (Windows) is turned on and off on the Browser's Extensions page.
         let control = if imported.extension {
-            Self::status_dot(palette::emerald(cx), "Installed")
+            Self::status_dot(palette::emerald(cx), t!("settings-installed"))
         } else {
             Switch::new("adblock-on")
                 .checked(s.browser.ad_blocker)
@@ -1388,12 +1384,14 @@ impl SettingsView {
                 .iter()
                 .map(|(why, n)| format!("{} {why}", browser_adblock::thousands(*n)))
                 .collect();
-            detail.push_str(&format!(". Skipped: {}", why.join(", ")));
+            detail.push_str(". ");
+            detail.push_str(&t!("settings-adblock-skipped", reasons = why.join(", ")));
         }
         if !s.browser.ad_allow.is_empty() {
-            detail.push_str(&format!(
-                ". Ads allowed on {}",
-                s.browser.ad_allow.join(", ")
+            detail.push_str(". ");
+            detail.push_str(&t!(
+                "settings-adblock-allowed",
+                sites = s.browser.ad_allow.join(", ")
             ));
         }
         let (ws, again) = (self.workspace.clone(), imported.source.clone());
@@ -1403,7 +1401,7 @@ impl SettingsView {
                 Button::new("adblock-reimport")
                     .small()
                     .outline()
-                    .label("Re-import")
+                    .label(t!("settings-adblock-reimport"))
                     .disabled(busy.is_some())
                     .on_click(move |_, _, cx| browser_adblock::import(&ws, again.clone(), cx)),
             )
@@ -1411,14 +1409,14 @@ impl SettingsView {
                 Button::new("adblock-remove")
                     .small()
                     .outline()
-                    .label("Remove")
+                    .label(t!("settings-remove"))
                     .disabled(busy.is_some())
                     .on_click(|_, _, cx| {
                         AdBlocker::get(cx).update(cx, |a, cx| a.remove(cx));
                     }),
             );
         vec![
-            Self::row_with("Ad blocker", what, extra, control, cx),
+            Self::row_with(t!("settings-adblock"), what, extra, control, cx),
             Self::row(imported.title(), detail, actions, cx),
         ]
     }
@@ -1434,7 +1432,7 @@ impl SettingsView {
         let open = Button::new("browser-extensions-manage")
             .small()
             .outline()
-            .label("Extensions…")
+            .label(t!("settings-extensions-open"))
             .on_click(move |_, _, cx| {
                 // Back to the threads, where the Browser is beside the chat.
                 ws.update(cx, |ws, cx| {
@@ -1442,7 +1440,12 @@ impl SettingsView {
                     cx.emit(WorkspaceEvent::OpenInBrowser(ext::PAGE_URL.to_string()))
                 })
             });
-        Some(Self::row("Extensions", ext::settings_summary(), open, cx))
+        Some(Self::row(
+            t!("settings-extensions"),
+            ext::settings_summary(),
+            open,
+            cx,
+        ))
     }
 
     /// Tools › Browser: whether Trek's Browser makes and uses passkeys of its own (macOS).
@@ -1450,8 +1453,8 @@ impl SettingsView {
         #[cfg(target_os = "macos")]
         {
             Some(Self::row(
-                "Passkeys made in Trek",
-                "Sign in with passkeys you make in Trek's Browser, behind Touch ID. Apple lets only approved web browsers use the ones in Apple Passwords. Applies to new tabs.",
+                t!("settings-passkeys-made"),
+                t!("settings-passkeys-made-note"),
                 self.switch("browser-passkeys", !s.browser.passkeys_off, |s, v| {
                     s.browser.passkeys_off = !v;
                     crate::panels::browser::set_passkeys(v);
@@ -1475,12 +1478,12 @@ impl SettingsView {
             Ok(kept) => kept,
             Err(why) => {
                 return vec![
-                    self.section(None, "Passkeys", "", cx),
+                    self.section(None, &t!("settings-passkeys"), "", cx),
                     div()
                         .id("passkeys-error")
                         .text_size(px(text::BODY))
                         .text_color(cx.theme().red)
-                        .child(why)
+                        .child(why.shown().into_owned())
                         .into_any_element(),
                 ];
             }
@@ -1489,20 +1492,31 @@ impl SettingsView {
             .into_iter()
             .enumerate()
             .map(|(ix, passkey)| {
-                let mut about = vec![format!(
-                    "{} · added {}",
-                    passkey.account(),
-                    relative_ago(passkey.created as i64 * 1000)
-                )];
+                let mut about = vec![
+                    passkey.account().to_string(),
+                    t!(
+                        "passwords-added",
+                        when = relative_ago(passkey.created as i64 * 1000)
+                    ),
+                ];
                 if let Some(used) = passkey.last_used {
-                    about.push(format!("last used {}", relative_ago(used as i64 * 1000)));
+                    about.push(t!(
+                        "settings-passkeys-used",
+                        when = relative_ago(used as i64 * 1000)
+                    ));
                 }
-                about.push(format!("kept in the {}", trek_passkeys::kept_in(&passkey)));
+                // The kinds `trek_passkeys::kept_in` names.
+                let place = match passkey.key.split_once(':') {
+                    Some(("keychain", _)) if passkey.imported_from.is_some() => "imported",
+                    Some((kind, _)) => kind,
+                    None => "",
+                };
+                about.push(t!("settings-passkeys-kept", place = place));
                 let (view, site) = (cx.entity().downgrade(), passkey.rp_id.clone());
                 let delete = Button::new(("passkey-delete", ix))
                     .small()
                     .outline()
-                    .label("Delete")
+                    .label(t!("connections-delete"))
                     .on_click(move |_, window, cx| {
                         confirm_delete_passkey(view.clone(), &passkey, window, cx)
                     });
@@ -1512,8 +1526,8 @@ impl SettingsView {
         vec![
             self.section(
                 None,
-                "Passkeys",
-                "Made in Trek's Browser, which signs you in with them.",
+                &t!("settings-passkeys"),
+                &t!("settings-passkeys-note"),
                 cx,
             ),
             ui::group(rows, cx),
@@ -1655,12 +1669,12 @@ impl SettingsView {
             .into_any_element()
     }
 
-    fn status_dot(color: Hsla, label: &'static str) -> AnyElement {
+    fn status_dot(color: Hsla, label: impl Into<SharedString>) -> AnyElement {
         h_flex()
             .gap(px(7.))
             .text_size(px(text::BODY))
             .child(div().size(px(6.)).rounded_full().bg(color))
-            .child(label)
+            .child(label.into())
             .into_any_element()
     }
 
@@ -1762,46 +1776,49 @@ impl SettingsView {
                         .collect();
                     (
                         if parts.is_empty() {
-                            "Signed in".into()
+                            t!("settings-signed-in")
                         } else {
                             parts.join(" · ")
                         },
                         false,
                     )
                 }
-                (_, Some(_), _) => ("Not signed in".into(), true),
+                (_, Some(_), _) => (t!("settings-not-signed-in"), true),
                 (_, _, Some(Ok(info))) if info.needs_auth => {
-                    ("Sign in to use this agent".into(), true)
+                    (t!("settings-agents-sign-in-first"), true)
                 }
                 (_, _, Some(Ok(info))) => {
                     let n = info.models.len();
                     (
                         if n > 0 {
-                            format!("Signed in · {n} models")
+                            t!("settings-agents-signed-in-models", count = n)
                         } else {
-                            "Signed in".into()
+                            t!("settings-signed-in")
                         },
                         false,
                     )
                 }
                 (_, _, Some(Err(e))) => (
-                    e.lines().next().unwrap_or("Couldn't start").to_string(),
+                    e.shown()
+                        .lines()
+                        .next()
+                        .map_or_else(|| t!("settings-agents-start-failed"), str::to_string),
                     true,
                 ),
                 // Agents that are off aren't asked (asking starts them).
-                (_, None, None) if !on => ("Off".into(), false),
+                (_, None, None) if !on => (t!("settings-off"), false),
                 // One the user added says where it came from until it's been asked.
                 (agent, None, None) if crate::workspace::is_added(agent) => (
                     crate::add_agent::source_line(agent).unwrap_or_default(),
                     false,
                 ),
                 (AgentId::ClaudeCode | AgentId::Codex, None, None) if ws.usage_loading => {
-                    ("Checking account…".into(), false)
+                    (t!("settings-accounts-checking"), false)
                 }
                 (_, None, None) if a.availability == Availability::NeedsLogin => {
-                    ("Not signed in".into(), true)
+                    (t!("settings-not-signed-in"), true)
                 }
-                _ => ("Checking account…".into(), false),
+                _ => (t!("settings-accounts-checking"), false),
             };
             // "2.1.287 (Claude Code)", "grok 1.0.46 (…) [stable]" → "2.1.287", "1.0.46".
             let version = a.version.as_deref().and_then(|v| {
@@ -1816,7 +1833,7 @@ impl SettingsView {
             };
             // With other accounts beside it, this row is the normal login's.
             let account = match ws.has_accounts(&a.agent) {
-                true => format!("{} · {account}", crate::workspace::accounts::DEFAULT_LABEL),
+                true => t!("settings-agents-default-account", account = account),
                 false => account,
             };
             // A sign-in Trek saw take, from the terminal it opened: said in plain words, with what's
@@ -1826,8 +1843,8 @@ impl SettingsView {
                 .filter(|_| !needs_login)
                 .map(|done| done.ended);
             let account = match just_signed_in {
-                Some(false) => format!("{account} · It worked: you can close the terminal"),
-                Some(true) => format!("{account} · It worked"),
+                Some(false) => t!("settings-agents-just-signed-in-close", account = account),
+                Some(true) => t!("settings-agents-just-signed-in", account = account),
                 None => account,
             };
             let account_line = div()
@@ -1850,7 +1867,7 @@ impl SettingsView {
                     .test_support()
                     .text_size(px(text::BODY))
                     .text_color(muted)
-                    .child(trek_core::google::NOTE)
+                    .child(t!("settings-agents-google-note"))
                     .into_any_element()
             });
             let title = Self::agent_title(
@@ -1883,9 +1900,9 @@ impl SettingsView {
                             .outline()
                             .loading(is_signing)
                             .label(if is_signing {
-                                "Signing in…"
+                                t!("settings-signing-in")
                             } else {
-                                "Sign in"
+                                t!("settings-sign-in")
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let k = k_sign.clone();
@@ -1903,9 +1920,9 @@ impl SettingsView {
                             .outline()
                             .loading(is_signing)
                             .label(if is_signing {
-                                "Signing in…"
+                                t!("settings-signing-in")
                             } else {
-                                "Sign in"
+                                t!("settings-sign-in")
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 Self::start(&signing_ref, k_sign.clone(), cx);
@@ -1946,28 +1963,30 @@ impl SettingsView {
                         let (login, ws) = (login.clone(), ws.clone());
                         let remove = shadowed.clone().map(|r| {
                             let ws = ws.clone();
-                            PopupMenuItem::new(format!("Remove {}…", r.name)).on_click(
-                                move |_, window, cx| confirm_remove(ws.clone(), &r, window, cx),
-                            )
+                            PopupMenuItem::new(t!("settings-agents-remove-named", name = &r.name))
+                                .on_click(move |_, window, cx| {
+                                    confirm_remove(ws.clone(), &r, window, cx)
+                                })
                         });
-                        let menu = menu
-                            .min_w(px(180.))
-                            .item(PopupMenuItem::new("Switch account…").on_click(
-                                move |_, _, cx| {
-                                    let cmd = login.clone();
-                                    ws.update(cx, |_, cx| {
-                                        cx.emit(WorkspaceEvent::RunInTerminal {
-                                            command: cmd,
-                                            cwd: None,
-                                        })
-                                    })
-                                },
-                            ))
-                            .item(
-                                PopupMenuItem::new("Manage plan")
-                                    .icon(IconName::ExternalLink)
-                                    .on_click(move |_, _, cx| cx.open_url(url)),
-                            );
+                        let menu =
+                            menu.min_w(px(180.))
+                                .item(
+                                    PopupMenuItem::new(t!("settings-agents-switch-account"))
+                                        .on_click(move |_, _, cx| {
+                                            let cmd = login.clone();
+                                            ws.update(cx, |_, cx| {
+                                                cx.emit(WorkspaceEvent::RunInTerminal {
+                                                    command: cmd,
+                                                    cwd: None,
+                                                })
+                                            })
+                                        }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(t!("settings-agents-manage-plan"))
+                                        .icon(IconName::ExternalLink)
+                                        .on_click(move |_, _, cx| cx.open_url(url)),
+                                );
                         match remove {
                             Some(item) => menu.item(item),
                             None => menu,
@@ -2011,8 +2030,8 @@ impl SettingsView {
         // Beside the accounts, for those who have some.
         if !self.workspace.read(cx).settings.accounts.is_empty() {
             rows.push(Self::row(
-                "Continue on another account at a limit",
-                "When a limit stops a thread and another account of its agent has room, the thread carries on there by itself, in a new session from a recap. Off, the bar above the prompt offers it and the choice stays yours.",
+                t!("settings-agents-other-account"),
+                t!("settings-agents-other-account-note"),
                 self.switch(
                     "continue-on-other-account",
                     self.workspace
@@ -2034,12 +2053,9 @@ impl SettingsView {
         let none = rows.is_empty();
         let empty = Self::note(
             &if detecting {
-                format!(
-                    "Looking for agents on {}…",
-                    crate::words::words().this_computer
-                )
+                t!("settings-agents-looking")
             } else {
-                "No agents found. Install an agent's CLI — Claude Code, Codex or another — and press Scan again; it joins with the login it already has. Or add one from the ACP Registry.".to_string()
+                t!("settings-agents-none")
             },
             cx,
         );
@@ -2049,7 +2065,7 @@ impl SettingsView {
             if none {
                 out.push(empty);
             } else {
-                out.push(Self::heading("Installed", cx));
+                out.push(Self::heading(&t!("settings-installed"), cx));
                 out.push(ui::group(rows, cx));
             }
         } else {
@@ -2065,7 +2081,7 @@ impl SettingsView {
             out.push(div().pt_4().child(card).into_any_element());
         }
         if !missing.is_empty() {
-            out.push(Self::heading("Not installed", cx));
+            out.push(Self::heading(&t!("connections-not-installed"), cx));
             let rows = missing
                 .into_iter()
                 .map(|a| {
@@ -2098,9 +2114,9 @@ impl SettingsView {
                             crate::assets::Lucide::Download
                         })
                         .label(if is_installing {
-                            "Installing…"
+                            t!("connections-installing")
                         } else {
-                            "Install"
+                            t!("connections-install")
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             Self::start(&install_ref, k_inst.clone(), cx);
@@ -2122,7 +2138,7 @@ impl SettingsView {
                         .small()
                         .outline()
                         .icon(IconName::Plus)
-                        .label("Add agent…")
+                        .label(t!("settings-agents-add"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             crate::add_agent::open(
                                 this.workspace.clone(),
@@ -2138,7 +2154,7 @@ impl SettingsView {
                         .outline()
                         .loading(detecting)
                         .icon(IconName::RefreshCw)
-                        .label("Scan again")
+                        .label(t!("settings-scan-again"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.installing_agents.borrow_mut().clear();
                             this.signing_in_agents.borrow_mut().clear();
@@ -2188,37 +2204,42 @@ impl SettingsView {
                     for (method_id, method_name) in auth_methods.clone() {
                         let (ws, key, mid) = (ws.clone(), key.clone(), method_id.clone());
                         menu = menu.item(
-                            PopupMenuItem::new(format!("Sign in ({method_name})")).on_click(
-                                move |_, _, cx| {
-                                    ws.update(cx, |ws, cx| {
-                                        ws.authenticate_acp_agent(&key, Some(mid.clone()), cx)
-                                    });
-                                },
-                            ),
+                            PopupMenuItem::new(t!(
+                                "settings-agents-sign-in-method",
+                                method = method_name
+                            ))
+                            .on_click(move |_, _, cx| {
+                                ws.update(cx, |ws, cx| {
+                                    ws.authenticate_acp_agent(&key, Some(mid.clone()), cx)
+                                });
+                            }),
                         );
                     }
                 } else {
                     let (ws, key) = (ws.clone(), key.clone());
-                    menu = menu.item(PopupMenuItem::new("Sign in…").on_click(move |_, _, cx| {
-                        ws.update(cx, |ws, cx| ws.authenticate_acp_agent(&key, None, cx));
-                    }));
+                    menu = menu.item(PopupMenuItem::new(t!("connections-sign-in-more")).on_click(
+                        move |_, _, cx| {
+                            ws.update(cx, |ws, cx| ws.authenticate_acp_agent(&key, None, cx));
+                        },
+                    ));
                 }
                 if let Some(v) = update.clone() {
                     let (ws, id) = (ws.clone(), added.id.clone());
-                    menu = menu.item(PopupMenuItem::new(format!("Update to {v}")).on_click(
-                        move |_, _, cx| ws.update(cx, |ws, cx| ws.install_registry_agent(&id, cx)),
-                    ));
+                    let label = t!("settings-agents-update-to", version = v);
+                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                        ws.update(cx, |ws, cx| ws.install_registry_agent(&id, cx))
+                    }));
                 }
                 if let Some(url) = added.website.clone() {
                     menu = menu.item(
-                        PopupMenuItem::new("Website")
+                        PopupMenuItem::new(t!("settings-agents-website"))
                             .icon(IconName::ExternalLink)
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     );
                 }
                 let (ws, added) = (ws.clone(), added.clone());
                 menu.item(
-                    PopupMenuItem::new("Remove…").on_click(move |_, window, cx| {
+                    PopupMenuItem::new(t!("plugins-remove-more")).on_click(move |_, window, cx| {
                         confirm_remove(ws.clone(), &added, window, cx)
                     }),
                 )
@@ -2239,9 +2260,10 @@ impl SettingsView {
             &crate::agent_updates::not_checked(ws),
             &relative_ago(u.checked_at),
         );
-        let description = format!(
-            "At launch and every 12 hours, Trek checks each agent CLI against where it came from (npm, {} or its maker) and each agent added from the ACP Registry against the registry. Updates wait for running turns to end. {last}",
-            crate::words::words().package_manager
+        let description = t!(
+            "settings-agent-updates-note",
+            manager = t!("platform-package-manager"),
+            last = last
         );
         let controls = h_flex()
             .gap(px(10.))
@@ -2250,7 +2272,7 @@ impl SettingsView {
                     .small()
                     .outline()
                     .loading(checking)
-                    .label("Check now")
+                    .label(t!("settings-check-now"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.workspace
                             .update(cx, |ws, cx| ws.check_agent_updates(true, cx))
@@ -2258,7 +2280,7 @@ impl SettingsView {
             )
             .child(self.switch("agent-updates-auto", on, |s, v| s.updates.check_agents = v));
         let mut rows = vec![Self::row(
-            "Check for agent updates",
+            t!("settings-agent-updates-check"),
             description,
             controls,
             cx,
@@ -2269,10 +2291,10 @@ impl SettingsView {
                 .pb(px(10.))
                 .text_size(px(text::BODY))
                 .font_semibold()
-                .child("Agent updates")
+                .child(t!("agent-updates-title"))
                 .into_any_element()
         } else {
-            Self::heading("Agent updates", cx)
+            Self::heading(&t!("agent-updates-title"), cx)
         };
         let mut out = vec![heading, ui::group(rows, cx)];
         if listed {
@@ -2285,7 +2307,7 @@ impl SettingsView {
                             .flex_1()
                             .text_size(px(text::BODY))
                             .text_color(cx.theme().muted_foreground)
-                            .child(crate::agent_updates::WHY),
+                            .child(crate::agent_updates::why()),
                     )
                     .children(crate::agent_updates::update_all(&self.workspace, cx))
                     .into_any_element(),
@@ -2327,11 +2349,7 @@ impl SettingsView {
             && !value.is_empty()
         {
             if header.contains(char::is_whitespace) {
-                return crate::toast::push(
-                    window,
-                    "A header name has no spaces, e.g. Authorization.",
-                    cx,
-                );
+                return crate::toast::push(window, t!("settings-mcp-header-has-spaces"), cx);
             }
             server
                 .headers
@@ -2347,7 +2365,11 @@ impl SettingsView {
         for s in &servers {
             let stand_ins = trek_core::mcp::placeholders(s);
             if !stand_ins.is_empty() {
-                notes.push(format!("{}: {} still holds the README's stand-in, not a real value. Edit the server to put yours in.", s.name, stand_ins.join(", ")));
+                notes.push(t!(
+                    "settings-mcp-stand-ins",
+                    server = &s.name,
+                    values = stand_ins.join(", ")
+                ));
             }
         }
         if let Some(was) = self.mcp_editing.clone() {
@@ -2355,17 +2377,14 @@ impl SettingsView {
                 self.mcp_editing = None;
                 return crate::toast::push(
                     window,
-                    SharedString::from(format!("{was} was removed meanwhile; nothing was saved.")),
+                    SharedString::from(t!("settings-mcp-gone", was = was)),
                     cx,
                 );
             };
             if servers.len() != 1 {
                 return crate::toast::push(
                     window,
-                    SharedString::from(format!(
-                        "That's {} servers. Edit one at a time, or cancel and add them.",
-                        servers.len()
-                    )),
+                    SharedString::from(t!("settings-mcp-too-many", count = servers.len())),
                     cx,
                 );
             }
@@ -2389,7 +2408,7 @@ impl SettingsView {
             cx.spawn_in(window, async move |this, cx| {
                 let saved = saved.await;
                 if let Err(e) = &saved {
-                    notes = vec![format!("Not saved: {e}.")];
+                    notes = vec![t!("settings-mcp-not-saved", error = Said::of(&**e).shown())];
                 }
                 let _ = cx.update(|window, cx| {
                     for note in notes {
@@ -2424,17 +2443,13 @@ impl SettingsView {
             .into_iter()
             .partition(|s| taken.insert(s.name.clone()));
         if !skipped.is_empty() {
-            let why = if skipped.len() == 1 {
-                "there's already a server by that name"
-            } else {
-                "there are already servers by those names"
-            };
             let names: Vec<String> = skipped.into_iter().map(|s| s.name).collect();
             notes.insert(
                 0,
-                format!(
-                    "Skipped {}: {why}. Edit or remove it to change it.",
-                    names.join(", ")
+                t!(
+                    "settings-mcp-skipped",
+                    count = names.len(),
+                    names = names.join(", ")
                 ),
             );
         }
@@ -2454,13 +2469,21 @@ impl SettingsView {
             for (name, saved) in saving {
                 match saved.await {
                     Ok(()) => added.push(name),
-                    Err(e) => notes.push(format!("{name} wasn't added: {e}.")),
+                    Err(e) => notes.push(t!(
+                        "settings-mcp-not-added",
+                        name = name,
+                        error = Said::of(&*e).shown()
+                    )),
                 }
             }
             if added.len() > 1 {
                 notes.insert(
                     0,
-                    format!("Added {} servers: {}.", added.len(), added.join(", ")),
+                    t!(
+                        "settings-mcp-added",
+                        count = added.len(),
+                        names = added.join(", ")
+                    ),
                 );
             }
             let _ = cx.update(|window, cx| {
@@ -2570,30 +2593,29 @@ impl SettingsView {
             .media_setup
             .as_ref()
             .is_some_and(|m| matches!(m, crate::workspace::MediaSetup::Downloading { .. }));
-        let (what, when) = match tool {
-            Tool::Ffmpeg => (
-                "Reads the video, takes its frames and its audio.",
-                "watches a video",
-            ),
-            Tool::YtDlp => (
-                "Gets the video out of a YouTube or X link.",
-                "is given such a link",
-            ),
-        };
+
         // The package manager's line for it: the one this computer has, or the one a Mac or a
         // Windows PC is given; none on a Linux whose package manager Trek doesn't know.
         let manager = probe.and_then(|(_, manager)| manager);
         let package_line =
             trek_core::media_tools::install_line(tool, std::env::consts::OS, manager);
         let description = match &plan {
-            Some(plan) => format!(
-                "{what} Trek downloads {name} ({}) the first time an agent {when}, or now with the button.",
-                plan.size_text()
-            ),
-            None => format!(
-                "{what} Trek has no download of {name} for this computer: install it with {}.",
-                package_line.unwrap_or(crate::words::words().package_manager)
-            ),
+            Some(plan) => {
+                // To the nearest 5 MB up, as `Plan::size_text` says it.
+                let size = plan.bytes().div_ceil(1_000_000).div_ceil(5) * 5;
+                match tool {
+                    Tool::Ffmpeg => t!("settings-video-ffmpeg-download", size = size),
+                    Tool::YtDlp => t!("settings-video-ytdlp-download", size = size),
+                }
+            }
+            None => {
+                let with =
+                    package_line.map_or_else(|| t!("platform-package-manager"), str::to_string);
+                match tool {
+                    Tool::Ffmpeg => t!("settings-video-ffmpeg-install", with = with),
+                    Tool::YtDlp => t!("settings-video-ytdlp-install", with = with),
+                }
+            }
         };
         let (caution, quiet) = (palette::caution(cx), cx.theme().muted_foreground);
         let line = |text: String, failed: bool| {
@@ -2606,7 +2628,7 @@ impl SettingsView {
                 .child(text)
                 .into_any_element()
         };
-        let download = |label: &'static str, cx: &mut Context<Self>| {
+        let download = |label: String, cx: &mut Context<Self>| {
             Button::new(SharedString::from(format!("install-{name}")))
                 .small()
                 .outline()
@@ -2638,14 +2660,16 @@ impl SettingsView {
             ),
             (Some(crate::workspace::MediaSetup::Failed { error, .. }), probe) => {
                 let manager = probe.and_then(|(_, manager)| manager);
-                let mut controls = h_flex().gap(px(6.)).child(download("Try again", cx));
+                let mut controls = h_flex()
+                    .gap(px(6.))
+                    .child(download(t!("connections-try-again"), cx));
                 if let Some(manager) = manager {
                     let line = manager.install_line(tool);
                     controls = controls.child(
                         Button::new(SharedString::from(format!("install-{name}-manager")))
                             .small()
                             .outline()
-                            .label(format!("Use {}", manager.name))
+                            .label(t!("settings-video-use-manager", manager = manager.name))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.workspace.update(cx, |_, cx| {
                                     cx.emit(WorkspaceEvent::RunInTerminal {
@@ -2658,7 +2682,7 @@ impl SettingsView {
                 }
                 (
                     Some(line(
-                        format!("Trek couldn't download {name}: {error}"),
+                        t!("settings-video-download-failed", name = name, error = error),
                         true,
                     )),
                     controls.into_any_element(),
@@ -2671,24 +2695,22 @@ impl SettingsView {
                     .test_support()
                     .text_size(px(text::BODY))
                     .text_color(cx.theme().muted_foreground)
-                    .child("Checking…")
+                    .child(t!("connections-checking"))
                     .into_any_element(),
             ),
-            (None, Some((true, _))) => (None, Self::status_dot(palette::emerald(cx), "Installed")),
+            (None, Some((true, _))) => (
+                None,
+                Self::status_dot(palette::emerald(cx), t!("settings-installed")),
+            ),
             // Nothing a button could do: no download for this computer, and no package manager
             // Trek knows a line for (a Linux on a rare processor and distribution).
-            (None, Some((false, _))) if plan.is_none() && package_line.is_none() => {
-                (None, Self::status_dot(caution, "Not installed"))
-            }
+            (None, Some((false, _))) if plan.is_none() && package_line.is_none() => (
+                None,
+                Self::status_dot(caution, t!("connections-not-installed")),
+            ),
             (None, Some((false, _))) => (
                 None,
-                download(
-                    match tool {
-                        Tool::Ffmpeg => "Install ffmpeg",
-                        Tool::YtDlp => "Install yt-dlp",
-                    },
-                    cx,
-                ),
+                download(t!("settings-video-install", tool = name), cx),
             ),
         };
         Self::row_with(name, description, extra, control, cx)
@@ -2706,13 +2728,13 @@ impl SettingsView {
                 .test_support()
                 .text_size(px(text::BODY))
                 .text_color(muted)
-                .child("Checking…")
+                .child(t!("connections-checking"))
                 .into_any_element()
         };
         let bundled = probe.as_ref().is_none_or(|p| p.mcp_bundled);
         let workspace = self.workspace.clone();
         let permission = |id: &'static str,
-                          label: &'static str,
+                          allow: String,
                           status: Option<crate::permissions::Status>,
                           pane: &'static str,
                           cx: &mut Context<Self>|
@@ -2720,21 +2742,23 @@ impl SettingsView {
             use crate::permissions::Status;
             match status {
                 None => checking(id),
-                Some(Status::Granted) => Self::status_dot(palette::emerald(cx), "Allowed"),
+                Some(Status::Granted) => {
+                    Self::status_dot(palette::emerald(cx), t!("settings-allowed"))
+                }
                 // Replaced under a running Trek: only a restart brings the permission back.
                 Some(Status::Replaced) => {
                     let workspace = workspace.clone();
                     Button::new(SharedString::from(format!("{id}-restart")))
                         .small()
                         .outline()
-                        .label("Restart Trek")
+                        .label(t!("settings-restart-trek"))
                         .on_click(move |_, _, cx| workspace.update(cx, |w, cx| w.restart_trek(cx)))
                         .into_any_element()
                 }
                 Some(_) => Button::new(id)
                     .small()
                     .outline()
-                    .label(format!("Allow {label}"))
+                    .label(allow)
                     .on_click(move |_, _, cx| cx.open_url(pane))
                     .into_any_element(),
             }
@@ -2743,31 +2767,31 @@ impl SettingsView {
         let with_note = |text: &str, status: Option<crate::permissions::Status>| -> String {
             match status {
                 Some(crate::permissions::Status::Replaced) => {
-                    format!("{text} {}", crate::permissions::REPLACED_NOTE)
+                    format!("{text} {}", crate::permissions::replaced_note())
                 }
                 _ => text.to_string(),
             }
         };
         let ax = probe.as_ref().map(|p| p.accessibility);
         let sr = probe.as_ref().map(|p| p.screen_recording);
-        out.push(Self::first_heading("Computer use", cx));
+        out.push(Self::first_heading(&t!("settings-computer-use"), cx));
         let mut computer_use = vec![Self::row(
-            "Computer use tools",
-            "Off until you turn it on. Agents can then see the screen, click, type and switch apps through Trek's MCP tools, following your hand-holding level.",
+            t!("settings-computer-use-tools"),
+            t!("settings-computer-use-tools-note"),
             self.switch("computer-use", s.tools.computer_use, |s, v| {
                 s.tools.computer_use = v
             }),
             cx,
         )];
-        let permissions_note = crate::words::words().computer_use_note;
         // Where the system asks for no permission, a sentence says so instead of two rows that could only say Allowed.
-        if permissions_note.is_none() {
+        let asks_permission = crate::words::is_mac();
+        if asks_permission {
             computer_use.push(Self::row(
-                "Accessibility",
-                with_note("Lets Trek click and type for the agent.", ax),
+                t!("settings-accessibility"),
+                with_note(&t!("settings-accessibility-note"), ax),
                 permission(
                     "ax-perm",
-                    "Accessibility",
+                    t!("settings-allow-accessibility"),
                     ax,
                     crate::integrations::ACCESSIBILITY_PANE,
                     cx,
@@ -2775,11 +2799,11 @@ impl SettingsView {
                 cx,
             ));
             computer_use.push(Self::row(
-                "Screen Recording",
-                with_note("Lets Trek take screenshots of other apps.", sr),
+                t!("platform-screen-recording"),
+                with_note(&t!("settings-screen-recording-note"), sr),
                 permission(
                     "sr-perm",
-                    "Screen Recording",
+                    t!("settings-allow-screen-recording"),
                     sr,
                     crate::integrations::SCREEN_RECORDING_PANE,
                     cx,
@@ -2790,37 +2814,48 @@ impl SettingsView {
         // Only the Mac's agents can work behind the user's windows; Windows' and Linux' work in front.
         if crate::words::is_mac() {
             computer_use.push(Self::row(
-            "Work in the background",
-            "Agents click and type in an app's window behind yours, so you keep the pointer and keyboard, and what they open stays behind. The app in front is yours while you're at the Mac, even if you're only reading: if they need it, they wait and ask you instead of taking it over. They use an app that's already open rather than open a second copy. Off: they use the real pointer and keyboard, in front. Applies to new sessions.",
-            self.switch("computer-background", s.tools.computer_background, |s, v| s.tools.computer_background = v),
-            cx,
-        ));
-            if s.tools.computer_background {
-                computer_use.push(Self::row(
-                "Show what they're doing",
-                &format!("A small floating picture of the window an agent works in, live, with Stop. Fold it to a pill or put it away; bring it back from the {}.", crate::words::words().tray_label.to_lowercase()),
-                self.switch("background-pip", s.tools.background_pip, |s, v| s.tools.background_pip = v),
+                t!("settings-computer-background"),
+                t!("settings-computer-background-note"),
+                self.switch(
+                    "computer-background",
+                    s.tools.computer_background,
+                    |s, v| s.tools.computer_background = v,
+                ),
                 cx,
             ));
+            if s.tools.computer_background {
+                computer_use.push(Self::row(
+                    t!("settings-computer-pip"),
+                    t!("settings-computer-pip-note"),
+                    self.switch("background-pip", s.tools.background_pip, |s, v| {
+                        s.tools.background_pip = v
+                    }),
+                    cx,
+                ));
             }
         }
         out.push(ui::group(computer_use, cx));
-        if let Some(note) = permissions_note {
-            out.push(div().pt_3().child(Self::note(note, cx)).into_any_element());
+        if !asks_permission {
+            out.push(
+                div()
+                    .pt_3()
+                    .child(Self::note(&t!("platform-computer-use-note"), cx))
+                    .into_any_element(),
+            );
         }
-        out.push(Self::heading("iOS Simulator", cx));
+        out.push(Self::heading(&t!("settings-simulator"), cx));
         if !crate::words::is_mac() {
             // Xcode's tools are all it has to run on: nothing to switch, install or allow.
             out.push(Self::note(&simulator_needs_a_mac(), cx));
         } else {
             let axe_control: AnyElement = match probe.as_ref().map(|p| p.axe) {
                 None => checking("install-axe"),
-                Some(true) => Self::status_dot(palette::emerald(cx), "Installed"),
+                Some(true) => Self::status_dot(palette::emerald(cx), t!("settings-installed")),
                 Some(false) => Button::new("install-axe")
                     .small()
                     .outline()
                     .icon(crate::assets::Lucide::Download)
-                    .label("Install AXe")
+                    .label(t!("settings-simulator-install-axe"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.workspace.update(cx, |_, cx| {
                             cx.emit(WorkspaceEvent::RunInTerminal {
@@ -2834,15 +2869,20 @@ impl SettingsView {
             out.push(ui::group(
                 vec![
                     Self::row(
-                        "Simulator tools",
-                        "Agents can boot simulators, install and launch your app, take screenshots and tap through it.",
+                        t!("settings-simulator-tools"),
+                        t!("settings-simulator-tools-note"),
                         self.switch("sim-tools", s.tools.simulator, |s, v| s.tools.simulator = v),
                         cx,
                     ),
-                    Self::row("Touch input (AXe)", "Taps, swipes and typing in the simulator, for you and for agents.", axe_control, cx),
                     Self::row(
-                        "Show the simulator live",
-                        "When the agent of the thread you're on starts driving a simulator or running its tests, the Simulator tool opens beside the chat with the device's screen streaming and each test's result.",
+                        t!("settings-simulator-touch"),
+                        t!("settings-simulator-touch-note"),
+                        axe_control,
+                        cx,
+                    ),
+                    Self::row(
+                        t!("settings-simulator-follow"),
+                        t!("settings-simulator-follow-note"),
                         self.switch("sim-follow", s.tools.simulator_follow, |s, v| {
                             s.tools.simulator_follow = v
                         }),
@@ -2855,25 +2895,30 @@ impl SettingsView {
         out.push(Self::heading("Android", cx));
         out.push(ui::group(
             vec![Self::row(
-                "Android tools",
-                "Agents can start Android emulators, read and tap through their screens, type, and install and launch your app. The Android tool beside the chat installs the emulator if it isn't on this computer yet.",
+                t!("settings-android-tools"),
+                t!("settings-android-tools-note"),
                 self.switch("android-tools", s.tools.android, |s, v| s.tools.android = v),
                 cx,
             )],
             cx,
         ));
-        out.push(self.section(Some(SettingsSection::Browser), "Browser", "", cx));
+        out.push(self.section(
+            Some(SettingsSection::Browser),
+            &t!("settings-browser"),
+            "",
+            cx,
+        ));
         out.push(ui::group(
             vec![
                 Self::row(
-                    "Browser tools",
-                    "Agents use Trek's Browser as you would: open pages, read them, click, type and take screenshots, while you watch. Typing a password, sending a form to another site, downloads and running scripts follow the thread's access level. Applies to new sessions.",
+                    t!("settings-browser-tools"),
+                    t!("settings-browser-tools-note"),
                     self.switch("browser-tools", s.tools.browser, |s, v| s.tools.browser = v),
                     cx,
                 ),
                 Self::row(
-                    "Keep tabs between launches",
-                    KEEP_TABS_ABOUT,
+                    t!("settings-browser-keep-tabs"),
+                    t!("settings-browser-keep-tabs-note"),
                     self.switch("browser-keep-tabs", !s.browser.keep_tabs_off, |s, v| {
                         s.browser.keep_tabs_off = !v;
                         if !v {
@@ -2883,16 +2928,20 @@ impl SettingsView {
                     cx,
                 ),
                 Self::row(
-                    "Suspend idle tabs",
-                    "A tab you haven't had in front for 10 minutes lets its page go to free memory, and loads it again when you go back to it, showing the page as you left it until then. When memory runs low, all but the last few do at once. Tabs playing sound, holding text you typed, downloading, waiting on you, used by an agent or set to Keep awake (right-click a tab) stay as they are.",
-                    self.switch("browser-suspend-tabs", !s.browser.suspend_tabs_off, |s, v| {
-                        s.browser.suspend_tabs_off = !v;
-                    }),
+                    t!("settings-browser-suspend"),
+                    t!("settings-browser-suspend-note"),
+                    self.switch(
+                        "browser-suspend-tabs",
+                        !s.browser.suspend_tabs_off,
+                        |s, v| {
+                            s.browser.suspend_tabs_off = !v;
+                        },
+                    ),
                     cx,
                 ),
                 Self::row(
-                    "Show the browser live",
-                    "When the agent of the thread you're on starts using the browser, the Browser tool opens beside the chat, with each element it acts on outlined and a Stop button to take the browser back.",
+                    t!("settings-browser-follow"),
+                    t!("settings-browser-follow-note"),
                     self.switch("browser-follow", s.tools.browser_follow, |s, v| {
                         s.tools.browser_follow = v
                     }),
@@ -2908,33 +2957,20 @@ impl SettingsView {
         ));
         #[cfg(any(target_os = "macos", windows))]
         {
-            // On Windows the words are the PC's (`trek_phone::pc`): the same tools, reached through
-            // CoreDevice's services and Apple Mobile Device Service, not Bluetooth or Trek Driver.
-            let pc = crate::words::is_windows();
+            // On Windows the words are the PC's: the same tools, reached through CoreDevice's
+            // services and Apple Mobile Device Service, not Bluetooth or Trek Driver.
             out.push(Self::heading("iPhone", cx));
             out.push(ui::group(
                 vec![
                     Self::row(
-                        "iPhone tools",
-                        if pc {
-                            trek_phone::pc::SETTINGS_TOOLS
-                        } else {
-                            "Agents use your real iPhone on the cable: its screen over USB, taps and typing as a Bluetooth keyboard and mouse you pair once, and apps and files over the cable. No Xcode, no Developer Mode. One agent at a time; installing and changing files follow the thread's access level. Applies to new sessions."
-                        },
+                        t!("settings-iphone-tools"),
+                        t!("settings-iphone-tools-note"),
                         self.switch("phone-tools", s.tools.phone, |s, v| s.tools.phone = v),
                         cx,
                     ),
                     Self::row(
-                        if pc {
-                            trek_phone::pc::SETTINGS_FOLLOW_LABEL
-                        } else {
-                            "Show the iPhone live"
-                        },
-                        if pc {
-                            trek_phone::pc::SETTINGS_FOLLOW
-                        } else {
-                            "When the agent of the thread you're on starts using the iPhone, the iPhone tool opens beside the chat with its screen live and a Stop button to take the phone back."
-                        },
+                        t!("settings-iphone-follow"),
+                        t!("settings-iphone-follow-note"),
                         self.switch("phone-follow", s.tools.phone_follow, |s, v| {
                             s.tools.phone_follow = v
                         }),
@@ -2944,7 +2980,7 @@ impl SettingsView {
                 cx,
             ));
         }
-        out.push(Self::heading("Video", cx));
+        out.push(Self::heading(&t!("settings-video"), cx));
         let ffmpeg_row = self.media_tool_row(
             trek_core::media_tools::Tool::Ffmpeg,
             probe.as_ref().map(|p| (p.ffmpeg, p.package_manager)),
@@ -2958,8 +2994,8 @@ impl SettingsView {
         out.push(ui::group(
             vec![
                 Self::row(
-                    "Video watcher",
-                    crate::words::words().video_watcher_note,
+                    t!("settings-video-watcher"),
+                    t!("platform-video-watcher-note"),
                     self.switch("video-tools", s.tools.video, |s, v| s.tools.video = v),
                     cx,
                 ),
@@ -2968,18 +3004,20 @@ impl SettingsView {
             ],
             cx,
         ));
-        out.push(Self::heading("Sub-agents", cx));
+        out.push(Self::heading(&t!("settings-subagents"), cx));
         out.push(ui::group(
             vec![
                 Self::row(
-                    "Sub-agent tools",
-                    "Agents can hand work to other agents and models you have in Trek, to review or to build, and get their answers back. Each shows inline in its thread with its logo; open it to follow along.",
-                    self.switch("orchestration", s.tools.orchestration, |s, v| s.tools.orchestration = v),
+                    t!("settings-subagents-tools"),
+                    t!("settings-subagents-tools-note"),
+                    self.switch("orchestration", s.tools.orchestration, |s, v| {
+                        s.tools.orchestration = v
+                    }),
                     cx,
                 ),
                 Self::row(
-                    "Claude Code's workflows and wake-ups",
-                    "Gives Claude Code its own Workflow scripts, /loop wake-ups, worktree switching and code-review findings card. Off, Trek's sub-agents, threads and worktrees do that work, and each request is about 3,700 tokens lighter.",
+                    t!("settings-claude-extras"),
+                    t!("settings-claude-extras-note"),
                     self.switch("claude-extra-tools", s.tools.claude_extra_tools, |s, v| {
                         s.tools.claude_extra_tools = v
                     }),
@@ -2989,7 +3027,7 @@ impl SettingsView {
             cx,
         ));
         if !bundled {
-            out.push(Self::note("Trek's MCP server (trek-mcp) isn't next to this build. Run cargo build -p trek-mcp, or use the bundled app.", cx));
+            out.push(Self::note(&t!("settings-tools-no-server"), cx));
         }
 
         out
@@ -3074,15 +3112,15 @@ impl SettingsView {
                             cx,
                         ),
                         Self::row(
-                            "How far back",
+                            t!("settings-import-since"),
                             "",
                             ui::segmented(
                                 "max-age",
                                 vec![
-                                    (30, "30 days"),
-                                    (90, "90 days"),
-                                    (365, "1 year"),
-                                    (0, "All"),
+                                    (30, t!("settings-general-settle-days", days = 30)),
+                                    (90, t!("settings-general-settle-days", days = 90)),
+                                    (365, t!("settings-import-year")),
+                                    (0, t!("settings-import-all")),
                                 ],
                                 s.import.max_age_days,
                                 self.setter(|s, v| s.import.max_age_days = v),
@@ -3102,7 +3140,7 @@ impl SettingsView {
                                 .small()
                                 .outline()
                                 .loading(importing)
-                                .label("Import now")
+                                .label(t!("settings-import-now"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.workspace.update(cx, |ws, cx| ws.import_threads(cx))
                                 })),
@@ -3113,10 +3151,12 @@ impl SettingsView {
                                 s.claude_code, s.codex, s.opencode
                             );
                             // Title generators, test runs and sub-agents never become threads.
-                            match s.left_out.len() {
-                                0 => {}
-                                1 => line.push_str(" · 1 helper session left out"),
-                                n => line.push_str(&format!(" · {n} helper sessions left out")),
+                            if !s.left_out.is_empty() {
+                                line.push_str(" · ");
+                                line.push_str(&t!(
+                                    "settings-import-left-out-count",
+                                    count = s.left_out.len()
+                                ));
                             }
                             el.child(
                                 div()
@@ -3146,33 +3186,32 @@ fn confirm_remove(
     cx: &mut App,
 ) {
     let (id, name) = (agent.id.clone(), agent.name.clone());
-    let what = match agent.source {
-        trek_core::registry::AgentSource::Registry
-            if agent.distribution.as_deref() == Some("binary") =>
-        {
-            "Its download is deleted. "
-        }
-        _ => "",
-    };
-    let body =
-        format!("{what}Its threads stay in the sidebar, and continue once it's added again.");
+    let mut body = t!("settings-agents-remove-note");
+    if agent.source == trek_core::registry::AgentSource::Registry
+        && agent.distribution.as_deref() == Some("binary")
+    {
+        body = format!("{} {body}", t!("settings-agents-remove-download"));
+    }
     window.open_alert_dialog(cx, move |alert, _, _| {
         let (ws, id) = (ws.clone(), id.clone());
         use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
         alert
-            .title(format!("Remove {name}?"))
+            .title(t!("settings-agents-remove-title", name = &name))
             .description(body.clone())
             .footer(
                 DialogFooter::new()
                     .child(
-                        DialogClose::new()
-                            .child(Button::new("remove-agent-cancel").outline().label("Cancel")),
+                        DialogClose::new().child(
+                            Button::new("remove-agent-cancel")
+                                .outline()
+                                .label(t!("connections-cancel")),
+                        ),
                     )
                     .child(
                         DialogAction::new().child(
                             Button::new("remove-agent-ok")
                                 .with_variant(gpui_kit::component::button::ButtonVariant::Danger)
-                                .label("Remove")
+                                .label(t!("settings-remove"))
                                 .on_click(move |_, _, cx| {
                                     ws.update(cx, |ws, cx| ws.remove_added_agent(&id, cx))
                                 }),
@@ -3200,22 +3239,26 @@ fn confirm_delete_passkey(
         let (view, id) = (view.clone(), id.clone());
         use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
         alert
-            .title(format!("Delete the passkey for {account} on {site}?"))
-            .description(format!(
-                "Trek can't sign you in to {site} with it again: its key is deleted from {} and can't be brought back. The account still lists the passkey until you remove it in the site's security settings.",
-                crate::words::words().this_computer
+            .title(t!(
+                "settings-passkeys-delete-title",
+                account = account,
+                site = site
             ))
+            .description(t!("settings-passkeys-delete-note", site = site))
             .footer(
                 DialogFooter::new()
                     .child(
-                        DialogClose::new()
-                            .child(Button::new("passkey-delete-cancel").outline().label("Cancel")),
+                        DialogClose::new().child(
+                            Button::new("passkey-delete-cancel")
+                                .outline()
+                                .label(t!("connections-cancel")),
+                        ),
                     )
                     .child(
                         DialogAction::new().child(
                             Button::new("passkey-delete-ok")
                                 .with_variant(gpui_kit::component::button::ButtonVariant::Danger)
-                                .label("Delete")
+                                .label(t!("connections-delete"))
                                 .on_click(move |_, _, cx| {
                                     let id = id.clone();
                                     // Its key may be in the Keychain, which can take seconds.
@@ -3241,44 +3284,43 @@ fn confirm_delete_passkey(
 
 /// When something happened, in a sentence: "just now", "3h ago", "on Sep 12".
 fn relative_ago(ms: i64) -> String {
-    match crate::time::relative(ms) {
-        r if r == "now" => "just now".into(),
-        r if r.ends_with(|c: char| c.is_ascii_alphabetic())
-            && r.starts_with(|c: char| c.is_ascii_digit()) =>
-        {
-            format!("{r} ago")
-        }
-        r => format!("on {r}"),
+    match crate::time::since(ms) {
+        Since::Now => t!("settings-when-now"),
+        Since::Ago(time) => t!("time-ago", time = time.shown()),
+        Since::On(date) => t!("settings-when-on", date = date.shown()),
     }
 }
 
 /// How Settings names and explains each kind of session the import leaves out.
-fn left_out_rule(rule: Skip) -> (&'static str, &'static str) {
+fn left_out_rule(rule: Skip) -> (String, String) {
     match rule {
         Skip::Trek => (
-            "Started by Trek",
-            "Already in the sidebar as Trek's own threads.",
+            t!("settings-left-out-trek"),
+            t!("settings-left-out-trek-note"),
         ),
-        Skip::Subagent => ("Sub-agents", "Work a sub-agent did for another thread."),
+        Skip::Subagent => (
+            t!("settings-left-out-subagents"),
+            t!("settings-left-out-subagents-note"),
+        ),
         Skip::UntouchedFork => (
-            "Untouched forks",
-            "Copies of a session nothing was added to. The original is imported.",
+            t!("settings-left-out-forks"),
+            t!("settings-left-out-forks-note"),
         ),
         Skip::TitleGenerator => (
-            "Title generators",
-            "Other apps asking an agent to name one of their threads.",
+            t!("settings-left-out-titles"),
+            t!("settings-left-out-titles-note"),
         ),
         Skip::TempDir => (
-            "Temp folder runs",
-            "Started by a program, or a single prompt, in a system temp folder.",
+            t!("settings-left-out-temp"),
+            t!("settings-left-out-temp-note"),
         ),
         Skip::OneShotRun => (
-            "One-shot runs",
-            "A single prompt run from the command line, with codex exec or opencode run.",
+            t!("settings-left-out-one-shot"),
+            t!("settings-left-out-one-shot-note"),
         ),
         Skip::NoUserMessage => (
-            "Empty sessions",
-            "Nothing typed and nothing answered, or only commands like /clear.",
+            t!("settings-left-out-empty"),
+            t!("settings-left-out-empty-note"),
         ),
     }
 }
@@ -3337,11 +3379,8 @@ impl SettingsView {
             }
         }
         vec![
-            Self::heading("Left out", cx),
-            Self::note(
-                "Sessions that aren't your conversations don't become threads. If one was misjudged, bring it back; imports leave it in the sidebar from then on.",
-                cx,
-            ),
+            Self::heading(&t!("settings-left-out"), cx),
+            Self::note(&t!("settings-left-out-note"), cx),
             ui::group(rows, cx),
         ]
     }
@@ -3395,7 +3434,7 @@ impl SettingsView {
                 )))
                 .small()
                 .outline()
-                .label("Show in sidebar")
+                .label(t!("settings-left-out-show"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.workspace
                         .update(cx, |ws, cx| ws.show_left_out(&session, cx))
@@ -3477,15 +3516,6 @@ mod tests {
     // Not `super::*`: the gpui glob import brings its own `test` attribute.
     use super::{STARTED_FOR, SettingsPage, SettingsSection, Started, is_started, place_named};
     use crate::workspace::SettingsPlace;
-
-    #[test]
-    fn the_legal_note_reads_as_one_paragraph() {
-        assert!(
-            !super::pages::LEGAL.contains("  ") && !super::pages::LEGAL.contains('\n'),
-            "{}",
-            super::pages::LEGAL
-        );
-    }
 
     #[test]
     fn a_started_install_stops_counting_after_a_while() {

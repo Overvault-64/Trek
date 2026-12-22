@@ -28,6 +28,7 @@ use trek_core::limit::{CONTINUE, Pause, Queued, Unheard};
 use trek_core::recover::{self, Failure};
 use trek_core::store::Item;
 use trek_core::{AgentId, RunState};
+use trek_i18n::{Said, said};
 
 /// Says whether an agent's provider can be reached now. Trek's own look (`recover::online`)
 /// when unset; tests answer for themselves.
@@ -53,9 +54,6 @@ pub(super) enum Quiet {
     /// What the agent may never have had, again, exactly as it went.
     Again,
 }
-
-/// What the thread says when the user stops the wait.
-const STOPPED_WAITING: &str = "Stopped waiting for the connection. Send a message to carry on.";
 
 /// Recovery under way for a thread's turn: kept until a turn ends without failing.
 #[derive(Debug, Clone, Default)]
@@ -91,15 +89,15 @@ impl Recovery {
 pub enum Plan {
     /// Wait for the connection, then resend: first looked at `next`.
     Offline {
-        error: String,
+        error: Said,
         since: i64,
         tries: u32,
         next: i64,
     },
     /// The agent crashed: start it again on its session, and continue.
-    Restart { error: String },
+    Restart { error: Said },
     /// The answer hit the output limit: continue.
-    Continue { error: String },
+    Continue { error: Said },
 }
 
 impl Plan {
@@ -122,7 +120,7 @@ fn waiting_row(items: &[Item]) -> Option<usize> {
 
 /// The last error the transcript's latest turn shows, or its last notice ("Interrupted"):
 /// what the turn ended on.
-pub(super) fn turn_end_reason(items: &[Item]) -> Option<String> {
+pub(super) fn turn_end_reason(items: &[Item]) -> Option<Said> {
     let mut notice = None;
     for i in items.iter().rev() {
         match i {
@@ -193,23 +191,17 @@ impl Workspace {
         // Said in place of the error: what Trek is doing about it. Given up, or nothing to do,
         // the error stays, said so the user knows what to fix.
         let note = match &plan {
-            Some(Plan::Offline { .. }) => Some(recover::offline_note(&error)),
-            Some(Plan::Restart { .. }) => Some(format!(
-                "{} · Trek restarted {agent} to carry on.",
-                error.trim().trim_end_matches('.')
-            )),
-            Some(Plan::Continue { .. }) => Some(format!(
-                "{} · Trek asked it to carry on.",
-                error.trim().trim_end_matches('.')
-            )),
+            Some(Plan::Offline { .. }) => Some(recover::offline_note(error.clone())),
+            Some(Plan::Restart { .. }) => Some(recover::restarted_note(error.clone(), &agent)),
+            Some(Plan::Continue { .. }) => Some(recover::continued_note(error.clone())),
             None => None,
         };
         let replacement = match note {
             Some(note) => Some(Item::Notice { text: note }),
             None => {
                 let fixed = match outage {
-                    true => recover::gave_up(&error),
-                    false => recover::plain(&error),
+                    true => recover::gave_up(error.clone()),
+                    false => recover::plain(error.clone()),
                 };
                 (fixed != error).then(|| Item::Error { text: fixed })
             }
@@ -296,7 +288,7 @@ impl Workspace {
             }
             None => (vec![], None, 0),
         };
-        let mut pause = Pause::offline(error, since, next, tries);
+        let mut pause = Pause::offline(error.into(), since, next, tries);
         pause.served = served;
         pause.unheard = unheard;
         if let Some(old) = self.pause(id) {
@@ -520,7 +512,7 @@ impl Workspace {
         self.network_down.remove(id);
         if let Some(l) = self.live.get_mut(id) {
             l.items.push(Item::Notice {
-                text: STOPPED_WAITING.into(),
+                text: said!("notice-stopped-waiting"),
             });
             l.revision += 1;
         }
@@ -637,7 +629,7 @@ impl Workspace {
         self.task_turn_ended(id, false, cx);
         if let Some(t) = self.thread(id).filter(|t| t.parent_id.is_none()).cloned() {
             cx.emit(WorkspaceEvent::Attention {
-                message: format!("Failed: {}", t.title),
+                message: said!("alert-failed", title = &t.title),
                 thread: id.to_string(),
                 button: None,
             });

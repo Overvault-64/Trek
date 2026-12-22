@@ -16,7 +16,7 @@ pub mod web;
 
 use crate::rules::Ruling;
 use crate::{AgentEvent, Billing, Command, Decision, SessionConfig, load_image};
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use executor::{ExecutorGone, LocalExecutor, Ran, ToolExecutor};
 use failure::{FailureKind, RequestFailure};
 use futures::StreamExt;
@@ -28,7 +28,9 @@ use std::time::{Duration, Instant};
 use trek_core::catalog::{DirectProvider, ModelCaps, ModelInfo, Wire, direct_provider};
 use trek_core::permission_rules::{Call, PermissionRule, RuleKind};
 use trek_core::settings::secrets;
+use trek_core::store::INTERRUPTED;
 use trek_core::{AgentId, Effort, HandHolding, TokenUsage, UsageCost};
+use trek_i18n::{Said, said};
 
 /// How a Direct session runs beyond its `SessionConfig`. Trek's own sessions use the defaults
 /// (`run`); `trek-bench` sets the rest (`run_with`).
@@ -138,18 +140,14 @@ pub trait Observer: Send + Sync {
 /// What a request that never reached the provider says: its host and what to check, rather than
 /// reqwest's "error sending request for url (…)". `connect`: the connection itself failed or timed
 /// out; anything else keeps reqwest's words.
-fn unreachable(host: Option<&str>, connect: bool, raw: &str) -> String {
+fn unreachable(host: Option<&str>, connect: bool, raw: &str) -> Said {
     match host.filter(|_| connect) {
-        Some(host) => format!("Couldn't reach {host}. Check the internet connection"),
-        None => format!("Couldn't reach the provider: {raw}"),
+        Some(host) => said!("error-unreachable-host", host = host),
+        None => said!("error-unreachable", why = raw),
     }
 }
 
-/// What a key the provider turned down (a 401, or a 400 or 403 that says the key isn't valid)
-/// adds to its words: where to put that right.
-const KEY_REFUSED: &str =
-    "Check the key in Settings → Models, or paste a new one there if it was revoked.";
-
+/// Whether the provider turned the key down: a 401, or a 400 or 403 that says it isn't valid.
 fn key_refused(status: u16, message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     status == 401
@@ -165,16 +163,20 @@ fn request_error(
     headers: &reqwest::header::HeaderMap,
     message: String,
 ) -> anyhow::Error {
-    let message = if key_refused(status.as_u16(), &message) {
-        format!("{message}\n\n{KEY_REFUSED}")
-    } else {
-        message
-    };
-    let mut failed =
-        failure::classify_status(status.as_u16(), &message, failure::retry_after(headers));
+    let refused = key_refused(status.as_u16(), &message);
+    let mut message = Said::from(message);
+    if refused {
+        // Where to put that right.
+        message = message.and("\n\n", said!("error-key-refused"));
+    }
+    let mut failed = failure::classify_status(
+        status.as_u16(),
+        message.clone(),
+        failure::retry_after(headers),
+    );
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         let now = trek_core::store::now_ms();
-        let limit = crate::limits::from_response(headers, message, now);
+        let limit = crate::limits::from_response(headers, message.into(), now);
         let far = limit
             .resets_at
             .is_some_and(|at| at.saturating_sub(now) > failure::MAX_RETRY_AFTER.as_millis() as i64);
@@ -702,6 +704,16 @@ impl Trail {
 }
 
 /// `s` cut to about `max` bytes (at a character boundary), with " …" when it was cut.
+/// `said` without its full stop; past `max` characters, only its words, cut.
+fn said_within(said: &Said, max: usize) -> Said {
+    let bare = said.trim_end_matches('.');
+    if bare.len() == said.len() && bare.chars().count() <= max {
+        said.clone()
+    } else {
+        clip_chars(bare, max).into()
+    }
+}
+
 fn clip_chars(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
@@ -771,18 +783,14 @@ pub async fn run_with(
         // a send.
         None => match secrets::api_key_lookup(provider.id) {
             trek_core::keychain::Lookup::Found(k) => Some(k),
-            trek_core::keychain::Lookup::Locked if !provider.local => bail!(
-                "Your saved {} key is locked: an earlier copy of Trek saved it, and macOS only lets that copy read it. Open Settings → Models to allow access or paste it again.",
-                provider.name
-            ),
+            trek_core::keychain::Lookup::Locked if !provider.local => {
+                bail!(said!("error-key-locked", provider = provider.name))
+            }
             _ => None,
         },
     };
     if !provider.local && key.is_none() {
-        bail!(
-            "No API key for {}. Add one in Settings → Models.",
-            provider.name
-        );
+        bail!(said!("error-no-key", provider = provider.name));
     }
     let url = endpoint(&provider, options.base_url.as_deref());
     session(config, &provider, &url, key, options, commands, events).await
@@ -939,7 +947,10 @@ async fn session(
         searchable = true;
     }
     let mut requests = 0u32;
-    let mut model = config.model.clone().context("Pick a model first")?;
+    let mut model = config
+        .model
+        .clone()
+        .ok_or_else(|| anyhow!(said!("error-no-model")))?;
     let mut effort = config.effort;
     let mut hand_holding = config.hand_holding;
     let mut allowed_for_session = HashSet::new();
@@ -1059,9 +1070,7 @@ async fn session(
                     let compacting = text.trim() == "/compact" && images.is_empty();
                     if compacting && history.is_empty() {
                         events
-                            .send(AgentEvent::Notice(
-                                "Nothing to compact yet: send a message first.".to_string(),
-                            ))
+                            .send(AgentEvent::Notice(said!("notice-nothing-to-compact")))
                             .await?;
                         observe(&|o| o.stopped(&Stop::EndTurn));
                         continue;
@@ -1074,7 +1083,7 @@ async fn session(
                             user_message(provider.wire, &text, &images, caps.as_ref());
                         for e in skipped {
                             events
-                                .send(AgentEvent::Notice(format!("Image left out: {e}")))
+                                .send(AgentEvent::Notice(said!("notice-image-left-out", why = e)))
                                 .await?;
                         }
                         history.push(message);
@@ -1227,12 +1236,11 @@ async fn session(
                                         notes = Some(resp.text.trim().to_string())
                                             .filter(|t| !t.is_empty());
                                         if notes.is_none() {
-                                            notes_failed =
-                                                Some("the model wrote no notes".to_string());
+                                            notes_failed = Some(said!("error-no-notes"));
                                         }
                                     }
                                     Err(e) => {
-                                        let message = format!("{e:#}");
+                                        let message = crate::error_said(e);
                                         observe(&|o| {
                                             o.request_end(
                                                 n,
@@ -1264,11 +1272,10 @@ async fn session(
                             if compacting {
                                 if let Some(why) = notes_failed.take().or_else(|| {
                                     (estimate >= window || past_deadline())
-                                        .then(|| "the context is too full to summarize".to_string())
+                                        .then(|| said!("error-context-too-full"))
                                 }) {
-                                    turn_error.get_or_insert(format!(
-                                        "Couldn't compact: {why}. The conversation is as it was."
-                                    ));
+                                    turn_error
+                                        .get_or_insert(said!("error-compact-failed", why = why));
                                     break;
                                 }
                             }
@@ -1313,23 +1320,20 @@ async fn session(
                                 break;
                             }
                             let why_fresh = if refused_history {
-                                "The provider refused the conversation as it stood".to_string()
+                                said!("notice-context-refused")
                             } else {
-                                format!(
-                                    "The context was {}% full",
-                                    (estimate * 100 / window.max(1)).min(100)
+                                said!(
+                                    "notice-context-full",
+                                    percent = (estimate * 100 / window.max(1)).min(100)
                                 )
                             };
                             refused_history = false;
                             events
-                                .send(AgentEvent::Notice(format!(
-                                    "{why_fresh}, so this answer goes on in a fresh one{}.",
-                                    if config.transcript.is_some() {
-                                        ": the earlier conversation stays searchable in the transcript"
-                                    } else {
-                                        ""
-                                    }
-                                )))
+                                .send(AgentEvent::Notice(if config.transcript.is_some() {
+                                    said!("notice-fresh-context-searchable", why = why_fresh)
+                                } else {
+                                    said!("notice-fresh-context", why = why_fresh)
+                                }))
                                 .await?;
                             estimate = estimate_now(&history, &tools, &system, used);
                         }
@@ -1349,8 +1353,9 @@ async fn session(
                                         user_message(provider.wire, &text, &images, caps.as_ref());
                                     for e in skipped {
                                         events
-                                            .send(AgentEvent::Notice(format!(
-                                                "Image left out: {e}"
+                                            .send(AgentEvent::Notice(said!(
+                                                "notice-image-left-out",
+                                                why = e
                                             )))
                                             .await?;
                                     }
@@ -1438,12 +1443,12 @@ async fn session(
                             // A blip passes unmentioned; past that, say what's going on.
                             if attempt >= 2 {
                                 events
-                                    .send(AgentEvent::Notice(format!(
-                                        "{}. Trying again in {} seconds (attempt {} of {}).",
-                                        clip_chars(failed.message.trim_end_matches('.'), 200),
-                                        wait.as_secs().max(1),
-                                        attempt + 1,
-                                        failure::MAX_ATTEMPTS
+                                    .send(AgentEvent::Notice(said!(
+                                        "notice-trying-again",
+                                        error = said_within(&failed.message, 200),
+                                        seconds = wait.as_secs().max(1),
+                                        attempt = attempt + 1,
+                                        attempts = failure::MAX_ATTEMPTS
                                     )))
                                     .await?;
                             }
@@ -1503,17 +1508,17 @@ async fn session(
                                         Some(Recovery::Again) => None,
                                         Some(Recovery::MoreRoom) => {
                                             whole_output = true;
-                                            Some(format!(
-                                                "The model spent its {} output tokens on reasoning and wrote nothing, so it's asked again with room for {}.",
-                                                sent.unwrap_or_default(),
-                                                raised.unwrap_or_default()
+                                            Some(said!(
+                                                "notice-empty-more-room",
+                                                sent = sent.unwrap_or_default(),
+                                                raised = raised.unwrap_or_default()
                                             ))
                                         }
                                         Some(Recovery::LessEffort(e)) => {
                                             lowered = Some(e);
-                                            Some(format!(
-                                                "The model wrote nothing, so it's asked again with {} for this request.",
-                                                effort_phrase(e)
+                                            Some(said!(
+                                                "notice-empty-less-effort",
+                                                effort = effort_phrase(e)
                                             ))
                                         }
                                         Some(Recovery::Nudge) => {
@@ -1521,10 +1526,7 @@ async fn session(
                                                 json!({ "role": "user", "content": EMPTY_PROMPT }),
                                             );
                                             empty_nudge = Some(history.len() - 1);
-                                            Some(
-                                                "The model wrote nothing again, so it's asked once more and told to answer."
-                                                    .to_string(),
-                                            )
+                                            Some(said!("notice-empty-nudge"))
                                         }
                                         None => {
                                             // The nudge goes: the next message mustn't follow one
@@ -1532,27 +1534,22 @@ async fn session(
                                             if let Some(at) = empty_nudge.take() {
                                                 history.remove(at);
                                             }
-                                            let tried = match ladder.tried.as_slice() {
-                                                [] => String::new(),
-                                                [one] => format!(", even with {one}"),
-                                                [rest @ .., last] => {
-                                                    format!(
-                                                        ", even with {} and {last}",
-                                                        rest.join(", ")
-                                                    )
-                                                }
-                                            };
+                                            let tried = crate::listed(&ladder.tried)
+                                                .map(|tried| {
+                                                    said!("notice-even-with", tried = tried)
+                                                })
+                                                .unwrap_or_default();
                                             let message = match (cut_off, quirks.afford) {
-                                                (true, Some(a)) if sent == Some(a) => format!(
-                                                    "The model spent all the output your {} credit covers ({a} tokens) on reasoning and wrote nothing{tried}. Add credit, or pick a lower effort.",
-                                                    provider.name
+                                                (true, Some(a)) if sent == Some(a) => said!(
+                                                    "error-empty-no-credit",
+                                                    provider = provider.name,
+                                                    tokens = a,
+                                                    tried = tried
                                                 ),
-                                                (true, _) => format!(
-                                                    "The model used its whole output limit on reasoning and wrote nothing{tried}. Try a lower effort or another model."
-                                                ),
-                                                (false, _) => format!(
-                                                    "The model returned an empty answer{tried}."
-                                                ),
+                                                (true, _) => {
+                                                    said!("error-empty-output-limit", tried = tried)
+                                                }
+                                                (false, _) => said!("error-empty", tried = tried),
                                             };
                                             turn_error.get_or_insert(message);
                                             break;
@@ -1585,7 +1582,8 @@ async fn session(
                                             take_in!();
                                             continue;
                                         }
-                                        turn_error.get_or_insert_with(|| format!("{stopped:#}"));
+                                        turn_error
+                                            .get_or_insert_with(|| crate::error_said(&stopped));
                                         break;
                                     }
                                 }
@@ -1616,9 +1614,8 @@ async fn session(
                                         })
                                         .collect();
                                     push_tool_results(&mut history, anthropic, results);
-                                    turn_error.get_or_insert_with(|| {
-                                        "The model keeps hitting its output limit, so the answer stopped here.".to_string()
-                                    });
+                                    turn_error
+                                        .get_or_insert_with(|| said!("error-keeps-hitting-limit"));
                                     break;
                                 }
                                 if resp.tool_calls.is_empty() {
@@ -1688,8 +1685,9 @@ async fn session(
                                             // Its answer is whole: the message is next.
                                             Err(e) if e.is::<ReadFirst>() => {}
                                             Err(stopped) => {
-                                                turn_error
-                                                    .get_or_insert_with(|| format!("{stopped:#}"));
+                                                turn_error.get_or_insert_with(|| {
+                                                    crate::error_said(&stopped)
+                                                });
                                                 break;
                                             }
                                         }
@@ -1904,7 +1902,7 @@ async fn session(
                                                 false,
                                             ));
                                         }
-                                        stopped = Some(anyhow::anyhow!("Interrupted"));
+                                        stopped = Some(anyhow!(trek_core::store::interrupted()));
                                         break;
                                     }
                                     let replied = declined
@@ -1952,7 +1950,7 @@ async fn session(
                                     }
                                 }
                                 if let Some(e) = stopped {
-                                    turn_error.get_or_insert_with(|| format!("{e:#}"));
+                                    turn_error.get_or_insert_with(|| crate::error_said(&e));
                                     break;
                                 }
                                 if shutdown {
@@ -2046,7 +2044,7 @@ async fn session(
                                         json!({ "role": "assistant", "content": partial.clone() }),
                                     );
                                 }
-                                turn_error.get_or_insert_with(|| format!("{e:#}"));
+                                turn_error.get_or_insert_with(|| crate::error_said(&e));
                                 break;
                             }
                         }
@@ -2058,10 +2056,12 @@ async fn session(
                     {
                         // The runaway guard; say so, or the answer looks like it just stopped
                         // mid-work.
-                        events.send(AgentEvent::Notice(format!(
-                            "Stopped at {} tool-call rounds in one answer. Send a message and it picks up where it left off.",
-                            options.max_turns
-                        ))).await?;
+                        events
+                            .send(AgentEvent::Notice(said!(
+                                "notice-max-rounds",
+                                rounds = options.max_turns
+                            )))
+                            .await?;
                         why = Some(Stop::MaxTurns);
                     }
                     // Ended by a guard rather than by the model: it still gets to say where
@@ -2073,9 +2073,9 @@ async fn session(
                     };
                     if let Some(prompt) = report.filter(|_| !past_deadline()) {
                         if why == Some(Stop::Stuck) {
-                            events.send(AgentEvent::Notice(
-                                "Stopped: the model kept making the same calls and getting the same results.".to_string(),
-                            )).await?;
+                            events
+                                .send(AgentEvent::Notice(said!("notice-stuck")))
+                                .await?;
                         }
                         let (window, caps) = facts.of(provider.id, options.context_window, &model);
                         history.push(json!({ "role": "user", "content": prompt }));
@@ -2154,9 +2154,9 @@ async fn session(
                         }
                     }
                     let why = match (&turn_error, why) {
-                        (Some(e), _) => Stop::Error(e.clone()),
+                        (Some(e), _) => Stop::Error(e.to_string()),
                         (None, Some(why)) => why,
-                        (None, None) => Stop::Error("Interrupted".into()),
+                        (None, None) => Stop::Error(INTERRUPTED.into()),
                     };
                     observe(&|o| o.stopped(&why));
                     cut_short = why != Stop::EndTurn;
@@ -2164,7 +2164,7 @@ async fn session(
                         error.get_or_insert(err);
                     }
 
-                    let stopped = why == Stop::Error("Interrupted".into());
+                    let stopped = why == Stop::Error(INTERRUPTED.into());
                     while let Some(cmd) = kept.pop_front() {
                         match cmd {
                             // Sent before the Stop and not read yet: it doesn't start the turn up
@@ -2177,8 +2177,9 @@ async fn session(
                                         user_message(provider.wire, &text, &images, caps.as_ref());
                                     for e in skipped {
                                         events
-                                            .send(AgentEvent::Notice(format!(
-                                                "Image left out: {e}"
+                                            .send(AgentEvent::Notice(said!(
+                                                "notice-image-left-out",
+                                                why = e
                                             )))
                                             .await?;
                                     }
@@ -2406,7 +2407,7 @@ fn reply_on_its_way(kept: &VecDeque<Command>) -> bool {
 
 /// Whether `e` is a Stop (or shutdown) rather than a failure.
 fn is_stop(e: &anyhow::Error) -> bool {
-    e.to_string() == "Interrupted"
+    e.to_string() == INTERRUPTED
 }
 
 /// Settings that arrived while an answer was going (a model, an effort, an access level) applied
@@ -2898,7 +2899,7 @@ struct EmptyLadder {
     less_effort: bool,
     nudged: bool,
     /// Rungs that adapted the request, for the message if every one fails.
-    tried: Vec<String>,
+    tried: Vec<Said>,
 }
 
 impl EmptyLadder {
@@ -2912,7 +2913,7 @@ impl EmptyLadder {
                 return Some(Recovery::Again);
             }
             if can_raise {
-                self.tried.push("more room to answer".into());
+                self.tried.push(said!("notice-tried-room"));
                 return Some(Recovery::MoreRoom);
             }
         }
@@ -2925,7 +2926,7 @@ impl EmptyLadder {
         }
         if !self.nudged {
             self.nudged = true;
-            self.tried.push("a nudge to answer".into());
+            self.tried.push(said!("notice-tried-nudge"));
             return Some(Recovery::Nudge);
         }
         None
@@ -2933,11 +2934,8 @@ impl EmptyLadder {
 }
 
 /// "low effort", or "reasoning off".
-fn effort_phrase(effort: Effort) -> String {
-    match effort {
-        Effort::Off => "reasoning off".to_string(),
-        e => format!("{} effort", e.label().to_lowercase()),
-    }
+fn effort_phrase(effort: Effort) -> Said {
+    said!("notice-effort", effort = effort.as_str())
 }
 
 const EMPTY_PROMPT: &str = "Your last reply was empty: no words and no tool call. Keep your reasoning short and reply now: call the next tool you need, or say in a sentence what you found or finished.";
@@ -3501,10 +3499,10 @@ async fn ask_permission(
                 request_id: id,
                 decision,
             } if id == request_id => break Ok(decision),
-            Command::Interrupt => break Err("Interrupted"),
+            Command::Interrupt => break Err(anyhow!(trek_core::store::interrupted())),
             Command::Shutdown => {
                 *shutdown = true;
-                break Err("Shutdown");
+                break Err(anyhow!("Shutdown"));
             }
             other => later.push(other),
         }
@@ -3513,7 +3511,7 @@ async fn ask_permission(
     events
         .send(AgentEvent::PermissionResolved { request_id })
         .await?;
-    answer.map_err(|e| anyhow::anyhow!(e))
+    answer
 }
 
 /// Whether `write_file`/`edit_file` on `path_str` needs an answer first, and the key that
@@ -4885,21 +4883,21 @@ fn user_message(
     text: &str,
     images: &[PathBuf],
     caps: Option<&ModelCaps>,
-) -> (Value, Vec<String>) {
+) -> (Value, Vec<Said>) {
     let mut errors = Vec::new();
     let mut loaded = Vec::new();
     // Sent anyway, the whole request would be refused or the picture silently ignored.
     if !images.is_empty() && caps.and_then(|c| c.images) == Some(false) {
-        let names: Vec<String> = images
+        let unseen = images
             .iter()
-            .map(|p| format!("{}: this model can't see images", p.display()))
+            .map(|p| said!("error-image-unseen", path = p.display().to_string()))
             .collect();
-        return (json!({ "role": "user", "content": text }), names);
+        return (json!({ "role": "user", "content": text }), unseen);
     }
     for path in images {
         match load_image(path) {
             Ok(img) => loaded.push(img),
-            Err(e) => errors.push(format!("{e:#}")),
+            Err(e) => errors.push(crate::error_said(&e)),
         }
     }
     if loaded.is_empty() {
@@ -4992,7 +4990,7 @@ fn keep_command(
     shutdown: &mut bool,
 ) -> Result<()> {
     match cmd {
-        Ok(Command::Interrupt) => bail!("Interrupted"),
+        Ok(Command::Interrupt) => bail!(trek_core::store::interrupted()),
         // Nothing here can go on without being waited for.
         Ok(Command::MakeWay) => Ok(()),
         Ok(Command::ReadNow) => {
@@ -5003,7 +5001,7 @@ fn keep_command(
         }
         Ok(Command::Shutdown) | Err(_) => {
             *shutdown = true;
-            bail!("Interrupted")
+            bail!(trek_core::store::interrupted())
         }
         Ok(cmd) => {
             kept.push_back(cmd);
@@ -5035,7 +5033,7 @@ async fn send_request(
                     if e.is_connect() && here {
                         return RequestFailure {
                             kind: FailureKind::Fatal,
-                            message: format!("Nothing is answering at {}. Is the server running?", e.url().map_or("", |u| u.as_str())),
+                            message: said!("error-server-down", address = e.url().map_or("", |u| u.as_str())),
                             retry_after: None,
                             limit: None,
                         }
@@ -5050,9 +5048,9 @@ async fn send_request(
                 });
             }
             _ = &mut sleep => {
-                return Err(RequestFailure::transient(format!(
-                    "Timed out waiting for response headers after {} seconds",
-                    timeout.as_secs()
+                return Err(RequestFailure::transient(said!(
+                    "error-headers-timeout",
+                    seconds = timeout.as_secs()
                 )).into());
             }
             cmd = commands.recv() => keep_command(cmd, kept, shutdown)?,
@@ -5407,8 +5405,9 @@ async fn anthropic_turn(
                             idle.as_mut().reset(tokio::time::Instant::now() + STREAM_IDLE);
                         }
                         Some(Err(e)) => {
-                            return Err(RequestFailure::transient(format!(
-                                "The connection dropped while the answer was coming: {e}"
+                            return Err(RequestFailure::transient(said!(
+                                "error-connection-dropped",
+                                why = e.to_string()
                             )).into());
                         }
                         None => {
@@ -5420,9 +5419,9 @@ async fn anthropic_turn(
                     }
                 }
                 _ = &mut idle => {
-                    return Err(RequestFailure::transient(format!(
-                        "The provider sent nothing for {} seconds",
-                        STREAM_IDLE.as_secs()
+                    return Err(RequestFailure::transient(said!(
+                        "error-provider-silent",
+                        seconds = STREAM_IDLE.as_secs()
                     )).into());
                 }
                 cmd = commands.recv() => keep_command(cmd, kept, shutdown)?,
@@ -5499,9 +5498,7 @@ async fn anthropic_turn(
         if !text.is_empty() {
             events.send(AgentEvent::TextDone(text.clone())).await?;
         }
-        return Err(
-            RequestFailure::transient("The connection closed before the answer finished").into(),
-        );
+        return Err(RequestFailure::transient(said!("error-connection-closed")).into());
     }
     let mut reported = None;
     if !usage.is_empty() {
@@ -5526,7 +5523,7 @@ async fn anthropic_turn(
         thread.forget();
         return Err(RequestFailure {
             kind: FailureKind::Fatal,
-            message: "The model declined this request.".to_string(),
+            message: said!("error-model-declined"),
             retry_after: None,
             limit: None,
         }
@@ -6062,9 +6059,7 @@ async fn openai_turn(
         if tries < 6 && quirks.adapt(status.as_u16(), &message, &mut body) {
             if had_tools && quirks.no_tools {
                 events
-                    .send(AgentEvent::Notice(
-                        "This model can't use tools, so it can only answer in words.".to_string(),
-                    ))
+                    .send(AgentEvent::Notice(said!("notice-no-tools")))
                     .await?;
             }
             continue;
@@ -6098,8 +6093,9 @@ async fn openai_turn(
                             idle.as_mut().reset(tokio::time::Instant::now() + quiet);
                         }
                         Some(Err(e)) => {
-                            return Err(RequestFailure::transient(format!(
-                                "The connection dropped while the answer was coming: {e}"
+                            return Err(RequestFailure::transient(said!(
+                                "error-connection-dropped",
+                                why = e.to_string()
                             )).into());
                         }
                         None => {
@@ -6115,9 +6111,9 @@ async fn openai_turn(
                     if terminal {
                         break 'stream;
                     }
-                    return Err(RequestFailure::transient(format!(
-                        "The provider sent nothing for {} seconds",
-                        STREAM_IDLE.as_secs()
+                    return Err(RequestFailure::transient(said!(
+                        "error-provider-silent",
+                        seconds = STREAM_IDLE.as_secs()
                     )).into());
                 }
                 cmd = commands.recv() => keep_command(cmd, kept, shutdown)?,
@@ -6240,16 +6236,14 @@ async fn openai_turn(
         return Err(e);
     }
     let failed_finish = match finish.as_deref() {
-        Some("error") => Some(RequestFailure::transient("The provider reported an error")),
+        Some("error") => Some(RequestFailure::transient(said!("error-provider-reported"))),
         Some("content_filter" | "safety" | "prohibited_content") => Some(RequestFailure {
             kind: FailureKind::Fatal,
-            message: "The provider's content filter stopped this answer.".to_string(),
+            message: said!("error-content-filter"),
             retry_after: None,
             limit: None,
         }),
-        _ if !terminal => Some(RequestFailure::transient(
-            "The connection closed before the answer finished",
-        )),
+        _ if !terminal => Some(RequestFailure::transient(said!("error-connection-closed"))),
         _ => None,
     };
     if let Some(failed) = failed_finish {
@@ -6650,7 +6644,10 @@ mod tests {
         );
         let said = e.to_string();
         assert!(said.starts_with("Anthropic API 401 Unauthorized"), "{said}");
-        assert!(said.ends_with(KEY_REFUSED), "{said}");
+        assert!(
+            said.ends_with(said!("error-key-refused").as_str()),
+            "{said}"
+        );
         let e = request_error(
             reqwest::StatusCode::BAD_REQUEST,
             &reqwest::header::HeaderMap::new(),
@@ -8131,7 +8128,7 @@ mod tests {
 
         async fn turn_complete(&self) -> Option<String> {
             self.until(|e| match e {
-                AgentEvent::TurnComplete { error } => Some(error.clone()),
+                AgentEvent::TurnComplete { error } => Some(error.clone().map(String::from)),
                 _ => None,
             })
             .await
@@ -8143,8 +8140,10 @@ mod tests {
             loop {
                 let next = self
                     .until(|e| match e {
-                        AgentEvent::Notice(t) => Some(Ok(t.clone())),
-                        AgentEvent::TurnComplete { error } => Some(Err(error.clone())),
+                        AgentEvent::Notice(t) => Some(Ok(t.to_string())),
+                        AgentEvent::TurnComplete { error } => {
+                            Some(Err(error.clone().map(String::from)))
+                        }
                         _ => None,
                     })
                     .await;

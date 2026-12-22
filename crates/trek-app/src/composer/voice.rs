@@ -11,10 +11,11 @@
 //! without a microphone; `composer.rs` does the effects and `trek-dictate` the audio (macOS's
 //! Speech framework, or Whisper on a Windows PC).
 
-use crate::dictate::Progress;
+use crate::dictate::{Progress, megabytes};
 use gpui_kit::*;
 use std::collections::VecDeque;
 use std::ops::Range;
+use trek_i18n::{Said, said, t};
 
 /// Where the toolbar row is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +55,7 @@ pub enum Event {
     /// The recognizer is done; this is its text.
     Final(String),
     /// Permission refused, no recognizer, the audio failed: why.
-    Failed(String),
+    Failed(Said),
     /// ✓ or ↩.
     Confirm,
     /// ✕ or esc, or the composer moved to another thread's draft.
@@ -81,7 +82,7 @@ pub struct Effect {
     /// Text to put in at the cursor, as if typed.
     pub commit: Option<String>,
     /// A note for the user.
-    pub toast: Option<String>,
+    pub toast: Option<Said>,
 }
 
 /// How long ✓ waits for the recognizer's final text before it puts in what was on screen.
@@ -141,9 +142,13 @@ impl Voice {
     pub fn preparing(&self) -> Option<String> {
         let progress = self.progress.filter(|_| self.phase == Phase::Preparing)?;
         Some(if progress.done >= progress.total {
-            "Getting dictation ready…".to_string()
+            t!("composer-dictation-preparing")
         } else {
-            format!("Getting dictation ready: {}", progress.said())
+            t!(
+                "composer-dictation-downloading",
+                done = megabytes(progress.done.min(progress.total), true),
+                total = megabytes(progress.total, false)
+            )
         })
     }
 
@@ -245,14 +250,14 @@ impl Voice {
             // Not chosen by the user: what was heard stays, and a toast says why it stopped.
             (Listening, Event::Failed(why)) => {
                 let text = std::mem::take(&mut self.interim);
-                self.close(Some(text), Some(format!("Dictation stopped: {why}")))
+                self.close(
+                    Some(text),
+                    Some(said!("composer-dictation-stopped", why = why)),
+                )
             }
             (Listening, Event::Background) => {
                 let text = std::mem::take(&mut self.interim);
-                self.close(
-                    Some(text),
-                    Some("Dictation stopped when the window went to the background.".into()),
-                )
+                self.close(Some(text), Some(said!("composer-dictation-background")))
             }
             _ => Effect::default(),
         }
@@ -260,12 +265,12 @@ impl Voice {
 
     /// End the take. `text`: what goes in (`None` drops it, as ✕ does); a commit with
     /// nothing in it says "Nothing heard." unless `toast` already says something.
-    fn close(&mut self, text: Option<String>, toast: Option<String>) -> Effect {
+    fn close(&mut self, text: Option<String>, toast: Option<Said>) -> Effect {
         self.phase = Phase::Idle;
         self.interim.clear();
         let nothing = text.as_ref().is_some_and(|t| t.trim().is_empty());
         let commit = text.filter(|t| !t.trim().is_empty());
-        let toast = toast.or_else(|| nothing.then(|| "Nothing heard.".to_string()));
+        let toast = toast.or_else(|| nothing.then(|| said!("composer-dictation-nothing")));
         Effect {
             end: true,
             commit,

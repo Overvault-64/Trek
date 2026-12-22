@@ -430,7 +430,7 @@ fn bots_staff(ws: &mut Workspace, what: &str, cx: &mut Context<Workspace>) -> an
         "digest" => ws.digest_demo(rest == "drafts", cx).map_err(said)?,
         "clear" => ws.staff_demo_clear(cx),
         "ask" => {
-            ws.staff_ask(rest, cx).map_err(said)?;
+            ws.staff_ask(rest, cx).map_err(|e| said(e.into()))?;
         }
         "pause" => ws.staff_pause(true, cx),
         "resume" => ws.staff_pause(false, cx),
@@ -1552,14 +1552,14 @@ async fn artifacts(
         }
         says if says.starts_with("says") => {
             let want = says["says".len()..].trim();
-            let mut got = (false, "");
+            let mut got = (false, String::new());
             for _ in 0..80 {
                 // The card's page may still be on its way.
                 got = main
                     .update(cx, |_, window, cx| crate::artifact::page_says(window, cx))?
-                    .unwrap_or((false, "no card's page is on screen"));
+                    .unwrap_or((false, "no card's page is on screen".to_string()));
                 if if want == "nothing" {
-                    got == (true, "")
+                    got.0 && got.1.is_empty()
                 } else {
                     !got.1.is_empty() && got.1.contains(want)
                 } {
@@ -1571,7 +1571,7 @@ async fn artifacts(
             }
             anyhow::ensure!(
                 if want == "nothing" {
-                    got == (true, "")
+                    got.0 && got.1.is_empty()
                 } else {
                     got.1.contains(want)
                 },
@@ -2936,11 +2936,10 @@ fn item_bytes(item: &trek_core::store::Item) -> usize {
         Item::User { text, images, .. } => {
             text.len() + images.iter().map(String::len).sum::<usize>()
         }
-        Item::Assistant { text }
-        | Item::Reasoning { text }
-        | Item::Notice { text }
-        | Item::Error { text }
-        | Item::Limit { text, .. } => text.len(),
+        Item::Assistant { text } | Item::Reasoning { text } | Item::Limit { text, .. } => {
+            text.len()
+        }
+        Item::Notice { text } | Item::Error { text } => text.len(),
         Item::Tool {
             id,
             title,

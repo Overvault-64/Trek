@@ -3087,7 +3087,7 @@ fn a_secret_asked_for_on_machine_b_is_given_from_here() {
                     l.items
                         .iter()
                         .filter_map(|i| match i {
-                            Item::Notice { text } => Some(text.clone()),
+                            Item::Notice { text } => Some(text.to_string()),
                             _ => None,
                         })
                         .collect()

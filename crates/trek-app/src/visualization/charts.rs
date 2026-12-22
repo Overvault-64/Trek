@@ -15,6 +15,7 @@ use std::rc::Rc;
 use trek_core::visualization::{
     BarMark, DonutPart, LineSeries, SemanticTone, StatTile, TableCell, TreemapItem,
 };
+use trek_i18n::t;
 
 use crate::assets::Lucide;
 use crate::fluent::{self, PillExt as _};
@@ -787,7 +788,7 @@ pub(super) fn donut(
         ),
         None => (
             with_unit(format_number(shown.iter().sum()), unit),
-            "Total".to_string(),
+            t!("viz-total"),
             None,
         ),
     };
@@ -1420,7 +1421,7 @@ pub(super) fn heatmap(
                     if v.is_some() {
                         read(*v)
                     } else {
-                        "no value".into()
+                        t!("viz-no-value").into()
                     }
                 );
                 let alpha = (0.07 + strength.clamp(0., 1.) * 0.85) * arrive;

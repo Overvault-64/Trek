@@ -12,6 +12,7 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 use trek_core::visualization::{FlowEdge, FlowNode, Layer, TimePoint, TimelineEvent};
+use trek_i18n::t;
 
 // ---------- timeline ----------
 
@@ -132,7 +133,7 @@ pub(super) fn timeline(
                 rows.push((
                     if r == 0 {
                         Some(if lane.is_empty() {
-                            "Other".into()
+                            t!("viz-lane-other").into()
                         } else {
                             lane.clone()
                         })

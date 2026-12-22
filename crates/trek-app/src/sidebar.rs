@@ -38,6 +38,7 @@ use look::{Mark, TEXT_INSET};
 use std::collections::{HashMap, HashSet};
 use trek_core::RunState;
 use trek_core::store::{SearchHit, Section, Thread};
+use trek_i18n::t;
 use workers_card::{Job, Peek, Work, Worker};
 
 pub struct Sidebar {
@@ -209,9 +210,9 @@ struct Graph {
 
 impl Sidebar {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("sidebar-search")));
         let project_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search projects…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("sidebar-search-projects")));
         let subscriptions = vec![
             cx.observe(&workspace, |this, _, cx| {
                 this.sync_clock(cx);
@@ -285,7 +286,7 @@ impl Sidebar {
         let ws = self.workspace.read(cx);
         let filter = ws.project_filter.clone()?;
         let name = if filter == crate::workspace::NO_PROJECT {
-            "chats without a project".to_string()
+            t!("sidebar-chats-without-project")
         } else {
             ws.project(&filter)?.name.clone()
         };
@@ -309,18 +310,22 @@ impl Sidebar {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(format!("Only {name}")),
+                        .child(t!("sidebar-only", name = name)),
                 )
                 .child(
-                    ui::icon_button("filter-clear", IconName::Close, "Show every project")
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.workspace.update(cx, |ws, cx| {
-                                ws.project_filter = None;
-                                cx.notify();
-                            });
-                            this.thaw(cx);
-                        })),
+                    ui::icon_button(
+                        "filter-clear",
+                        IconName::Close,
+                        t!("sidebar-show-every-project"),
+                    )
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workspace.update(cx, |ws, cx| {
+                            ws.project_filter = None;
+                            cx.notify();
+                        });
+                        this.thaw(cx);
+                    })),
                 )
                 .into_any_element(),
         )
@@ -480,18 +485,14 @@ impl Sidebar {
             .overlay_closable(self.filter_gear_open.is_none())
             .on_open_change(cx.listener(|this, open: &bool, _, cx| this.set_filter_open(*open, cx)))
             .trigger(
-                ui::icon_button(
-                    "filter-projects",
-                    IconName::Folder,
-                    "Filter threads by project",
-                )
-                .selected(filtering),
+                ui::icon_button("filter-projects", IconName::Folder, t!("sidebar-filter"))
+                    .selected(filtering),
             )
             .content(move |_, _, cx| this.update(cx, |this, cx| this.project_menu(cx)));
         let add = ui::icon_button(
             "add-project",
             crate::assets::Lucide::FolderPlus,
-            "Add project",
+            t!("sidebar-add-project"),
         )
         .dropdown_menu_with_anchor(Anchor::TopLeft, {
             let ws = self.workspace.clone();
@@ -502,12 +503,12 @@ impl Sidebar {
                 let sb = sidebar.clone();
                 menu.min_w(px(200.))
                     .item(
-                        PopupMenuItem::new("Open folder…")
+                        PopupMenuItem::new(t!("sidebar-open-folder"))
                             .icon(IconName::FolderOpen)
                             .on_click(move |_, _, cx| ws.update(cx, |ws, cx| ws.open_folder(cx))),
                     )
                     .item(
-                        PopupMenuItem::new("Clone from GitHub…")
+                        PopupMenuItem::new(t!("sidebar-clone"))
                             .icon(IconName::Github)
                             .on_click(move |_, window, cx| {
                                 let ws = sb.read(cx).workspace.clone();
@@ -516,7 +517,7 @@ impl Sidebar {
                     )
                     .separator()
                     .item(
-                        PopupMenuItem::new("New thread without a project")
+                        PopupMenuItem::new(t!("sidebar-new-without-project"))
                             .icon(crate::icons::Mark::NewThread)
                             .on_click({
                                 let ws = ws2.clone();
@@ -535,7 +536,7 @@ impl Sidebar {
         let basecamp = ui::nav_row(
             "open-basecamp",
             Icon::new(crate::icons::Mark::Basecamp),
-            "Basecamp",
+            t!("sidebar-basecamp"),
             None,
             at_basecamp,
             cx,
@@ -549,7 +550,7 @@ impl Sidebar {
                     .child(waiting.to_string()),
             )
         })
-        .tip(crate::keys::shared("Basecamp (⌘⇧H)"))
+        .tip(crate::keys::shared(&t!("sidebar-basecamp-tip")))
         .on_click(cx.listener(|this, _, _, cx| {
             this.workspace
                 .update(cx, |ws, cx| ws.navigate(Route::Basecamp, cx))
@@ -558,14 +559,14 @@ impl Sidebar {
         let notes = ui::nav_row(
             "open-notes",
             Icon::new(crate::icons::Mark::Notes),
-            "Notes",
+            t!("sidebar-notes"),
             None,
             at_notes,
             cx,
         )
         .test_support()
         .tip(crate::keys::shared(
-            "Things to jot down (⌘⇧J)", // keys::shared
+            &t!("sidebar-notes-tip"), // keys::shared
         ))
         .on_click(cx.listener(|this, _, _, cx| {
             this.workspace
@@ -578,14 +579,14 @@ impl Sidebar {
         let study = ui::nav_row(
             "open-study",
             Icon::new(crate::icons::Mark::Study),
-            "Study",
+            t!("mark-study"),
             None,
             at_study,
             cx,
         )
         .test_support()
         .tip(crate::keys::shared(
-            "Learn anything with a tutor (⌘⇧U)", // keys::shared
+            &t!("sidebar-study-tip"), // keys::shared
         ))
         .on_click(cx.listener(|this, _, _, cx| {
             this.workspace
@@ -596,7 +597,7 @@ impl Sidebar {
         let bots = ui::nav_row(
             "open-bots",
             Icon::new(crate::icons::Mark::Bots),
-            "Bots",
+            t!("sidebar-bots"),
             None,
             at_bots,
             cx,
@@ -604,7 +605,7 @@ impl Sidebar {
         .test_support()
         .when(bots_waiting > 0, |el| {
             // Ember: a bot needs you (one colour for it on every surface).
-            el.aria_label(format!("Bots, {bots_waiting} need you"))
+            el.aria_label(t!("sidebar-bots-waiting", bots_waiting = bots_waiting))
                 .child(
                     div()
                         .id("bots-needing-you")
@@ -615,7 +616,7 @@ impl Sidebar {
                 )
         })
         .tip(crate::keys::shared(
-            "Bots from Telegram, Manus, OpenAI and more, and Trek's own", // keys::shared
+            &t!("sidebar-bots-tip"), // keys::shared
         ))
         .on_click(
             cx.listener(|this, _, _, cx| this.workspace.update(cx, |ws, cx| ws.open_bots(cx))),
@@ -655,7 +656,7 @@ impl Sidebar {
                         ui::icon_button(
                             "new-thread",
                             crate::icons::Mark::NewThread,
-                            "New thread (⌘N)", // icon_button( localizes
+                            t!("sidebar-new-thread-tip"), // icon_button( localizes
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.workspace.update(cx, |ws, cx| ws.new_thread(cx))
@@ -762,7 +763,7 @@ impl Sidebar {
                             .small()
                             .text_color(theme.muted_foreground),
                     )
-                    .child("All projects")
+                    .child(t!("sidebar-all-projects"))
                     .on_click(pick(None, cx)),
             )
             .child(
@@ -776,7 +777,7 @@ impl Sidebar {
                         .small()
                         .text_color(theme.muted_foreground),
                 )
-                .child("No project")
+                .child(t!("sidebar-no-project"))
                 .on_click(pick(Some(crate::workspace::NO_PROJECT.to_string()), cx)),
             )
             .child(
@@ -815,7 +816,7 @@ impl Sidebar {
                                     ws.clone(),
                                     gear_id.clone(),
                                 );
-                                menu.item(gear_item(&sidebar, "New thread here", move |cx| {
+                                menu.item(gear_item(&sidebar, t!("sidebar-new-here"), move |cx| {
                                     let project = Some(p2.clone());
                                     ws2.update(cx, |ws, cx| {
                                         ws.navigate(Route::Draft { project }, cx)
@@ -823,12 +824,12 @@ impl Sidebar {
                                 }))
                                 .item(gear_item(
                                     &sidebar,
-                                    crate::words::words().show_in_file_manager,
+                                    t!("platform-show-in-file-manager"),
                                     move |cx| cx.reveal_path(&p1),
                                 ))
                                 .item(gear_item(
                                     &sidebar,
-                                    "Project settings",
+                                    t!("sidebar-project-settings"),
                                     move |cx| {
                                         let id = Some(id.clone());
                                         ws3.update(cx, |ws, cx| ws.open_project_settings(id, cx))
@@ -872,28 +873,27 @@ impl Sidebar {
                 .into_any_element()
         };
         // An action on the row itself: it does its one thing, and the row doesn't open.
-        let action = |id: String,
-                      label: &'static str,
-                      f: fn(&mut Workspace, &str, &mut Context<Workspace>)| {
-            let (ws, tid) = (self.workspace.clone(), t.id.clone());
-            div()
-                .id(SharedString::from(id))
-                .test_support()
-                .flex_none()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.foreground)
-                .cursor_pointer()
-                .hover(|s| s.underline())
-                .child(label)
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    ws.update(cx, |ws, cx| f(ws, &tid, cx));
-                })
-        };
+        let action =
+            |id: String, label: String, f: fn(&mut Workspace, &str, &mut Context<Workspace>)| {
+                let (ws, tid) = (self.workspace.clone(), t.id.clone());
+                div()
+                    .id(SharedString::from(id))
+                    .test_support()
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.foreground)
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .child(label)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        ws.update(cx, |ws, cx| f(ws, &tid, cx));
+                    })
+            };
         // Cut off by a quit: what became of it, and on the row itself the way back.
         if let Some(offer) = ws.interrupted_offer(&t.id) {
             use crate::workspace::resume::ResumeState;
-            let row = |state: AnyElement, label: Option<&'static str>| {
+            let row = |state: AnyElement, label: Option<String>| {
                 h_flex()
                     .min_w_0()
                     .gap(px(6.))
@@ -911,8 +911,12 @@ impl Sidebar {
                     return (
                         Mark::NeedsYou,
                         Some(row(
-                            words(id, palette::needs_you_text(cx), "Interrupted".into()),
-                            Some("Resume"),
+                            words(
+                                id,
+                                palette::needs_you_text(cx),
+                                t!("sidebar-interrupted").into(),
+                            ),
+                            Some(t!("sidebar-resume")),
                         )),
                     );
                 }
@@ -922,22 +926,26 @@ impl Sidebar {
                         Some(words(
                             id,
                             palette::needs_you_text(cx),
-                            "Waiting for you".into(),
+                            t!("sidebar-waiting-for-you").into(),
                         )),
                     );
                 }
                 (ResumeState::Resuming, _) => {
                     return (
                         Mark::Working,
-                        Some(words(id, palette::working(cx), "Resuming…".into())),
+                        Some(words(
+                            id,
+                            palette::working(cx),
+                            t!("sidebar-resuming").into(),
+                        )),
                     );
                 }
                 (ResumeState::Failed(_), _) => {
                     return (
                         Mark::Failed,
                         Some(row(
-                            words(id, palette::failed(cx), "Couldn't resume".into()),
-                            Some("Retry"),
+                            words(id, palette::failed(cx), t!("sidebar-not-resumed").into()),
+                            Some(t!("sidebar-retry")),
                         )),
                     );
                 }
@@ -958,12 +966,12 @@ impl Sidebar {
                             .child(words(
                                 format!("inbox-checks-failed-{}", t.id),
                                 palette::failed(cx),
-                                why.words(),
+                                why.words().shown().into_owned(),
                             ))
                             .when(!sending, |el| {
                                 el.child(action(
                                     format!("inbox-send-checks-{}", t.id),
-                                    "Send to agent",
+                                    t!("sidebar-send-to-agent"),
                                     |ws, id, cx| ws.pr_checks_send(id, cx),
                                 ))
                             })
@@ -980,7 +988,7 @@ impl Sidebar {
                 Some(words(
                     format!("inbox-waiting-{}", t.id),
                     palette::working(cx),
-                    "Waiting on its sub-agents".into(),
+                    t!("sidebar-waiting-on-sub-agents").into(),
                 )),
             );
         }
@@ -990,7 +998,7 @@ impl Sidebar {
                 Some(words(
                     format!("inbox-working-{}", t.id),
                     palette::working(cx),
-                    "Working".into(),
+                    t!("mark-working").into(),
                 )),
             ),
             // A machine out of reach: its thread as it last was, with nothing to say what for.
@@ -999,7 +1007,7 @@ impl Sidebar {
                 Some(words(
                     format!("inbox-needs-{}", t.id),
                     palette::needs_you_text(cx),
-                    "Needs you".into(),
+                    t!("mark-needs-you").into(),
                 )),
             ),
             RunState::Failed => (
@@ -1007,7 +1015,7 @@ impl Sidebar {
                 Some(words(
                     format!("inbox-failed-{}", t.id),
                     palette::failed(cx),
-                    "Failed".into(),
+                    t!("mark-failed").into(),
                 )),
             ),
             RunState::Idle if t.is_unseen() => (Mark::Unread, None),
@@ -1036,7 +1044,7 @@ impl Sidebar {
                     .min_w_0()
                     .truncate()
                     .text_color(color)
-                    .child(why.words())
+                    .child(why.words().shown().into_owned())
                     .into_any_element(),
             ),
         )
@@ -1151,7 +1159,7 @@ impl Sidebar {
     fn runs_tip(&self, t: &Thread, cx: &App) -> SharedString {
         let runs = self.runs(t, cx);
         SharedString::from(match self.why.get(&t.id) {
-            Some(why) => format!("{}\n\n{runs}", why.words()),
+            Some(why) => format!("{}\n\n{runs}", why.words().shown()),
             None => runs,
         })
     }
@@ -1422,7 +1430,7 @@ impl Sidebar {
         let busy = mark == Mark::Working;
         // The right-hand column.
         let working = palette::working(cx);
-        let link = |label: &'static str| {
+        let link = |label: String| {
             let (ws, tid) = (self.workspace.clone(), t.id.clone());
             div()
                 .id(SharedString::from(format!("live-line-resume-{}", t.id)))
@@ -1442,11 +1450,11 @@ impl Sidebar {
                 .into_any_element()
         };
         let end = match offer {
-            Some(Offer::Resume) => link("Resume"),
-            Some(Offer::Retry) => link("Retry"),
+            Some(Offer::Resume) => link(t!("sidebar-resume")),
+            Some(Offer::Retry) => link(t!("sidebar-retry")),
             Some(Offer::Resuming) => look::trailing(
                 Some(format!("live-line-working-{}", t.id)),
-                "Resuming…",
+                t!("sidebar-resuming"),
                 working,
             ),
             _ if t.run_state == RunState::Working => {
@@ -1480,7 +1488,7 @@ impl Sidebar {
                     Some(format!("live-line-waiting-{}", t.id)),
                     match longest {
                         Some(d) => time::elapsed(d),
-                        None => "Waiting".to_string(),
+                        None => t!("sidebar-waiting"),
                     },
                     working,
                 )
@@ -1488,17 +1496,18 @@ impl Sidebar {
             // Waiting for the connection, not at a limit (`workspace::recover`).
             _ if paused && t.paused.as_ref().is_some_and(|p| p.offline) => look::trailing(
                 Some(format!("live-line-offline-{}", t.id)),
-                trek_core::recover::OFFLINE_TITLE,
+                t!("composer-offline"),
                 palette::caution(cx),
             ),
             _ if paused => look::trailing(
                 Some(format!("live-line-paused-{}", t.id)),
-                "Paused",
+                t!("sidebar-paused"),
                 palette::caution(cx),
             ),
             // Learn or Practice, always: it says what kind of session this is.
             _ if kind.is_some() => {
-                look::trailing(None, kind.unwrap_or_default(), theme.muted_foreground)
+                let name = kind.map(crate::study::kind_name).unwrap_or_default();
+                look::trailing(None, name, theme.muted_foreground)
             }
             _ => look::trailing(
                 Some(format!("live-line-time-{}", t.id)),
@@ -1756,9 +1765,9 @@ impl Sidebar {
             )
             .when_some(here, |el, project| {
                 let tip = if project.is_none() {
-                    "New thread without a project"
+                    t!("sidebar-new-without-project")
                 } else {
-                    "New thread here"
+                    t!("sidebar-new-here")
                 };
                 el.child(
                     h_flex()
@@ -1870,23 +1879,25 @@ impl Sidebar {
             let mut menu = thread_menu::state_items(menu, &ws, &f, window, cx);
             if let Some((pid, name)) = project.clone() {
                 let ws = ws.clone();
-                menu = menu.item(PopupMenuItem::new(format!("Filter by {name}")).on_click(
-                    move |_, _, cx| {
-                        let pid = pid.clone();
-                        let _ = ws.update(cx, |ws, cx| {
-                            ws.project_filter = Some(pid);
-                            cx.notify();
-                        });
-                    },
-                ));
+                menu = menu.item(
+                    PopupMenuItem::new(t!("sidebar-filter-by", name = name)).on_click(
+                        move |_, _, cx| {
+                            let pid = pid.clone();
+                            let _ = ws.update(cx, |ws, cx| {
+                                ws.project_filter = Some(pid);
+                                cx.notify();
+                            });
+                        },
+                    ),
+                );
             }
             // A thread on another machine settles by that machine's setting: there's nothing to
             // ask it to keep for this one yet, so the choice isn't offered (it changed nothing).
             if !f.remote {
-                menu = menu.submenu("Auto-settle behavior", window, cx, {
+                menu = menu.submenu(t!("sidebar-auto-settle"), window, cx, {
                     let (ws, tid) = (ws.clone(), tid.clone());
                     move |menu, _, _| {
-                        let set = |label: &'static str, never: bool| {
+                        let set = |label: String, never: bool| {
                             let (ws, tid) = (ws.clone(), tid.clone());
                             PopupMenuItem::new(label)
                                 .checked(never_settle == never)
@@ -1895,8 +1906,8 @@ impl Sidebar {
                                         .update(cx, |ws, cx| ws.set_never_settle(&tid, never, cx));
                                 })
                         };
-                        menu.item(set("Follow Trek's setting", false))
-                            .item(set("Never settle this thread", true))
+                        menu.item(set(t!("sidebar-auto-settle-default"), false))
+                            .item(set(t!("sidebar-auto-settle-never"), true))
                     }
                 });
             }
@@ -1904,13 +1915,13 @@ impl Sidebar {
             menu = thread_menu::copy_submenu(menu, &ws, &f, window, cx);
             if let Some(dir) = f.cwd.clone() {
                 menu = menu.item(
-                    PopupMenuItem::new(crate::words::words().show_folder_in_file_manager)
+                    PopupMenuItem::new(t!("platform-show-folder-in-file-manager"))
                         .on_click(move |_, _, cx| cx.reveal_path(&dir)),
                 );
             }
             if let Some((pid, _)) = project.clone() {
                 let ws = ws.clone();
-                menu = menu.item(PopupMenuItem::new("Project settings").on_click(
+                menu = menu.item(PopupMenuItem::new(t!("sidebar-project-settings")).on_click(
                     move |_, _, cx| {
                         let pid = pid.clone();
                         let _ = ws.update(cx, |ws, cx| ws.open_project_settings(Some(pid), cx));
@@ -1934,7 +1945,7 @@ impl Sidebar {
         let ws = self.workspace.downgrade();
         row.context_menu(move |menu, window, _| {
             let _ = &window;
-            let act = |label: &'static str, f: fn(&mut Workspace, &str, &std::path::Path, &mut Context<Workspace>)| {
+            let act = |label: String, f: fn(&mut Workspace, &str, &std::path::Path, &mut Context<Workspace>)| {
                 let (ws, id, path) = (ws.clone(), id.clone(), path.clone());
                 PopupMenuItem::new(label).on_click(move |_, _, cx| {
                     let _ = ws.update(cx, |ws, cx| f(ws, &id, &path, cx));
@@ -1943,25 +1954,25 @@ impl Sidebar {
             let (p1, p2) = (path.clone(), path.clone());
             let (ws2, id2, name2) = (ws.clone(), id.clone(), name.clone());
             menu.min_w(px(200.))
-                .item(act("New thread here", |ws, _, path, cx| ws.navigate(Route::Draft { project: Some(path.to_path_buf()) }, cx)))
-                .item(act("Show only this project", |ws, id, _, cx| {
+                .item(act(t!("sidebar-new-here"), |ws, _, path, cx| ws.navigate(Route::Draft { project: Some(path.to_path_buf()) }, cx)))
+                .item(act(t!("sidebar-only-this-project"), |ws, id, _, cx| {
                     ws.project_filter = Some(id.to_string());
                     cx.notify();
                 }))
                 .separator()
-                .item(PopupMenuItem::new(crate::words::words().show_in_file_manager).on_click(move |_, _, cx| cx.reveal_path(&p1)))
-                .item(PopupMenuItem::new("Copy path").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(p2.display().to_string()))))
-                .item(act("Project settings", |ws, id, _, cx| ws.open_project_settings(Some(id.to_string()), cx)))
+                .item(PopupMenuItem::new(t!("platform-show-in-file-manager")).on_click(move |_, _, cx| cx.reveal_path(&p1)))
+                .item(PopupMenuItem::new(t!("sidebar-copy-path")).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(p2.display().to_string()))))
+                .item(act(t!("sidebar-project-settings"), |ws, id, _, cx| ws.open_project_settings(Some(id.to_string()), cx)))
                 .separator()
-                .item(PopupMenuItem::new("Remove project…").icon(crate::assets::Lucide::Trash).on_click(move |_, window, cx| {
+                .item(PopupMenuItem::new(t!("sidebar-remove-project-ask")).icon(crate::assets::Lucide::Trash).on_click(move |_, window, cx| {
                     let (ws, id, name) = (ws2.clone(), id2.clone(), name2.clone());
                     window.open_alert_dialog(cx, move |alert, _, _| {
                         let (ws, id) = (ws.clone(), id.clone());
                         alert
-                            .title(format!("Remove “{name}” from Trek?"))
-                            .description("Its threads are archived (the sidebar's Archived list brings them back) and it leaves the sidebar. Files on disk and your agents' own history are not touched.")
+                            .title(t!("sidebar-remove-project-title", name = &name))
+                            .description(t!("sidebar-remove-project-note"))
                             .confirm()
-                            .ok_text("Remove project")
+                            .ok_text(t!("sidebar-remove-project"))
                             .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
                             .on_ok(move |_, _, cx| {
                                 let _ = ws.update(cx, |ws, cx| ws.remove_project(&id, cx));
@@ -2035,7 +2046,7 @@ impl Sidebar {
                         div()
                             .text_size(px(look::TITLE_SIZE))
                             .text_color(theme.muted_foreground)
-                            .child("Settled"),
+                            .child(t!("sidebar-settled")),
                     )
                     .child(
                         Icon::new(if open {
@@ -2096,7 +2107,7 @@ impl Sidebar {
                         div()
                             .text_size(px(look::TITLE_SIZE))
                             .text_color(theme.muted_foreground)
-                            .child("Archived"),
+                            .child(t!("sidebar-archived")),
                     )
                     .child(
                         Icon::new(if open {
@@ -2168,7 +2179,7 @@ impl Sidebar {
                     .group_hover(group, |s| s.visible())
                     .text_size(px(look::LABEL_SIZE))
                     .text_color(theme.foreground)
-                    .child("Restore"),
+                    .child(t!("sidebar-restore")),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.workspace
@@ -2216,13 +2227,13 @@ impl Sidebar {
                 let focus = self.workspace.read(cx).usage_focus();
                 let peak = focus.as_ref().map(|(_, l)| l.percent);
                 let tip = focus.as_ref().map_or_else(
-                    || "Usage".to_string(),
+                    || t!("usage-title"),
                     |(agent, l)| {
-                        format!(
-                            "Usage · {}: {} {:.0}% left",
-                            agent.display_name(),
-                            l.label.to_lowercase(),
-                            (100. - l.percent).clamp(0., 100.)
+                        t!(
+                            "usage-tip",
+                            agent = agent.display_name(),
+                            limit = l.label.to_lowercase(),
+                            left = format!("{:.0}", (100. - l.percent).clamp(0., 100.))
                         )
                     },
                 );
@@ -2253,7 +2264,10 @@ impl Sidebar {
                                     .test_support()
                                     .text_size(to_rems(text::META))
                                     .text_color(theme.muted_foreground)
-                                    .child(format!("{:.0}% left", (100. - peak).clamp(0., 100.))),
+                                    .child(t!(
+                                        "usage-left",
+                                        left = format!("{:.0}", (100. - peak).clamp(0., 100.))
+                                    )),
                             ),
                         None => p.child(
                             Icon::new(crate::assets::Lucide::ChartNoAxesColumn)
@@ -2282,30 +2296,37 @@ impl Sidebar {
             !ready && !available && !busy && self.workspace.read(cx).whats_new().is_some();
         // An update to install (or what the last one brought): a notice above the footer, only
         // then; the card it opens has the rest. Checking quietly needs no mark at all.
-        let notice: Option<(String, &'static str)> = match &update {
+        let notice: Option<(String, String)> = match &update {
             // Waiting for what it was told to: it says for what, and there's nothing more to press.
             UpdateStatus::RestartPending { version, .. } => {
                 Some(match self.workspace.read(cx).update_view(cx).choices {
-                    Some(c) => (c.wait, ""),
-                    None => (format!("Trek {version} is ready"), "Restart"),
+                    Some(c) => (c.wait, String::new()),
+                    None => (
+                        t!("updater-ready", version = version),
+                        t!("updater-restart"),
+                    ),
                 })
             }
             // Work running: the card has the choices.
             UpdateStatus::Ready { version, .. } => Some((
-                format!("Trek {version} is ready"),
+                t!("updater-ready", version = version),
                 if self.workspace.read(cx).update_view(cx).choices.is_some() {
-                    "Options"
+                    t!("updater-options")
                 } else {
-                    "Restart"
+                    t!("updater-restart")
                 },
             )),
-            UpdateStatus::Available { version } => {
-                Some((format!("Trek {version} is out"), "Get it"))
-            }
+            UpdateStatus::Available { version } => Some((
+                t!("updater-available", version = version),
+                t!("updater-get"),
+            )),
             UpdateStatus::Downloading { version, .. } => {
-                Some((format!("Getting Trek {version}…"), ""))
+                Some((t!("updater-downloading", version = version), String::new()))
             }
-            _ if whats_new => Some((format!("What's new in Trek {}", trek_core::VERSION), "Read")),
+            _ if whats_new => Some((
+                t!("updater-whats-new-in-trek", version = trek_core::VERSION),
+                t!("updater-read"),
+            )),
             _ => None,
         };
         // Later: it waits for the quit, and the pill stops asking for attention.
@@ -2404,9 +2425,8 @@ impl Sidebar {
                     ui::Pill::new("agent-updates")
                         .selected(self.agent_updates_open)
                         .tooltip(match count {
-                            0 => "Agent updates".to_string(),
-                            1 => "1 agent update".to_string(),
-                            n => format!("{n} agent updates"),
+                            0 => t!("agent-updates-title"),
+                            n => t!("agent-updates-count", n = n),
                         })
                         .child(if running {
                             Spinner::new()
@@ -2545,161 +2565,297 @@ impl Sidebar {
             .child(
                 h_flex()
                     .gap_1()
-                    .child(div().flex_1().text_size(to_rems(text::LABEL)).font_semibold().child(if picking { "Show in Usage" } else { "Usage" }))
-                    .when(loading && !picking, |el| el.child(Spinner::new().xsmall().color(theme.muted_foreground)))
                     .child(
-                        ui::icon_button("usage-choose", if picking { IconName::Check } else { IconName::Ellipsis }, if picking { "Done" } else { "Choose providers" })
-                            .selected(picking)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.usage_picking = !this.usage_picking;
-                                this.usage_refused = false;
-                                cx.notify();
-                            })),
+                        div()
+                            .flex_1()
+                            .text_size(to_rems(text::LABEL))
+                            .font_semibold()
+                            .child(if picking {
+                                t!("usage-show")
+                            } else {
+                                t!("usage-title")
+                            }),
+                    )
+                    .when(loading && !picking, |el| {
+                        el.child(Spinner::new().xsmall().color(theme.muted_foreground))
+                    })
+                    .child(
+                        ui::icon_button(
+                            "usage-choose",
+                            if picking {
+                                IconName::Check
+                            } else {
+                                IconName::Ellipsis
+                            },
+                            if picking {
+                                t!("usage-picked")
+                            } else {
+                                t!("usage-choose")
+                            },
+                        )
+                        .selected(picking)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.usage_picking = !this.usage_picking;
+                            this.usage_refused = false;
+                            cx.notify();
+                        })),
                     ),
             )
             .children(picker)
             .when(!picking && rows.is_empty() && !loading, |el| {
-                el.child(div().text_size(to_rems(text::LABEL)).text_color(theme.muted_foreground).child(if ws.usage_picked() { "No providers picked. Choose some with the … button above." } else { "No plan limits to show yet. Sign in to Claude Code or Codex and they appear here." }))
+                el.child(
+                    div()
+                        .text_size(to_rems(text::LABEL))
+                        .text_color(theme.muted_foreground)
+                        .child(if ws.usage_picked() {
+                            t!("usage-none-picked")
+                        } else {
+                            t!("usage-none-yet")
+                        }),
+                )
             })
-            .when(!picking, |el| el.children(rows.into_iter().zip(labels).map(|(u, label)| {
-                let agent = u.agent.clone();
-                let row_id = match &u.account {
-                    Some(account) => format!("usage-row-{}-{account}", agent.key()),
-                    None => format!("usage-row-{}", agent.key()),
-                };
-                v_flex()
-                    .id(SharedString::from(row_id))
-                    .test_support()
-                    .gap(px(if many { 6. } else { 10. }))
-                    .child(crate::limit_bar::provider_header(&agent, label, u.plan.clone(), cx))
-                    .when(u.no_limits, |el| el.child(muted("No usage limits on this plan.".into())))
-                    .when_some(u.error.clone(), |el, e| el.child(div().text_size(to_rems(text::META)).text_color(palette::caution(cx)).child(e)))
-                    .when_some(u.note.clone(), |el, n| el.child(muted(n)))
-                    .children(u.limits.iter().map(|l| {
-                        let pace = trek_agents::limits::pace(l, now);
-                        let left = (100. - l.percent).clamp(0., 100.);
-                        // With every account's windows to show, one line each.
-                        if many {
-                            let reset = l
-                                .resets_at
-                                .filter(|at| *at > now)
-                                .map(|at| format!("{left:.0}% left · {}", time::countdown(at, now)))
-                                .unwrap_or_else(|| format!("{left:.0}% left"));
-                            return h_flex()
-                                .gap(px(8.))
-                                .text_size(to_rems(text::META))
-                                .child(div().flex_none().w(px(78.)).truncate().child(l.label.clone()))
-                                .child(div().flex_1().min_w_0().child(bar(l.percent, pace, cx)))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(100.))
-                                        .text_right()
-                                        .text_color(theme.muted_foreground)
-                                        .child(reset),
-                                )
-                                .into_any_element();
-                        }
-                        let resets = l.resets_at.map(time::until).unwrap_or_default();
-                        v_flex()
-                            .gap(px(5.))
-                            .child(
-                                h_flex()
+            .when(!picking, |el| {
+                el.children(rows.into_iter().zip(labels).map(|(u, label)| {
+                    let agent = u.agent.clone();
+                    let row_id = match &u.account {
+                        Some(account) => format!("usage-row-{}-{account}", agent.key()),
+                        None => format!("usage-row-{}", agent.key()),
+                    };
+                    v_flex()
+                        .id(SharedString::from(row_id))
+                        .test_support()
+                        .gap(px(if many { 6. } else { 10. }))
+                        .child(crate::limit_bar::provider_header(
+                            &agent,
+                            label,
+                            u.plan.clone(),
+                            cx,
+                        ))
+                        .when(u.no_limits, |el| {
+                            el.child(muted(t!("usage-no-limits").into()))
+                        })
+                        .when_some(u.error.clone(), |el, e| {
+                            el.child(
+                                div()
                                     .text_size(to_rems(text::META))
-                                    .child(div().flex_1().child(l.label.clone()))
-                                    .child(div().text_color(theme.muted_foreground).child(format!("{:.0}% left", (100. - l.percent).clamp(0., 100.)))),
+                                    .text_color(palette::caution(cx))
+                                    .child(e.shown().into_owned()),
                             )
-                            .child(bar(l.percent, pace, cx))
-                            .when(!resets.is_empty(), |el| el.child(muted(format!("Resets {resets}"))))
-                            .into_any_element()
-                    }))
-                    // No plan to show: what Trek recorded it using today. Nothing to say, no line:
-                    // an account not signed in ends at its own words.
-                    .when(u.limits.is_empty(), |el| {
-                        let said = match &u.today {
-                            Some((n, spend)) if spend.priced() => format!("Today in Trek: {} tokens with cache · ≈ {}",crate::cost::fmt_tokens(*n), crate::cost::usd(spend.usd())),
-                            Some((n, _)) => format!("Today in Trek: {} tokens with cache",crate::cost::fmt_tokens(*n)),
-                            None if u.plan.is_none() && !u.no_limits && u.error.is_none() => "Nothing used today.".to_string(),
-                            None => String::new(),
-                        };
-                        el.when(!said.is_empty(), |el| el.child(muted(said)))
-                    })
-                    // Kept from an earlier run: shown until the agent is read again.
-                    .when_some(u.as_of, |el, at| {
-                        let ago = time::relative(at);
-                        el.child(muted(match ago.as_str() {
-                            "now" => "As of just now".to_string(),
-                            a if a.starts_with(|c: char| c.is_ascii_digit()) => format!("As of {a} ago"),
-                            a => format!("As of {a}"),
-                        }))
-                    })
-                    // Granted, unspent rate-limit resets (Codex's "Usage limit resets").
-                    .when(!u.resets.is_empty(), |el| {
-                        let n = u.resets.len();
-                        el.child(
+                        })
+                        .when_some(u.note.clone(), |el, n| {
+                            el.child(muted(n.shown().into_owned()))
+                        })
+                        .children(u.limits.iter().map(|l| {
+                            let pace = trek_agents::limits::pace(l, now);
+                            let left = (100. - l.percent).clamp(0., 100.);
+                            // With every account's windows to show, one line each.
+                            if many {
+                                let reset = l
+                                    .resets_at
+                                    .filter(|at| *at > now)
+                                    .map(|at| {
+                                        t!(
+                                            "usage-left-until",
+                                            left = format!("{:.0}", left),
+                                            until = time::countdown(at, now)
+                                        )
+                                    })
+                                    .unwrap_or_else(|| {
+                                        t!("usage-left", left = format!("{:.0}", left))
+                                    });
+                                return h_flex()
+                                    .gap(px(8.))
+                                    .text_size(to_rems(text::META))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .w(px(78.))
+                                            .truncate()
+                                            .child(l.label.clone()),
+                                    )
+                                    .child(div().flex_1().min_w_0().child(bar(l.percent, pace, cx)))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .w(px(100.))
+                                            .text_right()
+                                            .text_color(theme.muted_foreground)
+                                            .child(reset),
+                                    )
+                                    .into_any_element();
+                            }
+                            let resets = l
+                                .resets_at
+                                .map(|at| time::until(at).shown().into_owned())
+                                .unwrap_or_default();
                             v_flex()
-                                .id(SharedString::from(format!("resets-{}", agent.key())))
-                                .test_support()
-                                .gap(px(8.))
-                                .p(px(10.))
-                                .rounded(px(radius::CONTROL))
-                                .when(fluent::WINDOWS, |el| {
-                                    el.rounded(px(fluent::SURFACE_RADIUS))
-                                })
-                                .border_1()
-                                .border_color(theme.border)
+                                .gap(px(5.))
                                 .child(
                                     h_flex()
-                                        .child(div().flex_1().text_size(to_rems(text::META)).font_medium().child("Usage limit resets"))
-                                        .child(
-                                            div()
-                                                .text_size(to_rems(text::META))
-                                                .font_medium()
-                                                .text_color(palette::emerald(cx))
-                                                .child(format!("{n} available")),
-                                        ),
+                                        .text_size(to_rems(text::META))
+                                        .child(div().flex_1().child(l.label.clone()))
+                                        .child(div().text_color(theme.muted_foreground).child(t!(
+                                            "usage-left",
+                                            left = format!(
+                                                "{:.0}",
+                                                (100. - l.percent).clamp(0., 100.)
+                                            )
+                                        ))),
                                 )
-                                .children(u.resets.iter().map(|r| {
-                                    let expiry = r.expires_at.map(|e| format!("Expires {}", time::until(e))).unwrap_or_default();
-                                    let (workspace, rid, title) = (self.workspace.clone(), r.id.clone(), r.title.clone());
-                                    h_flex()
-                                        .gap_2()
-                                        .child(
-                                            v_flex()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .gap(px(2.))
-                                                .child(div().text_size(to_rems(text::META)).truncate().child(r.title.clone()))
-                                                .when(!expiry.is_empty(), |e| {
-                                                    e.child(div().text_size(to_rems(text::META)).text_color(theme.muted_foreground).child(expiry))
-                                                }),
-                                        )
-                                        .child(
-                                            gpui_kit::component::button::Button::new(SharedString::from(format!("use-reset-{}", r.id)))
+                                .child(bar(l.percent, pace, cx))
+                                .when(!resets.is_empty(), |el| {
+                                    el.child(muted(t!("usage-resets", resets = resets)))
+                                })
+                                .into_any_element()
+                        }))
+                        // No plan to show: what Trek recorded it using today. Nothing to say, no line:
+                        // an account not signed in ends at its own words.
+                        .when(u.limits.is_empty(), |el| {
+                            let said = match &u.today {
+                                Some((n, spend)) if spend.priced() => t!(
+                                    "usage-today-cost",
+                                    tokens = crate::cost::fmt_tokens(*n),
+                                    cost = crate::cost::usd(spend.usd())
+                                ),
+                                Some((n, _)) => {
+                                    t!("usage-today", tokens = crate::cost::fmt_tokens(*n))
+                                }
+                                None if u.plan.is_none() && !u.no_limits && u.error.is_none() => {
+                                    t!("usage-today-none")
+                                }
+                                None => String::new(),
+                            };
+                            el.when(!said.is_empty(), |el| el.child(muted(said)))
+                        })
+                        // Kept from an earlier run: shown until the agent is read again.
+                        .when_some(u.as_of, |el, at| {
+                            el.child(muted(match time::since(at) {
+                                time::Since::Now => t!("usage-as-of-now"),
+                                time::Since::Ago(time) => {
+                                    t!("usage-as-of-ago", time = time.shown())
+                                }
+                                time::Since::On(date) => t!("usage-as-of", date = date.shown()),
+                            }))
+                        })
+                        // Granted, unspent rate-limit resets (Codex's "Usage limit resets").
+                        .when(!u.resets.is_empty(), |el| {
+                            let n = u.resets.len();
+                            el.child(
+                                v_flex()
+                                    .id(SharedString::from(format!("resets-{}", agent.key())))
+                                    .test_support()
+                                    .gap(px(8.))
+                                    .p(px(10.))
+                                    .rounded(px(radius::CONTROL))
+                                    .when(fluent::WINDOWS, |el| {
+                                        el.rounded(px(fluent::SURFACE_RADIUS))
+                                    })
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .child(
+                                        h_flex()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .text_size(to_rems(text::META))
+                                                    .font_medium()
+                                                    .child(t!("usage-limit-resets")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(to_rems(text::META))
+                                                    .font_medium()
+                                                    .text_color(palette::emerald(cx))
+                                                    .child(t!("usage-resets-available", n = n)),
+                                            ),
+                                    )
+                                    .children(u.resets.iter().map(|r| {
+                                        let expiry = r
+                                            .expires_at
+                                            .map(|e| {
+                                                t!(
+                                                    "usage-reset-expires",
+                                                    when = time::until(e).shown()
+                                                )
+                                            })
+                                            .unwrap_or_default();
+                                        let (workspace, rid, title) =
+                                            (self.workspace.clone(), r.id.clone(), r.title.clone());
+                                        h_flex()
+                                            .gap_2()
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .gap(px(2.))
+                                                    .child(
+                                                        div()
+                                                            .text_size(to_rems(text::META))
+                                                            .truncate()
+                                                            .child(r.title.clone()),
+                                                    )
+                                                    .when(!expiry.is_empty(), |e| {
+                                                        e.child(
+                                                            div()
+                                                                .text_size(to_rems(text::META))
+                                                                .text_color(theme.muted_foreground)
+                                                                .child(expiry),
+                                                        )
+                                                    }),
+                                            )
+                                            .child(
+                                                gpui_kit::component::button::Button::new(
+                                                    SharedString::from(format!(
+                                                        "use-reset-{}",
+                                                        r.id
+                                                    )),
+                                                )
                                                 .outline()
                                                 .small()
                                                 .disabled(ws.reset_credit_in_flight(&r.id))
-                                                .label("Use reset")
+                                                .label(t!("usage-use-reset"))
                                                 .on_click(move |_, window, cx| {
-                                                    let (workspace, rid, title) = (workspace.clone(), rid.clone(), title.clone());
-                                                    window.open_alert_dialog(cx, move |alert, _, _| {
-                                                        let (workspace, rid) = (workspace.clone(), rid.clone());
-                                                        alert
-                                                            .title(format!("Use “{title}”?"))
-                                                            .description("Your rate limits reset right away. The credit is spent and can't be returned.")
-                                                            .confirm()
-                                                            .ok_text("Use reset")
-                                                            .on_ok(move |_, _, cx| {
-                                                                let _ = workspace.update(cx, |ws, cx| ws.use_reset_credit(rid.clone(), cx));
-                                                                true
-                                                            })
-                                                    });
+                                                    let (workspace, rid, title) = (
+                                                        workspace.clone(),
+                                                        rid.clone(),
+                                                        title.clone(),
+                                                    );
+                                                    window.open_alert_dialog(
+                                                        cx,
+                                                        move |alert, _, _| {
+                                                            let (workspace, rid) =
+                                                                (workspace.clone(), rid.clone());
+                                                            alert
+                                                                .title(t!(
+                                                                    "usage-use-reset-title",
+                                                                    title = &title
+                                                                ))
+                                                                .description(t!(
+                                                                    "usage-use-reset-note"
+                                                                ))
+                                                                .confirm()
+                                                                .ok_text(t!("usage-use-reset"))
+                                                                .on_ok(move |_, _, cx| {
+                                                                    let _ = workspace.update(
+                                                                        cx,
+                                                                        |ws, cx| {
+                                                                            ws.use_reset_credit(
+                                                                                rid.clone(),
+                                                                                cx,
+                                                                            )
+                                                                        },
+                                                                    );
+                                                                    true
+                                                                })
+                                                        },
+                                                    );
                                                 }),
-                                        )
-                                })),
-                        )
-                    })
-            })))
+                                            )
+                                    })),
+                            )
+                        })
+                }))
+            })
             .into_any_element()
     }
 
@@ -2748,12 +2904,9 @@ impl Sidebar {
             })
             .collect();
         let hint = if self.usage_refused {
-            Some((
-                "Up to 3 at a time — uncheck one first.",
-                palette::caution(cx),
-            ))
+            Some((t!("usage-full"), palette::caution(cx)))
         } else if full {
-            Some(("Up to 3 at a time.", theme.muted_foreground))
+            Some((t!("usage-up-to-three"), theme.muted_foreground))
         } else {
             None
         };
@@ -2786,9 +2939,9 @@ impl Sidebar {
                             .text_size(to_rems(text::META))
                             .text_color(theme.muted_foreground)
                             .child(if picked {
-                                "Picked by you"
+                                t!("usage-picked-by-you")
                             } else {
-                                "Picked automatically"
+                                t!("usage-picked-automatically")
                             }),
                     )
                     .when(picked, |el| {
@@ -2799,7 +2952,7 @@ impl Sidebar {
                                 .child(
                                     div()
                                         .text_size(to_rems(text::META))
-                                        .child("Pick automatically"),
+                                        .child(t!("usage-pick-automatically")),
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.usage_refused = false;
@@ -2824,20 +2977,23 @@ impl Sidebar {
         let changes = match (pending, whats_new) {
             (Some(c), _) => {
                 let title = match c.releases.as_slice() {
-                    [one] => format!("What's new in {}", one.version),
-                    many => format!("What's changed · {} releases", many.len()),
+                    [one] => t!("updater-whats-new-in", version = one.version.to_string()),
+                    many => t!("updater-changes", count = many.len()),
                 };
-                let link = c.compare.map(|url| ("Compare on GitHub", url)).or_else(|| {
-                    c.releases
-                        .first()
-                        .filter(|r| !r.url.is_empty())
-                        .map(|r| ("Release on GitHub", r.url.clone()))
-                });
+                let link = c
+                    .compare
+                    .map(|url| (t!("updater-compare"), url))
+                    .or_else(|| {
+                        c.releases
+                            .first()
+                            .filter(|r| !r.url.is_empty())
+                            .map(|r| (t!("updater-release"), r.url.clone()))
+                    });
                 Some((title, c.releases, link))
             }
             (None, Some(r)) => {
-                let link = (!r.url.is_empty()).then(|| ("Release on GitHub", r.url.clone()));
-                Some(("What's new".to_string(), vec![r], link))
+                let link = (!r.url.is_empty()).then(|| (t!("updater-release"), r.url.clone()));
+                Some((t!("updater-whats-new"), vec![r], link))
             }
             (None, None) => None,
         };
@@ -3002,13 +3158,13 @@ impl Sidebar {
                         .flex_1()
                         .min_w_0()
                         .cursor_pointer()
-                        .child(div().truncate().child(headline))
+                        .child(div().truncate().child(headline.shown().into_owned()))
                         .when_some(waiting_too, |el, line| {
                             el.child(
                                 div()
                                     .truncate()
                                     .text_color(theme.muted_foreground)
-                                    .child(line),
+                                    .child(line.shown().into_owned()),
                             )
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -3033,7 +3189,7 @@ impl Sidebar {
                             .font_medium()
                             .cursor_pointer()
                             .hover(|s| s.bg(theme.foreground.opacity(0.06)))
-                            .child("Resume all")
+                            .child(t!("sidebar-resume-all"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.workspace
                                     .update(cx, |ws, cx| ws.resume_all_interrupted(cx));
@@ -3045,7 +3201,7 @@ impl Sidebar {
                         .ghost()
                         .xsmall()
                         .icon(Icon::new(IconName::Close).text_color(theme.muted_foreground))
-                        .tooltip("Leave them as they are")
+                        .tooltip(t!("sidebar-leave-interrupted"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.workspace
                                 .update(cx, |ws, cx| ws.dismiss_all_interrupted(cx));
@@ -3248,12 +3404,12 @@ impl Render for Sidebar {
                 return place.clone();
             }
             if look::is_study(t, &study_dir) {
-                return "Study".into();
+                return t!("mark-study").into();
             }
             t.project_id
                 .as_ref()
                 .and_then(|p| names.get(p).cloned())
-                .unwrap_or_else(|| "No project".into())
+                .unwrap_or_else(|| t!("sidebar-no-project").into())
         };
         let theme = cx.theme().clone();
         // What a row carries as it goes up past others: the sidebar, or the Inbox's card.
@@ -3395,7 +3551,7 @@ impl Render for Sidebar {
                 info.insert(
                     INBOX.to_string(),
                     GroupInfo {
-                        name: "Inbox".into(),
+                        name: t!("sidebar-inbox").into(),
                         open,
                         more,
                         total: inbox.len(),
@@ -3527,8 +3683,12 @@ impl Render for Sidebar {
             // Projects are things under one label; the Inbox above them is listed by what it's for.
             if is_project && first_project {
                 // A row of its own, so a thread rising past it to the Inbox isn't painted under it.
-                let label =
-                    look::section_label("Projects", Some(projects_shown).filter(|n| *n > 0), cx);
+                let label = look::section_label(
+                    "section-projects",
+                    t!("sidebar-projects"),
+                    Some(projects_shown).filter(|n| *n > 0),
+                    cx,
+                );
                 live_groups.push((
                     PROJECTS_LABEL.into(),
                     div()
@@ -3555,7 +3715,7 @@ impl Render for Sidebar {
                 name: names
                     .get(&pid)
                     .cloned()
-                    .unwrap_or_else(|| "No project".into()),
+                    .unwrap_or_else(|| t!("sidebar-no-project").into()),
                 ..GroupInfo::default()
             });
             let head = if in_box {
@@ -3570,7 +3730,7 @@ impl Render for Sidebar {
                         .text_color(theme.muted_foreground)
                         .cursor_pointer()
                         .hover(|s| s.text_color(theme.foreground))
-                        .child("Mark all read")
+                        .child(t!("sidebar-mark-all-read"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.workspace.update(cx, |ws, cx| ws.mark_read(&ids, cx));
                             this.thaw(cx);
@@ -3588,7 +3748,12 @@ impl Render for Sidebar {
                 div()
                     .id("study-sessions")
                     .test_support()
-                    .child(look::section_label("Study", Some(i.total), cx))
+                    .child(look::section_label(
+                        "section-study",
+                        t!("mark-study"),
+                        Some(i.total),
+                        cx,
+                    ))
                     .into_any_element()
             } else {
                 self.group_header(
@@ -3664,13 +3829,17 @@ impl Render for Sidebar {
             if g.footer {
                 let pid2 = pid.clone();
                 let (id, label) = match (in_box, i.open) {
-                    (true, true) => ("inbox-less".to_string(), "Show less".to_string()),
-                    (true, false) => ("inbox-more".to_string(), format!("Show {} more", i.more)),
-                    (false, true) => (format!("live-less-{pid}"), "Show less".to_string()),
-                    (false, false) if i.more > 0 => {
-                        (format!("live-more-{pid}"), format!("Show {} more", i.more))
-                    }
-                    (false, false) => (format!("live-more-{pid}"), "Show more".to_string()),
+                    (true, true) => ("inbox-less".to_string(), t!("sidebar-show-less")),
+                    (true, false) => (
+                        "inbox-more".to_string(),
+                        t!("sidebar-show-count-more", count = i.more),
+                    ),
+                    (false, true) => (format!("live-less-{pid}"), t!("sidebar-show-less")),
+                    (false, false) if i.more > 0 => (
+                        format!("live-more-{pid}"),
+                        t!("sidebar-show-count-more", count = i.more),
+                    ),
+                    (false, false) => (format!("live-more-{pid}"), t!("sidebar-show-more")),
                 };
                 let toggle = cx.listener(move |this, _, _, cx| {
                     if !this.open_live_projects.remove(&pid2) {
@@ -3712,19 +3881,19 @@ impl Render for Sidebar {
             list = list.child(if filtered {
                 look::empty_note(
                     "filter-empty",
-                    "Nothing here yet",
-                    "Threads that start in this project will show up here.",
+                    t!("sidebar-project-empty"),
+                    t!("sidebar-project-empty-note"),
                     cx,
                 )
             } else {
                 look::empty_note(
                     "inbox-zero",
                     if importing {
-                        "Finding your threads…"
+                        t!("sidebar-finding-threads")
                     } else {
-                        "Inbox zero"
+                        t!("sidebar-inbox-zero")
                     },
-                    "Running agents and anything that needs you will show up here.",
+                    t!("sidebar-inbox-zero-note"),
                     cx,
                 )
             });
@@ -3738,7 +3907,7 @@ impl Render for Sidebar {
         // projects, so a device's glyph stands where a project's badge would.
         let machines: Vec<(String, String, bool, Option<String>, Vec<Thread>)> = {
             let ws = self.workspace.read(cx);
-            let this = crate::words::words().this_computer;
+            let this = &t!("hub-this-computer");
             ws.machines
                 .list
                 .iter()
@@ -3862,9 +4031,12 @@ impl Render for Sidebar {
             }
             if !searching && (more > 0 || open && quiet > MACHINE_SHOWN) {
                 let (id, label) = if open {
-                    (format!("machine-less-{host}"), "Show less".to_string())
+                    (format!("machine-less-{host}"), t!("sidebar-show-less"))
                 } else {
-                    (format!("machine-more-{host}"), format!("Show {more} more"))
+                    (
+                        format!("machine-more-{host}"),
+                        t!("sidebar-show-count-more", count = more),
+                    )
                 };
                 let toggle = cx.listener(move |this, _, _, cx| {
                     if !this.open_live_projects.remove(&more_key) {
@@ -3910,7 +4082,7 @@ impl Render for Sidebar {
                             seen,
                             theme.muted_foreground,
                         ))
-                        .tip("Phone & Machines settings")
+                        .tip(t!("sidebar-devices-tip"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.workspace.update(cx, |ws, cx| {
                                 ws.navigate(Route::Settings(SettingsPage::Mobile), cx)
@@ -3927,7 +4099,12 @@ impl Render for Sidebar {
                     div()
                         .id("devices")
                         .test_support()
-                        .child(look::section_label("Devices", Some(device_count), cx)),
+                        .child(look::section_label(
+                            "section-devices",
+                            t!("sidebar-devices"),
+                            Some(device_count),
+                            cx,
+                        )),
                 )
                 .child(devices);
         }
@@ -4011,13 +4188,20 @@ impl Render for Sidebar {
                             }
                             cx.notify();
                         });
-                        group = group.child(self.show_more(
-                            format!("more-{pid}"),
-                            if open { "Show less" } else { "Show more" }.to_string(),
-                            false,
-                            cx,
-                            toggle,
-                        ));
+                        group = group.child(
+                            self.show_more(
+                                format!("more-{pid}"),
+                                if open {
+                                    t!("sidebar-show-less")
+                                } else {
+                                    t!("sidebar-show-more")
+                                }
+                                .to_string(),
+                                false,
+                                cx,
+                                toggle,
+                            ),
+                        );
                     }
                     settled_groups
                         .push((format!("settled-g-{pid}").into(), group.into_any_element()));
@@ -4062,8 +4246,8 @@ impl Render for Sidebar {
             let q = self.workspace.read(cx).search.trim().to_string();
             list = list.child(look::empty_note(
                 "search-empty",
-                &format!("Nothing matches “{q}”"),
-                "Titles and messages are both searched.",
+                t!("sidebar-nothing-matches", q = q),
+                t!("sidebar-search-covers"),
                 cx,
             ));
         }

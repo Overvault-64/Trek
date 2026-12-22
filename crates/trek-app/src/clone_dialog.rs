@@ -12,9 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::PathBuf;
-
-/// What an empty field is told.
-const WANTS: &str = "Type the repository as owner/repo, or paste its URL.";
+use trek_i18n::t;
 
 /// Open the dialog over `window`.
 pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
@@ -24,7 +22,7 @@ pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
         focus.update(cx, |f, cx| f.input.update(cx, |i, cx| i.focus(window, cx)))
     });
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title("Clone from GitHub").child(form.clone())
+        dialog.title(t!("clone-title")).child(form.clone())
     });
 }
 
@@ -34,13 +32,13 @@ struct CloneForm {
     /// The folder the clone's own folder is made in.
     into: PathBuf,
     /// Why Clone did nothing; typing again clears it.
-    error: Option<&'static str>,
+    error: Option<String>,
     _subscription: Subscription,
 }
 
 impl CloneForm {
     fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("owner/repo or URL"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("clone-repository")));
         let _subscription = cx.subscribe_in(
             &input,
             window,
@@ -66,7 +64,7 @@ impl CloneForm {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(t!("asc-choose").into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -86,7 +84,7 @@ impl CloneForm {
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let spec = self.input.read(cx).value().trim().to_string();
         if spec.is_empty() {
-            self.error = Some(WANTS);
+            self.error = Some(t!("clone-wants"));
             cx.notify();
             return;
         }
@@ -103,7 +101,7 @@ impl Render for CloneForm {
         v_flex()
             .gap_2()
             .child(Input::new(&self.input))
-            .when_some(self.error, |el, error| {
+            .when_some(self.error.clone(), |el, error| {
                 el.child(
                     div()
                         .id("clone-error")
@@ -121,7 +119,7 @@ impl Render for CloneForm {
                         div()
                             .flex_none()
                             .text_color(theme.muted_foreground)
-                            .child("Clone into"),
+                            .child(t!("clone-into")),
                     )
                     .child(
                         div()
@@ -140,7 +138,7 @@ impl Render for CloneForm {
                         Button::new("choose-clone-folder")
                             .small()
                             .outline()
-                            .label("Choose…")
+                            .label(t!("managers-choose"))
                             .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
                     ),
             )
@@ -148,7 +146,7 @@ impl Render for CloneForm {
                 div()
                     .text_size(to_rems(text::LABEL))
                     .text_color(theme.muted_foreground)
-                    .child("Uses the GitHub CLI's login when it's installed."),
+                    .child(t!("clone-login-note")),
             )
             .child(
                 h_flex()
@@ -158,13 +156,13 @@ impl Render for CloneForm {
                     .child(
                         Button::new("cancel-clone")
                             .outline()
-                            .label("Cancel")
+                            .label(t!("connections-cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         Button::new("do-clone")
                             .primary()
-                            .label("Clone")
+                            .label(t!("clone-submit"))
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     ),
             )

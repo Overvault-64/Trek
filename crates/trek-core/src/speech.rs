@@ -11,6 +11,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use trek_i18n::{Said, said};
 
 /// Which voice, and how fast. None: the system's own choice.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -183,19 +184,17 @@ impl Speaker {
 
     /// Speak `markdown` (made [`speakable`] first) with the system's voice. Stops what's being
     /// said. Nothing to say, or no voice: an error saying so.
-    pub fn speak(&self, markdown: &str, voice: &Voice) -> std::io::Result<()> {
+    pub fn speak(&self, markdown: &str, voice: &Voice) -> Result<(), Said> {
         self.stop();
         let text = speakable(markdown);
         if text.trim().is_empty() {
-            return Err(std::io::Error::other("There's nothing to read aloud."));
+            return Err(said!("speech-nothing"));
         }
         let Some((engine, program)) = engine() else {
-            return Err(std::io::Error::other(
-                "This computer has no voice to read with.",
-            ));
+            return Err(said!("speech-no-voice"));
         };
         let plan = engine.plan(&program, &text, voice);
-        let child = spawn(&plan)?;
+        let child = spawn(&plan).map_err(|e| Said::from(e.to_string()))?;
         *self.lock() = Some(child);
         Ok(())
     }

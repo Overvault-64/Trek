@@ -17,6 +17,7 @@ use trek_core::AgentId;
 use trek_core::basecamp::Range;
 use trek_core::pricing::Spend;
 use trek_core::settings::USAGE_SHOWN_MAX;
+use trek_i18n::{Said, said};
 
 /// Reads an agent's account, plan, commands and models, and its limits when the flag is set,
 /// answering on the channel. Claude Code's and Codex's own report (`claude_status`,
@@ -44,7 +45,7 @@ fn read_every(agent: &AgentId) -> i64 {
 
 /// What the Usage card says when reading an agent's usage failed: a sentence, with the error
 /// itself in the log. A sign-in problem says so; anything else says it will be tried again.
-pub fn usage_failure(raw: &str) -> String {
+pub fn usage_failure(raw: &str) -> Said {
     let lower = raw.to_lowercase();
     if [
         "signed in",
@@ -57,10 +58,9 @@ pub fn usage_failure(raw: &str) -> String {
     .iter()
     .any(|w| lower.contains(w))
     {
-        "Not signed in, so its plan usage can't be read. Sign in to the agent and Trek will pick it up."
-            .to_string()
+        said!("usage-signed-out")
     } else {
-        "Couldn't read its plan usage just now. Trek will try again shortly.".to_string()
+        said!("usage-read-failed")
     }
 }
 
@@ -114,7 +114,7 @@ pub struct Snapshot {
     #[serde(default)]
     pub limits: Vec<UsageLimit>,
     #[serde(default)]
-    pub note: Option<String>,
+    pub note: Option<Said>,
 }
 
 impl Snapshot {
@@ -148,8 +148,8 @@ pub struct UsageRow {
     pub limits: Vec<UsageLimit>,
     /// It said it has no plan limits (signed in, nothing to show).
     pub no_limits: bool,
-    pub error: Option<String>,
-    pub note: Option<String>,
+    pub error: Option<Said>,
+    pub note: Option<Said>,
     pub resets: Vec<ResetCredit>,
     /// Shown from what was read at this time (unix ms), in an earlier run: not read again yet.
     pub as_of: Option<i64>,
@@ -656,17 +656,11 @@ impl Workspace {
                             limits: old.limits.clone(),
                             resets: old.resets.clone(),
                             note: old.note.clone(),
-                            error: Some(
-                                "Couldn't refresh this just now. These are from the last reading."
-                                    .to_string(),
-                            ),
+                            error: Some(said!("usage-old-reading")),
                             ..st
                         },
                         None => AgentStatus {
-                            error: Some(
-                                "Its usage didn't arrive in time. Trek will ask again shortly."
-                                    .to_string(),
-                            ),
+                            error: Some(said!("usage-late")),
                             ..st
                         },
                     };

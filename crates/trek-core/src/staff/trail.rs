@@ -12,6 +12,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use trek_i18n::{Said, said};
 
 /// The Keychain's name for `what` the staff keeps there, in this data folder: the newest line's
 /// hash ([`head_account`]), or the state's ([`super::bus::seal_account`]).
@@ -83,6 +84,10 @@ impl Kind {
     }
 }
 
+fn unsaid(text: &Said) -> bool {
+    text.is_empty()
+}
+
 /// One line.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
@@ -108,11 +113,11 @@ pub struct Entry {
     /// Where the words come from: `owner`, `staff` or `outside`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub trust: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub text: String,
+    #[serde(default, skip_serializing_if = "unsaid")]
+    pub text: Said,
     /// Why it was refused, held or failed.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub why: String,
+    #[serde(default, skip_serializing_if = "unsaid")]
+    pub why: Said,
     /// The SHA-256 of the line before (hex), empty for the first.
     #[serde(default)]
     pub prev: String,
@@ -175,7 +180,7 @@ pub fn append(entry: Entry) -> std::io::Result<()> {
             kind: Kind::Altered,
             from: "trek".into(),
             from_name: "Trek".into(),
-            text: "The trail was changed outside Trek. What stands before this line may not be all that happened.".into(),
+            text: said!("bot-trail-altered"),
             ..Default::default()
         })?;
         last.insert(path.clone(), hash);
@@ -189,7 +194,8 @@ pub fn append(entry: Entry) -> std::io::Result<()> {
 fn scrub(entry: &mut Entry) {
     let known = crate::session_secrets::known();
     for text in [&mut entry.text, &mut entry.why] {
-        crate::session_secrets::scrub_string(text, &known);
+        *text = std::mem::take(text)
+            .rewritten(|t| crate::session_secrets::scrub(t, &known).into_owned());
     }
 }
 
@@ -208,7 +214,7 @@ fn write(mut entry: Entry) -> std::io::Result<String> {
     scrub(&mut entry);
     for text in [&mut entry.text, &mut entry.why] {
         if text.chars().count() > TEXT_KEPT {
-            *text = text.chars().take(TEXT_KEPT).collect::<String>() + "…";
+            *text = (text.chars().take(TEXT_KEPT).collect::<String>() + "…").into();
         }
     }
     let line = serde_json::to_string(&entry).map_err(std::io::Error::other)?;
