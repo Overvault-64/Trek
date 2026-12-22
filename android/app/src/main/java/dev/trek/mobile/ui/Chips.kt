@@ -1,5 +1,7 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -105,7 +108,7 @@ fun ThreadChips(
                 AgentLogo(thread.agent.logo ?: thread.agent.key, 15.dp)
                 ChipWords(modelName)
                 if (effort != null && efforts.size > 1 && !narrow) Text(effort, style = ChipStyle, color = c.muted, maxLines = 1)
-                Symbol(R.drawable.ic_chevron_down, 9f, c.muted)
+                Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
             }
             AccessChip(access, narrow, fullAccessAllowed, thread.agent.name.ifEmpty { "The agent" }, onNotice) {
                 onPrefs(ClientMessage.SetPrefs("", access = it.wire))
@@ -114,13 +117,13 @@ fun ThreadChips(
                 if (thread.plan) "Plan mode on" else "Plan mode off", "chip-plan", selected = thread.plan,
                 onClick = { onPrefs(ClientMessage.SetPrefs("", plan = !thread.plan)) },
             ) {
-                Symbol(R.drawable.ic_checklist, 12f, if (thread.plan) c.plan else c.muted)
+                Icon(painterResource(R.drawable.ic_checklist), null, tint = if (thread.plan) c.plan else c.muted, modifier = Modifier.size(sym(12f)))
                 if (!narrow) ChipWords("Plan")
             }
             if (canConsult) {
                 val on = consult.with.isNotEmpty()
                 Chip(if (on) "Consult: on" else "Consult", "chip-consult", selected = on, onClick = { consultOpen = true }) {
-                    Symbol(R.drawable.ic_person_2_wave_2, 12f, if (on) c.accent else c.muted)
+                    Icon(painterResource(R.drawable.ic_person_2_wave_2), null, tint = if (on) c.accent else c.muted, modifier = Modifier.requiredSize(sym(12f, 1.85f)))
                 }
             }
         }
@@ -182,9 +185,9 @@ private fun AccessChip(
     val scope = rememberCoroutineScope()
     Box {
         Chip("Access: ${access.label}", "chip-access", onClick = { open = true }) {
-            Symbol(accessIcon(access), 12f, if (access == Access.Full) c.caution else c.muted)
+            Icon(painterResource(accessIcon(access)), null, tint = if (access == Access.Full) c.caution else c.muted, modifier = Modifier.size(sym(12f)))
             ChipWords(if (narrow) access.short else access.label)
-            Symbol(R.drawable.ic_chevron_down, 9f, c.muted)
+            Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
         }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
             for (a in Access.entries) {
@@ -234,7 +237,153 @@ private fun SheetTop(title: String, subtitle: String?, onDone: () -> Unit, leadi
             Modifier.align(Alignment.CenterEnd).size(36.dp).clip(CircleShape).background(c.text)
                 .clickable(role = Role.Button, onClick = onDone).semantics { contentDescription = "Done" }.testTag("sheet-done"),
             contentAlignment = Alignment.Center,
-        ) { Symbol(R.drawable.ic_checkmark, 15f, c.window) }
+        ) { Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.window, modifier = Modifier.size(sym(15f))) }
+    }
+}
+
+/**
+ * Agent, model and effort, as on the iPhone: the agents down the side, the chosen agent's models
+ * beside them, the efforts under them from faster to smarter.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelSheet(thread: ThreadSummary, agents: List<AgentOption>, onDismiss: () -> Unit, onPrefs: (ClientMessage.SetPrefs) -> Unit) {
+    val c = Trek.colors
+    var shown by remember { mutableStateOf(thread.agent.key) }
+    var query by remember { mutableStateOf("") }
+    val agent = agents.firstOrNull { it.key == shown }
+    val current = agents.firstOrNull { it.key == thread.agent.key }?.models?.firstOrNull { it.id == thread.model }
+    val subtitle = listOfNotNull(
+        thread.agent.name.ifEmpty { null }, thread.model_label ?: current?.label, thread.effort_label ?: thread.effort?.let(::effortLabel),
+    ).joinToString(" · ")
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.raised) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp).testTag("model-sheet")) {
+            SheetTop("Model", subtitle.ifEmpty { null }, onDismiss)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                // The agents.
+                Column(
+                    Modifier.width(74.dp).verticalScroll(rememberScrollState()).padding(top = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    for (a in agents) {
+                        val on = a.key == shown
+                        Box(
+                            Modifier.size(50.dp).clip(RoundedCornerShape(14.dp))
+                                .background(if (on) c.text.copy(alpha = 0.10f) else c.text.copy(alpha = 0.04f))
+                                .then(if (on) Modifier.border(1.dp, c.text.copy(alpha = 0.25f), RoundedCornerShape(14.dp)) else Modifier)
+                                .clickable(role = Role.Tab) { shown = a.key; query = "" }
+                                .semantics { contentDescription = a.name; selected = on }.testTag("agent-${a.key}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AgentLogo(a.logo ?: a.key, 28.dp)
+                            if (a.key == thread.agent.key) Box(
+                                Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp).size(17.dp).clip(CircleShape).background(c.text)
+                                    .border(1.5.dp, c.raised, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.window, modifier = Modifier.size(sym(9f))) }
+                        }
+                    }
+                }
+                // Its models.
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(end = 16.dp)) {
+                    Text(
+                        agent?.name.orEmpty(), style = TrekType.inter(13f, FontWeight.SemiBold), color = c.muted,
+                        modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 6.dp),
+                    )
+                    val models = agent?.models.orEmpty()
+                    if (models.size > 12) SearchField(query, "Search ${models.size} models") { query = it }
+                    val listed = models.filter { query.isBlank() || it.label.contains(query, true) || it.id.contains(query, true) }
+                    if (models.isEmpty()) Text("No models on offer.", style = TrekType.subheadline, color = c.muted, modifier = Modifier.padding(12.dp))
+                    for (m in listed) {
+                        val on = m.id == thread.model && agent?.key == thread.agent.key
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp))
+                                .background(if (on) c.text.copy(alpha = 0.06f) else androidx.compose.ui.graphics.Color.Transparent)
+                                .clickable(role = Role.Button) {
+                                    if (!on) onPrefs(
+                                        ClientMessage.SetPrefs("", agent = shown.takeIf { it != thread.agent.key }, model = m.id),
+                                    )
+                                }
+                                .padding(horizontal = 12.dp).testTag("model-${m.id}"),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(m.label.ifEmpty { m.id }, style = TrekType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            if (m.id == agent?.default_model) Text(
+                                "Default", style = TrekType.inter(11f, FontWeight.Medium), color = c.muted,
+                                modifier = Modifier.clip(CircleShape).background(c.text.copy(alpha = 0.07f)).padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (on) Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.text, modifier = Modifier.size(sym(15f)))
+                        }
+                    }
+                }
+            }
+            // The efforts of the thread's own model.
+            val efforts = current?.efforts.orEmpty()
+            if (efforts.size > 1) {
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Effort", style = TrekType.headline, color = c.text, modifier = Modifier.weight(1f))
+                    Text("Faster ↔ Smarter", style = TrekType.footnote, color = c.muted)
+                }
+                Spacer(Modifier.height(8.dp))
+                EffortPicker(efforts, thread.effort, Modifier.padding(horizontal = 16.dp)) {
+                    onPrefs(ClientMessage.SetPrefs("", effort = it))
+                }
+            }
+        }
+    }
+}
+
+/** One segment per effort, lowest first, each with a small meter. */
+@Composable
+private fun EffortPicker(efforts: List<String>, chosen: String?, modifier: Modifier = Modifier, onPick: (String) -> Unit) {
+    val c = Trek.colors
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.text.copy(alpha = 0.05f)).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        efforts.forEachIndexed { i, e ->
+            val on = e == chosen
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (on) c.raised else androidx.compose.ui.graphics.Color.Transparent)
+                    .then(if (on) Modifier.border(0.75.dp, c.border, RoundedCornerShape(9.dp)) else Modifier)
+                    .clickable(role = Role.Tab) { if (!on) onPick(e) }
+                    .semantics { selected = on }.padding(vertical = 7.dp).testTag("effort-$e"),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(1.5.dp), verticalAlignment = Alignment.Bottom) {
+                    for (bar in 0 until efforts.size.coerceAtMost(5)) {
+                        val lit = bar <= i * (efforts.size.coerceAtMost(5) - 1) / (efforts.size - 1).coerceAtLeast(1)
+                        Box(
+                            Modifier.width(2.5.dp).height((4 + bar * 2).dp).clip(RoundedCornerShape(1.dp))
+                                .background(if (lit) c.text.copy(alpha = if (on) 0.9f else 0.6f) else c.text.copy(alpha = 0.15f)),
+                        )
+                    }
+                }
+                Text(effortLabel(e), style = TrekType.inter(12f, if (on) FontWeight.SemiBold else FontWeight.Medium), color = if (on) c.text else c.muted, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchField(query: String, placeholder: String, onQuery: (String) -> Unit) {
+    val c = Trek.colors
+    Row(
+        Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 6.dp).height(36.dp).clip(RoundedCornerShape(10.dp))
+            .background(c.text.copy(alpha = 0.06f)).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(painterResource(R.drawable.ic_magnifyingglass), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
+        Box(Modifier.weight(1f)) {
+            if (query.isEmpty()) Text(placeholder, style = TrekType.subheadline, color = c.muted)
+            BasicTextField(
+                query, onQuery, singleLine = true, textStyle = TrekType.subheadline.copy(color = c.text), cursorBrush = SolidColor(c.text),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
+            )
+        }
     }
 }
 
@@ -330,7 +479,10 @@ private fun ConsultRow(a: AgentOption, m: ModelOption, picked: String?, onToggle
             .padding(horizontal = 14.dp).testTag("consult-model-${a.key}-${m.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Symbol(if (picked != null) R.drawable.ic_checkmark_circle_fill else R.drawable.ic_circle, 17f, if (picked != null) c.text else c.muted)
+        Icon(
+            painterResource(if (picked != null) R.drawable.ic_checkmark_circle_fill else R.drawable.ic_circle), null,
+            tint = if (picked != null) c.text else c.muted, modifier = Modifier.size(sym(17f)),
+        )
         Text(m.label.ifEmpty { m.id }, style = TrekType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (picked != null && m.efforts.size > 1) Box {
             val effort = picked.substringAfterLast('/')
@@ -340,12 +492,12 @@ private fun ConsultRow(a: AgentOption, m: ModelOption, picked: String?, onToggle
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(effortLabel(effort), style = TrekType.inter(13f, FontWeight.Medium), color = c.text)
-                Symbol(R.drawable.ic_chevron_down, 9f, c.muted)
+                Icon(painterResource(R.drawable.ic_chevron_up_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
             }
             DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
                 for (e in m.efforts) DropdownMenuItem(
                     text = { Text(effortLabel(e), style = TrekType.body, color = c.text) },
-                    trailingIcon = if (e == effort) { { Symbol(R.drawable.ic_checkmark, 15f, c.text) } } else null,
+                    trailingIcon = if (e == effort) { { Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.text, modifier = Modifier.size(sym(15f))) } } else null,
                     onClick = { open = false; onEffort(e) },
                 )
             }
@@ -384,6 +536,6 @@ fun ConsultLine(agents: List<AgentOption>, consult: Consult, onClear: () -> Unit
             Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClear)
                 .semantics { contentDescription = "Don't consult" }.testTag("consult-clear"),
             contentAlignment = Alignment.Center,
-        ) { Symbol(R.drawable.ic_xmark, 13f, c.muted) }
+        ) { Icon(painterResource(R.drawable.ic_xmark), null, tint = c.muted, modifier = Modifier.size(sym(11f))) }
     }
 }

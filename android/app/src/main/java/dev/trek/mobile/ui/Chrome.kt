@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.material3.Icon
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -237,9 +239,10 @@ fun BoxScope.BottomFade(height: Dp) {
     )
 }
 
-enum class Tab(val label: String, val icon: Int) {
-    Threads("Threads", R.drawable.ic_bubble_left_and_text_bubble_right_fill),
-    Basecamp("Basecamp", R.drawable.ic_mountain_2_fill),
+/** Each tab with the iPhone's symbol, filled as iOS fills it in the tab bar, and its drawing's factor. */
+enum class Tab(val label: String, val icon: Int, val factor: Float = 1.2f) {
+    Threads("Threads", R.drawable.ic_bubble_left_and_text_bubble_right_fill, 1.45f),
+    Basecamp("Basecamp", R.drawable.ic_mountain_2_fill, 1.77f),
     Notes("Notes", R.drawable.ic_note_text),
     Settings("Settings", R.drawable.ic_gearshape_fill),
     Search("Search", R.drawable.ic_magnifyingglass),
@@ -280,8 +283,9 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box {
-                        Box(Modifier.size(34.dp, 27.dp), contentAlignment = Alignment.Center) { Symbol(t.icon, 22f, c.text, Modifier.wrapContentSize(unbounded = true)) }
+                    // One height for every tab, so the labels line up: the wide drawings spill sideways.
+                    Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
+                        Icon(painterResource(t.icon), null, tint = c.text, modifier = Modifier.requiredSize(sym(19f, t.factor)))
                         if (t == Tab.Threads && needsYou > 0) {
                             Text(
                                 if (needsYou > 99) "99+" else "$needsYou",
@@ -332,7 +336,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
                 .testTag("new-thread"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Symbol(R.drawable.ic_plus, 15f, c.text)
+            Icon(painterResource(R.drawable.ic_plus), null, tint = c.text, modifier = Modifier.size(sym(15f)))
             Text("New thread", style = TrekType.inter(17f, FontWeight.Medium), color = c.text, maxLines = 1)
         }
         if (waiting.isNotEmpty()) Box {
@@ -346,7 +350,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
                     .testTag("waiting"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Symbol(R.drawable.ic_hand_raised_fill, 13f, c.emberInk)
+                Icon(painterResource(R.drawable.ic_hand_raised_fill), null, tint = c.emberInk, modifier = Modifier.size(sym(13f)))
                 Text("${waiting.size}", style = TrekType.inter(13f, FontWeight.SemiBold), color = c.emberInk, modifier = Modifier.clearAndSetSemantics {})
             }
             DropdownMenu(choosing, onDismissRequest = { choosing = false }, containerColor = c.raised) {
@@ -420,7 +424,10 @@ fun BoxScope.Toasts(host: SnackbarHostState) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val failed = (data.visuals as? ToastVisuals)?.toast?.isError ?: true
-            Symbol(if (failed) R.drawable.ic_exclamationmark_circle_fill else R.drawable.ic_checkmark_circle_fill, 15f, if (failed) Trek.colors.failed else Trek.colors.done)
+            Icon(
+                painterResource(if (failed) R.drawable.ic_exclamationmark_circle_fill else R.drawable.ic_checkmark_circle_fill), null,
+                tint = if (failed) Trek.colors.failed else Trek.colors.done, modifier = Modifier.size(sym(15f)),
+            )
             Text(data.visuals.message, style = TrekType.inter(15f, FontWeight.Medium), color = Trek.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }

@@ -145,9 +145,8 @@ data class ThreadSummary(
     val waitsOnYou: Boolean
         get() = sectionKind != Section.SETTLED && (needs != null || runState == RunState.NEEDS_YOU || runState == RunState.FAILED)
 
-    /** Sub-agents still at it: working, or waiting on you. */
-    val runningSubAgents: List<SubAgent>
-        get() = sub_agents.orEmpty().filter { it.state == "running" || it.state == "needs_you" }
+    /** Sub-agents of its own at work right now (the row's pill counts these). */
+    val runningSubAgents: List<SubAgent> get() = sub_agents.orEmpty().filter { it.running }
 
     /** Its turn is over but it still waits on what it started (the Mac's "Waiting"). */
     val waitsInBackground: Boolean

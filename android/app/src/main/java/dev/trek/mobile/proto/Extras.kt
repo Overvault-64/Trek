@@ -209,3 +209,36 @@ data class NoteReply(val note: Note)
 
 @Serializable
 data class Note(val id: String, val title: String = "", val body: String = "", val modified: Long = 0)
+
+/**
+ * The reply to `sub_agent` and `sub_agent_action`: what one of the agent's own sub-agents (Claude
+ * Code's Task, Codex's agents) has done. What a computer leaves out reads as nothing; an item that
+ * doesn't decode is left out.
+ */
+@Serializable
+data class SubAgentView(
+    val thread_id: String = "",
+    val call_id: String = "",
+    val link: SubAgentLink = SubAgentLink(),
+    /** What it was told to do, when its agent said. */
+    val prompt: String? = null,
+    /** What it said and called, oldest first (ids `s0`, `s1`… stay put while it works). */
+    val items: List<kotlinx.serialization.json.JsonElement> = emptyList(),
+    /** Earlier ones the computer let go. */
+    val earlier: Int = 0,
+    /** Its answer, once it's done. */
+    val answer: String? = null,
+    val can_stop: Boolean = false,
+    val can_message: Boolean = false,
+    /** Why there's no message to send it, in the computer's words. */
+    val no_message: String? = null,
+    /** Its parent's thread waits on the user (maybe for this one): answered there. */
+    val asking: Boolean = false,
+    /** The computer no longer has its steps (its session ended, or Trek restarted). */
+    val gone: Boolean = false,
+) {
+    val steps: List<Item> by lazy { items.mapNotNull { runCatching { wireJson.decodeFromJsonElement(Item.serializer(), it) }.getOrNull() } }
+
+    /** Still at work, and the computer still has it: worth asking again. */
+    val keepsChanging: Boolean get() = (link.state == "running" || link.state == "needs_you") && !gone
+}

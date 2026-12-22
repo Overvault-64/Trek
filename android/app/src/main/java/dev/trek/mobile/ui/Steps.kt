@@ -17,12 +17,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -64,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.R
 import dev.trek.mobile.model.Block
 import dev.trek.mobile.model.StepWords
@@ -92,8 +96,8 @@ fun StepsRow(block: Block.Steps, open: Boolean, onToggle: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
-                painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted,
-                modifier = Modifier.size(14.dp).rotate(turn),
+                painterResource(R.drawable.ic_chevron_right), null, tint = c.muted,
+                modifier = Modifier.size(sym(11f)).rotate(turn),
             )
             val words = buildAnnotatedString {
                 append(block.summary)
@@ -130,7 +134,7 @@ fun StepsRow(block: Block.Steps, open: Boolean, onToggle: () -> Unit) {
 
 /** One step in an open run: its mark, what it did, and how it went; a tap opens its detail. */
 @Composable
-private fun StepRow(item: Item) {
+internal fun StepRow(item: Item) {
     val c = Trek.colors
     val more = StepWords.hasMore(item)
     var open by remember(item.id) { mutableStateOf(false) }
@@ -149,7 +153,7 @@ private fun StepRow(item: Item) {
             Box(Modifier.width(10.dp).height(1.dp).background(c.border))
             Spacer(Modifier.width(9.dp))
             Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-                Icon(painterResource(stepIcon(item)), null, tint = tint, modifier = Modifier.size(14.dp))
+                Icon(painterResource(stepIcon(item)), null, tint = tint, modifier = Modifier.requiredSize(sym(13f, stepFactor(item))))
             }
             Spacer(Modifier.width(6.dp))
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -167,8 +171,8 @@ private fun StepRow(item: Item) {
             Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                 when {
                     running -> CircularProgressIndicator(Modifier.size(14.dp), color = c.working, strokeWidth = 1.75.dp)
-                    failed -> Icon(painterResource(R.drawable.lucide_circle_x), "Failed", tint = c.failed, modifier = Modifier.size(12.dp))
-                    item.kind == "tool" -> Icon(painterResource(R.drawable.lucide_check), "Done", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(12.dp))
+                    failed -> Icon(painterResource(R.drawable.ic_xmark_circle), "Failed", tint = c.failed, modifier = Modifier.size(sym(11f)))
+                    item.kind == "tool" -> Icon(painterResource(R.drawable.ic_checkmark), "Done", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(sym(11f)))
                 }
             }
         }
@@ -192,40 +196,72 @@ private fun StepRow(item: Item) {
     }
 }
 
-private fun stepIcon(item: Item): Int = if (item.kind == "reasoning") R.drawable.lucide_message_square_text else when (item.tool) {
-    "command" -> R.drawable.lucide_square_terminal
-    "read" -> R.drawable.lucide_file_text
-    "edit" -> R.drawable.lucide_square_pen
-    "search" -> R.drawable.lucide_search
-    "web" -> R.drawable.lucide_globe
-    "agent" -> R.drawable.lucide_users
-    else -> R.drawable.lucide_wrench
+/** A step's symbol, as the iPhone's `StepRow.symbol` picks it. */
+private fun stepIcon(item: Item): Int = if (item.kind == "reasoning") R.drawable.ic_text_bubble else when (item.tool) {
+    "command" -> R.drawable.ic_apple_terminal
+    "read" -> R.drawable.ic_doc_text
+    "edit" -> R.drawable.ic_square_and_pencil
+    "search" -> R.drawable.ic_magnifyingglass
+    "web" -> R.drawable.ic_globe
+    "agent" -> R.drawable.ic_person_2
+    else -> R.drawable.ic_wrench_adjustable
 }
 
-/** A sub-agent the agent sent out: its agent's logo, what it was asked, and where it stands. */
+private fun stepFactor(item: Item): Float = if (item.kind != "reasoning" && item.tool == "agent") 1.37f else 1.2f
+
+/**
+ * A sub-agent the agent sent out (the iPhone's `SubAgentCallRow`): its agent's logo with a state
+ * dot on its corner, what it was asked, the computer's words for where it stands, and how long it
+ * has worked. With [onOpen], a tap opens it: its thread, or what it's doing.
+ */
 @Composable
-fun SubAgentRow(item: Item) {
+fun SubAgentRow(item: Item, onOpen: (() -> Unit)? = null) {
     val c = Trek.colors
     val link = item.sub_agent ?: return
-    val running = link.state == "running"
+    val live = link.state == "running" || link.state == "needs_you"
+    val now = if (live && link.since != null) rememberNow() else 0L
+    val time = when {
+        live && link.since != null -> Clock.duration(((now - link.since) / 1000).coerceAtLeast(0))
+        else -> link.took_secs?.let { Clock.duration(it.toLong()) }
+    }
+    val detail = link.detail?.trim()?.ifEmpty { null } ?: subAgentLabel(link.state)
+    val label = link.label.ifEmpty { "Sub-agent" }
+    val opens = onOpen != null
     val shape = RoundedCornerShape(14.dp)
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(c.text.copy(alpha = 0.025f)).border(0.75.dp, c.text.copy(alpha = 0.10f), shape)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth().clip(shape).background(c.text.copy(alpha = 0.04f)).border(0.75.dp, c.border, shape)
+            .then(
+                if (opens) Modifier.clickable(role = Role.Button, onClickLabel = if (link.thread_id != null) "Open its thread" else "Show what it's doing") { onOpen?.invoke() }
+                else Modifier,
+            )
+            .clearAndSetSemantics {
+                contentDescription = "Sub-agent $label. $detail"
+                if (opens) role = Role.Button
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("subagent-row"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        AgentLogo(link.agent?.logo ?: link.agent?.key.orEmpty(), 20.dp)
+        Box {
+            AgentLogo(link.agent?.logo ?: link.agent?.key.orEmpty(), 26.dp)
+            Box(
+                Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).clip(CircleShape).background(c.window).padding(2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val tint = subAgentColor(link.state)
+                if (link.state == "running") Breathing(tint, Modifier.size(9.dp))
+                else Box(Modifier.size(9.dp).clip(CircleShape).background(tint))
+            }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(link.label, style = TrekType.inter(15f, FontWeight.Medium), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            link.detail?.let { Text(it, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(label, style = TrekType.subheadline.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                detail, style = TrekType.footnote, color = if (link.state == "failed") c.failed else c.muted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
-        when {
-            running -> CircularProgressIndicator(Modifier.size(15.dp), color = c.working, strokeWidth = 1.75.dp)
-            link.state == "needs_you" -> StatusDot(StatusKind.NeedsYou)
-            link.state == "failed" -> Icon(painterResource(R.drawable.lucide_circle_x), "Failed", tint = c.failed, modifier = Modifier.size(15.dp))
-            link.state == "stopped" -> Icon(painterResource(R.drawable.lucide_square_fill), "Stopped", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(11.dp))
-            else -> Icon(painterResource(R.drawable.lucide_check), "Done", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(13.dp))
-        }
+        if (time != null) Text(time, style = TrekType.footnote.copy(fontFeatureSettings = TrekType.tabular), color = c.muted, maxLines = 1)
+        if (opens) Icon(painterResource(R.drawable.ic_chevron_right), null, tint = c.muted, modifier = Modifier.size(sym(12f)))
     }
 }
 
@@ -241,7 +277,7 @@ fun FileChip(path: String, added: Int, removed: Int, modifier: Modifier = Modifi
             .semantics(mergeDescendants = true) { contentDescription = "$path, $added added, $removed removed" },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Icon(painterResource(R.drawable.lucide_file_text), null, tint = c.muted, modifier = Modifier.size(13.dp))
+        Icon(painterResource(R.drawable.ic_doc_text), null, tint = c.muted, modifier = Modifier.size(sym(11f)))
         Text(
             name, style = TrekType.mono(12.5f, FontWeight.Medium), color = c.text.copy(alpha = 0.9f),
             maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false),
@@ -289,10 +325,10 @@ fun ChangesCard(files: List<ChangedFile>, project: String? = null) {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Icon(
-                        painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted,
-                        modifier = Modifier.size(10.dp).rotate(if (shut) 0f else 90f),
+                        painterResource(R.drawable.ic_chevron_right), null, tint = c.muted,
+                        modifier = Modifier.size(sym(9f)).rotate(if (shut) 0f else 90f),
                     )
-                    Icon(painterResource(R.drawable.lucide_folder), null, tint = c.muted, modifier = Modifier.size(15.dp))
+                    Icon(painterResource(R.drawable.ic_folder), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
                     Text(
                         label, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -313,7 +349,7 @@ private fun ChangedRow(f: ChangedFile, indent: Boolean) {
         Modifier.fillMaxWidth().heightIn(min = 34.dp).padding(start = if (indent) 30.dp else 14.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(painterResource(R.drawable.lucide_file_text), null, tint = c.muted, modifier = Modifier.size(15.dp))
+        Icon(painterResource(R.drawable.ic_doc_text), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
         // The name and its tag take what's left, so the counts line up at the right edge.
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -413,14 +449,14 @@ fun ContextSheet(context: ContextUse?, cost: Cost?, onDismiss: () -> Unit) {
             if (cost != null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(cost.label, style = TrekType.headline, color = c.text)
                 val billing = when (cost.billing) {
-                    "plan" -> "Covered by a plan" to R.drawable.lucide_shield_check
-                    "metered" -> "Billed per token" to R.drawable.lucide_gauge
-                    "local" -> "Runs on the computer: not billed" to R.drawable.lucide_laptop
+                    "plan" -> "Covered by a plan" to R.drawable.ic_checkmark_seal
+                    "metered" -> "Billed per token" to R.drawable.ic_creditcard
+                    "local" -> "Runs on the computer: not billed" to R.drawable.ic_desktopcomputer
                     else -> null
                 }
                 billing?.let { (words, icon) ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(painterResource(icon), null, tint = c.muted, modifier = Modifier.size(15.dp))
+                        Icon(painterResource(icon), null, tint = c.muted, modifier = Modifier.size(sym(15f)))
                         Text(words + (cost.plan?.let { " · $it" } ?: ""), style = TrekType.subheadline, color = c.text)
                     }
                 }
