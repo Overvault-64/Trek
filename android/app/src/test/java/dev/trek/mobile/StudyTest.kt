@@ -1,5 +1,6 @@
 package dev.trek.mobile
 
+import androidx.compose.runtime.saveable.SaverScope
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.demo.DemoStudy
 import dev.trek.mobile.model.HostThread
@@ -8,6 +9,8 @@ import dev.trek.mobile.model.StudySessions
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.ProjectRef
 import dev.trek.mobile.proto.ThreadSummary
+import dev.trek.mobile.ui.Screen
+import dev.trek.mobile.ui.ScreenStackSaver
 import dev.trek.mobile.ui.namedAgo
 import java.io.File
 import kotlinx.serialization.json.Json
@@ -68,6 +71,13 @@ class StudyTest {
         }
     }
 
+    /** The composer opens on the computer the Study page named, also after Android restarts the app. */
+    @Test fun aNewSessionKeepsItsComputer() {
+        val stack = listOf(Screen.Home, Screen.NewStudy("learn", "mac-2"))
+        val kept = with(ScreenStackSaver) { SaverScope { true }.save(stack) }!!
+        assertEquals(stack, ScreenStackSaver.restore(kept))
+    }
+
     @Test fun agoInWords() {
         val now = 1_000_000_000_000L
         val hour = 3_600_000L
@@ -76,5 +86,7 @@ class StudyTest {
         assertEquals("yesterday", namedAgo(now - 30 * hour, now))
         assertEquals("2 days ago", namedAgo(now - 48 * hour, now))
         assertEquals("last week", namedAgo(now - 8 * 24 * hour, now))
+        assertEquals("11 months ago", namedAgo(now - 359 * 24 * hour, now))
+        for (days in listOf(360, 364, 365, 400)) assertEquals("$days days", "last year", namedAgo(now - days * 24 * hour, now))
     }
 }

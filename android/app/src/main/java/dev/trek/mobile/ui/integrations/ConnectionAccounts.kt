@@ -50,7 +50,9 @@ import dev.trek.mobile.proto.SignInStep
 import dev.trek.mobile.ui.Haptics
 import dev.trek.mobile.ui.Nav
 import dev.trek.mobile.ui.Places
-import dev.trek.mobile.ui.form.AfterTile
+import dev.trek.mobile.ui.form.AfterSymbol
+import dev.trek.mobile.ui.form.LabelSymbol
+import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.Chevron
 import dev.trek.mobile.ui.form.Confirm
 import dev.trek.mobile.ui.form.FooterText
@@ -154,7 +156,7 @@ internal fun RowsScope.switchRow(key: Any, textStart: Dp, on: Boolean, enabled: 
         Row(
             Modifier.fillMaxWidth()
                 .toggleable(on, enabled = enabled, role = Role.Switch) { Haptics.tick(view); onChange(it) }
-                .testTag(tag).padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                .testTag(tag).padding(start = 16.dp, end = 14.dp, top = 15.dp, bottom = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             label(Modifier.weight(1f).alpha(if (enabled) 1f else 0.4f))
@@ -238,18 +240,17 @@ internal fun FormScope.signInStep(name: String, step: SignInStep?, cancel: () ->
                 var copied by remember { mutableStateOf(false) }
                 SelectionContainer(Modifier.weight(1f)) {
                     Text(
-                        code, style = TrekType.mono(22f, FontWeight.SemiBold), color = Trek.colors.text,
+                        code, style = TrekType.mono(22f, FontWeight.SemiBold), color = Trek.colors.label,
                         modifier = Modifier.semantics { contentDescription = "Code ${code.toList().joinToString(" ")}" }.testTag("sign-in-code"),
                     )
                 }
-                GlassWord(if (copied) "Copied" else "Copy", { clipboard.setText(AnnotatedString(code)); copied = true })
+                GlassWord(if (copied) "Copied" else "Copy", { clipboard.setText(AnnotatedString(code)); copied = true }, style = TrekType.body)
             }
-            raw("open", AfterTile, closesAtText = true) {
+            raw("open", AfterSymbol, closesAtText = true) {
                 val clipboard = LocalClipboardManager.current
                 val context = LocalContext.current
                 RowBody({ clipboard.setText(AnnotatedString(code)); openUrl(context, step.url) }, true, "open-sign-in", RowInsets) {
-                    Icon(painterResource(R.drawable.ic_safari), null, tint = Trek.colors.text, modifier = Modifier.padding(horizontal = 5.dp).size(20.dp))
-                    Spacer(Modifier.width(12.dp))
+                    LabelSymbol(R.drawable.ic_safari, Trek.colors.text)
                     Text("Open ${step.url.toHttpUrlOrNull()?.host ?: step.url}", style = TrekType.body, color = Trek.colors.text)
                 }
             }
@@ -257,7 +258,7 @@ internal fun FormScope.signInStep(name: String, step: SignInStep?, cancel: () ->
             Icon(painterResource(R.drawable.ic_macbook), null, tint = Trek.colors.text, modifier = Modifier.size(24.6.dp))
             Text("Finish signing in on $name: its browser has the page open.", style = TrekType.body, color = Trek.colors.text, modifier = Modifier.padding(start = 10.dp))
         }
-        row("waiting") {
+        row("waiting", if (code != null) 46.dp else 16.dp) {
             Spinner()
             Text(
                 if (code != null) "Waiting for you to sign in…" else "Waiting for the sign-in…", style = TrekType.body, color = Trek.colors.muted,
