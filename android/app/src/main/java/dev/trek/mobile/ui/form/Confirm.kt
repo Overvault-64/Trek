@@ -50,9 +50,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import dev.trek.mobile.ui.glass
 import dev.trek.mobile.ui.reduceMotion
@@ -83,6 +87,11 @@ private object Bubble : Shape {
     }
 }
 
+/** Over the whole window, wherever on the page it was asked for: a row further down must not push the bubble off the screen. */
+private object WholeWindow : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero
+}
+
 /**
  * "Remove …?" with what that means, before something goes: a bubble at the foot of the page, with
  * the one thing it does. A tap beside it, or back, leaves everything as it was.
@@ -110,7 +119,7 @@ fun Choices(title: String, message: String?, choices: List<Pair<String, () -> Un
     }
     // Read here: the popup is a window of its own, which has no insets to tell.
     val foot = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    Popup(onDismissRequest = { close(onDismiss) }, properties = PopupProperties(focusable = true, clippingEnabled = false)) {
+    Popup(WholeWindow, onDismissRequest = { close(onDismiss) }, properties = PopupProperties(focusable = true, clippingEnabled = false)) {
         Box(
             Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Cancel") { close(onDismiss) }
                 .padding(bottom = maxOf(foot, 34.dp)),
