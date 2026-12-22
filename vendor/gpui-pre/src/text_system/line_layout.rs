@@ -234,11 +234,13 @@ impl LineLayout {
                     last_candidate_ix = Some(boundary);
                     last_candidate_x = x;
                 }
-            } else {
-                if ch != ' ' && first_non_whitespace_ix.is_some() {
-                    last_candidate_ix = Some(boundary);
-                    last_candidate_x = x;
-                }
+            } else if ch != ' '
+                && first_non_whitespace_ix.is_some()
+                && !LineWrapper::never_starts_a_line(ch)
+                && !LineWrapper::never_ends_a_line(prev_ch)
+            {
+                last_candidate_ix = Some(boundary);
+                last_candidate_x = x;
             }
 
             if ch != ' ' && first_non_whitespace_ix.is_none() {
@@ -1124,6 +1126,41 @@ mod tests {
             .iter()
             .map(|g| f32::from(g.position.x))
             .collect()
+    }
+
+    /// A layout of `text`, every character 10px wide.
+    fn even_layout(text: &str) -> LineLayout {
+        let glyphs: Vec<ShapedGlyph> = text
+            .char_indices()
+            .enumerate()
+            .map(|(n, (index, _))| glyph_at(n as f32 * 10., index))
+            .collect();
+        let mut layout = make_layout(glyphs);
+        layout.width = px(text.chars().count() as f32 * 10.);
+        layout.len = text.len();
+        layout
+    }
+
+    /// The character each wrapped line after the first starts with.
+    fn line_starts(text: &str, wrap_width: f32) -> Vec<char> {
+        let layout = even_layout(text);
+        let chars: Vec<char> = text.chars().collect();
+        layout
+            .compute_wrap_boundaries(text, px(wrap_width), None)
+            .iter()
+            .map(|b| chars[b.glyph_ix])
+            .collect()
+    }
+
+    #[test]
+    fn test_wrap_keeps_cjk_marks_with_their_text() {
+        // Without the rule, `。` would start the second line.
+        assert_eq!(line_starts("ああああ。い", 45.), vec!['あ']);
+        assert_eq!(line_starts("あああ、いいい", 35.), vec!['あ', 'い']);
+        // An opening bracket goes to the next line with what it opens.
+        assert_eq!(line_starts("あああ「いい」", 45.), vec!['「']);
+        // Plain CJK still breaks between any two characters.
+        assert_eq!(line_starts("あいうえおか", 35.), vec!['え']);
     }
 
     #[test]

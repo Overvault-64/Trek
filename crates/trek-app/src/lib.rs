@@ -41,6 +41,7 @@ pub use trek_ipc_ui as ipc;
 pub use trek_job as job;
 pub mod keys;
 pub use trek_languages as languages;
+pub mod limit_bar;
 pub use trek_line_breakdown as line_breakdown;
 pub use trek_logging as logging;
 mod long_picture;
@@ -111,6 +112,9 @@ pub use trek_winlook as winlook;
 #[cfg(any(windows, test, feature = "test-support"))]
 pub mod winsys;
 pub use trek_words as words;
+// Trek's words in the user's language (docs/LOCALIZATION.md).
+pub use trek_i18n as i18n;
+use trek_i18n::t;
 pub mod working_bar;
 pub mod workspace;
 pub mod worktree_apps_ui;
@@ -237,78 +241,79 @@ pub fn set_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
     apply_theme(choice, Some(window), cx);
 }
 
+/// The menu bar, in the current language: built again when it changes (`system::sync`).
 pub fn menus() -> Vec<Menu> {
     vec![
         Menu {
-            name: "Trek".into(),
+            name: t!("menu-trek").into(),
             items: vec![
-                MenuItem::action("About Trek", About),
-                MenuItem::action("Check for Updates…", CheckForUpdates),
+                MenuItem::action(t!("menu-about"), About),
+                MenuItem::action(t!("menu-check-for-updates"), CheckForUpdates),
                 MenuItem::separator(),
-                MenuItem::action("Settings…", OpenSettings),
+                MenuItem::action(t!("menu-settings"), OpenSettings),
                 MenuItem::separator(),
-                MenuItem::action("Hide Trek", HideApp),
-                MenuItem::action(crate::words::words().quit_app, Quit),
+                MenuItem::action(t!("menu-hide"), HideApp),
+                MenuItem::action(t!("menu-quit"), Quit),
             ],
             disabled: false,
         },
         Menu {
-            name: "File".into(),
+            name: t!("menu-file").into(),
             items: vec![
-                MenuItem::action("New Thread", NewThread),
-                MenuItem::action("Open Folder…", OpenFolder),
+                MenuItem::action(t!("menu-new-thread"), NewThread),
+                MenuItem::action(t!("menu-open-folder"), OpenFolder),
             ],
             disabled: false,
         },
         Menu {
-            name: "Thread".into(),
+            name: t!("menu-thread").into(),
             items: vec![
-                MenuItem::action("Next Thread That Needs You", NextNeedsYou),
-                MenuItem::action("Back to Last Prompt", BackToLastPrompt),
+                MenuItem::action(t!("menu-next-needs-you"), NextNeedsYou),
+                MenuItem::action(t!("menu-back-to-last-prompt"), BackToLastPrompt),
                 MenuItem::separator(),
-                MenuItem::action("Open in New Window", OpenInNewWindow),
-                MenuItem::action("Open Beside…", OpenBeside),
+                MenuItem::action(t!("menu-open-in-new-window"), OpenInNewWindow),
+                MenuItem::action(t!("menu-open-beside"), OpenBeside),
                 MenuItem::separator(),
-                MenuItem::action("Share…", ShareThread),
-                MenuItem::action("Copy Link", CopyThreadLink),
-                MenuItem::action("Copy as Markdown", CopyThreadMarkdown),
-                MenuItem::action("Copy Working Directory", CopyThreadFolder),
+                MenuItem::action(t!("menu-share"), ShareThread),
+                MenuItem::action(t!("menu-copy-link"), CopyThreadLink),
+                MenuItem::action(t!("menu-copy-markdown"), CopyThreadMarkdown),
+                MenuItem::action(t!("menu-copy-working-directory"), CopyThreadFolder),
                 MenuItem::separator(),
-                MenuItem::action("Settle", SettleThread),
-                MenuItem::action("Toggle Plan Mode", TogglePlan),
-                MenuItem::action("Cycle Hand-holding", CycleHandHolding),
-                MenuItem::action("Stop Agent", Interrupt),
+                MenuItem::action(t!("menu-settle"), SettleThread),
+                MenuItem::action(t!("menu-toggle-plan-mode"), TogglePlan),
+                MenuItem::action(t!("menu-cycle-hand-holding"), CycleHandHolding),
+                MenuItem::action(t!("menu-stop-agent"), Interrupt),
             ],
             disabled: false,
         },
         Menu {
-            name: "View".into(),
+            name: t!("menu-view").into(),
             items: vec![
-                MenuItem::action("Search and Commands…", OpenPalette),
-                MenuItem::action("Go to File…", QuickOpen),
-                MenuItem::action("Switch Agents / Editor", SwitchMode),
-                MenuItem::action("Basecamp", OpenBasecamp),
+                MenuItem::action(t!("menu-search-and-commands"), OpenPalette),
+                MenuItem::action(t!("menu-go-to-file"), QuickOpen),
+                MenuItem::action(t!("menu-switch-agents-editor"), SwitchMode),
+                MenuItem::action(t!("menu-basecamp"), OpenBasecamp),
                 MenuItem::separator(),
-                MenuItem::action("Toggle Sidebar", ToggleSidebar),
-                MenuItem::action("Toggle Tools Panel", ToggleRightPanel),
+                MenuItem::action(t!("menu-toggle-sidebar"), ToggleSidebar),
+                MenuItem::action(t!("menu-toggle-tools-panel"), ToggleRightPanel),
                 MenuItem::separator(),
-                MenuItem::action("Zoom In", ZoomIn),
-                MenuItem::action("Zoom Out", ZoomOut),
-                MenuItem::action("Actual Size", ResetZoom),
+                MenuItem::action(t!("menu-zoom-in"), ZoomIn),
+                MenuItem::action(t!("menu-zoom-out"), ZoomOut),
+                MenuItem::action(t!("menu-actual-size"), ResetZoom),
             ],
             disabled: false,
         },
         Menu {
-            name: "Window".into(),
+            name: t!("menu-window").into(),
             items: vec![
-                MenuItem::action("Minimize", Minimize),
-                MenuItem::action("Close Window", CloseWindow),
+                MenuItem::action(t!("menu-minimize"), Minimize),
+                MenuItem::action(t!("menu-close-window"), CloseWindow),
             ],
             disabled: false,
         },
         Menu {
-            name: "Help".into(),
-            items: vec![MenuItem::action("Send Feedback…", SendFeedback)],
+            name: t!("menu-help").into(),
+            items: vec![MenuItem::action(t!("menu-send-feedback"), SendFeedback)],
             disabled: false,
         },
     ]

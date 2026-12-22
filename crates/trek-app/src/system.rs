@@ -29,6 +29,8 @@ struct Applied {
     icon_windows: Vec<AnyWindowHandle>,
     /// A pending second try at the icon, when a window couldn't take it yet.
     icon_retry: Option<Task<()>>,
+    /// The language choice last followed (`None` until the first sync).
+    language: Option<Option<String>>,
 }
 
 /// Watch the workspace and keep the system in step. The check is a few comparisons per notify,
@@ -47,6 +49,7 @@ pub fn init(workspace: Entity<Workspace>, cx: &mut App) {
         app_icon: None,
         icon_windows: Vec::new(),
         icon_retry: None,
+        language: None,
     };
     follow_reduce_motion(&workspace, cx);
     sync(&workspace, &mut applied, cx);
@@ -180,6 +183,18 @@ fn sync(workspace: &Entity<Workspace>, applied: &mut Applied, cx: &mut App) {
         applied.zoom = zoom;
         applied.zoom_windows = all;
         crate::zoom::apply(zoom, cx);
+    }
+    // The language Trek's words are in (Settings › General › Language): every window draws in it
+    // from the next frame, and the menu bar is built again in it.
+    // Asked only when the choice changes: the system's languages are read once per choice.
+    let language = workspace.read(cx).settings.general.language.clone();
+    if applied.language.as_ref() != Some(&language) {
+        let changed = crate::i18n::apply(language.as_deref());
+        applied.language = Some(language);
+        if changed {
+            cx.set_menus(crate::menus());
+            cx.refresh_windows();
+        }
     }
     // The user's shortcuts (Settings › Keyboard Shortcuts) in the keymap and the menus.
     if crate::keys::set_changes(&workspace.read(cx).settings.keys) {

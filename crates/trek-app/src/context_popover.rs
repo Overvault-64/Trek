@@ -548,6 +548,8 @@ struct LimitRow {
     label: String,
     percent: f32,
     resets: String,
+    /// Where an even pace would have the window by now (`trek_agents::limits::pace`).
+    pace: Option<f32>,
     /// What fills the window when the agent breaks it down (the weekly's per-model shares, say).
     /// Empty where the agent doesn't say: the row then keeps its plain bar on hover.
     split: Vec<(String, f32)>,
@@ -555,6 +557,8 @@ struct LimitRow {
 
 /// The plan's usage limits, as the agent last reported them.
 struct Limits {
+    /// Whose they are, as the Usage card heads them: the agent, the account's label and the plan.
+    provider: Option<(AgentId, Option<String>, Option<String>)>,
     session: Option<LimitRow>,
     weekly: Option<LimitRow>,
     /// The thread is paused at a limit right now.
@@ -1512,6 +1516,7 @@ impl Limits {
     fn of(ws: &Workspace, scope: &Scope, thread: Option<&Thread>) -> Limits {
         let Some(thread) = thread else {
             return Limits {
+                provider: None,
                 session: None,
                 weekly: None,
                 paused: None,
@@ -1524,6 +1529,13 @@ impl Limits {
             None => ws.usage_status(&chosen.agent.key()),
         };
         let limits: &[UsageLimit] = status.map_or(&[], |s| s.limits.as_slice());
+        let provider = status.map(|s| {
+            (
+                chosen.agent.clone(),
+                ws.account_label_for(scope, &chosen),
+                s.plan.clone(),
+            )
+        });
         let paused = ws.pause(&thread.id).map(|p| match p.resets_at {
             Some(at) => format!(
                 "Paused at a limit · resets {}",
@@ -1568,6 +1580,7 @@ impl Limits {
             w.split = models;
         }
         Limits {
+            provider,
             session,
             weekly,
             paused,
@@ -1594,6 +1607,18 @@ impl Limits {
                 .pt(px(13.5))
                 .pb(px(15.))
                 .gap(px(14.5))
+                .when_some(
+                    self.provider
+                        .clone()
+                        .filter(|_| self.session.is_some() || self.weekly.is_some()),
+                    |el, (agent, label, plan)| {
+                        el.child(
+                            crate::limit_bar::provider_header(&agent, label, plan, cx)
+                                .id("context-limit-provider")
+                                .test_support(),
+                        )
+                    },
+                )
                 .children(
                     self.session
                         .iter()
@@ -1634,6 +1659,7 @@ fn row(limit: &UsageLimit, now: i64, weekly: bool) -> LimitRow {
         .into(),
         percent: limit.percent,
         resets,
+        pace: trek_agents::limits::pace(limit, now),
         split: vec![],
     }
 }
@@ -1730,6 +1756,7 @@ fn limit_row(
     };
     let target = (row.percent / 100.).clamp(0., 1.);
     let bar = div()
+        .relative()
         .w_full()
         .h(px(6.))
         .rounded_full()
@@ -1759,6 +1786,10 @@ fn limit_row(
                     move |el, t| el.w(relative(target * t)),
                 )
                 .into_any_element()
+        })
+        // Over the fill, as on the Usage card's bars.
+        .when_some(row.pace.filter(|_| !expanded), |el, pace| {
+            el.child(crate::limit_bar::pace_mark(pace, cx))
         });
     let id = row.id;
     v_flex()
