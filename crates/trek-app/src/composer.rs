@@ -758,6 +758,8 @@ impl Composer {
             return;
         }
         let scope = self.scope.clone();
+        // Sending starts a turn, so ask first. An edit sent again starts one anyway.
+        let was_running = self.editing.is_none() && self.workspace.read(cx).turn_running_in(&scope);
         // The message goes to the agent the user picked: the move happens now, not before.
         self.workspace
             .update(cx, |ws, cx| ws.commit_switch_in(&scope, &text, cx));
@@ -794,7 +796,7 @@ impl Composer {
         self.note_unsent(cx);
         if sent {
             self.workspace
-                .update(cx, |ws, cx| ws.note_prompt_sent(&scope, cx));
+                .update(cx, |ws, cx| ws.note_prompt_sent(&scope, was_running, cx));
         }
         if consulting && sent && !self.consult_pinned {
             self.consult.consultants.clear();
