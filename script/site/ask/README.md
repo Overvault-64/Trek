@@ -18,6 +18,8 @@ python3 script/site/ask/build.py && python3 script/site/stamp.py site
   `platforms`, `licence`, `price`), the page's date (`checked`: the day its facts were last checked
   against the other product's pages, shown on the page and used as its `lastmod`), the Trek version it was checked with (`checked_version`, shown beside that date; change it only when the page is checked again) and its Article
   markup (`about`: `Name = https://…` pairs).
+- `content/pages/docs.html` is the getting-started page. Its steps follow the README's Install and
+  the app's own words: read it again when either changes.
 - Guides and feature pages are `content/guides/<slug>.html` and `content/features/<slug>.html`:
   a JSON first line, then the body as HTML (see `pages.py`). A guide shows the manual way first, then
   Trek. Their `faq` is shown on the page and is also its FAQPage markup; `sources` lists the outside
@@ -48,11 +50,12 @@ The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated te
   draft is tall enough that nothing sits under the menu, `control click env-place`, then
   `screenshot main` in each theme), cut 506x268 at (1014, 500); see `worktree-origin.json`.
 
-- `detail-*` are lossless 2x crops of the isolated app in Paper and Night. Use
+- `detail-*` are 2x crops of the isolated app in Paper and Night, lossless but for Connections. Use
   `trek-dev start --size 1180x760`, a billing-api fixture made with `script/site/make_repo.py`,
   and the demo dress from `masters.sh`. For Consult, select Claude Code and add Codex in Advise mode.
   Capture the unsent composer at 720×720 and the scripted Codex reply at 576×720. The browser shows the fixture's local invoice reference, picker and
   empty response, captured with `screenshot main --real` to include the native web view.
   The Local and New worktree menus use a 920×720 window, the migration before and after Allow
   uses 640×700 and Settings → Tools uses 646×720. Crop in points multiplied by two.
+  `detail-connections-*` is cut 649×310 at (488,168) from `w-connections-*`, so each row keeps its buttons.
   The control coordinates in `tour.py` are in logical points from each crop's top left.

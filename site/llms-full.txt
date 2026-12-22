@@ -2,7 +2,7 @@
 
 > Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs coding agents side by side, in one window with one inbox. Source: https://github.com/dokyit/Trek
 
-Each page below starts with its address and the date it was last changed. Built 2026-12-19.
+Each page below starts with its address and the date it was last changed. Built 2026-12-21.
 
 ---
 
@@ -608,6 +608,111 @@ Yes. It is free and open source under Apache-2.0, with no account. It runs on ma
 
 ---
 
+URL: https://trekdesktop.com/docs/
+Updated: 2026-12-21
+
+How do I set up Trek?
+
+# Getting started
+
+Install a coding agent and sign in to it, install Trek, then start a thread. Trek itself needs no account.
+
+Updated 21 December 2026
+
+## What you need
+
+- A computer with macOS 13 or later, or Windows 11. Linux is a preview, for Ubuntu 22.04, Debian 12, Fedora 36 or later.
+
+- One coding agent, installed and signed in. Trek runs the agent on your computer with your own login, so its plan or API usage is between you and its maker. An API key or a local model works too.
+
+## 1. Install an agent and sign in
+
+One is enough to start. Do both halves: an agent that is installed but not signed in can’t answer.
+
+### Claude Code
+
+In a terminal on macOS or Linux:
+
+```
+curl -fsSL https://claude.ai/install.sh | bash
+```
+
+In PowerShell on Windows:
+
+```
+irm https://claude.ai/install.ps1 | iex
+```
+
+Open a new terminal, run `claude` and follow the sign-in in your browser. It needs a paid Claude plan, a Console account or a cloud provider such as Amazon Bedrock. The free Claude plan doesn’t include it.
+
+### Codex
+
+In a terminal on macOS or Linux:
+
+```
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+```
+
+In PowerShell on Windows:
+
+```
+powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
+```
+
+Run `codex` and choose Sign in with ChatGPT, or use an API key. `codex login status` says whether you’re signed in.
+
+Without a terminal: if Trek finds no agent signed in, its new-thread screen offers to install Claude Code and sign you in there. For other agents, see Settings › Agents & Subscriptions in Trek.
+
+## 2. Install Trek
+
+- macOS: [download](https://trekdesktop.com/?os=mac#install) the file for your chip, open it and drag Trek to Applications. It is signed and notarized by Apple.
+
+- Windows: [run the installer](https://trekdesktop.com/?os=windows#install). SmartScreen asks the first time. Click More info, then Run anyway.
+
+- Linux: on Ubuntu or Debian, [download the .deb](https://trekdesktop.com/?os=linux#install) and install it with `sudo apt install ./` and the file’s name. Elsewhere, make the AppImage executable and run it.
+
+The download card also has commands for Homebrew, npm, a shell and PowerShell.
+
+## 3. Start your first thread
+
+- Open Trek and click Get started. A new thread opens.
+
+- Choose the project under the message box: Open folder… for one on your computer, or Clone from GitHub…. You can also start with no project.
+
+- Check which agent and model the message box names, and change it there if you like.
+
+- Type what you want done, and send it.
+
+Try a question first, such as “What does this project do, and where does it start?” Press ⌘N, or Ctrl+N on Windows and Linux, for another thread. The first keeps running.
+
+## What “needs you” looks like
+
+When an agent asks a question, wants a permission or has a plan to approve, its thread moves to the Inbox at the top of the sidebar, in orange, with the reason under its name. Open it to answer. For a permission you choose Deny, Allow for session, Always allow or Allow. The agent waits until you do.
+
+A thread waiting for permission to run a command.
+
+## If it doesn’t work
+
+- “Please run /login”: Claude Code is installed but not signed in. Run `claude` in a terminal, type `/login`, finish in the browser, then send your message again.
+
+- Trek doesn’t list your agent: check that its command, such as `claude` or `codex`, runs in a new terminal. Then look in Settings › Agents & Subscriptions.
+
+## Get help
+
+Write to [support@trekdesktop.com](mailto:support@trekdesktop.com), or use Send feedback in Trek’s command palette (⌘K, or Ctrl+K). Bugs and ideas can go [on GitHub](https://github.com/dokyit/Trek/issues), where they are public. The [support page](https://trekdesktop.com/support/) covers the iPhone and iPad app.
+
+## Sources
+
+- [Set up Claude Code](https://code.claude.com/docs/en/setup)
+
+- [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)
+
+- [Sign in to Codex](https://learn.chatgpt.com/docs/auth)
+
+- [Installing Trek (README)](https://github.com/dokyit/Trek#install)
+
+---
+
 URL: https://trekdesktop.com/features/
 Updated: 2026-12-12
 
@@ -617,7 +722,7 @@ Features
 
 Trek runs coding agents side by side in one desktop window, with one inbox for the threads waiting on you. It runs Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, plus models on an API key and local models. It is free and [open source under Apache-2.0](https://github.com/dokyit/Trek), made by one developer, for macOS 13 or later and Windows 11 x64, with Linux in preview. Trek has no cloud option or team plan. [An iPhone and iPad app](https://trekdesktop.com/support/#iphone-and-ipad) goes with it.
 
-Updated 12 December 2026, for Trek 0.4.81
+Updated 12 December 2026, for Trek 0.4.82
 
 Each turn’s changes show in the thread, and line comments on them go back to the agent. Any turn can be undone, and in a git repository its files go back too. Trek also has an editor with language servers, a terminal, live cards for pull requests and CI, an iOS Simulator on a Mac, an Android emulator or phone, and your history from Claude Code, Codex and OpenCode. [The full list](https://trekdesktop.com/#every) is on the home page.
 
@@ -1213,6 +1318,8 @@ Checked 16 December 2026
 
 ## At a glance
 
+Scroll the table sideways to see all 11 apps.
+
 Trek | [Claude desktop](https://trekdesktop.com/compare/claude-code/) | [Codex app](https://trekdesktop.com/compare/codex-app/) | [Conductor](https://trekdesktop.com/compare/conductor/) | [Paradev](https://trekdesktop.com/compare/superset/) | [Nimbalyst](https://trekdesktop.com/compare/nimbalyst/) | [T3 Code](https://trekdesktop.com/compare/t3-code/) | [Orca](https://trekdesktop.com/compare/orca/) | [cmux](https://trekdesktop.com/compare/cmux-tmux/) | [tmux](https://trekdesktop.com/compare/cmux-tmux/) | [Vibe Kanban](https://trekdesktop.com/compare/vibe-kanban/)
 
 Agents from several makers | Yes. 14 named, plus any ACP agent | No. Claude sessions only | No. Codex only | Yes. Six harnesses | Yes. 22 built in | Yes. 8, five of them in alpha | Yes. 10 named, plus ACP | Yes. 34 named, any CLI agent | Yes. Any terminal agent | Yes. Any terminal program | Yes. 10 named, plus ACP
@@ -1249,7 +1356,7 @@ Runs with your computer off | No. Your own computers only | Yes. Cloud sessions 
 
 - Not stated
 
-Each mark restates a line of that app’s comparison page, where the reason and its source are. Trek’s column is for Trek 0.4.81, made by one developer, Toby Dokyi.
+Each mark restates a line of that app’s comparison page, where the reason and its source are. Trek’s column is for Trek 0.4.82, made by one developer, Toby Dokyi.
 
 ## In numbers
 
@@ -3355,7 +3462,7 @@ Guides
 
 Install each agent’s CLI, run each in its own terminal or app, and give each its own git worktree so their edits stay apart. Most guides below show the manual way first and then Trek, and [one ranks the apps](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) that run several agents at once.
 
-Updated 16 December 2026, for Trek 0.4.81
+Updated 16 December 2026, for Trek 0.4.82
 
 [Features](https://trekdesktop.com/features/) · [Trek compared](https://trekdesktop.com/compare/) · [Blog](https://trekdesktop.com/blog/)
 
