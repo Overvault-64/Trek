@@ -9,6 +9,7 @@ import androidx.compose.ui.test.swipeUp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import dev.trek.mobile.demo.DemoCards
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.store.PairingStore
@@ -72,6 +73,16 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("viz", Tab.Threads, thread("t-viz")),
             Triple("changes", Tab.Threads, thread("t-wrap")),
             Triple("failed", Tab.Threads, thread("t-vite")),
+            // The live cards, each held in one state on the `t-card` thread ("card-" and the state).
+            Triple("card-pr-creating", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-pr-checking", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-pr-conflicted", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-pr-ready", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-pr-merged", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-run-running", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-run-failed", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-release-building", Tab.Threads, thread(DemoCards.THREAD)),
+            Triple("card-release-published", Tab.Threads, thread(DemoCards.THREAD)),
             bots("bots-list"),
             bots("bots-list-end"),
             bots("bots-detail", bot("bot-lead")),
@@ -132,6 +143,7 @@ class ScreenShots(private val name: String, private val mode: String) {
 
     @Test fun screen() {
         val (_, tab, start) = screens.first { it.first == name }
+        DemoCards.held = name.removePrefix("card-").takeIf { name.startsWith("card-") }
         val model = demo()
         // Dark as the phone is set dark: the logos and backdrops have night versions too.
         if (mode == "dark") RuntimeEnvironment.setQualifiers("+night")

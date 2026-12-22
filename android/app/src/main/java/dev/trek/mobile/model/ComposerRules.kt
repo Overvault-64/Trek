@@ -6,9 +6,12 @@ import dev.trek.mobile.proto.AgentOption
 object ComposerRules {
     enum class Button { SEND, STOP, OFF }
 
-    /** Words typed: Send. Nothing typed while a turn runs: Stop. Nothing typed on an idle thread: nothing. */
-    fun button(working: Boolean, text: String): Button = when {
-        text.isNotBlank() -> Button.SEND
+    /**
+     * Words typed or something attached: Send. Nothing while a turn runs: Stop. Nothing on an idle
+     * thread: nothing.
+     */
+    fun button(working: Boolean, text: String, attached: Boolean = false): Button = when {
+        text.isNotBlank() || attached -> Button.SEND
         working -> Button.STOP
         else -> Button.OFF
     }

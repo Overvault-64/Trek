@@ -9,9 +9,12 @@ import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
+import dev.trek.mobile.proto.CardAction
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.Consult
+import dev.trek.mobile.proto.ImageUpload
+import dev.trek.mobile.proto.Uploads
 import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.ProjectSummary
@@ -245,6 +248,14 @@ class AppModel(
     /** What was typed in a thread's composer and not sent: kept while the app runs. */
 
     private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** What a thread's composer holds besides its words: one per thread while the app runs, as its draft. */
+    private val attached = java.util.concurrent.ConcurrentHashMap<String, ComposerAttachments>()
+    fun attachments(key: String): ComposerAttachments = attached.getOrPut(key) { ComposerAttachments() }
+
+    private val _draftResets = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 16)
+    /** A thread's draft changed behind its screen (by its key): a composer showing it reads it again. */
+    val draftResets: kotlinx.coroutines.flow.SharedFlow<String> = _draftResets
     fun draft(key: String): String = drafts[key].orEmpty()
     fun keepDraft(key: String, text: String) {
         if (text.isEmpty()) drafts.remove(key) else drafts[key] = text
@@ -254,15 +265,137 @@ class AppModel(
      * Sends a message to a thread: `mode` steer (into the running turn) or queue (after it), null
      * on an idle thread. Null when the computer took it, else its words.
      */
-    suspend fun send(key: String, text: String, mode: String?, consult: Consult? = null): String? {
-        val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
-        val conn = connections[hostId] ?: return "That computer isn't paired any more."
+    suspend fun send(
+        key: String, text: String, mode: String?, consult: Consult? = null,
+        images: List<ImageUpload> = emptyList(), files: List<String> = emptyList(),
+    ): String? = sendFor(key, text, mode, consult, images, files)?.message?.let { "$it What you typed stays here." }
+
+    /** As [send], with the refusal itself (its code says whether a file it names was gone). */
+    private suspend fun sendFor(
+        key: String, text: String, mode: String?, consult: Consult?, images: List<ImageUpload>, files: List<String>,
+    ): RequestFailed? {
+        val (hostId, threadId) = split(key) ?: return RequestFailed("That thread isn't here any more.")
+        val conn = connections[hostId] ?: return RequestFailed("That computer isn't paired any more.")
         return try {
-            conn.request(ClientMessage.Send(threadId, text, mode, consult), timeoutMs = 60_000)
+            // Photos make a message bigger and slower to take.
+            conn.request(ClientMessage.Send(threadId, text, mode, consult, images, files), timeoutMs = if (images.isEmpty() && files.isEmpty()) 60_000 else 120_000)
             null
         } catch (e: RequestFailed) {
-            "${e.message} What you typed stays here."
+            e
         }
+    }
+
+    /**
+     * Sends a message whose videos and files go up first (feature `uploads`), in the app's own
+     * scope, with the thread's composer locked meanwhile: each file that isn't on the thread's
+     * computer yet goes a piece at a time, its tile showing how far it got; then the message names
+     * them. Once it's gone the composer empties (its words too, if they're still those typed);
+     * if it didn't, all stays, and a refusal is said. `done` gets the refusal, or null.
+     */
+    fun sendWithFiles(
+        key: String, text: String, typed: String, mode: String?, consult: Consult?, photos: List<PickedPhoto>, files: List<PickedFile>,
+        done: (String?) -> Unit,
+    ) {
+        val composer = attachments(key)
+        composer.uploading = true
+        scope.launch {
+            var failed: Pair<String, Boolean>? = "The message didn't go." to false
+            try {
+                failed = try {
+                    val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
+                    val ids = upload(key, files) { id, f -> withContext(Dispatchers.Main) { composer.change(id, f) } }
+                    sendFor(key, text, mode, consult, images, ids)?.let { (it.message ?: "The computer didn't take that.") to (it.code == "bad_request") }
+                } catch (e: RequestFailed) {
+                    (e.message ?: "A file didn't go.") to false
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // Out of memory or anything else: said, and the composer is the user's again.
+                    "The message didn't go: ${e.message ?: e.javaClass.simpleName}" to false
+                }
+            } finally {
+                // Whatever happened, the composer doesn't stay locked.
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                    composer.uploading = false
+                    val result = failed
+                    if (result == null) {
+                        if (draft(key).trim() == typed) {
+                            keepDraft(key, "")
+                            _draftResets.tryEmit(key)
+                        }
+                        composer.clear()
+                    } else {
+                        // The computer didn't take the message: a file it names may be gone from it, so
+                        // they go again next time.
+                        if (result.second) files.forEach { f -> composer.change(f.id) { it.copy(sent = null) } }
+                        notice(result.first)
+                    }
+                    done(result?.first)
+                }
+            }
+        }
+    }
+
+    /** Sends each of `files` that isn't on `key`'s computer yet, one after another. Their upload ids, in order. */
+    private suspend fun upload(key: String, files: List<PickedFile>, change: suspend (String, (PickedFile) -> PickedFile) -> Unit): List<String> {
+        val (hostId, _) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+        val ids = mutableListOf<String>()
+        for (file in files) {
+            val sent = file.sent
+            if (sent != null && sent.first == hostId) {
+                ids.add(sent.second)
+                continue
+            }
+            change(file.id) { it.copy(progress = 0.0) }
+            try {
+                val id = uploadOne(conn, file) { fraction -> change(file.id) { it.copy(progress = fraction) } }
+                change(file.id) { it.copy(progress = null, sent = hostId to id) }
+                ids.add(id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                change(file.id) { it.copy(progress = null) }
+                throw e as? RequestFailed ?: RequestFailed("Couldn't read ${file.name}")
+            }
+        }
+        return ids
+    }
+
+    /** One file, a piece at a time: each waits for the computer to have the one before, so a refusal stops it there. */
+    private suspend fun uploadOne(conn: HostLink, file: PickedFile, progress: suspend (Double) -> Unit): String {
+        val id = java.util.UUID.randomUUID().toString()
+        val total = file.file.length()
+        Uploads.tooBig(file.name, total)?.let { throw RequestFailed(it) }
+        for ((offset, length) in Uploads.pieces(total)) {
+            val data = withContext(Dispatchers.IO) { file.piece(offset, length) }
+            when (val reply = conn.request(ClientMessage.UploadPart(id, file.name, total, offset, data, from = Uploads.FROM), timeoutMs = 120_000)) {
+                is ServerMessage.UploadProgress -> {
+                    progress(reply.received.toDouble() / maxOf(1L, reply.total))
+                    if (reply.done) return id
+                }
+                else -> throw RequestFailed("The computer answered something else while ${file.name} was going up")
+            }
+        }
+        throw RequestFailed("The computer didn't say it had all of ${file.name}")
+    }
+
+    /** Image `index` of message `itemId` in thread `key`, as the computer sends it, kept while the app runs. */
+    suspend fun attachment(key: String, itemId: String, index: Int, maxPx: Int, long: String): android.graphics.Bitmap? {
+        val cacheKey = "$key/$itemId/$index@$maxPx/$long"
+        pictures.get(cacheKey)?.let { return it }
+        val (hostId, threadId) = split(key) ?: return null
+        val conn = connections[hostId] ?: return null
+        val reply = runCatching { conn.request(ClientMessage.Attachment(threadId, itemId, index, maxPx, long), timeoutMs = 60_000) }.getOrNull()
+        val image = (reply as? ServerMessage.AttachmentImage)?.let { withContext(Dispatchers.Default) { Picking.decode(it.data) } } ?: return null
+        pictures.put(cacheKey, image)
+        return image
+    }
+
+    /** Messages' pictures, by thread, item, index and size. */
+    // 64 MB of pixels, as on the iPhone; each picture is under 24 MB as decoded (Picking.decode).
+    private val pictures = object : android.util.LruCache<String, android.graphics.Bitmap>(64 shl 20) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
     }
 
     /**
@@ -270,14 +403,19 @@ class AppModel(
      * words go back in the draft, ahead of anything typed since (as on the iPhone), and the notice
      * says why. `done` gets the refusal, or null.
      */
-    fun sendLater(key: String, text: String, mode: String?, consult: Consult? = null, done: (String?) -> Unit) {
+    fun sendLater(key: String, text: String, mode: String?, consult: Consult? = null, photos: List<PickedPhoto> = emptyList(), done: (String?) -> Unit) {
         scope.launch {
-            val failed = send(key, text, mode, consult)
+            // Photos as they go: smaller JPEGs, made off the main thread.
+            val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
+            val failed = send(key, text, mode, consult, images)
             // On the main thread, in step with the typing it merges with.
             withContext(Dispatchers.Main) {
                 if (failed != null) {
                     val typed = draft(key)
                     keepDraft(key, if (typed.isBlank()) text else text + "\n" + typed)
+                    // Its photos too, ahead of any picked since.
+                    attachments(key).photos.addAll(0, photos)
+                    _draftResets.tryEmit(key)
                     notice(failed)
                 }
                 done(failed)
@@ -495,6 +633,27 @@ class AppModel(
     fun answerLater(key: String, requestId: String, response: AnswerResponse, done: (String?) -> Unit) {
         scope.launch {
             val refused = answer(key, requestId, response)
+            refused?.let(::notice)
+            done(refused)
+        }
+    }
+
+    /**
+     * Presses one of a card's buttons on the computer, in the app's own scope. The card's next
+     * update shows how it goes; a refusal shows as a notice. `done` gets the refusal, or null.
+     */
+    fun cardAction(key: String, cardKey: String, action: CardAction, done: (String?) -> Unit = {}) {
+        scope.launch {
+            val refused = run {
+                val (hostId, threadId) = split(key) ?: return@run "That thread isn't here any more."
+                val conn = connections[hostId] ?: return@run "That computer isn't paired any more."
+                try {
+                    conn.request(ClientMessage.CardActionRequest(threadId, cardKey, action), timeoutMs = 60_000)
+                    null
+                } catch (e: RequestFailed) {
+                    CardWords.refusal(e.message)
+                }
+            }
             refused?.let(::notice)
             done(refused)
         }

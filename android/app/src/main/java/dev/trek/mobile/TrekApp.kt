@@ -19,6 +19,8 @@ class TrekApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Copies of what was picked to send: no composer holds one at launch.
+        dev.trek.mobile.model.Picking.clearCopies(this)
         val store = PairingStore(File(noBackupFilesDir, "pairings.bin"), KeystoreSealer())
         model = AppModel(
             store = store,
