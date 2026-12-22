@@ -84,11 +84,11 @@ const TABLE_LEN: usize = 1000;
 /// One list of names for a point's shares and for the grid of them, kept side by side so that a
 /// whole grid is moved many points at a time.
 macro_rules! shares {
-    ($($name:ident: $what:literal),* $(,)?) => {
+    ($($name:ident $(: $what:literal)?),* $(,)?) => {
         /// How much of each move a point of the picture takes.
         #[derive(Clone, Copy, Debug, Default)]
         pub(crate) struct Node {
-            $(#[doc = $what] $name: f32),*
+            $($(#[doc = $what])? $name: f32),*
         }
 
         /// The grid's nodes, each share in a row of its own.
@@ -125,25 +125,25 @@ macro_rules! shares {
 
 shares! {
     x: "Where it is.",
-    y: "",
+    y,
     head: "All head is 1, all body 0.",
     depth: "How far it stands out of the face.",
-    ear0: "",
-    ear1: "",
-    acc: "",
-    arm0: "",
-    arm1: "",
+    ear0,
+    ear1,
+    acc,
+    arm0,
+    arm1,
     turn: "How far a turn of the body takes it.",
-    brow: "",
-    cheek: "",
-    pop_x: "",
-    pop_y: "",
-    legs: "",
-    hips: "",
+    brow,
+    cheek,
+    pop_x,
+    pop_y,
+    legs,
+    hips,
     squash: "How much of a squash it takes, and how far that has moved it by then.",
-    squash_sum: "",
+    squash_sum,
     breath: "The same for a breath.",
-    breath_sum: "",
+    breath_sum,
     widen: "How much a squash widens it.",
 }
 
