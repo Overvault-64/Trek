@@ -665,7 +665,7 @@ Without a terminal: if Trek finds no agent signed in, its new-thread screen offe
 
 ## 2. Install Trek
 
-- macOS: [download](https://trekdesktop.com/#install) the file for your chip, open it and drag Trek to Applications. It is signed and notarized by Apple.
+- macOS: [download](https://trekdesktop.com/?os=mac#install) the file for your chip, open it and drag Trek to Applications. It is signed and notarized by Apple.
 
 - Windows: [run the installer](https://trekdesktop.com/?os=windows#install). SmartScreen asks the first time. Click More info, then Run anyway.
 

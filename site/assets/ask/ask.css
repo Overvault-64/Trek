@@ -145,8 +145,8 @@ figure[data-rise] { transform-origin: 50% 0; }
 }
 
 /* The download selector. Four radio keys (macOS, Windows, Linux, Command line) and one pane each.
-   The keys are real radio buttons, so the switch works with no script (:has), arrows move along
-   them, and a screen reader hears a radio group. Script only picks the visitor's system, slides
+   The keys are real radio buttons, so arrows move along them and a screen reader hears a radio
+   group. Without script every pane is listed and the keys are hidden. Script picks the visitor's system, slides
    the thumb and fills in the latest release's files. Each direction skins it; this is the frame. */
 .get { display: grid; gap: 14px; justify-items: start; max-width: 100%; }
 .get-os { position: relative; display: inline-flex; gap: 2px; padding: 4px; border-radius: 14px; background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px var(--bd); }
@@ -229,6 +229,7 @@ figure[data-rise] { transform-origin: 50% 0; }
 /* What a press did, in words beside the button for as long as its tick shows. */
 .copy { position: relative; }
 .copy[data-said]::after { content: attr(data-said); position: absolute; right: calc(100% + 4px); top: 50%; transform: translateY(-50%); padding: 6px 9px; border-radius: 8px; background: var(--ink); color: var(--win); font: 600 13px/1 var(--text); white-space: nowrap; pointer-events: none; }
+@media (max-width: 720px) { .copy[data-said]::after { right: 0; top: auto; bottom: calc(100% + 4px); transform: none; } }
 .get-rel { font-size: 14px; color: var(--ink-2); }
 .get-phone { display: none; font-size: 14.5px; color: var(--ink-2); }
 
@@ -266,7 +267,7 @@ html.js[data-os0="win"] .get:not(.is-set) .get-panes, html.js[data-os0="linux"] 
 .get.is-phone .btn-get[data-primary], [data-phone] .get .btn-get[data-primary] { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--bd-2); }
 /* Without script nothing picks the visitor's system, so there is no picker: every system's files
    and every command are listed, one after the other. */
-html:not(.js) :is(.get-os, .get-how) { display: none; }
+html:not(.js) :is(.get-os, .get-how, .copy) { display: none; }
 html:not(.js) .get .get-panes { gap: 22px; }
 html:not(.js) .get .get-pane { position: static; display: grid; visibility: visible; opacity: 1; transform: none; filter: none; }
 html:not(.js) #get .get-pane { grid-area: auto; }

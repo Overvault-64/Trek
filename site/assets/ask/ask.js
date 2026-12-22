@@ -1,6 +1,6 @@
 /* trekdesktop.com: everything the page does with script. All of it is extra: without this file the
-   page reads the same, the download keys still switch (they are radio buttons), and every link
-   still goes to the latest release.
+   page reads the same, every system's downloads and commands are listed, and every link still
+   goes to the latest release.
 
    1. The download card: picks the visitor's system, keeps every card on the page on the same key,
       slides the thumb, copies commands, points each file at the latest release once GitHub's API
@@ -53,12 +53,12 @@
     const forced = (new URLSearchParams(location.search).get("os") || "").toLowerCase();
     if (forced.startsWith("win")) return { key: "win", build: "win-setup" };
     if (forced === "linux") return { key: "linux", build: "linux-appimage" };
-    if (forced.startsWith("mac")) return { key: "mac", build: "mac-arm" };
     if (forced === "cli") return { key: "cli", build: null };
     const ua = navigator.userAgent || "";
     const data = navigator.userAgentData;
     const platform = (data && data.platform) || navigator.platform || "";
     const touchMac = /Mac/i.test(platform) && navigator.maxTouchPoints > 1;
+    if (forced.startsWith("mac") && (touchMac || !/Mac/i.test(platform))) return { key: "mac", build: "mac-arm" };
     if ((data && data.mobile) || /iPhone|iPad|iPod|Android/i.test(ua) || touchMac) return { key: "mac", build: null, mobile: true };
     if (/Win/i.test(platform) || /Windows/i.test(ua)) return { key: "win", build: "win-setup" };
     if (/Mac/i.test(platform) || /Macintosh/i.test(ua)) {
