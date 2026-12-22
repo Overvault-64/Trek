@@ -2660,7 +2660,7 @@ impl Workspace {
             .into_iter()
             .map(|agent| {
                 let infos = self.models_for(&agent);
-                // The one the model menu starts on (Opus 5.5 for Claude Code, else the first).
+                // The one the model menu starts on (the newest Opus for Claude Code, else the first).
                 let default_model = crate::composer::default_model(&infos).map(|m| m.id.clone());
                 let models = infos
                     .into_iter()

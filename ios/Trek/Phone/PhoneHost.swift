@@ -175,6 +175,7 @@ final class PhoneHost: Backend {
         case .setPrefs(let tid, let agentKey, let model, let effort, _, _):
             ack(id)
             edit(tid) { t in
+                let before = (t.summary.agent.key, t.summary.model)
                 if let agentKey, let a = self.agents().first(where: { $0.key == agentKey }) {
                     t.summary.agent = a.ref
                     t.summary.model = a.defaultModel
@@ -184,6 +185,7 @@ final class PhoneHost: Backend {
                     t.summary.model = model
                     t.summary.modelLabel = self.agents().first { $0.key == t.summary.agent.key }?.models.first { $0.id == model }?.label
                 }
+                if (t.summary.agent.key, t.summary.model) != before { Self.forgetDeclined(&t) }
                 if let effort { t.summary.effort = effort }
                 // Another model may not take the effort the last one had.
                 if agentKey != nil || model != nil { t.summary.effort = self.effort(for: t) }
@@ -315,8 +317,11 @@ final class PhoneHost: Backend {
             ack(id)
             if let model {
                 edit(tid) { t in
+                    let before = t.summary.model
                     t.summary.model = model
                     t.summary.modelLabel = self.agents().first { $0.key == t.summary.agent.key }?.models.first { $0.id == model }?.label
+                    // Another model reads an earlier question as it was asked.
+                    if model != before { Self.forgetDeclined(&t) }
                 }
             }
             begin(tid, text: text, keeping: pictures)
@@ -334,6 +339,8 @@ final class PhoneHost: Backend {
                 t.calls[g] = nil
                 t.rounds[g] = nil
             }
+            t.declined.removeAll(where: gone.contains)
+            t.leftOut.removeAll(where: gone.contains)
             // A round's answer kept under the round goes with its last item.
             let kept = Set(t.rounds.values)
             for r in goneRounds where !kept.contains(r) { t.raw[r] = nil }
@@ -426,7 +433,10 @@ final class PhoneHost: Backend {
     private func run(_ tid: String, provider: PhoneProvider, model: String, effort: String?, messages: [PhoneMessage], tools: [PhoneToolSpec], started: Date) async {
         var conversation = messages
         var failure: String?
-        var refused = false
+        var refused: String?
+        /// Stopped by the provider's safety check, which the model is told of afterwards.
+        var stopped = false
+        let system = Self.system(tools: tools, since: threads[tid].map(Self.began) ?? started)
         var rounds = 0
         var capped = false
         rounds: while true {
@@ -443,7 +453,7 @@ final class PhoneHost: Backend {
             var raw: String?
             var calls: [(call: PhoneToolCall, item: String)] = []
             do {
-                for try await event in provider.answer(model: model, effort: effort, system: Self.system(tools: tools), messages: conversation, tools: tools, final: final) {
+                for try await event in provider.answer(model: model, effort: effort, system: system, messages: conversation, tools: tools, final: final) {
                     switch event {
                     case .reasoning(let delta):
                         thinking += delta
@@ -475,9 +485,18 @@ final class PhoneHost: Backend {
                             t.calls[item] = call
                         }
                         calls.append((call, item))
+                    case .notice(let words):
+                        // What came before it is finished; what follows is an item of its own.
+                        if let thinkingId { replaceItem(tid, thinkingId, .reasoning(text: thinking)) }
+                        if let answerId { replaceItem(tid, answerId, .assistant(text: text, streaming: false)) }
+                        (thinkingId, answerId, thinking, text) = (nil, nil, "", "")
+                        appendItem(tid, .notice(words))
+                    case .declined(let words):
+                        refused = words
+                        stopped = true
                     case .done(let r, _, _, let wasRefused):
                         raw = r
-                        refused = refused || wasRefused
+                        if wasRefused { refused = refused ?? "The model declined to answer this." }
                     }
                 }
             } catch is CancellationError {
@@ -499,6 +518,19 @@ final class PhoneHost: Backend {
             // A call the answer was cut off in the middle of never runs.
             if failure != nil {
                 for c in calls { finishTool(tid, c.item, c.call, output: "Not run: the answer stopped.", status: .failed) }
+                break rounds
+            }
+            if refused != nil {
+                for c in calls { finishTool(tid, c.item, c.call, output: "Not run: the answer was stopped.", status: .failed) }
+                // An earlier stopped turn can be what had this one stopped: leave it out, and ask
+                // once more. There's none left the next time.
+                if stopped, leaveOutDeclined(tid, round: round), let t = threads[tid] {
+                    refused = nil
+                    stopped = false
+                    appendItem(tid, .notice("This answer was stopped by the safety check too, so Trek is asking again without the earlier message it stopped."))
+                    conversation = self.conversation(t)
+                    continue rounds
+                }
                 break rounds
             }
             guard !calls.isEmpty else { break rounds }
@@ -532,7 +564,10 @@ final class PhoneHost: Backend {
             }
             edit(tid) { $0.summary.activity = "Thinking" }
         }
-        if refused { appendItem(tid, .notice("The model declined to answer this.")) }
+        if let refused {
+            let item = appendItem(tid, .notice(refused))
+            if stopped { edit(tid, push: false) { $0.declined.append(item) } }
+        }
         if capped { appendItem(tid, .notice("Stopped after \(Self.maxRounds) rounds of tool calls. Send a message to carry on.")) }
         if let failure {
             appendItem(tid, .error(failure))
@@ -563,6 +598,52 @@ final class PhoneHost: Backend {
     /// one more answer, without tools, reads what the last said.
     static let maxRounds = 12
 
+    /// Leaves the turns stopped before this one, and what this one's stopped `round` wrote, out of
+    /// what the model gets. False when no turn was stopped before.
+    private func leaveOutDeclined(_ tid: String, round: String) -> Bool {
+        guard let t = threads[tid] else { return false }
+        var gone = Self.stoppedSinceAnswer(t).flatMap { $0 }
+        guard !gone.isEmpty else { return false }
+        gone += t.items.map(\.id).filter { t.rounds[$0] == round }
+        edit(tid, push: false) { t in
+            t.leftOut += gone
+            t.declined.removeAll(where: gone.contains)
+        }
+        return true
+    }
+
+    /// The turns stopped by the safety check with no answer since, each its items' ids up to the
+    /// notice saying so. One answered since didn't stop what came after it.
+    private static func stoppedSinceAnswer(_ t: PhoneThread) -> [[String]] {
+        var turns: [[String]] = []
+        var turn: [String] = []
+        var stopped = false
+        for item in t.items {
+            if case .user = item.body { (turn, stopped) = ([], false) }
+            turn.append(item.id)
+            if t.declined.contains(item.id) {
+                turns.append(turn)
+                stopped = true
+            } else if case .turnEnd = item.body, !stopped {
+                turns = []
+            }
+        }
+        return turns
+    }
+
+    /// Another model answers from here on: it gets the question that was stopped as it was asked,
+    /// without the note telling the first one to leave it alone.
+    private static func forgetDeclined(_ t: inout PhoneThread) {
+        for turn in stoppedSinceAnswer(t) {
+            // What there was of the answer. A round that finished kept its blocks, or its calls.
+            if let round = turn.last(where: { t.rounds[$0] != nil }).flatMap({ t.rounds[$0] }), t.raw[round] == nil {
+                let said = turn.filter { t.rounds[$0] == round }
+                if !said.contains(where: { t.calls[$0] != nil }) { t.leftOut += said }
+            }
+            t.declined.removeAll(where: turn.contains)
+        }
+    }
+
     private func finishTool(_ tid: String, _ item: String, _ call: PhoneToolCall, output: String, status: ToolStatus) {
         let shown = PhoneTools.title(call)
         replaceItem(tid, item, .tool(ToolCall(callId: call.id, tool: shown.kind, title: shown.title, detail: shown.detail,
@@ -584,8 +665,12 @@ final class PhoneHost: Backend {
     /// The conversation so far, for the provider: messages, answers and the tools they called
     /// with what each said, in order. An answer's round (`PhoneThread.rounds`) keeps its words
     /// and calls together; threads from before rounds have one answer per item.
+    /// Nothing sent before changes later on: Claude refuses its own thinking after an edit.
     func conversation(_ t: PhoneThread) -> [PhoneMessage] {
         var out: [PhoneMessage] = []
+        let leftOut = Set(t.leftOut), declined = Set(t.declined)
+        /// The day the model was last told of (`system`, then a later day's messages).
+        var day = Self.day(Self.began(t))
         /// The round the last assistant message came from, and the tool answers owed after it.
         var openRound: String?
         var owed: [PhoneMessage] = []
@@ -598,12 +683,16 @@ final class PhoneHost: Backend {
             out.append(contentsOf: owed)
             owed = []
         }
-        for item in t.items {
+        for item in t.items where !leftOut.contains(item.id) {
             let round = t.rounds[item.id]
             switch item.body {
-            case .user(let text, _, _):
+            case .user(var text, _, _):
                 flush()
                 openRound = nil
+                if let at = item.at, case let sent = Self.day(Self.date(at)), sent != day {
+                    day = sent
+                    text = "(Sent on \(sent).)" + (text.isEmpty ? "" : "\n\n" + text)
+                }
                 let pictures = (t.pictures[item.id] ?? []).compactMap { name -> (data: Data, mime: String)? in
                     guard let data = store.picture(name, in: t.summary.id) else { return nil }
                     return (data, Self.mime(of: name))
@@ -629,6 +718,10 @@ final class PhoneHost: Backend {
                 out[out.count - 1].calls.append(call)
                 let output = shown.status == .running ? "Not run: the turn stopped." : shown.output
                 owed.append(.toolResult(call, output: output, failed: shown.status != .done))
+            case .notice where declined.contains(item.id):
+                flush()
+                openRound = nil
+                out.append(PhoneMessage(role: .user, text: AnthropicStream.declinedNote))
             default:
                 break
             }
@@ -712,10 +805,12 @@ final class PhoneHost: Backend {
 
     // MARK: Words
 
-    /// The effort asked for, where the model takes it; else high, where it takes efforts at all.
+    /// The effort asked for, where the model takes it; else medium for Claude and high for the
+    /// rest, where it takes efforts at all.
     static func effort(_ asked: String?, of model: ModelOption?) -> String? {
-        guard let efforts = model?.efforts else { return nil }
+        guard let model, let efforts = model.efforts else { return nil }
         if let asked, efforts.contains(asked) { return asked }
+        if let usual = PhoneAgents.claudeEffort(model.id), efforts.contains(usual) { return usual }
         return efforts.contains("high") ? "high" : efforts.last
     }
 
@@ -726,6 +821,13 @@ final class PhoneHost: Backend {
     }
 
     static var notSaved: String { "This \(ThisDevice.noun) couldn't save the note. Is its storage full?" }
+
+    static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
+
+    static func day(_ date: Date) -> String { date.formatted(date: .complete, time: .omitted) }
+
+    /// When the thread's first message was sent.
+    static func began(_ t: PhoneThread) -> Date { t.items.lazy.compactMap(\.at).first.map(date) ?? Date() }
 
     static var nowMs: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
@@ -752,8 +854,9 @@ final class PhoneHost: Backend {
     }
 
     /// What the model is told, with the tools it has this turn. Without any it's told so, so it
-    /// says it can't open a link rather than guess at the page.
-    static func system(tools: [PhoneToolSpec]) -> String {
+    /// says it can't open a link rather than guess at the page. The date is the day the thread
+    /// began, so these words stay as they are; messages from a later day say so themselves.
+    static func system(tools: [PhoneToolSpec], since: Date = Date()) -> String {
         let links = tools.contains { $0.name == PhoneTools.webFetch.name }
             ? "Where you have a web_fetch tool, use it to read links the user gives or to check current facts."
             : "You can't open links or look anything up on the web in this thread. When the user gives you a link, say plainly that you can't open it here, never describe or guess at what the page says, and offer to work from any text they paste."
@@ -761,7 +864,7 @@ final class PhoneHost: Backend {
         You are Trek, a helpful assistant running in the Trek app on the user's \(ThisDevice.noun). \
         Answer clearly and concisely; use Markdown where it helps (lists, code blocks, tables). \
         \(links) \
-        Today is \(Date().formatted(date: .complete, time: .omitted)).
+        This conversation began on \(day(since)); a message sent on a later day says so.
         """
     }
 }

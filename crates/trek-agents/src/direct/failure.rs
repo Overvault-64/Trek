@@ -33,6 +33,12 @@ pub enum FailureKind {
     Fatal,
     /// The provider won't take this request, however often it's sent (a 400 or 422).
     Refused,
+    /// The model's safety check stopped the answer (`declined`). The answer itself came whole, so
+    /// the same request is stopped again.
+    Declined,
+    /// The answer didn't fit the form the request asked for (Anthropic's
+    /// `schema_enforcement_failed`). Another try can fit; every try is paid for.
+    Unfit,
 }
 
 impl RequestFailure {
@@ -46,9 +52,55 @@ impl RequestFailure {
     }
 
     pub fn is_retryable(&self) -> bool {
-        self.kind == FailureKind::Transient
+        matches!(self.kind, FailureKind::Transient | FailureKind::Unfit)
+    }
+
+    /// How many times a request that fails like this is sent.
+    pub fn attempts(&self) -> u32 {
+        match self.kind {
+            FailureKind::Unfit => 3,
+            _ => MAX_ATTEMPTS,
+        }
     }
 }
+
+/// An answer Anthropic's safety check stopped (`stop_reason: "refusal"`), told plainly.
+/// `details` is its `stop_details`: a category and an explanation, either of which may be missing.
+pub fn declined(details: &serde_json::Value) -> RequestFailure {
+    let about = match details["category"].as_str() {
+        Some("cyber") => Some("cybersecurity"),
+        Some("cryptanalysis") => Some("breaking cryptography"),
+        Some("bio") => Some("biology"),
+        Some("frontier_llm") => Some("building large AI models"),
+        Some("reasoning_extraction") => {
+            return RequestFailure {
+                kind: FailureKind::Declined,
+                message: "Claude's safety check stopped this answer: it read the request as asking for the model's private reasoning word for word. Ask for a short explanation instead.".into(),
+                retry_after: None,
+                limit: None,
+            };
+        }
+        _ => None,
+    };
+    let message = match about {
+        Some(about) => {
+            format!("Claude's safety check stopped this answer, under its rules on {about}.")
+        }
+        None => "Claude's safety check stopped this answer.".to_string(),
+    };
+    RequestFailure {
+        kind: FailureKind::Declined,
+        message: format!(
+            "{message} It can stop harmless requests too: say it another way, or pick another model."
+        ),
+        retry_after: None,
+        limit: None,
+    }
+}
+
+/// What the model is told after its answer was stopped by the safety check: Anthropic's own words
+/// for it (Prompting Claude Opus 5.6, "Tell the model about a refusal").
+pub const DECLINED_NOTE: &str = "Your response above was stopped by a safety classifier \u{2014} this is not a tool or API error. The rest of it was withheld, and tool calls in it that had not finished did not run. Do not produce that content again, even reworded. Assume the stop was right. Tell the person that an automated safety check stopped the response and don't guess why it happened.";
 
 /// How many times a request is sent before giving up on it.
 pub const MAX_ATTEMPTS: u32 = 8;

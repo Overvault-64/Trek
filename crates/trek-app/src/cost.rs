@@ -640,7 +640,7 @@ mod tests {
                 Row {
                     kind: "Cache read",
                     tokens: "182K".into(),
-                    rate: Some("$0.20/M".into())
+                    rate: Some("$0.10/M".into())
                 },
                 Row {
                     kind: "Output",
