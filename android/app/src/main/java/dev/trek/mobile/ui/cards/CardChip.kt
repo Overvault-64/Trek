@@ -93,7 +93,7 @@ fun CardChip(card: RemoteCard) {
     ) {
         when {
             card.busy -> RingSpinner(12.dp)
-            card.phase == CardPhase.MERGED -> CardIcon(R.drawable.lucide_git_merge, 12.dp, hue?.mark() ?: c.muted)
+            card.phase == CardPhase.MERGED -> CardIcon(R.drawable.card_git_merge, 12.dp, hue?.mark() ?: c.muted)
             else -> Box(Modifier.size(6.dp).clip(CircleShape).background(hue?.mark() ?: c.muted))
         }
         Text(what, style = style, color = c.text, maxLines = 1)

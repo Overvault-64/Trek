@@ -39,9 +39,9 @@ fun RunCard(card: RemoteCard, act: ((CardAction) -> Unit)?) {
 
 private fun runHeader(card: RemoteCard, now: Long): HeaderSpec {
     val (icon, hue) = when (card.phase) {
-        CardPhase.PASSED -> R.drawable.lucide_check to CardHue.GREEN
-        CardPhase.FAILED, CardPhase.CLOSED -> R.drawable.lucide_x to CardHue.RED
-        else -> R.drawable.lucide_workflow to CardHue.BLUE
+        CardPhase.PASSED -> R.drawable.card_check to CardHue.GREEN
+        CardPhase.FAILED, CardPhase.CLOSED -> R.drawable.card_x to CardHue.RED
+        else -> R.drawable.card_workflow to CardHue.BLUE
     }
     val meta = buildList {
         if (card.head.isNotEmpty()) add(Meta.Pill(card.head))
@@ -90,12 +90,12 @@ internal fun PipelineOutcome(card: RemoteCard, act: ((CardAction) -> Unit)?, now
                     CardButtonSpec(if (card.kind == CardKind.RELEASE) "Run" else "Open run", ButtonLook.Link(CardHue.GREEN)) { runCatching { uri.openUri(url) } }
                 else -> null
             }
-            CardOutcome(R.drawable.lucide_check, CardHue.GREEN, card.doneTitle, card.doneDetail(now), inline = link)
+            CardOutcome(R.drawable.card_check, CardHue.GREEN, card.doneTitle, card.doneDetail(now), inline = link)
         }
         CardPhase.FAILED, CardPhase.CLOSED -> {
             CardDivider()
             CardOutcome(
-                R.drawable.lucide_triangle_alert, CardHue.RED, card.failureTitle, card.failureDetail,
+                R.drawable.card_triangle_alert, CardHue.RED, card.failureTitle, card.failureDetail,
                 actions = {
                     CardActions {
                         if (rerunPressed) {

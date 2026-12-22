@@ -11,7 +11,6 @@ import dev.trek.mobile.proto.CheckState
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.RemoteCard
-import dev.trek.mobile.proto.ThreadSummary
 
 /**
  * The demo computer's live cards (a pull request, a CI run, a release), in every state the computer
@@ -39,18 +38,10 @@ internal object DemoCards {
     /** A card's item: one per family, kept as the card moves on. */
     fun itemId(family: String): String = "i-card-$family"
 
-    /** The thread, and its transcript up to its first card. Seeded by [DemoData]. */
+    /** The thread's transcript up to its first card. [DemoData] adds the thread's row. */
     fun seed(data: DemoData) {
         val now = data.now
         val m = 60_000L
-        val agent = data.agentRef("claude-code")
-        val row = ThreadSummary(
-            id = THREAD, title = "Ship the session refresh fix", project = data.ref("p-trek"), agent = agent,
-            model = "claude-opus-5-5", model_label = data.modelLabel("claude-code", "claude-opus-5-5"), run_state = "idle",
-            section = "inbox", branch = "feat/session-refresh", worktree = true, updated_at = now, additions = 128, deletions = 36,
-            effort = "high", effort_label = "High", access = "auto-accept-edits",
-        )
-        data.threads.add(minOf(1, data.threads.size), row)
         val items = data.items.getOrPut(THREAD) { mutableListOf() }
         fun add(item: Item) = items.add(item.copy(seq = data.nextSeq()))
         add(data.user("Open a PR for the session refresh fix, watch its checks, merge it when it's green, then cut a nightly.", now - 6 * m))

@@ -33,6 +33,8 @@ data class SubAgent(
     val state: String = "running",
     val since: Long? = null,
     val thread_id: String? = null,
+    /** The tool call that sent it out, for one of the agent's own (its row in the transcript). */
+    val call_id: String? = null,
 )
 
 @Serializable
@@ -244,6 +246,9 @@ data class SubAgentLink(
     val detail: String? = null,
     val state: String = "running",
     val thread_id: String? = null,
+    /** When it started, while it runs; how long it took, once done. */
+    val since: Long? = null,
+    val took_secs: Int? = null,
 )
 
 /** What the Mac knows how to answer: approval, questions or plan. */

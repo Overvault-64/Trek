@@ -38,7 +38,7 @@ private fun releaseHeader(card: RemoteCard, now: Long): HeaderSpec {
     // A long version ("v0.4.28-nightly.20261030") may break after its hyphen.
     val breakable = version?.replace("-", "-\u200B")
     return HeaderSpec(
-        R.drawable.lucide_rocket, hue, name, breakable,
+        R.drawable.card_rocket, hue, name, breakable,
         badge = card.channel.takeIf { it.isNotEmpty() }?.let { Badge(card.channelLabel) }, meta = meta,
     )
 }

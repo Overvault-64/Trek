@@ -87,16 +87,16 @@ fun PrCard(card: RemoteCard, act: ((CardAction) -> Unit)?) {
 
 private fun prHeader(card: RemoteCard): HeaderSpec {
     val (icon, hue) = when (card.phase) {
-        CardPhase.MERGED -> R.drawable.lucide_git_merge to CardHue.PURPLE
-        CardPhase.CREATING, CardPhase.CLOSED -> R.drawable.lucide_git_pull_request to null
-        CardPhase.FAILED -> R.drawable.lucide_git_pull_request to CardHue.RED
-        else -> R.drawable.lucide_git_pull_request to CardHue.GREEN
+        CardPhase.MERGED -> R.drawable.card_git_merge to CardHue.PURPLE
+        CardPhase.CREATING, CardPhase.CLOSED -> R.drawable.card_git_pull_request to null
+        CardPhase.FAILED -> R.drawable.card_git_pull_request to CardHue.RED
+        else -> R.drawable.card_git_pull_request to CardHue.GREEN
     }
     val badge = when (card.phase) {
-        CardPhase.MERGED -> Badge("Merged", CardHue.PURPLE, R.drawable.lucide_git_merge)
+        CardPhase.MERGED -> Badge("Merged", CardHue.PURPLE, R.drawable.card_git_merge)
         CardPhase.CLOSED -> Badge("Closed")
         CardPhase.CREATING, CardPhase.FAILED -> null
-        else -> card.number?.let { Badge("Open", CardHue.GREEN, R.drawable.lucide_git_pull_request) }
+        else -> card.number?.let { Badge("Open", CardHue.GREEN, R.drawable.card_git_pull_request) }
     }
     val meta = buildList {
         if (card.head.isNotEmpty()) { add(Meta.Pill(card.head)); add(Meta.Arrow) }
@@ -168,7 +168,7 @@ private fun PrOutcome(card: RemoteCard, act: ((CardAction) -> Unit)?, pressed: C
         card.phase == CardPhase.CONFLICTED -> {
             CardDivider()
             CardOutcome(
-                R.drawable.lucide_triangle_alert, CardHue.CAUTION, card.conflictsTitle, "The same lines changed on $base",
+                R.drawable.card_triangle_alert, CardHue.CAUTION, card.conflictsTitle, "The same lines changed on $base",
                 files = {
                     FlowRow(
                         Modifier.padding(start = 39.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -196,28 +196,28 @@ private fun PrOutcome(card: RemoteCard, act: ((CardAction) -> Unit)?, pressed: C
             // Merge, or Merging once pressed (here or on the computer).
             val merge = when {
                 card.phase == CardPhase.MERGING || card.merging || pressed == CardAction.MERGE -> CardButtonSpec("Merging", ButtonLook.Busy)
-                CardAction.MERGE in card.actions && act != null -> CardButtonSpec("Merge", ButtonLook.Dark, R.drawable.lucide_git_merge, onMerge)
+                CardAction.MERGE in card.actions && act != null -> CardButtonSpec("Merge", ButtonLook.Dark, R.drawable.card_git_merge, onMerge)
                 else -> null
             }
-            CardOutcome(R.drawable.lucide_check, CardHue.GREEN, "Ready to merge", card.readyDetail, inline = merge)
+            CardOutcome(R.drawable.card_check, CardHue.GREEN, "Ready to merge", card.readyDetail, inline = merge)
         }
         card.phase == CardPhase.MERGED -> {
             CardDivider()
-            CardOutcome(R.drawable.lucide_git_merge, CardHue.PURPLE, "Merged into $base", card.mergedDetail(cardNow(false)))
+            CardOutcome(R.drawable.card_git_merge, CardHue.PURPLE, "Merged into $base", card.mergedDetail(cardNow(false)))
         }
         card.phase == CardPhase.CLOSED -> {
             CardDivider()
-            CardOutcome(R.drawable.lucide_circle_x, null, "Closed unmerged", CardWords.ago(maxOf(card.phaseAtMs, card.createdMs), cardNow(false)))
+            CardOutcome(R.drawable.card_circle_x, null, "Closed unmerged", CardWords.ago(maxOf(card.phaseAtMs, card.createdMs), cardNow(false)))
         }
         card.phase == CardPhase.FAILED -> {
             CardDivider()
-            CardOutcome(R.drawable.lucide_triangle_alert, CardHue.RED, "Couldn't open the pull request", card.step)
+            CardOutcome(R.drawable.card_triangle_alert, CardHue.RED, "Couldn't open the pull request", card.step)
         }
         failure != null -> {
             // A merge that failed, or checks that are red: what went wrong, and where to look.
             CardDivider()
             CardOutcome(
-                R.drawable.lucide_triangle_alert, CardHue.RED, failure.first, failure.second,
+                R.drawable.card_triangle_alert, CardHue.RED, failure.first, failure.second,
                 inline = card.url?.let { url -> CardButtonSpec("View", ButtonLook.Link(CardHue.RED)) { runCatching { uri.openUri(url) } } },
             )
         }
@@ -244,6 +244,6 @@ private fun ConflictChip(path: String, resolved: Boolean) {
             Text(ext, style = TrekType.mono(10f, FontWeight.Bold), color = blue.copy(alpha = 0.8f))
         }
         Text(name, style = TrekType.inter(13f), color = c.text.copy(alpha = 0.72f), maxLines = 1)
-        if (resolved) CardIcon(R.drawable.lucide_check, 11.dp, CardHue.GREEN.text())
+        if (resolved) CardIcon(R.drawable.card_check, 11.dp, CardHue.GREEN.text())
     }
 }

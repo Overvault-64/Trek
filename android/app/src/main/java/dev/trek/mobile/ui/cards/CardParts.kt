@@ -48,7 +48,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
@@ -86,9 +85,8 @@ import kotlinx.coroutines.delay
 // neutrals, its tile, badge, branch pill, state marks and buttons, at the phone's sizes. Colour only
 // for verdicts; the rest is the page's own ink. Light or dark as Trek is set (Trek.colors.dark).
 //
-// Glyphs are lucide's: git-pull-request, git-merge, workflow, rocket, check, x, circle-x,
-// triangle-alert and arrow-up-right (lucide_* drawables). The marks' tick and cross are drawn here,
-// heavier, as the iPhone's mark-check and mark-x are.
+// Glyphs are the iPhone's card set (card_* drawables: lucide's, at a heavier stroke), and its
+// SF Symbols (ic_* drawables) in the menu and the plain card, sized as icons.md says (points x 1.2).
 
 // MARK: Colour
 
@@ -229,28 +227,11 @@ fun StateMark(state: CheckState) {
     }
 }
 
-/** A filled circle with a heavy tick or cross in the page's colour (the iPhone's mark-check, mark-x). */
+/** A filled circle with the iPhone's mark-check or mark-x, 10 of its 16, in the page's colour. */
 @Composable
 private fun Glyph(fill: Color, ink: Color, cross: Boolean) {
-    Canvas(Modifier.size(16.dp)) {
-        drawCircle(fill)
-        // The glyph is 10 of the 16, drawn on lucide's 24 grid at a 3.4 stroke.
-        val g = 10.dp.toPx()
-        val s = g / 24f
-        val o = (size.width - g) / 2
-        fun p(x: Float, y: Float) = Offset(o + x * s, o + y * s)
-        val stroke = Stroke(3.4f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        if (cross) {
-            drawLine(ink, p(18f, 6f), p(6f, 18f), stroke.width, StrokeCap.Round)
-            drawLine(ink, p(6f, 6f), p(18f, 18f), stroke.width, StrokeCap.Round)
-        } else {
-            val path = androidx.compose.ui.graphics.Path().apply {
-                moveTo(p(20f, 6f).x, p(20f, 6f).y)
-                lineTo(p(9f, 17f).x, p(9f, 17f).y)
-                lineTo(p(4f, 12f).x, p(4f, 12f).y)
-            }
-            drawPath(path, ink, style = stroke)
-        }
+    Box(Modifier.size(16.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+        CardIcon(if (cross) R.drawable.card_mark_x else R.drawable.card_mark_check, 10.dp, ink)
     }
 }
 
@@ -354,7 +335,7 @@ fun CardButton(spec: CardButtonSpec) {
             spec.look == ButtonLook.Dark && spec.icon != null -> CardIcon(spec.icon, 13.dp, ink)
         }
         Text(spec.label, style = TrekType.inter(14f, FontWeight.Medium), color = ink, maxLines = 1, softWrap = false)
-        if (link != null) CardIcon(R.drawable.lucide_arrow_up_right, 12.dp, ink)
+        if (link != null) CardIcon(R.drawable.card_arrow_up_right, 12.dp, ink)
     }
 }
 
@@ -403,14 +384,14 @@ private fun CardMenu(card: RemoteCard, open: Boolean, onDismiss: () -> Unit) {
     val context = LocalContext.current
     DropdownMenu(open, onDismiss, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
         card.url?.let { url ->
-            MenuRow("Open on GitHub", R.drawable.lucide_globe) { onDismiss(); runCatching { uri.openUri(url) } }
-            MenuRow("Copy link", R.drawable.lucide_copy) {
+            MenuRow("Open on GitHub", R.drawable.ic_safari) { onDismiss(); runCatching { uri.openUri(url) } }
+            MenuRow("Copy link", R.drawable.ic_link) {
                 onDismiss()
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(ClipData.newPlainText("Link", url))
             }
         }
         card.notesUrl?.let { notes ->
-            MenuRow("Release notes", R.drawable.lucide_file_text) { onDismiss(); runCatching { uri.openUri(notes) } }
+            MenuRow("Release notes", R.drawable.ic_doc_text) { onDismiss(); runCatching { uri.openUri(notes) } }
         }
     }
 }
@@ -420,7 +401,8 @@ private fun MenuRow(label: String, icon: Int, onClick: () -> Unit) {
     val c = Trek.colors
     DropdownMenuItem(
         text = { Text(label, style = TrekType.body, color = c.text) },
-        leadingIcon = { Icon(painterResource(icon), null, tint = c.text, modifier = Modifier.size(18.dp)) },
+        // SF Symbols at the size of the row's text (17 points x 1.2).
+        leadingIcon = { Icon(painterResource(icon), null, tint = c.text, modifier = Modifier.size((17 * 1.2f).dp)) },
         onClick = onClick,
     )
 }
@@ -555,7 +537,7 @@ fun LiveCard(card: RemoteCard, act: ((CardAction) -> Unit)?) {
         CardKind.RUN -> RunCard(card, act)
         CardKind.RELEASE -> ReleaseCard(card, act)
         CardKind.OTHER -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(painterResource(R.drawable.lucide_info), null, tint = Trek.colors.muted, modifier = Modifier.padding(top = 2.dp).size(15.dp))
+            Icon(painterResource(R.drawable.ic_info_circle), null, tint = Trek.colors.muted, modifier = Modifier.padding(top = 1.dp).size((15 * 1.2f).dp))
             Text(card.summary, style = TrekType.subheadline, color = Trek.colors.muted)
         }
     }
