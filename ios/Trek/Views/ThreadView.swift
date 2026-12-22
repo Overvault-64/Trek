@@ -98,10 +98,10 @@ final class ComposerState {
     }
 
     /// A message that didn't go comes back, ahead of anything typed since.
-    func restore(text: String, photos kept: [PickedPhoto]) {
+    func restore(text: String, photos kept: [PickedPhoto], between: String = "\n") {
         sent = nil
         let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        draft = typed.isEmpty ? text : text + "\n" + draft
+        if !text.isEmpty { draft = typed.isEmpty ? text : text + between + draft }
         photos = kept + photos
     }
 
