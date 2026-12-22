@@ -44,7 +44,7 @@ import dev.trek.mobile.proto.RulesList
 import dev.trek.mobile.proto.TestRule
 import dev.trek.mobile.ui.DeviceOwner
 import dev.trek.mobile.ui.Nav
-import dev.trek.mobile.ui.activity
+import dev.trek.mobile.ui.theme.activity
 import dev.trek.mobile.ui.form.FormField
 import dev.trek.mobile.ui.form.FormPage
 import dev.trek.mobile.ui.form.RowInsets
@@ -52,6 +52,7 @@ import dev.trek.mobile.ui.form.Segments
 import dev.trek.mobile.ui.form.SwipeAction
 import dev.trek.mobile.ui.form.Swipeable
 import dev.trek.mobile.ui.form.action
+import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.picker
 import dev.trek.mobile.ui.form.words
 import dev.trek.mobile.ui.integrations.WhileShown
