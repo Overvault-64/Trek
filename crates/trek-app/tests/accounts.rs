@@ -455,6 +455,7 @@ fn the_context_card_reads_the_chosen_account_before_the_next_message() {
         cx.run_until_parked();
         trek.render(cx);
         assert_eq!(reads.get(), 2, "opening the card refreshes Work");
+        assert!(trek.visible(cx, "context-limit-provider"));
         assert!(trek.visible(cx, "context-limit-session"));
     });
 }
