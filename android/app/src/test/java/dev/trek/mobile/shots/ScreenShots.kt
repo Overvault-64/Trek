@@ -4,6 +4,7 @@ import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -70,6 +71,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("steps", Tab.Threads, thread("t-inbox")),
             Triple("subagent", Tab.Threads, thread("t-profile")),
             Triple("markdown", Tab.Threads, thread("t-markdown")),
+            Triple("markdown-end", Tab.Threads, thread("t-markdown")),
             Triple("changes", Tab.Threads, thread("t-wrap")),
             Triple("failed", Tab.Threads, thread("t-vite")),
             // The live cards, each held in one state on the `t-card` thread ("card-" and the state).
@@ -110,6 +112,8 @@ class ScreenShots(private val name: String, private val mode: String) {
         /** What's done on a screen once it's up, before its picture: by name, for those that need it. */
         private val acts: Map<String, ComposeContentTestRule.() -> Unit> = mapOf(
             "bots-list-end" to { end() },
+            // The top of the answer: the iPhone's picture of the same name.
+            "markdown-end" to { onNodeWithTag("transcript").performScrollToIndex(0) },
             "study-start-end" to { end() },
             "bots-remove" to { onNodeWithTag("remove-bot").performClick() },
             "bots-muse-end" to { end() },
