@@ -5137,6 +5137,10 @@ impl Workspace {
                     }
                 });
                 let fast_tier = self.fast_tier(&prefs.agent, prefs.model.as_ref(), prefs.fast);
+                let fast_was = before.as_ref().and_then(|b| {
+                    let on = self.live.get(&id).is_some_and(|l| l.fast);
+                    self.fast_tier(&b.agent, b.model.as_ref(), on)
+                });
                 let live = self.live.entry(id.clone()).or_default();
                 let switched = before
                     .as_ref()
@@ -5172,7 +5176,8 @@ impl Workspace {
                         cut = true;
                     }
                 }
-                let fast_changed = live.fast != prefs.fast;
+                // Another model may have fast mode where the one before had none, or none.
+                let fast_changed = live.fast != prefs.fast || fast_was != fast_tier;
                 let plan_changed = live.plan != prefs.plan;
                 live.plan = prefs.plan;
                 live.fast = prefs.fast;
@@ -6803,14 +6808,7 @@ impl Workspace {
         if !fast_on {
             return None;
         }
-        let models = self.models_for(agent);
-        model
-            .and_then(|m| {
-                models
-                    .iter()
-                    .find(|i| crate::composer::same_model(m, &i.id))
-            })
-            .and_then(|m| m.fast.clone())
+        crate::composer::fast_tier(&self.models_for(agent), model.map(String::as_str))
     }
 
     fn ensure_session(&mut self, id: &str, cx: &mut Context<Self>) {

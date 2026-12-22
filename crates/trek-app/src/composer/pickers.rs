@@ -4,7 +4,7 @@
 //! a `Pickers` and implements `PickerHost`; the functions here draw and drive them for it.
 
 use super::model_names;
-use super::{default_model, hand_icon, look, model_name, same_model};
+use super::{default_model, fast_tier, hand_icon, look, model_name, same_model};
 use crate::fluent;
 use crate::mentions::{self, PickIcon, PickItem, PickKind, Trigger};
 use crate::palette;
@@ -323,6 +323,7 @@ pub fn model_pill<H: PickerHost>(
             .or_else(|| default_model(&models));
         trek_core::catalog::takes_effort(&prefs.agent, shown)
     };
+    let fast = prefs.fast && fast_tier(&models, prefs.model.as_deref()).is_some();
     // Which account it runs on, once the agent has more than one and there's room for it beside
     // the model's name (which would be cut short for it otherwise).
     let account = ws
@@ -414,11 +415,17 @@ pub fn model_pill<H: PickerHost>(
                             ),
                     )
                 })
-                .when(prefs.fast, |el| {
+                .when(fast, |el| {
                     el.child(
-                        Icon::new(crate::assets::Lucide::Zap)
-                            .size(px(12.))
-                            .text_color(palette::caution(cx)),
+                        div()
+                            .id("model-pill-fast")
+                            .test_support()
+                            .flex_none()
+                            .child(
+                                Icon::new(crate::assets::Lucide::Zap)
+                                    .size(px(12.))
+                                    .text_color(palette::caution(cx)),
+                            ),
                     )
                 }),
         )
@@ -469,7 +476,7 @@ fn model_menu<H: PickerHost>(host: &mut H, fit: MenuFit, cx: &mut Context<H>) ->
         .as_ref()
         .and_then(|c| models.iter().find(|m| same_model(c, &m.id)))
         .cloned();
-    let fast_ok = current_info.as_ref().is_some_and(|m| m.fast.is_some());
+    let fast_ok = fast_tier(&models, prefs.model.as_deref()).is_some();
     let has_effort = trek_core::catalog::takes_effort(&prefs.agent, current_info.as_ref());
     // Not there at all for an agent with one account. The agent's accounts the menu shows: with a
     // switch waiting, the new agent's.
@@ -494,6 +501,7 @@ fn model_menu<H: PickerHost>(host: &mut H, fit: MenuFit, cx: &mut Context<H>) ->
         .when(fast_ok, |el| {
             el.child(
                 look::row("mm-fast", false, cx)
+                    .test_support()
                     .child(look::row_icon(
                         Icon::new(crate::assets::Lucide::Zap)
                             .small()

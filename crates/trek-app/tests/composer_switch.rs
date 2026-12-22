@@ -117,6 +117,67 @@ fn picking_another_agent_waits_for_the_next_message() {
     });
 }
 
+/// Fast mode goes with the model: the pill and the menu show it only with one that has it, the
+/// agent's default included, and a model that brings or takes it away restarts the session, which
+/// reads it at launch.
+#[test]
+fn fast_mode_goes_with_a_model_that_has_it() {
+    use trek_core::catalog::{MOCK_PROVIDER, ModelInfo};
+    run(async |cx| {
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| {
+            let model = |id: &str, fast: Option<&str>| ModelInfo {
+                fast: fast.map(String::from),
+                id: id.into(),
+                name: id.into(),
+                efforts: vec![],
+                tier: 0,
+                context: None,
+                caps: None,
+            };
+            let models = vec![
+                model("mock-deep", Some("settings")),
+                model("mock-swift", None),
+            ];
+            ws.direct_models.insert(MOCK_PROVIDER.into(), models);
+            let prefs = Prefs {
+                model: None,
+                fast: true,
+                ..ws.prefs_in(&Scope::Main)
+            };
+            ws.set_prefs_in(&Scope::Main, prefs, cx);
+        });
+        trek.render(cx);
+        assert!(trek.visible(cx, "model-pill-fast"), "the default has it");
+        let id = trek.send(cx, "hello");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let alive = |trek: &Trek, cx: &TestAppContext| {
+            trek.read(cx, |ws, _| ws.live[&id].commands.is_some())
+        };
+        assert!(alive(&trek, cx));
+
+        pick(&trek, cx, mock(), Some("mock-swift"));
+        assert!(!alive(&trek, cx), "restarts without it");
+        trek.render(cx);
+        assert!(!trek.visible(cx, "model-pill-fast"));
+        trek.click(cx, "model-pill");
+        trek.render(cx);
+        assert!(trek.visible(cx, "model-menu-body") && !trek.visible(cx, "mm-fast"));
+        trek.click(cx, "model-pill");
+
+        trek.send(cx, "hello again");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert!(alive(&trek, cx));
+        pick(&trek, cx, mock(), Some("mock-deep"));
+        assert!(!alive(&trek, cx), "restarts with it, still on");
+        trek.render(cx);
+        assert!(trek.visible(cx, "model-pill-fast"));
+        trek.click(cx, "model-pill");
+        trek.render(cx);
+        assert!(trek.visible(cx, "mm-fast"));
+    });
+}
+
 #[test]
 fn a_waiting_move_shows_the_accounts_of_the_agent_it_goes_to() {
     run(async |cx| {

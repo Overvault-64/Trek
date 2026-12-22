@@ -211,6 +211,16 @@ pub fn default_model(models: &[ModelInfo]) -> Option<&ModelInfo> {
         .or_else(|| models.first())
 }
 
+/// What turns fast mode on for the model a thread runs on (`picked`, else the agent's default), if
+/// that model has one.
+pub fn fast_tier(models: &[ModelInfo], picked: Option<&str>) -> Option<String> {
+    let model = match picked {
+        Some(id) => models.iter().find(|m| same_model(id, &m.id)),
+        None => default_model(models),
+    };
+    model.and_then(|m| m.fast.clone())
+}
+
 /// `/consult`'s models and message, split at the first colon followed by a space (or ending
 /// it): model ids may have colons of their own (`qwen2.5-coder:7b`).
 pub fn consult_split(rest: &str) -> Option<(&str, &str)> {
