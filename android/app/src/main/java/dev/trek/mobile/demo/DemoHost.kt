@@ -30,6 +30,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private var reads = DemoReads(data)
     private val study = DemoStudy(data)
     private val integrations = DemoIntegrations(System.currentTimeMillis())
+    private val settings = DemoSettings()
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
     private var made = 0
@@ -92,8 +93,6 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             reply
         }
         is ClientMessage.TranscriptBefore -> ServerMessage.TranscriptPage(null, m.threadId, emptyList(), false)
-        is ClientMessage.Settings -> ServerMessage.Settings(null, sessionApprovals = true, defaultAgent = "claude-code",
-            defaultModel = "claude-opus-5-5", followUp = "steer")
         is ClientMessage.Send -> {
             val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
             if (t.runState == dev.trek.mobile.proto.RunState.WORKING && m.mode == "queue") {
@@ -144,7 +143,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             }
             ack(t.id)
         }
-        else -> integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+        else -> settings.answer(m) ?: integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
     }
 
     private fun ack(threadId: String?) = ServerMessage.Ack(null, threadId, null, JsonObject(emptyMap()))
@@ -315,6 +314,6 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "bots", "study", "connections")
+        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "bots", "study", "connections", "rules")
     }
 }

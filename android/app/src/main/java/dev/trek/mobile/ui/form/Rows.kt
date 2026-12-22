@@ -38,6 +38,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -76,6 +77,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -229,7 +231,7 @@ fun Spinner(size: Dp = 20.dp, color: Color? = null) {
 fun FormField(
     label: String, value: String, onValue: (String) -> Unit, modifier: Modifier = Modifier,
     secret: Boolean = false, plain: Boolean = secret, url: Boolean = false, minLines: Int = 1, maxLines: Int = 1,
-    style: TextStyle = TrekType.body, tag: String? = null,
+    style: TextStyle = TrekType.body, tag: String? = null, email: Boolean = false, onDone: (() -> Unit)? = null,
 ) {
     val c = Trek.colors
     if (secret) SecureScreen()
@@ -242,9 +244,11 @@ fun FormField(
         keyboardOptions = when {
             secret -> KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password)
             url -> KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
+            email -> KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Email)
             plain -> KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false)
             else -> KeyboardOptions(KeyboardCapitalization.Sentences)
-        },
+        }.let { if (onDone != null) it.copy(imeAction = ImeAction.Done) else it },
+        keyboardActions = KeyboardActions(onDone = onDone?.let { done -> { done() } }),
         decorationBox = { inner ->
             Box(Modifier.fillMaxWidth()) {
                 if (value.isEmpty()) Text(label, style = style, color = c.placeholder, modifier = Modifier.clearAndSetSemantics {})

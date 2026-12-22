@@ -11,7 +11,10 @@ import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
+import dev.trek.mobile.proto.ComputerSettings
 import dev.trek.mobile.proto.ConnectionsList
+import dev.trek.mobile.proto.SetSettings
+import dev.trek.mobile.proto.SettingsChange
 import dev.trek.mobile.proto.Consult
 import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.proto.HostInfo
@@ -67,6 +70,8 @@ data class HostUi(
     val defaultAgent: String? = null,
     val defaultModel: String? = null,
     val followUp: String? = null,
+    /** The computer's settings this phone may see and change, once heard. */
+    val settings: ComputerSettings? = null,
     /** How the computer looks, and whether it has said (its snapshot has come). */
     val look: MacLook? = null,
     val lookHeard: Boolean = false,
@@ -661,17 +666,46 @@ class AppModel(
         val conn = connections[hostId] ?: return
         scope.launch {
             val reply = runCatching { conn.request(ClientMessage.Settings, 20_000) }.getOrNull()
-            if (reply is ServerMessage.Settings && connections[hostId] === conn) {
-                setHost(hostId) {
-                    it.copy(
-                        sessionApprovals = reply.sessionApprovals,
-                        defaultAgent = reply.defaultAgent,
-                        defaultModel = reply.defaultModel?.ifEmpty { null },
-                        followUp = reply.followUp,
-                    )
-                }
-            }
+            if (reply is ServerMessage.Settings && connections[hostId] === conn) heard(hostId, reply)
         }
+    }
+
+    private fun heard(hostId: String, s: ServerMessage.Settings) = setHost(hostId) {
+        it.copy(
+            sessionApprovals = s.sessionApprovals,
+            defaultAgent = s.defaultAgent,
+            defaultModel = s.defaultModel?.ifEmpty { null },
+            followUp = s.followUp,
+            settings = s.all,
+        )
+    }
+
+    private suspend fun settings(hostId: String, message: ClientMessage) {
+        val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+        val reply = conn.request(message, 20_000) as? ServerMessage.Settings
+        if (reply?.all == null) throw RequestFailed("The computer answered something else. Update Trek on it.", RequestFailed.UNREADABLE)
+        if (connections[hostId] === conn) heard(hostId, reply)
+    }
+
+    /** Asks for a computer's settings, for the page about them. Throws [RequestFailed] with its words. */
+    suspend fun askSettings(hostId: String) = settings(hostId, ClientMessage.Settings)
+
+    /** Changes a computer's settings: shown at once, then as it answers, or put back, saying why, when it refuses. */
+    fun changeSettings(hostId: String, change: SettingsChange, done: () -> Unit = {}) = later {
+        val before = _ui.value.hosts.firstOrNull { it.hostId == hostId }?.settings
+        setHost(hostId) { h -> h.copy(settings = h.settings?.let(change::appliedTo)) }
+        try {
+            settings(hostId, SetSettings(change))
+            done()
+        } catch (e: RequestFailed) {
+            show(e.message.orEmpty(), error = true)
+            setHost(hostId) { it.copy(settings = before) }
+        }
+    }
+
+    /** Runs `work` on the main thread in the app's own scope: it goes on when the page that began it has gone. */
+    fun later(work: suspend () -> Unit) {
+        scope.launch(Dispatchers.Main.immediate) { work() }
     }
 
     private fun setHost(hostId: String, change: (HostUi) -> HostUi) {

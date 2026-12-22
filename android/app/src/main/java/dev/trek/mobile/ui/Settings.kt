@@ -92,6 +92,11 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
                         // The old pairing stays until a new one for the same computer replaces it.
                         if (h.hostId == DemoHost.ID) DemoMachine(h, onLeave = model::endDemo)
                         else Machine(h, onUnpair = { unpairing = h }, onPairAgain = { if (nav != null) nav.push(Screen.ScanAgain(h.name)) else onScan() }, onRetry = { model.retry(h.hostId) })
+                        // Its own settings, until a computer has its page here.
+                        if (nav != null && (h.hostId == DemoHost.ID || h.state is ConnectionState.Connected)) {
+                            Hairline()
+                            IconRow(R.drawable.ic_slider_horizontal_3, "Trek settings", onClick = { nav.push(place(Places.COMPUTER, h.hostId)) }, tag = "computer-settings-${h.hostId}")
+                        }
                     }
                 }
             }

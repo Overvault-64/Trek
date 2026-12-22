@@ -103,6 +103,10 @@ class ScreenShots(private val name: String, private val mode: String) {
             connections("connections-client", place(Places.CATALOG, DemoHost.ID), place(Places.CATALOG_ENTRY, DemoHost.ID, "google-workspace")),
             appearance("appearance-top"), appearance("appearance-2"), appearance("appearance-3"), appearance("appearance-end"),
             appearance("appearance-own"),
+            computer("computer-top"), computer("computer-2"), computer("computer-end"),
+            computer("computer-hand-holding", place(Places.HAND_HOLDING, DemoHost.ID)),
+            computer("computer-rules", place(Places.RULES, DemoHost.ID)),
+            computer("computer-rules-end", place(Places.RULES, DemoHost.ID)),
             Triple("look-console", Tab.Threads, emptyList()),
             Triple("look-journal", Tab.Threads, thread("t-markdown")),
             Triple("look-alpenglow", Tab.Threads, emptyList()),
@@ -111,6 +115,8 @@ class ScreenShots(private val name: String, private val mode: String) {
 
         private fun connections(name: String, vararg pages: Screen.Place) =
             Triple(name, Tab.Settings, listOf(place(Places.CONNECTIONS)) + pages)
+        private fun computer(name: String, vararg pages: Screen.Place) =
+            Triple(name, Tab.Settings, listOf(place(Places.COMPUTER, DemoHost.ID)) + pages)
         private fun appearance(name: String) = Triple(name, Tab.Settings, listOf(place(Places.APPEARANCE)))
         private val addBot get() = place(Places.ADD_BOT, DemoHost.ID)
         private fun bot(id: String) = place(Places.BOT, DemoHost.ID, id)
@@ -125,6 +131,9 @@ class ScreenShots(private val name: String, private val mode: String) {
             "appearance-end" to { onNodeWithTag("form-list").performScrollToKey("motion-top") },
             "appearance-own" to { onNodeWithTag("form-list").performScrollToKey("own-top") },
             "study-start-end" to { end() },
+            "computer-2" to { onNodeWithTag("form-list").performScrollToKey("interruptions-top") },
+            "computer-end" to { end() },
+            "computer-rules-end" to { end() },
             "connections-list-end" to { end() },
             "connections-account-end" to { end() },
             "connections-code" to { onNodeWithTag("sign-in").performClick() },

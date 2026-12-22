@@ -247,7 +247,7 @@ sealed interface ServerMessage {
     data class Ack(override val re: String?, val threadId: String?, val text: String?, val raw: JsonObject) : ServerMessage
     data class Error(override val re: String?, val code: String, val message: String) : ServerMessage
     data class Pong(override val re: String?) : ServerMessage
-    /** The reply to `settings`; only what this app reads of it. */
+    /** The reply to `settings` and `set_settings`. */
     data class Settings(
         override val re: String?,
         val sessionApprovals: Boolean?,
@@ -255,7 +255,13 @@ sealed interface ServerMessage {
         val defaultAgent: String? = null,
         val defaultModel: String? = null,
         val followUp: String? = null,
-    ) : ServerMessage
+        /** All of them; null when they can't be read, which costs the page of them and nothing else. */
+        val all: ComputerSettings? = null,
+    ) : ServerMessage {
+        companion object {
+            fun of(re: String?, s: ComputerSettings) = Settings(re, s.session_approvals, s.default_agent, s.default_model, s.follow_up.name, s)
+        }
+    }
     data class Unknown(val type: String, override val re: String?) : ServerMessage
     /** A reply read by the screen that asked: usage, search results, Basecamp, notes. */
     data class Reply(val type: String, override val re: String?, val raw: JsonObject) : ServerMessage {
@@ -290,9 +296,10 @@ sealed interface ServerMessage {
                     "ack" -> Ack(re, o.str("thread_id"), o.str("text"), o)
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
-                    "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
+                    "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"), runCatching { wireJson.decodeFromJsonElement<ComputerSettings>(o) }.getOrNull())
                     "usage", "search_results", "basecamp", "notes", "note",
-                    "bots", "bot_check", "connections", "connection_catalog", "phone_sign_in", "icon" -> Reply(type, re, o)
+                    "bots", "bot_check", "connections", "connection_catalog", "phone_sign_in", "icon",
+                    "rules", "rule_test" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }
