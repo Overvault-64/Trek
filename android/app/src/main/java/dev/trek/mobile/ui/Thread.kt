@@ -87,7 +87,7 @@ import dev.trek.mobile.ui.theme.Trek
  * at the bottom, and loads earlier pages when you reach the top.
  */
 @Composable
-fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
+fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (String) -> Unit = {}) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val state by model.thread(key).collectAsStateWithLifecycle()
     val row = ui.threads.firstOrNull { it.key == key } ?: ui.unlisted[key]
@@ -250,6 +250,20 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
                                     b.item.kind == "changes" -> ChangesCard(b.item.files.orEmpty(), row?.thread?.project?.takeIf { !it.isNone }?.name)
                                     else -> TranscriptItem(b.item)
                                 }
+                            }
+                        }
+                        // While the agent works, or its sub-agents do: who's at it, and on what.
+                        row?.let { r ->
+                            val t = r.thread
+                            if (working || t.runningSubAgents.isNotEmpty()) item(key = "working") {
+                                val opens = host?.features?.contains("sub_agents") == true
+                                WorkingFooter(
+                                    t, working,
+                                    onOpen = if (opens) { s -> s.thread_id?.let { onOpen("${r.hostId}:$it") } } else null,
+                                    onStop = if (opens) { s ->
+                                        s.thread_id?.let { kid -> scope.launch { model.interrupt("${r.hostId}:$kid")?.let(model::notice) } }
+                                    } else null,
+                                )
                             }
                         }
                     }
