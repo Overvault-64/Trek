@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.82"
+version = "0.4.83"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["Toby Dokyi"]
@@ -162,3 +162,9 @@ xim-ctext = { path = "vendor/xim-ctext" }
 xim-parser = { path = "vendor/xim-parser" }
 zed-xim = { path = "vendor/zed-xim" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+# And to markdown, the parser under every message: three texts it panicked on, which ended Trek on
+# Windows, where a panic can't leave a window procedure. An underline after a heading that joined the
+# next one (grep's "--" between matches), a list item after one with an open fence, and an item after
+# a table cut off at a `<`. See "Trek:" in vendor/markdown/src/construct/{heading_setext.rs,
+# list_item.rs,document.rs}.
+markdown = { path = "vendor/markdown" }
