@@ -15,7 +15,7 @@
         android:strokeWidth="1"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M-2.38 13.247h4.764a0.635 0.635 0 0 1 0.635 0.635v4.764a0.635 0.635 0 0 1-0.635 0.635h-4.764a0.635 0.635 0 0 1-0.635-0.635v-4.764a0.635 0.635 0 0 1 0.635-0.635z"/>
+        android:pathData="M7.685 11.049L11.053 7.681C11.301 7.433 11.703 7.433 11.951 7.681L15.32 11.049C15.568 11.297 15.568 11.699 15.32 11.947L11.952 15.316C11.704 15.564 11.302 15.564 11.054 15.316L7.685 11.947C7.437 11.7 7.437 11.297 7.685 11.049Z"/>
     <path
         android:strokeColor="#FFDF8E1D"
         android:strokeWidth="1"

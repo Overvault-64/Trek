@@ -9,16 +9,16 @@
         android:strokeWidth="1"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M8 11.9L10.5 15.5 15 9.5"/>
+        android:pathData="M8.25 11.9L10.75 15.5 15.25 9.5"/>
     <path
         android:strokeColor="#FF04A5E5"
         android:strokeWidth="1"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M7.258 13.274L1.5 11.711 4.289 1.5 14.5 4.245c0 0-0.931 3.504-1.396 5.257"/>
+        android:pathData="M6.508 12.274L0.75 10.711 3.539 0.5 13.75 3.245C13.75 3.245 12.819 6.75 12.354 8.502"/>
     <path
         android:strokeColor="#FF4C4F69"
         android:strokeWidth="1"
         android:strokeLineJoin="round"
-        android:pathData="M9.2 5l-0.7 2.8 2.8 0.7 0.7-2.8z"/>
+        android:pathData="M8.45 4L7.75 6.8 10.55 7.5 11.25 4.7Z"/>
 </vector>

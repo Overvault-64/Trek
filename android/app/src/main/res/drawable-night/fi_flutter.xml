@@ -9,22 +9,22 @@
         android:strokeWidth="0.2644"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M2.112 0.003L0.006 2.125 0.659 2.771 3.419 0.006ZM0.981 3.097L1.627 2.45 2.284 3.095 1.633 3.748Z"/>
+        android:pathData="M2.146 0.379L0.422 2.116 0.957 2.645 3.215 0.382ZM1.22 2.912L1.748 2.382 2.286 2.91 1.753 3.444Z"/>
     <path
         android:strokeColor="#FF89DCEB"
         android:strokeWidth="0.2644"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M1.63 2.447L2.283 3.098 3.417 1.958 2.118 1.957Z"/>
+        android:pathData="M1.751 2.38L2.285 2.913 3.214 1.98 2.151 1.978Z"/>
     <path
         android:strokeColor="#FF89B4FA"
         android:strokeWidth="0.2644"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M2.283 3.098c0 0-0.65 0.654-0.651 0.648-0.001-0.007 0.486 0.487 0.486 0.487H3.418Z"/>
+        android:pathData="M2.285 2.913C2.285 2.913 1.754 3.448 1.753 3.442 1.752 3.438 2.151 3.841 2.151 3.841L3.215 3.841Z"/>
     <path
         android:strokeColor="#FF89B4FA"
         android:strokeWidth="0.2644"
         android:strokeLineCap="round"
-        android:pathData="M3.418 4.233L2.283 3.098 1.632 3.746 2.118 4.233"/>
+        android:pathData="M3.215 3.841L2.285 2.913 1.753 3.442 2.151 3.841"/>
 </vector>

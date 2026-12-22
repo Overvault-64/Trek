@@ -15,17 +15,17 @@
         android:strokeWidth="1"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M4.5 11.83L7.763 4.17 11.5 11.83M6.144 10.141H9.56"/>
+        android:pathData="M2.867 13.109L4.143 10.063 5.605 13.109M3.51 12.438L4.846 12.438"/>
     <path
         android:strokeColor="#FF4C4F69"
         android:strokeWidth="1"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M4.5 11.83L4.493 4.17M10.629 4.164L10.61 11.83M4.987 8.211H9.439"/>
+        android:pathData="M6.943 13.002L6.94 10.004M9.34 10.002L9.333 13.002M7.133 11.586L8.875 11.586"/>
     <path
         android:strokeColor="#FF4C4F69"
         android:strokeWidth="1"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M4.5 11.83L4.493 4.17M6.524 8.183L9.604 11.88M4.488 9.277L9.65 4.305"/>
+        android:pathData="M10.845 12.989L10.842 9.991M11.636 11.562L12.841 13.009M10.84 11.99L12.859 10.043"/>
 </vector>

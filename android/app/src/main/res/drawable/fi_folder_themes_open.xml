@@ -15,23 +15,23 @@
         android:strokeWidth="1"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M11.75 15.498a3.75 3.75 90 0 1 0-7.501c2.071 0 3.75 1.493 3.75 3.334 0 0.441-0.197 0.866-0.549 1.178-0.352 0.313-0.829 0.489-1.326 0.489h-1.042a0.833 0.833 90 0 0-0.416 1.562 0.542 0.542 90 0 1-0.417 0.938"/>
+        android:pathData="M11.75 15.498C9.679 15.498 8 13.819 8 11.747 8 9.676 9.679 7.997 11.75 7.997 13.821 7.997 15.5 9.49 15.5 11.331 15.5 11.772 15.303 12.197 14.951 12.509 14.599 12.822 14.122 12.998 13.625 12.998L12.583 12.998C12.201 12.991 11.863 13.246 11.765 13.616 11.666 13.986 11.832 14.375 12.167 14.56 12.337 14.717 12.389 14.966 12.294 15.178 12.2 15.39 11.981 15.519 11.75 15.498"/>
     <path
         android:strokeColor="#FFD20F39"
         android:strokeWidth="1"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M9.875 11.122c0 0.556 0.833 0.556 0.833 0 0-0.555-0.833-0.555-0.833 0"/>
+        android:pathData="M9.875 11.122C9.875 11.678 10.708 11.678 10.708 11.122 10.708 10.567 9.875 10.567 9.875 11.122"/>
     <path
         android:strokeColor="#FF40A02B"
         android:strokeWidth="1"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M11.542 9.872c0 0.556 0.833 0.556 0.833 0 0-0.555-0.833-0.555-0.833 0"/>
+        android:pathData="M11.542 9.872C11.542 10.428 12.375 10.428 12.375 9.872 12.375 9.317 11.542 9.317 11.542 9.872"/>
     <path
         android:strokeColor="#FF1E66F5"
         android:strokeWidth="1"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M13.208 11.122c0 0.556 0.834 0.556 0.834 0 0-0.555-0.834-0.555-0.834 0"/>
+        android:pathData="M13.208 11.122C13.208 11.678 14.042 11.678 14.042 11.122 14.042 10.567 13.208 10.567 13.208 11.122"/>
 </vector>

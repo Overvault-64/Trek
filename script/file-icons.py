@@ -15,11 +15,13 @@ The SVGs are drawn at 16 points; their width and height are raised to 64 (the vi
 the Mac, which rasterises an SVG once at its own size, has enough pixels for Retina.
 
 Android's drawables are converted with svg2vectordrawable (npm, run through npx, so Node is
-needed). It moves transforms into the path data; this script first turns circles, ellipses and
-rectangles into paths and scales stroke widths by their transforms, which the converter misses.
+needed). It leaves out circles, ellipses and rounded rectangles and doesn't always apply
+transforms, so this script first turns those shapes into paths and draws every transform into the
+path data, with stroke widths scaled to match.
 """
 
 import json
+import math
 import os
 import re
 import shutil
@@ -47,79 +49,231 @@ def android_name(icon):
     return "fi_" + re.sub(r"[^a-z0-9_]", "_", icon.lower())
 
 
-def shape_path(m):
-    """A circle, ellipse or rectangle as the same `<path>`: svg2vectordrawable leaves circles,
-    ellipses and rounded rectangles out of what it draws."""
-    tag, attrs = m.group(1), m.group(2)
-    a = dict(re.findall(r'([a-zA-Z-]+)="([^"]*)"', attrs))
-    num = lambda k, d=0.0: float(a.pop(k, d))
+SVG_NS = "http://www.w3.org/2000/svg"
+IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+
+def multiply(m, n):
+    """The affine matrix (a, b, c, d, e, f) that applies n, then m."""
+    a, b, c, d, e, f = m
+    p, q, r, s, t, u = n
+    return (a * p + c * q, b * p + d * q, a * r + c * s, b * r + d * s, a * t + c * u + e, b * t + d * u + f)
+
+
+def matrix(transform):
+    """An SVG transform list as one affine matrix."""
+    m = IDENTITY
+    for kind, args in re.findall(r"([a-zA-Z]+)\s*\(([^)]*)\)", transform or ""):
+        n = [float(v) for v in re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", args)]
+        if kind == "matrix":
+            step = tuple(n[:6])
+        elif kind == "translate":
+            step = (1, 0, 0, 1, n[0], n[1] if len(n) > 1 else 0)
+        elif kind == "scale":
+            step = (n[0], 0, 0, n[1] if len(n) > 1 else n[0], 0, 0)
+        elif kind == "rotate":
+            r = math.radians(n[0])
+            cx, cy = (n[1], n[2]) if len(n) > 2 else (0, 0)
+            cos, sin = math.cos(r), math.sin(r)
+            step = (cos, sin, -sin, cos, cx - cos * cx + sin * cy, cy - sin * cx - cos * cy)
+        elif kind == "skewX":
+            step = (1, 0, math.tan(math.radians(n[0])), 1, 0, 0)
+        elif kind == "skewY":
+            step = (1, math.tan(math.radians(n[0])), 0, 1, 0, 0)
+        else:
+            sys.exit(f"transform {kind} isn't handled")
+        m = multiply(m, step)
+    return m
+
+
+ARGS = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
+
+
+def path_commands(d):
+    """Path data as (command, numbers) pairs, an arc's flags read even when written together."""
+    out, cmd = [], None
+    for part in re.findall(r"[MmLlHhVvCcSsQqTtAaZz]|[^MmLlHhVvCcSsQqTtAaZz]+", d):
+        if part.isalpha():
+            cmd = part
+            if cmd in "Zz":
+                out.append((cmd, []))
+            continue
+        if cmd is None or cmd in "Zz":
+            continue
+        nums = []
+        rest = part
+        count = ARGS[cmd.upper()]
+        while True:
+            rest = rest.lstrip(" ,\t\n\r")
+            if not rest:
+                break
+            if cmd in "Aa" and len(nums) % 7 in (3, 4):
+                nums.append(float(rest[0]))  # A flag is one character: 0 or 1.
+                rest = rest[1:]
+                continue
+            m = re.match(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", rest)
+            if not m:
+                sys.exit(f"can't read path data near {rest[:20]!r}")
+            nums.append(float(m.group(0)))
+            rest = rest[m.end():]
+        for k in range(0, len(nums), count):
+            out.append((cmd, nums[k:k + count]))
+            if cmd == "M":
+                cmd = "L"
+            elif cmd == "m":
+                cmd = "l"
+    return out
+
+
+def arc_curves(x1, y1, rx, ry, phi, large, sweep, x2, y2):
+    """An elliptical arc as cubic curves (each control point list ends at the arc's end)."""
+    if rx == 0 or ry == 0 or (x1 == x2 and y1 == y2):
+        return [] if (x1 == x2 and y1 == y2) else [(x1, y1, x2, y2, x2, y2)]
+    rx, ry = abs(rx), abs(ry)
+    phi = math.radians(phi)
+    cos, sin = math.cos(phi), math.sin(phi)
+    dx, dy = (x1 - x2) / 2, (y1 - y2) / 2
+    x1p, y1p = cos * dx + sin * dy, -sin * dx + cos * dy
+    grow = x1p * x1p / (rx * rx) + y1p * y1p / (ry * ry)
+    if grow > 1:
+        rx, ry = rx * math.sqrt(grow), ry * math.sqrt(grow)
+    num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p
+    den = rx * rx * y1p * y1p + ry * ry * x1p * x1p
+    k = math.sqrt(max(num / den, 0)) * (-1 if large == sweep else 1)
+    cxp, cyp = k * rx * y1p / ry, -k * ry * x1p / rx
+    cx = cos * cxp - sin * cyp + (x1 + x2) / 2
+    cy = sin * cxp + cos * cyp + (y1 + y2) / 2
+    angle = lambda ux, uy, vx, vy: math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+    t1 = angle(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry)
+    dt = angle((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry)
+    if not sweep and dt > 0:
+        dt -= 2 * math.pi
+    elif sweep and dt < 0:
+        dt += 2 * math.pi
+    pieces = max(1, math.ceil(abs(dt) / (math.pi / 2) - 1e-9))
+    step = dt / pieces
+    h = 4 / 3 * math.tan(step / 4)
+    point = lambda t: (cx + rx * math.cos(t) * cos - ry * math.sin(t) * sin, cy + rx * math.cos(t) * sin + ry * math.sin(t) * cos)
+    slope = lambda t: (-rx * math.sin(t) * cos - ry * math.cos(t) * sin, -rx * math.sin(t) * sin + ry * math.cos(t) * cos)
+    curves, t = [], t1
+    for _ in range(pieces):
+        (ax, ay), (bx, by) = point(t), point(t + step)
+        (sx, sy), (ex, ey) = slope(t), slope(t + step)
+        curves.append((ax + h * sx, ay + h * sy, bx - h * ex, by - h * ey, bx, by))
+        t += step
+    curves[-1] = curves[-1][:4] + (x2, y2)
+    return curves
+
+
+def flattened(d, m):
+    """Path data drawn through the matrix m, in absolute moves, lines and curves only."""
+    a, b, c, dd, e, f = m
+    at = lambda x, y: (a * x + c * y + e, b * x + dd * y + f)
+    fmt = lambda *v: " ".join(f"{round(n, 4):g}" for n in v)
+    out = []
+    x = y = sx = sy = 0.0
+    last_c = last_q = None
+    for cmd, n in path_commands(d):
+        rel = cmd.islower()
+        up = cmd.upper()
+        ox, oy = (x, y) if rel else (0.0, 0.0)
+        cc = qq = None
+        if up == "Z":
+            out.append("Z")
+            x, y = sx, sy
+        elif up == "M":
+            x, y = n[0] + ox, n[1] + oy
+            sx, sy = x, y
+            out.append("M" + fmt(*at(x, y)))
+        elif up in "LHV":
+            if up == "H":
+                x = n[0] + (x if rel else 0)
+            elif up == "V":
+                y = n[0] + (y if rel else 0)
+            else:
+                x, y = n[0] + ox, n[1] + oy
+            out.append("L" + fmt(*at(x, y)))
+        elif up in "CS":
+            if up == "C":
+                x1, y1 = n[0] + ox, n[1] + oy
+                rest = n[2:]
+            else:
+                x1, y1 = (2 * x - last_c[0], 2 * y - last_c[1]) if last_c else (x, y)
+                rest = n
+            x2, y2, x, y = rest[0] + ox, rest[1] + oy, rest[2] + ox, rest[3] + oy
+            cc = (x2, y2)
+            out.append("C" + fmt(*at(x1, y1), *at(x2, y2), *at(x, y)))
+        elif up in "QT":
+            if up == "Q":
+                x1, y1 = n[0] + ox, n[1] + oy
+                x, y = n[2] + ox, n[3] + oy
+            else:
+                x1, y1 = (2 * x - last_q[0], 2 * y - last_q[1]) if last_q else (x, y)
+                x, y = n[0] + ox, n[1] + oy
+            qq = (x1, y1)
+            out.append("Q" + fmt(*at(x1, y1), *at(x, y)))
+        elif up == "A":
+            ex, ey = n[5] + ox, n[6] + oy
+            for p in arc_curves(x, y, n[0], n[1], n[2], int(n[3]), int(n[4]), ex, ey):
+                out.append("C" + fmt(*at(p[0], p[1]), *at(p[2], p[3]), *at(p[4], p[5])))
+            x, y = ex, ey
+        last_c, last_q = cc, qq
+    return "".join(out)
+
+
+def shape_d(tag, a):
+    """A circle's, ellipse's or rectangle's outline as path data."""
+    num = lambda k: float(a.pop(k, 0) or 0)
     if tag == "rect":
         x, y, w, h = num("x"), num("y"), num("width"), num("height")
-        rx = a.get("rx", a.get("ry"))
-        ry = a.get("ry", a.get("rx"))
-        a.pop("rx", None), a.pop("ry", None)
+        rx, ry = a.pop("rx", None), a.pop("ry", None)
+        rx, ry = rx if rx is not None else ry, ry if ry is not None else rx
         rx, ry = min(float(rx or 0), w / 2), min(float(ry or 0), h / 2)
         if rx == 0 or ry == 0:
-            d = f"M{x} {y}h{w}v{h}h{-w}z"
-        else:
-            d = (f"M{x + rx} {y}h{w - 2 * rx}a{rx} {ry} 0 0 1 {rx} {ry}v{h - 2 * ry}a{rx} {ry} 0 0 1 {-rx} {ry}"
-                 f"h{-(w - 2 * rx)}a{rx} {ry} 0 0 1 {-rx} {-ry}v{-(h - 2 * ry)}a{rx} {ry} 0 0 1 {rx} {-ry}z")
+            return f"M{x} {y}h{w}v{h}h{-w}z"
+        return (f"M{x + rx} {y}h{w - 2 * rx}a{rx} {ry} 0 0 1 {rx} {ry}v{h - 2 * ry}a{rx} {ry} 0 0 1 {-rx} {ry}"
+                f"h{-(w - 2 * rx)}a{rx} {ry} 0 0 1 {-rx} {-ry}v{-(h - 2 * ry)}a{rx} {ry} 0 0 1 {rx} {-ry}z")
+    cx, cy = num("cx"), num("cy")
+    if tag == "circle":
+        rx = ry = num("r")
     else:
-        cx, cy = num("cx"), num("cy")
-        if tag == "circle":
-            rx = ry = num("r")
-        else:
-            rx, ry = num("rx"), num("ry")
-        d = f"M{cx - rx} {cy}a{rx} {ry} 0 1 0 {2 * rx} 0a{rx} {ry} 0 1 0 {-2 * rx} 0z"
-    rest = "".join(f' {k}="{v}"' for k, v in a.items())
-    return f'<path d="{d}"{rest}'
-
-
-def transform_scale(transform):
-    """How much a transform list scales lengths: the root of its matrix's determinant."""
-    scale = 1.0
-    for kind, args in re.findall(r"(\w+)\s*\(([^)]*)\)", transform or ""):
-        n = [float(v) for v in re.split(r"[\s,]+", args.strip()) if v]
-        if kind == "matrix" and len(n) == 6:
-            scale *= abs(n[0] * n[3] - n[1] * n[2]) ** 0.5
-        elif kind == "scale" and n:
-            scale *= abs(n[0] * (n[1] if len(n) > 1 else n[0])) ** 0.5
-    return scale
-
-
-SVG_NS = "http://www.w3.org/2000/svg"
-DRAWN = {f"{{{SVG_NS}}}{tag}" for tag in ("path", "line", "polyline", "polygon")}
-
-
-def scaled_strokes(svg):
-    """svg2vectordrawable moves a transform into the path data but keeps the stroke width as
-    written, so a stroke under a scaling transform comes out too wide. Each drawn element gets the
-    stroke width it has on screen instead."""
-    if "transform=" not in svg or "stroke" not in svg:
-        return svg
-    ET.register_namespace("", SVG_NS)
-    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
-    root = ET.fromstring(svg)
-    changed = False
-
-    def walk(node, width, scale):
-        nonlocal changed
-        width = float(node.get("stroke-width", width))
-        scale *= transform_scale(node.get("transform"))
-        if node.tag in DRAWN and abs(scale - 1) > 1e-6:
-            node.set("stroke-width", f"{width * scale:.4g}")
-            changed = True
-        for child in node:
-            walk(child, width, scale)
-
-    walk(root, 1.0, 1.0)
-    return ET.tostring(root, encoding="unicode") if changed else svg
+        rx, ry = num("rx"), num("ry")
+    return f"M{cx - rx} {cy}a{rx} {ry} 0 1 0 {2 * rx} 0a{rx} {ry} 0 1 0 {-2 * rx} 0z"
 
 
 def for_android(svg):
-    """The SVG as svg2vectordrawable takes it: its circles, ellipses and rectangles as paths, and
-    stroke widths as drawn."""
-    return scaled_strokes(re.sub(r"<(circle|ellipse|rect)\b([^>]*?)(?=\s*/?>)", shape_path, svg))
+    """The SVG as svg2vectordrawable draws it right. The converter leaves out circles, ellipses
+    and rounded rectangles, and doesn't always apply transforms, so shapes become paths and every
+    transform is drawn into the path data, with stroke widths scaled to match."""
+    ET.register_namespace("", SVG_NS)
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    root = ET.fromstring(svg)
+    shapes = {f"{{{SVG_NS}}}{t}": t for t in ("circle", "ellipse", "rect")}
+    path = f"{{{SVG_NS}}}path"
+
+    def walk(node, width, m):
+        if node.tag.endswith("}mask") or node.tag.endswith("}clipPath") or node.tag.endswith("}use"):
+            if m != IDENTITY or node.get("transform"):
+                sys.exit("a transform over a mask, clip path or use isn't handled")
+        width = float(node.get("stroke-width", width))
+        m = multiply(m, matrix(node.attrib.pop("transform", None)))
+        if node.tag in shapes:
+            attrs = dict(node.attrib)
+            d = shape_d(shapes[node.tag], attrs)
+            node.tag = path
+            node.attrib.clear()
+            node.attrib.update(attrs)
+            node.set("d", d)
+        if node.tag == path and m != IDENTITY:
+            node.set("d", flattened(node.get("d", ""), m))
+            scale = abs(m[0] * m[3] - m[1] * m[2]) ** 0.5
+            if abs(scale - 1) > 1e-6:
+                node.set("stroke-width", f"{width * scale:.4g}")
+        for child in node:
+            walk(child, width, m)
+
+    walk(root, 1.0, IDENTITY)
+    return ET.tostring(root, encoding="unicode")
 
 
 def write_android(src, icons):
