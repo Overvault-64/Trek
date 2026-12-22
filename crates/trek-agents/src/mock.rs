@@ -115,6 +115,8 @@
 //! |                              | in it) and runs the project's verification CLI, as Trek told |
 //! |                              | it (for real: the CLI the mock sets up fails on the `todo!()`) |
 //! | `mock:design` / `mock:judge` | an arena's design package, and a judge's scores               |
+//! | `mock:scene` file            | the turn written in `file`, a step a line (`Session::scene`):   |
+//! |                              | words, tool calls, edits, sub-agents and a question of its own |
 //!
 //! Messages Trek dresses up are played as asked, whatever their words: a request to restate
 //! (`trek_core::restate`) gets a restatement, an arena (`Style::Arena`) is run with the
@@ -382,6 +384,8 @@ enum Script {
     /// `mock:say <text>`: answers with the text, `\n` as a line break (a bot's `Remember:` line,
     /// a lead's `@Name` parts).
     Say(String),
+    /// `mock:scene <file>`: the turn written in that file.
+    Scene(String),
     /// Hand each of these bots a task through Trek (`staff_send`).
     Staff(Vec<(String, String)>),
     /// An answer in TeX math, inline and display (`mock:math`); `stream`: at reading pace.
@@ -573,6 +577,12 @@ impl Script {
         }
         // Words to answer with, wherever they are in the message (a bot's first message has who
         // it is before them, and Muse's has marks around it).
+        if let Some(file) = text
+            .split_once("mock:scene ")
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+        {
+            return Script::Scene(file.to_string());
+        }
         let muses = trek_core::bots::muse_control::said_by_muse(text);
         if let Some((_, said)) = muses.as_deref().unwrap_or(text).split_once("mock:say ") {
             return Script::Say(said.trim().replace("\\n", "\n"));
@@ -833,6 +843,7 @@ pub fn title(request: &str) -> String {
         Script::Stream(_) => "Walk through the codebase",
         Script::Prose => "Tour the startup code",
         Script::Say(_) => "Say something",
+        Script::Scene(_) => "Play a scene",
         Script::Staff(_) => "Share out the work",
         Script::Math { .. } => "Work out the posterior",
         Script::Visualization(_)
@@ -1754,6 +1765,10 @@ impl Session {
                 let said = said.clone();
                 self.say(&said).await?;
             }
+            Script::Scene(file) => {
+                let file = file.clone();
+                self.scene(&file).await?;
+            }
             Script::Staff(tasks) => {
                 let mut said = vec![];
                 for (to, task) in tasks.clone() {
@@ -2579,6 +2594,170 @@ impl Session {
         .await?;
         self.say("Two frames are in Paper: Hello World and Mobile.")
             .await
+    }
+
+    /// `mock:scene <file>`: plays the turn written in a file, so a demo's words live with the
+    /// demo and not here. A step a line; `\n` is a line break, ` => ` comes before a call's
+    /// output and ` | ` between a step's parts:
+    ///
+    /// ```text
+    /// think Two ways could work.
+    /// say I'll try both.
+    /// run pnpm test => 212 passed
+    /// read src/app.ts
+    /// search useEffect( => 14 matches
+    /// tool mcp__trek-browser__browser_open | http://localhost:5173/ => Opened "Checkout"
+    /// edit src/app.ts +18 -6
+    /// delegate Review the server side | mock:say Nothing to change.
+    /// dispatch Run the slow tests | mock:long 10m
+    /// start Run the load test | mock:long 10m
+    /// follow Run the load test
+    /// hold /tmp/scene/go
+    /// ask Ship | Which one ships? | The fast one :: 0.6 s, a stale first view | The small one
+    /// say Shipping: {answer}.
+    /// ```
+    ///
+    /// `delegate` asks a mock sub-agent through Trek and waits for its answer, `dispatch` leaves
+    /// one working, `start` starts a thread of the user's own (on another computer paired with
+    /// Trek when there is one, as `mock:start-machine-thread` picks it) and `follow` waits for
+    /// the thread started last, `hold` waits until the file exists (a scene's cue), and `ask`
+    /// asks one question and puts the answer in every later `{answer}`. Lines starting with `#`
+    /// are notes.
+    async fn scene(&mut self, file: &str) -> Step {
+        let script = match std::fs::read_to_string(file) {
+            Ok(script) => script,
+            Err(e) => {
+                return self
+                    .say(&format!("I couldn't read the scene `{file}`: {e}"))
+                    .await;
+            }
+        };
+        let (mut answer, mut added, mut removed) = (String::new(), 0i64, 0i64);
+        let mut started = String::new();
+        for line in script.lines() {
+            let Some((verb, rest)) = line.trim().split_once(' ') else {
+                continue;
+            };
+            let rest = rest.replace("\\n", "\n").replace("{answer}", &answer);
+            let (step, output) = rest.split_once(" => ").unwrap_or((rest.as_str(), ""));
+            let parts: Vec<&str> = step.split(" | ").map(str::trim).collect();
+            let part = |i: usize| parts.get(i).copied().unwrap_or_default();
+            match verb {
+                "think" => self.think(step).await?,
+                "say" => self.say(step).await?,
+                "run" => self.tool("Run command", step, output, 300).await?,
+                "read" => self.tool("Read", step, output, 150).await?,
+                "search" => self.tool("Search", step, output, 150).await?,
+                "tool" => self.tool(part(0), part(1), output, 300).await?,
+                "edit" => {
+                    let path = step.split_whitespace().next().unwrap_or_default();
+                    let lines = |sign: char| {
+                        step.split_whitespace()
+                            .find_map(|w| w.strip_prefix(sign)?.parse::<u32>().ok())
+                            .unwrap_or(0)
+                    };
+                    let (plus, minus) = (lines('+'), lines('-'));
+                    self.edit(
+                        path,
+                        &format!("Applied 1 edit to {path}"),
+                        200,
+                        (plus, minus),
+                    )
+                    .await?;
+                    (added, removed) = (added + i64::from(plus), removed + i64::from(minus));
+                    self.emit(AgentEvent::DiffStat {
+                        additions: added,
+                        deletions: removed,
+                    })
+                    .await?;
+                }
+                "delegate" | "dispatch" => {
+                    let wait = verb == "delegate";
+                    let id = self.id("tool");
+                    self.tool_start(
+                        &id,
+                        &format!("mcp__{ORCHESTRATE_SERVER}__delegate_task"),
+                        part(0),
+                    )
+                    .await?;
+                    let params = serde_json::json!({ "title": part(0), "prompt": part(1), "agent": format!("direct:{PROVIDER}"), "model": "mock-swift", "effort": "low", "mode": "advise", "wait": wait });
+                    let (output, ok) = match self.ipc("delegate_task", params).await? {
+                        Ok(answer) => (
+                            serde_json::to_string_pretty(&answer).unwrap_or_default(),
+                            true,
+                        ),
+                        Err(e) => (e, false),
+                    };
+                    self.emit(AgentEvent::ToolFinished { id, output, ok })
+                        .await?;
+                }
+                "start" => {
+                    let mut params = serde_json::json!({ "title": part(0), "prompt": part(1), "agent": format!("direct:{PROVIDER}"), "model": "mock-swift", "worktree": false });
+                    if let Ok(listed) = self.ipc("list_threads", serde_json::json!({})).await? {
+                        let machines = listed["machines"].as_array().cloned().unwrap_or_default();
+                        let pick = machines
+                            .iter()
+                            .find(|m| m["starts_threads"].as_bool() == Some(true))
+                            .or_else(|| machines.first());
+                        if let Some(pick) = pick {
+                            params["machine"] = pick["name"].clone();
+                        }
+                    }
+                    if let Ok(thread) = self
+                        .orchestrate_call("start_thread", part(0), params)
+                        .await?
+                    {
+                        started = thread["id"].as_str().unwrap_or_default().to_string();
+                    }
+                }
+                "follow" => {
+                    let params = serde_json::json!({ "id": started, "wait": true });
+                    if let Err(e) = self.orchestrate_call("read_thread", step, params).await? {
+                        self.say(&format!("I couldn't read the thread: {e}"))
+                            .await?;
+                    }
+                }
+                "hold" => {
+                    while !std::path::Path::new(step).exists() {
+                        self.pause(Duration::from_millis(100)).await?;
+                    }
+                }
+                "ask" => {
+                    let request_id = self.id("question");
+                    let options = parts
+                        .iter()
+                        .skip(2)
+                        .map(|o| {
+                            let (label, about) = o.split_once(" :: ").unwrap_or((*o, ""));
+                            (label.trim().to_string(), about.trim().to_string())
+                        })
+                        .collect();
+                    self.emit(AgentEvent::PermissionRequest {
+                        request_id: request_id.clone(),
+                        title: "AskUserQuestion".into(),
+                        detail: String::new(),
+                        prompt: Some(Prompt::Questions(vec![Question {
+                            question: part(1).into(),
+                            header: part(0).into(),
+                            options,
+                            multi: false,
+                            secret: false,
+                        }])),
+                        call: None,
+                    })
+                    .await?;
+                    if let Reply::Answers(answers) = self.wait_reply(&request_id).await? {
+                        answer = answers.into_iter().next().map(|a| a.1).unwrap_or_default();
+                    }
+                }
+                _ if verb.starts_with('#') => {}
+                _ => {
+                    self.say(&format!("The scene has a step I don't know: `{verb}`."))
+                        .await?
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn tools(&mut self) -> Step {
@@ -6025,6 +6204,89 @@ mod tests {
             ));
             assert_eq!(title("mock:simcheck"), "Check the Threads screen");
         });
+    }
+
+    /// `mock:scene` plays the turn its file describes: words, calls with their output, an edit
+    /// with its lines, a question with its own options, and the answer in what it says next.
+    #[test]
+    fn a_scene_file_is_played_step_by_step() {
+        let file = std::env::temp_dir().join(format!("trek-mock-scene-{}", std::process::id()));
+        std::fs::write(
+            &file,
+            "# a note\n\
+             say Two ways work.\\nI'll ask.\n\
+             run pnpm test => 212 passed\n\
+             tool mcp__trek-browser__browser_open | http://localhost:5173/ => Opened\n\
+             edit src/app.ts +18 -6\n\
+             ask Ship | Which one ships? | The fast one :: A stale first view | The small one\n\
+             say Shipping: {answer}.\n",
+        )
+        .unwrap();
+        let prompt = format!("Cut the cold start mock:scene {}", file.display());
+        assert_eq!(
+            Script::parse(&prompt, false),
+            Script::Scene(file.display().to_string())
+        );
+        trek_core::runtime().block_on(async {
+            let m = Live::start(HandHolding::Supervised, false);
+            m.prompt(&prompt).await;
+            let events = m
+                .until(|e| matches!(e, AgentEvent::PermissionRequest { .. }))
+                .await;
+            assert_eq!(text(&events), "Two ways work.\nI'll ask.");
+            let calls: Vec<(&str, &str)> = events
+                .iter()
+                .filter_map(|e| match e {
+                    AgentEvent::ToolStarted { title, detail, .. } => {
+                        Some((title.as_str(), detail.as_str()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    ("Run command", "pnpm test"),
+                    ("mcp__trek-browser__browser_open", "http://localhost:5173/"),
+                    ("Edit", "src/app.ts"),
+                ]
+            );
+            assert!(events.iter().any(
+                |e| matches!(e, AgentEvent::ToolFinished { output, .. } if output == "212 passed")
+            ));
+            assert!(events.iter().any(|e| matches!(
+                e,
+                AgentEvent::DiffStat {
+                    additions: 18,
+                    deletions: 6
+                }
+            )));
+            let Some(AgentEvent::PermissionRequest {
+                request_id,
+                prompt: Some(Prompt::Questions(asked)),
+                ..
+            }) = events.last()
+            else {
+                panic!("no question: {:?}", events.last());
+            };
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].header, "Ship");
+            assert_eq!(asked[0].question, "Which one ships?");
+            assert_eq!(
+                asked[0].options,
+                [
+                    ("The fast one".to_string(), "A stale first view".to_string()),
+                    ("The small one".to_string(), String::new()),
+                ]
+            );
+            m.send(Command::Answer {
+                request_id: request_id.clone(),
+                answers: vec![("Which one ships?".into(), "The small one".into())],
+            })
+            .await;
+            assert_eq!(text(&m.turn().await), "Shipping: The small one.");
+        });
+        let _ = std::fs::remove_file(&file);
     }
 
     /// `mock:run` and `mock:ask` at a prompt's end name the approval's command and word the first

@@ -1,0 +1,12 @@
+# Two results, and a choice only a person can make. The cue `ship` lets it ask.
+say I'll try two ways, each in its own worktree, and time both.
+run pnpm bench dashboard => first paint 3.1 s
+edit src/dashboard/Charts.tsx +27 -11
+run pnpm bench dashboard => first paint 0.8 s
+edit src/dashboard/cache.ts +58 -0
+run pnpm bench dashboard => first paint 0.6 s
+hold @CUE@/ship
+say Both open in under a second and both pass the tests. They feel different to use, so this one is yours.
+ask Ship | Which one ships? | Charts last :: 0.8 s. The page opens, then the charts fill in. | Last numbers first :: 0.6 s. Yesterday's numbers show until today's arrive.
+run git push -u origin dashboard-load => branch 'dashboard-load' pushed
+say Shipping “{answer}”. The pull request is open, and the other version is still in its worktree.

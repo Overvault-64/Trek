@@ -32,7 +32,10 @@ python3 script/site/ask/build.py && python3 script/site/stamp.py site
 
 ## Where the captures come from
 
-The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated test app, never drawn or edited:
+The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated test app, never drawn. One
+thing in them is retouched: the test window is never in front, so macOS draws its three title-bar
+buttons grey, and `script/site/lights.py` puts an active window's buttons there (`scene.sh web`
+runs it; it needs Pillow, so set `TREK_SITE_PYTHON` if `python3` lacks it).
 
 - For the explorable window, stage the mock replies in the isolated shots build using
   the projects from `script/site/make_repo.py`. Before capturing, give each mock thread
@@ -44,6 +47,22 @@ The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated te
   `@1x` copies. Crop `approval` at (0,163) to 1260×212 and `subagents` at (364,84) to
   894×302 points. For `phone-*`, resize Trek to 576×1000 and capture the 359×487 chat at
   (209,35). The review, PR and terminal stills come from `script/site/masters.sh`.
+- The home page's pictures (`job-*`, `side-job-*`, `phone-job-*` and `detail-job-*`) come from one
+  scene. `script/site/scene.sh` stages it, plays it through and cuts the pictures (its header lists
+  the commands). What the agents say and do there is written in `script/site/scenes/*.scene`, which
+  the scripted agent plays line by line (`mock:scene <file>`), so new demo work needs no change to
+  the app. A sub-agent's title carries its identity the same way a thread's does:
+  `site:codex:<title>`, or `site:claude=claude-opus-5-5:<title>` to name the model (one the test
+  app's list doesn't have is shown as written, so `site:claude=Haiku 5.5:<title>`). The page the
+  agent opens in the Browser is `scenes/sign-in.html`.
+- The first screen's window (`FIRST` in `tour.py`) is four states of that scene in order. A phone
+  shows the sidebar first, then the chat at 576×1000, where it is 359 points wide. The ringed
+  controls (`SPOTS`) are in points from each picture's top left.
+- The middle of the home page (`PARTS` in `tour.py`) is one window with a tab for each part; a
+  phone shows a crop of each. `LATER` holds what a part gains with a later release: a sentence
+  and the picture that shows it (`job-far`, from `scene.sh far`). They show only once the latest
+  release, which `build.py` reads when it builds the site, is the version in `since` or a newer
+  one. An empty `since` keeps them off the page.
 - `worktree-paper.webp`, `worktree-night.webp` (and `@1x`): the "New thread runs in" menu, from the
   isolated app (`trek-dev start`, a demo Git project with three changed files, `control type x`,
   `control key "backspace shift-enter shift-enter shift-enter shift-enter shift-enter"` so the empty
