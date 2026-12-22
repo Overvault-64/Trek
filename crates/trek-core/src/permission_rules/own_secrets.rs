@@ -1,19 +1,16 @@
 //! Trek's own rule, in force under the user's: an agent's command never reads or changes the
 //! secrets Trek keeps in the system's secret store.
 //!
-//! On a Mac an MCP connection's sign-ins and tokens live in the shared store
-//! (`keychain::SHARED_SERVICE`), whose items belong to `/usr/bin/security`: any program the user
-//! runs, an agent's shell included, reads them through that tool without a prompt. This rule
-//! refuses the commands that would: `security find-generic-password` (or `add-`, `delete-`, …)
-//! naming `dev.trek.Trek*` or one of the shared store's account names, `security dump-keychain
-//! -d`, `security -i` (Keychain commands from its input, which Trek can't see), and
-//! `secret-tool` naming Trek's service on Linux. Nor does a command read other programs'
-//! environments, where Trek hands a password manager's token or a `run_with_secrets` value to the
-//! program it runs: `ps -E` (`ps eww`), `/proc/<pid>/environ`; nor reach the folder in Trek's
-//! data where Link's sign-in and one-time cards sit while link-cli runs, or change Trek's copy of
-//! a CLI it runs with a sign-in. It reads the line through the same shell parse as the user's rules (quoting, flag
-//! order, wrappers, `sh -c`, code in a string), and like them sees commands only: a script file
-//! the agent wrote and then runs is out of its reach.
+//! It refuses the commands that would: `security find-generic-password` (or `add-`, `delete-`,
+//! …) naming `dev.trek.Trek*` (`keychain::SERVICE`, and `keychain::SHARED_SERVICE` where older
+//! builds kept a connection's credentials) or one of a connection's account names,
+//! `security dump-keychain -d`, `security -i` (Keychain commands from its input, which Trek
+//! can't see), and `secret-tool` naming Trek's service on Linux. Nor does a command read other
+//! programs' environments, where Trek hands a password manager's token or a `run_with_secrets`
+//! value to the program it runs: `ps -E` (`ps eww`), `/proc/<pid>/environ`; nor reach the folder
+//! in Trek's data where Link's sign-in and one-time cards sit while link-cli runs, or change
+//! Trek's copy of a CLI it runs with a sign-in. It reads the line through the same shell parse as
+//! the user's rules (quoting, flag order, wrappers, `sh -c`, code in a string).
 //!
 //! Unlike a deny the user writes, it doesn't count every line it can't read as a match (that
 //! would refuse half of what agents run): only one that is plainly about Trek's items, or whose
@@ -140,12 +137,12 @@ const COPIERS: &[&str] = &[
 ];
 
 /// Whether `text` names one of Trek's items: its services (`dev.trek.Trek`,
-/// `dev.trek.Trek.shared`), as a word or inside one (`-sdev.trek.Trek.shared`), or the shared
-/// store's account names (`mcp-oauth:…`).
+/// `dev.trek.Trek.shared`), as a word or inside one (`-sdev.trek.Trek.shared`), or a
+/// connection's account names (`mcp-oauth:…`).
 fn names_trek(text: &str) -> bool {
     let text = text.to_lowercase();
     text.contains(&crate::keychain::SERVICE.to_lowercase())
-        || crate::keychain::SHARED_PREFIXES
+        || crate::keychain::MCP_PREFIXES
             .iter()
             .any(|p| text.contains(p))
 }

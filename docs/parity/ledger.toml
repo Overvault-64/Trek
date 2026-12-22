@@ -2031,16 +2031,16 @@ macos = "yes"
 windows = "yes"
 linux = "partial"
 live = ["route settings:api-keys", "wait 300", "count save-anthropic 1", "count save-openai 1"]
-how = { macos = "The Keychain; Node from Homebrew or Trek's own. An MCP connection's credentials (its sign-in, tokens and OAuth client secret) are saved through /usr/bin/security under dev.trek.Trek.shared, because an item a self-signed build saves is locked to that build; API keys and everything else stay with the build (one Allow access after an update). Any program the user runs can read the shared items through that tool, so Trek's own permission rule refuses agents' commands that would (permission-rules). The hand-run tests that prove it use the real login keychain, so they are Mac only.", windows = "Credential Manager; Trek's own Node. Any build of Trek reads what an earlier one saved there, so there is no shared store to move to.", linux = "The desktop's keyring through the Secret Service (GNOME Keyring, KWallet); Node found on the PATH (nvm, fnm, Volta) or Trek's own." }
+how = { macos = "The Keychain; Node from Homebrew or Trek's own. Every secret, an MCP connection's credentials (its sign-in, tokens and OAuth client secret) included, is kept under Trek's own service (dev.trek.Trek); releases share Trek's Developer ID, so they read it after an update without a prompt. What builds 0.4.79 to 0.4.82 kept under dev.trek.Trek.shared moves in as a release starts (keychain::move_in), item by item, each deleted there only once it reads back; one that can't move yet stays and still reads, and the next start tries again. A build signed some other way reads those items where they are and moves nothing. Trek's own permission rule keeps agents' commands away from Trek's items (permission-rules). The move, the release check and the hand-run test that uses the real login keychain are Mac only.", windows = "Credential Manager; Trek's own Node. Any build of Trek reads what an earlier one saved there, so there is no shared store to move to.", linux = "The desktop's keyring through the Secret Service (GNOME Keyring, KWallet); Node found on the PATH (nvm, fnm, Volta) or Trek's own." }
 note = "npm's warnings and notices are quiet for Trek's own Node on both platforms now (they were on Windows only). An installed Node is found first on Windows too (Program Files, nvm-windows, Volta, fnm, Scoop, Chocolatey), as on the Mac. Linux: a session with no Secret Service running (a bare window manager, a server) can't save keys: Settings says so rather than write them to a file. The check that a call to the store from the window's thread fails a test tries itself out on the Mac and Linux only: in CI's Windows builds, which have no line info, a trace names the wrong functions."
 code = ["crates/trek-core/src/keychain.rs", "crates/trek-core/src/keychain/watch.rs", "crates/trek-app/src/workspace/secret_queue.rs", "crates/trek-app/src/workspace/node_setup.rs", "crates/trek-core/src/node.rs"]
 tests = ["crates/trek-app/tests/settings_pages.rs"]
 
 [[feature.promise]]
-what = "Secrets agents name by reference (ref:), secret and payment providers' tokens (provider-token:) and the audit chain (audit:) never go where every build reads: the shared store refuses them as it refuses an AI provider's key, because an agent's shell can read that store"
-macos = "crates/trek-core/src/keychain.rs::secrets_and_provider_tokens_never_land_in_the_shared_store"
-windows = "crates/trek-core/src/keychain.rs::secrets_and_provider_tokens_never_land_in_the_shared_store"
-linux = "crates/trek-core/src/keychain.rs::secrets_and_provider_tokens_never_land_in_the_shared_store"
+what = "Nothing new is saved where builds 0.4.79 to 0.4.82 kept a connection's credentials: a connection's token, an AI provider's key and a secret named by reference all land in Trek's own store"
+macos = "crates/trek-core/src/keychain.rs::nothing_new_goes_in_the_older_store"
+windows = "crates/trek-core/src/keychain.rs::nothing_new_goes_in_the_older_store"
+linux = "crates/trek-core/src/keychain.rs::nothing_new_goes_in_the_older_store"
 
 [[feature]]
 id = "devices-sidebar"

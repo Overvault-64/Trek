@@ -3349,6 +3349,10 @@ impl Workspace {
     /// the user's grants and Link's limits are sealed with, and whether Trek is signed in to Link.
     /// Only what's in use is asked for.
     fn read_ahead(&mut self, cx: &mut Context<Self>) {
+        // What an older build kept apart moves into Trek's own store now, rather than in the way
+        // of the first secret something asks for.
+        cx.background_spawn(async { trek_core::keychain::move_in() })
+            .detach();
         let granted = !self.settings.secrets.grants.is_empty();
         let (link, limits) = (
             self.settings.payments.link,
