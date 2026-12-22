@@ -128,7 +128,7 @@ class HomeShots(private val name: String, private val mode: String) {
         val model = AppModel(
             PairingStore(File(Files.createTempDirectory("trek").toFile(), "p.bin"), Plain), OkHttpClient(), scope, "shots", { "Phone" },
         ).also { it.startDemo() }
-        compose.setContent { TrekTheme(dark = mode == "dark") { TrekRoot(model) } }
+        compose.setContent { TrekTheme(model.looks) { TrekRoot(model) } }
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
         settle(6)
         states.getValue(name)(compose)
