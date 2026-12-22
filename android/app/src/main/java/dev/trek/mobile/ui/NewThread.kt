@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -68,6 +69,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -97,6 +99,7 @@ import dev.trek.mobile.ui.form.placeholder
 import dev.trek.mobile.ui.integrations.serves
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
+import dev.trek.mobile.ui.theme.activity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -116,7 +119,8 @@ fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) ->
     val c = Trek.colors
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val activity = LocalContext.current as? FragmentActivity
+    // Unwrapped: the app's own theme, where it differs from the phone's, wraps the activity.
+    val activity = LocalContext.current.activity() as? FragmentActivity
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
@@ -124,11 +128,17 @@ fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) ->
         snapshotFlow { sheet.currentValue }.first { it == SheetValue.Expanded }
         if (runCatching { focus.requestFocus() }.isSuccess) keyboard?.show()
     }
-    FullSheet(sheet, onClosed, c.window, Modifier.testTag("new-thread-sheet")) {
+    // Photos and files picked here and not sent go with the sheet, as on the iPhone; its words stay as a draft.
+    fun closed() {
+        if (model.starting.value?.pending != true) model.attachments(NEW_THREAD_DRAFT).clear()
+        onClosed()
+    }
+    FullSheet(sheet, ::closed, c.window, Modifier.testTag("new-thread-sheet")) {
         NewThreadBody(
             model, focus, activity, startStudy, startOn,
-            onClose = { scope.launch { sheet.hide(); onClosed() } },
-            onStarted = { scope.launch { sheet.hide(); onStarted(it) } },
+            // Whatever cuts the slide short (a finger on the sheet), what follows it still happens.
+            onClose = { scope.launch { try { sheet.hide() } finally { closed() } } },
+            onStarted = { scope.launch { try { sheet.hide() } finally { onStarted(it) } } },
         )
     }
 }
@@ -184,15 +194,23 @@ private fun NewThreadBody(
     var worktree by rememberSaveable { mutableStateOf(true) }
     var text by rememberSaveable { mutableStateOf(model.draft(NEW_THREAD_DRAFT)) }
     // The start asked for here, kept by the app: turning the phone mustn't lose it, or let a second one go.
+    // Kept once it's started too: the sheet slides away still holding the words.
     var asked by rememberSaveable { mutableStateOf<Long?>(null) }
     val starting by model.starting.collectAsStateWithLifecycle()
     val mine = starting?.takeIf { it.id == asked }
-    val busy = mine != null && mine.result == null
+    val attached = remember { model.attachments(NEW_THREAD_DRAFT) }
+    val uploads = host?.serves("uploads") == true
+    // These words may be on their way from a sheet closed since.
+    val busy = mine != null || attached.uploading || starting?.let { it.pending && it.typed == text.trim() } == true
     LaunchedEffect(mine) {
         val result = mine?.result ?: return@LaunchedEffect
-        asked = null
-        result.onSuccess(onStarted).onFailure { Haptics.reject(view) }
+        result.onSuccess(onStarted).onFailure {
+            asked = null
+            Haptics.reject(view)
+        }
     }
+    // Started from a sheet closed since: its words are a thread's now, not a draft.
+    LaunchedEffect(Unit) { model.draftResets.collect { if (it == NEW_THREAD_DRAFT && asked == null) text = model.draft(it) } }
     var choosingModel by rememberSaveable { mutableStateOf(false) }
     // A study session of this kind instead of a thread in a project.
     var studyKey by rememberSaveable { mutableStateOf(startStudy?.key) }
@@ -206,7 +224,7 @@ private fun NewThreadBody(
         noStudyHere -> host.needsUpdateLine("Study")
         else -> null
     }
-    val canStart = blocker == null && text.isNotBlank()
+    val canStart = blocker == null && (text.isNotBlank() || !attached.isEmpty)
 
     fun start() {
         val h = host ?: return
@@ -220,7 +238,7 @@ private fun NewThreadBody(
             projectId = if (study != null) "" else project?.id ?: "",
             agent = a.key,
             model = runs?.id,
-            text = text.trim(),
+            typed = text.trim(),
             worktree = study == null && worktree && project?.is_repo == true,
             study = study,
             effort = now.effort,
@@ -262,14 +280,16 @@ private fun NewThreadBody(
                 .glass(RoundedCornerShape(26.dp)).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 6.dp)) {
+            if (!attached.isEmpty) AttachmentStrip(attached, locked = attached.uploading)
+            // It gives way before the row under it does, where the keyboard leaves little room.
+            Box(Modifier.weight(1f, fill = false).fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 6.dp).alpha(if (attached.uploading) 0.6f else 1f)) {
                 if (text.isEmpty()) Text(hint, color = c.placeholder, style = TrekType.body)
                 BasicTextField(
                     text, { text = it; model.keepDraft(NEW_THREAD_DRAFT, it) },
                     // Named by the placeholder while empty; once typed, TalkBack reads the words.
                     Modifier.fillMaxWidth().focusRequester(focus).testTag("task").semantics { if (text.isEmpty()) contentDescription = hint },
                     textStyle = TrekType.body.copy(color = c.label),
-                    cursorBrush = SolidColor(c.accent),
+                    cursorBrush = SolidColor(c.accent), enabled = !attached.uploading,
                     minLines = 2, maxLines = 8,
                 )
             }
@@ -278,6 +298,11 @@ private fun NewThreadBody(
                     Modifier.weight(1f).fadingEnd().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    AttachPicker(attached, uploads, model::notice) { pick ->
+                        Chip(attachWords(uploads), "attach", enabled = !attached.uploading, onClick = pick) {
+                            Symbol(if (uploads) R.drawable.ic_paperclip else R.drawable.ic_photo_on_rectangle, 14f, c.text)
+                        }
+                    }
                     if (hosts.size > 1 && host != null) MenuChip(
                         "Machine: ${host.name}", "pick-computer",
                         label = {
@@ -357,10 +382,13 @@ private fun NewThreadBody(
                     Modifier.size(36.dp).pressable(source, small = true).clip(CircleShape)
                         .background(if (canStart) c.ember else c.muted.copy(alpha = 0.35f))
                         .clickable(source, indication = null, role = Role.Button, enabled = canStart && !busy, onClick = ::start)
-                        .semantics { contentDescription = "Start thread" }
+                        .semantics { contentDescription = if (attached.uploading) "Sending its files" else "Start thread" }
                         .testTag("start"),
                     contentAlignment = Alignment.Center,
-                ) { Symbol(R.drawable.ic_arrow_up, 16f, c.onEmber) }
+                ) {
+                    if (attached.uploading) Spinner(c.onEmber, Modifier.size(18.dp).clearAndSetSemantics {})
+                    else Symbol(R.drawable.ic_arrow_up, 16f, c.onEmber)
+                }
             }
         }
     }
@@ -410,12 +438,12 @@ private fun Modifier.fadingEnd() = graphicsLayer { compositingStrategy = Composi
 
 /** A chip on a neutral wash (the computer's composer pills), a shade darker when on. */
 @Composable
-private fun Chip(description: String, tag: String, selected: Boolean? = null, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+private fun Chip(description: String, tag: String, selected: Boolean? = null, enabled: Boolean = true, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val source = remember { MutableInteractionSource() }
     Row(
         Modifier.heightIn(min = 36.dp).pressable(source).clip(CircleShape)
             .background(Trek.colors.text.copy(alpha = if (selected == true) 0.12f else 0.06f))
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = description; if (selected != null) this.selected = selected }
             .padding(horizontal = 12.dp).testTag(tag),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, content = content,

@@ -7,6 +7,16 @@
     <!-- Window.setHideOverlayWindows: no other app draws over Pair or Allow. -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- Dictation in the composer: asked for when the mic is first tapped. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- The phone's speech recogniser, which dictation needs to find. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <!-- Pairings and tokens never leave this device: no backup, no device transfer. -->
     <application

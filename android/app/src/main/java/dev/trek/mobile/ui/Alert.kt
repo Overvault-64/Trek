@@ -55,7 +55,11 @@ private val TrekColors.alertRed: Color get() = if (dark) Color(0xFFFF6C70) else 
  * means, and Cancel beside the one thing it does.
  */
 @Composable
-fun TrekAlert(title: String, message: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier, destructive: Boolean = false) {
+fun TrekAlert(
+    title: String, message: String?, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier, destructive: Boolean = false,
+    /** Under the words: a field to fill in. */
+    field: @Composable () -> Unit = {},
+) {
     val c = Trek.colors
     val still = reduceMotion()
     val shown = remember { Animatable(if (still) 1f else 0f) }
@@ -76,7 +80,8 @@ fun TrekAlert(title: String, message: String, confirm: String, onConfirm: () -> 
             // The words scroll where they're too many: the buttons always show.
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Text(title, style = TrekType.headline, color = c.label, modifier = Modifier.padding(horizontal = 14.dp).semantics { heading() })
-                Text(message, style = TrekType.subheadline.copy(lineHeight = 20.sp), color = c.sectionName, modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 8.dp))
+                if (message != null) Text(message, style = TrekType.subheadline.copy(lineHeight = 20.sp), color = c.sectionName, modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 8.dp))
+                field()
             }
             Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Choice("Cancel", c.label, Modifier.weight(1f).testTag("alert-cancel"), onDismiss)
