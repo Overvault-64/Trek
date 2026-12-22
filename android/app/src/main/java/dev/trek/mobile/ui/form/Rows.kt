@@ -153,7 +153,7 @@ fun Checkmark(label: String?, tint: Color, size: Dp = 18.dp) = Icon(painterResou
 fun RowsScope.link(title: String, subtitle: String? = null, icon: Int? = null, key: Any? = null, tag: String? = null, value: String? = null, onClick: () -> Unit) =
     row(key, if (icon != null) AfterTile else 16.dp, onClick, tag = tag, closesAtText = true) {
         SettingsLabel(title, subtitle, icon, ink = if (value != null) Trek.colors.label else null)
-        value?.let { Text(it, style = TrekType.body, color = Trek.colors.muted, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
+        value?.let { Text(it, style = TrekType.body, color = Trek.colors.sectionName, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
         Chevron()
     }
 
@@ -268,7 +268,7 @@ fun FormField(
         keyboardActions = KeyboardActions(onDone = onDone?.let { done -> { done() } }),
         decorationBox = { inner ->
             Box(Modifier.fillMaxWidth()) {
-                if (value.isEmpty()) Text(label, style = style, color = c.placeholder, modifier = Modifier.clearAndSetSemantics {})
+                if (value.isEmpty()) Text(label, style = style, color = c.placeholder, maxLines = if (maxLines == 1) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
                 inner()
             }
         },
@@ -291,7 +291,7 @@ fun <T> RowsScope.picker(
     RowBody({ open = true }, enabled, tag, RowInsets) {
         SettingsLabel(title, subtitle, icon, enabled = enabled, ink = if (icon == null) c.label else null)
         Box(Modifier.padding(start = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     options.firstOrNull { it.first == selected }?.second.orEmpty(), style = TrekType.body, color = c.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,

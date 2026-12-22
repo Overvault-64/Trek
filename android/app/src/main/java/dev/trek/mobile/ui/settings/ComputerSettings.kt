@@ -63,14 +63,14 @@ fun ComputerSettingsPage(model: AppModel, nav: Nav, hostId: String) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var failure by remember(hostId) { mutableStateOf<String?>(null) }
-    if (host == null) return FormPage("Trek settings", nav::pop) {}
+    if (host == null) return FormPage("Trek settings", nav::pop, inset = true) {}
     suspend fun load() {
         failure = null
         try { model.askSettings(hostId) } catch (e: RequestFailed) { failure = e.message }
     }
     WhileShown(hostId, host.connected) { if (host.connected) load() }
     // Named as the machine's row names it: a PC has these too.
-    FormPage("Trek settings", nav::pop, subtitle = host.name, large = true) {
+    FormPage("Trek settings", nav::pop, inset = true, subtitle = host.name, large = true) {
         val s = host.settings
             ?: return@FormPage section { machineAsk(host, "Asking your Mac…", failure) { scope.launch { load() } } }
         settings(
@@ -170,7 +170,7 @@ private fun <T> List<Pair<T, String>>.orHaving(value: T, words: String) = if (an
 @Composable
 fun HandHoldingPage(model: AppModel, nav: Nav, hostId: String) {
     val s = hostOf(model, hostId)?.settings
-    FormPage("Hand-holding", nav::pop) {
+    FormPage("Hand-holding", nav::pop, inset = true) {
         if (s == null) return@FormPage
         section(footer = "Change it for any thread from its settings bar.") {
             Access.entries.filter { it != Access.Full || s.full_access == true || s.access == Access.Full }.forEach { a ->
