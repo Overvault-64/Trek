@@ -1,6 +1,10 @@
 //! Geometry for the visualizations, kept apart from drawing so it can be tested: "nice" axis
 //! scales, squarified treemaps, layered flow diagrams and timeline lanes.
 
+/// Under it a number is drawn as zero: a tick's step, or one over the range, would be too small or
+/// too large to hold.
+const LEAST: f64 = 1e-290;
+
 /// A linear axis rounded out to "nice" 1-2-5 steps.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scale {
@@ -14,10 +18,11 @@ impl Scale {
     /// axis: around zero when it is zero, else from zero to it.
     pub fn nice(min: f64, max: f64, target: usize) -> Scale {
         let (mut min, mut max) = (min.min(max), max.max(min));
-        if (max - min).abs() < f64::EPSILON {
-            if max == 0.0 {
-                max = 1.0;
-            } else if max > 0.0 {
+        let most = min.abs().max(max.abs());
+        if most < LEAST {
+            (min, max) = (0.0, 1.0);
+        } else if max - min <= most * 1e-14 {
+            if max > 0.0 {
                 min = 0.0;
             } else {
                 max = 0.0;
@@ -40,8 +45,11 @@ impl Scale {
 
     /// Where `value` falls on the axis, 0 at `lo` to 1 at `hi`.
     pub fn frac(&self, value: f64) -> f32 {
-        let span = (self.hi - self.lo).max(f64::EPSILON);
-        ((value - self.lo) / span) as f32
+        if self.hi > self.lo {
+            ((value - self.lo) / (self.hi - self.lo)) as f32
+        } else {
+            0.0
+        }
     }
 }
 
@@ -82,10 +90,10 @@ pub fn squarify(weights: &[f64], bounds: Rect) -> Vec<Rect> {
     if total <= 0.0 || bounds.w <= 0.0 || bounds.h <= 0.0 {
         return out;
     }
-    let scale = (bounds.w * bounds.h) as f64 / total;
+    let whole = (bounds.w * bounds.h) as f64;
     let mut order: Vec<usize> = (0..weights.len()).filter(|i| weights[*i] > 0.0).collect();
     order.sort_by(|a, b| weights[*b].total_cmp(&weights[*a]));
-    let area = |i: usize| (weights[i] * scale) as f32;
+    let area = |i: usize| (weights[i] / total * whole) as f32;
     // The worst aspect ratio in a row of `sum` total area along a side of `side`.
     let worst = |row: &[usize], side: f32| -> f32 {
         let sum: f32 = row.iter().map(|i| area(*i)).sum();
@@ -567,6 +575,30 @@ mod tests {
         assert_eq!(Scale::nice(0.0, 0.0, 4).hi, 1.0);
         assert_eq!(Scale::nice(5.0, 5.0, 4).lo, 0.0);
         assert_eq!(Scale::nice(-5.0, -5.0, 4).hi, 0.0);
+        // The smallest numbers there are, alone and beside large ones.
+        for values in [
+            [1e-300, 2e-300],
+            [5e-324, 5e-324],
+            [1e-323, 2e-323],
+            [1e-300, 1e15],
+            [-5e-324, -2e-323],
+            [-1e-300, 1e-300],
+            [-1e15, -1e-300],
+            [100.0, 100.00000000000003],
+        ] {
+            for target in [1, 3, 4, 6] {
+                let s = Scale::nice(values[0], values[1], target);
+                let ticks = s.ticks();
+                assert!(s.step > 0.0 && s.hi > s.lo, "{values:?}: {s:?}");
+                assert!((2..=12).contains(&ticks.len()), "{values:?}: {ticks:?}");
+                assert!(ticks.iter().all(|t| t.is_finite()), "{values:?}");
+                for v in values {
+                    assert!((-1e-6..=1.0 + 1e-6).contains(&s.frac(v)), "{v}: {s:?}");
+                }
+            }
+        }
+        let small = Scale::nice(0.0, 2e-200, 3);
+        assert!(small.frac(2e-200) > 0.6 && small.frac(1e-200) > 0.3);
         // Ticks don't drift into -0 or 0.30000000000000004.
         assert!(
             Scale::nice(0.0, 0.9, 3)
@@ -611,6 +643,11 @@ mod tests {
             }
         }
         assert_eq!(squarify(&[1.0], bounds), vec![bounds]);
+        let tiny = squarify(&[2e-323, 1e-323], bounds);
+        assert!(
+            (tiny[0].w * tiny[0].h - 16.0).abs() < 1e-3,
+            "their shares are the same: {tiny:?}"
+        );
     }
 
     #[test]

@@ -71,7 +71,7 @@ nonisolated enum VizFormat {
 
     /// A share of a whole: "25.4%".
     static func share(_ part: Double, of total: Double, decimals: Int = 1) -> String {
-        String(format: "%.\(decimals)f%%", part / total * 100)
+        String(format: "%.\(decimals)f%%", total > 0 ? part / total * 100 : 0)
     }
 }
 
@@ -219,27 +219,34 @@ nonisolated struct VizScale: Equatable {
     var hi: Double
     var step: Double
 
+    /// Under it a number is drawn as zero: a tick's step, or one over the range, would be too small
+    /// or too large to hold.
+    static let least = 1e-290
+
     /// `min...max` widened to whole steps of about `target` ticks. A flat range still gets an
     /// axis: around zero when it is zero, else from zero to it.
     static func nice(_ a: Double, _ b: Double, target: Int) -> VizScale {
         var (lo, hi) = (min(a, b), max(a, b))
-        if abs(hi - lo) < .ulpOfOne {
-            if hi == 0 { hi = 1 } else if hi > 0 { lo = 0 } else { hi = 0 }
+        let most = max(abs(lo), abs(hi))
+        if most < least {
+            (lo, hi) = (0, 1)
+        } else if hi - lo <= most * 1e-14 {
+            if hi > 0 { lo = 0 } else { hi = 0 }
         }
         let step = niceRound((hi - lo) / Double(max(target, 1)))
         return VizScale(lo: (lo / step).rounded(.down) * step, hi: (hi / step).rounded(.up) * step, step: step)
     }
 
     var ticks: [Double] {
-        let n = Int(((hi - lo) / step).rounded())
-        return (0...min(n, 64)).map { i in
+        let n = ((hi - lo) / step).rounded()
+        return (0...(n > 0 ? Int(min(n, 64)) : 0)).map { i in
             let v = lo + Double(i) * step
             return abs(v) < step * 1e-9 ? 0 : v
         }
     }
 
     /// Where `value` falls on the axis, 0 at `lo` to 1 at `hi`.
-    func frac(_ value: Double) -> Double { (value - lo) / max(hi - lo, .ulpOfOne) }
+    func frac(_ value: Double) -> Double { hi > lo ? (value - lo) / (hi - lo) : 0 }
 
     private static func niceRound(_ raw: Double) -> Double {
         guard raw.isFinite, raw > 0 else { return 1 }
@@ -256,9 +263,9 @@ nonisolated enum VizLayout {
         var out = Array(repeating: CGRect.zero, count: weights.count)
         let total = weights.filter { $0 > 0 }.reduce(0, +)
         guard total > 0, bounds.width > 0, bounds.height > 0 else { return out }
-        let scale = Double(bounds.width * bounds.height) / total
+        let whole = Double(bounds.width * bounds.height)
         let order = weights.indices.filter { weights[$0] > 0 }.sorted { weights[$0] != weights[$1] ? weights[$0] > weights[$1] : $0 < $1 }
-        let area = { (i: Int) in CGFloat(weights[i] * scale) }
+        let area = { (i: Int) in CGFloat(weights[i] / total * whole) }
         func worst(_ row: [Int], _ side: CGFloat) -> CGFloat {
             let sum = row.reduce(0) { $0 + area($1) }
             let lo = row.map(area).min() ?? 0, hi = row.map(area).max() ?? 0
