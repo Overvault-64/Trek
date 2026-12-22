@@ -119,7 +119,7 @@ fun ConnectionsPage(model: AppModel, nav: Nav, hostId: String) {
                             RowBody({ nav.push(place(Places.CONNECTION, hostId, r.name)) }, true, "server-${r.name}", RowInsets) {
                                 IntegrationLogo(model, hostId, r.logo, r.entry, r.title, modifier = Modifier.alpha(if (r.on) 1f else 0.5f))
                                 Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     val c = Trek.colors
                                     Text(r.title, style = TrekType.body, color = c.text)
                                     // Where it is, for one added by its address: the catalog's own go by their name.
