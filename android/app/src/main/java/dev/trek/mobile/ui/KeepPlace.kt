@@ -6,12 +6,15 @@ import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 
 /** A row in view: its key, and how far down the list's view it starts. */
 internal data class PlacedRow(val key: String, val offset: Int)
@@ -55,6 +58,11 @@ private fun KeepPlace(list: LazyListState, content: LazyListScope.() -> Unit) {
         ),
     ) { arrayOf(emptyList<PlacedRow>()) }
     val before = remember(list) { arrayOfNulls<List<String>>(1) }
+    // Once the reader scrolls, where the list was left is over.
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.first { it }
+        left[0] = emptyList()
+    }
     SideEffect {
         val had = before[0]
         before[0] = keys
