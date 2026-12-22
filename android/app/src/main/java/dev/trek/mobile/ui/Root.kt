@@ -30,7 +30,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.ThreadSections
-import dev.trek.mobile.proto.RunState
 
 /**
  * The app's screens: a stack over the five tabs, as on the iPhone. A screen that isn't one of
@@ -117,7 +116,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         } else {
             val waiting = remember(ui.threads) { ThreadSections.of(ui.threads).needsYou }
             val needsYou = waiting.size
-            val working = remember(ui.threads) { ui.threads.count { it.thread.runState == RunState.WORKING } }
+            val working = remember(ui.threads) { ui.threads.count { it.thread.atWork } }
             Box(Modifier.fillMaxSize()) {
                 tabStates.SaveableStateProvider(tab.name) {
                     when (tab) {
