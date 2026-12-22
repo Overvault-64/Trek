@@ -1376,7 +1376,7 @@ impl UsageLedger {
         Self::prune(dir);
         let v: Value =
             serde_json::from_str(&std::fs::read_to_string(Self::path(dir, session)).ok()?).ok()?;
-        let n = |m: &Value, k: &str| m[k].as_u64().unwrap_or(0);
+        let n = |m: &Value, k: &str| TokenUsage::count(&m[k]).unwrap_or(0);
         Some(
             v.as_object()?
                 .iter()
@@ -1435,7 +1435,7 @@ fn windows_used(info: &Value) -> Vec<AgentEvent> {
         Some(AgentEvent::LimitUsed {
             scope: crate::limits::claude_scope(kind),
             percent,
-            resets_at: w["resetsAt"].as_i64().map(|s| s * 1000),
+            resets_at: w["resetsAt"].as_i64().map(trek_core::types::ms_of_secs),
         })
     };
     match info["unifiedWindows"].as_object() {
@@ -1624,7 +1624,7 @@ impl Turns {
     /// messages end, sub-agents' as they come (their streams don't).
     fn spent_so_far(&mut self, v: &Value) -> Option<AgentEvent> {
         let tokens = |u: &Value| {
-            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+            let n = |k: &str| TokenUsage::count(&u[k]).unwrap_or(0);
             TokenUsage {
                 input: n("input_tokens"),
                 output: n("output_tokens"),
@@ -1650,7 +1650,8 @@ impl Turns {
                     }
                     "message_delta" => {
                         let (id, model, mut used) = self.streaming.clone()?;
-                        used.output = e["usage"]["output_tokens"].as_u64().unwrap_or(used.output);
+                        used.output =
+                            TokenUsage::count(&e["usage"]["output_tokens"]).unwrap_or(used.output);
                         (id, model, used)
                     }
                     _ => return None,
@@ -1733,7 +1734,7 @@ impl Turns {
             let rejected = info["status"] == "rejected" && info["isUsingOverage"] != true;
             self.rejected = rejected.then(|| {
                 (
-                    info["resetsAt"].as_i64().map(|s| s * 1000),
+                    info["resetsAt"].as_i64().map(trek_core::types::ms_of_secs),
                     crate::limits::claude_scope(info["rateLimitType"].as_str().unwrap_or_default()),
                 )
             });
@@ -1970,7 +1971,7 @@ impl Turns {
     /// `usage` (its main model), priced here.
     fn usage(&mut self, v: &Value) -> Vec<AgentEvent> {
         let u = &v["usage"];
-        let n = |k: &str| u[k].as_u64().unwrap_or(0);
+        let n = |k: &str| TokenUsage::count(&u[k]).unwrap_or(0);
         let own = TokenUsage {
             input: n("input_tokens"),
             output: n("output_tokens"),
@@ -1978,9 +1979,8 @@ impl Turns {
             cache_write: n("cache_creation_input_tokens"),
         };
         // Claude Code writes the prompt cache for an hour on subscriptions; `cache_creation` says.
-        let own_1h = u["cache_creation"]["ephemeral_1h_input_tokens"]
-            .as_u64()
-            .unwrap_or(0);
+        let own_1h =
+            TokenUsage::count(&u["cache_creation"]["ephemeral_1h_input_tokens"]).unwrap_or(0);
         let fast = u["speed"] == "fast" || v["fast_mode_state"] == "on";
         let priced = |model: Option<&str>, tokens: &TokenUsage, long_writes: u64| {
             model.and_then(|m| {
@@ -2008,7 +2008,7 @@ impl Turns {
         let totals: Vec<(&String, TokenUsage, Option<f64>)> = models
             .iter()
             .map(|(model, u)| {
-                let n = |k: &str| u[k].as_u64().unwrap_or(0);
+                let n = |k: &str| TokenUsage::count(&u[k]).unwrap_or(0);
                 (
                     model,
                     TokenUsage {
@@ -2606,8 +2606,10 @@ pub(crate) fn account_billing(account: &Value) -> Option<Billing> {
 /// `maxTokens` is the window it works in: its auto-compact window where that's the smaller.
 fn context_events(r: &Value) -> Vec<AgentEvent> {
     let body = &r["response"];
-    let (Some(used), Some(window)) = (body["totalTokens"].as_u64(), body["maxTokens"].as_u64())
-    else {
+    let (Some(used), Some(window)) = (
+        TokenUsage::count(&body["totalTokens"]),
+        TokenUsage::count(&body["maxTokens"]),
+    ) else {
         return vec![];
     };
     if r["subtype"] != "success" {

@@ -225,7 +225,7 @@ impl Provider for Responses {
                         text: output_text(&v),
                         at: v["created_at"]
                             .as_i64()
-                            .map(|s| s * 1000)
+                            .map(crate::types::ms_of_secs)
                             .unwrap_or(now)
                             .max(now),
                         attachments: vec![],

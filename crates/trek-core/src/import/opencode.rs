@@ -490,7 +490,7 @@ fn usage_conn(
                 .or(m["time"]["created"].as_i64())
                 .filter(|at| (from..to).contains(at))?;
             let t = &m["tokens"];
-            let n = |v: &Value| v.as_u64().unwrap_or(0);
+            let n = |v: &Value| TokenUsage::count(v).unwrap_or(0);
             // Reasoning is output the model wrote, billed as output.
             let tokens = TokenUsage {
                 input: n(&t["input"]),

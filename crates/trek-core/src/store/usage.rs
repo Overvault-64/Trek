@@ -5,7 +5,7 @@
 use super::unread::DATA;
 use super::{Store, Thread, whole};
 use crate::pricing::Spend;
-use crate::types::{AgentId, TokenUsage, UsageCost};
+use crate::types::{AgentId, MOST_USD, TokenUsage, UsageCost};
 use anyhow::Result;
 use rusqlite::{OptionalExtension as _, params};
 use std::collections::{HashMap, HashSet};
@@ -131,20 +131,28 @@ impl UsageRow {
 const ROW_COLS: &str =
     "thread_id, at, agent, model, input, output, cache_read, cache_write, cost_usd, cost_reported";
 
+/// One turn's row, within what a turn can have used, whatever was saved: the totals are made of these.
 fn row(r: &rusqlite::Row) -> rusqlite::Result<UsageRow> {
+    row_upto(r, TokenUsage::MOST, MOST_USD)
+}
+
+/// A row of the same columns with at most these numbers in it. Sums have no such limit.
+fn row_upto(r: &rusqlite::Row, most: u64, most_usd: f64) -> rusqlite::Result<UsageRow> {
+    let count =
+        |i: usize| -> rusqlite::Result<u64> { Ok((r.get::<_, i64>(i)?.max(0) as u64).min(most)) };
     Ok(UsageRow {
         thread_id: r.get(0)?,
         at: r.get(1)?,
         agent: AgentId::from_key(&r.get::<_, String>(2)?),
         model: r.get(3)?,
         tokens: TokenUsage {
-            input: r.get::<_, i64>(4)?.max(0) as u64,
-            output: r.get::<_, i64>(5)?.max(0) as u64,
-            cache_read: r.get::<_, i64>(6)?.max(0) as u64,
-            cache_write: r.get::<_, i64>(7)?.max(0) as u64,
+            input: count(4)?,
+            output: count(5)?,
+            cache_read: count(6)?,
+            cache_write: count(7)?,
         },
         cost: r.get::<_, Option<f64>>(8)?.map(|usd| UsageCost {
-            usd,
+            usd: usd.clamp(0., most_usd),
             reported: r.get::<_, bool>(9).unwrap_or(false),
         }),
     })
@@ -188,7 +196,8 @@ pub struct Wait {
 
 impl Wait {
     pub fn waited_ms(&self) -> i64 {
-        (self.answered_at - self.asked_at).max(0)
+        // At most a thousand years, whatever was saved: these are added up.
+        (self.answered_at.saturating_sub(self.asked_at)).clamp(0, 31_557_600_000_000)
     }
 }
 
@@ -774,10 +783,10 @@ impl Store {
                  FROM token_usage WHERE at >= ?1 AND typeof(at) = 'integer'
                    AND (cost_usd IS NULL OR cost_usd BETWEEN 0 AND 1000000000)
                    AND MIN(input, output, cache_read, cache_write) >= 0
-                   AND MAX(input, output, cache_read, cache_write) < 1000000000000000
+                   AND MAX(input, output, cache_read, cache_write) <= 1000000000000
                  GROUP BY agent, model, cost_usd IS NULL, cost_reported",
             )?;
-            let rows = st.query_map([from], row)?;
+            let rows = st.query_map([from], |r| row_upto(r, u64::MAX, f64::MAX))?;
             whole(rows, USAGE)
         })
     }
@@ -1020,6 +1029,43 @@ mod tests {
         // A deleted thread's usage goes with it.
         s.delete_thread(&t.id).unwrap();
         assert!(s.usage_between(0, 10_000).unwrap().is_empty());
+    }
+
+    /// Only a single turn's numbers have a limit, not what many of them come to.
+    #[test]
+    fn a_sum_may_be_more_than_any_turn_can_use() {
+        let s = Store::in_memory().unwrap();
+        let access = HandHolding::Auto;
+        let t = s
+            .create_thread(None, AgentId::ClaudeCode, None, Effort::High, access)
+            .unwrap();
+        let most = TokenUsage {
+            input: 1,
+            cache_read: TokenUsage::MOST,
+            ..Default::default()
+        };
+        for at in 1..=3 {
+            let cost = Some(UsageCost::reported(MOST_USD));
+            s.record_usage(&t.id, at, &AgentId::ClaudeCode, None, &most, cost)
+                .unwrap();
+        }
+        let sums = s.usage_since_by_agent(0).unwrap();
+        assert_eq!(sums.len(), 1);
+        assert_eq!(sums[0].tokens.cache_read, 3 * TokenUsage::MOST);
+        assert_eq!(sums[0].tokens.input, 3);
+        assert_eq!(
+            sums[0].cost,
+            Some(UsageCost {
+                usd: 3. * MOST_USD,
+                reported: true
+            })
+        );
+        // As it is where each turn is read by itself.
+        let mut all = TokenUsage::default();
+        for r in s.usage_between(0, 10).unwrap() {
+            all.add(&r.tokens);
+        }
+        assert_eq!(all, sums[0].tokens);
     }
 
     #[test]

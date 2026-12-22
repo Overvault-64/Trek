@@ -635,7 +635,7 @@ pub(super) fn usage_in(path: &Path, from: i64, to: i64) -> Vec<UsageEntry> {
             };
             let m = &v["message"];
             let u = &m["usage"];
-            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+            let n = |k: &str| TokenUsage::count(&u[k]).unwrap_or(0);
             let tokens = TokenUsage {
                 input: n("input_tokens"),
                 output: n("output_tokens"),
@@ -650,9 +650,8 @@ pub(super) fn usage_in(path: &Path, from: i64, to: i64) -> Vec<UsageEntry> {
             if tokens.is_empty() {
                 continue;
             }
-            let long_writes = u["cache_creation"]["ephemeral_1h_input_tokens"]
-                .as_u64()
-                .unwrap_or(0);
+            let long_writes =
+                TokenUsage::count(&u["cache_creation"]["ephemeral_1h_input_tokens"]).unwrap_or(0);
             let cost = model.as_deref().and_then(|model| {
                 crate::pricing::request_at(
                     model,
