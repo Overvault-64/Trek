@@ -25,14 +25,36 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
+/** What the demo's computer has on it: its threads as they are, all of them settled, or none (`-TrekDemoEmpty` on the iPhone). */
+enum class DemoStage {
+    BUSY, QUIET, EMPTY;
+
+    internal fun set(data: DemoData) = when (this) {
+        BUSY -> Unit
+        QUIET -> data.threads.replaceAll {
+            it.copy(
+                section = "settled", run_state = "idle", needs = null, needs_thread = null, unseen = false, pinned = false, activity = null,
+                working_since = null, sub_agents = null, background = null, background_tasks = null, busy_in_background = false,
+            )
+        }
+        EMPTY -> data.threads.clear()
+    }
+}
+
 /**
  * The demo's pretend computer, answering as Trek on a computer does: its threads, transcripts and
  * requests, a turn that runs when a message is sent, and answers that carry a thread on. Nothing
  * leaves the phone.
  */
-class DemoHost(private val scope: CoroutineScope, private val listener: TrekConnection.Listener) : HostLink {
+class DemoHost(
+    private val scope: CoroutineScope,
+    private val listener: TrekConnection.Listener,
+    private val id: String = ID,
+    private val name: String = NAME,
+    stage: DemoStage = DemoStage.BUSY,
+) : HostLink {
     private val lock = Any()
-    private var data = DemoData(System.currentTimeMillis())
+    private var data = DemoData(System.currentTimeMillis()).also(stage::set)
     private var reads = DemoReads(data)
     private var subAgents = DemoSubAgents(data.now)
     private val study = DemoStudy(data)
@@ -53,7 +75,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             listener.onState(ConnectionState.Searching("Connecting…"))
             delay(150)
             listener.onState(ConnectionState.Connected(ADDRESS))
-            listener.onWelcome(HostInfo(ID, data.host, "0.4.82"), ADDRESS, emptyList(), FEATURES)
+            listener.onWelcome(HostInfo(id, name, "0.4.82"), ADDRESS, emptyList(), FEATURES)
             synchronized(lock) {
                 // Sub-agents' threads aren't listed: they come as unlisted rows, as a computer sends them.
                 val (unlisted, listed) = data.threads.partition { it.parent_id != null }
@@ -89,7 +111,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         // A computer takes a moment: so does this one. A piece of a file takes longer, as over Wi-Fi.
         delay(if (message is ClientMessage.UploadPart) 370 else 120)
         return synchronized(lock) {
-            if (!started) throw RequestFailed("$NAME isn't connected.")
+            if (!started) throw RequestFailed("$name isn't connected.")
             answer(message)
         }
     }
@@ -167,7 +189,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         }
         is ClientMessage.SetPrefs -> {
             val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
-            if (m.access == "full-access") throw RequestFailed("Full access is locked on $NAME.", "bad_request")
+            if (m.access == "full-access") throw RequestFailed("Full access is locked on $name.", "bad_request")
             val agent = data.agents.firstOrNull { it.key == (m.agent ?: t.agent.key) }
             val model = agent?.models?.firstOrNull { it.id == m.model }
             update(t.id) {
@@ -436,6 +458,10 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
+
+        /** A second demo computer, on Windows, with the same threads (`-TrekDemoPC` on the iPhone). */
+        const val PC = "demo-pc"
+        const val PC_NAME = "Studio PC"
         val FEATURES = listOf(
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
             "card_actions", "uploads", "attachment", "basecamp_v2", "use_reset",
