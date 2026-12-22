@@ -42,14 +42,15 @@ fn is_zero(n: &u32) -> bool {
 }
 
 impl AgentFrom {
-    /// How the thread it sends to names it: "Fix the parser on Studio PC".
+    /// How the thread it sends to names it: "“Fix the parser” on Studio PC", the title quoted so
+    /// it reads apart from the computer's name.
     pub fn label(&self) -> String {
         let title = self.title.replace(['\n', '\r'], " ");
         match (title.trim(), self.computer.trim()) {
             ("", "") => "an agent on another computer".to_string(),
             ("", computer) => format!("an agent on {computer}"),
-            (title, "") => title.to_string(),
-            (title, computer) => format!("{title} on {computer}"),
+            (title, "") => format!("“{title}”"),
+            (title, computer) => format!("“{title}” on {computer}"),
         }
     }
 }

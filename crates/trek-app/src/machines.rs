@@ -1104,8 +1104,19 @@ pub fn map_items_with(items: &[tr::Item], sent: &[files::SentCopy]) -> Mapped {
             tr::ItemBody::Handoff { from, to, .. } => Item::Notice {
                 text: format!("Handed over from {from} to {to}"),
             },
-            tr::ItemBody::ThreadLink { link, title, .. } => Item::Notice {
-                text: format!("{} “{title}”", link.label()),
+            tr::ItemBody::ThreadLink {
+                link,
+                title,
+                thread_id,
+                ..
+            } => Item::Notice {
+                // A row for an agent on another computer quotes its title already: "“Ship it” on
+                // Studio PC".
+                text: if crate::workspace::sent_from_another_computer(thread_id) {
+                    format!("{} {title}", link.label())
+                } else {
+                    format!("{} “{title}”", link.label())
+                },
             },
             tr::ItemBody::Changes { .. } => continue,
             // Another machine's card stays its own: its buttons and its `gh` run there.

@@ -3835,7 +3835,7 @@ fn agent_threads_start_on_a_paired_machine_and_are_followed_from_here() {
                     .map(|_| detail.clone()),
                 _ => None,
             });
-            let from = format!("{} on ", ws.thread(&caller).unwrap().title);
+            let from = format!("“{}” on ", ws.thread(&caller).unwrap().title);
             assert!(
                 by.as_deref().is_some_and(|by| by.starts_with(&from)),
                 "{by:?}"
@@ -4351,7 +4351,7 @@ fn a_thread_another_computers_agent_starts_here_waits_for_the_users_yes_and_keep
                 })
                 .collect()
         });
-        assert_eq!(shown, ["Started by Ship the infra on Studio PC", prompt]);
+        assert_eq!(shown, ["Started by “Ship the infra” on Studio PC", prompt]);
 
         // What its agent starts here holds to them too, one level further down the chain.
         let child = agent_call(

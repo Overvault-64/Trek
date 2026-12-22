@@ -1290,7 +1290,7 @@ permission rules that ask or refuse (`{"kind","pattern","action"}` as Settings �
 them, `kind` `command`, `edit`, `fetch` or `tool`, `action` `ask` or `deny`; left out when there are
 none). They hold for the thread besides this Mac's own, and for whatever it starts, hands off to or
 asks of sub-agents, so a command refused there is refused here too. The thread starts as one of
-this Mac's own agents starts one, its first message under a "Started by <title> on <computer>" row,
+this Mac's own agents starts one, its first message under a "Started by “<title>” on <computer>" row,
 kept from Muse; answered with `ack` and its `thread_id`. Refused (`conflict`, saying where to turn
 it on) unless the person here turned on "Agents may start threads here" (Settings › Phone &
 Machines, off until they do) and this Mac's agents have Trek's thread tools (Settings › Tools);

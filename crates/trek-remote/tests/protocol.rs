@@ -2740,7 +2740,10 @@ fn agent_threads_as_mobile_md_shows_them() {
     assert_eq!(req.thread.project_id, "p");
     assert_eq!(req.thread.access, Some(Access::Auto));
     assert_eq!(req.title.as_deref(), Some("Windows build"));
-    assert_eq!(req.from.label(), "Ship the installer on Sam's MacBook Pro");
+    assert_eq!(
+        req.from.label(),
+        "“Ship the installer” on Sam's MacBook Pro"
+    );
     assert_eq!(req.from.depth, 1);
     assert_eq!(
         req.rules,
