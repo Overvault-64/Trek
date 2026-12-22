@@ -162,7 +162,7 @@ private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, inView: 
     val under by remember { derivedStateOf { scroll.value > 0 } }
     val small by remember { derivedStateOf { scroll.value > with(density) { 36.dp.toPx() } } }
     val top = if (sheet) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (sheet) 24.dp else TabBarRoom + NewThreadRoom + 32.dp
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (sheet) 24.dp else TabBarRoom + NewThreadRoom + BottomFadeLift + BottomFadeHeight
     var pulled by rememberPulled(now.loading)
     val pull = rememberPullToRefreshState()
     val asking = now.asking && providers.isNotEmpty()
