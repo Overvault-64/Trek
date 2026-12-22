@@ -137,7 +137,7 @@ struct PaywallView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .contentCard(radius: 22)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("plus-status")
     }
@@ -178,7 +178,7 @@ struct PaywallView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentCard(radius: 24)
     }
 
     private var planFirst: Bool {
@@ -212,7 +212,7 @@ struct PaywallView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentCard(radius: 24)
     }
 
     /// The features listed, in order: only what the phone has now (widgets and pets aren't on
@@ -232,7 +232,7 @@ struct PaywallView: View {
                             .foregroundStyle(Trek.muted)
                             .multilineTextAlignment(.center)
                         Button("Try again") { Task { await store.loadProducts() } }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.content)
                     }
                     .padding(16)
                 }
@@ -272,7 +272,7 @@ struct PaywallView: View {
                 .foregroundStyle(Trek.onEmber)
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.contentProminent)
             .tint(Trek.ember)
             .controlSize(.extraLarge)
             .disabled(store.busy)
@@ -314,7 +314,7 @@ struct PaywallView: View {
                 }
                 .accessibilityIdentifier("plus-manage")
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.content)
             .font(.ui(.footnote).weight(.semibold))
             .disabled(store.busy)
             if entitlements.mayRedeem {
@@ -476,13 +476,13 @@ private struct PlusPlanCard: View {
             }
             .padding(16)
             .contentShape(Rectangle())
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(Trek.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(selected ? Trek.ember : Trek.foreground.opacity(0.08), lineWidth: selected ? 2 : 1)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.press)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("plus-plan-\(plan == .annual ? "annual" : plan == .monthly ? "monthly" : "lifetime")")

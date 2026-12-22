@@ -244,7 +244,7 @@ struct ThreadsView: View {
                 Text("Nothing matches the project or machine you picked.")
             } actions: {
                 Button("Show every thread") { projectFilter = nil; pickedMachine = nil }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
             }
             .listRowBackground(yieldedGround)
             .listRowSeparator(.hidden)
@@ -681,7 +681,7 @@ struct NoThreadPicked: View {
             Text(summary)
         } actions: {
             Button("New thread", systemImage: "plus", action: start)
-                .buttonStyle(.glass)
+                .buttonStyle(.content)
         }
         .background(ColumnGround())
         .clearsColumn()
@@ -1258,6 +1258,8 @@ struct ConnectionBanner: View {
     var opensSettings = false
     /// The Mac answered, and won't let this iPhone in until its owner says so there.
     var notLetIn = false
+    /// Under a thread's title, over its conversation: glass. In a list it's one of its cards.
+    var floats = false
     @Environment(\.openURL) private var openURL
 
     private var waiting: Bool { if case .offline = state { true } else { false } }
@@ -1289,22 +1291,29 @@ struct ConnectionBanner: View {
             if refused, let pairAgain {
                 Button("Pair again", action: pairAgain)
                     .font(.ui(.subheadline).weight(.semibold))
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
             } else if waiting, opensSettings, let url = URL(string: UIApplication.openSettingsURLString) {
                 Button("Open Settings") { openURL(url) }
                     .font(.ui(.subheadline).weight(.semibold))
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
             } else if waiting, let retry {
                 Button("Try now", action: retry)
                     .font(.ui(.subheadline).weight(.semibold))
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
             }
         }
         .padding(12)
         .contentShape(Rectangle())
         .onTapGesture { if waiting { retry?() } }
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Trek.corner(16), style: .continuous))
+        .modifier(BannerGround(floats: floats))
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct BannerGround: ViewModifier {
+    var floats: Bool
+    func body(content: Content) -> some View {
+        if floats { content.glassPanel() } else { content.contentCard() }
     }
 }
 
@@ -1335,7 +1344,7 @@ struct IdentityChangedCard: View {
             Button(action: pairAgain) {
                 Text("Pair again").fontWeight(.semibold).foregroundStyle(Trek.background).frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.contentProminent)
             .tint(Trek.foreground)
             .controlSize(.large)
             .padding(.top, 2)
@@ -1554,7 +1563,7 @@ private struct FirstLaunchEmpty: View {
                     .foregroundStyle(Trek.background)
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.contentProminent)
             .tint(Trek.foreground)
             .controlSize(.extraLarge)
             .padding(.top, 10)
@@ -1563,7 +1572,7 @@ private struct FirstLaunchEmpty: View {
             } label: {
                 Text("Set up this \(ThisDevice.noun)").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.content)
             .controlSize(.extraLarge)
             .accessibilityIdentifier("set-up-this-device")
             Button {
@@ -1571,7 +1580,7 @@ private struct FirstLaunchEmpty: View {
             } label: {
                 Text("Explore the demo").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.content)
             .controlSize(.extraLarge)
         }
         .frame(maxWidth: 420)

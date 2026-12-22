@@ -204,7 +204,8 @@ struct NewThreadSheet: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !photos.isEmpty || !files.isEmpty { AttachmentStrip(photos: $photos, files: $files, locked: uploading) }
-            TextField(study?.placeholder ?? (typeSize.isAccessibilitySize ? "The task" : "Describe the task"), text: $text, axis: .vertical)
+            TextField(text: $text, prompt: .hint(study?.placeholder ?? (typeSize.isAccessibilitySize ? "The task" : "Describe the task")),
+                      axis: .vertical) { Text("Describe the task") }
                 .lineLimit(2...8)
                 .font(.ui(size: 17, relativeTo: .body))
                 .focused($focused)
@@ -258,7 +259,8 @@ struct NewThreadSheet: View {
             }
         }
         .padding(12)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        // 30: Start (18 round, 12 in) shares the corner's centre.
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Trek.corner(30), style: .continuous))
     }
 
     /// Photos, and (from a Mac that takes them) videos and files.

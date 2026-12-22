@@ -235,7 +235,7 @@ private struct SideChatDraft: View {
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .background(Trek.background)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .glassFoot {
             Composer(text: $c.draft, mode: .constant(.steer), photos: $c.photos, files: .constant([]),
                      placeholder: "Ask \(thread?.agent.name ?? "the agent")", working: false, uploads: false, uploading: starting,
                      focusRequest: composer.focusRequest, echoDropped: composer.echoDropped, send: send, stop: {})

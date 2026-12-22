@@ -41,7 +41,7 @@ struct ServerAskCard: View {
                 BesideOrOver(overAlignment: .center, spacing: 10) {
                     cancel
                     Button { send(given) } label: { PrimaryLabel(title: form.fields.isEmpty ? "Continue" : "Answer") }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.contentProminent)
                         .tint(Trek.ember)
                         .controlSize(.large)
                         .disabled(off || !form.complete(given))
@@ -137,7 +137,7 @@ struct ServerAskCard: View {
 
     private func primary(_ field: ServerField, _ choice: ServerChoice) -> some View {
         Button { pick(field, choice) } label: { PrimaryLabel(title: choice.title) }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.contentProminent)
             .tint(Trek.ember)
             .controlSize(.large)
             .disabled(off)
@@ -147,14 +147,14 @@ struct ServerAskCard: View {
         Button { pick(field, choice) } label: {
             Text(verbatim: choice.title).multilineTextAlignment(.center).frame(maxWidth: .infinity)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.content)
         .controlSize(.large)
         .disabled(off || (choice.lasting && !ask.lasting))
     }
 
     private var cancel: some View {
         Button { send(nil) } label: { Text("Cancel").frame(maxWidth: .infinity) }
-            .buttonStyle(.glass)
+            .buttonStyle(.content)
             .controlSize(.large)
             .disabled(off)
     }
@@ -174,7 +174,7 @@ struct ServerAskCard: View {
                 .font(.ui(.subheadline))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
-                .background(Trek.background.opacity(0.7), in: RoundedRectangle(cornerRadius: Trek.corner(8), style: .continuous))
+                .fieldGround()
                 .focused($typing, equals: field.key)
                 .accessibilityLabel(field.title)
                 .id(fieldID(field.key))

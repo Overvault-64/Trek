@@ -43,8 +43,6 @@ enum CardInk {
     static let dot = Color.card(fg.0, 0.32, fg.1, 0.36)
     static let button = Color.card(fg.0, 0.92, fg.1, 0.92)
     static var onButton: Color { Trek.background }
-    /// The chip: the page's own colour, a touch lifted on Night so the pill reads.
-    static let chipFill = Color(light: 0xFFFFFF, dark: 0x131314)
     static let chipBorder = Color.card(fg.0, 0.085, fg.1, 0.12)
 }
 

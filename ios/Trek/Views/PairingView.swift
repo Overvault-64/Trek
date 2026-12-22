@@ -42,7 +42,7 @@ struct PairingView: View {
                                 .foregroundStyle(Trek.background)
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.contentProminent)
                         .tint(Trek.foreground)
                         .controlSize(.extraLarge)
 
@@ -58,7 +58,7 @@ struct PairingView: View {
                             } label: {
                                 Text("Enter address and code").frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.content)
                             .controlSize(.extraLarge)
                         }
 
@@ -94,7 +94,7 @@ struct PairingView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentCard(radius: 24)
         .padding(.horizontal, 24)
     }
 
@@ -130,7 +130,7 @@ struct PairingProgress: View {
                     model.cancelPairing()
                 }
                     .font(.ui(.subheadline).weight(.semibold))
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
             }
             .padding(24)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20))
@@ -154,11 +154,11 @@ struct PairingFailure: View {
                 // Not a failure to retry: a second computer is Trek Plus (once it's there, Try again).
                 Button("See Trek Plus") { model.askForPlus(.moreComputers) }
                     .font(.ui(.subheadline).weight(.semibold))
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
             } else if model.lastPairing != nil {
                 Button("Try again") { model.retryPairing() }
                     .font(.ui(.subheadline).weight(.semibold))
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
             }
         }
     }
@@ -221,14 +221,14 @@ struct ManualPairForm: View {
                 Text("Pair").fontWeight(.semibold).foregroundStyle(canPair ? Trek.background : Trek.muted)
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.contentProminent)
             .tint(Trek.foreground)
             .controlSize(.large)
             .disabled(!canPair)
             .padding(.top, 4)
         }
         .padding(16)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .contentCard(radius: 22)
         .alert("Unencrypted connection", isPresented: $confirmPlain) {
             Button("Connect without encryption", role: .destructive) { pairTyped(.plain) }
             Button("Cancel", role: .cancel) {}
@@ -322,7 +322,7 @@ struct PairingConfirmSheet: View {
                     } label: {
                         Text("Pair").fontWeight(.semibold).foregroundStyle(Trek.onEmber).frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.contentProminent)
                     .tint(Trek.ember)
                     .controlSize(.extraLarge)
                 } else {
@@ -331,7 +331,7 @@ struct PairingConfirmSheet: View {
                     } label: {
                         Text("Pair without encryption").fontWeight(.medium).foregroundStyle(Trek.caution).frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
                     .controlSize(.extraLarge)
                 }
                 Button {
@@ -339,7 +339,7 @@ struct PairingConfirmSheet: View {
                 } label: {
                     Text("Cancel").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.content)
                 .controlSize(.extraLarge)
             }
             .padding(.top, 8)
@@ -401,10 +401,10 @@ struct ScannerSheet: View {
                              : "Scanning needs a camera. Enter the address and code your Mac shows instead.")
                     } actions: {
                         Button("Enter address and code") { withAnimation(.snappy) { typing = true } }
-                            .buttonStyle(.glassProminent)
+                            .buttonStyle(.contentProminent)
                             .tint(Trek.foreground)
                         if cameraOff, let url = URL(string: UIApplication.openSettingsURLString) {
-                            Button("Open Settings") { openURL(url) }.buttonStyle(.glass)
+                            Button("Open Settings") { openURL(url) }.buttonStyle(.content)
                         }
                     }
                 }

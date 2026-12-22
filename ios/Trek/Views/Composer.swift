@@ -30,13 +30,22 @@ struct Composer: View {
     /// Where the caret goes back to if the dictation is dropped.
     @State private var wasFocused = false
     @MotionAllowed private var motion
+    @Namespace private var glass
+
+    /// What it's doing, which is what its shape follows: one value, so going from one to the next
+    /// (or back, before the last has settled) is one movement.
+    private struct Shape: Equatable {
+        var listening, working, empty: Bool
+        var attached: Int
+    }
 
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty && files.isEmpty }
 
     var body: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(alignment: .bottom, spacing: 10) {
-                // While dictating the capsule takes the full width.
+        GlassEffectContainer(spacing: GlassLook.gap) {
+            HStack(alignment: .bottom, spacing: GlassLook.gap) {
+                // While dictating the capsule takes the full width: the + flows into it, and
+                // buds off again after.
                 if !voice.listening {
                     AttachPicker(photos: $photos, files: $files, uploads: uploads) { [ink = Trek.foreground] in
                         Image(systemName: "plus")
@@ -45,8 +54,10 @@ struct Composer: View {
                             .frame(width: 44, height: 44)
                     }
                     .glassEffect(.regular.interactive(), in: .circle)
+                    .glassRim(Circle())
+                    .glassEffectID("attach", in: glass)
+                    .glassEffectTransition(motion ? .matchedGeometry : .materialize)
                     .disabled(uploading)
-                    .transition(.opacity)
                 }
 
                 HStack(alignment: .bottom, spacing: 8) {
@@ -98,7 +109,7 @@ struct Composer: View {
                                 .padding(.top, 4)
                         } else {
                             // The agent's name left "Messa…" at the accessibility sizes.
-                            TextField(typeSize.isAccessibilitySize ? "Message" : placeholder, text: $text, axis: .vertical)
+                            TextField(text: $text, prompt: .hint(typeSize.isAccessibilitySize ? "Message" : placeholder), axis: .vertical) { Text(placeholder) }
                                 // At the accessibility sizes six lines would leave no transcript.
                                 .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 6))
                                 .font(.ui(size: 17, relativeTo: .body))
@@ -183,12 +194,15 @@ struct Composer: View {
                 }
                 // Not `.interactive()`: its touch tracking took a tap on a menu row over the
                 // capsule (the + menu's, the follow-up menu's) and the row never chose.
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Trek.corner(22), style: .continuous))
+                .glassEffect(.regular, in: GlassLook.panel)
+                .glassRim(GlassLook.panel)
+                .glassEffectID("field", in: glass)
             }
         }
-        .animation(.snappy(duration: 0.2), value: working)
-        .animation(.snappy(duration: 0.2), value: empty)
-        .animation(motion ? .snappy(duration: 0.2) : nil, value: voice.listening)
+        // With Reduce Motion the field takes the full width, or gives it back, at once.
+        .transaction(value: voice.listening) { if !motion { $0.animation = nil } }
+        .animation(.glass(motion), value: Shape(listening: voice.listening, working: working, empty: empty,
+                                                attached: photos.count + files.count))
         .onChange(of: focusRequest) { focused = true }
         .onChange(of: echoDropped.count) { FieldEcho.clear(echoDropped.text) }
         // Listening can't carry on in the background; keep the words rather than lose them.

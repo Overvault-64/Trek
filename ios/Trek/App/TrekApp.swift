@@ -455,6 +455,7 @@ struct MainView: View {
     @State private var notesPath: [String] = []
     @State private var searchPath: [String] = []
     @State private var showNew = false
+    @Namespace private var growing
     /// A thread asked for from another tab, until the Threads tab is on screen to push it.
     @State private var pendingOpen: String?
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -480,7 +481,8 @@ struct MainView: View {
             }
         }
         .sheet(isPresented: $showNew) {
-            NewThreadSheet { open($0) }
+            // Out of the pill over the tab bar, where there is one.
+            NewThreadSheet { open($0) }.grows(from: .newThread, in: growing)
         }
         .onAppear {
             switch Launch.tab {
@@ -567,6 +569,7 @@ struct MainView: View {
         // selection through Search on its way from Threads to Settings.
         .modifier(NewThreadAccessoryModifier(enabled: !inside && canStartThreads) {
             NewThreadAccessory(working: model.workingCount, needsYou: model.needsYouCount) { showNew = true }
+                .growsSheet(.newThread, in: growing)
         })
     }
 

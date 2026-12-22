@@ -28,7 +28,7 @@ struct MachineAsk: View {
                 Spacer(minLength: 8)
                 Button("Try again", action: retry)
                     .font(.ui(.subheadline).weight(.semibold))
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
             }
             .accessibilityElement(children: .combine)
         } else {

@@ -9,6 +9,7 @@ struct ThreadStatusStrip: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingCost = false
     @State private var showingWork = false
+    @Namespace private var growing
 
     private var agents: [SubAgent] { thread.subAgents ?? [] }
     private var background: [String] { thread.background ?? [] }
@@ -23,14 +24,15 @@ struct ThreadStatusStrip: View {
         let earlier = earlier
         let waiting = thread.waitsInBackground
         if thread.context != nil || thread.cost != nil || !agents.isEmpty || !background.isEmpty || earlier > 0 || waiting {
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
+            GlassEffectContainer(spacing: GlassLook.gap) {
+                HStack(spacing: GlassLook.gap) {
                     if thread.context != nil || thread.cost != nil {
                         Button { showingCost = true } label: {
                             ContextCostLabel(context: thread.context, cost: thread.cost)
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: Capsule())
+                        .glassRim(Capsule())
                         .popover(isPresented: $showingCost) {
                             ContextCostDetail(context: thread.context, cost: thread.cost, threadID: thread.id)
                                 // Solid: over a busy transcript, its muted lines read against what
@@ -48,8 +50,10 @@ struct ThreadStatusStrip: View {
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: Capsule())
+                        .glassRim(Capsule())
+                        .growsSheet(.work, in: growing)
                         .sheet(isPresented: $showingWork) {
-                            AtWorkSheet(threadID: thread.id)
+                            AtWorkSheet(threadID: thread.id).grows(from: .work, in: growing)
                         }
                         .accessibilityLabel(AtWorkLabel.spoken(agents, background.count, earlier: earlier, waiting: waiting))
                         .accessibilityHint("Lists them")
