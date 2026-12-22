@@ -17,6 +17,11 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        // Where Send feedback goes: a project key, which can only add events. Without one the
+        // report is copied instead.
+        for (name in listOf("KEY", "HOST")) {
+            buildConfigField("String", "POSTHOG_$name", "\"${System.getenv("TREK_POSTHOG_$name").orEmpty().filter { it.isLetterOrDigit() || it in "_-.:/" }}\"")
+        }
     }
 
     buildTypes {

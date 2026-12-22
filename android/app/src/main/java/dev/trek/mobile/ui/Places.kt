@@ -42,6 +42,7 @@ import dev.trek.mobile.ui.integrations.IntegrationPlace
 import dev.trek.mobile.ui.integrations.MusePage
 import dev.trek.mobile.ui.settings.AppearancePage
 import dev.trek.mobile.ui.settings.ComputerSettingsPage
+import dev.trek.mobile.ui.settings.FeedbackPage
 import dev.trek.mobile.ui.settings.HandHoldingPage
 import dev.trek.mobile.ui.settings.RulesPage
 import dev.trek.mobile.ui.theme.Trek
@@ -83,6 +84,8 @@ object Places {
     const val COMPUTER = "computer-settings"
     const val HAND_HOLDING = "hand-holding"
     const val RULES = "rules"
+    /** Send feedback. */
+    const val FEEDBACK = "feedback"
 }
 
 /** Draws a [Screen.Place]. A name nobody draws yet shows its bare screen, so nothing crashes. */
@@ -109,6 +112,7 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
         Places.COMPUTER -> ComputerSettingsPage(model, nav, host.orEmpty())
         Places.HAND_HOLDING -> HandHoldingPage(model, nav, host.orEmpty())
         Places.RULES -> RulesPage(model, nav, host.orEmpty())
+        Places.FEEDBACK -> FeedbackPage(model, nav)
         else -> PushedScreen(place.route, onBack = nav::pop) {}
     }
 }

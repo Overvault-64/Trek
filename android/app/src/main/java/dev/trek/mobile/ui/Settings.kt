@@ -127,6 +127,11 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
                     )
                 }
             }
+            if (nav != null) item("feedback") {
+                GroupSection("Privacy and feedback") {
+                    IconRow(R.drawable.ic_bubble_left, "Send feedback…", "A bug, an idea or anything else, to Trek's developer", onClick = { nav.place(Places.FEEDBACK) }, tag = "place-feedback")
+                }
+            }
             item("about") {
                 GroupSection("About") {
                     IconRow(R.drawable.lucide_smartphone, "Trek for Android", "Version ${BuildConfig.VERSION_NAME}")
