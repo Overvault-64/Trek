@@ -92,7 +92,7 @@ internal class DemoReads(private val data: DemoData) {
                         note = "$18.40 of on-demand credit left", as_of = data.now - 40 * 60_000, no_limits = false,
                     ),
                 ),
-                picked = true,
+                picked = false,
             ),
         )
     }

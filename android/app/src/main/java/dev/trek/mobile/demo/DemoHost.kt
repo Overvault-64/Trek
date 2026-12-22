@@ -57,10 +57,14 @@ class DemoHost(
     stage: DemoStage = DemoStage.BUSY,
 ) : HostLink {
     private val lock = Any()
-    private var data = DemoData(System.currentTimeMillis()).also(stage::set)
+    private var data = DemoData(System.currentTimeMillis())
     private var reads = DemoReads(data)
     private var subAgents = DemoSubAgents(data.now)
     private val study = DemoStudy(data)
+
+    // Once every thread is there, study's too.
+    init { stage.set(data) }
+
     private val integrations = DemoIntegrations(System.currentTimeMillis())
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
