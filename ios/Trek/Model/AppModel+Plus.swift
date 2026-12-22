@@ -31,18 +31,18 @@ extension AppModel {
     /// "ChatGPT plan").
     nonisolated static func isDeviceModel(_ agent: String?, onPhone: Bool) -> Bool {
         guard onPhone, let agent, !agent.isEmpty else { return false }
-        return agent != PhoneAgents.onDevice && agent != PhoneAgents.chatGPT
+        return agent != PhoneAgents.onDevice && !PhoneAgents.isChatGPT(agent)
     }
 
     /// Whether a thread may be started with `agent` on `link` now. Starting one is Plus
     /// (`PlusFeature.newThreads`), except on the user's own ChatGPT plan.
     func mayStart(_ agent: String?, on link: HostLink?) -> Bool {
-        (link?.isPhone == true && agent == PhoneAgents.chatGPT) || allows(.newThreads)
+        (link?.isPhone == true && PhoneAgents.isChatGPT(agent)) || allows(.newThreads)
     }
 
     /// This phone, when the user's ChatGPT plan is ready on it: where free Trek starts threads.
     var chatGPTLink: HostLink? {
-        links.first { $0.isPhone && $0.agents.contains { $0.key == PhoneAgents.chatGPT } }
+        links.first { $0.isPhone && $0.agents.contains { PhoneAgents.isChatGPT($0.key) } }
     }
 
     /// Whether a thread on `link` may run `agent` now.
@@ -80,8 +80,11 @@ extension AppModel {
             return agent
         case .send(let tid, _, _, _, _), .sendConsult(let tid, _, _, _, _, _):
             return thread(tid)?.agent.key
-        case .turnAction(let tid, _, .retry, _, _):
+        case .turnAction(let tid, _, .retry, _, _), .threadAction(let tid, .tryAgain):
             return thread(tid)?.agent.key
+        case .threadAction(_, .continueOnAccount(let account)):
+            // On this phone an account is an agent's key; on a computer, a name of its own.
+            return account
         case .setPrefs(let tid, let agent, let model, _, _, _):
             // An effort, access or plan alone chooses no model.
             return agent ?? (model != nil ? thread(tid)?.agent.key : nil)

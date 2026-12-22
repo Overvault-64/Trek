@@ -11,11 +11,12 @@ enum SettingsRoute: Hashable {
     case rules
     /// This device's models, ChatGPT's page, the models from Hugging Face, the providers, a
     /// provider's key page, a new server (`-TrekTab models`, `chatgpt`, `local-models`, `providers`,
-    /// `provider:openrouter`, `server`), for screenshots.
+    /// `subscriptions`, `provider:openrouter`, `server`), for screenshots.
     case phoneModels
     case chatGPT
     case localModels
     case providers
+    case subscriptions
     case server
     case provider(String)
 
@@ -31,6 +32,7 @@ enum SettingsRoute: Hashable {
         case "local-models": [.phoneModels, .localModels]
         case "chatgpt": [.phoneModels, .chatGPT]
         case "providers": [.phoneModels, .providers]
+        case "subscriptions": [.phoneModels, .subscriptions]
         case "server": [.phoneModels, .server]
         case let tab? where tab.hasPrefix("provider:"): [.phoneModels, .provider(String(tab.dropFirst(9)))]
         default: []
@@ -107,9 +109,10 @@ struct SettingsView: View {
                 case .chatGPT: ChatGPTView()
                 case .localModels: LocalModelsView()
                 case .providers: ProvidersView()
+                case .subscriptions: SubscriptionsView()
                 case .server: CustomServerView(server: nil)
                 case .provider(let id):
-                    if let p = PhoneCatalog.provider(id) { ProviderKeyView(provider: p, saved: PhoneKeys.has(id)) }
+                    if let p = PhoneCatalog.provider(id) { ServiceView(provider: p) }
                 }
             }
             // On an iPad Settings is a sheet: the paywall comes up over it.
@@ -536,7 +539,7 @@ private struct MachineLabel: View {
         var parts: [String] = []
         if let host = link.host { parts.append("Trek \(host.version)") }
         if link.isPhone {
-            return link.agents.isEmpty ? "No model set up yet" : link.agents.map(\.name).joined(separator: " · ")
+            return link.agents.isEmpty ? "No model set up yet" : link.agents.map(\.name).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: " · ")
         }
         if !link.agents.isEmpty { parts.append(link.agents.count == 1 ? "1 agent" : "\(link.agents.count) agents") }
         if !link.projects.isEmpty { parts.append(link.projects.count == 1 ? "1 project" : "\(link.projects.count) projects") }

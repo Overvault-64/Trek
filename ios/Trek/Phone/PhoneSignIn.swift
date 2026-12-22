@@ -7,10 +7,9 @@ import Foundation
 /// (`trek-openrouter://callback`); the app trades it, with the secret only it holds, for a key
 /// on the user's own account, kept like a pasted one.
 ///
-/// ChatGPT's plan has its own (`ChatGPT.swift`). The other subscriptions can't be used here:
-/// Anthropic and Google forbid other apps from using Claude and Gemini plan sign-ins, and
-/// Copilot's needs a server running GitHub's CLI (docs/PHONE_STANDALONE.md, "Subscription
-/// sign-ins").
+/// ChatGPT's plan has its own (`ChatGPT.swift`), as do Hugging Face, Kilo and NanoGPT
+/// (`SignIns.swift`). Claude, Gemini, Grok, Copilot and Cursor plans run in their own apps on a
+/// paired computer (docs/PHONE_STANDALONE.md, "Subscription sign-ins").
 nonisolated enum OpenRouterSignIn {
     static let callbackScheme = "trek-openrouter"
     static let callbackPage = "https://trekdesktop.com/auth/openrouter"
@@ -57,8 +56,8 @@ nonisolated enum OpenRouterSignIn {
         return .success(code)
     }
 
-    /// Trades the code for the user's key.
-    static func key(code: String, verifier: String, session: URLSession = .shared) async throws -> String {
+    /// Trades the code for the user's key, and OpenRouter's id for whose it is.
+    static func key(code: String, verifier: String, session: URLSession = .accounts) async throws -> SignInRecord {
         var req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/auth/keys")!, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -70,7 +69,7 @@ nonisolated enum OpenRouterSignIn {
             let detail = ((obj?["error"] as? [String: Any])?["message"] as? String) ?? ""
             throw PhoneProviderError(message: "OpenRouter didn't give a key (\(status)). \(detail)")
         }
-        return key
+        return SignInRecord(name: nil, token: key, subject: (obj?["user_id"] as? String)?.nonEmpty)
     }
 
     /// `bytes` from the system's secure random source, base64url; throws when it gives none.
@@ -96,9 +95,9 @@ nonisolated enum PhoneKeyCheck: Equatable, Sendable {
     case refused(String)
     case unchecked(String)
 
-    /// `keep` says, when the answer comes, whether it still matters (the key wasn't replaced
-    /// meanwhile): if not, the list isn't kept.
-    static func run(_ p: PhoneProviderInfo, key: String, session: URLSession = .shared, keep: @Sendable () -> Bool = { true }) async -> PhoneKeyCheck {
+    /// The list is kept for the account `name`. `keep` says, when the answer comes, whether it
+    /// still matters (the key wasn't replaced meanwhile): if not, the list isn't kept.
+    static func run(_ p: PhoneProviderInfo, key: String, for name: String? = nil, session: URLSession = .accounts, keep: @Sendable () -> Bool = { true }) async -> PhoneKeyCheck {
         let url: URL
         var req: URLRequest
         switch p.wire {
@@ -108,16 +107,19 @@ nonisolated enum PhoneKeyCheck: Equatable, Sendable {
             req.setValue(key, forHTTPHeaderField: "x-api-key")
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         case .openAIChat:
-            url = URL(string: p.baseURL + "/models")!
+            url = URL(string: p.baseURL + (p.id == "nanogpt" ? "/models?detailed=true" : "/models"))!
             req = URLRequest(url: url, timeoutInterval: 30)
             req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
+        req.setValue(PhoneCatalog.userAgent, forHTTPHeaderField: "User-Agent")
         do {
             let (data, response) = try await session.data(for: req)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if [400, 401, 403].contains(status) {
                 return .refused("\(p.name) refused this key.")
             }
+            // A plan's own list needn't be there: its models are known.
+            if status == 404, !p.starters.isEmpty { return .works(models: p.starters.count) }
             guard status == 200 else { return .unchecked("\(p.name) answered \(status); the key is saved and will be tried when you send.") }
             // Anthropic's own list doesn't say which efforts a model takes: its models stay the
             // ones named in `PhoneAgents.anthropicAgent`.
@@ -134,15 +136,22 @@ nonisolated enum PhoneKeyCheck: Equatable, Sendable {
             }
             // So does Hugging Face's.
             if p.id == HuggingFace.id {
-                var who = URLRequest(url: HuggingFace.site.appending(path: "api/whoami-v2"), timeoutInterval: 15)
+                var who = URLRequest(url: URL(string: StandIn.url(p.id, "https://huggingface.co/api/whoami-v2"))!, timeoutInterval: 15)
                 who.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
                 let s = (try await session.data(for: who, delegate: StayPut()).1 as? HTTPURLResponse)?.statusCode ?? 0
                 if [401, 403].contains(s) { return .refused("Hugging Face refused this token.") }
                 guard s == 200 else { return .unchecked("Hugging Face answered \(s) about the token; it's saved and will be tried when you send.") }
             }
+            // And these, whose usage only a good key may read.
+            if ["opencode-go", "ollama-cloud", "nanogpt"].contains(p.id), let ask = PhoneUsage.request(p.id, token: key) {
+                let s = (try await session.data(for: ask, delegate: StayPut()).1 as? HTTPURLResponse)?.statusCode ?? 0
+                if s == 403, p.id == "opencode-go" { return .refused("This key's workspace has no Go subscription.") }
+                if [401, 403].contains(s) { return .refused("\(p.name) refused this key.") }
+                guard s == 200 || s == 429 else { return .unchecked("\(p.name) answered \(s) about the key; it's saved and will be tried when you send.") }
+            }
             let models = PhoneCatalog.models(from: data, provider: p.id)
-            if !models.isEmpty, keep() { PhoneModelLists.store(models, for: p.id) }
-            return .works(models: models.count)
+            if !models.isEmpty, keep() { PhoneModelLists.store(models, for: name ?? p.id) }
+            return .works(models: models.isEmpty ? p.starters.count : models.count)
         } catch {
             return .unchecked("\(p.name) couldn't be reached; the key is saved and will be tried when you send.")
         }

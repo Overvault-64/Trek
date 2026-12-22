@@ -325,6 +325,12 @@ pub enum ClientMessage {
     AgentThread(AgentThreadRequest),
     /// A message from an agent on the computer that asks (answered with `agent_sent`).
     AgentSend(AgentSendRequest),
+    /// Start an agent's own sign-in on this computer, where its page or terminal opens and where
+    /// what it gives stays (answered with `ack`; feature `agent_sign_in`).
+    AgentSignIn {
+        /// The agent's key (`claude-code`, `acp:cursor`…).
+        agent: String,
+    },
 }
 
 /// `web_push`. Neither field: only what's set now.
@@ -426,6 +432,7 @@ impl ClientMessage {
             Self::PhoneSignIn(_) => "phone_sign_in",
             Self::AgentThread(_) => "agent_thread",
             Self::AgentSend(_) => "agent_send",
+            Self::AgentSignIn { .. } => "agent_sign_in",
         }
     }
 }
@@ -836,6 +843,9 @@ pub mod feature {
     /// (Trek 0.4.83, `agent_threads.rs`). A machine without it starts none: the other computer
     /// says which Trek it needs ([`super::AGENT_THREADS_SINCE`]).
     pub const AGENT_THREADS: &str = "agent_threads";
+    /// `agent_sign_in`: an agent's sign-in started on the computer from the phone, for the person
+    /// to finish there. Nothing of it but "started" comes back.
+    pub const AGENT_SIGN_IN: &str = "agent_sign_in";
 
     /// Every feature above, for a Mac that serves them all.
     pub const ALL: &[&str] = &[
@@ -881,6 +891,7 @@ pub mod feature {
         QUEUE_SEND,
         LONG_PICTURES,
         AGENT_THREADS,
+        AGENT_SIGN_IN,
     ];
 }
 

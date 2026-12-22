@@ -307,6 +307,7 @@ impl Workspace {
             .find(|a| a.login_command().as_deref() == Some(command))
             .map(|a| a.id.clone());
         if let Some(id) = signed_in {
+            self.login_over(Some(&id));
             self.fetch_account(&id, true, cx);
         }
     }

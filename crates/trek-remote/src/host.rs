@@ -601,6 +601,13 @@ pub trait RemoteHost: Send + Sync + 'static {
         unsupported("take messages from another computer's agents")
     }
 
+    /// Start the agent's own sign-in on this computer (feature `agent_sign_in`). Answered once
+    /// it has started; the agent joins the snapshot's list when the person has finished it.
+    fn agent_sign_in(&self, agent: String) -> impl Future<Output = HostResult<()>> + Send {
+        let _ = agent;
+        unsupported("sign in to an agent")
+    }
+
     /// No phone has `thread_id` open any more (its last subscriber unsubscribed or went away):
     /// the host can stop following its transcript. A `transcript` call for it after this starts
     /// following it again. Called as it happens, in order with the calls that follow.
@@ -937,6 +944,10 @@ pub enum HostRequest {
     AgentSend {
         req: AgentSendRequest,
         reply: Reply<AgentSent>,
+        },
+    AgentSignIn {
+        agent: String,
+        reply: Reply<()>,
     },
     /// No phone's: see [`crate::staff`].
     Staff {
@@ -1372,6 +1383,11 @@ impl RemoteHost for ChannelHost {
 
     async fn agent_send(&self, req: AgentSendRequest) -> HostResult<AgentSent> {
         self.call(|reply| HostRequest::AgentSend { req, reply })
+            .await
+    }
+
+    async fn agent_sign_in(&self, agent: String) -> HostResult<()> {
+        self.call(|reply| HostRequest::AgentSignIn { agent, reply })
             .await
     }
 }

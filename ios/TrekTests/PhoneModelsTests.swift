@@ -30,7 +30,7 @@ struct PhoneModelsTests {
         let cloud = desktop.filter { !$0.local }
         #expect(cloud.count == 8)
         #expect(PhoneCatalog.desktop.map(\.id) == cloud.map(\.id), "same providers, same order")
-        #expect(PhoneCatalog.providers.map(\.id) == cloud.map(\.id) + ["huggingface"], "and Hugging Face's Inference Providers")
+        #expect(PhoneCatalog.providers.map(\.id) == cloud.map(\.id) + ["huggingface"] + PhoneCatalog.plans.map(\.id), "and the ones only the phone offers")
         #expect(AgentLogo.asset("direct:huggingface") != nil)
         for p in PhoneCatalog.desktop {
             let d = try #require(cloud.first { $0.id == p.id })

@@ -1326,8 +1326,9 @@ private struct ComposerArea: View {
                                     edit: { composer.consultRequest += 1 })
                             .transition(.opacity)
                     }
-                    if thread.agent.key == PhoneAgents.chatGPT, ChatGPTAccounts.shared.active != nil {
-                        ChatGPTPlanRow(compact: true)
+                    // At its limit the bar above says so, with Manage usage.
+                    if let a = ChatGPTAccounts.shared.account(of: thread.agent.key), a.ready, thread.pause == nil {
+                        ChatGPTPlanRow(compact: true, agent: thread.agent.key, naming: false)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 10)
                     }

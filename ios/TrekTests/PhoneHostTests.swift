@@ -345,7 +345,7 @@ struct PhoneHostTests {
 
     @Test func whatThePhoneCantDoIsntOffered() {
         // Its welcome lists only what it serves, so git, basecamp, uploads and the rest aren't drawn.
-        #expect(PhoneHost.features == ["delete"])
+        #expect(PhoneHost.features == ["delete", "limit_actions", "continue_on_account"])
     }
 }
 
@@ -686,5 +686,184 @@ struct PhoneSharingTests {
         obj["rounds"] = nil
         let t = try JSONDecoder().decode(PhoneThread.self, from: JSONSerialization.data(withJSONObject: obj))
         #expect(t.summary.id == tid && t.calls.isEmpty && t.rounds.isEmpty && !t.items.isEmpty)
+    }
+
+    // MARK: Several accounts
+
+    /// Accounts of this test's own: limits are kept for the whole app.
+    private struct Two {
+        let work: AgentOption, own: AgentOption
+        init() {
+            let service = "direct:test-\(UUID().uuidString.prefix(8).lowercased())"
+            work = AgentOption(key: service, name: "Service", defaultModel: "m1", models: [ModelOption(id: "m1", label: "M1")], account: "Work")
+            own = AgentOption(key: "\(service)#b", name: "Service", defaultModel: "m0",
+                              models: [ModelOption(id: "m0", label: "M0"), ModelOption(id: "m1", label: "M1")], account: "Own")
+        }
+    }
+
+    /// A host with two accounts of one service: the first at its limit, the second with room.
+    private func twoAccounts() async throws -> (Harness, String, ScriptedProvider, Two) {
+        let two = Two()
+        let h = Harness(provider: ScriptedProvider([.text("Half an ans")], failure: PhoneLimitReached(words: "Usage limit reached.", resets: Date().addingTimeInterval(3600))))
+        let roomy = ScriptedProvider([.text("Done."), .done(raw: nil, input: 5, output: 2, refused: false)])
+        h.host.agents = { [two] in [two.work, two.own] }
+        h.host.mayShare = { _ in true }
+        h.host.provider = { [provider = h.provider, two] in $0 == two.own.key ? roomy : provider }
+        h.host.send(.newThread(projectId: "", agent: two.work.key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("paused") { h.rows.last?.pause != nil }
+        return (h, try #require(h.rows.last?.id), roomy, two)
+    }
+
+    @Test func anAccountAtItsLimitPausesTheThreadAndStaysOnItUntilTheUserSays() async throws {
+        let (h, tid, roomy, two) = try await twoAccounts()
+        let row = try #require(h.rows.last { $0.id == tid })
+        #expect(row.runState == .idle && row.needs?.kind == .limit && row.pause?.resetsAt != nil)
+        #expect(row.pause?.otherAccount == OtherAccount(account: two.own.key, label: "Own"))
+        #expect(row.agent.key == two.work.key && roomy.asked.isEmpty, "nothing moves to another plan by itself")
+        #expect(PhoneLimits.isOut(two.work.key) && !PhoneLimits.isOut(two.own.key))
+        #expect(try await h.transcript(tid).contains { if case .limit("Usage limit reached.", _) = $0.body { true } else { false } })
+
+        h.host.send(.threadAction(threadId: tid, action: .continueOnAccount(two.own.key)), id: "c")
+        try await h.until("answered") { h.rows.last { $0.id == tid }?.agent.key == two.own.key && h.rows.last { $0.id == tid }?.runState == .idle && !roomy.asked.isEmpty }
+        let after = try #require(h.rows.last { $0.id == tid })
+        #expect(after.pause == nil && after.needs == nil && after.model == "m1", "the same model, where that account has it")
+        #expect(roomy.asked[0].map(\.role) == [.user, .assistant, .user], "the half answer goes along, and is carried on with")
+        #expect(try await h.transcript(tid).contains { if case .notice("Continued on Own") = $0.body { true } else { false } })
+        PhoneLimits.clear(two.work.key)
+        PhoneTally.forget(two.own.key)
+    }
+
+    @Test func tryAgainRunsTheSameTurnOnTheSameAccount() async throws {
+        let (h, tid, roomy, two) = try await twoAccounts()
+        h.host.provider = { _ in roomy }
+        h.host.send(.threadAction(threadId: tid, action: .tryAgain), id: "t")
+        try await h.until("answered") { h.rows.last { $0.id == tid }?.pause == nil && h.rows.last { $0.id == tid }?.runState == .idle }
+        #expect(h.rows.last { $0.id == tid }?.agent.key == two.work.key && !PhoneLimits.isOut(two.work.key), "an answer lets the account go")
+        #expect(try await h.transcript(tid).filter { if case .user = $0.body { true } else { false } }.count == 1)
+        PhoneTally.forget(two.work.key)
+    }
+
+    @Test func anAccountThatsGoneOrOfAnotherServiceIsntContinuedOn() async throws {
+        let (h, tid, roomy, two) = try await twoAccounts()
+        for (n, account) in ["\(two.work.key)#gone", "direct:another", nil].enumerated() {
+            h.host.send(.threadAction(threadId: tid, action: .continueOnAccount(account)), id: "x\(n)")
+            try await h.until("refused") { h.heard.contains { if case .error("x\(n)", _, _) = $0 { true } else { false } } }
+        }
+        #expect(h.rows.last { $0.id == tid }?.agent.key == two.work.key && roomy.asked.isEmpty)
+        PhoneLimits.clear(two.work.key)
+    }
+
+    /// The thread was moved to an account with room before the first one's limit came.
+    @Test func aLimitOfTheAccountAThreadWasMovedFromDoesntPauseIt() async throws {
+        let two = Two(), h = Harness(), gate = LimitGate()
+        let roomy = ScriptedProvider([.text("Done."), .done(raw: nil, input: 5, output: 2, refused: false)])
+        h.host.agents = { [two] in [two.work, two.own] }
+        h.host.mayShare = { _ in true }
+        h.host.provider = { [two] in $0 == two.own.key ? roomy as PhoneProvider : gate }
+        h.host.send(.newThread(projectId: "", agent: two.work.key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("asked") { gate.waiting != nil && h.rows.last != nil }
+        let tid = try #require(h.rows.last?.id)
+        h.host.send(.setPrefs(threadId: tid, agent: two.own.key, model: nil, effort: nil, access: nil, plan: nil), id: "p")
+        try await h.until("moved") { h.rows.last { $0.id == tid }?.agent.key == two.own.key }
+        h.host.send(.send(threadId: tid, text: "and this", mode: .queue, images: []), id: "q")
+        gate.waiting?.finish(throwing: PhoneLimitReached(words: "Usage limit reached."))
+        try await h.until("answered") { !roomy.asked.isEmpty && h.rows.last { $0.id == tid }?.runState == .idle }
+        #expect(h.rows.last { $0.id == tid }?.pause == nil && roomy.asked[0].last?.text.contains("and this") == true)
+        #expect(PhoneLimits.isOut(two.work.key) && !PhoneLimits.isOut(two.own.key))
+        for a in [two.work, two.own] {
+            PhoneLimits.clear(a.key)
+            PhoneTally.forget(a.key)
+        }
+    }
+
+    /// The account a thread was on was removed: another of the same service isn't used in its place.
+    @Test func aThreadWhoseAccountIsGoneAsksWhichToCarryOnWith() async throws {
+        let two = Two(), h = Harness()
+        h.host.agents = { [two] in [two.work, two.own] }
+        h.host.mayShare = { _ in true }
+        h.host.send(.newThread(projectId: "", agent: two.work.key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("answered") { h.rows.last?.runState == .idle }
+        let tid = try #require(h.rows.last?.id), asked = h.provider.asked.count
+        h.host.agents = { [two] in [two.own] }
+        h.host.provider = { [provider = h.provider, two] in $0 == two.own.key ? provider : nil }
+        h.host.send(.send(threadId: tid, text: "more", mode: nil, images: []), id: "s")
+        try await h.until("failed") { h.rows.last { $0.id == tid }?.runState == .failed }
+        #expect(h.provider.asked.count == asked && h.rows.last { $0.id == tid }?.agent.key == two.work.key)
+        #expect(try await h.transcript(tid).contains { if case .error(let e) = $0.body { e.contains("Pick another in the model menu") } else { false } })
+        h.host.send(.setPrefs(threadId: tid, agent: two.own.key, model: nil, effort: nil, access: nil, plan: nil), id: "p")
+        h.host.send(.send(threadId: tid, text: "more", mode: nil, images: []), id: "s2")
+        try await h.until("answered") { h.provider.asked.count == asked + 1 }
+        for a in [two.work, two.own] { PhoneTally.forget(a.key) }
+    }
+
+    /// Signed out as a tool ran: the turn asks nothing more with that account.
+    @Test func aTurnStopsWhenItsAccountIsSignedOut() async throws {
+        let provider = ScriptedProvider([])
+        provider.rounds = [
+            [.toolCall(PhoneToolCall(id: "t1", name: "web_fetch", arguments: #"{"url":"https://swift.org"}"#)), .done(raw: nil, input: 1, output: 1, refused: false)],
+            [.text("Read it."), .done(raw: nil, input: 1, output: 1, refused: false)],
+        ]
+        let h = Harness(provider: provider)
+        h.host.tools = { PhoneTools.all }
+        h.host.toolRunner = { [weak h] _, _ in
+            h?.host.provider = { _ in nil }
+            return ("a page", false)
+        }
+        h.host.send(.newThread(projectId: "", agent: agent.key, model: "claude-sonnet-5-5", text: "read it", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("stopped") { h.rows.last?.runState == .failed }
+        #expect(provider.asked.count == 1)
+    }
+
+    /// Threads from before ChatGPT could have several accounts stay on the one they've been on.
+    @Test func earlierChatGPTThreadsAreOnTheAccountTheyRanOn() async throws {
+        let h = Harness(), key = PhoneAgents.chatGPT
+        h.host.agents = { [AgentOption(key: key, name: "ChatGPT", defaultModel: "m1", models: [ModelOption(id: "m1", label: "M1")])] }
+        h.host.mayShare = { _ in true }
+        h.host.pinned = { $0 }
+        h.host.send(.newThread(projectId: "", agent: key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("answered") { h.rows.last?.runState == .idle }
+        let tid = try #require(h.rows.last?.id)
+        let now = PhoneAgents.chatGPT("a")
+        h.host.pinned = { $0 == key ? now : $0 }
+        NotificationCenter.default.post(name: PhoneKeys.changed, object: nil)
+        try await h.until("on \(now)") { h.snapshotRows.first { $0.id == tid }?.agent.key == now }
+        PhoneTally.forget(key)
+    }
+
+    /// Two messages sent while it answered, one a photo alone: neither is lost, nor sent again.
+    @Test func whatWaitsAtALimitIsAnsweredWhenTheUserCarriesOn() async throws {
+        let two = Two(), h = Harness(), gate = LimitGate()
+        let roomy = ScriptedProvider([.text("Done."), .done(raw: nil, input: 5, output: 2, refused: false)])
+        h.host.agents = { [two] in [two.work, two.own] }
+        h.host.mayShare = { _ in true }
+        h.host.provider = { [two] in $0 == two.own.key ? roomy as PhoneProvider : gate }
+        h.host.send(.newThread(projectId: "", agent: two.work.key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("asked") { gate.waiting != nil && h.rows.last != nil }
+        let tid = try #require(h.rows.last?.id)
+        h.host.send(.send(threadId: tid, text: "and this", mode: .queue, images: []), id: "q1")
+        h.host.send(.send(threadId: tid, text: "", mode: .queue, images: [ImageUpload(mime: "image/png", data: Data([1, 2]).base64EncodedString())]), id: "q2")
+        gate.waiting?.finish(throwing: PhoneLimitReached(words: "Usage limit reached."))
+        try await h.until("paused") { h.rows.last { $0.id == tid }?.pause != nil }
+        h.host.send(.threadAction(threadId: tid, action: .continueOnAccount(two.own.key)), id: "c")
+        try await h.until("answered") { !roomy.asked.isEmpty && h.rows.last { $0.id == tid }?.runState == .idle }
+        #expect(roomy.asked.count == 1 && roomy.asked[0].last?.text.contains("and this") == true && roomy.asked[0].last?.pictures.count == 1)
+        for a in [two.work, two.own] {
+            PhoneLimits.clear(a.key)
+            PhoneTally.forget(a.key)
+        }
+    }
+}
+
+/// Answers nothing until the test says how it ends.
+private final class LimitGate: PhoneProvider, @unchecked Sendable {
+    var waiting: AsyncThrowingStream<PhoneEvent, Error>.Continuation?
+    func answer(model: String, effort: String?, system: String, messages: [PhoneMessage]) -> AsyncThrowingStream<PhoneEvent, Error> {
+        AsyncThrowingStream { self.waiting = $0 }
     }
 }

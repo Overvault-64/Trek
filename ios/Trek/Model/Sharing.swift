@@ -22,6 +22,10 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
     var direct = false
     /// Apple's model on this phone, or one downloaded to it: nothing leaves it.
     var onDevice = false
+    /// Paid by a plan or an account of the user's there, not an API key's bill.
+    var onAccount = false
+    /// That company passes it to whoever runs the model.
+    var passesOn = false
     /// On the user's ChatGPT plan, not an API key: its own yes, as the account is another.
     var chatGPT = false
     /// A server the user added: its host and port. A yes is for that address.
@@ -37,10 +41,14 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
         if let server { return Self.directPrefix + Self.serverPrefix + server }
         let base = company.map { $0.lowercased() } ?? Self.otherID
         // A yes to a computer's agent isn't one to this phone's own calls, nor the other way round.
-        return direct ? Self.directPrefix + base : base
+        guard direct else { return base }
+        // One that passes it on is asked about by that: an earlier yes that didn't say so (only
+        // Hugging Face's did) isn't one.
+        return Self.directPrefix + base + (passesOn && company != "Hugging Face" ? Self.passedOn : "")
     }
 
     static let directPrefix = "phone:"
+    static let passedOn = "+"
 
     static let localID = "local"
     static let otherID = "other"
@@ -67,6 +75,12 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
         case "direct:mistral": "Mistral"
         case "direct:groq": "Groq"
         case "direct:huggingface": "Hugging Face"
+        case "direct:kimi-code": "Kimi"
+        case "direct:minimax": "MiniMax"
+        case "direct:opencode-go": "OpenCode"
+        case "direct:ollama-cloud": "Ollama"
+        case "direct:kilo": "Kilo"
+        case "direct:nanogpt": "NanoGPT"
         default: nil
         }
         return SharingRecipient(agent: name, company: company)
@@ -74,8 +88,10 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
 
     static func of(_ agent: AgentRef?) -> SharingRecipient { of(key: agent?.key, name: agent?.name) }
 
-    /// The recipient for an agent this phone runs itself (`PhoneAgents`).
+    /// The recipient for an agent this phone runs itself (`PhoneAgents`). A yes is to the company,
+    /// whichever of the user's accounts there it goes to.
     static func onPhone(key: String?, name: String?) -> SharingRecipient {
+        let key = key.map(AccountKey.base)
         if key == PhoneAgents.onDevice || key == PhoneAgents.local { return SharingRecipient(agent: name, onDevice: true) }
         if key == PhoneAgents.chatGPT { return SharingRecipient(agent: name, company: "OpenAI", direct: true, chatGPT: true) }
         if let server = CustomServers.server(agent: key) {
@@ -83,11 +99,15 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
         }
         var r = of(key: key, name: name)
         r.direct = true
+        let provider = key.flatMap(PhoneCatalog.provider(agent:))
+        r.onAccount = provider.map { $0.pays != .key } ?? false
+        r.passesOn = provider?.passesOn ?? false
         return r
     }
 
     /// How a kept yes names it in Settings.
     static func label(id: String) -> String {
+        if id.hasPrefix(directPrefix), id.hasSuffix(passedOn) { return label(id: String(id.dropLast(passedOn.count))) }
         if id.hasPrefix(directPrefix) { return "\(label(id: String(id.dropFirst(directPrefix.count)))) from this \(ThisDevice.noun)" }
         if id.hasPrefix(serverPrefix) { return String(id.dropFirst(serverPrefix.count)) }
         return switch id {
@@ -99,6 +119,9 @@ nonisolated struct SharingRecipient: Equatable, Sendable {
         case "openrouter": "OpenRouter"
         case "deepseek": "DeepSeek"
         case "xai": "xAI"
+        case "minimax": "MiniMax"
+        case "opencode": "OpenCode"
+        case "nanogpt": "NanoGPT"
         default: id.prefix(1).uppercased() + id.dropFirst()
         }
     }
@@ -186,11 +209,11 @@ nonisolated struct SharingWords: Equatable, Sendable {
         if recipient.direct {
             let company = recipient.company ?? "the service you set up"
             title = "Send to \(company)?"
-            computer = "What you type, dictate or attach in this thread goes from this \(ThisDevice.noun) straight to \(company), a cloud AI service, \(company == "Hugging Face" ? "on your Hugging Face account" : "with your own API key")."
-            self.agent = company == "Hugging Face"
-                ? "Hugging Face passes it to the company that runs the model you picked, and each has its own privacy terms."
-                : "\(company) answers it under that key's account and its own privacy terms."
-            trek = "Trek has no servers in between and keeps no copy on servers of its own. Your key stays in this \(ThisDevice.noun)'s Keychain."
+            computer = "What you type, dictate or attach in this thread goes from this \(ThisDevice.noun) straight to \(company), a cloud AI service, \(recipient.onAccount ? "on your \(company) account" : "with your own API key")."
+            self.agent = recipient.passesOn
+                ? "\(company) passes it to the company that runs the model you picked, and each has its own privacy terms."
+                : "\(company) answers it under that account and its own privacy terms."
+            trek = "Trek has no servers in between and keeps no copy on servers of its own. Your \(recipient.onAccount ? "sign-in or key" : "key") stays in this \(ThisDevice.noun)'s Keychain."
             dictation = dictationOnDevice ? nil
                 : "Dictation in your language isn't done on this \(ThisDevice.noun): Apple turns your speech into text."
             return
@@ -256,6 +279,8 @@ extension ClientMessage {
             }
         case .turnAction(let tid, _, .retry, _, _):
             // Asked again: the conversation goes to the agent once more.
+            return .thread(tid)
+        case .threadAction(let tid, .tryAgain), .threadAction(let tid, .continueOnAccount):
             return .thread(tid)
         case .queueAction(let tid, _, _, _, let edit):
             return edit != nil ? .thread(tid) : nil

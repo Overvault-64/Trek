@@ -190,7 +190,7 @@ struct OwnModelsTests {
     // MARK: The account
 
     @Test func huggingFacesSignInIsTreksOwnClientWithNoSecret() throws {
-        var a = try HuggingFace.Attempt()
+        var a = try SignInAttempt(HuggingFaceSignIn())
         a.redirect = "http://127.0.0.1:50000/callback"
         let q = Dictionary(uniqueKeysWithValues: (URLComponents(url: a.url(), resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         #expect(a.url().absoluteString.hasPrefix("https://huggingface.co/oauth/authorize?") && q["client_id"] == "https://trekdesktop.com/.well-known/oauth-cimd")

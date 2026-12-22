@@ -155,7 +155,7 @@ enum Launch {
     static var hubQuery: String? { UserDefaults.standard.string(forKey: "TrekHub") }
     /// `basecamp`, `usage`, `notes`, `study`, `bots`, `connections` (Settings), `settings`,
     /// `appearance`, `feedback`, `page-sites`, `search`, or this device's `models`, `chatgpt`,
-    /// `local-models`, `providers`, `provider:<id>`, `server`.
+    /// `local-models`, `providers`, `provider:<id>`, `subscriptions`, `server`.
     static var tab: String? { UserDefaults.standard.string(forKey: "TrekTab") }
     /// A note to open on the Notes tab.
     static var note: String? { UserDefaults.standard.string(forKey: "TrekNote") }
@@ -495,7 +495,7 @@ struct MainView: View {
                 if sizeClass != .regular { basecampPath = [.study] }
             // In Settings, under "Bots and connections".
             case "connections": tab = .settings
-            case "settings", "appearance", "feedback", "page-sites", "models", "local-models", "chatgpt", "providers", "server": tab = .settings
+            case "settings", "appearance", "feedback", "page-sites", "models", "local-models", "chatgpt", "providers", "subscriptions", "server": tab = .settings
             case let t? where t.hasPrefix("provider:"): tab = .settings
             case "search": tab = .search
             default: break

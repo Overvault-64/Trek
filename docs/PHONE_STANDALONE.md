@@ -69,38 +69,51 @@ and tool list. Wires:
 | OpenRouter | OpenAI Chat | Sign-in with OpenRouter's OAuth PKCE (made for apps: the user's key comes back without copying). |
 | DeepSeek, xAI, Mistral, Groq | OpenAI Chat | Same table as `catalog::DIRECT_PROVIDERS`. |
 | Hugging Face Inference Providers | OpenAI Chat (built) | Not one of the Mac's providers. A token, or Sign in with Hugging Face. |
+| Kimi Code, MiniMax, OpenCode Go, Ollama Cloud, Kilo, NanoGPT | OpenAI Chat (built) | Plans and accounts, phone only ("Subscription sign-ins" below). |
 | ChatGPT plan | Responses API, SSE (built) | "ChatGPT plans" below. Not the OpenAI row above: another bill, another consent, no key. |
 | Any OpenAI-compatible URL | OpenAI Chat (built) | Ollama, LM Studio, llama.cpp on the LAN or over Tailscale, or a company's gateway. "Servers of the user's own" below. |
 | Apple on-device | Foundation Models (iOS 26) | Phase 1. Free, offline, private; small context (4k tokens), so it gets a short system prompt and few tools. Shown only when `SystemLanguageModel.default.availability == .available`. |
 
 The provider list (ids, names, URLs, wires) is `PhoneCatalog.desktop`, the cloud rows of
-`trek_core::catalog::DIRECT_PROVIDERS` in the same order, then the phone's own Hugging Face row;
+`trek_core::catalog::DIRECT_PROVIDERS` in the same order, then the phone's own: Hugging Face and
+the plans above (`PhoneCatalog.plans`);
 `PhoneModelsTests` reads `catalog.rs` and fails when the two disagree. The Mac has no
 Anthropic-compatible custom address, so the phone has none either. Models come live from each provider's `/models`, as the Mac
 lists them (`parse_direct_models`), cached between launches.
 
-Keys live in the iOS Keychain, one item per provider, this device only
+Keys live in the iOS Keychain, one item per account, this device only
 (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, not in backups) unless the user turns on
 "Sync with iCloud Keychain" for that key (`kSecAttrSynchronizable`, end-to-end encrypted). They
 never go to a Mac, to CloudKit, to Trek or into logs.
 
 ### Subscription sign-ins: what the terms allow
 
-Checked against each provider's own pages: Claude, ChatGPT and Hugging Face on 2026-12-14, the rest
-on 2026-12-11 (`docs/DECISIONS.md` §2 and `docs/google-agents.md` hold the earlier sources). On the phone there is no vendor CLI to drive,
-so every row that depends on a CLI is out.
+Checked against each provider's own pages on 2026-12-21. A row is built only where the provider
+lets any app use the plan, with nothing to apply for; Trek always says it's Trek (its own client,
+its own User-Agent) and never uses another app's client. On the phone there is no vendor CLI to
+drive, so a plan that works only in its maker's own app is used through a paired computer instead
+("On a computer" below).
 
-| Sign-in | On the phone | Why |
+| Plan or account | On the phone | Why |
 |---|---|---|
-| Claude Pro/Max (Claude.ai login) | No | Claude Code's legal page: "Anthropic does not permit third-party developers to offer Claude.ai login or to route requests through Free, Pro, or Max plan credentials on behalf of their users." API key only. |
-| ChatGPT (plan usage) | Yes (built) | OpenAI documents it for open-source apps: no application and no client secret, the first sign-in registers the app itself (`developers.openai.com/siwc`, "Token sharing for open source"). Trek is public and Apache-2.0. Free in Trek, always ("ChatGPT plans" below). Paid or hosted apps go through OpenAI's interest form instead. Never Codex's client id. |
-| Gemini / Gemini CLI / Antigravity plans | No | Google's terms make using that OAuth from other software a breach that can suspend the account (google-agents.md). AI Studio key only. |
-| GitHub Copilot | No | The Copilot SDK drives the Copilot CLI on a server the app runs; the phone has none and Trek runs no server. GitHub Models (key-based) was retired on 2026-07-30. |
-| xAI (SuperGrok / X Premium) | No | Subscription sign-in exists only for xAI's chosen partners (OpenClaw; Grok Build OAuth for select partners). API key only. |
-| Mistral Le Chat Pro | Through the key | No OAuth, but a Le Chat Pro plan's API allowance covers its own API keys, so the key path is the subscription path. |
-| OpenRouter OAuth PKCE | Yes (built) | Documented for third-party apps; returns a normal key on the user's account. |
-| Hugging Face | Yes (built) | A public OAuth app with PKCE; the `inference-api` scope is made for running models on the user's own account and credits. |
-| Ollama / LM Studio / any self-hosted endpoint | Yes (built) | The user's own server. |
+| ChatGPT | Yes: sign-in | OpenAI documents it for open-source apps: no application, no client secret, the first sign-in registers the app itself (`developers.openai.com/siwc`, "Token sharing for open source"). Free in Trek, always ("ChatGPT plans" below). Never Codex's client id. |
+| Hugging Face | Yes: sign-in | A public OAuth app with PKCE; the `inference-api` scope is made for running models on the user's own account and credits. |
+| OpenRouter | Yes: sign-in | PKCE for third-party apps; returns a normal key on the user's account. |
+| Kilo | Yes: sign-in | "No client secret and no app review step" (kilo.ai/docs/gateway/oauth). |
+| NanoGPT | Yes: sign-in | PKCE for local apps; returns a key of Trek's own (docs.nano-gpt.com, "OAuth PKCE"). |
+| Mistral | Yes: key | Its plans have their own monthly API allowance, used by the account's API keys. |
+| Kimi Code | Yes: key | The membership's key is for "third-party development tools"; a false User-Agent is a violation. |
+| MiniMax | Yes: key | The plan's key works in any tool that takes an address and a key. |
+| OpenCode Go | Yes: key | For OpenCode "and other coding agents"; asks for a session id with each request. |
+| Ollama Cloud | Yes: key | The hosted API, with a key from the account. |
+| Claude | On a computer | Claude Code's legal page: "Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users." An API key works on the phone. |
+| Google AI plans (Gemini, Antigravity) | On a computer | Only the apps Google lists; another can cost the user their access (docs/google-agents.md). An AI Studio key works on the phone. |
+| Grok (SuperGrok, X Premium) | On a computer | The plan is for xAI's own apps. An API key works on the phone. |
+| GitHub Copilot | On a computer | Its SDK drives the Copilot CLI, which iOS can't run. |
+| Cursor | On a computer | Sign-in is for select partners. |
+
+Plans that don't let any app in (Z.ai's, Alibaba's, Xiaomi's), or that no API draws on
+(Perplexity's, Microsoft Copilot's), aren't in the app at all.
 
 ### ChatGPT plans
 
@@ -128,14 +141,78 @@ everywhere (`PlusFeature.chatGPTSplit`).
   paired computer. Renewed shortly before they end, once however many turns ask (a refresh token
   is good once). Signing out clears them here first, then revokes at OpenAI, and says so if OpenAI
   couldn't be told. A client id OpenAI no longer knows is dropped, so the next sign-in registers anew.
-- **Accounts**: several can be kept. Turns run on the one chosen; when its session ends nothing
-  else takes over, so one account's plan is never spent in place of another's.
+  A client id is one person's account in one workspace, and the answer doesn't say which: threads of
+  an account that's gone wait for the user to pick one in them.
+- **Accounts**: several can be kept. A thread runs on the one it was started on; when its session
+  ends nothing else takes over, so one account's plan is never spent in place of another's
+  ("Accounts" below).
 - **The wire** (`ResponsesProvider.swift`): `store: false`, `stream: true`, the whole conversation
   each time with encrypted reasoning sent back to the account it came from, instructions in their
   own field, tools inside a namespace, none of the fields that route refuses.
 - **The words** are OpenAI's: "Continue with ChatGPT", the one-time "You're using your ChatGPT
   plan", "Using ChatGPT plan" with Manage usage, "Usage limit reached".
-- It is its own agent (`phone:chatgpt`) with its own consent, apart from an OpenAI API key's.
+- It is its own agent (`phone:chatgpt#<account>`) with its own consent, apart from an OpenAI API key's.
+
+### Signing in to a service
+
+`SignIns.swift`: a `SignInService` for each one signed in to with the browser (Hugging Face, Kilo,
+NanoGPT; OpenRouter's and ChatGPT's are their own). PKCE and `state` every time, back to
+`http://127.0.0.1:<port>/callback` (`LoopbackListener`), no secret. What it gives is kept in the
+Keychain, this device only: the token where a key would be (`PhoneKeys`), and beside it whose it is
+and what renews it (`SignInRecord`). Neither is ever on a paired computer.
+
+- `SignInTokens` renews a token shortly before it ends, once however many turns ask. Kilo's last ten
+  minutes and its renewal token is good once ("Never retry a /token request after a lost response":
+  a second use ends the whole sign-in), so a renewal whose answer was lost isn't asked for again: the
+  token there is used while it lasts, then the user signs in again. The renewal token is kept until
+  then (`SignInRecord.spent`), only to end the sign-in at Kilo with.
+- Signing in again, or pasting a key in a sign-in's place, ends the earlier one at the service. An
+  earlier OpenRouter key can't be ended from here: the app says it stays until it's deleted there.
+- A sign-in the service ended keeps its row, to sign in to again. One the user removes is revoked at
+  the service too. Where that didn't work, or there's no way to ask (Hugging Face), the app says where to
+  end it.
+- Adding another account opens a browser with nobody signed in, so it isn't the first one again, and so
+  does signing in again where there are several (`PhoneAccountBook.fresh`). When another account than
+  the one asked for comes back, the one asked for stays as it is and the app says so. A service that
+  doesn't say whose sign-in it is doesn't replace one whose owner is known.
+- A turn asks nothing more with an account signed out or removed since it began.
+
+### Accounts
+
+More than one account of any service, in the computer's words (Settings › Agents): **Add another
+account**, **Rename**, **Use for New Threads**, **Sign in again**, **Remove…**.
+
+- An account is a name in the Keychain: `openrouter#<slot>` (`AccountKey`), or plain `openrouter` for
+  one saved before there could be several. A new one always gets a slot nobody had, so it never takes
+  over the threads of one that's gone, nor meets another device's synced key under the same name.
+  Where an earlier plain name has both this device's key and a synced one, the synced one is shown as
+  an account of its own, `openrouter#icloud` (`PhoneKeys.keepApart`); neither moves in the Keychain.
+  Its agent is `direct:<name>`. A ChatGPT
+  account's agent is `phone:chatgpt#<client id>`; a thread from before then is pinned to the account
+  in use when the app opens (`PhoneAgents.pinned`).
+- One the user didn't name, and whose service doesn't say who it is, is called by its service and
+  number: "MiniMax 2".
+- A thread stays on its account. When that's removed the thread says so and waits for the user to pick
+  another. The model picker shows a service once, with its accounts in a menu;
+  picking one moves that thread alone. The default only decides where new threads start. Adding an
+  account doesn't change the default.
+- Usage (`PhoneUsage.swift`) is what the service itself says, from its documented endpoint: windows
+  with their resets, credits left. Where it says nothing the page links to the service's own, and
+  every account shows what it answered on this device in the last seven days (`PhoneTally`).
+- At a limit (`PhoneLimitReached`) the thread pauses with the computer's limit bar: **Continue on
+  <account>** when another account of the same service has room, **Try again**, **Switch…**. For
+  ChatGPT **Manage usage** comes first, as OpenAI asks. Nothing moves to another account, or spends
+  on one, unless the user says so. The half answer goes along when they do.
+- Consent is to the company, whichever account it goes to.
+
+### On a computer
+
+`ComputerPlans.swift`, in **Add a subscription** (Settings › This iPhone): Claude, Gemini, Grok,
+GitHub Copilot and Cursor, each through its maker's own app on a paired computer. One signed in there
+opens a new thread on it. Otherwise **Sign in** asks the computer (which one, where several can) to open that app's own sign-in
+(`agent_sign_in`, docs/MOBILE.md), which the user finishes there; the row turns to ready by itself.
+With no computer paired it opens the scanner,
+and these come after the ones that run on the phone; with one, before them. No code, page or token of it comes to the phone.
 
 ### Servers of the user's own
 
@@ -354,8 +431,8 @@ the app a companion; they need the standalone story (on-device first, then keys,
 
 ## Phase 2b as built
 
-- Settings › This iPhone, in this order: the ChatGPT plan; on this iPhone (Apple Intelligence,
-  models from Hugging Face); other services (those set up, Add a provider, Add your own server). The
+- Settings › This iPhone, in this order: the subscriptions (ChatGPT first, those set up, Add a
+  subscription); on this iPhone (Apple Intelligence, models from Hugging Face); API keys and servers. The
   empty Threads screen opens the same page with "Set up this iPhone".
 - ChatGPT: `ChatGPT.swift` (accounts, sign-in, tokens, sign out), `ChatGPTAccounts.swift` (what the
   screens show), `ChatGPTView.swift`, `ResponsesProvider.swift`, `IDToken.swift`,
@@ -376,7 +453,8 @@ the app a companion; they need the standalone story (on-device first, then keys,
 - A message with a public link in it, answered without Plus, gets one quiet row under the answer
   (`LinkNote`), once in a thread. Never a pop-up, never over the composer.
 - Trying it without an account: `ios/scripts/chatgpt-standin.py` stands in for OpenAI's sign-in and
-  Responses API, and for a model server of the user's own (ios/README.md).
+  Responses API, and for a model server of the user's own (ios/README.md);
+  `ios/scripts/providers-standin.py` for the other services.
 - Tests: `ChatGPTTests.swift` (sign-in, ID tokens, renewal, sign out, accounts, the wire, limits),
   `OwnModelsTests.swift` (addresses, the server test, the Hub search, Hugging Face's sign-in) and new
   cases in `PhoneModelsTests.swift`, `PlusTests.swift` and `SharingConsentTests.swift`.

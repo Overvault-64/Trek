@@ -89,12 +89,18 @@ nonisolated enum PhoneAgents {
                     models: [ModelOption(id: "on-device", label: "On-device")])
     }
 
-    /// A provider called with the user's key, offering the models its list names.
-    static func agent(for p: PhoneProviderInfo) -> AgentOption? {
-        if p.id == "anthropic" { return anthropicAgent() }
-        let models = PhoneModelLists.models(for: p)
-        guard !models.isEmpty else { return nil }
-        return AgentOption(key: p.agentKey, name: p.name, defaultModel: models.first?.id, models: models, logo: p.id)
+    /// A provider called with the user's key or sign-in, offering the models its list names. For
+    /// `account`, called `label` where there's more than one.
+    static func agent(for p: PhoneProviderInfo, account: PhoneAccount? = nil, label: String? = nil) -> AgentOption? {
+        var agent: AgentOption
+        if p.id == "anthropic" { agent = anthropicAgent() } else {
+            let models = PhoneModelLists.models(for: p, account: account?.name)
+            guard !models.isEmpty else { return nil }
+            agent = AgentOption(key: p.agentKey, name: p.name, defaultModel: models.first?.id, models: models, logo: p.id)
+        }
+        if let account { agent.key = account.agentKey }
+        agent.account = label
+        return agent
     }
 
     /// A server the user added, once it has a model to offer.
@@ -114,36 +120,61 @@ nonisolated enum PhoneAgents {
 
     /// Those set up now: the user's ChatGPT plan once they've signed in (they chose it, so it's
     /// the default), Apple's on-device model where this phone has it, models downloaded to it,
-    /// then each provider with a key, in the desktop's order.
+    /// then each account of each provider, in the desktop's order. An agent for every account.
     static func available() -> [AgentOption] {
-        var list: [AgentOption] = []
-        if let chatGPT = chatGPTAgent() { list.append(chatGPT) }
+        let vault = ChatGPTVault()
+        let chatGPT = chatGPTAgents(vault)
+        // While none is in use, another account's plan isn't what a new thread starts on.
+        let first = chatGPT.contains { !$0.unchosen }
+        var list: [AgentOption] = first ? chatGPT : []
         if OnDeviceProvider.isAvailable { list.append(onDeviceAgent()) }
         if let local = localAgent() { list.append(local) }
-        for p in PhoneCatalog.providers where PhoneKeys.has(p.id) {
-            if let a = agent(for: p) { list.append(a) }
+        let accounts = PhoneAccount.all()
+        for p in PhoneCatalog.providers {
+            let mine = accounts.filter { $0.provider == p.id }
+            for a in mine where !a.ended {
+                guard var agent = agent(for: p, account: a, label: mine.count > 1 ? a.title(among: mine) : nil) else { continue }
+                agent.unchosen = mine[0].ended
+                list.append(agent)
+            }
         }
-        list += CustomServers.all().compactMap(agent(for:))
-        return list
+        list += CustomServers.all().compactMap { agent(for: $0) }
+        return first ? list : list + chatGPT
     }
 
+    /// Whether `agent` is a ChatGPT plan on this phone, whichever account's.
+    static func isChatGPT(_ agent: String?) -> Bool { agent.map(AccountKey.base) == chatGPT }
+
+    /// Whether `agent`'s account is on this phone and has to be signed in to again.
+    static func signedOut(_ agent: String) -> Bool {
+        if isChatGPT(agent) {
+            let vault = ChatGPTVault()
+            return AccountKey.slot(agent).map { vault.account($0) != nil } ?? true
+        }
+        return PhoneCatalog.provider(agent: agent) != nil && SignIns.record(String(agent.dropFirst(7)))?.ended == true
+    }
+
+    /// What answers for `agent`.
     static func provider(for agent: String) -> PhoneProvider? {
+        if isChatGPT(agent) { return chatGPTProvider(agent) }
         switch agent {
         case onDevice: return OnDeviceProvider.isAvailable ? OnDeviceProvider() : nil
         case local: return LocalModelProvider()
-        case chatGPT: return chatGPTProvider()
         default:
             if let s = CustomServers.server(agent: agent) {
                 // Many of these have no key.
                 return OpenAIChatProvider(provider: s.info, key: PhoneKeys.key(s.keyName) ?? "")
             }
-            guard let p = PhoneCatalog.provider(agent: agent), let key = PhoneKeys.key(p.id) else { return nil }
-            if p.id == HuggingFace.id {
-                return OpenAIChatProvider(provider: p, key: key, renewed: { try await HuggingFace.token() })
-            }
+            guard let p = PhoneCatalog.provider(agent: agent) else { return nil }
+            let account = String(agent.dropFirst(7))
+            guard let key = PhoneKeys.key(account) else { return nil }
             switch p.wire {
             case .anthropic: return AnthropicProvider(key: key)
-            case .openAIChat: return OpenAIChatProvider(provider: p, key: key)
+            case .openAIChat:
+                var provider = OpenAIChatProvider(provider: p, key: key)
+                if SignIns.record(account) != nil { provider.renewed = { try await SignInTokens.shared.token(account, refused: $0) } }
+                if PhoneUsage.told.contains(p.id) { provider.usage = { await PhoneUsage.read(account) } }
+                return provider
             }
         }
     }
@@ -165,7 +196,7 @@ nonisolated enum PhoneAgents {
 nonisolated struct AnthropicProvider: PhoneProvider {
     var key: String
     var endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
-    var session: URLSession = .shared
+    var session: URLSession = .accounts
 
     static let fallbackBeta = "server-side-fallback-2026-07-01"
 
@@ -259,7 +290,9 @@ nonisolated struct AnthropicProvider: PhoneProvider {
                     if status != 200 {
                         var body = ""
                         for try await line in bytes.lines { body += line; if body.count > 20_000 { break } }
-                        throw PhoneProviderError(message: Self.explain(status: status, body: body))
+                        let words = Self.explain(status: status, body: body)
+                        if Self.ranOut(status: status, body: body) { throw PhoneLimitReached(words: words) }
+                        throw PhoneProviderError(message: words)
                     }
                     var parser = AnthropicStream()
                     var event = ""
@@ -283,6 +316,12 @@ nonisolated struct AnthropicProvider: PhoneProvider {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// The account's credit or its own spending limit is used up, as against going too fast.
+    static func ranOut(status: Int, body: String) -> Bool {
+        let l = body.lowercased()
+        return status == 402 || (status == 400 && ["credit balance is too low", "api usage limits"].contains { l.contains($0) })
     }
 
     /// An error answer in words, as `direct/failure.rs` tells them apart.

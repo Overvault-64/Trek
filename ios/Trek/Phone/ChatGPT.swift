@@ -86,8 +86,12 @@ nonisolated struct ChatGPTAccount: Codable, Equatable, Identifiable, Sendable {
     /// The account as lists show it: its email or name, and the end of its client id where
     /// another account here has the same (one person's account in two workspaces).
     func label(among all: [ChatGPTAccount]) -> String {
-        let plain = email ?? name ?? "ChatGPT account"
-        guard all.contains(where: { $0.id != id && ($0.email ?? $0.name ?? "ChatGPT account") == plain }) else { return plain }
+        guard let plain = email ?? name else {
+            // As the other services' unnamed ones: "ChatGPT", or "ChatGPT 2" where there are several.
+            guard all.count > 1, let i = all.map(\.id).sorted().firstIndex(of: id) else { return "ChatGPT" }
+            return "ChatGPT \(i + 1)"
+        }
+        guard all.contains(where: { $0.id != id && ($0.email ?? $0.name) == plain }) else { return plain }
         return "\(plain) · \(clientID.suffix(4))"
     }
 }
@@ -103,9 +107,11 @@ nonisolated struct ChatGPTVault: Sendable {
     func accounts() -> [ChatGPTAccount] { box.all(Self.prefix) }
     func account(_ id: String) -> ChatGPTAccount? { box.read(Self.prefix + id) }
     @discardableResult func save(_ a: ChatGPTAccount) -> Bool { box.write(a, Self.prefix + a.id) }
+    /// Off this device. Signed in to again it has another client id, and OpenAI doesn't say whether
+    /// it's the same workspace: its threads wait for the user to pick an account in them.
     @discardableResult func forget(_ id: String) -> Bool { box.remove(Self.prefix + id) }
 
-    /// The account turns run on: the one last signed in to or chosen, while it can. When it
+    /// The account turns run on: the first signed in to or the one chosen, while it can. When it
     /// can't, none: another account's plan is never spent without the user saying so.
     func active() -> ChatGPTAccount? {
         let able = accounts().filter(\.ready)
@@ -119,7 +125,24 @@ nonisolated struct ChatGPTVault: Sendable {
         return all.first { $0.id == chosen } ?? all.first
     }
 
+    /// The id of the account chosen, whether or not it can run now; before any was, the one there
+    /// is. Nil when the one chosen is gone: nothing is put on another in its place.
+    func chosen() -> String? {
+        guard let id = UserDefaults.standard.string(forKey: activeKey) else { return active()?.id ?? last()?.id }
+        return account(id) == nil ? nil : id
+    }
+
     func setActive(_ id: String) { UserDefaults.standard.set(id, forKey: activeKey) }
+
+    /// `id` was signed in to: new threads use it only when nothing else can take them.
+    func settle(_ id: String) {
+        if UserDefaults.standard.string(forKey: activeKey) == nil {
+            // Said from the first on: which one is used never hangs on the order they're listed in.
+            setActive(accounts().first { $0.ready && $0.id != id }?.id ?? id)
+        } else if active() == nil {
+            setActive(id)
+        }
+    }
 
     /// This device's `ext_agent_host_id`: made once, before the first sign-in, then the same for
     /// every account and sign-in. It says nothing about the user. Nil when it couldn't be kept:
@@ -257,13 +280,7 @@ actor ChatGPTService {
         self.vault = vault
         self.endpoints = endpoints
         self.pause = pause
-        self.session = session ?? {
-            // Nothing about the account stays in a cache or a cookie.
-            let c = URLSessionConfiguration.ephemeral
-            c.urlCache = nil
-            c.httpCookieStorage = nil
-            return URLSession(configuration: c)
-        }()
+        self.session = session ?? .accounts
     }
 
     // MARK: Sign in
@@ -304,8 +321,7 @@ actor ChatGPTService {
                                      expires: tokens.expires, refreshAfter: tokens.refreshAfter, scopes: tokens.scopes ?? [])
         guard vault.save(account) else { throw PhoneProviderError(message: "The Keychain didn't take the sign-in. Try again.") }
         vault.pending = nil
-        // One with plan use off doesn't take the place of one that works.
-        if account.ready || vault.active() == nil { vault.setActive(account.id) }
+        vault.settle(account.id)
         return account
     }
 
