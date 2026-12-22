@@ -7,6 +7,7 @@
 
 use super::integrations::{bad, missing_key_words};
 use crate::bots as page;
+use crate::workspace::bots::Unsent;
 use crate::workspace::{ThreadState, Workspace};
 use gpui_kit::Context;
 use std::collections::HashSet;
@@ -14,6 +15,8 @@ use std::hash::{BuildHasher as _, RandomState};
 use std::sync::OnceLock;
 use trek_core::bots::access::{Grant, shown_name};
 use trek_core::bots::{Author, Bot, Platform, Status};
+use trek_core::orchestrate;
+use trek_core::store::Item;
 use trek_remote as tr;
 
 /// The messages of a page, unless a phone says fewer or more, and the most it may say.
@@ -28,7 +31,10 @@ const MESSAGE: usize = 32 << 10;
 const TALKS: usize = 30;
 const LINES: usize = 20;
 const NOTES: usize = 100;
-/// How many messages that didn't go wait for a phone to take them: no more are sent until it has.
+/// How much of a thread's end is read for how it ended.
+const END: usize = 20;
+/// How many messages that didn't go wait in a chat for a phone to take them: no more are sent there
+/// until it has.
 const UNSENT: usize = 8;
 
 /// `text`'s first `most` bytes, never through a character, and whether there was more.
@@ -115,10 +121,14 @@ impl Workspace {
         };
         let trek = b.trek.as_ref();
         tr::BotGlance {
-            last: self.bot_last_said(b).map(|(at, text, mine)| tr::BotLast {
+            last: self.bot_last_said(b).map(|(at, text, who)| tr::BotLast {
                 text: page::preview(&text, 200),
                 at,
-                mine,
+                mine: who == Author::You,
+                name: match who {
+                    Author::Person(name) => Some(page::preview(&name, 80)),
+                    Author::You | Author::Bot => None,
+                },
             }),
             unread: self.bot_unread(b, needing) as u32,
             about_thread_id: about.filter(|t| thread_id.as_ref() != Some(t)),
@@ -161,6 +171,13 @@ impl Workspace {
                 .map(Some)
                 .ok_or_else(gone),
         }
+    }
+
+    /// What a phone wrote to bot `id` that didn't go, as `talk` shows it. One written for another
+    /// chat is never offered here: it would go to someone else.
+    fn unsent_in(&self, id: &str, talk: Option<&str>) -> impl Iterator<Item = &Unsent> {
+        (self.bots.phone_unsent.get(id).into_iter().flatten())
+            .filter(move |u| u.conversation.is_none() || u.conversation.as_deref() == talk)
     }
 
     /// Why nothing can be written to `b` now.
@@ -241,9 +258,7 @@ impl Workspace {
                 id: chat_key(&b.id, &id),
             })
             .collect();
-        // One written for another chat is never offered here: it would go to someone else.
-        let unsent = (self.bots.phone_unsent.get(&b.id).into_iter().flatten())
-            .filter(|u| u.conversation.is_none() || u.conversation == talk)
+        let unsent = (self.unsent_in(&b.id, talk.as_deref()))
             .map(|u| tr::BotUnsent {
                 id: u.id.clone(),
                 text: u.text.clone(),
@@ -329,9 +344,14 @@ impl Workspace {
             Some(key) => self.phone_talk(&b, Some(key))?,
             None => None,
         };
-        if self.bots.phone_unsent.get(&b.id).map_or(0, Vec::len) >= UNSENT {
+        // Only those its chat shows count: others can't be cleared from there.
+        let shown = match &talk {
+            Some(_) => talk.clone(),
+            None => self.phone_talk(&b, None)?,
+        };
+        if self.unsent_in(&b.id, shown.as_deref()).count() >= UNSENT {
             return Err(tr::HostError::conflict(
-                "Some messages to this bot didn't go. Send or clear those first.",
+                "Some messages in this chat didn't go. Send or clear those first.",
             ));
         }
         self.bot_send_out(&b, talk, text, vec![], None, true, cx)
@@ -355,6 +375,38 @@ impl Workspace {
             self.bot_seen(&b.id, &talk, cx);
         }
         Ok(())
+    }
+
+    /// How a bot's `thread` ended, on one line, and whether it stopped before it was done. Only its
+    /// end is read.
+    fn thread_ended(&self, thread: &str) -> (Option<String>, bool) {
+        let state = self.thread_state(thread);
+        let failed = matches!(state, ThreadState::Failed | ThreadState::Interrupted);
+        let said = match state {
+            ThreadState::NeedsApproval => Some("Needs you".to_string()),
+            ThreadState::Working | ThreadState::Paused | ThreadState::Interrupted => None,
+            ThreadState::Finished | ThreadState::Failed => {
+                let kept;
+                let end = match self.live.get(thread).filter(|l| l.loaded) {
+                    Some(l) => {
+                        let all: &[Item] = &l.items;
+                        &all[all.len().saturating_sub(END)..]
+                    }
+                    None => {
+                        kept = self.store.last_items(thread, END).unwrap_or_default();
+                        &kept[..]
+                    }
+                };
+                match failed {
+                    true => orchestrate::last_error(end),
+                    false => orchestrate::final_answer(end, None),
+                }
+            }
+        };
+        // An answer's first line says what came of it.
+        let first =
+            said.and_then(|s| (s.lines().map(|l| page::preview(l, 160))).find(|l| !l.is_empty()));
+        (first.or_else(|| Some(state.label().into())), failed)
     }
 
     pub(super) fn remote_bot_page(
@@ -386,10 +438,15 @@ impl Workspace {
         out.threads = (t.threads.iter().rev())
             .filter_map(|id| self.thread(id))
             .take(LINES)
-            .map(|t| tr::BotThread {
-                thread_id: t.id.clone(),
-                title: page::preview(&t.title, 200),
-                at: t.updated_at,
+            .map(|t| {
+                let (words, failed) = self.thread_ended(&t.id);
+                tr::BotThread {
+                    thread_id: t.id.clone(),
+                    title: page::preview(&t.title, 200),
+                    at: t.updated_at,
+                    words,
+                    failed,
+                }
             })
             .collect();
         let access = t.access.clone().unwrap_or_default();

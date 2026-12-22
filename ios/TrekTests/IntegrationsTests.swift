@@ -17,7 +17,7 @@ struct IntegrationsTests {
 
     @Test func macRepliesDecode() throws {
         let replies = try fixture()
-        #expect(replies.count == 4)
+        #expect(replies.count == 6)
 
         guard case .bots(let re, let list) = replies[0] else { Issue.record("not bots"); return }
         #expect(re == "1")

@@ -7,6 +7,7 @@
 mod common;
 
 use common::{open, run};
+use trek_app::workspace::bots::Unsent;
 use trek_app::workspace::{McpCheck, McpSignIn, ThreadState};
 use trek_core::bots::{Platform, fake};
 use trek_core::mcp_catalog;
@@ -663,6 +664,7 @@ fn a_treks_bots_chat_is_one_thread_and_its_row_says_what_came_of_it() {
         let row = glance(&trek, cx, &id);
         let last = row.last.expect("its answer");
         assert_eq!((last.text.as_str(), last.mine), ("All current.", false));
+        assert_eq!(last.name, None);
         assert_eq!(row.unread, 1);
         assert_eq!(row.thread_id.as_deref(), Some(thread.as_str()));
         assert_eq!(row.about_thread_id, None);
@@ -683,6 +685,34 @@ fn a_treks_bots_chat_is_one_thread_and_its_row_says_what_came_of_it() {
         };
         let no = chat(&trek, cx, asked).unwrap_err();
         assert_eq!(no.code, tr::ErrorCode::BadRequest);
+
+        // How each of its tasks ended is on its page.
+        for (says, words, failed) in [
+            ("mock:say Still.", Some("Still."), false),
+            ("mock:turned-down", None, true),
+        ] {
+            if failed {
+                write_to(&trek, cx, &id, None, says).unwrap();
+            }
+            let (ended, want) = (thread.clone(), failed);
+            trek.wait(cx, "the turn to end", move |ws| {
+                let state = ws.thread_state(&ended);
+                state != ThreadState::Working && (state == ThreadState::Failed) == want
+            })
+            .await;
+            let page = ask(&trek, cx, |reply| tr::HostRequest::BotPage {
+                bot_id: id.clone(),
+                reply,
+            })
+            .unwrap();
+            let task = &page.threads[0];
+            assert_eq!((task.thread_id.as_str(), task.failed), (&*thread, failed));
+            let said = task.words.as_deref().expect("how it ended");
+            assert!(
+                !said.contains('\n') && words.is_none_or(|w| w == said),
+                "{said}"
+            );
+        }
 
         trek.update(cx, |ws, cx| ws.bot_memory_add(&id, "Short lists", cx));
         let page = ask(&trek, cx, |reply| tr::HostRequest::BotPage {
@@ -743,6 +773,9 @@ fn a_chat_apps_bot_is_read_in_pages_and_only_written_to_by_name() {
             })
         })
         .await;
+        // Only people have written, so the last words are one of theirs, by name.
+        let last = glance(&trek, cx, &id).last.unwrap();
+        assert!(matches!(last.name.as_deref(), Some("Ana" | "Ben")) && !last.mine);
         let first = chat(&trek, cx, look(None, None, None)).unwrap();
         assert_eq!(first.conversations.len(), 2);
         let ana = (first.conversations.iter())
@@ -885,5 +918,62 @@ fn words_that_didnt_go_wait_until_the_phone_says_it_has_them() {
         let now = chat(&trek, cx, open_chat(Some(ana))).unwrap();
         assert_eq!(now.unsent.len(), 1);
         assert!(now.cant_send.is_some());
+    });
+}
+
+#[test]
+fn a_chat_full_of_words_that_didnt_go_holds_up_no_other_chat() {
+    run(async |cx| {
+        let trek = open(cx);
+        let tg = fake::Telegram::default();
+        let id = trek.update(cx, |ws, cx| {
+            ws.bots_stand_in(Platform::Telegram, tg.arc());
+            let token = fake::telegram_token();
+            ws.bot_add(Platform::Telegram, &token, None, None, "Helper", None, cx)
+                .unwrap()
+        });
+        tg.says(ANA, "Ana", "hello");
+        tg.says(ANA + 1, "Ben", "hello");
+        let bot = id.clone();
+        trek.wait(cx, "both to have written", move |ws| {
+            (ws.bots.log(&bot)).is_some_and(|l| l.conversations().len() == 2)
+        })
+        .await;
+        trek.update(cx, |ws, _| {
+            let kept = (0..8).map(|n| Unsent {
+                id: format!("u{n}"),
+                conversation: Some(ANA.to_string()),
+                text: "Are you there?".into(),
+                why: "It took too long to answer".into(),
+                at: n,
+            });
+            ws.bots.phone_unsent.insert(id.clone(), kept.collect());
+        });
+        let open_chat = |conversation: Option<String>| tr::BotChatRequest {
+            bot_id: id.clone(),
+            conversation,
+            ..Default::default()
+        };
+        let all = chat(&trek, cx, open_chat(None)).unwrap().conversations;
+        let who = |name: &str| all.iter().find(|c| c.title == name).unwrap().id.clone();
+        let (ana, ben) = (who("Ana"), who("Ben"));
+
+        // Ana's chat is full, and shows every one that has to go first.
+        let no = write_to(&trek, cx, &id, Some(&ana), "Hello?").unwrap_err();
+        assert_eq!(no.code, tr::ErrorCode::Conflict);
+        let full = chat(&trek, cx, open_chat(Some(ana.clone()))).unwrap();
+        assert_eq!(full.unsent.len(), 8);
+        // Ben's shows none, and takes a message.
+        let clear = chat(&trek, cx, open_chat(Some(ben.clone()))).unwrap();
+        assert!(clear.unsent.is_empty());
+        write_to(&trek, cx, &id, Some(&ben), "Hi Ben").unwrap();
+        // One taken, and Ana's takes one again.
+        let taken = tr::BotSeenRequest {
+            bot_id: id.clone(),
+            conversation: Some(ana.clone()),
+            taken: vec!["u0".into()],
+        };
+        seen(&trek, cx, taken).unwrap();
+        write_to(&trek, cx, &id, Some(&ana), "Hello?").unwrap();
     });
 }

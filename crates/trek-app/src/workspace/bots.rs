@@ -474,8 +474,8 @@ impl Workspace {
         self.bot_last_said(bot).map(|(at, text, _)| (at, text))
     }
 
-    /// [`Self::bot_last`], and whether the user said it.
-    pub(crate) fn bot_last_said(&self, bot: &Bot) -> Option<(i64, String, bool)> {
+    /// [`Self::bot_last`], and who said it.
+    pub(crate) fn bot_last_said(&self, bot: &Bot) -> Option<(i64, String, Author)> {
         match &bot.trek {
             Some(t) => {
                 let id = t
@@ -485,25 +485,25 @@ impl Workspace {
                     .find(|id| self.thread(id).is_some())?;
                 let at = self.thread(id)?.updated_at;
                 let items = self.bot_transcript(id);
-                let (line, mine) = items
+                let (line, who) = items
                     .iter()
                     .rev()
                     .find_map(|i| match i {
                         Item::Assistant { text } if !text.trim().is_empty() => {
-                            Some((text.clone(), false))
+                            Some((text.clone(), Author::Bot))
                         }
                         Item::User {
                             text, aside: false, ..
-                        } => Some((TrekBot::asked(text).to_string(), true)),
+                        } => Some((TrekBot::asked(text).to_string(), Author::You)),
                         _ => None,
                     })
-                    .unwrap_or_default();
-                Some((at, line, mine))
+                    .unwrap_or((String::new(), Author::Bot));
+                Some((at, line, who))
             }
             None => {
                 let log = self.bots.logs.get(&bot.id)?;
                 let m = log.newest()?;
-                Some((m.at, m.text.clone(), m.author == Author::You))
+                Some((m.at, m.text.clone(), m.author.clone()))
             }
         }
     }

@@ -1521,7 +1521,7 @@ other action on Muse is refused with `bad_request`. Its page opens Muse itself a
 #### Bots as chats
 
 With `bot_chats` each bot of `bots` also says, where it's known: `last` (`text` on one line, `at`,
-`mine`), `unread`, `thread_id` (Trek's own bots: the thread its chat opens on; never one that
+`mine`, or the `name` of someone else in the chat), `unread`, `thread_id` (Trek's own bots: the thread its chat opens on; never one that
 answers someone in a chat app), `about_thread_id` (another thread of its that needs the user or is
 at work), `look` (`character`, `dressed`, `wears`, and a `mood`: `idle` · `thinking` · `working` ·
 `alert` · `happy` · `sad` · `resting`; missing when it has a picture of its own), `lead`,
@@ -1538,7 +1538,7 @@ someone's phone.
 
 An `error` to `bot_send` means nothing was sent and nothing was kept: the words stay in the box.
 After an `ack`, a message that didn't go is in `unsent` of `bot_chat`, with why, until `bot_seen`
-names it in `taken`; with eight of them kept, no more are sent. `bot_seen` also marks the chat as
+names it in `taken`; with eight of them in a chat, no more are sent there. `bot_seen` also marks the chat as
 seen. `bot_page` is a bot's page to read: `threads`, what it `did`, its schedule and `routine`,
 what it `may` do, and its `memory`. Nothing is pushed: an open screen asks again.
 

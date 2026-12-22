@@ -53,6 +53,9 @@ pub struct BotLast {
     /// The user said it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mine: bool,
+    /// Who did, when it's someone else in the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// One of Trek's characters, and how it looks now.
@@ -212,6 +215,12 @@ pub struct BotThread {
     pub thread_id: String,
     pub title: String,
     pub at: i64,
+    /// How it ended, on one line: the start of its answer, or why it stopped; else how it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+    /// It stopped before it was done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

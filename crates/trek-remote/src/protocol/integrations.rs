@@ -851,6 +851,7 @@ mod tests {
                 text: "Two things need you today.".into(),
                 at: 1766400000000,
                 mine: false,
+                name: Some("Ana".into()),
             }),
             unread: 1,
             thread_id: Some("t1".into()),
@@ -867,6 +868,100 @@ mod tests {
             doing: Some("Read notes.md".into()),
             since: Some(1766399760000),
         }
+    }
+
+    /// A bot's chat and a bot's page, with every field they have.
+    fn chat_and_page() -> (ServerMessage, ServerMessage) {
+        use crate::protocol::*;
+        let chat = BotChat {
+            bot_id: "b2".into(),
+            conversation: Some("5f1c".into()),
+            messages: vec![
+                BotMessage {
+                    id: "1766400000000-0".into(),
+                    from: BotWriter::You,
+                    name: None,
+                    text: "What changed?".into(),
+                    cut: false,
+                    at: 1766400000000,
+                    files: vec![],
+                },
+                BotMessage {
+                    id: "1766400004000-0".into(),
+                    from: BotWriter::Bot,
+                    name: None,
+                    text: "Three things.".into(),
+                    cut: true,
+                    at: 1766400004000,
+                    files: vec!["notes.pdf".into()],
+                },
+                BotMessage {
+                    id: "1766400009000-0".into(),
+                    from: BotWriter::Person,
+                    name: Some("Ana".into()),
+                    text: "Thanks".into(),
+                    cut: false,
+                    at: 1766400009000,
+                    files: vec![],
+                },
+            ],
+            more: true,
+            working: true,
+            conversations: vec![BotConversation {
+                id: "5f1c".into(),
+                title: "Ana".into(),
+                at: 1766400009000,
+                waits: true,
+            }],
+            unsent: vec![BotUnsent {
+                id: "u1".into(),
+                text: "And yesterday?".into(),
+                why: "It took too long to answer".into(),
+                at: 1766400020000,
+            }],
+            cant_send: Some("This bot is paused: resume it to send.".into()),
+        };
+        let page = BotPage {
+            bot_id: "b1".into(),
+            instructions: "Plan the week.".into(),
+            threads: vec![
+                BotThread {
+                    thread_id: "t2".into(),
+                    title: "Read the links".into(),
+                    at: 1766400000000,
+                    words: Some("It took too long to answer".into()),
+                    failed: true,
+                },
+                BotThread {
+                    thread_id: "t1".into(),
+                    title: "List what needs me".into(),
+                    at: 1766390000000,
+                    words: Some("Two things need you today.".into()),
+                    failed: false,
+                },
+            ],
+            did: vec![BotDid {
+                at: 1766400000000,
+                text: "Ran its routine".into(),
+                failed: true,
+            }],
+            schedule: Some("every day at 08:30".into()),
+            next_run: Some(1766478600000),
+            last_run: Some(1766392200000),
+            routine: "List what needs me today.".into(),
+            may: Some(BotMay {
+                level: "Supervised".into(),
+                words: "Asks before every edit and command.".into(),
+                uses: vec!["Browser".into()],
+                starts: vec!["An error happens too often".into()],
+            }),
+            memory: vec![BotNote {
+                text: "Prefers short lists".into(),
+                at: 1766300000000,
+                pinned: true,
+            }],
+        };
+        (ServerMessage::BotChat(chat), ServerMessage::BotPage(page))
     }
 
     /// An iPhone app from before `bot_chats`: the row as it knew it.
@@ -1168,7 +1263,8 @@ mod tests {
             ],
             featured: vec!["linear".into()],
         });
-        let lines: Vec<String> = [bots, check, connections, catalog]
+        let (chat, page) = chat_and_page();
+        let lines: Vec<String> = [bots, check, connections, catalog, chat, page]
             .into_iter()
             .map(|m| ServerEnvelope::reply(Some("1".into()), m).to_json())
             .collect();
