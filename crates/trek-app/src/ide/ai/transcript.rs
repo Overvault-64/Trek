@@ -19,7 +19,7 @@
 use super::cards;
 use super::context;
 use super::restore::{self, Files};
-use crate::activity::{Place, ToolKind, op, phrase, placement, tool_kind};
+use crate::activity::{Place, ToolKind, cross_color, op, phrase, placement, tool_kind};
 use crate::fluent;
 use crate::palette;
 use crate::scale::{radius, text};
@@ -2093,7 +2093,7 @@ impl Render for AiTranscript {
                                             el.child(
                                                 Icon::new(IconName::CircleX)
                                                     .size(px(11.))
-                                                    .text_color(palette::red(cx)),
+                                                    .text_color(cross_color(status, cx)),
                                             )
                                         })
                                 })),
@@ -2151,7 +2151,7 @@ impl Render for AiTranscript {
                         ToolStatus::Failed | ToolStatus::Denied | ToolStatus::Interrupted => {
                             Icon::new(IconName::CircleX)
                                 .size(px(11.))
-                                .text_color(palette::red(cx))
+                                .text_color(cross_color(status, cx))
                                 .into_any_element()
                         }
                     };

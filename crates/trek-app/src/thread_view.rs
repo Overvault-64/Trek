@@ -2070,7 +2070,7 @@ impl ThreadView {
             ToolStatus::Failed | ToolStatus::Denied | ToolStatus::Interrupted => {
                 Icon::new(IconName::CircleX)
                     .xsmall()
-                    .text_color(palette::red(cx))
+                    .text_color(crate::activity::cross_color(status, cx))
                     .into_any_element()
             }
         };
