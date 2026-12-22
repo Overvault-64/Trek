@@ -65,6 +65,7 @@ enum BotTalkRows {
         let format = DateFormatter()
         format.calendar = calendar
         format.timeZone = calendar.timeZone
+        if let locale = calendar.locale { format.locale = locale }
         let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
         format.setLocalizedDateFormatFromTemplate(ago > 1 && ago < 7 ? "EEEE" : sameYear ? "dMMMM" : "dMMMMy")
         return format.string(from: date)

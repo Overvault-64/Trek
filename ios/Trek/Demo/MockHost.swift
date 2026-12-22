@@ -1837,6 +1837,64 @@ extension MockHost {
         later(0.4) { [weak self] in self?.showCard(next, then: DemoMac.heldCard == nil) }
     }
 
+    /// The threads of the demo's own bots (MockHostBotChats.swift), there once Bots is asked for:
+    /// a bot's thread is an ordinary thread. One is at work, one waits for a yes, the rest are done.
+    func seedBotThreads() {
+        guard thread("t-fern") == nil, let a = agents.first(where: { $0.key == "claude-code" }) ?? agents.first else { return }
+        let now = Self.now
+        let m: Int64 = 60_000
+        let none = ProjectRef(id: "", name: "No project", hue: 272, monogram: "··")
+        func row(_ id: String, _ title: String, _ state: RunState, needs: Needs? = nil, activity: String? = nil, ago: Int64) -> ThreadSummary {
+            ThreadSummary(id: id, title: title, project: none, agent: a.ref, model: a.models.first?.id, modelLabel: a.models.first?.label,
+                          runState: state, needs: needs, section: state == .working ? .working : needs != nil ? .inbox : .settled,
+                          unseen: false, pinned: false, branch: nil, worktree: false, activity: activity,
+                          workingSince: state == .working ? now - ago * m : nil, updatedAt: now - ago * m, additions: 0, deletions: 0)
+        }
+        func add(_ tid: String, _ body: ItemBody, at: Int64? = nil) {
+            items[tid, default: []].append(TItem(id: newID(tid, body), seq: nextSeq(tid), at: at, body: body))
+        }
+        func read(_ page: String, _ status: ToolStatus = .done) -> ItemBody {
+            .tool(ToolCall(callId: "c-\(page)", tool: .web, title: "Read", detail: page, status: status, output: "", added: nil, removed: nil))
+        }
+        typealias C = DemoBotChats
+        var rows = [
+            row("t-fern", "Compare three plans", .working, activity: "Reading the third page", ago: 4),
+            row("t-hazel", "This morning's reports", .needsYou, needs: Needs(kind: .approval, text: C.hazelAsks), ago: 5),
+        ]
+        rows += C.tasks.values.flatMap { $0 }.map { row($0.id, $0.title, $0.failed ? .failed : .idle, ago: $0.hoursAgo * 60) }
+        threads.append(contentsOf: rows)
+        for t in rows { seq[t.id] = 0; items[t.id] = [] }
+
+        // A bot's first message carries who it is before what was asked; a chat shows the ask.
+        let yesterday = now - 24 * 60 * m
+        add("t-fern", .user(text: C.firstMessage("Fern", role: "Research", standing: "Watch what small teams pay for their tools.",
+                                                 ask: "Put together this week's reading list."), images: 0), at: yesterday)
+        add("t-fern", .assistant(text: "The weekly reading list is ready: eight links, and two are worth your time. Both are about pricing a small team’s tools, which you asked me to watch.", streaming: false))
+        add("t-fern", .turnEnd(tookSecs: 96), at: yesterday + 96_000)
+        add("t-fern", .user(text: "Compare the three plans on the pages I sent. Which one fits a team of five?", images: 0), at: now - 4 * m)
+        add("t-fern", .assistant(text: "I’ll read all three and line them up by seats, storage and price.", streaming: false))
+        add("t-fern", read("northwind.example/pricing"))
+        add("t-fern", read("harbor.example/plans"))
+        add("t-fern", read("cedar.example/teams", .running))
+
+        add("t-hazel", .user(text: C.firstMessage("Hazel", role: "Watches the issue tracker", standing: "Read the new reports each morning. Ask before you close one.",
+                                                  ask: "Go through this morning's reports."), images: 0), at: now - 9 * m)
+        add("t-hazel", .assistant(text: "Seven new reports since yesterday. Five are labelled and passed on. Two say what an older one already says: the export button does nothing in a shared folder. \(C.hazelAsks)", streaming: false))
+        add("t-hazel", .approval(ApprovalRequest(requestId: "r-hazel", title: "Run command", detail: "gh issue close 219 221 --reason duplicate", state: .pending)))
+
+        for task in C.tasks.values.flatMap({ $0 }) {
+            let at = now - task.hoursAgo * 60 * m
+            add(task.id, .user(text: task.ask, images: 0), at: at)
+            if task.failed {
+                add(task.id, .error(task.answer))
+            } else {
+                add(task.id, .assistant(text: task.answer, streaming: false))
+                add(task.id, .turnEnd(tookSecs: 64), at: at + 64_000)
+            }
+        }
+        for t in rows { deliver(.thread(t)) }
+    }
+
     private func seedLinks() {
         let now = Self.now
         let m: Int64 = 60_000

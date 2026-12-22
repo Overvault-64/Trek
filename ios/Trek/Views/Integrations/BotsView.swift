@@ -7,7 +7,11 @@ struct BotsPlace: View {
     var link: HostLink
 
     var body: some View {
-        BotsView(link: link)
+        if link.botChats {
+            BotsHome(link: link).id(link.id)
+        } else {
+            BotsView(link: link)
+        }
     }
 }
 

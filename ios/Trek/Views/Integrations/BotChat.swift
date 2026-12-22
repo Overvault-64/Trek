@@ -8,6 +8,8 @@ struct BotSeat {
     var botId: String
     /// Opens the bot's page.
     var page: () -> Void
+    /// Makes another bot. Only where this chat is the whole Bots screen (there's one bot).
+    var add: (() -> Void)? = nil
 
     var bot: BotRow? { feed.list?.bots.first { $0.id == botId } }
 }
@@ -19,13 +21,15 @@ struct BotChatScreen: View {
     var link: HostLink
     let feed: BotsFeed
     var botId: String
+    /// Makes another bot: this chat is the whole Bots screen.
+    var add: (() -> Void)? = nil
     @Environment(AppModel.self) private var model
     @State private var showsPage = false
     /// The thread the first words here started, until the list names it too.
     @State private var started: String?
 
     private var bot: BotRow? { feed.list?.bots.first { $0.id == botId } }
-    private var seat: BotSeat { BotSeat(link: link, feed: feed, botId: botId, page: { showsPage = true }) }
+    private var seat: BotSeat { BotSeat(link: link, feed: feed, botId: botId, page: { showsPage = true }, add: add) }
 
     var body: some View {
         content
@@ -106,6 +110,13 @@ struct BotChatBar: ToolbarContent {
             }
         }
         .sharedBackgroundVisibility(.hidden)
+        if let add = seat.add {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: add) {
+                    Label("New bot", systemImage: "plus").labelStyle(.titleAndIcon)
+                }
+            }
+        }
     }
 
     static let size: CGFloat = 52

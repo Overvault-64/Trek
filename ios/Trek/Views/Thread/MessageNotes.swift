@@ -2,15 +2,22 @@ import SwiftUI
 
 /// Under a message, what Trek added to it for the agent, as the Mac's transcript says it: who it
 /// consults ("Consulting Sol · High · advice, then implement", with their logos), that it asked
-/// for a restatement first, and the editor context it carried.
+/// for a restatement first, the editor context it carried, and that a bot's instructions went
+/// with it.
 struct MessageNotes: View {
     var parts: MessageParts
     var threadID: String
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if parts.consult != nil || parts.restate || parts.ask || !parts.context.isEmpty {
+        if parts.consult != nil || parts.restate || parts.ask || !parts.context.isEmpty || parts.bot != nil {
             VStack(alignment: .trailing, spacing: 5) {
+                if let bot = parts.bot {
+                    // The whole message is in the thread on the computer.
+                    Text(bot.isEmpty ? "Sent with the bot’s instructions" : "Sent with \(bot)’s instructions")
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                }
                 if !parts.context.isEmpty || parts.ask {
                     HStack(spacing: 5) {
                         if parts.ask { note("Ask", systemImage: "questionmark.bubble") }

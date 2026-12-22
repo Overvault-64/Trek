@@ -232,11 +232,29 @@ struct BotChatsTests {
         #expect(why == SharingConsent.notSent)
     }
 
+    @Test func aBotsFirstMessageShowsWhatWasAsked() {
+        let sent = DemoBotChats.firstMessage("Fern", role: "Research", standing: "Watch prices.", ask: "What changed?\n\nNow: and since when?")
+        let parts = MessageParts.of(sent)
+        #expect(parts.bot == "Fern")
+        // From the first "Now: " on, as the computer's own page reads it.
+        #expect(parts.said == "What changed?\n\nNow: and since when?")
+        // Any other message is as it was written.
+        #expect(MessageParts.of("You are right.\n\nGo on.").bot == nil)
+        #expect(MessageParts.of("Now: tell me").said == "Now: tell me")
+        // A handover's words start the same way and have no ask to cut to.
+        let handover = "You are taking this conversation over from another agent."
+        #expect(MessageParts.of(handover).said == handover && MessageParts.of(handover).bot == nil)
+    }
+
     @Test func theDemoMacServesIt() throws {
         #expect(MockHost.features.contains(MacFeature.botChats.rawValue))
         #expect(DemoIntegrations.bots.contains { $0.look != nil } && DemoIntegrations.bots.contains { $0.last != nil })
         let page = DemoBotChats.page(of: try #require(DemoIntegrations.bots.first { $0.platform == "trek" }))
         #expect(page.may != nil && !page.memory.isEmpty)
+        // Between them the demo's bots stand every way a row can.
+        let states = Set(DemoIntegrations.bots.map(\.state))
+        #expect(states.isSuperset(of: [.connected, .working, .needsYou, .needsKey, .paused, .error]))
+        #expect(DemoIntegrations.bots.contains { $0.look == nil })
     }
 
     // MARK: The list's order
@@ -255,6 +273,85 @@ struct BotChatsTests {
         // Nobody leads: the first of them stands at the top, and isn't listed twice.
         #expect(order.lead?.id == "asks")
         #expect(order.rest.map(\.id) == ["key", "at-work", "paused", "quiet-new", "quiet-old", "silent", "silent-2"])
+    }
+
+    // MARK: A bot's line, and a chat's rows
+
+    private var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        calendar.locale = Locale(identifier: "en_US_POSIX")
+        return calendar
+    }
+
+    /// Tuesday 22 December 2026, 09:41 UTC.
+    private let tuesday = Date(timeIntervalSince1970: 1_797_932_460)
+    private func ago(_ minutes: Double) -> Int64 { Int64((tuesday.timeIntervalSince1970 - minutes * 60) * 1000) }
+
+    @Test func aBotsLineSaysHowItStandsThenWhatItIsAtOrSaidLast() {
+        func line(_ bot: BotRow) -> BotLine { BotLine.of(bot, now: tuesday, calendar: utc) }
+        func row(_ state: BotState, words: String = "", detail: String? = nil, last: BotLast? = nil, unread: Int = 0,
+                 doing: String? = nil, since: Int64? = nil) -> BotRow {
+            BotRow(id: "b", name: "B", platform: "trek", detail: detail, state: state, words: words, on: state != .paused,
+                   last: last, unread: unread, doing: doing, since: since)
+        }
+        // At work: for how long, and what it's doing rather than what was said.
+        let working = line(row(.working, words: "Working", last: BotLast(text: "On it.", at: ago(10)), doing: "Reading the third page", since: ago(4.2)))
+        #expect(working.state == "Working 4m" && working.tone == .working && working.detail == "Reading the third page")
+        #expect(line(row(.working, since: ago(125))).state == "Working 2h 5m")
+        #expect(line(row(.working)).state == "Working")
+        // What was said last, with who said it.
+        let asks = line(row(.needsYou, words: "Needs you", last: BotLast(text: "May I close the two reports?", at: ago(5)), unread: 1))
+        #expect(asks.state == "Needs you" && asks.tone == .needs && asks.detail == "May I close the two reports?" && asks.fresh)
+        #expect(line(row(.connected, words: "Connected", last: BotLast(text: "Is the invoice out yet?", at: ago(1.5), name: "Ana"))).detail
+                == "Ana: Is the invoice out yet?")
+        #expect(line(row(.connected, last: BotLast(text: "Thanks", at: ago(3), mine: true))).detail == "You: Thanks")
+        // The computer's own word for a state this app has none for; "Connected" says nothing.
+        #expect(line(row(.connected, words: "Finished", last: BotLast(text: "Three things today.", at: ago(70)))).state == "Finished")
+        #expect(line(row(.connected, words: "Connected")).state == nil)
+        // Its words where they say more, and what it's for when there's nothing else.
+        #expect(line(row(.connected, words: "Next run: weekdays 08:30", detail: "Plans the week")).detail == "Next run: weekdays 08:30")
+        #expect(line(row(.paused, words: "Paused", detail: "Watches the tracker")) == BotLine(state: "Paused", tone: .quiet, detail: "Watches the tracker"))
+        // Why it stopped and what it needs come before what was said.
+        let stopped = line(row(.error, words: "Another app reads its messages", last: BotLast(text: "Hello", at: ago(9))))
+        #expect(stopped.state == "Stopped" && stopped.tone == .stopped && stopped.detail == "Another app reads its messages")
+        // Words that only say the state again aren't said twice.
+        #expect(line(row(.needsKey, words: "Needs its key again")).detail == nil)
+        #expect(line(row(.needsYou)).spoken == "Needs you")
+    }
+
+    @Test func aRowSaysWhenInAsLittleRoomAsItHas() {
+        func when(_ minutes: Double) -> String { BotLine.when(ago(minutes), now: tuesday, calendar: utc) }
+        #expect(when(0.5) == "now")
+        #expect(when(5).contains("9:36"))
+        #expect(when(4 * 24 * 60) == "Fri")
+        #expect(when(30 * 24 * 60).contains("22") && when(30 * 24 * 60).contains("Nov"))
+    }
+
+    @Test func aChatsRowsHaveALineForEachDayAndSayWhoSentAsTheBot() {
+        var chat = BotTranscript()
+        chat.take(BotChat(botId: "b", messages: [
+            BotMessage(id: "1", from: .person, name: "Ana", text: "Can we move the fitting?", at: ago(24 * 60 + 60)),
+            BotMessage(id: "2", from: .bot, text: "Thursday is free.", at: ago(24 * 60 + 59)),
+            BotMessage(id: "3", from: .you, text: "I'll bring the samples.", at: ago(24 * 60 + 30)),
+            BotMessage(id: "4", from: .person, name: "Ana", text: "Is the invoice out yet?", at: ago(1)),
+        ]))
+        chat.sending("On its way", at: ago(0.2))
+        let stuck = BotUnsent(id: "here-1", text: "Didn't go", why: "This bot is paused.", at: ago(0.5))
+        let rows = BotTalkRows.of(chat, undelivered: [stuck], as: "Trek on Telegram", now: tuesday, calendar: utc)
+        #expect(rows.map { $0.id.split(separator: " ").first.map(String.init) ?? "" }
+                == ["day", "message", "message", "message", "day", "message", "undelivered", "pending"])
+        guard case .day(let first, _) = rows[0], case .day(let second, _) = rows[4] else { Issue.record("no day lines"); return }
+        #expect(first == "Yesterday" && second == "Today")
+        // The user's own says it went as the bot; of the others, the last of a day says when.
+        guard case .message(_, let ana) = rows[1], case .message(_, let mine) = rows[3], case .message(_, let newest) = rows[5] else {
+            Issue.record("no messages"); return
+        }
+        #expect(ana == nil && mine?.hasPrefix("You, as Trek on Telegram · ") == true && newest != nil)
+        // Days further back: the weekday within a week, then the date.
+        #expect(BotTalkRows.day(ago(3 * 24 * 60), now: tuesday, calendar: utc) == "Saturday")
+        #expect(BotTalkRows.day(ago(40 * 24 * 60), now: tuesday, calendar: utc).contains("November"))
+        #expect(Set(rows.map(\.id)).count == rows.count)
     }
 
     @Test func theFirstLeadTheMacListsStandsAtTheTop() {

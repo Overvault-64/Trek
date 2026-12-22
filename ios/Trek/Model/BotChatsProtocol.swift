@@ -246,6 +246,79 @@ nonisolated extension BotState {
     var needsUser: Bool { self == .needsYou || self == .needsKey || self == .signedOut }
 }
 
+// MARK: A bot's line in the list
+
+/// What the list says of a bot under its name: how it stands in a word or two, then what it's
+/// doing or what was said last; and when that was.
+nonisolated struct BotLine: Hashable {
+    enum Tone: Hashable { case needs, working, stopped, quiet, plain }
+
+    /// "Needs you", "Working 4m", "Paused". None for a bot with nothing to say of itself.
+    var state: String?
+    var tone: Tone = .plain
+    /// What it's doing, or the newest thing said, with who said it.
+    var detail: String?
+    /// "now", "9:36", "Fri", "3 Oct".
+    var when: String?
+    /// Something new waits in its chat.
+    var fresh = false
+
+    /// Read out: its state, then the rest.
+    var spoken: String { [state, detail].compactMap { $0 }.joined(separator: ". ") }
+
+    static func of(_ bot: BotRow, now: Date = .now, calendar: Calendar = .current) -> BotLine {
+        var line = BotLine(fresh: bot.unread > 0)
+        switch bot.state {
+        case .needsYou: (line.state, line.tone) = ("Needs you", .needs)
+        case .needsKey: (line.state, line.tone) = ("Needs its key", .needs)
+        case .signedOut: (line.state, line.tone) = ("Signed out", .needs)
+        case .working:
+            let minutes = bot.since.map { max(0, Int((now.timeIntervalSince1970 * 1000 - Double($0)) / 60_000)) } ?? 0
+            let long = minutes >= 60 ? " \(minutes / 60)h \(minutes % 60)m" : minutes > 0 ? " \(minutes)m" : ""
+            (line.state, line.tone) = ("Working" + long, .working)
+        case .paused: (line.state, line.tone) = ("Paused", .quiet)
+        case .error: (line.state, line.tone) = ("Stopped", .stopped)
+        case .connected, .unknown:
+            // The computer's own word when it has one ("Finished"); "Connected" says nothing.
+            let word = bot.words.trimmingCharacters(in: .whitespaces)
+            if !word.isEmpty, !word.contains(" "), word != "Connected" { line.state = word }
+        }
+        let said = bot.last.flatMap { last -> String? in
+            guard !last.text.isEmpty else { return nil }
+            if last.mine == true { return "You: " + last.text }
+            if let name = last.name, !name.isEmpty { return name + ": " + last.text }
+            return last.text
+        }
+        // The computer's words where they say more than the word above ("Next run: weekdays 08:30").
+        let repeats = line.state.map { bot.words.lowercased().hasPrefix($0.lowercased()) } ?? false
+        let more = bot.words.isEmpty || repeats || bot.words == "Connected" ? nil : bot.words
+        let about = bot.detail.flatMap { $0.isEmpty ? nil : $0 }
+        switch bot.state {
+        case .working: line.detail = bot.doing.flatMap { $0.isEmpty ? nil : $0 } ?? said ?? about
+        // Why it stopped, and what it needs, come before what was said.
+        case .error, .needsKey, .signedOut: line.detail = more ?? said ?? about
+        default: line.detail = said ?? more ?? about
+        }
+        line.when = (bot.last?.at ?? (bot.state == .working ? bot.since : nil)).map { when($0, now: now, calendar: calendar) }
+        return line
+    }
+
+    /// When the last thing was said, as a list's row has room for.
+    static func when(_ ms: Int64, now: Date, calendar: Calendar) -> String {
+        let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+        if now.timeIntervalSince(date) < 60 { return "now" }
+        var time = Date.FormatStyle(date: .omitted, time: .shortened)
+        var weekday = Date.FormatStyle.dateTime.weekday(.abbreviated)
+        var day = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        (time.timeZone, weekday.timeZone, day.timeZone) = (calendar.timeZone, calendar.timeZone, calendar.timeZone)
+        (time.calendar, weekday.calendar, day.calendar) = (calendar, calendar, calendar)
+        if let locale = calendar.locale { (time.locale, weekday.locale, day.locale) = (locale, locale, locale) }
+        if calendar.isDate(date, inSameDayAs: now) { return date.formatted(time) }
+        if now.timeIntervalSince(date) < 6 * 86_400 { return date.formatted(weekday) }
+        return date.formatted(day)
+    }
+}
+
 /// The bots as the list shows them: the computer sends them oldest first.
 nonisolated struct BotsOrder: Hashable {
     /// Who stands at the top: the first the computer lists with `lead`, else the first of `sorted`.

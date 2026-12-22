@@ -121,14 +121,17 @@ final class BotsFeed {
     @ObservationIgnored private var again = false
     /// Counts what's known: an answer asked for before an action's is older than it, and dropped.
     @ObservationIgnored private var known = 0
+    @ObservationIgnored private var askedAt: ContinuousClock.Instant?
 
     init(link: HostLink) { self.link = link }
 
     /// Asks now and every 5 s, until the screen's task ends. A first ask that failed waits for
-    /// Try again or the connection (`link.unanswered`), rather than failing over and over.
+    /// Try again or the connection (`link.unanswered`), rather than failing over and over. Two
+    /// screens up at once (the list, and a chat that is the list) ask no more often than one.
     func run(_ model: AppModel) async {
         while !Task.isCancelled {
-            if list != nil || link.unanswered[.bots] == nil { ask(model) }
+            let recent = askedAt.map { ContinuousClock.now - $0 < BotPace.list * 0.8 } ?? false
+            if !recent, list != nil || link.unanswered[.bots] == nil { ask(model) }
             try? await Task.sleep(for: BotPace.list)
         }
     }
@@ -140,6 +143,7 @@ final class BotsFeed {
             return
         }
         asking = true
+        askedAt = .now
         let asked = known
         model.request(.bots, on: link) { [weak self] reply in
             guard let self else { return }
