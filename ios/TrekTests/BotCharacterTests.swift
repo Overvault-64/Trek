@@ -79,7 +79,8 @@ struct BotCharacterTests {
         let fox = BotLook(character: "fox", dressed: true, wears: "Beanie", mood: .working)
         let drawn = try #require(BotCharacter(bot(fox), link: link, size: 56).figure)
         #expect(drawn.character == "fox" && drawn.dressed && drawn.mood == .working && drawn.unread == 2 && drawn.id == "b1")
-        #expect(drawn.label == "Lead, Working")
+        #expect(drawn.label == "Lead, Working" && !drawn.lively, "a row stands still but for its eyes")
+        #expect(BotCharacter(bot(fox), link: link, size: 54, lively: true).figure?.lively == true)
         #expect(BotCharacter(bot(BotLook(character: "fox", mood: .idle)), link: link, size: 56, spoken: false).figure?.label == nil)
         // A character a newer computer names, and a bot from another platform: the same view
         // draws the picture the computer sends.
@@ -114,7 +115,6 @@ struct BotCharacterTests {
         #expect(abs(calm.half * 2 - 3.307) < 0.001)
         #expect(BotBreath.of(.asleep) == BotBreath(rate: 1.3, depth: 0.015))
         #expect(BotBreath.of(.busy) == BotBreath(rate: 3.6, depth: 0.012))
-        #expect(BotFigure.big > 64 && BotFigure.big <= 116, "rows don't breathe; the top of a chat and a bot's page do")
     }
 
     @Test func theWaveLeansLessEachTimeAndEndsUpright() {

@@ -9,13 +9,15 @@ struct ThreadView: View {
     var threadID: String
     /// Shown in a side chat's sheet (`SideChatSheet`): what its bar's buttons do there.
     var side: SideChatHost? = nil
+    /// Shown as a bot's chat (`BotChatScreen`): the bot stands in the bar, over its name.
+    var bot: BotSeat? = nil
     @Environment(AppModel.self) private var model
 
     var body: some View {
         // One identity per thread: when a thread replaces another in the path (a fork, a
         // notification), the screen is made anew, subscribes, and has its own composer: the one
         // the model keeps for the thread, with what was typed there before.
-        ThreadScreen(store: model.store(threadID), side: side, composer: model.composer(threadID))
+        ThreadScreen(store: model.store(threadID), side: side, bot: bot, composer: model.composer(threadID))
             .id(threadID)
     }
 }
@@ -165,6 +167,8 @@ private struct ThreadScreen: View {
     let store: ThreadStore
     /// It's a side chat, in its sheet over the thread it's beside.
     var side: SideChatHost? = nil
+    /// It's a bot's chat: its header is the bot's, and what's sent asks the bot by name.
+    var bot: BotSeat? = nil
     /// The side chat beside this thread, asked for (`/side`, the menu): its sheet is up.
     @State private var sideChat: SideChatAsk?
     @Namespace private var growing
@@ -216,7 +220,7 @@ private struct ThreadScreen: View {
             .clearsColumn()
             .safeAreaBar(edge: .top, spacing: 0) {
                 let link = unreachable
-                if t != nil || link != nil {
+                if t != nil || link != nil || bot != nil {
                     VStack(spacing: 6) {
                         // The machine's own banner, as the list has it: what's wrong, and Try now.
                         if let link {
@@ -224,7 +228,8 @@ private struct ThreadScreen: View {
                                              retry: { model.retryNow(link) }, pairAgain: { model.pairAgain(link) },
                                              opensSettings: link.detailOpensSettings, notLetIn: link.notLetIn, floats: true)
                         }
-                        if let t { ThreadStatusStrip(thread: t) }
+                        // A bot's chat has the bot's name where a thread says how it stands.
+                        if let bot { BotNameplate(seat: bot) } else if let t { ThreadStatusStrip(thread: t) }
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
@@ -237,7 +242,7 @@ private struct ThreadScreen: View {
                              newPromptSent: { composer.newPrompt = $0 },
                              // A side chat has none of its own.
                              offersSide: side == nil && model.serves(.sideChat, on: threadID),
-                             openSide: { sideChat = $0 })
+                             openSide: { sideChat = $0 }, asks: bot?.bot?.name)
                     .readableWidth(extra: 40)
             }
             // Between the title bar and the keyboard (or the screen's foot): what the requests
@@ -266,8 +271,8 @@ private struct ThreadScreen: View {
                     if model.link(for: threadID)?.listed == true, !store.loaded { gone = true; return }
                 }
             }
-            .navigationTitle(t?.title ?? "Thread")
-            .navigationSubtitle(subtitle)
+            .navigationTitle(bot?.bot?.name ?? t?.title ?? "Thread")
+            .navigationSubtitle(bot == nil ? subtitle : "")
             .navigationBarTitleDisplayMode(.inline)
             // On an iPhone the thread has the screen; beside a sidebar (an iPad) the tabs stay in reach.
             .toolbarVisibility(sizeClass == .regular ? .automatic : .hidden, for: .tabBar)
@@ -370,6 +375,8 @@ private struct ThreadScreen: View {
                 Button("New side chat", systemImage: "square.and.pencil") { side.startNew() }
                     .accessibilityHint("This one stays on your Mac, in the Side Chat panel's history")
             }
+        } else if let bot {
+            BotChatBar(seat: bot)
         } else {
             threadToolbar
         }
@@ -1155,6 +1162,8 @@ private struct ComposerArea: View {
     /// `/side` opens a side chat beside this thread (its Mac serves them, and it isn't one itself).
     var offersSide = false
     var openSide: (SideChatAsk) -> Void = { _ in }
+    /// The bot this thread is the chat of: the box asks it by name.
+    var asks: String? = nil
     @Environment(AppModel.self) private var model
     /// The requests' own height, and that of what's under them (queued, settings, composer).
     @State private var requestsHeight: CGFloat = 0
@@ -1384,7 +1393,7 @@ private struct ComposerArea: View {
                         .transition(.afterPanel)
                 }
                 Composer(text: $c.draft.timed("keystroke"), mode: $c.mode, photos: $c.photos, files: $c.files,
-                         placeholder: "Message \(thread?.agent.name ?? "the agent")",
+                         placeholder: asks.map { "Ask \($0)" } ?? "Message \(thread?.agent.name ?? "the agent")",
                          working: working, uploads: model.serves(.uploads, on: threadID), uploading: composer.uploading,
                          focusRequest: composer.focusRequest, echoDropped: composer.echoDropped, send: send, stop: {
                              felt = Felt(feedback: .impact(weight: .medium))

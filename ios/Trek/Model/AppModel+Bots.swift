@@ -66,6 +66,23 @@ extension AppModel {
         }
     }
 
+    /// The chat with a bot on another platform, kept while the app runs: leaving its screen
+    /// loses nothing that's on its way or didn't go.
+    func botChatFeed(_ botId: String, on link: HostLink) -> BotChatFeed {
+        let key = Self.botKey(botId, on: link)
+        if let feed = botChatFeeds[key] { return feed }
+        let feed = BotChatFeed(link: link, botId: botId)
+        botChatFeeds[key] = feed
+        return feed
+    }
+
+    /// What's being written to a bot that has no thread: kept like a thread's draft.
+    func botComposer(_ botId: String, on link: HostLink) -> ComposerState {
+        composer(Self.botKey(botId, on: link))
+    }
+
+    private static func botKey(_ botId: String, on link: HostLink) -> String { "bot \(link.id) \(botId)" }
+
     /// What a computer from before `bot_chats` is told instead of being asked.
     private func withoutBotChats(_ link: HostLink) -> BotRefusal? {
         link.botChats ? nil : BotRefusal(code: .notSent, message: link.needsUpdateLine(for: "Bots"))

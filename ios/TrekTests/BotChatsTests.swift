@@ -15,16 +15,25 @@ struct BotChatsTests {
     /// The first line of the Mac's fixture: `bots`, with one bot that has everything and one from
     /// a platform that says none of it.
     private func fixtureBots() throws -> BotsList {
-        let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/integrations-wire.jsonl")
-        let line = try #require(try String(contentsOf: url, encoding: .utf8).split(separator: "\n").first)
-        guard case .bots(_, let list) = try ServerMessage.decode(Data(line.utf8)) else { throw AppError("not bots") }
+        guard case .bots(_, let list) = try fixture()[0] else { throw AppError("not bots") }
         return list
+    }
+
+    /// The lines of the fixture the Mac's own test writes. A bundle built on another computer
+    /// finds it under the source root it's told (`TREK_SRC_ROOT`).
+    private func fixture() throws -> [ServerMessage] {
+        let name = "Fixtures/integrations-wire.jsonl"
+        var url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: name)
+        if !FileManager.default.fileExists(atPath: url.path), let root = ProcessInfo.processInfo.environment["TREK_SRC_ROOT"] {
+            url = URL(filePath: root).appending(path: "ios/TrekTests/" + name)
+        }
+        return try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map { try ServerMessage.decode(Data($0.utf8)) }
     }
 
     @Test func eachBotSaysWhatItSaidLastAndIsDoing() throws {
         let list = try fixtureBots()
         let lead = try #require(list.bots.first { $0.id == "b1" })
-        #expect(lead.last == BotLast(text: "Two things need you today.", at: 1_766_400_000_000))
+        #expect(lead.last == BotLast(text: "Two things need you today.", at: 1_766_400_000_000, name: "Ana"))
         #expect(lead.unread == 1)
         #expect(lead.threadId == "t1" && lead.aboutThreadId == "t2")
         #expect(lead.look == BotLook(character: "fox", dressed: true, wears: "Beanie", mood: .working))
@@ -40,6 +49,33 @@ struct BotChatsTests {
         #expect(other.look == nil && !other.lead && other.schedule == nil && other.nextRun == nil)
         #expect(other.doing == nil && other.since == nil)
         #expect(other.state == .needsKey && other.canTakeOver == true)
+    }
+
+    /// The Mac's own lines for a chat and a page, with every field they have.
+    @Test func theMacsChatAndPageDecode() throws {
+        let lines = try fixture()
+        #expect(lines.count == 6)
+        guard case .botChat(_, let chat) = lines[4] else { Issue.record("not bot_chat"); return }
+        #expect(chat.botId == "b2" && chat.conversation == "5f1c" && chat.more && chat.working)
+        #expect(chat.messages.map(\.from) == [.you, .bot, .person])
+        #expect(chat.messages[1] == BotMessage(id: "1766400004000-0", from: .bot, text: "Three things.", cut: true,
+                                               at: 1_766_400_004_000, files: ["notes.pdf"]))
+        #expect(chat.messages[2].name == "Ana")
+        #expect(chat.conversations == [BotConversation(id: "5f1c", title: "Ana", at: 1_766_400_009_000, waits: true)])
+        #expect(chat.unsent == [BotUnsent(id: "u1", text: "And yesterday?", why: "It took too long to answer", at: 1_766_400_020_000)])
+        #expect(chat.cantSend == "This bot is paused: resume it to send.")
+
+        guard case .botPage(_, let page) = lines[5] else { Issue.record("not bot_page"); return }
+        #expect(page.botId == "b1" && page.instructions == "Plan the week." && page.routine == "List what needs me today.")
+        // Each task says how it ended, and whether it stopped before it was done.
+        #expect(page.threads == [
+            BotThread(threadId: "t2", title: "Read the links", at: 1_766_400_000_000, words: "It took too long to answer", failed: true),
+            BotThread(threadId: "t1", title: "List what needs me", at: 1_766_390_000_000, words: "Two things need you today."),
+        ])
+        #expect(page.did == [BotDid(at: 1_766_400_000_000, text: "Ran its routine", failed: true)])
+        #expect(page.schedule == "every day at 08:30" && page.nextRun == 1_766_478_600_000 && page.lastRun == 1_766_392_200_000)
+        #expect(page.may?.level == "Supervised" && page.may?.uses == ["Browser"])
+        #expect(page.memory == [BotNote(text: "Prefers short lists", at: 1_766_300_000_000, pinned: true)])
     }
 
     /// A newer Mac's field in a shape this app doesn't know reads as missing; the bot stays.
@@ -341,7 +377,9 @@ struct BotChatsTests {
         #expect(backend.kinds.last == "bot_seen")
     }
 
-    @Test func refusedWordsGoBackInTheBox() throws {
+    /// The Mac keeps nothing of words it refuses: they stay in the chat here, with why and a
+    /// way to send them again.
+    @Test func refusedWordsStayInTheChat() throws {
         let (model, link, backend) = paired()
         let feed = BotChatFeed(link: link, botId: "b7")
         var back: String?
@@ -349,7 +387,19 @@ struct BotChatsTests {
         try answer(link, backend, #"{"type":"error","re":"x","code":"conflict","message":"This bot is paused: resume it to send."}"#)
         #expect(back == "This bot is paused: resume it to send.")
         #expect(feed.chat.pending.isEmpty)
+        #expect(feed.stuck.map(\.text) == ["Hello"] && feed.stuck.first?.why == "This bot is paused: resume it to send.")
+        #expect(feed.undelivered == feed.stuck)
         #expect(backend.kinds == ["bot_send"], "refused: nothing went, so nothing is asked again")
+
+        // Sent again: it leaves the list and goes as any message does.
+        let entry = try #require(feed.stuck.first)
+        feed.again(entry, name: "Research", model)
+        #expect(feed.stuck.isEmpty && feed.chat.pending.map(\.text) == ["Hello"])
+        #expect(backend.kinds == ["bot_send", "bot_send"], "kept only here: the Mac isn't told of it")
+        // Refused once more, then put back in the box: it's gone from the chat.
+        try answer(link, backend, #"{"type":"error","re":"x","code":"conflict","message":"Still paused."}"#)
+        feed.take(try #require(feed.stuck.first), model)
+        #expect(feed.undelivered.isEmpty && backend.kinds == ["bot_send", "bot_send"])
     }
 
     /// The Mac's key for a chat is good until Trek quits there.

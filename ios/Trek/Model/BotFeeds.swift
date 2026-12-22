@@ -144,7 +144,8 @@ final class BotsFeed {
         model.request(.bots, on: link) { [weak self] reply in
             guard let self else { return }
             asking = false
-            if case .bots(_, let list) = reply, asked == known { self.list = list }
+            // Set only when something changed: every screen that shows a bot reads this.
+            if case .bots(_, let list) = reply, asked == known, self.list != list { self.list = list }
             if again {
                 again = false
                 ask(model)
@@ -177,9 +178,14 @@ final class BotChatFeed {
     private(set) var fetchingEarlier = false
     /// The unsent entries dealt with here: named to the computer until it lets them go.
     private(set) var taken: Set<String> = []
+    /// Words the computer refused or never had: it keeps none of them, so they're kept here, in
+    /// the chat, until they're sent again or put back in the box.
+    private(set) var stuck: [BotUnsent] = []
 
-    /// What didn't go and still wants the user.
+    /// What the computer took and that didn't go, and still wants the user.
     var unsent: [BotUnsent] { chat.unsent.filter { !taken.contains($0.id) } }
+    /// Everything that didn't go, oldest first: each stays in the chat with a way to send it again.
+    var undelivered: [BotUnsent] { (unsent + stuck).sorted { $0.at < $1.at } }
     var pace: Duration { BotPace.chat(working: chat.working || !chat.pending.isEmpty) }
 
     @ObservationIgnored private var asking = false
@@ -264,10 +270,11 @@ final class BotChatFeed {
     }
 
     /// Sends `text` to the conversation on screen, with the user's own copy shown until the
-    /// computer has it. `refused`: it isn't known to have gone, so the words go back in the box
-    /// with why.
-    func send(_ text: String, name: String, _ model: AppModel, refused: @escaping (String) -> Void) {
-        let copy = chat.sending(text, at: RemoteCard.nowMs())
+    /// computer has it. When it isn't known to have gone, the words stay in the chat (`stuck`)
+    /// with why, and `refused` hears why too.
+    func send(_ text: String, name: String, _ model: AppModel, refused: @escaping (String) -> Void = { _ in }) {
+        let at = RemoteCard.nowMs()
+        let copy = chat.sending(text, at: at)
         let asked = opened
         model.sendToBot(botId, name: name, conversation: chat.conversation, text: text, on: link) { [weak self] result in
             guard let self else { return }
@@ -276,6 +283,7 @@ final class BotChatFeed {
                 if asked == opened { ask(model, after: true) }
             case .failure(let no):
                 chat.drop(copy)
+                stuck.append(BotUnsent(id: "here-\(UUID().uuidString)", text: text, why: no.message, at: at))
                 refused(no.message)
                 // It may have gone all the same: the chat says so before it's sent twice.
                 if no.code.unsure, asked == opened { ask(model, after: true) }
@@ -290,10 +298,20 @@ final class BotChatFeed {
     }
 
     /// An unsent entry is dealt with (its words are back in the box, or went again): the computer
-    /// lets it go once it's told.
+    /// lets it go once it's told. One kept only here just goes.
     func take(_ entry: BotUnsent, _ model: AppModel) {
+        if let i = stuck.firstIndex(where: { $0.id == entry.id }) {
+            stuck.remove(at: i)
+            return
+        }
         taken.insert(entry.id)
         model.botSeen(botId, conversation: chat.conversation, taken: taken.sorted(), on: link)
+    }
+
+    /// Sends what didn't go once more.
+    func again(_ entry: BotUnsent, name: String, _ model: AppModel) {
+        take(entry, model)
+        send(entry.text, name: name, model)
     }
 
     private func seen(_ model: AppModel) {

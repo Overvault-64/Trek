@@ -18,6 +18,8 @@ nonisolated struct BotLast: Decodable, Hashable {
     var at: Int64
     /// The user said it.
     var mine: Bool?
+    /// Who did, when it's someone else in the chat.
+    var name: String?
 }
 
 /// How one of Trek's characters feels, which is how its bot stands.
@@ -129,6 +131,10 @@ nonisolated struct BotThread: Decodable, Hashable, Identifiable {
     var threadId: String
     var title: String
     var at: Int64
+    /// How it ended, on one line: the start of its answer, or why it stopped; else how it stands.
+    var words: String?
+    /// It stopped before it was done.
+    var failed: Bool?
     var id: String { threadId }
 }
 
@@ -229,6 +235,11 @@ nonisolated extension ClientMessage {
 }
 
 // MARK: The list's order
+
+nonisolated extension BotRow {
+    /// One of Trek's own: it talks in a thread. Any other talks where it lives.
+    var isTrekOwn: Bool { platform == "trek" }
+}
 
 nonisolated extension BotState {
     /// Only the user can move it on: an answer, its key again, a sign-in.

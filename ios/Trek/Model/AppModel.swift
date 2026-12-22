@@ -188,6 +188,9 @@ final class AppModel {
     /// it as it was, and a message the Mac refuses after the screen has gone still has somewhere
     /// to come back to.
     @ObservationIgnored var composers: [String: ComposerState] = [:]
+    /// The chats with bots on other platforms opened since launch (`botChatFeed`): what didn't
+    /// go stays in them after their screen is left.
+    @ObservationIgnored var botChatFeeds: [String: BotChatFeed] = [:]
     /// Messages on their way from each thread's composer: until the Mac has answered, an empty
     /// composer doesn't drop the kept draft (the app may be ended before the answer comes).
     @ObservationIgnored var sending: [String: Int] = [:]

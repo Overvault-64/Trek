@@ -10,9 +10,11 @@ struct BotCharacter: View {
     var size: CGFloat
     /// Whether VoiceOver says its name and how it stands. Not beside text that says so already.
     var spoken = true
+    /// The one a screen is about (the top of a chat, a bot's page): it also breathes and waves.
+    var lively = false
 
-    init(_ bot: BotRow, link: HostLink, size: CGFloat, spoken: Bool = true) {
-        (self.bot, self.link, self.size, self.spoken) = (bot, link, size, spoken)
+    init(_ bot: BotRow, link: HostLink, size: CGFloat, spoken: Bool = true, lively: Bool = false) {
+        (self.bot, self.link, self.size, self.spoken, self.lively) = (bot, link, size, spoken, lively)
     }
 
     private var label: String? {
@@ -23,7 +25,7 @@ struct BotCharacter: View {
     var figure: BotFigure? {
         guard let look = bot.look, BotCast.all.contains(look.character) else { return nil }
         return BotFigure(character: look.character, dressed: look.dressed == true, mood: look.mood, unread: bot.unread,
-                         size: size, id: bot.id, label: label)
+                         size: size, id: bot.id, label: label, lively: lively)
     }
 
     var body: some View {
@@ -41,8 +43,9 @@ struct BotCharacter: View {
 
 /// One of Trek's characters, standing for a bot: its picture says how the bot stands. At rest it
 /// blinks and now and then glances aside, at the calm pace of the computer's Bots page; a change
-/// of pose is soft; as it finishes it smiles for a moment. A big one (a bot's page, the top of
-/// its chat) also breathes, very slightly, and waves once as it comes to need you.
+/// of pose is soft; as it finishes it smiles for a moment. The one a screen is about (a bot's
+/// page, the top of its chat) also breathes, very slightly, and waves once as it comes to need
+/// you; a list's rows don't.
 ///
 /// It is still with Reduce Motion or Trek's own calm setting, while the app isn't in front, and
 /// out of view. It holds its pictures only while it's in view (`BotPoseStore`), and every
@@ -60,6 +63,8 @@ struct BotFigure: View {
     var id: String
     /// What VoiceOver says: the bot's name and how it stands. Nil beside text that says so already.
     var label: String?
+    /// It breathes, and waves as it comes to need you.
+    var lively = false
 
     @State private var drawn: Drawn?
     @State private var held: Set<BotPoseKey> = []
@@ -80,8 +85,6 @@ struct BotFigure: View {
 
     /// How long it smiles as its work is done, as on the computer.
     static let smile: TimeInterval = 3.2
-    /// From this size on it's a big one: rows are smaller.
-    static let big: CGFloat = 96
 
     private var store: BotPoseStore { .shared }
     private var clock: BotClock { .shared }
@@ -89,7 +92,6 @@ struct BotFigure: View {
     private var visible: Bool { appeared && inView }
     private var live: Bool { visible && phase == .active && motion }
     private var fit: CGFloat { BotCast.fit(character) }
-    private var isBig: Bool { size >= Self.big }
 
     private var pose: BotPose {
         if mood == .happy, let smilesUntil {
@@ -142,7 +144,7 @@ struct BotFigure: View {
             } else if now != .happy {
                 smilesUntil = nil
             }
-            waves = now == .alert && live && isBig
+            waves = now == .alert && live && lively
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label ?? "")
@@ -155,7 +157,7 @@ struct BotFigure: View {
         // Eyes shut and open at once: the layers they're drawn on don't fade.
         let eyes = drawn.key.pose == .open && blinks ? clock.eyes[seed].flatMap { store.pictures[key($0)] } : nil
         return BotPortrait(picture: drawn.picture.image, eyes: eyes,
-                           breath: isBig && live ? BotBreath.of(drawn.key.pose) : nil,
+                           breath: lively && live ? BotBreath.of(drawn.key.pose) : nil,
                            waves: waves && drawn.key.pose == .needsYou,
                            turned: seed & 1 == 1)
             .frame(width: size, height: size)

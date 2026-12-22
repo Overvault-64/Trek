@@ -82,7 +82,7 @@ struct BotGallery: View {
 
     private func character(_ who: String, size: CGFloat) -> some View {
         BotFigure(character: who, dressed: dressed, mood: mood, unread: unread ? 1 : 0, size: size,
-                  id: "gallery-\(who)-\(Int(size))", label: "\(who.capitalized), \(mood.rawValue)")
+                  id: "gallery-\(who)-\(Int(size))", label: "\(who.capitalized), \(mood.rawValue)", lively: size == Self.page)
     }
 
     private func title(_ text: String) -> some View {
