@@ -89,7 +89,7 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
                         if (i > 0) Hairline(start = 0.dp)
                         // The old pairing stays until a new one for the same computer replaces it.
                         if (h.hostId == DemoHost.ID) DemoMachine(h, onLeave = model::endDemo)
-                        else Machine(h, onUnpair = { unpairing = h }, onPairAgain = onScan, onRetry = { model.retry(h.hostId) })
+                        else Machine(h, onUnpair = { unpairing = h }, onPairAgain = { if (nav != null) nav.push(Screen.ScanAgain(h.name)) else onScan() }, onRetry = { model.retry(h.hostId) })
                     }
                 }
             }

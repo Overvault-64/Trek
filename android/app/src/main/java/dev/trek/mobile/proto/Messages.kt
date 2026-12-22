@@ -229,7 +229,7 @@ sealed interface ClientMessage {
     }
 }
 
-private inline fun obj(type: String, id: String?, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): String =
+internal inline fun obj(type: String, id: String?, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): String =
     buildJsonObject {
         put("type", type)
         id?.let { put("id", it) }
@@ -276,9 +276,9 @@ sealed interface ServerMessage {
         inline fun <reified T> read(): T = try {
             wireJson.decodeFromJsonElement(raw)
         } catch (e: kotlinx.serialization.SerializationException) {
-            throw dev.trek.mobile.net.RequestFailed("The computer answered in a way this app can't read. Update Trek on both.")
+            throw dev.trek.mobile.net.RequestFailed("The computer answered in a way this app can't read. Update Trek on both.", dev.trek.mobile.net.RequestFailed.UNREADABLE)
         } catch (e: IllegalArgumentException) {
-            throw dev.trek.mobile.net.RequestFailed("The computer answered in a way this app can't read. Update Trek on both.")
+            throw dev.trek.mobile.net.RequestFailed("The computer answered in a way this app can't read. Update Trek on both.", dev.trek.mobile.net.RequestFailed.UNREADABLE)
         }
     }
 
@@ -304,7 +304,8 @@ sealed interface ServerMessage {
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
                     "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
-                    "usage", "search_results", "basecamp", "notes", "note", "sub_agent" -> Reply(type, re, o)
+                    "usage", "search_results", "basecamp", "notes", "note", "sub_agent",
+                    "bots", "bot_check", "connections", "connection_catalog", "icon" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }

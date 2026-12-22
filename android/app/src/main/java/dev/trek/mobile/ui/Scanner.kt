@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -82,7 +83,7 @@ sealed interface Scanned {
 
 /** The camera, reading QR codes until one is a pairing link. A scan only opens the confirmation. */
 @Composable
-fun ScanScreen(onLink: (PairingLink) -> Unit, onBack: () -> Unit, onType: () -> Unit) {
+fun ScanScreen(onLink: (PairingLink) -> Unit, onBack: () -> Unit, onType: () -> Unit, title: String = "Scan pairing code") {
     val context = LocalContext.current
     var allowed by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -114,8 +115,8 @@ fun ScanScreen(onLink: (PairingLink) -> Unit, onBack: () -> Unit, onType: () -> 
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(R.drawable.ic_chevron_left), null, tint = Color.White, modifier = Modifier.size(sym(BarSymbol))) }
             Text(
-                "Scan pairing code", style = TrekType.headline, color = Color.White,
-                modifier = Modifier.align(Alignment.Center).semantics { heading() },
+                title, style = TrekType.headline, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 72.dp).semantics { heading() },
             )
         }
         Column(

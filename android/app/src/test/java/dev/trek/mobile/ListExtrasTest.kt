@@ -73,6 +73,32 @@ class ListExtrasTest {
         assertEquals("7", checked["modified"].toString())
     }
 
+    @Test fun theDemoListIsTheIphones() {
+        val demo = dev.trek.mobile.demo.DemoData(1_800_000_000_000)
+        val listed = demo.threads.filter { it.parent_id == null }.map { HostThread("demo", it) }
+        val s = ThreadSections.of(listed)
+        assertEquals(10, s.needsYou.size)
+        assertEquals(listOf("t-inbox", "t-release"), s.pinned.map { it.thread.id })
+        assertEquals(listOf("t-glass"), s.snoozed.map { it.thread.id })
+        // At work as the pill counts it: working, or waiting on what it started.
+        assertEquals(7, listed.count { it.thread.atWork })
+        // Same age: the iPhone's order decides.
+        assertEquals(listOf("t-quiz", "t-profile"), s.needsYou.take(2).map { it.thread.id })
+        assertTrue("t-split-tests" in s.needsYou.map { it.thread.id })
+        // Sub-agents keep the iPhone's call ids, start times and lengths.
+        val copy = demo.items["t-inbox"]!!.first { it.call_id == "toolu-copy" }
+        assertEquals(48, copy.sub_agent?.took_secs)
+        assertEquals("toolu-scout", demo.threads.first { it.id == "t-inbox" }.sub_agents!![1].call_id)
+        val wire = wireJson.decodeFromString(dev.trek.mobile.proto.SubAgentLink.serializer(),
+            """{"label":"x","state":"running","since":5,"took_secs":3}""")
+        assertEquals(5L, wire.since)
+        assertEquals(3, wire.took_secs)
+        // The chart still being written is all there once streamed.
+        val (id, rest) = demo.vizStream!!
+        val seed = demo.items["t-viz"]!!.first { it.id == id }.text!!
+        assertEquals(dev.trek.mobile.demo.VIZ_STREAMING, seed + rest.joinToString(""))
+    }
+
     @Test fun aWaitingSubAgentRaisesItsParentNotItself() {
         val demo = dev.trek.mobile.demo.DemoData(1_800_000_000_000)
         val rows = demo.threads.map { HostThread("demo", it) }
