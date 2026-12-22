@@ -147,6 +147,65 @@ pub struct Unheard {
     pub sent: Queued,
 }
 
+impl Unheard {
+    /// `text`, an agent's word on a message, is about this one. Two in the same words are told
+    /// apart by their order: the agent speaks of them in the order they were sent.
+    pub fn is(&self, text: &str) -> bool {
+        self.sent.text.trim() == text.trim()
+    }
+
+    /// `messages`, oldest first, as one: they go again in one turn. A command among them goes last,
+    /// or the rest would be taken for what it's given.
+    pub fn joined(mut messages: Vec<Unheard>) -> Option<Unheard> {
+        if messages.len() < 2 {
+            return messages.pop();
+        }
+        messages.sort_by_key(|m| m.sent.text.trim_start().starts_with('/'));
+        let texts: Vec<&str> = (messages.iter())
+            .map(|m| m.sent.text.as_str())
+            .filter(|t| !t.trim().is_empty())
+            .collect();
+        let text = texts.join("\n\n");
+        let (said, sent): (Vec<_>, Vec<_>) = messages.into_iter().map(|m| (m.said, m.sent)).unzip();
+        let images = sent.into_iter().flat_map(|q| q.images).collect();
+        Some(Unheard {
+            said: said.concat(),
+            sent: Queued::new(text, images),
+        })
+    }
+
+    /// The user took back `rows` of the transcript, oldest first: `messages`, oldest first, without
+    /// what was said in them. (The same words may be in older rows that stay.)
+    pub fn without(messages: Vec<Unheard>, rows: &[String]) -> Vec<Unheard> {
+        let mut rows = rows.to_vec();
+        let mut left: Vec<Unheard> = vec![];
+        for mut m in messages.into_iter().rev() {
+            let before = m.said.len();
+            let mut said: Vec<Queued> = vec![];
+            for q in std::mem::take(&mut m.said).into_iter().rev() {
+                match rows.iter().rposition(|r| *r == q.text) {
+                    Some(ix) => drop(rows.remove(ix)),
+                    None => said.insert(0, q),
+                }
+            }
+            if said.len() < before {
+                // What's left of it goes in the words it was said in.
+                let rest = said.iter().map(|q| Unheard {
+                    said: vec![],
+                    sent: q.clone(),
+                });
+                let Some(rest) = Unheard::joined(rest.collect()) else {
+                    continue;
+                };
+                m.sent = rest.sent;
+            }
+            m.said = said;
+            left.insert(0, m);
+        }
+        left
+    }
+}
+
 /// What the agent is told when the user writes after a message that may not have reached it.
 pub fn with_unheard(earlier: &str, text: &str) -> String {
     format!(
@@ -170,6 +229,40 @@ mod tests {
 
     fn texts(q: &[Queued]) -> Vec<&str> {
         q.iter().map(|q| q.text.as_str()).collect()
+    }
+
+    #[test]
+    fn messages_that_go_again_together_go_as_one() {
+        let one = |text: &str, images: &[&str]| {
+            let q = Queued::new(text, images.iter().map(Into::into).collect());
+            Unheard {
+                said: vec![q.clone()],
+                sent: q,
+            }
+        };
+        assert_eq!(Unheard::joined(vec![]), None);
+        let alone = one("/compact", &[]);
+        assert_eq!(Unheard::joined(vec![alone.clone()]), Some(alone.clone()));
+        let picture = one("", &["b.png"]);
+        let all = vec![
+            one("continue", &["a.png"]),
+            alone,
+            picture,
+            one("continue", &[]),
+        ];
+        let together = Unheard::joined(all.clone()).unwrap();
+        assert_eq!(together.sent.text, "continue\n\ncontinue\n\n/compact");
+        assert_eq!(together.sent.images.len(), 2);
+        assert_eq!(together.said.len(), 4);
+
+        // Taken back in the transcript, each goes for its own words, the latest first.
+        let rows = |r: &[&str]| r.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        let left = Unheard::without(all.clone(), &rows(&["", "continue"]));
+        assert_eq!(left, all[..2]);
+        assert!(Unheard::without(left, &rows(&["continue", "/compact"])).is_empty());
+        let left = Unheard::without(vec![together], &rows(&["", "continue"]));
+        assert_eq!(left[0].sent.text, "continue\n\n/compact");
+        assert_eq!(left[0].said.len(), 2);
     }
 
     #[test]

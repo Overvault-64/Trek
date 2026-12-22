@@ -491,6 +491,15 @@ pub struct LiveThread {
     pub queued: Vec<Queued>,
     /// What the user sent into the running turn that the agent hasn't said it read (`steers`).
     pub steers: Vec<steers::Steer>,
+    /// Of the message the running turn was sent to begin it, and of those the turn before ended
+    /// with unread: shown should the agent say that one waits (`LiveThread::message_waits`).
+    steers_out: Vec<steers::Steer>,
+    /// What the running turn was sent to begin it, and what was sent into it since, as they went:
+    /// the agent hasn't said of these that they wait.
+    began: Option<Unheard>,
+    sent_into: Vec<Unheard>,
+    /// What the agent said waits, oldest first, kept until it has each for good.
+    waits_there: Vec<Unheard>,
     /// One of them is still to be told of to Trek's own waits (`prompt_left`).
     untold: bool,
     /// Has what the agent is on make way for them.
@@ -618,6 +627,8 @@ pub struct LiveThread {
     recovery: Option<recover::Recovery>,
     /// What the running turn was sent, until the agent shows it's working on it.
     unheard: Option<Unheard>,
+    /// The same of a turn that has just ended, for what comes of it (`recover`).
+    left: Vec<Unheard>,
     /// What an earlier turn's agent may never have had, to go with the next message.
     carry: Option<Unheard>,
     /// What recovery gave up on the agent ever getting, for the user to have back.
@@ -6787,22 +6798,36 @@ impl Workspace {
             }
             None => text,
         };
-        // Whatever the agent is waiting on, it reads the user's own words within seconds.
-        if running && sender.is_none() {
-            self.steer_sent(&id, &text, &images, cx);
-        }
         // What goes again is sent as it went: a note a resume put on it is on it already.
         let prompt = self.resume_prompt(&id, text.clone());
-        let text = match quiet {
-            Some(recover::Quiet::Again) => text,
+        let prompt = match quiet {
+            Some(recover::Quiet::Again) => text.clone(),
             _ => prompt,
         };
-        if !running && let Some(l) = self.live.get_mut(&id) {
-            l.unheard = Some(Unheard {
-                said,
-                sent: Queued::new(text.clone(), images.clone()),
-            });
+        let sent = Unheard {
+            said,
+            sent: Queued::new(prompt.clone(), images.clone()),
+        };
+        // Only the user's own words get a row, should they have to wait.
+        let users = quiet.is_none() && sender.is_none();
+        if running {
+            // Whatever the agent is waiting on, it reads the user's own words within seconds.
+            if users {
+                self.steer_sent(&id, &text, &sent.sent, cx);
+            }
+            if let Some(l) = self.live.get_mut(&id) {
+                l.sent_into.push(sent);
+            }
+        } else {
+            let row = (users.then(|| self.lost(sent.said.last().cloned().into_iter().collect())))
+                .and_then(|mut m| m.pop())
+                .filter(|m| !m.text.starts_with('/'))
+                .map(|m| steers::Steer::new(&m, &sent.sent, cx.background_executor().now()));
+            if let Some(l) = self.live.get_mut(&id) {
+                l.begins_with(sent, row);
+            }
         }
+        let text = prompt;
         crate::privacy::count_agent(self, &id);
         self.dispatch(&id, Command::Prompt { text, images });
         self.run_git(&id, cx);
@@ -7004,9 +7029,9 @@ impl Workspace {
             None if self.interrupted.contains_key(id) => {
                 (thread.native_id.clone(), None, false, recap())
             }
-            // Its session was ended for being idle: it opens again, with a recap to fall back on
-            // should the agent have lost it meanwhile.
-            None if self.live.get(id).is_some_and(|l| l.reaped) => {
+            // Its session was ended for being idle, or its turn failed and Trek takes it up again:
+            // it opens again, with a recap to fall back on should the agent have lost it meanwhile.
+            None if (self.live.get(id)).is_some_and(|l| l.reaped || l.recovery.is_some()) => {
                 (thread.native_id.clone(), None, false, recap())
             }
             None => (thread.native_id.clone(), None, false, None),
@@ -7100,6 +7125,7 @@ impl Workspace {
     fn attach(&mut self, id: &str, handle: trek_agents::SessionHandle, cx: &mut Context<Self>) {
         let live = self.live.entry(id.to_string()).or_default();
         live.commands = Some(handle.commands);
+        live.carry_what_waited();
         live.stderr = Some(handle.log);
         live.reopens = handle.reopens;
         live.relaunch = false;
@@ -7403,6 +7429,14 @@ impl Workspace {
         let mut paper_rows: Vec<String> = vec![];
         // Something a message of the user's may have waited for.
         let mut steers_moved = false;
+        let mut steer_waits = false;
+        // What the pause would send again, to tell which messages the agent has are of those.
+        let mut in_pause: Vec<Unheard> = vec![];
+        let mut kept: Vec<String> = vec![];
+        if events.iter().any(|e| matches!(e, AgentEvent::Kept(_))) {
+            let pause = self.pause(id).cloned();
+            in_pause.extend(pause.into_iter().flat_map(|mut p| p.take_unsent()));
+        }
         // The group of tool calls on show in the working bar, which these events may end.
         let live_group = self.live_group_start(id);
         let mut diff: Option<(i64, i64)> = None;
@@ -7491,19 +7525,30 @@ impl Workspace {
                         steers_moved = true;
                         continue;
                     }
+                    AgentEvent::Kept(text) => {
+                        // Those of the pause are the older ones.
+                        match in_pause.iter().position(|m| m.is(&text)) {
+                            Some(ix) => {
+                                in_pause.remove(ix);
+                                kept.push(text);
+                            }
+                            None => live.message_kept(&text),
+                        }
+                        continue;
+                    }
+                    AgentEvent::Waits(text) => {
+                        if live.message_waits(&text) {
+                            steer_waits = true;
+                            if let Some(ipc) = &self.ipc {
+                                ipc.user_wrote(id, true);
+                            }
+                        }
+                        continue;
+                    }
                     ev => ev,
                 };
                 // The agent at work: it has what it was sent.
-                if matches!(
-                    ev,
-                    AgentEvent::TextDelta(_)
-                        | AgentEvent::TextDone(_)
-                        | AgentEvent::ReasoningDelta(_)
-                        | AgentEvent::ToolStarted { .. }
-                        | AgentEvent::ToolFinished { .. }
-                        | AgentEvent::PermissionRequest { .. }
-                        | AgentEvent::Task { .. }
-                ) {
+                if ev.at_work() {
                     live.unheard = None;
                 }
                 // A turn begins, or there's output, with none open: the agent woke itself (a
@@ -7526,6 +7571,12 @@ impl Workspace {
                         && let Some(ipc) = &self.ipc
                     {
                         ipc.user_wrote(id, false);
+                    }
+                    // For a message that was sent as the turn before ended, unless the agent says
+                    // that it waits in this one.
+                    if matches!(ev, AgentEvent::TurnBegan) && !live.sent_into.is_empty() {
+                        live.began = Some(live.sent_into.remove(0));
+                        live.unheard = live.began.clone();
                     }
                     muse_again = live
                         .muse_stopped
@@ -7994,6 +8045,7 @@ impl Workspace {
                             .map(|t| t.elapsed().as_secs() as u32)
                             .unwrap_or(0);
                         live.turn_error = false;
+                        live.turn_over(error.as_deref());
                         live.close_turn(error.is_none());
                         // What the turn drew in Paper without saying it was done gets its card
                         // now, after its answer and before the turn's own last row.
@@ -8039,7 +8091,11 @@ impl Workspace {
                         }
                         finished = true;
                     }
-                    AgentEvent::Mark(_) | AgentEvent::Read(_) | AgentEvent::TurnBegan => {}
+                    AgentEvent::Mark(_)
+                    | AgentEvent::Read(_)
+                    | AgentEvent::Waits(_)
+                    | AgentEvent::Kept(_)
+                    | AgentEvent::TurnBegan => {}
                     // Shown, and that's all: agents report trouble that ends nothing this way too
                     // (an image they couldn't read, a model change they turned down). A turn that
                     // fails says so as it completes, or its session ends (`Exited`).
@@ -8068,6 +8124,7 @@ impl Workspace {
                         if let Some(began) = live.turn_started.take() {
                             // An agent asked to stop may just end: that's the stop, no failure.
                             let asked = live.stop_asked == Some(began);
+                            live.turn_over(Some(if asked { "Interrupted" } else { "exited" }));
                             stopped = Some((
                                 began.elapsed().as_secs() as u32,
                                 live.limit.is_none() && !asked,
@@ -8106,6 +8163,12 @@ impl Workspace {
                 && live.turn_started.is_none()
                 && live.background_agents().next().is_none();
         }
+        if steer_waits {
+            self.watch_steers(id, cx);
+        }
+        if !kept.is_empty() {
+            self.update_pause(id, cx, |p| kept.iter().for_each(|text| p.kept(text)));
+        }
         if steers_moved {
             self.steers_moved(id, cx);
         }
@@ -8124,7 +8187,11 @@ impl Workspace {
             }
             if recovery.is_some() {
                 stopped = Some((took, false));
-                run_state = Some(RunState::Idle);
+                // (The agent may have gone on by itself to what it was sent since.)
+                run_state = Some(match self.turn_running(id) {
+                    true => RunState::Working,
+                    false => RunState::Idle,
+                });
                 continue_queue = false;
             }
         }
@@ -8205,6 +8272,12 @@ impl Workspace {
         }
         if exited {
             self.retire_ipc_session(id);
+            // What waited there went with it. A retry sends that again; with none, it goes with
+            // the user's next.
+            let again = (recovery.as_ref()).is_some_and(recover::Plan::sends_again);
+            if !again && let Some(l) = self.live.get_mut(id) {
+                l.carry_what_waited();
+            }
         }
         let mark = self.live.get(id).and_then(|l| l.mark.clone());
         if let (Some(c), Some(t)) = (commands, self.thread(id)) {
@@ -8346,9 +8419,9 @@ impl Workspace {
             self.pump_agent_updates(cx);
         }
         if finished {
-            let (unheard, given_up) = match self.live.get_mut(id) {
-                Some(l) => (l.unheard.take(), l.given_up.take()),
-                None => (None, None),
+            let (left, given_up) = match self.live.get_mut(id) {
+                Some(l) => (std::mem::take(&mut l.left), l.given_up.take()),
+                None => (vec![], None),
             };
             // Recovery gave up: what never got to the agent is the user's again.
             if let Some(u) = given_up {
@@ -8393,9 +8466,13 @@ impl Workspace {
             // Restarted after a crash, or past its output limit: it carries on at once, and what
             // was queued follows that.
             let carry_on = recovery.as_ref().is_some_and(recover::Plan::carries_on);
+            let unheard = match &recovery {
+                Some(plan) if carry_on => self.goes_again(id, plan, left, cx),
+                _ => None,
+            };
             let next = if let Some(first) = first {
                 // It goes ahead of the retry: what the agent may never have had goes with it.
-                if let Some(l) = self.live.get_mut(id).filter(|_| carry_on) {
+                if let Some(l) = (self.live.get_mut(id)).filter(|_| unheard.is_some()) {
                     l.carry = unheard;
                 }
                 Some(Next::Message(first))
@@ -10148,6 +10225,12 @@ impl Workspace {
             return None;
         };
         let removed: HashSet<String> = live.items.ids()[pos..].iter().cloned().collect();
+        let taken_back: Vec<String> = (live.items.iter().skip(pos))
+            .filter_map(|i| match i {
+                Item::User { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
         // The session goes; the next message starts one that knows only what's kept.
         if let Some(tx) = live.commands.take() {
             let _ = tx.try_send(Command::Shutdown);
@@ -10215,6 +10298,7 @@ impl Workspace {
             t.updated_at = now_ms();
             t.last_seen_at = t.updated_at;
         });
+        self.messages_taken_back(id, &taken_back, cx);
         self.run_git(id, cx);
         Some((text, images.into_iter().map(PathBuf::from).collect()))
     }
@@ -10699,6 +10783,7 @@ impl Workspace {
             live._events = None;
             live.held.clear();
             live.queued.clear();
+            live.waits_there.clear();
             live.permissions.clear();
             live.picks.clear();
             if live.turn_started.take().is_some() {

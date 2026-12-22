@@ -159,6 +159,9 @@ pub use trek_core::catalog::MOCK_PROVIDER as PROVIDER;
 /// The mock's model that can't resume a session partway (see `crate::resumes_partway`).
 pub const RECAP_MODEL: &str = "mock-recap";
 
+/// A session the mock has lost: resumed, it's a new one, with a recap if it's given one.
+pub const LOST_SESSION: &str = "mock-lost";
+
 /// The mock's model that says `START_NOTICE` as every session of it starts, as real agents note
 /// what they left out (an MCP server they can't start).
 pub const NOTICE_MODEL: &str = "mock-notice";
@@ -1474,7 +1477,7 @@ fn open_session(config: &SessionConfig) -> (String, Option<String>, Option<Strin
         return (id, None, None);
     };
     let mut history = sessions.get(from).cloned().unwrap_or_default();
-    let mut recap = None;
+    let mut recap = config.recap.clone().filter(|_| from == LOST_SESSION);
     if let Some(at) = &config.resume_at {
         match history.iter().rposition(|(mark, _)| mark == at) {
             Some(ix) => history.truncate(ix + 1),

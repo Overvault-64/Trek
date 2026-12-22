@@ -10,9 +10,12 @@
 //!   without getting through, and it gives up: the turn fails as it would have. A server that
 //!   answers it can't (a 5xx, overloaded) is tried for about half an hour. A step finished
 //!   ends the outage, so the next one starts afresh.
-//! - What a retry sends: the message the agent showed no sign of having, else "continue" (or
+//! - What a retry sends: the messages the agent showed no sign of having, else "continue" (or
 //!   what the user queued meanwhile, as their message). A retry adds no row to the transcript;
 //!   one note says what Trek is doing, and is updated in place.
+//! - Claude Code goes on by itself to the messages that waited behind the turn that failed.
+//!   They're kept, and saved with the pause, until it says of each that it has it for good
+//!   (`AgentEvent::Kept`): those don't go again, and the rest do.
 //! - The agent's process crashed (or never answered as it started): restarted once, its session
 //!   resumed, and told to continue.
 //! - The answer ran into the output limit: told to continue, once.
@@ -26,6 +29,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use trek_core::limit::{CONTINUE, Pause, Queued, Unheard};
 use trek_core::recover::{self, Failure};
+use trek_core::settings::FollowUp;
 use trek_core::store::Item;
 use trek_core::{AgentId, RunState};
 
@@ -106,6 +110,16 @@ impl Plan {
     /// The agent is sent on its way at once: after a restart, or past the output limit.
     pub fn carries_on(&self) -> bool {
         matches!(self, Plan::Restart { .. } | Plan::Continue { .. })
+    }
+
+    /// Its process lives on, with what waited behind the turn, and goes on to that by itself.
+    fn goes_on(&self) -> bool {
+        matches!(self, Plan::Continue { .. })
+    }
+
+    /// What waited with the agent is sent again with what Trek does.
+    pub(super) fn sends_again(&self) -> bool {
+        !self.goes_on()
     }
 }
 
@@ -217,7 +231,7 @@ impl Workspace {
         if plan.is_none() {
             live.recovery = None;
             if outage {
-                live.given_up = live.unheard.take();
+                live.given_up = Unheard::joined(std::mem::take(&mut live.left));
             }
         }
         // One row for an outage: a try that failed again updates it and adds none, and giving
@@ -288,22 +302,21 @@ impl Workspace {
         else {
             return;
         };
-        let (queued, unheard, served) = match self.live.get_mut(id) {
-            Some(l) => {
-                l.resuming = None;
-                let served = l.recovery.as_ref().map_or(0, |r| r.served);
-                (follow_ups::take_to_wait(l), l.unheard.take(), served)
-            }
-            None => (vec![], None, 0),
-        };
         let mut pause = Pause::offline(error, since, next, tries);
-        pause.served = served;
-        pause.unheard = unheard;
-        if let Some(old) = self.pause(id) {
-            pause.queued = old.queued.clone();
-            pause.unheard = pause.unheard.or_else(|| old.unheard.clone());
+        // The agent went on by itself while the thread was paused, and that turn failed too.
+        let mut unsent = vec![];
+        if let Some(mut old) = self.pause(id).cloned() {
+            unsent = old.take_unsent();
+            pause.queued = old.queued;
         }
-        pause.queued.extend(queued);
+        if let Some(l) = self.live.get_mut(id) {
+            l.resuming = None;
+            pause.served = l.recovery.as_ref().map_or(0, |r| r.served);
+            unsent.append(&mut l.left);
+            unsent.append(&mut l.waits_there);
+            pause.queued.extend(follow_ups::take_to_wait(l));
+        }
+        pause.send_again(unsent);
         // A look from an earlier wait says nothing about this one.
         self.network_down.remove(id);
         self.mutate_thread(id, cx, |t| {
@@ -315,6 +328,69 @@ impl Workspace {
             l.revision += 1;
         }
         self.schedule_limits(cx);
+    }
+
+    /// `id`'s agent is told at once to go on, as `plan` has it: what goes with that, of what the
+    /// turn was sent (`left`) and what waited. If the thread was paused, the agent went on by
+    /// itself: that pause is over, and what the user queued follows.
+    pub(super) fn goes_again(
+        &mut self,
+        id: &str,
+        plan: &Plan,
+        left: Vec<Unheard>,
+        cx: &mut Context<Self>,
+    ) -> Option<Unheard> {
+        let mut before = vec![];
+        if let Some(mut pause) = self.pause(id).filter(|p| p.offline).cloned() {
+            before = pause.take_unsent();
+            self.mutate_thread(id, cx, |t| t.paused = None);
+            if let Some(l) = self.live.get_mut(id) {
+                l.queued.splice(0..0, pause.queued);
+            }
+            self.keep_agents_queue();
+        }
+        let live = self.live.get_mut(id)?;
+        if plan.goes_on() {
+            live.waits_there.splice(0..0, before);
+            return self.to_send_again(left);
+        }
+        let waited = std::mem::take(&mut live.waits_there);
+        self.to_send_again([before, left, waited].concat())
+    }
+
+    /// `unsent`, oldest first, as one message to send again. Trek's own "continue" goes only if
+    /// there's nothing else.
+    pub(super) fn to_send_again(&self, unsent: Vec<Unheard>) -> Option<Unheard> {
+        let trek = |u: &Unheard| u.said.iter().all(|q| self.goes_on_with(&q.text));
+        let (mut trek, others): (Vec<_>, Vec<_>) = unsent.into_iter().partition(trek);
+        Unheard::joined(others).or_else(|| trek.pop())
+    }
+
+    /// The user took back `rows` of `id`'s transcript, the turns that failed among them: they go
+    /// on from there themselves. What they took back is never sent again, and what else waited to
+    /// be is theirs too.
+    pub(super) fn messages_taken_back(
+        &mut self,
+        id: &str,
+        rows: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(l) = self.live.get_mut(id) {
+            l.unheard = None;
+            l.began = None;
+            l.sent_into.clear();
+            l.left.clear();
+            l.waits_there.clear();
+            let carry = l.carry.take().into_iter().collect();
+            l.carry = Unheard::joined(Unheard::without(carry, rows));
+        }
+        if self.pause(id).is_some_and(|p| p.offline) {
+            self.update_pause(id, cx, |p| {
+                let left = Unheard::without(p.take_unsent(), rows);
+                p.send_again(left);
+            });
+            self.end_pause(id, false, cx);
+        }
     }
 
     /// Whether `agent`'s provider can be reached, as the answer comes in.
@@ -535,16 +611,16 @@ impl Workspace {
         match unheard {
             Some(u) => {
                 self.quiet_prompt = Some(Quiet::Again);
-                self.deliver(id, u.sent.clone(), None, false, cx);
+                self.deliver(id, u.sent.clone(), Some(FollowUp::Steer), false, cx);
                 // Still the same messages, however they were put together to send.
                 if let Some(l) = self.live.get_mut(id) {
-                    l.unheard = Some(u);
+                    l.said_again(u);
                 }
             }
             None => {
                 self.quiet_prompt = Some(Quiet::CarryOn);
                 let message = Queued::new(CONTINUE, vec![]);
-                self.deliver(id, message, None, false, cx);
+                self.deliver(id, message, Some(FollowUp::Steer), false, cx);
             }
         }
     }
@@ -579,9 +655,7 @@ impl Workspace {
         rec.tries = pause.tries;
         rec.served = pause.served;
         // What the user queued says more than a "continue" that never got there.
-        let unheard = pause
-            .unheard
-            .take()
+        let unheard = (self.to_send_again(pause.take_unsent()))
             .filter(|u| pause.queued.is_empty() || !self.lost(u.said.clone()).is_empty());
         if unheard.is_none() && !pause.queued.is_empty() {
             let mut messages = pause.messages().into_iter();
@@ -605,7 +679,7 @@ impl Workspace {
     /// Recovery gave up on `id`: two hours of waits without the connection. The turn failed
     /// after all: it says so, its stop is recorded as failed, and the user hears it as any failure.
     fn give_up_offline(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(pause) = self.pause(id).cloned() else {
+        let Some(mut pause) = self.pause(id).cloned() else {
             return;
         };
         let text = recover::gave_up(&pause.message);
@@ -629,7 +703,8 @@ impl Workspace {
             tracing::warn!("record failed turn of {id}: {e:#}");
         }
         crate::privacy::count_failed_turn(Some(&pause.message));
-        let mut back = pause.unheard.map_or_else(Vec::new, |u| self.lost(u.said));
+        let unsent = pause.take_unsent().into_iter().flat_map(|u| u.said);
+        let mut back = self.lost(unsent.collect());
         back.extend(pause.queued);
         self.hand_back(id, back, cx);
         self.persist_items(id, cx);
