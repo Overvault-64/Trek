@@ -198,6 +198,7 @@ pub fn svg_png(svg: &[u8]) -> tr::HostResult<Vec<u8>> {
         .ok_or_else(|| tr::HostError::other("No room for the icon"))?;
     let pixmap = gpui_kit::read_svg(svg, |svg| {
         let tree = usvg::Tree::from_str(svg, &options)?;
+        gpui_kit::check_dashes(&tree)?;
         let (w, h) = (tree.size().width(), tree.size().height());
         let scale = (SIDE as f32 / w).min(SIDE as f32 / h);
         let at = |side: f32| (SIDE as f32 - side * scale) / 2.;
