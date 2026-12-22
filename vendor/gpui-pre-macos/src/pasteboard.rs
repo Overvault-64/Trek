@@ -49,6 +49,13 @@ impl Pasteboard {
         }
     }
 
+    /// Trek: goes up with everything copied. Asks for none of it, so it never waits on the app
+    /// that copied it.
+    pub fn change_count(&self) -> u64 {
+        let count: cocoa::foundation::NSInteger = unsafe { msg_send![*self.inner, changeCount] };
+        count as u64
+    }
+
     pub fn read(&self) -> Option<ClipboardItem> {
         unsafe {
             // Check for file paths first
@@ -402,6 +409,26 @@ mod tests {
             pasteboard.read(),
             Some(ClipboardItem::new_string(text_from_other_app.to_string()))
         );
+    }
+
+    /// Trek: what a paste does, on another thread than the one that wrote.
+    #[test]
+    fn test_read_from_another_thread() {
+        let pasteboard = Pasteboard::unique();
+        let before = pasteboard.change_count();
+        let item = ClipboardItem::new_string("copied".to_string());
+        pasteboard.write(item.clone());
+        assert_ne!(pasteboard.change_count(), before);
+
+        let name: id = unsafe { msg_send![*pasteboard.inner, name] };
+        let name = unsafe { CStr::from_ptr(NSString::UTF8String(name)) }.to_owned();
+        let read = std::thread::spawn(move || {
+            autoreleasepool(|| unsafe {
+                let name = ns_string(name.to_str().unwrap());
+                Pasteboard::new(NSPasteboard::pasteboardWithName(nil, name)).read()
+            })
+        });
+        assert_eq!(read.join().unwrap(), Some(item));
     }
 
     #[test]

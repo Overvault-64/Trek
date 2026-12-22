@@ -6230,10 +6230,10 @@ mod tests {
             else {
                 panic!("{events:?}")
             };
-            // 2,400 × $2 + 1,850 × $10 + 182,000 × $0.20 + 12,600 × $4 (1-hour writes), per million.
+            // 2,400 × $2 + 1,850 × $10 + 182,000 × $0.10 + 12,600 × $4 (1-hour writes), per million.
             assert_eq!(model, "claude-sonnet-5-5");
             assert!(
-                (cost.usd - (0.0048 + 0.0185 + 0.0364 + 0.0504)).abs() < 1e-9,
+                (cost.usd - (0.0048 + 0.0185 + 0.0182 + 0.0504)).abs() < 1e-9,
                 "{cost:?}"
             );
             m.prompt("mock:cost plan").await;

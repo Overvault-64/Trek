@@ -344,7 +344,7 @@ struct Voice {
         -> (agent: AgentOption, start: NewThreadStart.Choice, named: String?) {
         let defaults = NewThreadStart.choice(agents: link.agents, settings: link.macSettings)
         // A model alone: the agent of this machine's that offers it.
-        let wanted = key ?? id.flatMap { id in link.agents.first { $0.models.contains { ModelNaming.same(id, $0.id) } }?.key }
+        let wanted = key.map { PhoneAgents.pinned($0) } ?? id.flatMap { id in link.agents.first { !$0.unchosen && $0.models.contains { ModelNaming.same(id, $0.id) } }?.key }
             ?? (id == nil ? nil : "")
         guard let wanted else {
             guard let agent = link.agents.first(where: { $0.key == defaults.agent }) else {

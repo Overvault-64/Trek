@@ -15,10 +15,11 @@ use trek_core::settings::{Settings, Verification};
 /// The notes with Trek's default settings, in a project without a verification skill. Cut on
 /// 2026-11-13 from 4,100 (3,716 measured): the `trek-html` rules went into a skill the note
 /// names (`skills::TREK_HTML`), and the `trek-viz`, video and recap notes said the same in fewer
-/// words (2,917 measured, the skills folder's path included).
-const DEFAULT_NOTES_CHARS: usize = 3_250;
+/// words (2,917 measured, the skills folder's path included). Raised by 250 on 2026-12-21 (the
+/// two below by 250 and 200) for the sentence that asks for a finished picture (docs/PROMPT_BUDGET.md).
+const DEFAULT_NOTES_CHARS: usize = 3_500;
 /// With a verification skill too: the most any session is told (every note is on by default).
-const ALL_NOTES_CHARS: usize = 3_700;
+const ALL_NOTES_CHARS: usize = 3_950;
 /// The line Codex gets naming Trek's tools (`trek_agents::tool_search_note`), with every tool on:
 /// about 80 o200k tokens. Raised on 2026-12-03 from 220: with computer use on it ends with
 /// `trek_agents::COMPUTER_USE_NOTE` (102 chars), so another app's computer-use skill doesn't
@@ -26,7 +27,7 @@ const ALL_NOTES_CHARS: usize = 3_700;
 const TOOL_SEARCH_LINE_CHARS: usize = 335;
 /// Codex's first-message notes with every tool on and a verification skill: the most it's told
 /// (4,037 measured on 2026-12-03 with the computer-use sentence; the budget was 4,000).
-const CODEX_NOTES_CHARS: usize = 4_150;
+const CODEX_NOTES_CHARS: usize = 4_350;
 
 /// Where Trek keeps its skills on a Mac, as the notes name it.
 fn skills() -> Option<&'static Path> {

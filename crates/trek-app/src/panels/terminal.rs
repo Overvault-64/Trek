@@ -830,6 +830,8 @@ pub struct TerminalPanel {
     parser: Screen,
     /// Shared with the thread that reads the shell's output, which answers its queries (ConPTY's).
     writer: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
+    /// How many times something was sent to the shell from here.
+    sent: usize,
     master: Option<Box<dyn MasterPty + Send>>,
     /// Hangs the shell up when the panel is dropped (a closed tab).
     _hangup: Option<Hangup>,
@@ -938,6 +940,7 @@ impl TerminalPanel {
             workspace,
             parser: new_screen(size.0, size.1, 2000),
             writer: None,
+            sent: 0,
             master: None,
             _hangup: None,
             size,
@@ -1184,6 +1187,7 @@ impl TerminalPanel {
 
     /// Write to the shell; the view goes back to the bottom, where what's typed shows.
     fn write(&mut self, bytes: &[u8]) {
+        self.sent += 1;
         self.set_scrollback(0);
         if let Some(w) = &self.writer {
             write_to(w, bytes);
@@ -1222,10 +1226,14 @@ impl TerminalPanel {
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-            let bracketed = self.screen().screen().bracketed_paste();
-            self.write(paste_bytes(&text, bracketed, cfg!(windows)).as_bytes());
-        }
+        let sent = self.sent;
+        crate::clipboard::text(self, cx, move |this, text, _| {
+            // Slow to come, and the user typed on: it would land in another line than it was for.
+            if let Some(text) = text.filter(|_| this.sent == sent) {
+                let bracketed = this.screen().screen().bracketed_paste();
+                this.write(paste_bytes(&text, bracketed, cfg!(windows)).as_bytes());
+            }
+        });
     }
 
     /// Copy the selection to the clipboard; false when nothing is selected.

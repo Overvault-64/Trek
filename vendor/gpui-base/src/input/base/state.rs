@@ -4,10 +4,10 @@
 //! https://github.com/zed-industries/zed/blob/main/crates/gpui/examples/input.rs
 use gpui::TextAlign;
 use gpui::{
-    Action, App, AppContext, Bounds, ClipboardItem, Context, Edges, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollHandle, ScrollWheelEvent, SharedString, Styled as _, Subscription,
+    Action, App, AppContext, Bounds, ClipboardItem, ClipboardRead, Context, Edges, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, Point, Render, ScrollHandle, ScrollWheelEvent, SharedString, Styled as _, Subscription,
     UTF16Selection, Window, actions, div, point, prelude::FluentBuilder as _, px,
 };
 use ropey::{Rope, RopeSlice};
@@ -329,9 +329,19 @@ impl ColumnarPoint {
 /// `Paste` action ran so a clipboard read that resolves later can tell
 /// whether it still applies. See [`InputBaseState::paste_target`].
 #[derive(Debug, PartialEq)]
-struct PasteTarget {
+pub struct PasteTarget {
+    /// Trek: how many times the input was given another text altogether.
+    document: u64,
     document_revision: u64,
     selections: Vec<CursorSelection>,
+}
+
+impl PasteTarget {
+    /// Trek: whether both are in the same text, edited since or not: not another thread's draft,
+    /// or the next message, in an input that's shared.
+    pub fn same_document(&self, other: &Self) -> bool {
+        self.document == other.document
+    }
 }
 
 /// Undo and redo history for a particular version of an input's text.
@@ -363,6 +373,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) replaying_history: bool,
     pub(super) validated_token_edit: bool,
     pub(super) document_revision: u64,
+    /// Trek: goes up with each `set_value` (`PasteTarget::same_document`).
+    pub(super) document: u64,
     pub(super) token_presentation: super::InlineTokenPresentation,
     pub(super) token_layout_cache: Option<Box<super::token_presentation::TokenLayoutCache>>,
     /// The start offset of a pressed token, with the document revision and
@@ -725,6 +737,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             replaying_history: false,
             validated_token_edit: false,
             document_revision: 0,
+            document: 0,
             token_presentation: Default::default(),
             token_layout_cache: None,
             pressed_token: None,
@@ -943,6 +956,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         let content = value.into();
+        self.document = self.document.wrapping_add(1);
         self.inline_tokens = None;
         self.undo_manager.set_ignoring(true);
         self.emit_events = false;
@@ -2691,45 +2705,51 @@ impl<M: InputModeKind> InputBaseState<M> {
         if !self.is_editable() {
             return;
         }
-        if let Some(clipboard) = cx.read_from_clipboard() {
-            self.insert_clipboard(clipboard, window, cx);
-            return;
-        }
-        // The synchronous read is empty on platforms whose clipboard is
-        // asynchronous and permission-gated (the web), so fall back to the
-        // real read. It has to start here, still inside the user activation
-        // that dispatched `Paste`, or the browser refuses the read.
-        let read = cx.read_from_clipboard_async();
-        let target = self.paste_target();
-        cx.spawn_in(window, async move |this, cx| match read.await {
-            Ok(Some(clipboard)) => {
-                this.update_in(cx, |this, window, cx| {
-                    // The read can sit behind a permission prompt for as
-                    // long as the user likes. If they edited, moved the
-                    // caret or left the input meanwhile, the paste would
-                    // land where they no longer mean it to; drop it, as the
-                    // browser's own paste event only reaches the focused
-                    // input too.
-                    if this.is_editable()
-                        && this.focus_handle.is_focused(window)
-                        && this.paste_target() == target
-                    {
-                        this.insert_clipboard(clipboard, window, cx);
-                    }
-                })
-                .ok();
+        // Trek: `read_clipboard`, which never holds the window. On the web
+        // the read has to start here, still inside the user activation that
+        // dispatched `Paste`, or the browser refuses it.
+        let read = match cx.read_clipboard() {
+            ClipboardRead::Now(clipboard) => {
+                if let Some(clipboard) = clipboard {
+                    self.insert_clipboard(clipboard, window, cx);
+                }
+                return;
             }
-            Ok(None) => {}
-            Err(error) => tracing::warn!("failed to read the clipboard for paste: {error}"),
+            ClipboardRead::Later(read) => read,
+        };
+        let target = self.paste_target();
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(clipboard) = read.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                // The read can sit behind a permission prompt, or another
+                // device, for as long as it likes. If they edited, moved the
+                // caret or left the input meanwhile, the paste would
+                // land where they no longer mean it to; drop it, as the
+                // browser's own paste event only reaches the focused
+                // input too.
+                if this.takes_late_paste(window) && this.paste_target() == target {
+                    this.insert_clipboard(clipboard, window, cx);
+                }
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// Trek: whether what was pasted here a while ago may still go in, its
+    /// place ([`Self::paste_target`]) aside.
+    pub fn takes_late_paste(&self, window: &Window) -> bool {
+        self.is_editable() && self.focus_handle.is_focused(window)
     }
 
     /// Where a paste would go right now: the document as edited so far and
     /// the selections it would replace. Two equal targets mean an edit made
     /// for one still applies to the other.
-    fn paste_target(&self) -> PasteTarget {
+    pub fn paste_target(&self) -> PasteTarget {
         PasteTarget {
+            document: self.document,
             document_revision: self.document_revision,
             selections: self.selections.iter().copied().collect(),
         }
@@ -2740,7 +2760,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// the counts match on a multi-line one. A clipboard without text (an
     /// image, say) is left alone rather than replacing the selection with
     /// nothing.
-    fn insert_clipboard(
+    pub fn insert_clipboard(
         &mut self,
         clipboard: ClipboardItem,
         window: &mut Window,

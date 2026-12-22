@@ -319,7 +319,7 @@ pub fn escape_html(text: &str) -> String {
 /// the text is shown as text, never run.
 fn md_html(text: &str) -> String {
     // A panic in the parser would end Trek on Windows, as in gpui-base's `to_mdast`.
-    std::panic::catch_unwind(|| markdown::to_html_with_options(text, &markdown::Options::gfm()))
+    trek_caught::caught(|| markdown::to_html_with_options(text, &markdown::Options::gfm()))
         .ok()
         .and_then(Result::ok)
         .unwrap_or_else(|| format!("<pre>{}</pre>", escape_html(text)))

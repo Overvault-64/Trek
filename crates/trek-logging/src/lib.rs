@@ -215,12 +215,7 @@ fn install_panic_hook() {
             .location()
             .map(|l| format!("{}:{}", l.file(), l.line()))
             .unwrap_or_else(|| "an unknown place".into());
-        let message = info
-            .payload()
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| info.payload().downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "(no message)".into());
+        let message = trek_caught::message(info);
         let thread = std::thread::current()
             .name()
             .unwrap_or("unnamed")
@@ -230,8 +225,8 @@ fn install_panic_hook() {
         tracing::error!("panic on thread '{thread}' at {location}: {message}\n{backtrace}");
         IN_PANIC_HOOK.set(false);
         let data_dir = trek_core::paths::data_dir();
-        if !follows_a_panic(&message) {
-            write_crash_note(&data_dir, &format!("{location}: {message}"));
+        if let Some(what) = crash_note(&location, &message) {
+            write_crash_note(&data_dir, &what);
         }
         write_crash_report(
             &data_dir,
@@ -246,14 +241,16 @@ fn install_panic_hook() {
         );
         default(info);
     }));
+    trek_caught::quiet_repeats();
 }
 
-/// Whether this panic is only the runtime's word that the one before it couldn't be unwound (it
-/// reached a callback the system called, a window procedure say) and Trek is ending: the note
-/// keeps the first, which says what went wrong.
-fn follows_a_panic(message: &str) -> bool {
-    message.starts_with("panic in a function that cannot unwind")
-        || message.starts_with("panic in a destructor during cleanup")
+/// What the crash note says of this panic: nothing if Trek catches it on purpose and goes on. If
+/// that one couldn't be unwound after all, Trek is ending, and the note says what went wrong.
+fn crash_note(location: &str, message: &str) -> Option<String> {
+    if trek_caught::follows_a_panic(message) {
+        return trek_caught::take_last();
+    }
+    (!trek_caught::on_purpose()).then(|| format!("{location}: {message}"))
 }
 
 /// A backtrace as the log and the crash report keep it. A release build is stripped, so its
@@ -962,11 +959,56 @@ pub mod tests {
         }
     }
 
+    /// The whole hook, in a process of its own as the hook is the process's: this test again,
+    /// with the folder to leave things in, and whether to end as a real crash does.
     #[test]
-    fn the_crash_note_keeps_the_panic_that_ended_trek() {
-        assert!(follows_a_panic("panic in a function that cannot unwind"));
-        assert!(follows_a_panic("panic in a destructor during cleanup"));
-        assert!(!follows_a_panic("Cannot push to non-parent"));
+    fn a_caught_panic_is_reported_once_and_is_no_crash() {
+        const DIR: &str = "TREK_TEST_PANIC_DIR";
+        const ENDS: &str = "TREK_TEST_PANIC_ENDS";
+        fn parser_bug() {
+            panic!("a parser bug");
+        }
+        /// As one the system calls: a panic can't leave it.
+        extern "C" fn callback() {
+            parser_bug();
+        }
+        if let Some(dir) = std::env::var_os(DIR).map(PathBuf::from) {
+            trek_core::paths::isolate(dir.clone());
+            install_panic_hook();
+            for _ in 0..3 {
+                assert!(trek_caught::caught(parser_bug).is_err());
+            }
+            assert_eq!(take_crash_note(&dir), None);
+            assert_eq!(crash_reports(&dir).len(), 1);
+            if std::env::var_os(ENDS).is_some() {
+                let _ = trek_caught::caught(|| callback());
+                unreachable!("the panic left the callback");
+            }
+            assert!(std::panic::catch_unwind(|| panic!("a real one")).is_err());
+            assert!(take_crash_note(&dir).unwrap().contains("a real one"));
+            assert_eq!(crash_reports(&dir).len(), 2);
+            return;
+        }
+        let dir = scratch();
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        again
+            .args(["--exact", "--nocapture"])
+            .arg("tests::a_caught_panic_is_reported_once_and_is_no_crash")
+            .env(DIR, &dir);
+        let out = again.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        // One meant to be caught that ends Trek after all leaves its note, said before or not.
+        let _ = take_crash_reports(&dir);
+        assert!(!again.env(ENDS, "1").output().unwrap().status.success());
+        let note = take_crash_note(&dir).unwrap();
+        assert!(note.contains("a parser bug"), "{note}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

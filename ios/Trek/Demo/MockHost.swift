@@ -464,6 +464,15 @@ final class MockHost: Backend {
             takeSubAgent(message, id: id)
         case .holdSwitch, .switchPreview, .rules, .ruleAction, .ruleTest, .alwaysAllow, .setViewed:
             takeBars(message, id: id)
+        case .agentSignIn(let key):
+            // Signed in a few seconds after its sign-in opened there.
+            deliver(.ack(re: id, threadId: nil), after: 0.4)
+            guard !agents.contains(where: { $0.key == key }), let plan = ComputerPlan.all.first(where: { $0.agents.contains(key) }) else { return }
+            later(4) { [weak self] in
+                guard let self else { return }
+                self.agents.append(AgentOption(key: key, name: plan.name, defaultModel: "default", models: [ModelOption(id: "default", label: plan.name)], logo: plan.id))
+                self.deliver(.snapshot(self.snapshot(look: DemoMac.look)))
+            }
         case .bots, .botAction, .botCheck, .botAdd, .botHire, .connections, .connectionCatalog, .connectionAction, .phoneSignIn, .integrationIcon:
             takeIntegrations(message, id: id)
         }

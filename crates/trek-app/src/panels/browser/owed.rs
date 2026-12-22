@@ -52,8 +52,7 @@ impl<F: ?Sized + 'static> Drop for Owed<F> {
 /// Run `f`, a call into Objective-C from a drop, so that nothing unwinds out of it: neither an
 /// Objective-C exception nor a panic. Whether it ran to its end.
 fn contained(f: impl FnOnce()) -> bool {
-    let run = AssertUnwindSafe(|| objc2::exception::catch(AssertUnwindSafe(f)).is_ok());
-    std::panic::catch_unwind(run).unwrap_or(false)
+    trek_caught::caught(|| objc2::exception::catch(AssertUnwindSafe(f)).is_ok()).unwrap_or(false)
 }
 
 #[cfg(test)]

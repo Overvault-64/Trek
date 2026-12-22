@@ -1314,7 +1314,7 @@ fn clock() -> f32 {
 
 /// Tabular figures, so numbers that change in place don't jitter. Only on numbers: on the
 /// labels they'd widen the "5" of "5-hour".
-fn figures() -> FontFeatures {
+pub(crate) fn figures() -> FontFeatures {
     FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
 }
 

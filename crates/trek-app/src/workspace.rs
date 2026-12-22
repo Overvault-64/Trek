@@ -15,6 +15,7 @@ pub mod bot_staff;
 pub mod bots;
 mod browser_use;
 pub mod compact_offer;
+pub mod custom_endpoints;
 pub mod desk;
 mod diff_notes;
 mod follow_ups;
@@ -281,6 +282,8 @@ impl SettingsPage {
 pub enum SettingsSection {
     ApiKeys,
     LocalModels,
+    /// Servers the user added that speak OpenAI's Chat Completions.
+    CustomEndpoints,
     PasswordManagers,
     /// What the Browser signs in with (macOS).
     WebsitePasswords,
@@ -292,7 +295,9 @@ pub enum SettingsSection {
 impl SettingsSection {
     pub fn page(self) -> SettingsPage {
         match self {
-            SettingsSection::ApiKeys | SettingsSection::LocalModels => SettingsPage::Models,
+            SettingsSection::ApiKeys
+            | SettingsSection::LocalModels
+            | SettingsSection::CustomEndpoints => SettingsPage::Models,
             SettingsSection::PasswordManagers | SettingsSection::WebsitePasswords => {
                 SettingsPage::Passwords
             }
@@ -2387,6 +2392,8 @@ pub struct Workspace {
     /// When each command Trek ran in a terminal for setup (an agent's install or sign-in) last
     /// ended, by the command's line: Settings stops saying "Installing…" at once.
     pub setup_ended: HashMap<String, std::time::Instant>,
+    /// Agents and accounts whose sign-in was handed to a terminal, and when (`sign_in`).
+    logins_opened: HashMap<String, std::time::Instant>,
     /// Agents (`install_hint` keys) whose install ended in a terminal, to say how it went once
     /// they've been looked for again.
     installs_awaited: Vec<&'static str>,
@@ -2402,6 +2409,11 @@ pub struct Workspace {
     /// What asking each provider about the key just saved found: `None` while it is asked
     /// (`check_api_key`; Settings › Models and onboarding say it).
     pub key_checks: HashMap<String, Option<trek_agents::KeyCheck>>,
+    /// What the last look at each custom endpoint's models found, by its id
+    /// (`custom_endpoints::check_custom_endpoint`; Settings › Models says it).
+    pub custom_status: HashMap<String, custom_endpoints::EndpointStatus>,
+    /// Which check of each custom endpoint is the latest, so an older answer is dropped.
+    custom_checks: HashMap<String, u64>,
     /// Anthropic said its key is an organization's, so requests must name a workspace: Settings ›
     /// Models asks for the ID under the key, and only then (`anthropic_needs_workspace`).
     pub anthropic_wants_workspace: bool,
@@ -2563,6 +2575,8 @@ pub struct Workspace {
     pub acp_info: HashMap<String, Result<AcpInfo, String>>,
     /// ACP agents currently performing an authentication flow.
     pub authenticating_agents: HashSet<String>,
+    /// The attempt under way for each of those: its number, and what stops it.
+    acp_sign_ins: HashMap<String, (u64, tokio::task::AbortHandle)>,
     /// The ACP Registry and the agents being added from it (Settings › Agents › Add agent).
     pub added_agents: AddedAgents,
     /// Node.js being set up for an agent install that runs npm, or found missing by one.
@@ -3017,6 +3031,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let seal = seals::SealState::begun(sealed, &mut settings);
+        // The endpoints the user added, where `direct_provider` finds them (before the lists kept
+        // for them are read). Left alone when there are none: nothing is registered then, and a
+        // test's own workspace must not take another's away.
+        if !settings.custom_endpoints.is_empty() {
+            trek_core::custom_endpoint::sync(&settings.custom_endpoints);
+        }
         // Whatever a crash left of the secrets agents asked for.
         trek_core::session_secrets::forget_all();
         // No session runs yet: turns an earlier run left open (it quit or crashed mid-turn, or
@@ -3077,12 +3097,15 @@ impl Workspace {
             direct_models: trek_agents::load_all_cached_direct_models(),
             direct_inflight: HashSet::new(),
             setup_ended: HashMap::new(),
+            logins_opened: HashMap::new(),
             installs_awaited: Vec::new(),
             login_watch: HashMap::new(),
             login_recheck: sign_in::RECHECK,
             signed_in: HashMap::new(),
             detect_again: false,
             key_checks: HashMap::new(),
+            custom_status: HashMap::new(),
+            custom_checks: HashMap::new(),
             anthropic_wants_workspace: false,
             mcp_checks: HashMap::new(),
             mcp_sign_ins: HashMap::new(),
@@ -3176,6 +3199,7 @@ impl Workspace {
             grok_loading: false,
             acp_info: HashMap::new(),
             authenticating_agents: HashSet::new(),
+            acp_sign_ins: HashMap::new(),
             added_agents: AddedAgents::default(),
             node_setup: None,
             permission_ask: None,
@@ -5407,6 +5431,13 @@ impl Workspace {
 
     /// Models for an agent: live data for local servers, catalog otherwise.
     pub fn models_for(&self, agent: &AgentId) -> Vec<ModelInfo> {
+        // A custom endpoint's own list, then the ids typed for it.
+        if let AgentId::Direct(p) = agent
+            && trek_core::custom_endpoint::is_custom_id(p)
+        {
+            let listed = self.direct_models.get(p).cloned().unwrap_or_default();
+            return self.with_typed_models(p, listed);
+        }
         if let AgentId::Direct(p) = agent {
             if let Some(models) = self.direct_models.get(p) {
                 if !models.is_empty() {
@@ -6002,6 +6033,16 @@ impl Workspace {
         for p in self.keyed_providers() {
             let id = AgentId::Direct(p.to_string());
             if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        // An endpoint the user added is offered once there's a model to pick on it.
+        for e in &self.settings.custom_endpoints {
+            let id = AgentId::Direct(e.id.clone());
+            if !out.contains(&id)
+                && catalog::direct_provider(&e.id).is_some()
+                && !self.models_for(&id).is_empty()
+            {
                 out.push(id);
             }
         }
@@ -11568,6 +11609,9 @@ impl Workspace {
     /// for them, `paths::allow_real_agents`, does.)
     pub fn detect_agents(&mut self, cx: &mut Context<Self>) {
         if !trek_core::paths::real_agents() {
+            // Nothing of the user's own is looked for, but an endpoint on this computer is asked
+            // (`custom_endpoints::reachable`).
+            self.check_custom_endpoints(cx);
             return;
         }
         if self.detecting {
@@ -11602,6 +11646,7 @@ impl Workspace {
                         for p in this.keyed_providers() {
                             this.fetch_direct_models(p, cx);
                         }
+                        this.check_custom_endpoints(cx);
                         // Not again for the agents read since launch (`refresh_usage` at launch).
                         this.refresh_usage(cx);
                         // Opened on something that shows Devin's plan before Devin was found.
@@ -11925,6 +11970,7 @@ impl Workspace {
 
     /// Authenticate an ACP agent (e.g. Google Antigravity, Devin, Cursor). Runs the agent's
     /// `authenticate` flow (browser OAuth or token exchange), updates `acp_info`, and notifies.
+    /// One that's under way for it is stopped: its page may have been closed, which nothing says.
     pub fn authenticate_acp_agent(
         &mut self,
         key: &str,
@@ -11937,15 +11983,27 @@ impl Workspace {
         let probe_id = key.strip_prefix("acp:").unwrap_or(key).to_string();
         let p_id = probe_id.clone();
         let (tx, rx) = async_channel::bounded(1);
-        trek_core::runtime().spawn(async move {
+        let running = trek_core::runtime().spawn(async move {
             let r = trek_agents::acp_authenticate(&p_id, method_id.as_deref())
                 .await
                 .map_err(|e| format!("{e:#}"));
             let _ = tx.send(r).await;
         });
+        let before = self.acp_sign_ins.remove(key);
+        let attempt = before.as_ref().map_or(0, |(n, _)| n + 1);
+        if let Some((_, stop)) = before {
+            stop.abort();
+        }
+        self.acp_sign_ins
+            .insert(key_str.clone(), (attempt, running.abort_handle()));
         let task = cx.spawn(async move |this, cx| {
             if let Ok(r) = rx.recv().await {
                 let _ = this.update(cx, |this, cx| {
+                    // Ended just as another was started in its place: that one says how it went.
+                    if this.acp_sign_ins.get(&key_str).map(|(n, _)| *n) != Some(attempt) {
+                        return;
+                    }
+                    this.acp_sign_ins.remove(&key_str);
                     this.authenticating_agents.remove(&key_str);
                     match &r {
                         Ok(info) => {
@@ -12381,7 +12439,9 @@ impl Workspace {
     }
 
     pub fn fetch_direct_models(&mut self, provider_id: &str, cx: &mut Context<Self>) {
-        if !trek_core::paths::real_agents() || self.direct_inflight.contains(provider_id) {
+        if !(trek_core::paths::real_agents() || custom_endpoints::reachable(provider_id))
+            || self.direct_inflight.contains(provider_id)
+        {
             return;
         }
         self.direct_inflight.insert(provider_id.to_string());
@@ -13282,7 +13342,13 @@ fn start_session(
     account: Option<trek_core::accounts::Account>,
 ) -> trek_agents::SessionHandle {
     let mock = matches!(&config.agent, AgentId::Direct(p) if catalog::is_mock(p));
-    if mock || trek_core::paths::real_agents() || std::env::var_os("TREK_LIVE_AGENT").is_some() {
+    // An endpoint on this computer is no account of the user's: a stand-in server answers for it.
+    let here = matches!(&config.agent, AgentId::Direct(p) if custom_endpoints::reachable(p));
+    if mock
+        || here
+        || trek_core::paths::real_agents()
+        || std::env::var_os("TREK_LIVE_AGENT").is_some()
+    {
         return trek_agents::start_on(config, account);
     }
     let (commands, _) = async_channel::unbounded();

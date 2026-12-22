@@ -724,6 +724,8 @@ pub struct SimulatorPanel {
     gesture: Option<Gesture>,
     typed: String,
     type_flush: Option<Task<()>>,
+    /// How many keys the user has typed here.
+    keys: usize,
     scroll: Option<(Point<Pixels>, Point<Pixels>)>,
     scroll_flush: Option<Task<()>>,
     url_input: Entity<InputState>,
@@ -850,6 +852,7 @@ impl SimulatorPanel {
             gesture: None,
             typed: String::new(),
             type_flush: None,
+            keys: 0,
             scroll: None,
             scroll_flush: None,
             url_input,
@@ -1678,9 +1681,16 @@ impl SimulatorPanel {
         }
         if m.secondary() {
             if k.key == "v" {
-                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    self.queue_text(&text, cx);
-                }
+                let device = |this: &Self| this.live().map(|d| d.udid.clone());
+                let (keys, to) = (self.keys, device(self));
+                crate::clipboard::text_in(self, window, cx, move |this, text, window, cx| {
+                    // Slow to come, and the user may have gone on, here or elsewhere.
+                    let still =
+                        this.focus.is_focused(window) && this.keys == keys && device(this) == to;
+                    if let Some(text) = text.filter(|_| still) {
+                        this.queue_text(&text, cx);
+                    }
+                });
                 cx.stop_propagation();
             }
             return; // other ⌘ shortcuts stay with Trek
@@ -1688,6 +1698,7 @@ impl SimulatorPanel {
         if m.control || m.function {
             return;
         }
+        self.keys += 1;
         // HID usage codes for the keys `axe type` can't express.
         let code = match k.key.as_str() {
             "enter" => Some(40),

@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::hash::{Hash as _, Hasher as _};
 use std::io::{BufWriter, Write as _};
-use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -195,7 +194,7 @@ pub(crate) fn run_blocking(
         unhandled: Vec::new(),
     }));
 
-    let ran = std::panic::catch_unwind(AssertUnwindSafe(|| {
+    let ran = trek_caught::caught(|| {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -213,7 +212,7 @@ pub(crate) fn run_blocking(
             timers: RefCell::new(HashMap::new()),
         });
         rt.block_on(engine(&code, env, &limits, deadline, &cancel))
-    }));
+    });
     // Whatever stopped the program, nothing it started may outlive it.
     cancel.cancel();
     let (engine_error, detached) = match ran {
@@ -280,7 +279,7 @@ fn finish(
     let out = std::mem::replace(&mut st.out, Output::new(0));
     // Counts and the log path survive even a bug in putting the text together.
     let (printed, truncated_bytes, error) =
-        match std::panic::catch_unwind(AssertUnwindSafe(|| out.finish(log_path.as_deref()))) {
+        match trek_caught::caught(|| out.finish(log_path.as_deref())) {
             Ok((printed, dropped)) => (printed, dropped, error),
             Err(panic) => (String::new(), 0, error.or(Some(panic_error(panic)))),
         };
@@ -342,7 +341,21 @@ async fn engine(
     let sleep = tokio::time::sleep_until(deadline.into());
     tokio::pin!(sleep);
     let result = tokio::select! {
-        r = main => r,
+        r = main => match r {
+            Ok(r) => r,
+            // A queued job threw (the clock's interrupt inside one, no memory left), and with it
+            // ended the program that may have waited on it.
+            Err(_) if cancel.is_cancelled() || Instant::now() >= deadline => return Ok(0),
+            Err(job) => {
+                let text = ctx
+                    .async_with(async move |ctx| job.into_value(&ctx).map(|v| show(&ctx, v)))
+                    .await;
+                match text {
+                    Ok(Ok(text)) => Err(text),
+                    _ => Err("a queued job failed".into()),
+                }
+            }
+        },
         _ = &mut sleep => return Ok(0),
         _ = cancel.cancelled() => return Ok(0),
     };
@@ -350,11 +363,17 @@ async fn engine(
         // Stopped by an interrupt or a startup error, not by its own end.
         return result.map(|()| 0);
     }
-    let grace = tokio::time::sleep(DETACHED_GRACE);
+    // Code still running then is interrupted, as it is by the clock.
+    let until = deadline.min(Instant::now() + DETACHED_GRACE);
+    let stop = cancel.clone();
+    let over = move || stop.is_cancelled() || Instant::now() >= until;
+    qrt.set_interrupt_handler(Some(Box::new(over.clone())))
+        .await;
     tokio::select! {
-        _ = qrt.idle() => {}
-        _ = grace => {}
-        _ = &mut sleep => {}
+        // `idle` stops at a job that throws, and the rest go on. It doesn't wait for anything
+        // then, so the end is looked at here: jobs that all throw would never let go.
+        _ = async { while qrt.idle().await.is_err() && !over() {} } => {}
+        _ = tokio::time::sleep_until(until.into()) => {}
         _ = cancel.cancelled() => {}
     }
     let st = state.borrow();

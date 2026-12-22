@@ -2413,6 +2413,17 @@ impl Salvage {
         self.leave(&obj);
         let children: &[Node] = children.map(items).unwrap_or_default();
         let named = written.as_deref().and_then(mock_kind);
+        // A frame's device said as its value is still its device, and not words to draw.
+        let (value, device) = match value {
+            Some(name)
+                if device.is_none()
+                    && named == Some(K::Frame)
+                    && alias(MOCK_DEVICES, &name).is_some() =>
+            {
+                (None, Some(name))
+            }
+            value => (value, device),
+        };
         let shape = device
             .as_deref()
             .or(written.as_deref())
@@ -2495,6 +2506,8 @@ impl Salvage {
             if matches!(kind, K::Row | K::Column) {
                 first.extend(made.text.take());
             }
+            // Of a list of places, the one that's open. Anything else is words in the box.
+            let open = made.value.take_if(|_| kind == K::Nav);
             first.extend(made.value.take());
             if kind == K::Frame {
                 made.device = Some(match shape {
@@ -2504,10 +2517,11 @@ impl Salvage {
                     _ => MockDevice::Window,
                 });
             }
-            if depth >= MAX_MOCK_DEPTH && !(children.is_empty() && first.is_empty()) {
+            let bare = children.is_empty() && first.is_empty() && open.is_none();
+            if depth >= MAX_MOCK_DEPTH && !bare {
                 // Too deep for another box: what's in it, without it.
                 mock.flat = true;
-                for text in made.text.into_iter().chain(first) {
+                for text in made.text.into_iter().chain(first).chain(open) {
                     push(mock, leaf(K::Text, Some(text), None), out);
                 }
                 for child in children {
@@ -2530,6 +2544,18 @@ impl Salvage {
                     mock,
                     &mut inside,
                 );
+            }
+            if let Some(open) = open {
+                made.value = inside
+                    .iter()
+                    .filter(|place| place.kind == K::Text)
+                    .filter_map(|place| place.text.clone())
+                    .find(|place| *place == open || squash(place) == squash(&open));
+                if made.value.is_none() {
+                    let mut words = Vec::new();
+                    push(mock, leaf(K::Text, Some(open), None), &mut words);
+                    inside.splice(0..0, words);
+                }
             }
             made.children = inside;
             if fits {

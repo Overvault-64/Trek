@@ -15,7 +15,7 @@ impl SecretQueue {
         cx.background_spawn(async move {
             while let Ok(job) = queued.recv().await {
                 // One that panicked (the panic hook has said so) doesn't end the ones after it.
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                let _ = trek_caught::caught(job);
             }
         })
         .detach();

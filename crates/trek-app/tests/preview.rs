@@ -377,3 +377,62 @@ fn stepping_to_a_long_picture_starts_at_its_top() {
         assert_eq!(scrolled(cx), px(0.));
     });
 }
+
+/// The images on show that fill the element `id` (inside its border), each by the
+/// corners it's drawn with, in points.
+fn corners_in(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    id: impl Into<gpui_kit::ElementId>,
+) -> Vec<gpui_kit::Corners<f32>> {
+    let tile = trek.bounds(cx, id).expect("the tile");
+    trek.window(cx, |window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_polychrome_sprites()
+            .iter()
+            .filter(|s| {
+                let at = |a: gpui_kit::ScaledPixels, b: gpui_kit::Pixels| {
+                    (a.0 / scale - f32::from(b)).abs() <= 1.5
+                };
+                at(s.bounds.left(), tile.left())
+                    && at(s.bounds.top(), tile.top())
+                    && at(s.bounds.right(), tile.right())
+                    && at(s.bounds.bottom(), tile.bottom())
+            })
+            .map(|s| s.corner_radii.map(|r| r.0 / scale))
+            .collect()
+    })
+}
+
+/// A picture in a rounded tile keeps inside the tile's round corners: in the composer, and above
+/// the message it went with.
+#[test]
+fn a_pictures_corners_are_as_round_as_its_tiles() {
+    run(async |cx| {
+        let trek = open(cx);
+        let image = png(&trek, "shot.png", 160, 100);
+        attach(&trek, cx, std::slice::from_ref(&image));
+        // The picture is read off the main thread, then drawn.
+        cx.run_until_parked();
+        trek.render(cx);
+        let rounded = |found: Vec<gpui_kit::Corners<f32>>, place: &str| {
+            assert!(!found.is_empty(), "{place}: its picture is on show");
+            for c in found {
+                let all = [c.top_left, c.top_right, c.bottom_right, c.bottom_left];
+                // (Windows' controls have the smallest: 4, less the border.)
+                assert!(all.iter().all(|r| *r >= 2.5), "{place}: {all:?}");
+            }
+        };
+        rounded(corners_in(&trek, cx, ("attachment", 0usize)), "composer");
+
+        let id = trek.send(cx, "what's wrong here?");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.thread_view(cx).update(cx, |v, cx| v.scroll_to_top(cx));
+        trek.render(cx);
+        cx.run_until_parked();
+        trek.render(cx);
+        let ix = trek.item_ix(cx, &id, |i| matches!(i, Item::User { .. }));
+        rounded(corners_in(&trek, cx, ("user-img", ix * 100)), "message");
+    });
+}

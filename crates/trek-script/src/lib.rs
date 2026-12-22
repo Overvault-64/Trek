@@ -53,7 +53,7 @@ pub struct ScriptLimits {
     pub max_result_bytes: usize,
     /// Tool calls in flight at once; 0 is taken as 1.
     pub max_concurrency: usize,
-    /// QuickJS heap; past it the program gets an out-of-memory error.
+    /// QuickJS heap; past it the program ends with an out-of-memory error.
     pub max_memory_bytes: usize,
     /// Where the run's JSONL log goes (one file per run, the directory is created). `None` keeps
     /// no log.
@@ -176,9 +176,9 @@ pub async fn run_script(
         .stack_size(sandbox::STACK_BYTES)
         .spawn(move || {
             // `run_blocking` catches its own panics; this is the last line, for one in between.
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let r = trek_caught::caught(|| {
                 sandbox::run_blocking(code, host, limits, spawner, cancel, started)
-            }));
+            });
             let _ = tx.send(r.unwrap_or_else(|p| ScriptResult::failed(sandbox::panic_error(p))));
         });
     if let Err(e) = spawned {

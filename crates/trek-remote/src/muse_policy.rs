@@ -616,6 +616,8 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
             } = req;
             thread(Never, thread_id)
         }
+        // Whose account the computer's agents run on is the person's to say.
+        HostRequest::AgentSignIn { agent: _, reply: _ } => trek(Never),
     }
 }
 
