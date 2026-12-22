@@ -148,7 +148,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Box(Modifier.size(110.dp).background(Brush.radialGradient(listOf(Color(0xFFFF7A3D).copy(alpha = 0.45f), Color(0xFFFF7A3D).copy(alpha = 0f)))))
-                    Image(painterResource(R.drawable.trek_mark), null, Modifier.size(50.dp))
+                    Image(painterResource(trekMark()), null, Modifier.size(50.dp))
                 }
                 Text(
                     "What are we building?", style = TrekType.inter(28f, FontWeight.SemiBold).copy(letterSpacing = (-0.5).sp),
