@@ -1355,7 +1355,7 @@ fn dictation_writes_the_projects_names() {
         trek.render(cx);
         assert_eq!(
             trek.composer_text(cx),
-            "About `ensure_permission`: the ensure_permission function is slow."
+            "About `ensure_permission`: The ensure_permission function is slow."
         );
     });
 }
@@ -1578,7 +1578,7 @@ fn a_take_waiting_for_its_speech_model_shows_the_download() {
         assert!(!trek.visible(cx, "voice-preparing"));
         dictation.hear(Heard::Partial("make it so".into()));
         trek.render(cx);
-        assert_eq!(voice_preview(&trek, cx).0, "Note: make it so");
+        assert_eq!(voice_preview(&trek, cx).0, "Note: Make it so");
         assert_eq!(dictation.abandoned(), 1, "nothing more was given up");
     });
 }

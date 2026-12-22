@@ -426,9 +426,10 @@ const SMALL: &[&str] = &[
 pub fn fitted(value: &str, cursor: usize, text: &str) -> String {
     let cursor = cursor.min(value.len());
     let before = value[..cursor].trim_end_matches(' ');
-    let inside = before.chars().next_back().is_some_and(|c| {
-        c.is_alphanumeric() || matches!(c, ',' | ';' | ':' | '(' | '`' | '"' | '\'')
-    });
+    let inside = before
+        .chars()
+        .next_back()
+        .is_some_and(|c| c.is_alphanumeric() || matches!(c, ',' | ';' | '(' | '`' | '"' | '\''));
     let goes_on = value[cursor..]
         .trim_start_matches(' ')
         .starts_with(char::is_lowercase);

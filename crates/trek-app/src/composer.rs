@@ -2550,7 +2550,20 @@ impl Composer {
             names.add(Kind::Package, folder);
         }
         let mut found: Vec<&String> = files.iter().filter(|f| is_file(f)).collect();
-        found.sort_by_key(|f| f.matches('/').count());
+        // Pictures, fonts and other people's code last, however near the top they're kept.
+        let seldom_said = |f: &str| {
+            let ext = f.rsplit('.').next().unwrap_or_default();
+            matches!(
+                ext,
+                "svg" | "png" | "webp" | "jpg" | "jpeg" | "gif" | "ico" | "ttf" | "woff" | "woff2"
+            ) || f.split('/').any(|d| {
+                matches!(
+                    d,
+                    "vendor" | "node_modules" | "third_party" | "dist" | "build"
+                )
+            })
+        };
+        found.sort_by_cached_key(|f| (seldom_said(f), f.matches('/').count()));
         for file in found.into_iter().take(voice::FILES) {
             names.add(Kind::File, file.rsplit('/').next().unwrap_or(file));
         }
@@ -2663,7 +2676,16 @@ impl Composer {
                         dictate::Heard::Failed(e) => voice::Event::Failed(e),
                     };
                     if this
-                        .update_in(cx, |c, window, cx| c.voice_step(event, window, cx))
+                        .update_in(cx, |c, window, cx| {
+                            c.voice_step(event, window, cx);
+                            // Words are coming, as when typing: the agent's process starts now
+                            // rather than with the message.
+                            let said = &c.voice.interim;
+                            if said.len() >= 2 && !said.starts_with('/') && c.editing.is_none() {
+                                let scope = c.scope.clone();
+                                c.workspace.update(cx, |ws, cx| ws.warm_up_in(&scope, cx));
+                            }
+                        })
                         .is_err()
                     {
                         break;
@@ -2725,6 +2747,7 @@ impl Composer {
     pub fn dictate_demo(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (heard, results) = async_channel::unbounded();
         let text = text.trim();
+        pickers::ensure_file_index(self, cx);
         if !text.is_empty() {
             let _ = heard.try_send(dictate::Heard::Partial(text.into()));
         }

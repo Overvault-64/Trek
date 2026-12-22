@@ -1021,6 +1021,14 @@ fn taken_back(old: &[Tok], new: &[Tok], names: &Names, answers: bool) -> Option<
         let fits = k == 1 || said[0] == tail[tail.len() - k];
         return (plain_thing && fits).then_some((x.len() - k, 2));
     }
+    // "rename the preview function, no wait, the waveform function": one of a thing for another
+    // of it.
+    const WHICH: &[&str] = &["the", "a", "an", "this", "that", "my", "our", "your"];
+    if !answers && is(first, WHICH) {
+        let (n, m) = (y.len(), tail.len());
+        let same_thing = (3..=5).contains(&n) && m.abs_diff(n) <= 1 && m > 1 && y[n - 1] == *last;
+        return same_thing.then_some((j, 0));
+    }
     if is(first, UNFINISHED) || is(first, PREPOSITIONS) {
         // "to the left, sorry, to the right": as long as each other, near enough.
         let close = y.len() <= tail.len() + 1 && tail.len() <= y.len() + 1 && y.len() >= 2;
@@ -1361,6 +1369,10 @@ mod tests {
                 "Move it to the right.",
             ),
             ("Use Opus, | no, Haiku.", "Use Haiku."),
+            (
+                "Rename the preview function, | no wait, the waveform function.",
+                "Rename the waveform function.",
+            ),
         ]);
     }
 
@@ -1374,6 +1386,8 @@ mod tests {
             "Open the settings page. | Sorry, the settings page is broken.",
             "Make the header stick to the top, | no wait, make it blue.",
             "There are no tests, | sorry, I looked twice.",
+            "Open the settings page, | no wait, the build is still running.",
+            "Did you check the first test? | No, the second test.",
             "It says no, and I mean no.",
         ] {
             let said = heard(raw);

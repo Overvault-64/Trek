@@ -371,7 +371,7 @@ under load). Starting the process when the user begins to type (`Workspace::warm
 once two characters are typed, except in a slash command or an edit) takes it out of the wait for anyone who types
 for as long as the process takes to start, 0.5 to 1.2 s here, before sending (a test,
 `typing_keeps_a_session_and_starts_one_that_went` in `crates/trek-app/tests/lifecycle.rs`, holds that). A message that
-arrives with no typing before it (a pasted one, dictation, a bot's) still pays it. Memory at rest is what the idle stop
+arrives with no typing before it (a pasted one, a bot's) still pays it; the first dictated words count as typing. Memory at rest is what the idle stop
 is for, so a process is not kept for a thread that has only been looked at.
 
 An earlier benchmark with real Claude Code saw a median 6.6 s to the first token after a reopen against 3.1 s for a live
