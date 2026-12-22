@@ -501,9 +501,9 @@ impl BotsView {
         // nudge on the schedule. Any role's is shown, so it can be changed or cleared.
         let before = self.hiring.as_ref().and_then(|h| h.role);
         let is_partner = |r: &Job| r.key == trek_core::bots::partner::KEY;
-        if !role.schedule.is_empty()
-            || before.is_some_and(|r| is_partner(r) || !r.schedule.is_empty())
-        {
+        let anew = !role.schedule.is_empty()
+            || before.is_some_and(|r| is_partner(r) || !r.schedule.is_empty());
+        if anew {
             f.schedule.set(role.schedule, window, cx);
             f.routine.set(role.routine, window, cx);
         }
@@ -525,7 +525,8 @@ impl BotsView {
             }
             h.error = error;
             h.folder = partner.and_then(Result::ok).map(|t| t.folder);
-            h.schedule = h.folder.is_some() || !role.schedule.is_empty();
+            // One the owner typed stays, and stays in sight.
+            h.schedule = h.folder.is_some() || !role.schedule.is_empty() || (h.schedule && !anew);
             h.access = Access::safe();
             if role.uses == Uses::Career {
                 for s in [trek_core::desk::CV, trek_core::desk::JOBS] {
