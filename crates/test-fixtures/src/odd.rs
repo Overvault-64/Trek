@@ -312,6 +312,19 @@ impl Odd {
                 _ => {}
             }
         }
+        // Half of them of the same kind, so that a strict reader takes the rest of it.
+        if self.below(2) == 0 {
+            match value {
+                Value::String(_) => *value = json!(self.text(&[ANSWER], &[])),
+                Value::Bool(on) => *on = !*on,
+                Value::Number(_) => {
+                    let odd = [0, 1, 7, 1000, u32::MAX as u64, i64::MAX as u64];
+                    *value = json!(odd[self.below(6)]);
+                }
+                _ => {}
+            }
+            return;
+        }
         *value = match self.below(14) {
             0 => Value::Null,
             1 => json!(self.below(2) == 0),
