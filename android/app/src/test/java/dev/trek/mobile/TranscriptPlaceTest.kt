@@ -264,11 +264,11 @@ class TranscriptPlaceTest {
     @Test fun nearestPrefersTheReadersOwnRowThenTheClosest() {
         val before = listOf("a", "b", "c", "d", "e")
         val rows = listOf(TranscriptRow("A", listOf("a")), TranscriptRow("E", listOf("e")))
-        assertEquals("A", TranscriptPlace.nearest("a", before, rows)?.key)
-        assertEquals("A", TranscriptPlace.nearest("b", before, rows)?.key)
-        assertEquals("E", TranscriptPlace.nearest("d", before, rows)?.key)
+        assertEquals("A", TranscriptPlace.nearest("a", null, 0, before, rows)?.key)
+        assertEquals("A", TranscriptPlace.nearest("b", null, 0, before, rows)?.key)
+        assertEquals("E", TranscriptPlace.nearest("d", null, 0, before, rows)?.key)
         // Equally near both ways: the earlier side.
-        assertEquals("B", TranscriptPlace.nearest("c", before, listOf(TranscriptRow("B", listOf("b")), TranscriptRow("D", listOf("d"))))?.key)
-        assertEquals("A", TranscriptPlace.nearest("zz", before, rows)?.key)
+        assertEquals("B", TranscriptPlace.nearest("c", null, 0, before, listOf(TranscriptRow("B", listOf("b")), TranscriptRow("D", listOf("d"))))?.key)
+        assertEquals("A", TranscriptPlace.nearest("zz", null, 0, before, rows)?.key)
     }
 }

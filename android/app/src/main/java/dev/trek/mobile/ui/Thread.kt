@@ -19,6 +19,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import dev.trek.mobile.model.ThreadStore
 import dev.trek.mobile.model.ComposerRules
 import dev.trek.mobile.proto.Uploads
 import androidx.compose.runtime.CompositionLocalProvider
@@ -176,8 +177,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val rows = remember(blocks) {
         blocks.map { b ->
             when (b) {
-                is Block.One -> TranscriptRow(b.id, listOf(b.item.id))
-                is Block.Steps -> TranscriptRow(b.id, b.items.map { it.id })
+                is Block.One -> TranscriptRow(b.id, listOf(ThreadStore.mark(b.item)))
+                is Block.Steps -> TranscriptRow(b.id, b.items.map(ThreadStore::mark))
             }
         }
     }
