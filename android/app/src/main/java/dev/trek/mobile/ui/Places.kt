@@ -49,6 +49,7 @@ import dev.trek.mobile.ui.settings.AppearancePage
 import dev.trek.mobile.ui.settings.ComputerSettingsPage
 import dev.trek.mobile.ui.settings.FeedbackPage
 import dev.trek.mobile.ui.settings.HandHoldingPage
+import dev.trek.mobile.ui.settings.MachinePage
 import dev.trek.mobile.ui.settings.RulesPage
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
@@ -85,6 +86,8 @@ object Places {
     const val GROUP_SET_UP = "group-set-up"
     /** Settings › Appearance. */
     const val APPEARANCE = "appearance"
+    /** One machine: its agents, how it's reached, Unpair. */
+    const val MACHINE = "machine"
     /** A computer's own settings this phone may change, its hand-holding levels and its permission rules. */
     const val COMPUTER = "computer-settings"
     const val HAND_HOLDING = "hand-holding"
@@ -120,6 +123,7 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
         Places.CATALOG_GROUP -> CatalogGroupPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
         Places.GROUP_SET_UP -> GroupSetUpPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
         Places.APPEARANCE -> AppearancePage(model, nav)
+        Places.MACHINE -> MachinePage(model, nav, host.orEmpty())
         Places.COMPUTER -> ComputerSettingsPage(model, nav, host.orEmpty())
         Places.HAND_HOLDING -> HandHoldingPage(model, nav, host.orEmpty())
         Places.RULES -> RulesPage(model, nav, host.orEmpty())

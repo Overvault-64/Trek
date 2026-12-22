@@ -30,11 +30,11 @@ class ComposerTest {
     }
 
     @Test fun aModeGoesOnlyWhileATurnRunsAndFollowsTheComputerUntilPicked() {
-        assertNull(ComposerRules.mode(working = false, picked = "queue", computer = "queue"))
-        assertEquals("steer", ComposerRules.mode(working = true, picked = null, computer = null))
-        assertEquals("steer", ComposerRules.mode(working = true, picked = null, computer = "steer"))
-        assertEquals("queue", ComposerRules.mode(working = true, picked = null, computer = "queue"))
-        assertEquals("steer", ComposerRules.mode(working = true, picked = "steer", computer = "queue"))
+        assertNull(ComposerRules.mode(working = false, picked = "queue", setting = "queue"))
+        assertEquals("steer", ComposerRules.mode(working = true, picked = null, setting = null))
+        assertEquals("steer", ComposerRules.mode(working = true, picked = null, setting = "steer"))
+        assertEquals("queue", ComposerRules.mode(working = true, picked = null, setting = "queue"))
+        assertEquals("steer", ComposerRules.mode(working = true, picked = "steer", setting = "queue"))
     }
 
     @Test fun newThreadsStartFromTheComputersDefaultsWhileTheyHold() {

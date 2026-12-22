@@ -15,12 +15,12 @@ object ComposerRules {
 
     /**
      * The `mode` a message is sent with: only while a turn runs (an idle thread just starts one),
-     * the one picked here, else the computer's own follow-up setting, else steer.
+     * the one picked here, else this phone's own setting, else steer.
      */
-    fun mode(working: Boolean, picked: String?, computer: String?): String? = when {
+    fun mode(working: Boolean, picked: String?, setting: String?): String? = when {
         !working -> null
         picked != null -> picked
-        computer == "queue" -> "queue"
+        setting == "queue" -> "queue"
         else -> "steer"
     }
 

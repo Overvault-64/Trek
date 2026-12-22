@@ -142,6 +142,12 @@ fun IntegrationLogo(model: AppModel, hostId: String, hash: String?, entry: Strin
     ) { if (icon != null) Picture(icon, Modifier, grey) else Initial(name, size, 0.45f) }
 }
 
+/**
+ * Where the line under a row with a logo starts: at the words, or, while the tile has only a letter
+ * on it, at that letter, which is then the row's first text.
+ */
+fun afterLogo(hash: String?, words: Dp, letter: Dp = 25.5.dp): Dp = if (hash == null) letter else words
+
 /** A bot's picture, round: one of Trek's characters or the picture it was given; its first letter while there's none. */
 @Composable
 fun BotAvatar(model: AppModel, hostId: String, hash: String?, bot: String? = null, pal: Int? = null, name: String = "", size: Dp = 34.dp, modifier: Modifier = Modifier) {
@@ -225,7 +231,7 @@ fun GlassWord(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
     val source = remember { MutableInteractionSource() }
     Box(
         modifier.pressable(source).glass(CircleShape, onCard = true)
-            .clickable(source, null, role = Role.Button, onClick = onClick).semantics { if (on) selected = true }.padding(horizontal = 14.dp, vertical = 8.dp),
+            .clickable(source, null, role = Role.Button, onClick = onClick).semantics { if (on) selected = true }.padding(horizontal = 13.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, style = style, color = c.text, maxLines = 1) }
 }

@@ -68,7 +68,8 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("list", Tab.Threads, emptyList()),
             Triple("basecamp", Tab.Basecamp, emptyList()),
             Triple("notes", Tab.Notes, emptyList()),
-            Triple("settings", Tab.Settings, emptyList()),
+            settingsTab("settings-top"), settingsTab("settings-2"), settingsTab("settings-3"), settingsTab("settings-end"),
+            settingsTab("machine-top", place(Places.MACHINE, DemoHost.ID)), settingsTab("machine-end", place(Places.MACHINE, DemoHost.ID)),
             Triple("search", Tab.Search, emptyList()),
             Triple("newthread", Tab.Threads, listOf(Screen.NewThread)),
             Triple("note", Tab.Notes, listOf(Screen.Note(DemoHost.ID, "n-1"))),
@@ -135,6 +136,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple(name, Tab.Settings, listOf(place(Places.COMPUTER, DemoHost.ID)) + pages)
         private fun phone(name: String, vararg pages: Screen.Place) =
             Triple(name, Tab.Settings, listOf(place(Places.PHONE_MODELS)) + pages)
+        private fun settingsTab(name: String, vararg pages: Screen) = Triple(name, Tab.Settings, pages.toList())
         private fun appearance(name: String) = Triple(name, Tab.Settings, listOf(place(Places.APPEARANCE)))
         private val addBot get() = place(Places.ADD_BOT, DemoHost.ID)
         private fun bot(id: String) = place(Places.BOT, DemoHost.ID, id)
@@ -144,6 +146,10 @@ class ScreenShots(private val name: String, private val mode: String) {
         /** What's done on a screen once it's up, before its picture: by name, for those that need it. */
         private val acts: Map<String, ComposeContentTestRule.() -> Unit> = mapOf(
             "bots-list-end" to { end() },
+            "settings-2" to { onNodeWithTag("form-list").performScrollToKey("integrations-top") },
+            "settings-3" to { onNodeWithTag("form-list").performScrollToKey("approvals-top") },
+            "settings-end" to { end() },
+            "machine-end" to { end() },
             "appearance-2" to { onNodeWithTag("form-list").performScrollToKey("icon-top") },
             "appearance-3" to { onNodeWithTag("form-list").performScrollToKey("art-classic-top") },
             "appearance-end" to { onNodeWithTag("form-list").performScrollToKey("motion-top") },

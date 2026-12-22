@@ -2,283 +2,376 @@ package dev.trek.mobile.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.trek.mobile.model.SharingConsent
 import dev.trek.mobile.BuildConfig
 import dev.trek.mobile.R
-import dev.trek.mobile.demo.DemoHost
+import dev.trek.mobile.model.AppIconChoice
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppearanceWords
 import dev.trek.mobile.model.HostUi
+import dev.trek.mobile.model.LinkState
+import dev.trek.mobile.model.MachineNames
+import dev.trek.mobile.model.ModelNaming
+import dev.trek.mobile.model.SettingsGlance
+import dev.trek.mobile.model.SharingConsent
+import dev.trek.mobile.model.ThreadGroups
+import dev.trek.mobile.model.ThreadSections
 import dev.trek.mobile.model.UiState
-import dev.trek.mobile.net.ConnectionState
+import dev.trek.mobile.model.glance
+import dev.trek.mobile.model.isDemo
+import dev.trek.mobile.model.link
+import dev.trek.mobile.model.waitingWords
+import dev.trek.mobile.phone.ThisDevice
+import dev.trek.mobile.proto.AgentOption
+import dev.trek.mobile.proto.PROTOCOL
+import dev.trek.mobile.proto.SendMode
+import dev.trek.mobile.ui.form.AfterTile
+import dev.trek.mobile.ui.form.Chevron
+import dev.trek.mobile.ui.form.FormPage
+import dev.trek.mobile.ui.form.FormScope
+import dev.trek.mobile.ui.form.RowBody
+import dev.trek.mobile.ui.form.RowInsets
+import dev.trek.mobile.ui.form.RowsScope
+import dev.trek.mobile.ui.form.SettingsLabel
+import dev.trek.mobile.ui.form.label
+import dev.trek.mobile.ui.form.link
+import dev.trek.mobile.ui.form.openUrl
+import dev.trek.mobile.ui.form.picker
+import dev.trek.mobile.ui.form.sectionName
+import dev.trek.mobile.ui.integrations.IntegrationKind
+import dev.trek.mobile.ui.integrations.integrationRows
+import dev.trek.mobile.ui.integrations.serves
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 
 /**
- * Settings, grouped as Trek on iPhone groups them: who this phone is paired with, how to add a
- * computer, and what the app is.
+ * The Settings tab, the iPhone's `SettingsView`. At the top, what this phone is connected to and
+ * how; then the machines, how threads and the composer behave, approvals and security, this phone,
+ * privacy and feedback, and about the app. Settings that live on a machine are on its own page.
  */
 @Composable
-fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () -> Unit, nav: Nav? = null) {
-    val c = Trek.colors
-    var unpairing by remember { mutableStateOf<HostUi?>(null) }
-    val list = rememberLazyListState()
-    val density = LocalDensity.current
-    val under by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
-    val smallTitle by remember {
-        derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > with(density) { 36.dp.toPx() } }
-    }
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    Box(Modifier.fillMaxSize().background(c.sidebar)) {
-        LazyColumn(
-            Modifier.fillMaxSize().testTag("settings-list"),
-            state = list,
-            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 32.dp),
+fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, nav: Nav) {
+    val set by model.looks.appearance.collectAsStateWithLifecycle()
+    val consent by model.sharing.consent.collectAsStateWithLifecycle()
+    val followUp by model.followUp.collectAsStateWithLifecycle()
+    val look = Trek.drawn.look.name
+    val listed = remember(ui.threads) { ThreadSections.listed(ui.threads) }
+    val working = remember(listed) { ThreadGroups.workingCount(listed) }
+    val waiting = remember(listed) { ThreadGroups.waitingOnYou(listed).size }
+    val computers = ui.computers
+
+    FormPage("Settings", large = true) {
+        section(key = "header") {
+            raw("header") { Header(ui, set.icon, SettingsGlance.activity(working, waiting), onPair = model::endDemo) }
+        }
+        section(
+            if (ui.hosts.size > 1) "Machines" else "Machine",
+            if (ui.hosts.isEmpty()) null
+            else "Every machine stays connected at once; their threads share one list. Tap one for its agents, its connection and its own settings.",
+            key = "machines",
         ) {
-            item("title") { LargeTitle("Settings") }
-            item("header") { Header(ui) }
-            item("computers") {
-                GroupSection("Computers") {
-                    if (ui.computers.isEmpty()) {
-                        Text("No computer paired yet.", style = TrekType.subheadline, color = c.muted, modifier = Modifier.padding(16.dp))
-                    }
-                    ui.computers.forEachIndexed { i, h ->
-                        if (i > 0) Hairline(start = 0.dp)
-                        // The old pairing stays until a new one for the same computer replaces it.
-                        if (h.hostId == DemoHost.ID) DemoMachine(h, onLeave = model::endDemo)
-                        else Machine(h, onUnpair = { unpairing = h }, onPairAgain = { if (nav != null) nav.push(Screen.ScanAgain(h.name)) else onScan() }, onRetry = { model.retry(h.hostId) })
-                        // Its own settings, until a computer has its page here.
-                        if (nav != null && (h.hostId == DemoHost.ID || h.state is ConnectionState.Connected)) {
-                            Hairline()
-                            IconRow(R.drawable.ic_slider_horizontal_3, "Trek settings", onClick = { nav.push(place(Places.COMPUTER, h.hostId)) }, tag = "computer-settings-${h.hostId}")
-                        }
-                    }
-                    ui.hosts.firstOrNull { it.isPhone }?.let { h ->
-                        Hairline(start = 0.dp)
-                        val agents = ui.agents[h.hostId].orEmpty()
-                        IconRow(
-                            R.drawable.lucide_smartphone, h.name,
-                            "Models that run without a computer\n" + if (agents.isEmpty()) "No model set up yet" else agents.joinToString(", ") { it.name },
-                            onClick = { nav?.place(Places.PHONE_MODELS) }, tag = "this-phone",
-                        )
-                    }
-                }
+            ui.hosts.forEach { h ->
+                machine(h, ui) { if (h.isPhone) nav.place(Places.PHONE_MODELS) else nav.push(place(Places.MACHINE, h.hostId)) }
             }
-            item("add") {
-                GroupSection("Add a computer") {
-                    IconRow(R.drawable.lucide_scan_qr_code, "Scan pairing code", "Open Trek on your computer to show one", onClick = onScan, tag = "add-scan")
-                    Hairline()
-                    IconRow(R.drawable.lucide_keyboard, "Enter address and code", "When the camera can't be used", onClick = onType, tag = "add-type")
-                }
+            tile("Add a machine…", R.drawable.ic_plus, tag = "add-machine", onClick = onScan)
+            if (!ui.demo && computers.isEmpty()) {
+                tile("Explore the demo", R.drawable.ic_play_circle, "A sample Mac with threads at work", tag = "explore-demo", onClick = model::startDemo)
             }
-            if (nav != null) item("integrations") {
-                GroupSection(
-                    "Bots and connections",
-                    footer = "Bots that work for you from other apps, and the services your agents can use. They run on the machine; what you type for a key is kept only there.",
-                ) {
-                    for ((i, p) in listOf(PlaceKind.Bots, PlaceKind.Connections).withIndex()) {
-                        if (i > 0) Hairline()
-                        IconRow(p.icon, p.title, p.summary, onClick = { nav.place(p.route) }, tag = "place-${p.route}")
-                    }
-                }
+        }
+        section(
+            "Bots and connections",
+            "Bots that work for you from other apps, and the services your agents can use. They run on the machine; what you type for a key is kept only there.",
+            key = "integrations",
+        ) {
+            val serving = computers.filter { h -> IntegrationKind.entries.any { h.serves(it.feature) } }
+            // No computer serves them (none paired, or its Trek is older): their pages say how to get them.
+            if (serving.isEmpty()) IntegrationKind.entries.forEach { k ->
+                link(k.title, k.summary, k.icon, key = k.page, tag = "place-${k.page}") { nav.place(k.page) }
             }
-            if (nav != null) item("phone") {
-                val set by model.looks.appearance.collectAsStateWithLifecycle()
-                GroupSection("This phone", footer = "Kept on this phone only. Your threads and notes stay on your machines.") {
-                    IconRow(
-                        R.drawable.lucide_contrast, "Appearance", AppearanceWords.summary(set), onClick = { nav.place(Places.APPEARANCE) }, tag = "place-appearance",
-                        trailing = { Text(Trek.drawn.look.name, style = TrekType.body, color = c.muted) },
-                    )
-                }
-            }
-            if (nav != null) item("feedback") {
-                GroupSection("Privacy and feedback") {
-                    IconRow(R.drawable.ic_bubble_left, "Send feedback…", "A bug, an idea or anything else, to Trek's developer", onClick = { nav.place(Places.FEEDBACK) }, tag = "place-feedback")
-                    Hairline()
-                    val consent by model.sharing.consent.collectAsStateWithLifecycle()
-                    val stands = consent?.takeIf { it.stands }
-                    IconRow(R.drawable.ic_paperplane, "Messages to AI agents", stands?.line() ?: SharingConsent.ASKS, tag = "sharing-line")
-                    if (stands != null) {
-                        Hairline()
-                        IconRow(
-                            R.drawable.ic_arrow_uturn_backward, "Withdraw permission", "Nothing more is sent until you allow it again", tint = c.failed,
-                            onClick = { model.sharing.withdraw(); model.notice("Trek will ask before your next message") }, tag = "sharing-withdraw",
-                        )
-                    }
-                }
-            }
-            item("about") {
-                GroupSection("About") {
-                    IconRow(R.drawable.lucide_smartphone, "Trek for Android", "Version ${BuildConfig.VERSION_NAME}")
-                    Hairline()
-                    IconRow(R.drawable.lucide_file_text, "Licences", "Inter and JetBrains Mono: SIL Open Font License. Lucide icons: ISC License.")
+            serving.forEach { h -> integrationRows(h, onMachine = serving.size > 1, open = nav::push) }
+        }
+        section(
+            "Threads",
+            "Steer adds your message to the running turn at its next step; Queue holds it until the turn ends. You can switch per message from the composer.",
+            key = "threads",
+        ) {
+            picker("While an agent works", SendMode.entries.map { it to it.label }, followUp, icon = R.drawable.ic_paperplane, key = "follow-up", tag = "follow-up", onPick = model::setFollowUp)
+            computers.firstOrNull { it.hostId == model.mainComputer() }?.let { h ->
+                val agents = ui.agents[h.hostId].orEmpty()
+                valueLink("New threads", newThreads(h, agents, several = ui.hosts.size > 1), R.drawable.ic_square_and_pencil, defaultModel(h, agents).orEmpty(), "new-threads") {
+                    nav.push(place(Places.COMPUTER, h.hostId))
                 }
             }
         }
-        TopGround(under = under, title = "Settings", showTitle = smallTitle)
-    }
-    unpairing?.let { h ->
-        AlertDialog(
-            onDismissRequest = { unpairing = null },
-            containerColor = c.raised,
-            title = { Text("Unpair ${h.name}?", style = TrekType.headline, color = c.text) },
-            text = { Text("This phone forgets it. To use it again, pair with a new code.", style = TrekType.subheadline, color = c.muted) },
-            confirmButton = {
-                TextButton(onClick = { model.unpair(h.hostId); unpairing = null }, modifier = Modifier.testTag("confirm-unpair")) {
-                    Text("Unpair", style = TrekType.headline, color = c.failed)
-                }
-            },
-            dismissButton = { TextButton(onClick = { unpairing = null }) { Text("Cancel", style = TrekType.body, color = c.text) } },
-        )
+        // About computers' approvals and connections: there with one paired (or the demo).
+        if (computers.isNotEmpty()) approvals(ui)
+        section("This ${ThisDevice.NOUN}", "Kept on this ${ThisDevice.NOUN} only. Your threads and notes stay on your machines.", key = "phone") {
+            valueLink("Appearance", AppearanceWords.summary(set), R.drawable.ic_circle_lefthalf_filled, look, "place-appearance") { nav.place(Places.APPEARANCE) }
+        }
+        privacy(consent, open = nav::place) { model.sharing.withdraw(); model.notice("Trek will ask before your next message", isError = false) }
+        about()
     }
 }
 
-/** The app, and in a line how it's connected. */
+// Machines
+
+/** A machine's row: its mark, its name, whether it's connected, and what it runs. */
+private fun RowsScope.machine(h: HostUi, ui: UiState, onClick: () -> Unit) =
+    row("machine-${h.hostId}", 72.dp, onClick, tag = "machine-${h.hostId}", closesAtText = true) {
+        val c = Trek.colors
+        val agents = ui.agents[h.hostId].orEmpty()
+        val ink = if (h.isPhone) c.text.copy(alpha = 0.85f) else h.kind.tint()
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)).background(ink.copy(alpha = ink.alpha * 0.12f)), contentAlignment = Alignment.Center) {
+            HostMark(h, 20.dp)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(h.name, style = TrekType.headline, color = c.label)
+            StatusLine(h, if (h.isPhone) "Models that run without a computer" else h.words)
+            val runs = if (h.isPhone) agents.joinToString(" · ") { it.name }.ifEmpty { "No model set up yet" }
+            else SettingsGlance.runs(h.version, agents.size, ui.projects[h.hostId].orEmpty().size)
+            runs?.let { Text(it, style = TrekType.footnote, color = c.muted) }
+        }
+        Chevron()
+    }
+
+/** What it is, as a mark: a computer's kind, or this phone. */
 @Composable
-private fun Header(ui: UiState) {
+internal fun HostMark(h: HostUi, size: Dp) =
+    if (h.isPhone) Icon(painterResource(R.drawable.ic_iphone), null, Modifier.size(sym(size.value * 0.9f)), tint = Trek.colors.text.copy(alpha = 0.85f))
+    else MachineMark(h.kind, size)
+
+/** "Demo · sample data", or how the connection stands. */
+internal val HostUi.words: String get() = if (isDemo) "Demo · sample data" else stateWords()
+
+/** A connection as a colour: green when it's up, amber on the way, red when it can't be used; the demo's in indigo. */
+@Composable
+internal fun HostUi.statusColor(): Color = with(Trek.colors) {
+    if (isDemo) plan else when (this@statusColor.link) {
+        LinkState.CONNECTED -> done
+        LinkState.CONNECTING -> caution
+        else -> failed
+    }
+}
+
+/** A dot in the connection's colour, and its words. */
+@Composable
+internal fun StatusLine(h: HostUi, words: String) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Box(Modifier.padding(top = 6.5.dp).size(7.dp).background(h.statusColor(), CircleShape))
+    Text(words, style = TrekType.subheadline, color = Trek.colors.muted)
+}
+
+// The header
+
+/** The app's icon, what this phone is connected to and how safely, and a chip for each machine with the way it's reached. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Header(ui: UiState, icon: AppIconChoice, activity: String, onPair: () -> Unit) {
     val c = Trek.colors
-    val connected = ui.computers.count { it.state is ConnectionState.Connected }
+    val machines = ui.computers
+    val glances = machines.map { it.glance }
+    // No computer paired: this phone is the only machine.
+    val onlyPhone = !ui.demo && machines.isEmpty()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 21.dp).testTag("settings-header"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Image(painterResource(icon.picture), null, Modifier.size(58.dp).clip(RoundedCornerShape(13.5.dp)))
+            Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(if (onlyPhone) "Trek on this ${ThisDevice.NOUN}" else SettingsGlance.headline(glances, ui.demo), style = TrekType.title3, color = c.text)
+                val plain = SettingsGlance.unencrypted(glances)
+                when {
+                    ui.demo -> SmallLine(R.drawable.ic_play_circle_fill, "Sample threads, on this ${ThisDevice.NOUN}", c.plan)
+                    onlyPhone -> SmallLine(R.drawable.ic_iphone, "Threads run here; add a computer for coding agents", c.muted)
+                    plain == 0 -> SmallLine(R.drawable.ic_lock_fill, "Encrypted and pinned", c.done)
+                    else -> SmallLine(R.drawable.ic_lock_open_fill, if (glances.size == 1) "Unencrypted connection" else "$plain of ${glances.size} unencrypted", c.caution)
+                }
+                Text(activity, style = TrekType.subheadline, color = c.muted)
+            }
+        }
+        if (machines.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            machines.forEach { MachineChip(it) }
+        }
+        if (ui.demo) {
+            val source = remember { MutableInteractionSource() }
+            Box(
+                Modifier.fillMaxWidth().height(50.dp).pressable(source).clip(CircleShape).background(c.text.copy(alpha = 0.055f))
+                    .border(0.5.dp, c.glassRim, CircleShape).clickable(source, null, role = Role.Button, onClick = onPair).testTag("leave-demo"),
+                contentAlignment = Alignment.Center,
+            ) { Text("Pair with a Mac", style = TrekType.body, color = c.text) }
+        }
+    }
+}
+
+val AppIconChoice.picture: Int
+    get() = when (this) {
+        AppIconChoice.NIGHT -> R.drawable.icon_night
+        AppIconChoice.PAPER -> R.drawable.icon_paper
+        AppIconChoice.GLASS -> R.drawable.icon_glass
+    }
+
+/** A small symbol close to its words, both in one colour. */
+@Composable
+internal fun SmallLine(icon: Int, words: String, color: Color, body: Boolean = false) =
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Icon(painterResource(icon), null, tint = color, modifier = Modifier.size(sym(if (body) 13f else 12f)))
+        Text(words, style = TrekType.inter(if (body) 17f else 15f, FontWeight.Medium), color = color)
+    }
+
+/** A machine in the header: its mark, its name without the owner's, the way it's reached, and a dot in its connection's colour. */
+@Composable
+private fun MachineChip(h: HostUi) {
+    val c = Trek.colors
     Row(
-        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.raised).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        Modifier.clip(CircleShape).background(c.text.copy(alpha = 0.06f)).semantics(mergeDescendants = true) {}
+            .padding(start = 9.dp, end = 11.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            // The app icon: the light-post mark on its dark tile, in both modes.
-            Modifier.size(58.dp).clip(RoundedCornerShape(13.5.dp)).background(Color(0xFF171B24)),
-            contentAlignment = Alignment.Center,
-        ) { Image(painterResource(R.drawable.trek_mark_on_dark), null, Modifier.size(38.dp)) }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Trek", style = TrekType.title3, color = c.text)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatusDot(if (connected > 0) StatusKind.DoneUnseen else StatusKind.Idle)
-                Text(
-                    when {
-                        ui.computers.isEmpty() -> "Not paired yet"
-                        connected == 0 -> "Not connected"
-                        connected == 1 && ui.computers.size == 1 -> "Connected to ${ui.computers[0].name}"
-                        else -> "Connected to $connected of ${ui.computers.size} computers"
-                    },
-                    style = TrekType.subheadline, color = c.muted,
-                )
-            }
+        MachineMark(h.kind, 12.dp)
+        Text(MachineNames.short(h.name), style = TrekType.inter(13f, FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text(if (h.isDemo) "Demo" else SettingsGlance.way(h.glance), style = TrekType.footnote, color = c.muted, maxLines = 1)
+        Box(Modifier.size(6.dp).background(h.statusColor(), CircleShape))
+    }
+}
+
+// Rows
+
+/** A row that does something, with its tile. */
+private fun RowsScope.tile(title: String, icon: Int, subtitle: String? = null, tag: String, tint: (@Composable () -> Color)? = null, onClick: (() -> Unit)?) =
+    row(tag, AfterTile, onClick, tag = tag, closesAtText = true) { SettingsLabel(title, subtitle, icon, tint = tint?.invoke()) }
+
+/** A row with its value at the end, in Trek's own grey, and a page behind it. */
+private fun RowsScope.valueLink(title: String, subtitle: String?, icon: Int, value: String, tag: String, onClick: () -> Unit) =
+    row(tag, AfterTile, onClick, tag = tag, closesAtText = true) {
+        SettingsLabel(title, subtitle, icon)
+        Text(value, style = TrekType.body, color = Trek.colors.muted, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
+        Chevron()
+    }
+
+// Threads
+
+/** The model new threads start with there: its pick, else its agent's default. */
+internal fun defaultModel(h: HostUi, agents: List<AgentOption>): String? =
+    h.settings?.let { s -> ModelNaming.current(s.default_model, agents.firstOrNull { it.key == s.default_agent })?.label }
+
+/** "Claude Code · Auto-accept edits", with the machine's name when there are several. */
+private fun newThreads(h: HostUi, agents: List<AgentOption>, several: Boolean): String {
+    val s = h.settings ?: return h.waitingWords
+    val agent = agents.firstOrNull { it.key == s.default_agent }?.name ?: s.default_agent
+    return "$agent · ${s.access.label}" + if (several) " · on ${MachineNames.short(h.name)}" else ""
+}
+
+// Approvals and security
+
+private fun FormScope.approvals(ui: UiState) = section(
+    "Approvals and security",
+    "Trek never answers for you: an approval or question waits on the Mac and here, with no time limit, until someone decides. Your Mac decides whether this ${ThisDevice.NOUN} may allow a request for a whole session.",
+    key = "approvals",
+) {
+    // A computer that doesn't say takes them, as the approval card has it.
+    val allowed = ui.computers.any { it.sessionApprovals != false }
+    row("session", AfterTile, tag = "session-approvals", closesAtText = true) {
+        SettingsLabel("Allow for a session", icon = R.drawable.ic_faceid)
+        Text(if (allowed) "Needs ${ThisDevice.OWNER_CHECK}" else "Off on your Mac", style = TrekType.body, color = Trek.colors.muted, modifier = Modifier.padding(start = 10.dp))
+    }
+    row("connection", AfterTile, tag = "connection-security", closesAtText = true) {
+        val c = Trek.colors
+        SettingsLabel("Connection", icon = R.drawable.ic_lock)
+        val plain = ui.computers.count { !it.encrypted }
+        when {
+            ui.demo -> Text("Demo, on this ${ThisDevice.NOUN}", style = TrekType.body, color = c.muted)
+            plain == 0 -> SmallLine(R.drawable.ic_lock_fill, "Encrypted · pinned", c.done, body = true)
+            else -> SmallLine(R.drawable.ic_lock_open_fill, if (ui.computers.size == 1) "Unencrypted" else "$plain unencrypted", c.caution, body = true)
         }
     }
 }
 
-/** The demo's pretend computer: what it is, and the way out to pairing a real one. */
-@Composable
-private fun DemoMachine(h: HostUi, onLeave: () -> Unit) {
-    val c = Trek.colors
-    Column(Modifier.testTag("machine-demo").padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.lucide_laptop), null, tint = c.text, modifier = Modifier.size(16.dp))
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(h.name, style = TrekType.headline, color = c.text)
-                Text("The demo: a pretend computer with made-up threads", style = TrekType.footnote, color = c.muted)
-            }
+// Privacy and feedback
+
+private fun FormScope.privacy(consent: SharingConsent?, open: (String) -> Unit, withdraw: () -> Unit) = section(
+    "Privacy and feedback",
+    "What you send in a computer's thread goes to that computer and on to the agent you chose there, which may be a cloud AI service. In a thread on this ${ThisDevice.NOUN} it goes straight to the service you chose, under your own account with it. Trek has no servers in between. The Android app sends no usage data or crash reports. Feedback goes only when you send it.",
+    key = "privacy",
+) {
+    link("Send feedback…", "A bug, an idea or anything else, to Trek's developer", R.drawable.ic_bubble_left, key = "feedback", tag = "place-feedback") { open(Places.FEEDBACK) }
+    raw("policy", AfterTile, closesAtText = true) {
+        val context = LocalContext.current
+        ArrowRow({ openUrl(context, SharingConsent.POLICY) }, "privacy-policy") {
+            SettingsLabel("Privacy policy", "What Trek sends, and what it never does", R.drawable.ic_hand_raised)
         }
-        InkButton("Pair with a computer", onLeave, Modifier.fillMaxWidth().testTag("leave-demo"))
+    }
+    // The yes asked for before the first message (SharingSheet), and taking it back.
+    val stands = consent?.takeIf { it.stands }
+    tile("Messages to AI agents", R.drawable.ic_paperplane, stands?.line() ?: SharingConsent.ASKS, "sharing-line", onClick = null)
+    if (stands != null) {
+        tile("Withdraw permission", R.drawable.ic_arrow_uturn_backward, "Nothing more is sent until you allow it again", "sharing-withdraw", tint = { Trek.colors.failed }, onClick = withdraw)
     }
 }
 
-/** A paired computer: its state, how the link is secured, where it is, and Unpair. */
+/** A row that opens a page of the web: an arrow up and out at its end. */
 @Composable
-private fun Machine(h: HostUi, onUnpair: () -> Unit, onPairAgain: () -> Unit, onRetry: () -> Unit) {
-    val c = Trek.colors
-    val connected = h.state is ConnectionState.Connected
-    Column(Modifier.testTag("machine-${h.hostId}")) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.lucide_laptop), null, tint = c.text, modifier = Modifier.size(16.dp))
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(h.name, style = TrekType.headline, color = c.text)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (connected) StatusDot(StatusKind.DoneUnseen)
-                    Text(h.stateWords(), style = TrekType.footnote, color = if (connected) c.done else c.muted)
-                }
-            }
+private fun ArrowRow(onClick: () -> Unit, tag: String, content: @Composable RowScope.() -> Unit) =
+    RowBody(onClick, true, tag, RowInsets) {
+        content()
+        Icon(painterResource(R.drawable.ic_arrow_up_right), null, tint = Trek.colors.muted, modifier = Modifier.padding(start = 10.dp).size(sym(13f)))
+    }
+
+// About
+
+private fun FormScope.about() = section(
+    "About",
+    "Trek is not affiliated with or endorsed by the makers of the agents it connects. Agent and provider names and logos are trademarks of their respective owners, shown only to identify the agent a thread uses.\n\nInter and JetBrains Mono are under the SIL Open Font License; Lucide's icons under the ISC License.",
+    key = "about",
+) {
+    fact("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+    fact("Protocol", "v$PROTOCOL")
+    raw("github") {
+        val context = LocalContext.current
+        ArrowRow({ openUrl(context, "https://github.com/dokyit/Trek") }, "github") {
+            Text("Trek on GitHub", style = TrekType.body, color = Trek.colors.text, modifier = Modifier.weight(1f))
         }
-        Column(Modifier.padding(start = 58.dp, end = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(
-                    painterResource(if (h.encrypted) R.drawable.lucide_lock else R.drawable.lucide_lock_open), null,
-                    tint = c.muted, modifier = Modifier.size(13.dp),
-                )
-                Text(if (h.encrypted) "Encrypted, identity pinned" else "Not encrypted", style = TrekType.footnote, color = c.text)
-            }
-            h.fingerprintShort?.let { Text(it, style = TrekType.mono(12f), color = c.muted) }
-            Text(h.address, style = TrekType.mono(12f), color = c.muted)
-            val s = h.state
-            if (s is ConnectionState.IdentityChanged) {
-                Text(
-                    "It answered with fingerprint ${s.presented}, not ${s.paired}. If you reinstalled Trek or reset its phone settings, pair again. Otherwise something else may be answering in its place.",
-                    style = TrekType.footnote, color = c.text,
-                )
-            }
-            if (s is ConnectionState.IdentityChanged || s is ConnectionState.Unauthorized) {
-                Spacer(Modifier.height(4.dp))
-                InkButton("Pair again", onPairAgain, Modifier.fillMaxWidth())
-            }
-            // Waking doesn't look again after "Identity changed": this does.
-            if (s is ConnectionState.IdentityChanged) QuietButton("Try again", onRetry, Modifier.fillMaxWidth().testTag("retry"))
-        }
-        Hairline()
-        Text(
-            "Unpair", style = TrekType.body, color = c.failed,
-            modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onUnpair)
-                .padding(start = 58.dp, top = 14.dp, bottom = 14.dp).testTag("unpair-${h.hostId}"),
-        )
     }
 }
+
+/** A name and its value, as SwiftUI's LabeledContent has them. */
+internal fun RowsScope.fact(name: String, value: String, style: @Composable () -> TextStyle = { TrekType.body }, after: @Composable () -> Unit = {}) =
+    row(name + value) {
+        Text(name, style = TrekType.body, color = Trek.colors.label, modifier = Modifier.weight(1f))
+        Text(value, style = style(), color = Trek.colors.sectionName, modifier = Modifier.padding(start = 10.dp))
+        after()
+    }

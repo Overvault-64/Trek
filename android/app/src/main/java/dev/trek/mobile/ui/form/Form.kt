@@ -259,7 +259,7 @@ fun FormPage(
             Modifier.fillMaxSize().testTag("form-list"), state = list,
             contentPadding = PaddingValues(
                 top = top + BarHeight + belowHeight,
-                bottom = bottom + 32.dp + if (tabs) TabBarRoom + NewThreadRoom else 0.dp,
+                bottom = bottom + 20.dp + if (tabs) TabBarRoom + NewThreadRoom else 0.dp,
             ),
         ) {
             if (large) item("form-title") {

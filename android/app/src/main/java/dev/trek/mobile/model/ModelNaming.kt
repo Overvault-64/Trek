@@ -1,5 +1,8 @@
 package dev.trek.mobile.model
 
+import dev.trek.mobile.proto.AgentOption
+import dev.trek.mobile.proto.ModelOption
+
 /** Names for models, as the iPhone's ModelNaming has them. */
 object ModelNaming {
     /**
@@ -26,4 +29,19 @@ object ModelNaming {
         }
         return out.joinToString(" ").ifEmpty { id }
     }
+
+    /** One model's id is another's with a date after it. */
+    private fun same(id: String, listed: String): Boolean {
+        fun dated(a: String, b: String) = a.startsWith("$b-") && a.drop(b.length + 1).let { it.length == 8 && it.all(Char::isDigit) }
+        return id == listed || dated(id, listed) || dated(listed, id)
+    }
+
+    /** The agent's model when nothing was picked: Opus 5.5 for Claude, else its own default, else the first. */
+    fun defaultModel(agent: AgentOption?): ModelOption? = agent?.models?.let { all ->
+        all.firstOrNull { it.id == "claude-opus-5-5" } ?: all.firstOrNull { it.id == agent.default_model } ?: all.firstOrNull()
+    }
+
+    /** What's picked, else the agent's default. */
+    fun current(id: String?, agent: AgentOption?): ModelOption? =
+        if (id == null) defaultModel(agent) else agent?.models?.firstOrNull { same(id, it.id) } ?: ModelOption(id, display(id))
 }

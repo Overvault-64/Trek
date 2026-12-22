@@ -203,7 +203,7 @@ fun AccountPage(model: AppModel, nav: Nav, hostId: String, name: String) {
             "An app ${account.title} hasn't allowed yet asks ${if (state.signsInHere) "here" else "on ${host.name}"} when you turn it on.", key = "apps",
         ) {
             account.apps.forEach { app ->
-                switchRow("app-${app.entry}", 56.dp, app.on, !busy && !signing, "app-${app.entry}", { act(ConnectionAction.AppOn(account.name, app.entry, it)) }) { m ->
+                switchRow("app-${app.entry}", afterLogo(app.logo, 56.dp), app.on, !busy && !signing, "app-${app.entry}", { act(ConnectionAction.AppOn(account.name, app.entry, it)) }) { m ->
                     Row(m, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         IntegrationLogo(model, hostId, app.logo, app.entry, app.title, 28.dp)
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

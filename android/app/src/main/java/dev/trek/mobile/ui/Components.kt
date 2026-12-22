@@ -1,5 +1,7 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -70,7 +72,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,8 +92,8 @@ fun Modifier.pressable(source: MutableInteractionSource, small: Boolean = false)
     }
 }
 
-/** Trek's glass: a light surface with a faint rim and a soft shadow, for what floats over content. */
-fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false, solid: Boolean = false): Modifier = composed {
+/** Trek's glass: a light surface with a faint rim and a soft shadow, for what floats over content. `over`: what it floats over, when that isn't the lists' ground. */
+fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false, solid: Boolean = false, over: Color? = null): Modifier = composed {
     val c = Trek.colors
     if (onCard) {
         // A button on a card: the card's colour shows through, with a light shadow.
@@ -100,7 +101,7 @@ fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false, solid: B
             .clip(shape).background(c.glassOnCard).border(0.5.dp, c.glassRim, shape)
     } else {
         this.shadow(if (c.dark) 10.dp else 8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = if (c.dark) 0.35f else 0.12f))
-            .clip(shape).background(if (solid) c.glass.copy(alpha = 1f) else c.glass).border(0.5.dp, c.glassRim, shape)
+            .clip(shape).background(if (solid) c.glass.copy(alpha = 1f) else if (over != null && !c.dark) over.copy(alpha = 0.94f) else c.glass).border(0.5.dp, c.glassRim, shape)
     }
 }
 
@@ -154,14 +155,19 @@ const val BarSymbol = 17f * 1.27f
 
 /** A round glass button for a bar: back, a menu, an action. 44dp, the icon in the ink. */
 @Composable
-fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f) {
+fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, factor: Float = 1.2f) =
+    GlassCircle(label, onClick, modifier) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.requiredSize(sym(BarSymbol, factor))) }
+
+/** The same, around a mark of its own. */
+@Composable
+fun GlassCircle(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, mark: @Composable () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(
         modifier.size(44.dp).pressable(source, small = true).glass()
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.requiredSize(sym(BarSymbol, factor))) }
+    ) { mark() }
 }
 
 /** A grouped card, as Settings draws its sections. */
@@ -302,10 +308,16 @@ fun Breathing(color: Color, modifier: Modifier = Modifier) {
     val t = rememberInfiniteTransition(label = "breath")
     val level by t.animateFloat(0f, 1f, infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "level")
     Box(modifier, contentAlignment = Alignment.Center) {
-        // A soft glow, as on the iPhone (a blurred halo there): a radial fade, as blur needs Android 12.
+        // The iPhone's glow: a disc 2.2 times the dot, 35 % of its colour, blurred by 3.
         Box(
-            Modifier.matchParentSize().graphicsLayer { scaleX = 3f; scaleY = 3f; alpha = 0.1f + 0.8f * level }
-                .background(Brush.radialGradient(0f to color.copy(alpha = 0.35f), 0.5f to color.copy(alpha = 0.3f), 1f to color.copy(alpha = 0f))),
+            Modifier.matchParentSize().drawBehind {
+                val reach = size.minDimension * 1.1f + 5.dp.toPx()
+                fun ink(a: Float) = color.copy(alpha = a * (0.1f + 0.8f * level))
+                drawCircle(
+                    Brush.radialGradient(0f to ink(0.35f), 0.38f to ink(0.32f), 0.62f to ink(0.17f), 0.84f to ink(0.04f), 1f to ink(0f), radius = reach),
+                    radius = reach,
+                )
+            },
         )
         Box(Modifier.matchParentSize().graphicsLayer { scaleX = 0.8f + 0.2f * level; scaleY = 0.8f + 0.2f * level }.clip(CircleShape).background(color))
     }

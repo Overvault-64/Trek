@@ -8,11 +8,16 @@ import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.HomeMessage
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.Queued
 import dev.trek.mobile.proto.ServerMessage
+import dev.trek.mobile.proto.SnoozePreset
+import dev.trek.mobile.proto.ThreadAction
 import dev.trek.mobile.proto.ThreadSummary
+import java.time.LocalTime
+import java.time.ZonedDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -163,6 +168,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             }
             ack(t.id)
         }
+        is HomeMessage.Act -> act(m.threadId, m.action)
         else -> settings.answer(m) ?: integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
     }
 
@@ -173,6 +179,53 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         }
         update(tid) { t -> t.copy(sub_agents = t.sub_agents?.map { if (it.call_id == call) it.copy(state = "stopped") else it }) }
     }
+
+    private fun act(tid: String, action: ThreadAction): ServerMessage {
+        val t = thread(tid) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+        when (action) {
+            is ThreadAction.Rename -> update(tid) { it.copy(title = action.title) }
+            is ThreadAction.Snooze -> {
+                val now = ZonedDateTime.now()
+                fun morning(days: Long) = now.plusDays(days).with(LocalTime.of(9, 0)).toInstant().toEpochMilli()
+                val at = when (action.preset) {
+                    SnoozePreset.HOUR -> now.plusHours(1).toInstant().toEpochMilli()
+                    SnoozePreset.THREE_HOURS -> now.plusHours(3).toInstant().toEpochMilli()
+                    SnoozePreset.TOMORROW -> morning(1)
+                    SnoozePreset.NEXT_WEEK -> morning(7)
+                    null -> action.until ?: 0
+                }
+                if (at <= System.currentTimeMillis()) throw RequestFailed("That time has passed", "bad_request")
+                update(tid) { it.copy(snoozed_until = at, section = "snoozed", pinned = false) }
+            }
+            is ThreadAction.Delete -> {
+                val kids = data.threads.filter { it.parent_id == tid }
+                if (!action.confirmed) throw RequestFailed(deleteWords(t, kids.size), "conflict")
+                for (gone in listOf(tid) + kids.map { it.id }) {
+                    turns.remove(gone)?.forEach { it.cancel() }
+                    data.threads.removeAll { it.id == gone }
+                    data.items.remove(gone)
+                    deliver(ServerMessage.ThreadRemoved(gone))
+                }
+            }
+            ThreadAction.Pin -> update(tid) { it.copy(pinned = true, section = "pinned") }
+            ThreadAction.Unpin, ThreadAction.Unsettle -> update(tid) { it.copy(pinned = false, section = "inbox") }
+            ThreadAction.Settle, ThreadAction.Archive -> update(tid) { it.copy(pinned = false, section = "settled") }
+            ThreadAction.Wake -> update(tid) { it.copy(snoozed_until = null, section = if (it.section == "snoozed") "inbox" else it.section) }
+            ThreadAction.MarkUnread -> update(tid) { it.copy(unseen = true) }
+            ThreadAction.RegenerateTitle -> BETTER_TITLES[tid]?.let { title -> later(tid, 1_200) { update(tid) { it.copy(title = title) } } }
+            else -> Unit
+        }
+        return ack(tid)
+    }
+
+    /** What a computer says goes with a thread, before it's deleted. */
+    private fun deleteWords(t: ThreadSummary, kids: Int): String = listOfNotNull(
+        if (t.worktree) "The thread and its transcript are deleted from Trek, and its worktree with them. This can't be undone."
+        else "The thread and its transcript are deleted from Trek. This can't be undone.",
+        when (kids) { 0 -> null; 1 -> "Its sub-agent is deleted with it."; else -> "Its $kids sub-agents are deleted with it." },
+        if (t.worktree) "2 uncommitted changes in the worktree would be lost." else null,
+        if (t.worktree) "${t.branch ?: "Its branch"} keeps its 2 commits that main doesn't have." else null,
+    ).joinToString(" ")
 
     private fun ack(threadId: String?) = ServerMessage.Ack(null, threadId, null, JsonObject(emptyMap()))
 
@@ -362,6 +415,13 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "connections", "rules")
+        val FEATURES = listOf(
+            "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study", "connections", "rules",
+        )
+
+        private val BETTER_TITLES = mapOf(
+            "t-flaky" to "Add streak days to users", "t-ratelimit" to "Rate-limit logins per IP and account",
+            "t-worktree" to "What the worktree cleanup deletes", "t-glass" to "Liquid Glass tab bar over the map",
+        )
     }
 }

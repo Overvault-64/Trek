@@ -91,7 +91,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
     val c = Trek.colors
     val view = LocalView.current
     val snack = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) { model.notices.collect { snack.showSnackbar(it) } }
+    CollectToasts(model.notices, snack)
 
     val hosts = ui.hosts
     // The machine it opened on stays its machine: one dropping off mustn't move it to another.
@@ -177,8 +177,8 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                     // The mark's soft glow, a shadow on the iPhone: it takes no room.
                     Image(painterResource(trekMark()), null, Modifier.size(50.dp).drawBehind {
                         val glow = Color(0xFFFF7A3D)
-                        val r = 46.dp.toPx()
-                        drawCircle(Brush.radialGradient(0f to glow.copy(alpha = 0.22f), 0.45f to glow.copy(alpha = 0.12f), 0.75f to glow.copy(alpha = 0.035f), 1f to glow.copy(alpha = 0f), center = center, radius = r), r)
+                        val r = 52.dp.toPx()
+                        drawCircle(Brush.radialGradient(0f to glow.copy(alpha = 0.19f), 0.45f to glow.copy(alpha = 0.1f), 0.75f to glow.copy(alpha = 0.035f), 1f to glow.copy(alpha = 0f), center = center, radius = r), r)
                     })
                 }
                 Text(
@@ -206,7 +206,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
             // The task, and what it starts with.
             Column(
                 Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp).fillMaxWidth()
-                    .glass(RoundedCornerShape(26.dp)).padding(12.dp),
+                    .glass(RoundedCornerShape(26.dp), over = c.window).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 6.dp, end = 6.dp, top = 6.dp)) {

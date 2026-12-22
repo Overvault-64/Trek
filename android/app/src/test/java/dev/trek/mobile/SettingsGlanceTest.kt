@@ -1,0 +1,69 @@
+package dev.trek.mobile
+
+import dev.trek.mobile.model.LinkState
+import dev.trek.mobile.model.MachineGlance
+import dev.trek.mobile.model.ModelNaming
+import dev.trek.mobile.model.SettingsGlance
+import dev.trek.mobile.proto.AgentOption
+import dev.trek.mobile.proto.ModelOption
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** The words at the top of Settings: what this phone is connected to, and how (the iPhone's SettingsGlanceTests). */
+class SettingsGlanceTest {
+    private fun mac(
+        link: LinkState = LinkState.CONNECTED, name: String = "Sam's MacBook Pro", detail: String? = "Connected over Tailscale", encrypted: Boolean = true,
+    ) = MachineGlance(name, link, detail, encrypted)
+
+    private fun headline(vararg machines: MachineGlance) = SettingsGlance.headline(machines.toList(), demo = false)
+
+    @Test fun oneMachineIsNamed() {
+        assertEquals("Connected to Sam's MacBook Pro", headline(mac()))
+        assertEquals("Connecting to Sam's MacBook Pro…", headline(mac(LinkState.CONNECTING)))
+        assertEquals("Can't reach Sam's MacBook Pro", headline(mac(LinkState.OFFLINE)))
+        // It answered, and waits for its owner: not out of reach.
+        val asking = mac(LinkState.OFFLINE).copy(notLetIn = true)
+        assertEquals("Sam's MacBook Pro hasn't let this phone in yet", headline(asking))
+        assertEquals("Not let in yet", SettingsGlance.way(asking))
+        assertEquals("Sam's MacBook Pro needs pairing again", headline(mac(LinkState.REFUSED)))
+    }
+
+    @Test fun severalAreCounted() {
+        assertEquals("Connected to 2 machines", headline(mac(), mac(name = "T-Book")))
+        assertEquals("1 of 2 machines connected", headline(mac(), mac(LinkState.OFFLINE, "T-Book")))
+    }
+
+    @Test fun theDemoSaysSo() {
+        assertEquals("Exploring the demo", SettingsGlance.headline(listOf(mac()), demo = true))
+        assertEquals("Not connected", headline())
+    }
+
+    @Test fun theWayIsTheLinkItRunsOver() {
+        assertEquals("Tailscale", SettingsGlance.way(mac()))
+        assertEquals("Connected", SettingsGlance.way(mac(detail = null)))
+        assertEquals("Connecting", SettingsGlance.way(mac(LinkState.CONNECTING, detail = "Looking for it on this Wi-Fi…")))
+        assertEquals("Pair again", SettingsGlance.way(mac(LinkState.IDENTITY_CHANGED)))
+    }
+
+    @Test fun unencryptedConnectionsAreCounted() {
+        assertEquals(0, SettingsGlance.unencrypted(listOf(mac(), mac(name = "T-Book"))))
+        assertEquals(1, SettingsGlance.unencrypted(listOf(mac(), mac(name = "T-Book", encrypted = false))))
+    }
+
+    @Test fun whatRunsThereIsSaidOnceItsKnown() {
+        assertEquals("Trek 0.4.42 · 1 agent · 6 projects", SettingsGlance.runs("0.4.42", 1, 6))
+        assertNull(SettingsGlance.runs(null, 0, 0))
+        assertEquals("2 working · 1 waiting on you", SettingsGlance.activity(2, 1))
+        assertEquals("Nothing at work right now", SettingsGlance.activity(0, 0))
+    }
+
+    @Test fun newThreadsStartWithTheirPickElseTheAgentsDefault() {
+        val claude = AgentOption("claude-code", "Claude Code", "claude-sonnet-5", listOf(ModelOption("claude-sonnet-5", "Sonnet 5"), ModelOption("claude-opus-5-5", "Opus 5.5")))
+        assertEquals("Opus 5.5", ModelNaming.current(null, claude)?.label)
+        assertEquals("Sonnet 5", ModelNaming.current("claude-sonnet-5-20260101", claude)?.label)
+        assertEquals("GPT-6", ModelNaming.current("gpt-6", claude)?.label)
+        assertEquals("One", ModelNaming.defaultModel(AgentOption("x", "X", "gone", listOf(ModelOption("one", "One"))))?.label)
+        assertNull(ModelNaming.current(null, null))
+    }
+}

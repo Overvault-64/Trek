@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two circles side by side: the list grouped by status. Tinted where it's drawn. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M2.6 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M13.4 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" />
+</vector>

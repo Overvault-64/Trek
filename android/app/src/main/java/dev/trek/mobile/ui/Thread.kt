@@ -106,7 +106,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
             model.closeThread(key)
         }
     }
-    LaunchedEffect(Unit) { model.notices.collect { snack.showSnackbar(it) } }
+    CollectToasts(model.notices, snack)
     val agent = row?.thread?.agent?.name?.ifEmpty { null } ?: "The agent"
     // A sub-agent's request is read from its own transcript and answered here, as on the computer.
     val host = ui.hosts.firstOrNull { it.hostId == row?.hostId }
@@ -216,7 +216,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     var busy by remember(key) { mutableStateOf(false) }
     // Who to consult with the next message: kept on the phone, cleared once it goes.
     var consult by remember(key) { mutableStateOf(Consult()) }
-    val mode = ComposerRules.mode(working, picked, host?.followUp)
+    val mode = ComposerRules.mode(working, picked, model.followUp.collectAsStateWithLifecycle().value.name)
 
     val c = Trek.colors
     val under by remember { derivedStateOf { list.canScrollBackward } }

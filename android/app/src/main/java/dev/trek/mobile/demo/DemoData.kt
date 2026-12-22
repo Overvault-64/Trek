@@ -2,6 +2,7 @@ package dev.trek.mobile.demo
 
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
+import dev.trek.mobile.proto.BackgroundTask
 import dev.trek.mobile.proto.ChangedFile
 import dev.trek.mobile.proto.ContextUse
 import dev.trek.mobile.proto.Cost
@@ -256,6 +257,9 @@ internal class DemoData(val now: Long) {
             t("t-background", "Start the web app and check the proxy", "p-field", "claude-code", "claude-opus-5-5", "idle",
                 section = "inbox", branch = "main", ago = 60, add = 24, del = 2).copy(
                 context = ContextUse(48_000, 200_000, 24), cost = plan, background = listOf(DEV_COMMAND),
+                background_tasks = listOf(
+                    BackgroundTask("bg-dev", "shell", DEV_COMMAND, "GET /api/health 200 in 4ms", now - 61 * m + 38_000, readable = true, stoppable = true),
+                ),
             ),
             // What the computer's transcript draws besides plain messages and answers.
             t("t-parity", "Cache the session lookups", "p-trek", "claude-code", "claude-opus-5-5", "idle", section = "inbox",

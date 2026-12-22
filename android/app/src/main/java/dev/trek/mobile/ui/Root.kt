@@ -33,6 +33,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.ThreadGroups
 import dev.trek.mobile.model.StudyKind
 import dev.trek.mobile.model.ThreadSections
 
@@ -147,33 +148,37 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads },
                 onPhone = if (model.phone == null) null else { { pushScreen(place(Places.PHONE_MODELS)) } })
         } else {
-            val waiting = remember(ui.threads) { ThreadSections.of(ui.threads).needsYou }
+            val listed = remember(ui.threads) { ThreadSections.listed(ui.threads) }
+            val waiting = remember(listed) { ThreadGroups.waitingOnYou(listed) }
             val needsYou = waiting.size
-            val working = remember(ui.threads) { ui.threads.count { it.thread.atWork } }
+            val working = remember(listed) { ThreadGroups.workingCount(listed) }
             Box(Modifier.fillMaxSize()) {
                 tabStates.SaveableStateProvider(tab.name) {
                     PlaceStack(model, pages.getValue(tab), nav, inFront = stack.size == 1) {
                         when (tab) {
                             Tab.Threads -> HomeScreen(
-                                ui, model.notices, onOpen = { pushScreen(Screen.Thread(it)) }, onRefresh = model::wake,
-                                usage = { UsageButton(model) },
+                                ui, model, onOpen = { pushScreen(Screen.Thread(it)) }, onNewThread = { pushScreen(Screen.NewThread) },
+                                onPairAgain = { pushScreen(Screen.Scan) },
                             )
                             Tab.Basecamp -> BasecampScreen(model, onOpen = { pushScreen(Screen.Thread(it)) }, onNewThread = { pushScreen(Screen.NewThread) }, nav = nav)
                             Tab.Notes -> NotesScreen(model, onOpen = { h, n -> pushScreen(Screen.Note(h, n)) })
                             Tab.Search -> SearchScreen(model, onOpen = { pushScreen(Screen.Thread(it)) })
-                            Tab.Settings -> SettingsScreen(ui, model, onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, nav = nav)
+                            Tab.Settings -> SettingsScreen(ui, model, onScan = { pushScreen(Screen.Scan) }, nav = nav)
                         }
                     }
                 }
                 // Art edge to edge goes on under the bar, as on the iPhone.
                 val ground = when (tab) { Tab.Threads -> ArtSurface.THREAD_LIST; Tab.Basecamp, Tab.Notes -> ArtSurface.PANE; else -> null }
                 if (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL) {
-                    // Settings, and the pages opened over a tab, stand on the lists' own ground.
-                    val listed = tab == Tab.Settings || pages.getValue(tab).stack.isNotEmpty()
-                    BottomFade(TabBarRoom + NewThreadRoom, if (listed) Trek.colors.sidebar else Trek.colors.window)
+                    // The tabs' own lists fade out under the bars, and Send feedback does; the other
+                    // pages opened over a tab go on under them. All of those stand on the lists' ground.
+                    val page = pages.getValue(tab).stack.lastOrNull()
+                    if (page == null || (page as? Screen.Place)?.route == Places.FEEDBACK) {
+                        BottomFade(TabBarRoom + NewThreadRoom, if (tab == Tab.Settings || page != null) Trek.colors.sidebar else Trek.colors.window)
+                    }
                 }
                 TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
-                NewThreadPill(working, waiting, onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
+                NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
             }
         }
         Screen.Scan -> ScanScreen(

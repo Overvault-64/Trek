@@ -100,7 +100,7 @@ fun CatalogPage(model: AppModel, nav: Nav, hostId: String) {
         }
         fun RowsScope.entries(list: List<CatalogEntry>) = list.forEach { e ->
             row(
-                "entry-${e.id}", AfterTile, { nav.push(place(if (e.group != null && !e.access.needsClient) Places.CATALOG_GROUP else Places.CATALOG_ENTRY, hostId, e.id)) },
+                "entry-${e.id}", afterLogo(e.logo, AfterTile), { nav.push(place(if (e.group != null && !e.access.needsClient) Places.CATALOG_GROUP else Places.CATALOG_ENTRY, hostId, e.id)) },
                 tag = "entry-${e.id}",
             ) {
                 val c = Trek.colors
@@ -164,7 +164,7 @@ private fun CatalogSearch(query: String, onQuery: (String) -> Unit) {
 }
 
 /** Its logo, name and line, over a listed server's page. */
-private fun RowsScope.entryTop(model: AppModel, hostId: String, entry: CatalogEntry) = row("who", 74.dp) {
+private fun RowsScope.entryTop(model: AppModel, hostId: String, entry: CatalogEntry) = row("who", afterLogo(entry.logo, 74.dp, 31.dp)) {
     IntegrationLogo(model, hostId, entry.logo, entry.id, entry.name, size = 44.dp)
     Spacer(Modifier.width(14.dp))
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -352,7 +352,7 @@ fun CatalogGroupPage(model: AppModel, nav: Nav, hostId: String, entryId: String)
         section(if (accounts.isEmpty()) "One sign-in for" else "Another account, for", key = "apps") {
             apps.forEach { app ->
                 val on = app.id in picked
-                row("app-${app.id}", 56.dp, { chosen = (if (on) picked - app.id else picked + app.id).toList() }, tag = "pick-${app.id}", pick = if (on) Pick.On else Pick.Off) {
+                row("app-${app.id}", afterLogo(app.logo, 56.dp), { chosen = (if (on) picked - app.id else picked + app.id).toList() }, tag = "pick-${app.id}", pick = if (on) Pick.On else Pick.Off) {
                     Row(
                         Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),

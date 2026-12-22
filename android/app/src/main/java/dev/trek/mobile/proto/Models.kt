@@ -15,13 +15,21 @@ data class ProjectRef(
     val name: String = "No project",
     val hue: Int = 212,
     val monogram: String = "",
+    /** The icon chosen for it on the computer, by hash; null: the monogram. */
+    val icon: String? = null,
 ) {
     /** No project: the computer's "none" (an empty id, or one ending in ":"). Shows nothing. */
     val isNone: Boolean get() = id.isEmpty() || id.endsWith(":")
 }
 
 @Serializable
-data class AgentRef(val key: String = "", val name: String = "", val logo: String? = null)
+data class AgentRef(
+    val key: String = "",
+    val name: String = "",
+    val logo: String? = null,
+    /** An added agent's own icon, by hash. */
+    val icon: String? = null,
+)
 
 @Serializable
 data class Needs(val kind: String = "approval", val text: String = "")
@@ -34,8 +42,52 @@ data class SubAgent(
     val state: String = "running",
     val since: Long? = null,
     val thread_id: String? = null,
-    /** The tool call that sent it out, for one of the agent's own (its row in the transcript). */
+    /** For one of the agent's own: the call that started it, which `sub_agent` opens. */
     val call_id: String? = null,
+) {
+    val running: Boolean get() = state == "running" || state == "needs_you"
+}
+
+/** Something a thread's agent runs in the background: a dev server, a watcher. */
+@Serializable
+data class BackgroundTask(
+    val id: String,
+    /** shell, monitor or other. */
+    val kind: String = "other",
+    val title: String = "",
+    /** The last line it printed, as last read. */
+    val line: String? = null,
+    /** When Trek first heard of it (ms). */
+    val since: Long? = null,
+    val readable: Boolean? = null,
+    val stoppable: Boolean? = null,
+    val stopping: Boolean? = null,
+)
+
+/** A turn cut off when Trek closed, as the computer's offer to resume it has it. */
+@Serializable
+data class CutShort(
+    /** offered, resuming or failed. */
+    val state: String = "offered",
+    /** How its agent comes back: "Reopens its Claude Code session". */
+    val how: String = "",
+    /** It was waiting on the user, not working: it comes back waiting. */
+    val waiting: Boolean = false,
+    val asked: String? = null,
+    /** Why the last resume failed. */
+    val why: String? = null,
+)
+
+/** A pull request a thread opened is failing, not dealt with yet (`failed_checks`). */
+@Serializable
+data class FailingChecks(
+    val url: String = "",
+    val number: Int? = null,
+    val failing: List<String> = emptyList(),
+    val bar: Boolean = false,
+    val stopped: Boolean = false,
+    val sending: Boolean = false,
+    val auto: Boolean = false,
 )
 
 @Serializable
@@ -67,6 +119,12 @@ data class ThreadSummary(
     val parent_id: String? = null,
     val effort: String? = null,
     val effort_label: String? = null,
+    /** `background` in full: each task's last line, and whether it can be stopped. */
+    val background_tasks: List<BackgroundTask>? = null,
+    /** Its last turn was cut off when Trek closed, and that isn't dealt with yet. */
+    val cut_short: CutShort? = null,
+    /** A pull request it opened is failing. */
+    val checks: FailingChecks? = null,
     /** Follow-ups held for after the running turn, in order (feature `queue_action`). */
     val queued: List<Queued> = emptyList(),
     /** How full its context window is, and what it costs: sent once the thread has been opened. */
@@ -80,12 +138,15 @@ data class ThreadSummary(
     val runState: RunState get() = RunState.of(run_state)
     val sectionKind: Section get() = Section.of(section)
 
-    /** It waits on the user: an approval, a question, a plan, a limit, or it failed. */
-    val waitsOnYou: Boolean get() = needs != null || runState == RunState.NEEDS_YOU || runState == RunState.FAILED
+    /**
+     * It waits on the user: an approval, a question, a plan, a limit, or it failed. A settled
+     * failure is history, as in the computer's own count.
+     */
+    val waitsOnYou: Boolean
+        get() = sectionKind != Section.SETTLED && (needs != null || runState == RunState.NEEDS_YOU || runState == RunState.FAILED)
 
-    /** Sub-agents still at it: working, or waiting on you. */
-    val runningSubAgents: List<SubAgent>
-        get() = sub_agents.orEmpty().filter { it.state == "running" || it.state == "needs_you" }
+    /** Sub-agents of its own at work right now (the row's pill counts these). */
+    val runningSubAgents: List<SubAgent> get() = sub_agents.orEmpty().filter { it.running }
 
     /** Its turn is over but it still waits on what it started (the Mac's "Waiting"). */
     val waitsInBackground: Boolean
@@ -93,6 +154,29 @@ data class ThreadSummary(
 
     /** Working, or waiting on what it started: the Mac counts both as at work. */
     val atWork: Boolean get() = runState == RunState.WORKING || waitsInBackground
+
+    /**
+     * What its agent left running in the background (a command, a dev server, a watcher), turn or
+     * no turn. From a computer that sends only their titles, tasks that can't be opened or stopped.
+     */
+    val backgroundWork: List<BackgroundTask>
+        get() = background_tasks?.takeIf { it.isNotEmpty() }
+            ?: background.orEmpty().mapIndexed { n, title -> BackgroundTask(id = "$TITLE_ONLY$n", kind = "shell", title = title) }
+
+    /** Something of its own still runs in the background. */
+    val runsInBackground: Boolean get() = !background_tasks.isNullOrEmpty() || !background.isNullOrEmpty()
+
+    /** Its turn is over and nothing waits on the user, but a command it started runs on. */
+    val onlyRunsInBackground: Boolean get() = runsInBackground && !atWork && !waitsOnYou
+
+    /** Kept out of the quiet threads: it waits, works, has something running, or was cut short. */
+    val isActive: Boolean
+        get() = waitsOnYou || atWork || runningSubAgents.isNotEmpty() || runsInBackground || cut_short != null
+
+    companion object {
+        /** The id of a task known only by its title. */
+        const val TITLE_ONLY = "title:"
+    }
 }
 
 @Serializable
@@ -148,7 +232,10 @@ data class ProjectSummary(
     val monogram: String = "",
     val branch: String? = null,
     val is_repo: Boolean = false,
-)
+    val icon: String? = null,
+) {
+    val ref: ProjectRef get() = ProjectRef(id, name, hue, monogram, icon)
+}
 
 @Serializable
 data class ModelOption(val id: String, val label: String = "", val efforts: List<String> = emptyList())

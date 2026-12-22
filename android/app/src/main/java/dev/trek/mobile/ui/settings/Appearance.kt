@@ -75,6 +75,7 @@ import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.toggle
 import dev.trek.mobile.ui.small
 import dev.trek.mobile.ui.systemReduceMotion
+import dev.trek.mobile.ui.picture
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 import dev.trek.mobile.ui.theme.family
@@ -281,18 +282,13 @@ private fun Mini(k: LookColors, dark: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun IconCard(choice: AppIconChoice, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = Trek.colors
-    val picture = when (choice) {
-        AppIconChoice.NIGHT -> R.drawable.icon_night
-        AppIconChoice.PAPER -> R.drawable.icon_paper
-        AppIconChoice.GLASS -> R.drawable.icon_glass
-    }
     Box(modifier, contentAlignment = Alignment.Center) {
         Column(
             Modifier.plain("${choice.label} icon", on, "icon-${choice.key}", onClick), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Image(
-                painterResource(picture), null,
+                painterResource(choice.picture), null,
                 modifier = Modifier.then(if (on) Modifier.border(2.dp, c.text, RoundedCornerShape(17.dp)) else Modifier)
                     .padding(4.dp).size(58.dp).clip(RoundedCornerShape(13.5.dp)),
             )

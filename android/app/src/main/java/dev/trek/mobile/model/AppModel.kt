@@ -25,6 +25,7 @@ import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.ProjectSummary
 import dev.trek.mobile.proto.RunState
+import dev.trek.mobile.proto.SendMode
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.store.Pairing
@@ -33,6 +34,9 @@ import dev.trek.mobile.store.answeredAt
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.Feature
+import dev.trek.mobile.proto.HomeMessage
+import dev.trek.mobile.proto.MachineInfoReply
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -81,9 +85,17 @@ data class HostUi(
     /** How the computer looks, and whether it has said (its snapshot has come). */
     val look: MacLook? = null,
     val lookHeard: Boolean = false,
+    /** What it is ("macos", "windows", "linux"), once it has said. */
+    val platform: String? = null,
 ) {
     /** This phone itself, its models' own machine ([PhoneHost]), and not a computer. */
     val isPhone: Boolean get() = hostId == PhoneHost.HOST_ID
+    val kind: MachineKind get() = MachineKind.of(platform)
+    val connected: Boolean get() = state is ConnectionState.Connected
+    /** It should be there and isn't. The demo coming up is neither. */
+    val isAway: Boolean get() = !connected && state != ConnectionState.Stopped && !(hostId == DemoHost.ID && state is ConnectionState.Searching)
+    /** It answers, but its owner hasn't let this phone in yet. */
+    val notLetIn: Boolean get() = state is ConnectionState.Refused
     val encrypted: Boolean get() = transport.isEncrypted
     val fingerprintShort: String? get() = (transport as? Transport.Tls)?.pin?.short
 }
@@ -155,7 +167,16 @@ class AppModel(
     val phone: PhoneModels? = null,
     /** The yes asked for before the user's words go to an agent. */
     val sharing: Sharing = Sharing(MapPrefs()),
+    private val prefs: Prefs = MapPrefs(),
 ) {
+    private val _followUp = MutableStateFlow(SendMode.entries.firstOrNull { it.name == prefs.string(FOLLOW_UP) } ?: SendMode.steer)
+    /** What a message sent while an agent works does, unless its composer says otherwise (Settings › Threads). */
+    val followUp: StateFlow<SendMode> = _followUp.asStateFlow()
+    fun setFollowUp(mode: SendMode) {
+        prefs.set(FOLLOW_UP, mode.name)
+        _followUp.value = mode
+    }
+
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
@@ -165,10 +186,10 @@ class AppModel(
     /** Hooks other parts of the app (notifications, the thread screen) listen on. */
     val messageListeners = java.util.concurrent.CopyOnWriteArrayList<(hostId: String, ServerMessage) -> Unit>()
 
-    /** Short messages for the screen in front ("Not sent", the computer's refusal). */
+    /** Short messages for the screen in front ("Settled", "Not sent", the computer's refusal). */
     // Held until a screen shows them: one that comes while no screen listens isn't lost.
-    private val _notices = Channel<String>(16, BufferOverflow.DROP_OLDEST)
-    val notices: Flow<String> = _notices.receiveAsFlow()
+    private val _notices = Channel<Toast>(16, BufferOverflow.DROP_OLDEST)
+    val notices: Flow<Toast> = _notices.receiveAsFlow()
 
     private val open = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<ThreadUi>>()
 
@@ -353,7 +374,7 @@ class AppModel(
         }
     }
 
-    private fun patchRow(key: String, change: (ThreadSummary) -> ThreadSummary) = _ui.update { s ->
+    internal fun patchRow(key: String, change: (ThreadSummary) -> ThreadSummary) = _ui.update { s ->
         s.copy(
             threads = s.threads.map { if (it.key == key) it.copy(thread = change(it.thread)) else it },
             unlisted = s.unlisted[key]?.let { s.unlisted + (key to it.copy(thread = change(it.thread))) } ?: s.unlisted,
@@ -597,8 +618,16 @@ class AppModel(
         }
     }
 
-    fun notice(text: String) {
-        _notices.trySend(text)
+    fun notice(text: String, isError: Boolean = true) {
+        _notices.trySend(Toast(text, isError))
+    }
+
+    /** What the thread list's rows can do. */
+    val actions = ThreadActions(this)
+
+    /** Runs in the app's own scope: it goes on when the screen that asked has gone. */
+    internal fun later(work: suspend () -> Unit) {
+        scope.launch { work() }
     }
 
     private fun split(key: String): Pair<String, String>? {
@@ -655,7 +684,7 @@ class AppModel(
         // The demo's own threads and nothing else, as on the iPhone.
         forget(PhoneHost.HOST_ID)
         _ui.update { it.copy(demo = true) }
-        attach(HostUi(DemoHost.ID, DemoHost.NAME, ConnectionState.Searching("Connecting…"), Transport.Plain, DemoHost.ADDRESS)) { DemoHost(scope, it) }
+        attach(HostUi(DemoHost.ID, DemoHost.NAME, ConnectionState.Searching("Connecting…"), Transport.Plain, DemoHost.ADDRESS, platform = "macos")) { DemoHost(scope, it) }
     }
 
     /** This phone's own machine: always there outside the demo, once the app has its models. */
@@ -688,7 +717,10 @@ class AppModel(
                 if (!current()) return
                 setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
                 resubscribe(hostId)
-                if (hostId != PhoneHost.HOST_ID) loadSettings(hostId)
+                if (hostId != PhoneHost.HOST_ID) {
+                    loadSettings(hostId)
+                    loadPlatform(hostId)
+                }
             }
             override fun onMessage(message: ServerMessage) {
                 if (current()) received(hostId, message)
@@ -738,6 +770,7 @@ class AppModel(
                     setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
                     resubscribe(hostId)
                     loadSettings(hostId)
+                    loadPlatform(hostId)
                 }
                 override fun onMessage(message: ServerMessage) {
                     if (current()) received(hostId, message)
@@ -793,6 +826,20 @@ class AppModel(
     /** Runs `work` on the main thread in the app's own scope: it goes on when the page that began it has gone. */
     fun later(work: suspend () -> Unit) {
         scope.launch(Dispatchers.Main.immediate) { work() }
+    }
+
+    /** What the computer is: its threads are marked with it when several are paired. */
+    private fun loadPlatform(hostId: String) {
+        val conn = connections[hostId] ?: return
+        if (_ui.value.hosts.firstOrNull { it.hostId == hostId }?.features?.contains(Feature.MACHINES) != true) return
+        scope.launch {
+            val reply = runCatching { conn.request(HomeMessage.MachineInfo, 20_000) }.getOrNull() as? ServerMessage.Reply ?: return@launch
+            val platform = runCatching { reply.read<MachineInfoReply>().platform }.getOrNull()?.ifEmpty { null } ?: return@launch
+            if (connections[hostId] !== conn) return@launch
+            setHost(hostId) { it.copy(platform = platform) }
+            // Kept with the pairing: its mark holds while it's away.
+            if (store.all().any { it.hostId == hostId && it.platform != platform }) store.update(hostId) { it.copy(platform = platform) }
+        }
     }
 
     private fun setHost(hostId: String, change: (HostUi) -> HostUi) {
@@ -966,6 +1013,10 @@ class AppModel(
         endDemo()
     }
 
+    /** Every address a computer said it answers on, the one in use first. */
+    fun routes(hostId: String): List<String> =
+        store.all().firstOrNull { it.hostId == hostId }?.let { (listOf(it.address) + it.routes).filter(String::isNotEmpty).distinct() }.orEmpty()
+
     /** Look for a computer afresh, after "Identity changed" (which waking doesn't retry). */
     fun retry(hostId: String) {
         store.all().firstOrNull { it.hostId == hostId }?.let(::connect)
@@ -1004,7 +1055,7 @@ class AppModel(
         }
     }
 
-    private fun Pairing.toUi(state: ConnectionState) = HostUi(hostId, name, state, transport, address)
+    private fun Pairing.toUi(state: ConnectionState) = HostUi(hostId, name, state, transport, address, platform = platform)
 
     companion object {
         /** The new-thread screen's draft, beside the threads' own. */
@@ -1019,3 +1070,6 @@ class AppModel(
 /** A computer's threads as rows: one per id, whatever it sent, as the list keys its rows by them. */
 internal fun rows(hostId: String, threads: List<ThreadSummary>): List<HostThread> =
     threads.distinctBy { it.id }.map { HostThread(hostId, it) }
+
+/** Where the phone keeps its own follow-up mode. */
+private const val FOLLOW_UP = "followUpMode"

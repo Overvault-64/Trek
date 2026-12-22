@@ -37,6 +37,8 @@ import kotlin.coroutines.resumeWithException
 object ThisDevice {
     const val NOUN = "phone"
     const val NAME = "This phone"
+    /** What asks whether it's its owner: a fingerprint, a face or a code, as they set it up. */
+    const val OWNER_CHECK = "screen lock"
 }
 
 internal fun parseObject(text: String): JsonObject? = parseJson(text) as? JsonObject

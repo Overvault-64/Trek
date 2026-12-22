@@ -3,8 +3,10 @@ package dev.trek.mobile
 import android.app.Application
 import android.os.Build
 import android.provider.Settings
+import android.text.format.DateFormat
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.Clock
 import dev.trek.mobile.model.IconStore
 import dev.trek.mobile.model.LookStore
 import dev.trek.mobile.model.Prefs
@@ -26,6 +28,7 @@ class TrekApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Clock.hours24 = DateFormat.is24HourFormat(this)
         val store = PairingStore(File(noBackupFilesDir, "pairings.bin"), KeystoreSealer())
         val http = OkHttpClient()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -44,6 +47,7 @@ class TrekApp : Application() {
                 PhoneStore(File(noBackupFilesDir, "PhoneThreads")),
             ),
             sharing = Sharing(phonePrefs),
+            prefs = phonePrefs,
         )
         model.start()
     }

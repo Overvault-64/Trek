@@ -1,5 +1,12 @@
 package dev.trek.mobile.ui
 
+import kotlin.math.sin
+import kotlin.math.cos
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,17 +93,55 @@ fun UsageButton(model: AppModel) {
         else -> c.text
     }
     GlassCircle(
-        R.drawable.lucide_gauge,
         if (peak != null) "Usage, ${(100 - peak).toInt()} percent left on the tightest limit" else "Usage",
         onClick = { open = true; asked++ },
-        Modifier.testTag("usage"), tint = tint,
-    )
+        Modifier.testTag("usage"),
+    ) { Gauge(peak ?: 0.0, tint) }
     if (open) UsageSheet(state, model.ui.value.hosts.firstOrNull { it.hostId == hostId }?.name ?: "your computer", onRetry = { asked++ }) { open = false }
+}
+
+/** A dial with seven marks: its needle stands on one of five, by how much of the tightest limit is used. */
+@Composable
+private fun Gauge(peak: Double, tint: Color) {
+    // Clockwise from the lower left, 45° apart; the needle covers its own mark.
+    val needle = when {
+        peak >= 95 -> 6
+        peak >= 60 -> 4
+        peak >= 40 -> 3
+        peak >= 15 -> 2
+        else -> 0
+    }
+    Canvas(Modifier.size(22.dp)) {
+        val u = size.minDimension / 22f
+        fun at(mark: Int, r: Float): Offset {
+            val a = Math.toRadians(135.0 + 45.0 * mark)
+            return center + Offset((cos(a) * r * u).toFloat(), (sin(a) * r * u).toFloat())
+        }
+        drawCircle(tint, 9.75f * u, style = Stroke(1.9f * u))
+        for (m in 0..6) if (m != needle) drawCircle(tint, 0.9f * u, at(m, 6.1f))
+        // Wide at the pivot, narrow at the tip.
+        val back = at(needle, -0.4f)
+        val tip = at(needle, 6.2f)
+        val along = (tip - back) / (tip - back).getDistance()
+        val side = Offset(-along.y, along.x)
+        drawPath(
+            Path().apply {
+                (back + side * (1.55f * u)).let { moveTo(it.x, it.y) }
+                (tip + side * (0.5f * u)).let { lineTo(it.x, it.y) }
+                (tip - side * (0.5f * u)).let { lineTo(it.x, it.y) }
+                (back - side * (1.55f * u)).let { lineTo(it.x, it.y) }
+                close()
+            },
+            tint,
+        )
+        drawCircle(tint, 1.55f * u, back)
+        drawCircle(tint, 0.5f * u, tip)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun UsageSheet(state: UsageState, computer: String, onRetry: () -> Unit, onDismiss: () -> Unit) {
+internal fun UsageSheet(state: UsageState, computer: String, onRetry: () -> Unit, onDismiss: () -> Unit) {
     val c = Trek.colors
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), containerColor = c.raised) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp).testTag("usage-sheet")) {
@@ -159,7 +204,7 @@ private fun ProviderCard(p: Provider) {
         }
         if (p.limits.isEmpty()) {
             Text(
-                p.today ?: p.note ?: if (p.no_limits) "No limits to show." else "Nothing reported yet.",
+                p.today ?: p.note ?: if (p.saysNoLimits) "No limits to show." else "Nothing reported yet.",
                 style = TrekType.subheadline, color = c.muted,
             )
         }
