@@ -477,9 +477,11 @@ jobs:
 
       # Nor is the text view and the controls every window is made of. Where Trek's copy differs from
       # its project's on purpose, the test says so ("Trek:").
+      # Its test support is turned on through a crate of the workspace: cargo takes no features for
+      # one outside it.
       - name: Test (vendored gpui-base)
         if: needs.plan.outputs.full == 'true'
-        run: cargo test --config "$CI_PROFILE" --locked -p gpui-base --features test-support --lib
+        run: cargo test --config "$CI_PROFILE" --locked -p gpui-base -p trek-assets --features trek-assets/test-support --lib
 
       - uses: ./.github/actions/rust-cache-save
         with:
