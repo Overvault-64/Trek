@@ -119,12 +119,17 @@ impl TlsIdentity {
         if !clean.is_empty() {
             names.push(format!("{clean}.local"));
         }
-        let cert = rcgen::generate_simple_self_signed(names).map_err(io::Error::other)?;
-        let cert_der = cert.cert.der().to_vec();
+        // The curve by name: rcgen's own choice changes between its versions.
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)
+            .map_err(io::Error::other)?;
+        let cert = rcgen::CertificateParams::new(names)
+            .and_then(|params| params.self_signed(&key))
+            .map_err(io::Error::other)?;
+        let cert_der = cert.der().to_vec();
         Ok(Self {
             fingerprint: fingerprint(&cert_der),
             cert_der,
-            key_der: cert.signing_key.serialize_der(),
+            key_der: key.serialize_der(),
         })
     }
 
@@ -187,6 +192,16 @@ fn private_permissions(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The curve phones have always been shown, whatever rcgen would choose itself.
+    #[test]
+    fn a_new_identity_has_a_p256_key() {
+        let made = TlsIdentity::generate("Desk").unwrap();
+        // The curve's object identifier, 1.2.840.10045.3.1.7, as the key and certificate hold it.
+        let p256 = [0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+        let names_it = |der: &[u8]| der.windows(p256.len()).any(|w| w == p256);
+        assert!(names_it(&made.key_der) && names_it(&made.cert_der));
+    }
 
     #[test]
     fn an_identity_is_kept_and_its_fingerprint_is_its_certificates() {
