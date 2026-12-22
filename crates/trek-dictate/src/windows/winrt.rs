@@ -152,6 +152,8 @@ struct Session {
     phrases: Phrases,
     /// The speech language's name, for a failure that's about it.
     language: String,
+    /// It isn't English, so its words go in as they were heard.
+    foreign: bool,
 }
 
 struct Take {
@@ -225,7 +227,7 @@ impl Worker {
                 // Words heard between the ask's answer and now.
                 let so_far = s.phrases.text();
                 if !so_far.is_empty() {
-                    let _ = take.heard.try_send(Heard::Partial(so_far));
+                    let _ = take.heard.try_send(Heard::Partial(so_far.into()));
                 }
                 s.take = Some(take);
             }
@@ -343,6 +345,10 @@ impl Worker {
             .and_then(|l| l.DisplayName())
             .map(|name| name.to_string_lossy())
             .unwrap_or_default();
+        let foreign = recognizer
+            .CurrentLanguage()
+            .and_then(|l| l.LanguageTag())
+            .is_ok_and(|tag| !tag.to_string_lossy().starts_with("en"));
         let n = self.next;
         self.next += 1;
         match self.listen(n, &recognizer, &language) {
@@ -357,6 +363,7 @@ impl Worker {
                     tokens,
                     phrases: Phrases::default(),
                     language,
+                    foreign,
                 });
                 if self.meter.is_none() {
                     self.meter = meter().ok();
@@ -479,7 +486,10 @@ impl Worker {
 impl Session {
     /// What Phrases made of an event goes to the take, if one has claimed the session.
     fn tell(&self, said: Option<Heard>) {
-        if let (Some(heard), Some(take)) = (said, &self.take) {
+        if let (Some(mut heard), Some(take)) = (said, &self.take) {
+            if let Heard::Partial(said) | Heard::Final(said) = &mut heard {
+                said.foreign = self.foreign;
+            }
             let _ = take.heard.try_send(heard);
         }
     }

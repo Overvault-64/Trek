@@ -10,10 +10,12 @@
 //! for its speech model (`hold`, with `getting_ready` saying how far the download has got), and
 //! abandoning it gives it up, as the engine stops the download.
 
+use crate::names::Names;
 use crate::{Access, Heard, Progress};
 use async_channel::Sender;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 thread_local! {
     static FAKE: RefCell<Option<Rc<RefCell<State>>>> = const { RefCell::new(None) };
@@ -41,6 +43,10 @@ struct State {
     alive: bool,
     finished: bool,
     heard: Option<Sender<Heard>>,
+    /// What the last take was told to listen for.
+    names: Arc<Names>,
+    /// Times it was told to get ready.
+    warmed: usize,
     level: f32,
     /// A download the asks wait for, and how far it has got.
     progress: Option<Progress>,
@@ -67,6 +73,8 @@ pub fn install() -> Fake {
         alive: false,
         finished: false,
         heard: None,
+        names: Arc::default(),
+        warmed: 0,
         level: 0.,
         progress: None,
     }));
@@ -171,6 +179,16 @@ impl Fake {
         self.0.borrow().takes
     }
 
+    /// The names the last take was given.
+    pub fn names(&self) -> Arc<Names> {
+        self.0.borrow().names.clone()
+    }
+
+    /// Times it was told a take may be coming.
+    pub fn warmed(&self) -> usize {
+        self.0.borrow().warmed
+    }
+
     /// Asks given up before their take started.
     pub fn abandoned(&self) -> usize {
         self.0.borrow().abandoned
@@ -232,7 +250,7 @@ pub(crate) fn ensure_permission(reply: Sender<Result<(), String>>) {
     }
 }
 
-pub(crate) fn start(heard: Sender<Heard>) -> Result<Take, String> {
+pub(crate) fn start(heard: Sender<Heard>, names: Arc<Names>) -> Result<Take, String> {
     let state = installed().ok_or_else(|| NONE_HERE.to_string())?;
     let mut s = state.borrow_mut();
     if let Some(why) = s.start_error.clone() {
@@ -243,6 +261,7 @@ pub(crate) fn start(heard: Sender<Heard>) -> Result<Take, String> {
     s.alive = true;
     s.finished = false;
     s.heard = Some(heard);
+    s.names = names;
     drop(s);
     Ok(Take(state))
 }
@@ -252,6 +271,12 @@ pub(crate) fn open_system_dictation() -> bool {
         state.borrow_mut().system_opened += 1;
     }
     false
+}
+
+pub(crate) fn warm() {
+    if let Some(state) = installed() {
+        state.borrow_mut().warmed += 1;
+    }
 }
 
 /// An ask still waiting is given up (its answer never comes, and with none left waiting the

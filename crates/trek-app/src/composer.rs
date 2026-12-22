@@ -28,9 +28,11 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::PathBuf;
+use std::sync::Arc;
 use trek_core::catalog::ModelInfo;
 use trek_core::orchestrate::{Consult, Consultant, Style};
 use trek_core::settings::FollowUp;
+use trek_core::store::Item;
 use trek_core::{AgentId, Effort, HandHolding, RunState};
 
 mod checks_bar;
@@ -127,6 +129,9 @@ pub struct Composer {
     voice: voice::Voice,
     /// The take in flight: the mic and the recognizer listening to it.
     dictation: Option<dictate::Dictation>,
+    /// `dictate_demo`'s voice: how many readings of it the waveform has taken.
+    #[cfg(feature = "shots")]
+    demo_voice: Option<u32>,
     /// While a take is open: what reads its results, the waveform's 20 fps tick, the wait after ✓.
     voice_tasks: Vec<Task<()>>,
     /// Holds the keyboard while the waveform is up (esc is ✕, ↩ is ✓).
@@ -504,6 +509,8 @@ impl Composer {
             restate: false,
             voice: voice::Voice::default(),
             dictation: None,
+            #[cfg(feature = "shots")]
+            demo_voice: None,
             voice_tasks: Vec::new(),
             voice_focus: cx.focus_handle(),
             draft_key: String::new(),
@@ -2409,10 +2416,17 @@ impl Composer {
             let tasks = std::mem::take(&mut self.voice_tasks);
             cx.spawn(async move |_, _| drop(tasks)).detach();
             if let Some(text) = effect.commit.as_deref() {
-                self.insert_dictated(text, window, cx);
+                self.insert_dictated(text, effect.heard.as_deref(), window, cx);
             } else if self.voice_focus.is_focused(window) {
                 self.focus(window, cx);
             }
+        }
+        if effect.count_down {
+            self.count_down(window, cx);
+        }
+        if effect.send {
+            let input = self.input.clone();
+            self.submit(input, window, cx);
         }
         if let Some(message) = effect.toast {
             let pane = match message.as_str() {
@@ -2433,6 +2447,116 @@ impl Composer {
         cx.notify();
     }
 
+    /// "Send it" was said: the message goes in a moment (`voice::SENDING`), unless it's stopped
+    /// or changed first.
+    fn count_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (take, text) = (self.voice.take, self.input.read(cx).value());
+        self.voice_tasks
+            .push(cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(voice::SENDING).await;
+                let _ = this.update_in(cx, |c, window, cx| {
+                    if c.voice.take != take || c.voice.phase != voice::Phase::Sending {
+                        return;
+                    }
+                    let same = c.input.read(cx).value() == text;
+                    c.voice_step(
+                        if same {
+                            voice::Event::SendingOver
+                        } else {
+                            voice::Event::Cancel
+                        },
+                        window,
+                        cx,
+                    );
+                });
+            }));
+    }
+
+    /// Ready what a take needs before the mic is pressed (the pointer came to it): what
+    /// recognizes speech, and the folder's file names. The microphone stays closed.
+    fn ready_to_dictate(&mut self, cx: &mut Context<Self>) {
+        dictate::warm();
+        pickers::ensure_file_index(self, cx);
+    }
+
+    /// The names dictation writes as the project does, likeliest first: what the thread has
+    /// been talking about, its branch, the agents and models, the folder's crates and packages,
+    /// commands and files. They stay on this computer, as the sound does.
+    fn dictation_names(&self, cx: &App) -> dictate::names::Names {
+        use dictate::names::{EXTENSIONS, Kind, Names, mentioned};
+        let ws = self.workspace.read(cx);
+        let is_file = |name: &str| {
+            name.rsplit_once('.')
+                .is_some_and(|(stem, ext)| !stem.is_empty() && EXTENSIONS.contains(&ext))
+        };
+        let mut names = Names::new();
+        let mut talk = vec![self.input.read(cx).value().to_string()];
+        if let Some(live) = ws.thread_id_in(&self.scope).and_then(|id| ws.live.get(id)) {
+            talk.extend(
+                live.items
+                    .iter()
+                    .rev()
+                    .take(voice::TALK)
+                    .filter_map(|i| match i {
+                        Item::User { text, .. } | Item::Assistant { text } => Some(text.clone()),
+                        _ => None,
+                    }),
+            );
+        }
+        for name in talk.iter().flat_map(|t| mentioned(t)).take(voice::TALK * 2) {
+            let kind = if is_file(&name) {
+                Kind::File
+            } else {
+                Kind::Symbol
+            };
+            names.add(kind, &name);
+        }
+        let thread = ws.thread_in(&self.scope);
+        let branch = thread
+            .and_then(|t| t.worktree.as_ref().map(|w| w.branch.clone()))
+            .or_else(|| ws.git_in(&self.scope).and_then(|g| g.branch.clone()));
+        for branch in branch.iter().map(String::as_str).chain(["origin/main"]) {
+            names.add(Kind::Branch, branch);
+        }
+        let agent = pickers::shown_prefs(self, cx).agent;
+        for a in ws.ready_agents().iter().chain([&agent]) {
+            // "Claude Code" is said "Claude" too.
+            let name = a.display_name();
+            names.add(Kind::Model, &name);
+            names.add(Kind::Model, name.split(' ').next().unwrap_or(&name));
+        }
+        for model in ws.models_for(&agent) {
+            // "Opus 5.5" is said "Opus", with or without its number.
+            if let Some(word) = model.name.split_whitespace().next() {
+                names.add(Kind::Model, word);
+            }
+        }
+        for command in ws.slash_commands(&self.scope, &agent) {
+            if command.kind != trek_agents::CommandKind::Agent {
+                names.add(Kind::Command, &command.name);
+            }
+        }
+        let files = self.pickers.files(ws.cwd_in(&self.scope).as_deref());
+        // The folders named as code is, nearest the top first: a workspace's crates, packages.
+        let mut folders: Vec<&str> = files
+            .iter()
+            .filter_map(|f| f.strip_suffix('/'))
+            .filter(|f| f.matches('/').count() <= 1 && !f.starts_with('.'))
+            .filter_map(|f| f.rsplit('/').next())
+            .filter(|f| f.contains(['-', '_']))
+            .collect();
+        folders.sort_unstable();
+        for folder in folders.into_iter().take(voice::FOLDERS) {
+            names.add(Kind::Package, folder);
+        }
+        let mut found: Vec<&String> = files.iter().filter(|f| is_file(f)).collect();
+        found.sort_by_key(|f| f.matches('/').count());
+        for file in found.into_iter().take(voice::FILES) {
+            names.add(Kind::File, file.rsplit('/').next().unwrap_or(file));
+        }
+        names
+    }
+
     /// Ask for the mic and speech recognition (on Windows that loads the speech model and opens
     /// the mic, so the mic spins until it listens; the first time, the model downloads, and the
     /// voice row shows how far it's got); once allowed, open the take. A take given up while it
@@ -2440,6 +2564,7 @@ impl Composer {
     /// for it lets go of the mic.
     fn ask_to_dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let take = self.voice.take;
+        self.ready_to_dictate(cx);
         let (tx, rx) = async_channel::bounded(1);
         dictate::ensure_permission(tx);
         // While the ask waits, whatever dictation is getting ready (a download) shows.
@@ -2485,7 +2610,8 @@ impl Composer {
                     return false;
                 }
                 let (heard, results) = async_channel::unbounded();
-                match allowed.and_then(|()| dictate::start(heard)) {
+                c.voice.names = Arc::new(c.dictation_names(cx));
+                match allowed.and_then(|()| dictate::start(heard, c.voice.names.clone())) {
                     Ok(d) => {
                         let live = d.live();
                         c.dictation = Some(d);
@@ -2518,6 +2644,7 @@ impl Composer {
             let s = self.input.read(cx);
             (s.value().to_string(), s.cursor())
         };
+        self.voice.sends = true;
         self.voice_step(
             voice::Event::Started {
                 live,
@@ -2543,23 +2670,34 @@ impl Composer {
                     }
                 }
             }));
-        self.voice_tasks.push(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(voice::TICK).await;
-                let going = this.update(cx, |c, cx| {
-                    if !c.voice.active() {
-                        return false;
+        // The folder's files were still being read: their names count from when they're in.
+        let mut reading = self.pickers.reading_files();
+        self.voice_tasks
+            .push(cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(voice::TICK).await;
+                    let going = this.update_in(cx, |c, window, cx| {
+                        if !c.voice.active() {
+                            return false;
+                        }
+                        if reading && !c.pickers.reading_files() {
+                            reading = false;
+                            c.voice.names = Arc::new(c.dictation_names(cx));
+                        }
+                        let level = c.dictation.as_ref().map_or(0., |d| d.level());
+                        #[cfg(feature = "shots")]
+                        let level = c.demo_level().unwrap_or(level);
+                        if c.voice.tick(level) {
+                            c.voice_step(voice::Event::Confirm, window, cx);
+                        }
+                        cx.notify();
+                        true
+                    });
+                    if !going.unwrap_or(false) {
+                        break;
                     }
-                    let level = c.dictation.as_ref().map_or(0., |d| d.level());
-                    c.voice.levels.push(level);
-                    cx.notify();
-                    true
-                });
-                if !going.unwrap_or(false) {
-                    break;
                 }
-            }
-        }));
+            }));
         self.voice_focus.focus(window, cx);
     }
 
@@ -2580,23 +2718,51 @@ impl Composer {
     }
 
     /// Voice mode with no mic and no Speech, for captures (the shots harness's `dictate-demo
-    /// [text]`): a live take opens, and `text`, if any, shows as heard so far with a burst of
-    /// speech at the waveform's right end. ✓ and ✕ then work as in a real take.
+    /// [text]`): a live take opens, and `text`, if any, shows as heard so far with a made-up
+    /// voice at the waveform. ✓ and ✕ then work as in a real take. A text that ends with
+    /// "send it" is one that's over: its voice goes quiet.
     #[cfg(feature = "shots")]
     pub fn dictate_demo(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (heard, results) = async_channel::unbounded();
-        if !text.trim().is_empty() {
-            let _ = heard.try_send(dictate::Heard::Partial(text.trim().to_string()));
+        let text = text.trim();
+        if !text.is_empty() {
+            let _ = heard.try_send(dictate::Heard::Partial(text.into()));
         }
         drop(heard);
+        self.voice.names = Arc::new(self.dictation_names(cx));
         self.begin_voice(true, results, window, cx);
-        if !text.trim().is_empty() {
-            for i in 0..36 {
-                let level = ((i as f32) * 0.9).sin().abs() * 0.85 * ((i % 7) as f32 / 7. + 0.3);
+        self.demo_voice = (!text.is_empty()).then_some(0);
+        if !text.is_empty() {
+            for _ in 0..160 {
+                let level = self.demo_level().unwrap_or(0.);
                 self.voice.levels.push(level);
             }
         }
+        if text
+            .to_lowercase()
+            .trim_end_matches('.')
+            .ends_with("send it")
+        {
+            self.demo_voice = None;
+        }
         cx.notify();
+    }
+
+    /// The next reading of `dictate_demo`'s voice: syllables five a second, in words and
+    /// phrases with gaps between, over a quiet room.
+    #[cfg(feature = "shots")]
+    fn demo_level(&mut self) -> Option<f32> {
+        let i = self.demo_voice.as_mut()?;
+        *i += 1;
+        let t = *i as f32 * voice::TICK.as_secs_f32();
+        let phrase = (t * 0.9).sin() > -0.55;
+        let word = (t * 5.3).sin() + (t * 2.1).cos() > -0.5;
+        let syllable = (t * 15.7).sin().abs() * 0.6 + (t * 7.3).sin().abs() * 0.4;
+        Some(if phrase && word {
+            0.22 + 0.5 * syllable
+        } else {
+            0.06
+        })
     }
 
     /// The text area while the waveform is up: what's typed, with what's heard so far at the
@@ -2659,11 +2825,28 @@ impl Composer {
         });
     }
 
-    /// What the mic heard, at the cursor — space-separated from the text it lands in.
-    fn insert_dictated(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// What was said, at the cursor, a space from the text it lands in. `heard`: the words as
+    /// they were heard, where writing them changed them. They go in first and `text` over them,
+    /// so undo brings them back, and undo again takes them out.
+    fn insert_dictated(
+        &mut self,
+        text: &str,
+        heard: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.input.update(cx, |s, cx| {
-            let padded = voice::spaced(&s.value(), s.cursor(), text);
-            s.insert(padded, window, cx);
+            let (value, at) = (s.value(), s.cursor());
+            let text = voice::fitted(&value, at, text);
+            let Some(heard) = heard else {
+                s.insert(text, window, cx);
+                return;
+            };
+            let heard = voice::spaced(&value, at, heard);
+            let from = s.selected_range().start;
+            s.insert(heard.clone(), window, cx);
+            s.set_selected_range(from..from + heard.len(), cx);
+            s.replace(text, window, cx);
         });
         self.focus(window, cx);
         cx.notify();
@@ -5308,7 +5491,12 @@ impl Render for Composer {
                         .into_any_element()
                 })
                 .when(!asking, |el| {
-                    el.on_click(cx.listener(|this, _, window, cx| this.dictate(window, cx)))
+                    el.on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        if *over {
+                            this.ready_to_dictate(cx)
+                        }
+                    }))
+                    .on_click(cx.listener(|this, _, window, cx| this.dictate(window, cx)))
                 })
                 .into_any_element()
         });
@@ -5319,6 +5507,14 @@ impl Render for Composer {
         let voice_row = self.voice.row().then(|| {
             let preparing = self.voice.preparing();
             let finishing = self.voice.phase == voice::Phase::Finishing || preparing.is_some();
+            // "Send it" was said: ✓ is the send button, which it does.
+            let sending = self.voice.phase == voice::Phase::Sending;
+            let sends = sending || self.voice.asks_send;
+            // The strip moves while there's a voice to follow, or a wait to count down.
+            let still = crate::motion::reduced(cx);
+            if !still && !finishing {
+                window.request_animation_frame();
+            }
             // `#EDEDED`, a shade darker under the pointer. Night's rest is already firmer than 0.12,
             // so there the hover needs to go past it to be seen.
             let hover = if fluent::WINDOWS && theme.mode.is_dark() {
@@ -5335,7 +5531,11 @@ impl Render for Composer {
                 .cursor_pointer()
                 .bg(rest)
                 .hover(move |s| s.bg(hover))
-                .tip(crate::keys::shared("Discard (esc)"))
+                .tip(crate::keys::shared(if sending {
+                    "Keep editing (esc)" // keys::shared
+                } else {
+                    "Discard (esc)" // keys::shared
+                }))
                 .child(
                     Icon::new(IconName::Close)
                         .size(px(13.))
@@ -5355,6 +5555,10 @@ impl Render for Composer {
                 .bg(fill)
                 .tip(crate::keys::shared(if finishing {
                     waiting
+                } else if sending {
+                    "Send now (↩)" // keys::shared
+                } else if sends {
+                    "Insert the text and send (↩)" // keys::shared
                 } else {
                     "Insert the text (↩)" // keys::shared
                 }))
@@ -5364,10 +5568,14 @@ impl Render for Composer {
                         .color(on_fill)
                         .into_any_element()
                 } else {
-                    Icon::new(IconName::Check)
-                        .size(px(15.))
-                        .text_color(on_fill)
-                        .into_any_element()
+                    Icon::new(if sends {
+                        IconName::ArrowUp
+                    } else {
+                        IconName::Check
+                    })
+                    .size(px(15.))
+                    .text_color(on_fill)
+                    .into_any_element()
                 })
                 // At full strength from the start: it takes the send button's place, in the send
                 // button's ember, so there's nothing for a fade to bring in.
@@ -5380,9 +5588,16 @@ impl Render for Composer {
                 });
             // The strip runs from the text's left edge to 16 px short of ✕; ✕ and ✓ sit where
             // the mic and send were, 4 px apart.
-            let strip = match preparing {
+            let told = preparing.or_else(|| sending.then(|| "Sending…".to_string()));
+            let strip = match told {
                 Some(said) => {
-                    let fraction = self.voice.progress.map_or(0., |p| p.fraction());
+                    let fraction = if !sending {
+                        self.voice.progress.map_or(0., |p| p.fraction())
+                    } else if still {
+                        1.
+                    } else {
+                        self.voice.left()
+                    };
                     h_flex()
                         .id("voice-preparing")
                         .test_support()
@@ -5401,7 +5616,25 @@ impl Render for Composer {
                         .child(voice::progress_line(fraction, theme.muted_foreground))
                         .into_any_element()
                 }
-                None => voice::waveform(self.voice.levels.bars().collect(), theme.muted_foreground)
+                None => h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(12.))
+                    .child(voice::waveform(
+                        self.voice.levels.bars().collect(),
+                        (!still).then(|| self.voice.levels.drift()),
+                        theme.foreground,
+                        theme.muted_foreground,
+                    ))
+                    .child(
+                        div()
+                            .id("voice-clock")
+                            .flex_none()
+                            .text_size(px(look::LABEL))
+                            .text_color(theme.muted_foreground)
+                            .font_features(crate::context_popover::figures())
+                            .child(self.voice.clock()),
+                    )
                     .into_any_element(),
             };
             h_flex()
@@ -5845,6 +6078,23 @@ impl Render for Composer {
                 let k = &ev.keystroke;
                 // Voice mode: esc is ✕ and ↩ is ✓ (and while dictation gets ready, esc gives up;
                 // ↩ is the composer's own, as its text is still typed).
+                // A message about to be sent because it was asked for: ↩ sends it now, esc keeps
+                // it, and typing (or anything else) goes on with the text.
+                if this.voice.phase == voice::Phase::Sending {
+                    let sends = k.key == "enter" && !k.modifiers.modified();
+                    if sends || k.key == "escape" {
+                        cx.stop_propagation();
+                    }
+                    let event = if sends {
+                        voice::Event::Confirm
+                    } else {
+                        voice::Event::Cancel
+                    };
+                    this.voice_step(event, window, cx);
+                    if sends || k.key == "escape" {
+                        return;
+                    }
+                }
                 if (this.voice.active()
                     || this.voice.phase == voice::Phase::Preparing && k.key == "escape")
                     && !k.modifiers.modified()

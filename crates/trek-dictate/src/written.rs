@@ -1,0 +1,1426 @@
+//! What was said, as the speaker would have written it. A recognizer writes down the words; this
+//! takes out the "um"s and the false starts, follows the corrections ("the red one, no wait, the
+//! blue one"), writes the project's names as the project does, lays out lists and line breaks,
+//! and does what's asked in ordinary words: "new line", "scratch that", "make that a list",
+//! "send it".
+//!
+//! Rules, not a model, so it takes no time, works on every computer, and can't add anything: a
+//! word that comes out was said, or is a name of the project's that was (`nothing_is_added`). It
+//! would rather leave a take as it was said than guess. A command counts only said by itself,
+//! with a pause or a stop either side; "don't send it" and "add a new line" are words like any
+//! others. The raw words are kept beside the written ones, and undo brings them back.
+//!
+//! The rules know English. A take in another language goes in as its recognizer wrote it.
+
+#[cfg(any(test, feature = "test-support"))]
+use crate::names::spoken;
+use crate::names::{EXTENSIONS, Names, plain};
+use crate::said::Said;
+
+/// A take, written.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Written {
+    pub text: String,
+    /// The take ended with "send it", said by itself: the message is to go.
+    pub send: bool,
+}
+
+/// What goes before a word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Break {
+    #[default]
+    None,
+    Line,
+    Paragraph,
+    Bullet,
+    Number(usize),
+}
+
+/// A word of the take: its letters, the marks around them, and the pause before it.
+#[derive(Clone, Debug, Default)]
+struct Tok {
+    open: String,
+    core: String,
+    marks: String,
+    /// `None` when pauses aren't known.
+    pause: Option<f32>,
+    brk: Break,
+    /// Written as it is on purpose (a name, a flag): no rule changes its letters again.
+    fixed: bool,
+}
+
+impl Tok {
+    fn low(&self) -> String {
+        plain(&self.core)
+    }
+    fn stops(&self) -> bool {
+        self.marks.contains(['.', '?', '!', ':'])
+    }
+    fn marked(&self) -> bool {
+        !self.marks.is_empty()
+    }
+}
+
+/// A pause that sets words apart from the ones before them.
+const APART: f32 = 0.3;
+
+/// `said`, written.
+pub fn write(said: &Said, names: &Names) -> Written {
+    write_as(said, names, true)
+}
+
+/// `said`, written for a field with no message to send: "send it" is words there.
+pub fn write_words(said: &Said, names: &Names) -> String {
+    write_as(said, names, false).text
+}
+
+fn write_as(said: &Said, names: &Names, sends: bool) -> Written {
+    if said.foreign {
+        return Written {
+            text: said.text.trim().to_string(),
+            send: false,
+        };
+    }
+    let mut toks = split(said);
+    if toks.is_empty() {
+        return Written::default();
+    }
+    code(&mut toks, names);
+    name(&mut toks, names);
+    fillers(&mut toks);
+    again(&mut toks);
+    let send = commands(&mut toks, sends);
+    corrections(&mut toks, names);
+    numbered(&mut toks);
+    finish(&mut toks);
+    Written {
+        text: join(&toks),
+        send,
+    }
+}
+
+fn split(said: &Said) -> Vec<Tok> {
+    let mut out: Vec<Tok> = Vec::new();
+    let mut at = 0;
+    for word in said.text.split_whitespace() {
+        // `split_whitespace` gives slices of the text, in order.
+        let from = said.text[at..].find(word).map_or(at, |i| at + i);
+        at = from + word.len();
+        // A stop counts as one only at a word's end: "0.45" and "voice.rs" keep theirs.
+        let body = word.trim_start_matches(['"', '“', '‘', '(', '[']);
+        let open = word[..word.len() - body.len()].to_string();
+        let core = body.trim_end_matches(['.', ',', '?', '!', ';', ':', '…', '"', '”', ')', ']']);
+        let marks = body[core.len()..].to_string();
+        if core.is_empty() {
+            match out.last_mut() {
+                Some(last) if open.is_empty() => last.marks.push_str(&marks),
+                _ => {}
+            }
+            continue;
+        }
+        out.push(Tok {
+            open,
+            core: core.to_string(),
+            marks,
+            pause: said.pause_at(from),
+            ..Default::default()
+        });
+    }
+    out
+}
+
+fn join(toks: &[Tok]) -> String {
+    let mut out = String::new();
+    for t in toks {
+        let first = out.is_empty();
+        match t.brk {
+            Break::None if first => {}
+            Break::None => out.push(' '),
+            Break::Line | Break::Paragraph if first => {}
+            Break::Line => out.push('\n'),
+            Break::Paragraph => out.push_str("\n\n"),
+            Break::Bullet => out.push_str(if first { "- " } else { "\n- " }),
+            Break::Number(n) => {
+                if !first {
+                    out.push('\n');
+                }
+                out.push_str(&format!("{n}. "));
+            }
+        }
+        out.push_str(&t.open);
+        out.push_str(&t.core);
+        out.push_str(&t.marks);
+    }
+    out
+}
+
+fn is(word: &str, any: &[&str]) -> bool {
+    any.contains(&word)
+}
+
+fn lows(toks: &[Tok]) -> Vec<String> {
+    toks.iter().map(Tok::low).collect()
+}
+
+/// A new thought starts at `i`: after a stop, or after a pause.
+fn starts(toks: &[Tok], i: usize) -> bool {
+    i == 0
+        || i >= toks.len()
+        || toks[i].brk != Break::None
+        || toks[i - 1].stops()
+        || toks[i].pause.is_some_and(|p| p >= APART)
+}
+
+/// Where the sentence `i` is in starts.
+fn sentence(toks: &[Tok], i: usize) -> usize {
+    (1..=i)
+        .rev()
+        .find(|j| toks[*j].brk != Break::None || toks[*j - 1].stops())
+        .unwrap_or(0)
+}
+
+/// One past the sentence's last word.
+fn sentence_end(toks: &[Tok], i: usize) -> usize {
+    (i + 1..toks.len())
+        .find(|j| toks[*j].brk != Break::None || toks[*j - 1].stops())
+        .unwrap_or(toks.len())
+}
+
+/// Always written with a capital ("may" and "march" are words of their own too).
+const CAPITAL: &[&str] = &[
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+    "January",
+    "February",
+    "April",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+fn lower_first(t: &mut Tok) {
+    let all_capitals = t.core.len() > 1 && !t.core.chars().any(char::is_lowercase);
+    let named = is(&t.core, CAPITAL) || t.core == "I" || t.core.starts_with("I'");
+    if t.fixed || all_capitals || named {
+        return;
+    }
+    // "iPhone" and "WorkspaceEvent" have capitals of their own.
+    if t.core.chars().skip(1).any(char::is_uppercase) {
+        return;
+    }
+    let mut c = t.core.chars();
+    if let Some(first) = c.next() {
+        t.core = first.to_lowercase().chain(c).collect();
+    }
+}
+
+fn upper_first(t: &mut Tok) {
+    if t.fixed || t.core.chars().skip(1).any(char::is_uppercase) {
+        return;
+    }
+    let mut c = t.core.chars();
+    if let Some(first) = c.next() {
+        t.core = first.to_uppercase().chain(c).collect();
+    }
+}
+
+// Code said aloud.
+
+/// "slash plan" where it starts a take, "dash dash release", "main dot rs".
+fn code(toks: &mut Vec<Tok>, names: &Names) {
+    let words = lows(toks);
+    // A slash command is one only at the start of a message, as the composer reads it.
+    if words.first().is_some_and(|w| w == "slash")
+        && let Some((command, n)) = names.command(&words[1..])
+    {
+        let marks = toks[n].marks.clone();
+        let ends = toks.len() == n + 1;
+        toks[0].core = format!("/{command}");
+        toks[0].fixed = true;
+        // "Slash compact." is the command and nothing more; "/plan, add …" reads as one line.
+        toks[0].marks = if ends {
+            String::new()
+        } else {
+            marks.replace([',', '.'], "")
+        };
+        toks.drain(1..=n);
+        if let Some(next) = toks.get_mut(1) {
+            lower_first(next);
+        }
+    } else if let Some(command) = toks[0].core.strip_prefix('/')
+        && let Some((command, 1)) = names.command(&[plain(command)])
+    {
+        toks[0].core = format!("/{command}");
+        toks[0].fixed = true;
+        if toks.len() == 1 {
+            toks[0].marks.clear();
+        }
+    }
+    let mut i = 0;
+    while i < toks.len() {
+        let words = lows(&toks[i..]);
+        let dash =
+            |t: &Tok| t.core.chars().all(|c| matches!(c, '-' | '–' | '—')) || t.low() == "dash";
+        // "dash dash workspace", however the dashes were written.
+        let doubled = toks[i].core == "--" || toks[i].core == "—";
+        let dashes = if doubled {
+            1
+        } else if dash(&toks[i]) && toks.get(i + 1).is_some_and(dash) {
+            2
+        } else {
+            0
+        };
+        if dashes > 0 && i + dashes < toks.len() {
+            // The flags people say most are one word, heard as two: "work space".
+            let two = words
+                .get(dashes + 1)
+                .map(|b| format!("{}{b}", words[dashes]));
+            let n = if two.is_some_and(|w| is(&w, &["workspace", "allfeatures", "nofailfast"])) {
+                2
+            } else {
+                1
+            };
+            let last = i + dashes + n - 1;
+            let flag: String = (i + dashes..=last)
+                .map(|j| toks[j].core.to_lowercase())
+                .collect();
+            toks[i].core = format!("--{flag}");
+            toks[i].marks = toks[last].marks.clone();
+            toks[i].fixed = true;
+            toks.drain(i + 1..=last);
+        } else if i > 0 && i + 1 < toks.len() && words[0] == "dot" && !toks[i - 1].marked() {
+            // "main dot r s", "readme dot md".
+            let one = toks[i + 1].core.to_lowercase();
+            let two = toks
+                .get(i + 2)
+                .map(|t| format!("{one}{}", t.core.to_lowercase()));
+            let n = if two.as_deref().is_some_and(|e| is(e, EXTENSIONS)) && one.len() == 1 {
+                Some((two.unwrap_or_default(), 2))
+            } else {
+                is(&one, EXTENSIONS).then_some((one, 1))
+            };
+            if let Some((ext, n)) = n {
+                toks[i - 1].core = format!("{}.{ext}", toks[i - 1].core.to_lowercase());
+                toks[i - 1].marks = toks[i + n].marks.clone();
+                toks.drain(i..=i + n);
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Words with one right way to write them, whatever a recognizer made of them.
+const WRITTEN_SO: &[&str] = &[
+    "API",
+    "CLI",
+    "CSS",
+    "HTML",
+    "JSON",
+    "YAML",
+    "TOML",
+    "SQL",
+    "SSH",
+    "URL",
+    "HTTP",
+    "HTTPS",
+    "GitHub",
+    "macOS",
+    "iOS",
+    "iPhone",
+    "iPad",
+    "JavaScript",
+    "TypeScript",
+    "SwiftUI",
+    "README",
+];
+
+/// The project's names, written as it writes them.
+fn name(toks: &mut Vec<Tok>, names: &Names) {
+    for t in toks.iter_mut().filter(|t| !t.fixed) {
+        if names.exact(&t.core).is_some_and(|n| n.shown.len() > 1) {
+            t.fixed = true;
+        } else if let Some(file) = names.file(&t.core) {
+            t.core = file.to_string();
+            t.fixed = true;
+        } else if let Some(so) = WRITTEN_SO.iter().find(|w| w.eq_ignore_ascii_case(&t.core)) {
+            t.core = so.to_string();
+            t.fixed = true;
+        }
+    }
+    // An agent or a model; "a haiku" is a poem.
+    for i in 0..toks.len() {
+        let common = i > 0 && is(&toks[i - 1].low(), &["a", "an", "the", "this", "my"]);
+        if !toks[i].fixed
+            && !common
+            && let Some(model) = names.model(&toks[i].core)
+        {
+            toks[i].core = model.to_string();
+            toks[i].fixed = true;
+        }
+    }
+    // "works on windows": the system, unless they're windows of something.
+    for i in 1..toks.len() {
+        let ends = toks[i].marked()
+            || toks
+                .get(i + 1)
+                .is_none_or(|t| is(&t.low(), &["and", "or", "but", "too"]));
+        if toks[i].core == "windows" && toks[i - 1].low() == "on" && ends {
+            toks[i].core = "Windows".into();
+        }
+    }
+    // "the … function": a name beside a word that points to it.
+    let mut named = toks.iter().map(|t| t.fixed).collect::<Vec<_>>();
+    let mut i = 0;
+    while i < toks.len() {
+        let words = lows(toks);
+        let from = sentence(toks, i).max(i.saturating_sub(6));
+        let from = (from..i).rev().find(|j| named[*j]).map_or(from, |j| j + 1);
+        let to = sentence_end(toks, i).min(i + 7);
+        // A comma between keeps the words apart, except one inside the name ("origin, Maine").
+        let open = i == 0 || !toks[i - 1].marked();
+        let before: &[String] = if open { &words[from..i] } else { &[] };
+        let after: &[String] = if toks[i].marked() {
+            &[]
+        } else {
+            &words[i + 1..to]
+        };
+        if !named[i]
+            && let Some(f) = names.beside(&words[i], before, after)
+        {
+            let a = if f.before { i - f.words } else { i + 1 };
+            let b = a + f.words;
+            let shown = f.shown.to_string();
+            replace(toks, a, b, &shown);
+            named.splice(a..b, [true]);
+            i = if f.before { a + 2 } else { a + 1 };
+            continue;
+        }
+        i += 1;
+    }
+    // Where a sentence has named one of the project's names, another said word for word in it is
+    // one too: "in the trek-dictate crate, not in trek words".
+    let mut i = 0;
+    while i < toks.len() {
+        let (from, to) = (sentence(toks, i), sentence_end(toks, i));
+        let project = |t: &Tok| t.fixed && t.core.contains(['-', '_', '/']);
+        if !toks[i].fixed && toks[from..to].iter().any(project) {
+            let words = lows(&toks[i..to]);
+            if let Some((shown, n)) = names.said(&words)
+                && toks[i..i + n - 1].iter().all(|t| !t.marked())
+            {
+                let shown = shown.to_string();
+                replace(toks, i, i + n, &shown);
+            }
+        }
+        i += 1;
+    }
+}
+
+/// `shown` in place of the words from `a` up to `b`.
+fn replace(toks: &mut Vec<Tok>, a: usize, b: usize, shown: &str) {
+    let marks = toks[b - 1].marks.clone();
+    toks[a].core = shown.to_string();
+    toks[a].marks = marks;
+    toks[a].fixed = true;
+    toks.drain(a + 1..b);
+}
+
+// Hesitation.
+
+const FILLERS: &[&str] = &["um", "umm", "uh", "uhm", "uhh", "erm", "er", "mm", "hmm"];
+
+/// Words that can't end a sentence: one before a pause means the speaker wasn't done.
+const UNFINISHED: &[&str] = &[
+    "a", "an", "the", "and", "but", "or", "so", "then", "to", "of", "in", "on", "for", "with",
+    "at", "by", "from", "my", "your", "our", "its", "their", "is", "are", "was", "if", "that",
+    "which", "because", "as", "should", "could", "would", "can", "will", "must", "we", "i", "they",
+];
+
+/// What opens a first half that a comma closes.
+const OPENERS: &[&str] = &[
+    "if", "when", "once", "after", "before", "since", "because", "although", "while", "unless",
+    "until",
+];
+
+fn fillers(toks: &mut Vec<Tok>) {
+    let mut i = 0;
+    while i < toks.len() {
+        let low = toks[i].low();
+        // "Ah" is a word with something to say; between commas or pauses it's a breath.
+        let breath = low == "ah" && starts_or_comma(toks, i) && toks[i].marked();
+        if !(is(&low, FILLERS) || breath) || toks[i].fixed || toks.len() == 1 {
+            i += 1;
+            continue;
+        }
+        let gone = toks.remove(i);
+        if let Some(next) = toks.get_mut(i) {
+            next.pause = match (next.pause, gone.pause) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+        }
+        let Some(p) = i.checked_sub(1) else {
+            continue;
+        };
+        if is(&toks[p].low(), UNFINISHED) {
+            // "and then, uh, move it"; "keep them in. Ah, separate commits".
+            let stopped = toks[p].stops() || gone.stops();
+            toks[p].marks.clear();
+            if stopped && let Some(next) = toks.get_mut(i) {
+                lower_first(next);
+            }
+        } else if !toks[p].marked() && gone.stops() {
+            toks[p].marks = gone.marks;
+        } else if toks[p].marks == "," && gone.marks == "," {
+            // Both commas were there for the "um" ("can you, uh, check"), unless the sentence
+            // wants one here anyway: "if it fails, um, try again".
+            if !is(&toks[sentence(toks, p)].low(), OPENERS) {
+                toks[p].marks.clear();
+            }
+        }
+    }
+}
+
+fn starts_or_comma(toks: &[Tok], i: usize) -> bool {
+    starts(toks, i) || toks[i - 1].marked()
+}
+
+/// Words said twice on the way to the rest: "the, the sidebar", "I think we should, I think we
+/// should split it". "Very, very slow" and "that that" are meant.
+fn again(toks: &mut Vec<Tok>) {
+    const STUTTER: &[&str] = &[
+        "the", "a", "an", "i", "we", "you", "they", "it's", "its", "to", "of", "in", "on", "at",
+        "for", "and", "but", "with", "my", "your", "can", "if", "is", "this", "when",
+    ];
+    let mut i = 0;
+    while i + 1 < toks.len() {
+        let words = lows(toks);
+        if words[i] == words[i + 1] && is(&words[i], STUTTER) && !toks[i].stops() {
+            drop_words(toks, i, i + 1);
+            continue;
+        }
+        let rest = toks.len() - i;
+        let repeated = (2..=(rest / 2).min(7)).rev().find(|n| {
+            let (a, b) = (&words[i..i + n], &words[i + n..i + 2 * n]);
+            let last = &toks[i + n - 1];
+            a == b
+                && (is(&a[n - 1], UNFINISHED) || last.marks == "," && *n > 2)
+                && (last.marked() || starts(toks, i + n))
+                // It goes on: a phrase said twice and left is said twice.
+                && i + 2 * n < toks.len()
+                && !toks[i + 2 * n - 1].stops()
+        });
+        match repeated {
+            Some(n) => drop_words(toks, i, i + n),
+            None => i += 1,
+        }
+    }
+}
+
+/// Take out the words from `a` to `b`; the next one stands where the first did.
+fn drop_words(toks: &mut Vec<Tok>, a: usize, b: usize) {
+    let capital = toks[a].core.chars().next().is_some_and(char::is_uppercase);
+    let (pause, brk) = (toks[a].pause, toks[a].brk);
+    toks.drain(a..b);
+    if let Some(t) = toks.get_mut(a) {
+        t.pause = pause;
+        t.brk = brk;
+        if capital {
+            upper_first(t);
+        } else {
+            lower_first(t);
+        }
+    }
+}
+
+// Commands.
+
+enum Command {
+    Line,
+    Paragraph,
+    Scratch,
+    ScratchAll,
+    List(bool),
+    Send,
+}
+
+/// What a phrase said by itself asks for. Only ways of saying it that can't be meant for the
+/// agent: "delete that" and "make it a list" may be about the work.
+fn command(words: &[String]) -> Option<Command> {
+    let said: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| {
+            !is(
+                w,
+                &[
+                    "okay", "ok", "please", "now", "and", "actually", "no", "alright",
+                ],
+            )
+        })
+        .collect();
+    // All of it was politeness.
+    if said.is_empty() || said.len() > 6 {
+        return None;
+    }
+    Some(match said.join(" ").as_str() {
+        "new line" | "newline" | "next line" | "start a new line" | "line break" => Command::Line,
+        "new paragraph" | "next paragraph" | "start a new paragraph" => Command::Paragraph,
+        "scratch that"
+        | "strike that"
+        | "scratch that last bit"
+        | "scratch the last bit"
+        | "scratch the last sentence" => Command::Scratch,
+        "scratch all that" | "scratch all of that" | "scratch everything" | "scratch it all" => {
+            Command::ScratchAll
+        }
+        "make that a list"
+        | "make this a list"
+        | "turn that into a list"
+        | "put that in a list"
+        | "make that a bulleted list"
+        | "make that bullet points"
+        | "turn that into bullet points" => Command::List(false),
+        "make that a numbered list" | "turn that into a numbered list" | "number that list" => {
+            Command::List(true)
+        }
+        "send it" | "send that" | "send this" | "send the message" | "send message" => {
+            Command::Send
+        }
+        _ => return None,
+    })
+}
+
+/// Do what's asked in the take, in order; whether it ends with "send it" (where `sends`).
+fn commands(toks: &mut Vec<Tok>, sends: bool) -> bool {
+    let mut i = 0;
+    while i < toks.len() {
+        if !apart(toks, i) {
+            i += 1;
+            continue;
+        }
+        let found = (i + 1..=toks.len().min(i + 8)).rev().find_map(|end| {
+            if !(end == toks.len() || apart(toks, end)) {
+                return None;
+            }
+            command(&lows(&toks[i..end])).map(|c| (c, end))
+        });
+        let Some((what, end)) = found else {
+            i += 1;
+            continue;
+        };
+        // A question ("New line?") asks; it doesn't tell.
+        if toks[end - 1].marks.contains('?') {
+            i = end;
+            continue;
+        }
+        match what {
+            Command::Send if sends && end == toks.len() && i > 0 => {
+                toks.truncate(i);
+                settle(toks);
+                return true;
+            }
+            // By itself, or with more after it, it's for the agent.
+            Command::Send => i = end,
+            Command::Line | Command::Paragraph => {
+                let brk = if matches!(what, Command::Line) {
+                    Break::Line
+                } else {
+                    Break::Paragraph
+                };
+                toks.drain(i..end);
+                if let Some(p) = i.checked_sub(1) {
+                    if toks[p].marks == "," {
+                        toks[p].marks.clear();
+                    }
+                    if let Some(next) = toks.get_mut(i) {
+                        next.brk = brk;
+                        upper_first(next);
+                    }
+                }
+            }
+            Command::Scratch if i == 0 => i = end,
+            Command::Scratch => {
+                let from = sentence(toks, i - 1);
+                let (brk, first) = (toks[from].brk, from == 0);
+                toks.drain(from..end);
+                if let Some(next) = toks.get_mut(from) {
+                    next.brk = brk;
+                    if first || toks[from - 1].stops() {
+                        upper_first(&mut toks[from]);
+                    }
+                }
+                i = from;
+            }
+            Command::ScratchAll => {
+                toks.drain(..end);
+                if let Some(next) = toks.first_mut() {
+                    upper_first(next);
+                }
+                i = 0;
+            }
+            Command::List(numbered) => match listed(toks, i, numbered) {
+                Some(list) => {
+                    let from = sentence(toks, i - 1);
+                    let n = list.len();
+                    toks.splice(from..end, list);
+                    i = from + n;
+                    if let Some(next) = toks.get_mut(i)
+                        && next.brk == Break::None
+                    {
+                        next.brk = Break::Paragraph;
+                        upper_first(next);
+                    }
+                }
+                // Nothing there to make one of: the words stay.
+                None => i = end,
+            },
+        }
+    }
+    false
+}
+
+/// A command may start or end at `i`: a pause there, or a stop where pauses aren't known. A
+/// recognizer puts a comma, or nothing, where a speaker paused, and a stop where they didn't.
+fn apart(toks: &[Tok], i: usize) -> bool {
+    match toks.get(i).map(|t| t.pause) {
+        _ if i == 0 => true,
+        None => true,
+        Some(Some(p)) => p >= APART || (toks[i - 1].stops() && p > 0.),
+        Some(None) => toks[i - 1].stops() || toks[i].brk != Break::None,
+    }
+}
+
+/// The text ends here now: with a stop, not a comma.
+fn settle(toks: &mut [Tok]) {
+    if let Some(last) = toks.last_mut()
+        && last.marks == ","
+    {
+        last.marks = ".".into();
+    }
+}
+
+/// The sentence before `i` as a list: "We need a faster start, better names, and fewer clicks".
+fn listed(toks: &[Tok], i: usize, numbered: bool) -> Option<Vec<Tok>> {
+    // What comes right before a list's first thing.
+    const HEADS: &[&str] = &[
+        "need",
+        "want",
+        "add",
+        "fix",
+        "check",
+        "update",
+        "include",
+        "have",
+        "has",
+        "are",
+        "is",
+        "remove",
+        "try",
+        "use",
+        "support",
+        "create",
+        "write",
+        "test",
+        "show",
+        "get",
+        "like",
+        "for",
+        "following",
+        "things",
+        "change",
+        "make",
+        "rename",
+        "delete",
+        "review",
+        "clean",
+        "to",
+    ];
+    let i = i.checked_sub(1)?;
+    let from = sentence(toks, i);
+    let body = &toks[from..=i];
+    // Where each thing starts: after a comma, with an "and" or "or" left out.
+    let mut items: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0;
+    let commas = body.iter().filter(|t| t.marks == ",").count();
+    for (k, t) in body.iter().enumerate() {
+        let joins = is(&t.low(), &["and", "or"]);
+        let split = joins && k > start && (commas == 0 || k + 2 >= body.len());
+        if split {
+            items.push((start, k));
+            start = k + 1;
+        } else if joins && k == start {
+            start = k + 1;
+        } else if t.marks == "," {
+            items.push((start, k + 1));
+            start = k + 1;
+        }
+    }
+    if start < body.len() {
+        items.push((start, body.len()));
+    }
+    items.retain(|(a, b)| b > a);
+    if items.len() < 2 {
+        return None;
+    }
+    let (first, first_end) = items[0];
+    let head = (first..first_end.saturating_sub(1))
+        .find(|k| body[*k].marks == ":" || is(&body[*k].low(), HEADS));
+    let mut out: Vec<Tok> = Vec::new();
+    if let Some(h) = head {
+        out.extend(body[..=h].iter().cloned());
+        if let Some(last) = out.last_mut() {
+            last.marks = ":".into();
+        }
+        items[0].0 = h + 1;
+    }
+    for (n, (a, b)) in items.into_iter().enumerate() {
+        let mut item = body[a..b].to_vec();
+        item[0].brk = if numbered {
+            Break::Number(n + 1)
+        } else {
+            Break::Bullet
+        };
+        upper_first(&mut item[0]);
+        if let Some(last) = item.last_mut()
+            && (last.marks == "," || last.marks == ".")
+        {
+            last.marks.clear();
+        }
+        out.extend(item);
+    }
+    Some(out)
+}
+
+// Corrections.
+
+/// Ways of taking back what was just said, and how it's sometimes heard.
+const TAKEBACKS: &[&[&str]] = &[
+    &["no", "wait"],
+    &["no", "weight"],
+    &["wait", "no"],
+    &["actually", "no"],
+    &["no", "sorry"],
+    &["sorry", "no"],
+    &["no", "actually"],
+    &["or", "rather"],
+    &["i", "mean"],
+    &["sorry"],
+    &["no"],
+];
+
+const PREPOSITIONS: &[&str] = &[
+    "to", "in", "on", "at", "of", "for", "from", "with", "by", "under", "above", "below", "into",
+    "after", "before",
+];
+
+/// Whether two words are of a kind, so one can take the other's place.
+fn same_kind(a: &str, b: &str, names: &Names) -> bool {
+    const KINDS: &[&[&str]] = &[
+        &[
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+            "today",
+            "tomorrow",
+            "tonight",
+        ],
+        &[
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+        ],
+        &[
+            "red", "blue", "green", "yellow", "orange", "purple", "pink", "black", "white", "gray",
+            "grey", "brown", "teal", "amber",
+        ],
+        &["left", "right", "top", "bottom", "up", "down"],
+        &[
+            "small", "smaller", "large", "larger", "medium", "big", "bigger",
+        ],
+    ];
+    let number = |w: &str| w.chars().next().is_some_and(|c| c.is_ascii_digit());
+    KINDS.iter().any(|k| k.contains(&a) && k.contains(&b))
+        || (number(a) && number(b))
+        || (names.model(a).is_some() && names.model(b).is_some())
+}
+
+/// Follow a correction: "make the button red, no wait, make it blue" is "make the button blue".
+/// Only where what's taken back is plain: the new words start like some of the old, or are of
+/// the same kind (a day for a day). Otherwise all of it stays, "no wait" and all, for whoever
+/// reads it to follow.
+fn corrections(toks: &mut Vec<Tok>, names: &Names) {
+    let mut m = 1;
+    while m < toks.len() {
+        let words = lows(toks);
+        let marker = TAKEBACKS.iter().find(|t| {
+            words[m..].len() > t.len() && words[m..m + t.len()].iter().zip(**t).all(|(a, b)| a == b)
+        });
+        let set_apart = toks[m - 1].marked() || starts(toks, m);
+        let Some(marker) = marker.filter(|_| set_apart && toks[m].brk == Break::None) else {
+            m += 1;
+            continue;
+        };
+        let y = m + marker.len();
+        // "No, wait for the build": waiting, not taking back.
+        let waits = marker.last() == Some(&"wait")
+            && is(&words[y], &["for", "until", "till", "a", "and", "to"]);
+        let end = sentence_end(toks, y);
+        let x = sentence(toks, m - 1);
+        match taken_back(&toks[x..m], &toks[y..end], names) {
+            // A bare "no" or "sorry" needs a mark after it too: "no tests" isn't one.
+            Some(keep) if !waits && (marker.len() > 1 || toks[y - 1].marked()) => {
+                let first = x + keep.0;
+                let skip = y + keep.1;
+                let capital = first == x;
+                toks.drain(first..skip);
+                if let Some(t) = toks.get_mut(first) {
+                    if capital {
+                        upper_first(t);
+                    } else {
+                        lower_first(t);
+                        if let Some(p) = first.checked_sub(1)
+                            && toks[p].marks == ","
+                        {
+                            toks[p].marks.clear();
+                        }
+                    }
+                }
+                m = first.max(1);
+            }
+            _ => m += 1,
+        }
+    }
+}
+
+/// How `new` corrects `old`: how many of `old`'s words stay, and how many of `new`'s are left
+/// out ("make it"). `None` when it isn't plain.
+fn taken_back(old: &[Tok], new: &[Tok], names: &Names) -> Option<(usize, usize)> {
+    let (x, y) = (lows(old), lows(new));
+    let (first, last) = (y.first()?, x.last()?);
+    // "…on Tuesday, I mean Wednesday."
+    if (y.len() <= 2 || new[0].marked()) && same_kind(last, first, names) {
+        return Some((x.len() - 1, 0));
+    }
+    let j = x.iter().rposition(|w| w == first)?;
+    let tail = &x[j..];
+    // The old words again with more after them: said on purpose.
+    if y.len() >= tail.len() && y[..tail.len()] == *tail {
+        return None;
+    }
+    if y.get(1).is_some_and(|w| w == "it") && tail.get(1).is_some_and(|w| w != "it") {
+        // "make the button red … make it blue": the thing stays, what's said of it changes.
+        let said = &y[2..];
+        let k = said.len();
+        if k == 0 || tail.len() < k + 3 {
+            return None;
+        }
+        let thing = &tail[1..tail.len() - k];
+        let plain_thing = thing.len() <= 4
+            && is(
+                &thing[0],
+                &["the", "this", "that", "my", "our", "your", "a"],
+            )
+            && !thing.iter().any(|w| is(w, PREPOSITIONS));
+        let fits = k == 1 || said[0] == tail[tail.len() - k];
+        return (plain_thing && fits).then_some((x.len() - k, 2));
+    }
+    if is(first, UNFINISHED) || is(first, PREPOSITIONS) {
+        // "to the left, sorry, to the right": as long as each other, near enough.
+        let close = y.len() <= tail.len() + 1 && tail.len() <= y.len() + 1 && y.len() >= 2;
+        return (close && is(first, PREPOSITIONS)).then_some((j, 0));
+    }
+    // "use the green icon, no wait, use the grey icon": from the same verb on.
+    (y.len() >= 2 && tail.len() >= 2 && tail.len() <= y.len() + 3 && y.len() <= tail.len() + 6)
+        .then_some((j, 0))
+}
+
+// Lists said as they come.
+
+/// "First, … Second, … Third, …", each at the start of a thought, three or more (or two of "two
+/// things"): a numbered list.
+fn numbered(toks: &mut Vec<Tok>) {
+    const NTH: &[&[&str]] = &[
+        &["first", "firstly", "1st"],
+        &["second", "secondly", "2nd"],
+        &["third", "thirdly", "3rd"],
+        &["fourth", "4th"],
+        &["fifth", "5th"],
+        &["sixth", "6th"],
+    ];
+    let words = lows(toks);
+    // "The first test" and "at first" are no list: it starts a thought, or has a comma after it.
+    let heads = |i: usize, nth: usize| {
+        is(&words[i], NTH[nth])
+            && i + 1 < words.len()
+            && (i == 0
+                || !is(
+                    &words[i - 1],
+                    &["the", "a", "my", "at", "our", "this", "every"],
+                ))
+            && (starts(toks, i) || toks[i - 1].marked())
+            && !is(&words[i + 1], &["of", "time", "one", "and"])
+    };
+    let mut at = Vec::new();
+    let mut from = 0;
+    for nth in 0..NTH.len() {
+        match (from..words.len()).find(|i| heads(*i, nth)) {
+            Some(i) => {
+                at.push(i);
+                from = i + 2;
+            }
+            None => break,
+        }
+    }
+    let two = at.first().is_some_and(|a| {
+        words[..*a]
+            .iter()
+            .any(|w| w == "two" || w == "2" || w == "couple")
+    });
+    if at.len() < 3 && !(at.len() == 2 && two) {
+        return;
+    }
+    let end = at.last().map_or(toks.len(), |i| sentence_end(toks, *i));
+    if let Some(next) = toks.get_mut(end)
+        && next.brk == Break::None
+    {
+        next.brk = Break::Paragraph;
+    }
+    if let Some(p) = at[0].checked_sub(1)
+        && !toks[p].stops()
+    {
+        toks[p].marks = ":".into();
+    }
+    for (n, i) in at.iter().enumerate().rev() {
+        let until = at.get(n + 1).copied().unwrap_or(end);
+        // The last word before the next one ends its thing.
+        let last = until.min(toks.len()) - 1;
+        if n + 1 < at.len() {
+            if let Some(t) = toks.get_mut(last)
+                && !t.stops()
+            {
+                t.marks = ".".into();
+            }
+        }
+        toks.remove(*i);
+        if let Some(t) = toks.get_mut(*i) {
+            t.brk = Break::Number(n + 1);
+            upper_first(t);
+        }
+    }
+}
+
+/// "Is it faster", "why does the list jump": a sentence only a question is built like. "How it
+/// works" and "did that yesterday" aren't.
+fn asks(toks: &[Tok]) -> bool {
+    const VERBS: &[&str] = &[
+        "is", "are", "was", "does", "do", "did", "can", "could", "would",
+    ];
+    const SOMEONE: &[&str] = &["i", "you", "we", "they", "he", "she"];
+    const SOMETHING: &[&str] = &[
+        "it", "this", "that", "these", "those", "the", "there", "my", "your", "our", "its",
+        "their", "any",
+    ];
+    let toks = match toks {
+        [first, rest @ ..] if is(&first.low(), &["why", "how", "where"]) => rest,
+        _ => toks,
+    };
+    let [verb, who, _, ..] = toks else {
+        return false;
+    };
+    let (verb, someone) = (verb.low(), is(&who.low(), SOMEONE));
+    let something = who.fixed || is(&who.low(), SOMETHING);
+    is(&verb, VERBS) && (someone || something && !is(&verb, &["did", "do"]))
+}
+
+/// Capitals where sentences start, a stop at the end, and a question mark where one was asked.
+fn finish(toks: &mut [Tok]) {
+    let command = toks.first().is_some_and(|t| t.core.starts_with('/'));
+    for i in 0..toks.len() {
+        let first =
+            i == 0 || toks[i].brk != Break::None || toks[i - 1].marks.contains(['.', '?', '!']);
+        if first && !toks[i].core.contains(['/', '-', '.', '_']) {
+            upper_first(&mut toks[i]);
+        }
+    }
+    let listed = toks
+        .iter()
+        .rev()
+        .find(|t| t.brk != Break::None)
+        .is_some_and(|t| t.brk == Break::Bullet);
+    let bare = toks.len() == 1 && (command || toks[0].fixed);
+    if let Some(last) = toks.last_mut()
+        && !listed
+        && !bare
+    {
+        if last.marks.is_empty() || last.marks == "," {
+            last.marks = ".".into();
+        }
+    }
+    let mut from = 0;
+    while from < toks.len() {
+        let to = sentence_end(toks, from);
+        if toks[to - 1].marks == "." && asks(&toks[from..to]) {
+            toks[to - 1].marks = "?".into();
+        }
+        from = to;
+    }
+}
+
+/// Every word of `written` was said in `raw`, or is a name (`names`) or something `code` writes:
+/// what the tests hold every take to.
+#[cfg(any(test, feature = "test-support"))]
+pub fn nothing_is_added(raw: &str, written: &str, names: &Names) -> Result<(), String> {
+    let said = plain(raw);
+    for word in written.split_whitespace() {
+        let w = plain(word);
+        let list = word.trim_end_matches('.').parse::<usize>().is_ok() && word.ends_with('.');
+        let named = names
+            .iter()
+            .any(|n| plain(&n.shown) == w || spoken(&n.shown).concat() == w);
+        if !(w.is_empty() || list || named || said.contains(&w)) {
+            return Err(format!("{word:?} wasn't said in {raw:?}"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::names::Kind;
+
+    fn names() -> Names {
+        let mut n = Names::new();
+        for f in ["voice.rs", "composer.rs", "Cargo.toml", "AGENTS.md"] {
+            n.add(Kind::File, f);
+        }
+        n.add(Kind::Package, "trek-dictate");
+        n.add(Kind::Package, "trek-words");
+        n.add(Kind::Symbol, "insert_dictated");
+        n.add(Kind::Symbol, "open_settings");
+        n.add(Kind::Symbol, "WorkspaceEvent");
+        n.add(Kind::Model, "Opus");
+        n.add(Kind::Model, "Haiku");
+        n.add(Kind::Command, "plan");
+        n.add(Kind::Command, "compact");
+        n
+    }
+
+    /// `text` with its pauses as `|` (half a second), as Apple's recognizers are heard.
+    fn heard(text: &str) -> Said {
+        let mut said = Said {
+            pauses: Some(Vec::new()),
+            ..Default::default()
+        };
+        let mut pause = false;
+        for w in text.split_whitespace() {
+            if w == "|" {
+                pause = true;
+                continue;
+            }
+            if !said.text.is_empty() {
+                said.text.push(' ');
+            }
+            if std::mem::take(&mut pause) {
+                let at = said.text.len();
+                said.pauses.get_or_insert_default().push((at, 0.5));
+            }
+            said.text.push_str(w);
+        }
+        said
+    }
+
+    fn check(cases: &[(&str, &str)]) {
+        for (raw, want) in cases {
+            let said = heard(raw);
+            let got = write(&said, &names());
+            assert_eq!(got.text, *want, "from {raw:?}");
+            nothing_is_added(&said.text, &got.text, &names()).unwrap();
+        }
+    }
+
+    #[test]
+    fn hesitation_goes_and_meaning_stays() {
+        check(&[
+            (
+                "Um, | can you, uh, | check why the, the sidebar flickers?",
+                "Can you check why the sidebar flickers?",
+            ),
+            (
+                "Yesterday and, um, | it feels slow.",
+                "Yesterday and it feels slow.",
+            ),
+            ("If it fails, um, try again.", "If it fails, try again."),
+            (
+                "Keep them in. | Ah, separate commits.",
+                "Keep them in separate commits.",
+            ),
+            (
+                "I think we should. | I think we should split this file in two.",
+                "I think we should split this file in two.",
+            ),
+            (
+                "I know that that test is slow.",
+                "I know that that test is slow.",
+            ),
+            ("It was very, very slow.", "It was very, very slow."),
+            (
+                "Run the tests. | Run the tests again.",
+                "Run the tests. Run the tests again.",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_question_ends_as_one() {
+        check(&[
+            (
+                "is it faster than the old one",
+                "Is it faster than the old one?",
+            ),
+            (
+                "The list jumps. Why does the list jump.",
+                "The list jumps. Why does the list jump?",
+            ),
+            ("Can you check the tests.", "Can you check the tests?"),
+            (
+                "is opus faster than haiku for this.",
+                "Is Opus faster than Haiku for this?",
+            ),
+            (
+                "Did that yesterday. This is how it works.",
+                "Did that yesterday. This is how it works.",
+            ),
+            ("Do the tests first.", "Do the tests first."),
+            ("How it works is fine.", "How it works is fine."),
+        ]);
+    }
+
+    #[test]
+    fn a_correction_replaces_what_it_corrects() {
+        check(&[
+            (
+                "Make the button red. | No weight. Make it blue.",
+                "Make the button blue.",
+            ),
+            (
+                "Make the button red, | no wait, make it blue.",
+                "Make the button blue.",
+            ),
+            (
+                "Send the report on Tuesday. | I mean Wednesday.",
+                "Send the report on Wednesday.",
+            ),
+            (
+                "Use the green icon, | no wait, use the gray icon.",
+                "Use the gray icon.",
+            ),
+            (
+                "Move it to the left. | Sorry, to the right.",
+                "Move it to the right.",
+            ),
+            ("Use Opus, | no, Haiku.", "Use Haiku."),
+        ]);
+    }
+
+    #[test]
+    fn words_that_only_look_like_a_correction_stay() {
+        for raw in [
+            "I mean it, don't touch the release script.",
+            "No, wait for the build before you merge.",
+            "Fix it for Tuesday. | No, wait for the build.",
+            "Sorry, I closed the wrong window.",
+            "Open the settings page. | Sorry, the settings page is broken.",
+            "Make the header stick to the top, | no wait, make it blue.",
+            "There are no tests, | sorry, I looked twice.",
+            "It says no, and I mean no.",
+        ] {
+            let said = heard(raw);
+            assert_eq!(write(&said, &names()).text, said.text);
+        }
+    }
+
+    #[test]
+    fn a_command_said_by_itself_is_done() {
+        check(&[
+            (
+                "First paragraph is about speed. | New line. | Second is about names.",
+                "First paragraph is about speed.\nSecond is about names.",
+            ),
+            (
+                "The start is slow. | New paragraph. | The names are wrong too.",
+                "The start is slow.\n\nThe names are wrong too.",
+            ),
+            (
+                "Delete the old tests, | scratch that, | keep the old tests.",
+                "Keep the old tests.",
+            ),
+            (
+                "The color should change. | Make it orange. | Scratch that. | Make it green.",
+                "The color should change. Make it green.",
+            ),
+            (
+                "We need a faster start, better names, and fewer clicks. | Make that a list.",
+                "We need:\n- A faster start\n- Better names\n- Fewer clicks",
+            ),
+            (
+                "Check the icons, the spacing, and the hover states | make that a list.",
+                "Check:\n- The icons\n- The spacing\n- The hover states",
+            ),
+            (
+                "Three things: first, fix the crash. | Second, update the docs. | Third, tag a beta.",
+                "Three things:\n1. Fix the crash.\n2. Update the docs.\n3. Tag a beta.",
+            ),
+            (
+                "First, read the log | second find the crash | third write a test for it.",
+                "1. Read the log.\n2. Find the crash.\n3. Write a test for it.",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn the_same_words_in_a_sentence_are_words() {
+        for raw in [
+            "Add a new line at the end of the file.",
+            "Build it from scratch, that is easier.",
+            "When the user says send it, show a short countdown.",
+            "Write the email but don't send it.",
+            "The first test is slow and the second one is flaky.",
+            "There's an old folder. | Delete that.",
+            "The menu is a grid. | Make it a list.",
+            "Fix the bug. | Make that a list.",
+            "New line?",
+        ] {
+            let said = heard(raw);
+            let got = write(&said, &names());
+            assert_eq!((got.text.as_str(), got.send), (said.text.as_str(), false));
+        }
+    }
+
+    #[test]
+    fn send_it_sends_only_at_the_end_and_by_itself() {
+        let go = |raw: &str| write(&heard(raw), &names());
+        let sent = go("Fix the failing test in the sidebar, | send it.");
+        assert_eq!(sent.text, "Fix the failing test in the sidebar.");
+        assert!(sent.send);
+        assert!(go("Please rerun the checks. | Okay. Send it.").send);
+        assert!(!go("Fix the test then send it.").send, "no pause");
+        assert!(!go("Send it.").send, "nothing to send");
+        assert!(!go("Finish the email. | Send it. | Then close the tab.").send);
+    }
+
+    /// Where a recognizer doesn't say when words were heard (Whisper), stops are all there is.
+    #[test]
+    fn without_pauses_a_command_needs_a_stop_either_side() {
+        let go = |raw: &str| write(&raw.into(), &names());
+        assert_eq!(
+            go("One thing. New line. Another.").text,
+            "One thing.\nAnother."
+        );
+        assert!(go("Fix the test. Send it.").send);
+        assert!(!go("Fix the test, send it.").send);
+        let words = write_words(&"Fix the test. Send it.".into(), &names());
+        assert_eq!(words, "Fix the test. Send it.", "nothing to send there");
+    }
+
+    #[test]
+    fn code_is_written_as_code() {
+        check(&[
+            (
+                "Open voice.gs and rename the preview function.",
+                "Open voice.rs and rename the preview function.",
+            ),
+            (
+                "Open voice dot R S and close it.",
+                "Open voice.rs and close it.",
+            ),
+            (
+                "Bump the version in cargo.toml.",
+                "Bump the version in Cargo.toml.",
+            ),
+            (
+                "Call the insert dictated function after the take ends.",
+                "Call the insert_dictated function after the take ends.",
+            ),
+            (
+                "The bug is in the trek dictate crate, not in trek words.",
+                "The bug is in the trek-dictate crate, not in trek-words.",
+            ),
+            (
+                "The workspace event Enum needs a new case.",
+                "The WorkspaceEvent Enum needs a new case.",
+            ),
+            (
+                "Run cargo test dash dash work space.",
+                "Run cargo test --workspace.",
+            ),
+            (
+                "Pass – – release to the build.",
+                "Pass --release to the build.",
+            ),
+            (
+                "Slash plan add a settings page.",
+                "/plan add a settings page.",
+            ),
+            ("Slash compact.", "/compact"),
+            (
+                "Is haiku faster than opus for this?",
+                "Is Haiku faster than Opus for this?",
+            ),
+            ("It works on windows.", "It works on Windows."),
+            ("The api returns json.", "The API returns JSON."),
+        ]);
+    }
+
+    #[test]
+    fn ordinary_words_are_not_taken_for_names() {
+        for raw in [
+            "Open settings and look around.",
+            "Write a haiku about trees.",
+            "It draws on windows that are hidden.",
+            "Look at example.com for the docs.",
+            "He said slash and burn.",
+        ] {
+            assert_eq!(write(&heard(raw), &names()).text, raw);
+        }
+    }
+
+    #[test]
+    fn another_language_is_left_alone() {
+        let mut said = heard("Nein, um acht Uhr. | Send it.");
+        said.foreign = true;
+        let got = write(&said, &names());
+        assert_eq!((got.text, got.send), (said.text, false));
+    }
+
+    #[test]
+    fn a_take_of_nothing_but_noise_is_nothing_more() {
+        assert_eq!(write(&heard(""), &names()).text, "");
+        assert_eq!(write(&heard("um"), &names()).text, "Um.");
+        write(&heard("... , um uh ."), &names());
+    }
+}

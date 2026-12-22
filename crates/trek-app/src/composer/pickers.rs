@@ -23,7 +23,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use trek_core::catalog::ModelInfo;
 use trek_core::{AgentId, Effort, HandHolding};
@@ -230,7 +230,7 @@ pub trait PickerHost: Sized + 'static {
 
 /// `host`'s prefs as its menus should show them: the switch waiting for the next message included,
 /// where it has the bar that says so.
-fn shown_prefs<H: PickerHost>(host: &H, cx: &App) -> Prefs {
+pub fn shown_prefs<H: PickerHost>(host: &H, cx: &App) -> Prefs {
     let ws = host.workspace().read(cx);
     if host.holds_switches() {
         ws.chosen_prefs_in(host.scope())
@@ -1545,6 +1545,22 @@ pub fn update_trigger<H: PickerHost>(host: &mut H, cx: &mut Context<H>) {
         ensure_file_index(host, cx);
     }
     host.overlay_changed(cx);
+}
+
+impl Pickers {
+    /// The files and folders of `cwd` (folders end with `/`), as last read.
+    pub fn files(&self, cwd: Option<&Path>) -> Arc<Vec<String>> {
+        self.file_index
+            .as_ref()
+            .filter(|(root, _)| Some(root.as_path()) == cwd)
+            .map(|(_, files)| files.clone())
+            .unwrap_or_default()
+    }
+
+    /// The folder's files are being read.
+    pub fn reading_files(&self) -> bool {
+        self.indexing.is_some()
+    }
 }
 
 /// How long an `@` file index is served before the next `@` looks at the folder again.

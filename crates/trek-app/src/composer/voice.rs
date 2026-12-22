@@ -3,6 +3,12 @@
 //! goes; ✓ (↩) puts it in as typed text, ✕ (esc) drops it. The textarea itself is untouched
 //! until ✓, so a draft put away mid-take never holds words that weren't confirmed.
 //!
+//! What shows and goes in is what was said as it would be written (`dictate::written`): without
+//! the "um"s, with the project's own names, and with what was asked for in words ("new line",
+//! "scratch that") done. The words as they were heard go in first, so undo brings them back. A
+//! take that ends with "send it" goes in, and the message is sent a moment later unless it's
+//! stopped (`Phase::Sending`).
+//!
 //! Where dictation has to get ready first (Windows' on-device engine downloading its speech model,
 //! the first time), the same row comes up while it does: what's happening and how far it's got,
 //! over a dotted line that fills as it goes, and ✕ to give up.
@@ -11,10 +17,14 @@
 //! without a microphone; `composer.rs` does the effects and `trek-dictate` the audio (macOS's
 //! Speech framework, or Whisper on a Windows PC).
 
-use crate::dictate::Progress;
+use crate::dictate::names::Names;
+use crate::dictate::said::Said;
+use crate::dictate::{Progress, written};
 use gpui_kit::*;
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Where the toolbar row is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +41,9 @@ pub enum Phase {
     Listening,
     /// ✓ was pressed: the mic is off and the last words are being settled (the ✓ spins).
     Finishing,
+    /// The take ended with "send it": its text is in the composer, and the message goes in
+    /// [`SENDING`] unless it's stopped (esc, ✕, any typing).
+    Sending,
 }
 
 /// What happens to voice mode.
@@ -50,9 +63,9 @@ pub enum Event {
     /// While asking: dictation is getting ready, this far along (`dictate::getting_ready`).
     Preparing(Progress),
     /// The recognizer's best text for the whole take so far.
-    Partial(String),
+    Partial(Said),
     /// The recognizer is done; this is its text.
-    Final(String),
+    Final(Said),
     /// Permission refused, no recognizer, the audio failed: why.
     Failed(String),
     /// ✓ or ↩.
@@ -63,6 +76,8 @@ pub enum Event {
     Background,
     /// The wait for the final text after ✓ ran out ([`GRACE`]); what was shown goes in.
     GraceOver,
+    /// The wait before a message asked for with "send it" goes ([`SENDING`]) ran out.
+    SendingOver,
 }
 
 /// What the composer does about an [`Event`].
@@ -80,26 +95,58 @@ pub struct Effect {
     pub abandon: bool,
     /// Text to put in at the cursor, as if typed.
     pub commit: Option<String>,
+    /// The words as they were heard, where `commit` isn't just those: undo goes back to them.
+    pub heard: Option<String>,
+    /// The take ended with "send it": send the message after [`SENDING`] (`SendingOver`).
+    pub count_down: bool,
+    /// Send the message now.
+    pub send: bool,
     /// A note for the user.
     pub toast: Option<String>,
 }
 
 /// How long ✓ waits for the recognizer's final text before it puts in what was on screen.
-pub const GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
+pub const GRACE: Duration = Duration::from_millis(1500);
 
 /// How often the waveform takes a level and redraws while listening (20 fps).
-pub const TICK: std::time::Duration = std::time::Duration::from_millis(50);
+pub const TICK: Duration = Duration::from_millis(50);
+
+/// How long a message asked for with "send it" can still be stopped.
+pub const SENDING: Duration = Duration::from_millis(1800);
+
+/// Ticks of quiet after "send it", with nothing more heard, before the take ends by itself (a
+/// second).
+const DONE: u32 = 20;
+
+/// What a take's names come from (`Composer::dictation_names`): the last so many items of the
+/// thread, and at most so many of the folder's folders and files.
+pub const TALK: usize = 24;
+pub const FOLDERS: usize = 60;
+pub const FILES: usize = 4000;
 
 /// How often an ask looks at what dictation is getting ready while it waits.
-pub const PREPARING: std::time::Duration = std::time::Duration::from_millis(200);
+pub const PREPARING: Duration = Duration::from_millis(200);
 
 /// Voice mode's state: the phase, the text heard so far, and the levels for the waveform.
 pub struct Voice {
     pub phase: Phase,
     /// Partial text keeps coming (else the text only arrives after ✓).
     pub live: bool,
-    /// The recognizer's text so far: shown in italic until it's committed.
+    /// What's been said so far, as written: shown in italic until it's committed.
     pub interim: String,
+    /// The same as the recognizer heard it.
+    said: Said,
+    /// The names to write as the project does.
+    pub names: Arc<Names>,
+    /// There's a message to send here, so "send it" sends it; else those are words.
+    pub sends: bool,
+    /// What's been said so far ends with "send it".
+    pub asks_send: bool,
+    /// Ticks since the text last changed, and since a voice was last heard.
+    unchanged: u32,
+    quiet: u32,
+    /// When the take opened, or the wait to send started.
+    pub since: Option<Instant>,
     /// The composer's text and caret when the take started.
     value: String,
     cursor: usize,
@@ -116,6 +163,13 @@ impl Default for Voice {
             phase: Phase::Idle,
             live: false,
             interim: String::new(),
+            said: Said::default(),
+            names: Arc::default(),
+            sends: false,
+            asks_send: false,
+            unchanged: 0,
+            quiet: 0,
+            since: None,
             value: String::new(),
             cursor: 0,
             levels: Levels::default(),
@@ -134,7 +188,33 @@ impl Voice {
 
     /// The voice row is up in place of the toolbar: a take is open, or getting ready.
     pub fn row(&self) -> bool {
-        self.active() || self.phase == Phase::Preparing
+        self.active() || matches!(self.phase, Phase::Preparing | Phase::Sending)
+    }
+
+    /// Take one reading of the microphone. True when the take is over by itself: it ended with
+    /// "send it", and nothing was said since.
+    pub fn tick(&mut self, level: f32) -> bool {
+        self.levels.push(level);
+        self.unchanged = self.unchanged.saturating_add(1);
+        self.quiet = if self.levels.now > 0.2 {
+            0
+        } else {
+            self.quiet.saturating_add(1)
+        };
+        self.phase == Phase::Listening && self.asks_send && self.unchanged.min(self.quiet) >= DONE
+    }
+
+    fn hear(&mut self, said: Said) {
+        if said.text != self.said.text {
+            self.unchanged = 0;
+        }
+        (self.interim, self.asks_send) = if self.sends {
+            let w = written::write(&said, &self.names);
+            (w.text, w.send)
+        } else {
+            (written::write_words(&said, &self.names), false)
+        };
+        self.said = said;
     }
 
     /// While preparing, what the row says: "Getting dictation ready: 31 of 141 MB".
@@ -175,7 +255,8 @@ impl Voice {
                 self.phase = Listening;
                 self.progress = None;
                 self.live = live;
-                self.interim.clear();
+                self.clear();
+                self.since = Some(Instant::now());
                 self.cursor = cursor.min(value.len());
                 while !value.is_char_boundary(self.cursor) {
                     self.cursor -= 1;
@@ -210,8 +291,14 @@ impl Voice {
                     ..Default::default()
                 }
             }
-            (Listening | Finishing, Event::Partial(text)) => {
-                self.interim = text;
+            (Listening | Finishing, Event::Partial(said)) => {
+                self.hear(said);
+                // Still being said: the stop it's written with comes with the end of it.
+                if !self.said.text.trim_end().ends_with(['.', '?', '!'])
+                    && self.interim.ends_with(['.', '?'])
+                {
+                    self.interim.pop();
+                }
                 Effect::default()
             }
             (Listening, Event::Mic | Event::Confirm) => {
@@ -221,57 +308,93 @@ impl Voice {
                     ..Default::default()
                 }
             }
-            (Listening | Finishing, Event::Cancel) => self.close(None, None),
+            (Listening | Finishing, Event::Cancel) => {
+                self.clear();
+                self.phase = Idle;
+                Effect {
+                    end: true,
+                    ..Default::default()
+                }
+            }
             // The recognizer ended on its own, or settled after ✓: its text goes in.
-            (Listening | Finishing, Event::Final(text)) => {
-                let text = if text.trim().is_empty() {
-                    std::mem::take(&mut self.interim)
-                } else {
-                    text
-                };
-                self.close(Some(text), None)
+            (Listening | Finishing, Event::Final(said)) => {
+                if !said.text.trim().is_empty() {
+                    self.hear(said);
+                }
+                self.close(None, true)
             }
-            (Finishing, Event::GraceOver) if self.live => {
-                let text = std::mem::take(&mut self.interim);
-                self.close(Some(text), None)
-            }
+            (Finishing, Event::GraceOver) if self.live => self.close(None, true),
             // After ✓ a failure (often "no speech detected" once the audio ends) keeps what
             // was shown, and only says so when there's nothing.
             (Finishing, Event::Failed(why)) => {
-                let text = std::mem::take(&mut self.interim);
-                let toast = text.trim().is_empty().then_some(why);
-                self.close(Some(text), toast)
+                let nothing = self.said.text.trim().is_empty();
+                self.close(nothing.then_some(why), false)
             }
             // Not chosen by the user: what was heard stays, and a toast says why it stopped.
             (Listening, Event::Failed(why)) => {
-                let text = std::mem::take(&mut self.interim);
-                self.close(Some(text), Some(format!("Dictation stopped: {why}")))
+                self.close(Some(format!("Dictation stopped: {why}")), false)
             }
-            (Listening, Event::Background) => {
-                let text = std::mem::take(&mut self.interim);
-                self.close(
-                    Some(text),
-                    Some("Dictation stopped when the window went to the background.".into()),
-                )
+            (Listening, Event::Background) => self.close(
+                Some("Dictation stopped when the window went to the background.".into()),
+                false,
+            ),
+            (Sending, Event::Confirm | Event::SendingOver) => {
+                self.phase = Idle;
+                Effect {
+                    send: true,
+                    ..Default::default()
+                }
+            }
+            // Stopped: the text stays in the composer.
+            (Sending, Event::Cancel) => {
+                self.phase = Idle;
+                Effect::default()
             }
             _ => Effect::default(),
         }
     }
 
-    /// End the take. `text`: what goes in (`None` drops it, as ✕ does); a commit with
-    /// nothing in it says "Nothing heard." unless `toast` already says something.
-    fn close(&mut self, text: Option<String>, toast: Option<String>) -> Effect {
-        self.phase = Phase::Idle;
-        self.interim.clear();
-        let nothing = text.as_ref().is_some_and(|t| t.trim().is_empty());
-        let commit = text.filter(|t| !t.trim().is_empty());
-        let toast = toast.or_else(|| nothing.then(|| "Nothing heard.".to_string()));
+    /// End the take with what was heard going in, and the message sent where that was asked and
+    /// `may_send`. With nothing heard it says "Nothing heard." unless `toast` says something.
+    fn close(&mut self, toast: Option<String>, may_send: bool) -> Effect {
+        let heard = self.said.text.trim().to_string();
+        let text = self.interim.trim().to_string();
+        let count_down = may_send && self.asks_send && !text.is_empty();
+        self.clear();
+        self.phase = if count_down {
+            Phase::Sending
+        } else {
+            Phase::Idle
+        };
+        self.since = count_down.then(Instant::now);
         Effect {
             end: true,
-            commit,
-            toast,
+            toast: toast.or_else(|| heard.is_empty().then(|| "Nothing heard.".to_string())),
+            heard: (heard != text && !text.is_empty()).then_some(heard),
+            commit: (!text.is_empty()).then_some(text),
+            count_down,
             ..Default::default()
         }
+    }
+
+    fn clear(&mut self) {
+        self.interim.clear();
+        self.said = Said::default();
+        self.asks_send = false;
+        (self.unchanged, self.quiet) = (0, 0);
+        self.since = None;
+    }
+
+    /// How long the take has been going: "0:07".
+    pub fn clock(&self) -> String {
+        let secs = self.since.map_or(0, |at| at.elapsed().as_secs());
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
+
+    /// How much of the wait to send is left, 1 to 0.
+    pub fn left(&self) -> f32 {
+        let gone = self.since.map_or(0., |at| at.elapsed().as_secs_f32());
+        (1. - gone / SENDING.as_secs_f32()).clamp(0., 1.)
     }
 
     /// The text area while listening: the composer's text with what's heard so far at the
@@ -281,7 +404,7 @@ impl Voice {
         if self.interim.trim().is_empty() {
             return (self.value.clone(), self.cursor..self.cursor);
         }
-        let padded = spaced(&self.value, self.cursor, &self.interim);
+        let padded = fitted(&self.value, self.cursor, &self.interim);
         let lead = padded.len() - padded.trim_start().len();
         let start = before.len() + lead;
         let end = start + padded.trim().len();
@@ -289,38 +412,85 @@ impl Voice {
     }
 }
 
+/// Words that start a sentence and are written small inside one: any other may be a name.
+const SMALL: &[&str] = &[
+    "A", "After", "All", "Also", "An", "And", "As", "At", "Because", "Before", "But", "By", "Can",
+    "Do", "For", "From", "How", "If", "In", "Into", "Is", "It", "Its", "Just", "Make", "Not", "On",
+    "Only", "Or", "Please", "So", "Some", "Than", "That", "The", "Their", "Then", "There", "These",
+    "They", "This", "Those", "To", "Use", "We", "What", "When", "Where", "Which", "While", "Who",
+    "Why", "With", "Without", "You", "Your",
+];
+
+/// What was said as it goes in at `cursor` of `value` (`spaced`): inside a sentence, without the
+/// capital and the stop it would have as one of its own.
+pub fn fitted(value: &str, cursor: usize, text: &str) -> String {
+    let cursor = cursor.min(value.len());
+    let before = value[..cursor].trim_end_matches(' ');
+    let inside = before.chars().next_back().is_some_and(|c| {
+        c.is_alphanumeric() || matches!(c, ',' | ';' | ':' | '(' | '`' | '"' | '\'')
+    });
+    let goes_on = value[cursor..]
+        .trim_start_matches(' ')
+        .starts_with(char::is_lowercase);
+    let mut text = text.trim().to_string();
+    let first = text.split_whitespace().next().unwrap_or_default();
+    if inside && SMALL.contains(&first) {
+        text = format!("{}{}", first.to_lowercase(), &text[first.len()..]);
+    }
+    if goes_on && text.ends_with('.') && !text.ends_with("..") {
+        text.pop();
+    }
+    spaced(value, cursor, &text)
+}
+
 /// Dictated `text` as it goes in at `cursor` of `value`: trimmed, with a space either side
-/// where it would otherwise run into a word.
+/// where it would otherwise run into a word, and a list on a line of its own.
 pub fn spaced(value: &str, cursor: usize, text: &str) -> String {
     let cursor = cursor.min(value.len());
     let left = cursor > 0 && !value[..cursor].ends_with(char::is_whitespace);
     let right = cursor < value.len() && !value[cursor..].starts_with(char::is_whitespace);
+    let list = text.trim_start().starts_with("- ") || text.trim_start().starts_with("1. ");
     format!(
         "{}{}{}",
-        if left { " " } else { "" },
+        match (left, list) {
+            (true, true) => "\n",
+            (true, false) => " ",
+            _ => "",
+        },
         text.trim(),
         if right { " " } else { "" }
     )
 }
 
 /// The waveform's history: one smoothed level per tick, newest last, each 0 (silence, a dot)
-/// to 1 (loud, a full bar).
+/// to 1 (loud, a full bar). Readings are taken against the room and the voice heard so far, so a
+/// quiet microphone fills the strip as well as a close one, and a fan isn't speech.
 pub struct Levels {
     bars: VecDeque<f32>,
     /// The smoothed level, between ticks.
     now: f32,
+    /// How loud the room is, and the voice.
+    room: f32,
+    voice: f32,
+    /// When the last reading came: the strip moves between them (`drift`).
+    at: Option<Instant>,
 }
 
 /// Bars kept: more than the widest strip shows at [`PITCH`].
 pub const KEPT: usize = 400;
 /// A bar and its gap, in px: at 20 ticks a second the strip scrolls 80 px/s.
 pub const PITCH: f32 = 4.;
+/// The quietest a voice is taken to be: under this, silence would be blown up into speech.
+const QUIETEST: f32 = 0.35;
 
 impl Default for Levels {
     fn default() -> Self {
         Self {
             bars: VecDeque::with_capacity(KEPT),
             now: 0.,
+            room: 0.,
+            voice: 0.5,
+            at: None,
         }
     }
 }
@@ -334,20 +504,42 @@ impl Levels {
         } else {
             0.
         };
-        let rate = if raw > self.now { 0.7 } else { 0.35 };
-        self.now += (raw - self.now) * rate;
-        if self.now < 0.01 {
+        // The room is the quietest it's been, let up slowly; words have gaps, a fan doesn't.
+        self.room = if raw < self.room {
+            raw
+        } else {
+            (self.room + (raw - self.room) * 0.01).min(0.45)
+        };
+        self.voice = if raw > self.voice {
+            self.voice + (raw - self.voice) * 0.5
+        } else {
+            (self.voice - 0.001).max(QUIETEST)
+        };
+        let span = (self.voice - self.room).max(0.2);
+        let level = ((raw - self.room) / span * 0.95).clamp(0., 1.);
+        let level = if level < 0.08 { 0. } else { level };
+        let rate = if level > self.now { 0.8 } else { 0.35 };
+        self.now += (level - self.now) * rate;
+        if self.now < 0.02 {
             self.now = 0.;
         }
         if self.bars.len() == KEPT {
             self.bars.pop_front();
         }
         self.bars.push_back(self.now);
+        self.at = Some(Instant::now());
     }
 
     /// Oldest first.
     pub fn bars(&self) -> impl DoubleEndedIterator<Item = f32> + ExactSizeIterator + '_ {
         self.bars.iter().copied()
+    }
+
+    /// How far the strip is between the last reading and the next, 0 to 1.
+    pub fn drift(&self) -> f32 {
+        self.at.map_or(0., |at| {
+            (at.elapsed().as_secs_f32() / TICK.as_secs_f32()).min(1.)
+        })
     }
 }
 
@@ -398,44 +590,75 @@ pub fn progress_line(fraction: f32, color: Hsla) -> impl IntoElement {
     .h(px(22.))
 }
 
-/// The scrolling bar strip: newest at the right edge, silence as dots, the left end faded.
-pub fn waveform(levels: Vec<f32>, color: Hsla) -> impl IntoElement {
+/// The bar strip: the newest at the right edge, silence as dots, the left end faded. The voice
+/// now is drawn in `strong`, and settles into `color` as it moves away.
+///
+/// `drift`: how far it has moved since the last reading (`Levels::drift`), so it glides. `None`
+/// (reduced motion): nothing travels; the strip stays put and fills from its middle to the level
+/// of the voice now.
+pub fn waveform(
+    levels: Vec<f32>,
+    drift: Option<f32>,
+    strong: Hsla,
+    color: Hsla,
+) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let h = f32::from(bounds.size.height);
             let w = f32::from(bounds.size.width);
+            let left = f32::from(bounds.origin.x);
             let mid = f32::from(bounds.origin.y) + h / 2.;
-            let right = f32::from(bounds.origin.x) + w;
+            let right = left + w;
             let slots = (w / PITCH).floor() as usize;
-            let fade = 48f32.min(w / 3.);
-            // Every slot has a dot; slots with sound rise into bars.
-            let heard = levels.iter().rev().copied().chain(std::iter::repeat(0.));
-            for (i, level) in heard.take(slots).enumerate() {
-                let x = right - (i as f32 + 1.) * PITCH;
-                let from_left = x - f32::from(bounds.origin.x);
-                let alpha = if fade > 0. {
-                    (from_left / fade).clamp(0., 1.)
-                } else {
-                    1.
-                };
-                let bar = (2. + level * (h - 2.)).min(h);
-                let shade = if level > 0. {
-                    color
-                } else {
-                    color.opacity(0.45)
-                };
+            let mut bar = |x: f32, level: f32, shade: Hsla| {
+                let tall = (2. + level * (h - 2.)).min(h);
                 window.paint_quad(
                     fill(
-                        Bounds::new(point(px(x), px(mid - bar / 2.)), size(px(2.), px(bar))),
-                        // `opacity` multiplies: a dot is 0.45 of the colour, as the design
-                        // draws it (multiplying by its own alpha again left it at 0.2, a line
-                        // barely there).
-                        shade.opacity(alpha),
+                        Bounds::new(point(px(x), px(mid - tall / 2.)), size(px(2.), px(tall))),
+                        shade,
                     )
                     // scale: ok, the waveform's bars
                     .corner_radii(px(1.)),
                 );
+            };
+            // A silent slot's dot is 0.45 of the colour, as the design draws it.
+            let dot = color.opacity(0.45);
+            let Some(drift) = drift else {
+                // Averaged over the last half second, so it swells and doesn't flicker.
+                let last = levels.iter().rev().take(10);
+                let now = last.clone().sum::<f32>() / last.count().max(1) as f32;
+                let lit = (now * slots as f32).round() as usize;
+                let from = (slots - lit.min(slots)) / 2;
+                for i in 0..slots {
+                    let on = (from..from + lit).contains(&i);
+                    let x = left + i as f32 * PITCH;
+                    bar(x, if on { 0.25 } else { 0. }, if on { color } else { dot });
+                }
+                return;
+            };
+            let fade = 48f32.min(w / 3.);
+            // Every slot has a dot; slots with sound rise into bars.
+            let heard = levels.iter().rev().copied().chain(std::iter::repeat(0.));
+            for (i, level) in heard.take(slots + 1).enumerate() {
+                let x = right - (i as f32 + drift) * PITCH - 2.;
+                if x < left {
+                    break;
+                }
+                let alpha = if fade > 0. {
+                    ((x - left) / fade).clamp(0., 1.)
+                } else {
+                    1.
+                };
+                // The newest grows from a dot as it comes in.
+                let level = if i == 0 { level * drift } else { level };
+                let near = (1. - (i as f32 + drift) / 14.).max(0.);
+                let shade = if level > 0. {
+                    color.blend(strong.opacity(near))
+                } else {
+                    dot
+                };
+                bar(x, level, shade.opacity(alpha));
             }
         },
     )
