@@ -1490,6 +1490,9 @@ pub struct General {
     /// Trek's own loop counts a Claude model's window as no larger. 0: left to the agent. A
     /// value the user set for Claude Code themselves (its variable or its settings) wins.
     pub compact_claude_at: u64,
+    /// The folder the last clone went into: the next one starts there (`paths::clone_into`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clone_into: Option<String>,
 }
 
 /// Where Claude models compact unless the user chose otherwise: long before a 1M window fills,
@@ -1529,6 +1532,7 @@ impl Default for General {
             interactive_artifacts: true,
             artifact_hosts: vec![],
             compact_claude_at: COMPACT_CLAUDE_AT,
+            clone_into: None,
         }
     }
 }

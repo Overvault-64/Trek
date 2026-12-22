@@ -5,6 +5,8 @@
 settings-title = Einstellungen
 settings-open-tooltip = Einstellungen (⌘,)
 settings-back = Zurück zu den Threads
+settings-palette-page = Einstellungen: { $page }
+settings-open-page = { $page } öffnen
 settings-group-project = Projekt
 settings-group-app = App
 settings-group-agents = Agenten
@@ -60,7 +62,7 @@ settings-blurb-privacy = Was Trek mit seinem Entwickler teilt, wenn Sie es erlau
 ## Allgemein
 
 settings-general-language = Sprache
-settings-general-language-note = Menüs, Einstellungen und Meldungen von Trek. Agenten antworten in der Sprache, in der Sie ihnen schreiben.
+settings-general-language-note = Menüs und Einstellungen von Trek. Agenten antworten in der Sprache, in der Sie ihnen schreiben.
 settings-general-language-system = Wie im System
 settings-general-language-system-is = Wie im System ({ $language })
 
@@ -70,11 +72,11 @@ settings-general-model = Modell
 settings-general-model-note = Lassen Sie den Standard des Agenten, um seiner Empfehlung zu folgen.
 settings-general-model-default = Standard des Agenten
 settings-general-effort = Denkaufwand
-settings-general-effort-note = Mit mehr Aufwand denkt der Agent länger nach und verbraucht mehr von Ihrem Plan.
+settings-general-effort-note = Mit mehr Aufwand denkt der Agent länger nach und verbraucht mehr von Ihrem Abo-Kontingent.
 settings-general-recap = Agenten um eine Zusammenfassung bitten
 settings-general-recap-note = Ein Agent, der etwas geändert hat, beginnt seine letzte Antwort mit dem, was erledigt ist, was noch fehlt und was er gefunden hat. Gilt für Sitzungen, die ab jetzt starten.
 settings-general-artifacts = Interaktive Artefakte
-settings-general-artifacts-note = Agenten dürfen mit lebendigem HTML antworten (ein 3D-Modell, eine Simulation, ein Bericht mit Tabs), das abgeschottet in einer Webansicht in der Antwort läuft. Eine Seite lädt Bibliotheken von cdnjs und Google Fonts; bevor sie von einer anderen Website lädt, fragt ihre Karte Sie. Ist dies aus, erfahren Agenten nichts davon, und solche Blöcke erscheinen als Code. Gilt für Sitzungen, die ab jetzt starten.
+settings-general-artifacts-note = Agenten dürfen mit Live-HTML antworten (ein 3D-Modell, eine Simulation, ein Bericht mit Tabs), das abgeschottet in einer Webansicht in der Antwort läuft. Eine Seite lädt Bibliotheken von cdnjs und Google Fonts; bevor sie von einer anderen Website lädt, fragt ihre Karte Sie. Wenn deaktiviert, erfahren Agenten nichts davon, und solche Blöcke erscheinen als Code. Gilt für Sitzungen, die ab jetzt starten.
 settings-general-artifact-sites = Websites, von denen Seiten laden dürfen
 settings-general-artifact-sites-note = Für diese haben Sie auf der Karte einer Seite „Immer erlauben“ gewählt. Jede Seite, die ein Agent schreibt, darf ohne Nachfrage von ihnen laden.
 settings-remove = Entfernen
@@ -93,8 +95,8 @@ settings-general-send-with-return = ↩ sendet; ⇧↩ fügt eine neue Zeile ein
 settings-general-send-with-command = ↩ fügt eine neue Zeile ein; ⌘↩ sendet.
 settings-general-send-return = ↩ Return
 settings-general-send-command = ⌘↩ Befehl-Return
-settings-general-send-enter = Eingabe
-settings-general-send-ctrl-enter = Strg+Eingabe
+settings-general-send-enter = Enter
+settings-general-send-ctrl-enter = Strg+Enter
 settings-general-follow-up = Nachrichten, während ein Agent arbeitet
 settings-general-follow-up-note = Lenken schiebt Ihre Nachricht beim nächsten Schritt des Agenten ein. Einreihen hält sie zurück, bis der Durchgang endet. ⌥↩ sendet eine Nachricht auf die andere Art.
 settings-general-steer = Lenken
@@ -104,8 +106,8 @@ settings-general-predict-what = Grauer Text in der Eingabe errät aus den letzte
 settings-general-predict-on-device = Apples Modell auf dem Gerät schreibt ihn, also verlässt nichts { -this-computer(case: "acc") }, und es kostet nichts.
 settings-general-predict-local = { $model } schreibt ihn, bereitgestellt von { $server } auf { -this-computer(case: "dat") }, also verlässt nichts das Gerät.
 settings-general-predict-remote = { $model } schreibt ihn, bereitgestellt von { $server } unter { $at }. Das ist nicht { -this-computer }: Ist dies an, gehen die letzten Nachrichten des Threads und was Sie tippen an { $at }.
-settings-general-predict-none = Nur ein Modell auf { -this-computer(case: "dat") } schreibt ihn, und noch kann das keines. { $why }
-settings-general-compact = Claudes Kontext verdichten bei
+settings-general-predict-none = Nur ein Modell auf { -this-computer(case: "dat") } schreibt ihn, und derzeit ist keines verfügbar. { $why }
+settings-general-compact = Claudes Kontext komprimieren bei
 settings-general-compact-note = Claude-Modelle fassen das Gespräch zusammen, wenn es sich so vielen Tokens nähert, auch bei Modellen mit 1M Kontext. Aus überlässt es dem Agenten, und ein Fenster, das Sie selbst in Claude Code einstellen, hat Vorrang. Neue Sitzungen nutzen es.
 settings-off = Aus
 settings-general-usage-limit = Wenn ein Nutzungslimit erreicht ist
@@ -113,7 +115,7 @@ settings-general-usage-limit-ask = Der Thread pausiert, und eine Leiste über de
 settings-general-usage-limit-resume = Der Thread pausiert und macht eine Minute nach dem Zurücksetzen des Limits von selbst weiter.
 settings-general-usage-limit-ask-option = Fragen
 settings-general-usage-limit-resume-option = Beim Zurücksetzen fortsetzen
-settings-general-wrap-up = Vor einem Nutzungslimit fertig werden
+settings-general-wrap-up = Arbeit vor dem Nutzungslimit abschließen
 settings-general-wrap-up-note = Ist das Limit eines arbeitenden Agenten fast aufgebraucht, bittet Trek ihn, die laufende Änderung fertigzustellen und zu sagen, was fehlt, damit er nicht mittendrin abbricht. Der Thread pausiert dann bis zum Zurücksetzen. Für Agenten, die ihre Nutzung melden: Claude Code, Codex und Devin.
 settings-general-resume = Unterbrochene Threads beim Start fortsetzen
 settings-general-resume-note = Schließt Trek oder stürzt es mitten in einem Durchgang ab, bietet der nächste Start diese Threads wieder an. Ist dies an, laufen sie von selbst weiter. Ein Thread, der auf Ihre Antwort wartet, wartet weiter, und ein Thread, den Sie gestoppt haben, bleibt gestoppt.
@@ -135,8 +137,8 @@ settings-general-dictation-not-downloaded = Nicht geladen
 
 settings-general-inbox = Eingang
 settings-general-auto-title = Threads automatisch benennen
-settings-general-auto-title-note = Nach der ersten Antwort schreibt ein kleines, schnelles Modell über Ihr Login bei Claude Code einen kurzen Titel. Ist dies aus, ist der Titel der Anfang Ihrer ersten Nachricht.
-settings-general-settle = Erledigte Threads abschließen
+settings-general-auto-title-note = Nach der ersten Antwort schreibt ein kleines, schnelles Modell über Ihr Login bei Claude Code einen kurzen Titel. Wenn deaktiviert, ist der Titel der Anfang Ihrer ersten Nachricht.
+settings-general-settle = Erledigte Threads ablegen
 settings-general-settle-note = Gelesene Threads verlassen den Eingang nach dieser Zeit. Threads, die auf Sie warten, werden nie von selbst abgeschlossen.
 settings-general-settle-never = Nie
 settings-general-settle-days = { $days ->
@@ -144,7 +146,7 @@ settings-general-settle-days = { $days ->
    *[other] { $days } Tage
 }
 settings-general-settle-week = 1 Woche
-settings-general-settle-on-merge = Threads abschließen, wenn ihre Arbeit gemergt ist
+settings-general-settle-on-merge = Threads ablegen, wenn ihre Arbeit gemergt ist
 settings-general-settle-on-merge-note = Ein Thread, der auf einem Branch committet hat, wird abgeschlossen, sobald dieser Branch in den Standard-Branch gemergt ist, hier oder auf origin, oder wenn Sie seinen Worktree im Git-Werkzeug mergen.
 
 settings-general-terminal = Terminal
@@ -158,18 +160,18 @@ settings-general-open-links-default-option = Standardbrowser
 
 settings-general-system = System
 settings-general-keep-awake = Während Agenten arbeiten, { -the-computer(case: "acc") } wach halten
-settings-general-keep-awake-note = Verhindert den Ruhezustand, bis jeder laufende Durchgang beendet ist. Der Bildschirm darf trotzdem schlafen.
+settings-general-keep-awake-note = Verhindert den Ruhezustand, bis jeder laufende Durchgang beendet ist. Der Bildschirm kann sich trotzdem ausschalten.
 settings-general-stay-in-tray = Trek im Infobereich behalten, wenn sein Fenster schließt
 settings-general-stay-in-tray-note = { -os.kind ->
-    [linux] Agenten arbeiten weiter, und Banner kommen weiterhin. Das Tray-Symbol oder ein erneutes Öffnen von Trek holt das Fenster zurück. Ist dies aus oder gibt es kein Tray auf dem Desktop, beendet das Schließen Trek, sobald nichts mehr arbeitet.
-   *[other] Agenten arbeiten weiter, und Banner kommen weiterhin. Das Symbol im Infobereich oder ein erneutes Öffnen von Trek holt das Fenster zurück. Ist dies aus, beendet das Schließen Trek, sobald nichts mehr arbeitet.
+    [linux] Agenten arbeiten weiter, und Banner kommen weiterhin. Das Tray-Symbol oder ein erneutes Öffnen von Trek holt das Fenster zurück. Wenn deaktiviert oder wenn es auf dem Desktop kein Tray gibt, beendet das Schließen Trek, sobald nichts mehr arbeitet.
+   *[other] Agenten arbeiten weiter, und Banner kommen weiterhin. Das Symbol im Infobereich oder ein erneutes Öffnen von Trek holt das Fenster zurück. Wenn deaktiviert, beendet das Schließen Trek, sobald nichts mehr arbeitet.
 }
 settings-general-stay-in-tray-needs-icon = Dafür muss das { -tray-icon } unter Benachrichtigungen an sein.
 settings-general-setup = Einrichtung
 settings-general-setup-note = Ihre Agenten, Schlüssel, Berechtigungen und Ihr Telefon, in beliebiger Reihenfolge. Nichts wird zurückgesetzt.
 settings-general-setup-again = Einrichtung erneut durchgehen
 settings-general-delete-all = Alle Trek-Daten löschen
-settings-general-delete-all-note = Threads, Einstellungen, Notizen, Schlüssel, Kopplungen, Protokolle und alles andere, was Trek auf diesem Computer speichert; danach wird Trek beendet. Ihre Projekte und deren Dateien bleiben. Bevor etwas gelöscht wird, zeigt Trek, was geht und was bleibt.
+settings-general-delete-all-note = Threads, Einstellungen, Notizen, Schlüssel, Kopplungen, Protokolle und alles andere, was Trek auf diesem Computer speichert; danach wird Trek beendet. Ihre Projekte und deren Dateien bleiben. Bevor etwas gelöscht wird, zeigt Trek, was gelöscht wird und was bleibt.
 settings-general-delete-all-button = Alle Trek-Daten löschen …
 
 ## Warum die Vorhersage aus ist (Allgemein › Meine nächste Nachricht vorhersagen)

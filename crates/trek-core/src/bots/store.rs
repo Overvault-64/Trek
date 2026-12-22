@@ -268,12 +268,24 @@ pub struct TrekBot {
     /// addresses, which are in the Keychain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub school: Option<crate::ground::feeds::School>,
-    /// The weekly check of the owner's profiles against their CV (docs/pr-desk.md), while it's on.
+    /// It was made from the Career template, or had something of it once: its settings offer the
+    /// CV, the GitHub profile and the job search. What it may use of them is in `access`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub career: bool,
+    /// The weekly check of the owner's profiles against their CV (docs/career.md), while it's on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly: Option<Weekly>,
     /// What it starts work on by itself when it happens (`super::events`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub events: Option<super::events::Events>,
+}
+
+impl TrekBot {
+    /// Whether it has anything to do with its owner's career (docs/career.md): what it was given
+    /// before there was a template for it counts as well.
+    pub fn has_career(&self) -> bool {
+        self.career || self.weekly.is_some() || self.access.as_ref().is_some_and(crate::desk::any)
+    }
 }
 
 /// When the weekly check runs. It's a routine beside the bot's own, started by the same tick.

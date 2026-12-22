@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static ISOLATED: OnceLock<PathBuf> = OnceLock::new();
@@ -246,6 +246,39 @@ pub fn home() -> PathBuf {
     directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// The folder a clone goes into: the last one used (`last`) while it's still there, else
+/// `~/Developer`, `~/Projects` or, on Windows, Visual Studio's `source\repos` when the user has
+/// one, else their documents folder, wherever the system keeps it, else the home folder.
+pub fn clone_into(last: Option<&str>) -> PathBuf {
+    let home = home();
+    let documents = documents(&home);
+    clone_into_of(last, &home, documents, cfg!(windows))
+}
+
+fn clone_into_of(last: Option<&str>, home: &Path, documents: PathBuf, windows: bool) -> PathBuf {
+    let own = [
+        Some(home.join("Developer")),
+        Some(home.join("Projects")),
+        windows.then(|| home.join("source").join("repos")),
+        Some(documents),
+    ];
+    last.map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .into_iter()
+        .chain(own.into_iter().flatten())
+        .find(|p| p.is_dir())
+        .unwrap_or_else(|| home.to_path_buf())
+}
+
+/// The user's documents folder, as the system has it (moved into OneDrive, or named in the user's
+/// language on Linux). With a throwaway `HOME`, the one in there and never the user's.
+fn documents(home: &Path) -> PathBuf {
+    directories::UserDirs::new()
+        .filter(|u| u.home_dir() == home)
+        .and_then(|u| u.document_dir().map(Path::to_path_buf))
+        .unwrap_or_else(|| home.join("Documents"))
 }
 
 /// The home folder whose agent setup (skills, MCP servers, plugins) Trek's settings read and
@@ -497,6 +530,36 @@ fn move_to_trash(path: &std::path::Path) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// `~/Developer` for whoever has one, as before; nobody gets one made for them.
+    #[test]
+    fn a_clone_goes_where_the_last_one_did_or_where_the_users_projects_are() {
+        let home = std::env::temp_dir().join(format!("trek-clone-into-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let documents = home.join("Dokumente");
+        let into = |last: Option<&str>, windows| {
+            super::clone_into_of(last, &home, documents.clone(), windows)
+        };
+        assert_eq!(into(None, false), home, "nothing there");
+        std::fs::create_dir(&documents).unwrap();
+        assert_eq!(into(None, false), documents);
+        let repos = home.join("source").join("repos");
+        std::fs::create_dir_all(&repos).unwrap();
+        assert_eq!(into(None, true), repos, "Windows");
+        assert_eq!(into(None, false), documents);
+        let developer = home.join("Developer");
+        std::fs::create_dir(&developer).unwrap();
+        assert_eq!(into(None, true), developer);
+
+        let work = home.join("work");
+        let last = work.display().to_string();
+        assert_eq!(into(Some(&last), false), developer, "gone");
+        std::fs::create_dir(&work).unwrap();
+        assert_eq!(into(Some(&last), false), work);
+        assert_eq!(into(Some("work"), false), developer, "not a whole path");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn an_isolated_process_reaches_the_users_agents_only_when_allowed() {
         assert!(

@@ -601,31 +601,16 @@ impl Machines {
         (!text.is_empty()).then_some(text)
     }
 
-    /// What machine thread `id` has at work, as its row says, the way the sidebar's card shows a
-    /// thread here (`Sidebar::at_work`): its sub-agents still out, by logo and name ("Sol: Review
-    /// the diff" for one Trek runs there), and what its agent runs in the background, by title.
-    pub fn at_work(&self, id: &str) -> (Vec<(AgentId, String)>, Vec<String>) {
-        let Some(row) = self.reachable_row(id) else {
-            return (vec![], vec![]);
-        };
-        let kids = row
-            .sub_agents
-            .iter()
-            .filter(|k| {
-                matches!(
-                    k.state,
-                    tr::SubAgentState::Running | tr::SubAgentState::NeedsYou
-                )
-            })
-            .map(|k| {
-                let name = match &k.model {
-                    Some(model) => format!("{model}: {}", k.title),
-                    None => k.title.clone(),
-                };
-                (AgentId::from_key(&k.agent.key), name)
-            })
-            .collect();
-        (kids, row.background.clone())
+    /// What machine thread `id`'s agent runs in the background there, by title, as its row says.
+    /// Nothing while it can't be reached.
+    pub fn background(&self, id: &str) -> &[String] {
+        self.reachable_row(id).map_or(&[], |row| &row.background)
+    }
+
+    /// `background`, each with its kind and since when. Empty from a machine too old to say.
+    pub fn background_tasks(&self, id: &str) -> &[tr::BackgroundTask] {
+        self.reachable_row(id)
+            .map_or(&[], |row| &row.background_tasks)
     }
 
     /// How long machine thread `id`'s turn has run, while it works there.

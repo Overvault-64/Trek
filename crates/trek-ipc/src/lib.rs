@@ -545,7 +545,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
                     "agent": { "type": "string", "description": "Agent key from list_models. Defaults to this thread's agent." },
                     "model": { "type": "string", "description": "Model id or name from list_models. Defaults to this thread's model (the agent's own default when it's another agent)." },
                     "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Reasoning effort; clamped to what the model supports. Defaults to this thread's effort." },
-                    "project": { "type": "string", "description": "Another project Trek knows, by name or folder path (list_threads lists them). Defaults to this thread's project." },
+                    "project": { "type": "string", "description": "Another project Trek knows, by name or folder path (list_threads with projects lists them). Defaults to this thread's project." },
                     "worktree": { "type": "boolean", "description": "Run it in a new git worktree of its own (on a new branch), so its changes stay apart from this checkout's. Default false: it works in the project's folder." },
                     "notify": { "type": "boolean", "description": "Wake you with a message when it finishes, fails or needs the user (true, the default), and again after each send_to_thread. false: follow it yourself with thread_status / read_thread." }
                 },
@@ -569,8 +569,16 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "list_threads",
-            "The threads you started (start_thread) or handed off to (handoff), with how each is doing, and the projects Trek knows (for start_thread's project).",
-            json!({ "type": "object", "properties": {} }),
+            "The threads you started (start_thread) or handed off to (handoff), and your running sub-agents (`sub_agent`: follow those with task_status). Working ones first, then waiting on the user, paused, failed in the last day and the latest finished; `counts` has all your threads, by status.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "status": { "type": "string", "enum": ["live", "working", "waiting", "paused", "failed", "finished", "all"], "description": "Only these. live, the default, is as above." },
+                    "find": { "type": "string", "description": "Any, however old, with these words in the title or branch." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "At most this many (default 30). Set, it fills up with finished ones." },
+                    "projects": { "type": "boolean", "description": "Also the projects Trek knows, for start_thread." }
+                }
+            }),
         ),
         (
             "thread_status",

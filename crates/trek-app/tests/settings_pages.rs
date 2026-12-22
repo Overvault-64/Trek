@@ -284,6 +284,49 @@ fn an_isolated_run_shows_no_iphone_install_of_the_users() {
     });
 }
 
+/// An iPhone's Trek comes from the App Store; "Update phone now" is there only for who already
+/// builds it on this Mac.
+#[test]
+fn an_iphones_updates_come_from_the_app_store_unless_this_mac_builds_them() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek.update(cx, |ws, cx| {
+            ws.start_test_remote();
+            let remote = ws.remote.as_mut().unwrap();
+            remote.devices.push(trek_remote::DeviceInfo {
+                device_id: "phone".into(),
+                name: "Test iPhone".into(),
+                paired_at: 0,
+                last_seen_at: None,
+                app_version: Some("0.4.80 (900)".into()),
+                platform: Some("ios".into()),
+                can: vec![],
+            });
+            ws.navigate(Route::Settings(SettingsPage::Mobile), cx)
+        });
+        trek.render(cx);
+        scroll_settings(&trek, cx, 2000.);
+        assert!(trek.visible(cx, "mobile-app-store"));
+        assert!(!trek.visible(cx, "mobile-update-phone"));
+
+        let dir = trek_core::paths::data_dir().join("phone-update");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("installed"), "version=0.4.80\ndevice=test\n").unwrap();
+        trek.update(cx, |_, cx| cx.notify());
+        trek.render(cx);
+        let here = cfg!(target_os = "macos");
+        assert_eq!(trek.visible(cx, "mobile-update-phone"), here);
+        assert_eq!(trek.visible(cx, "mobile-app-store"), !here);
+
+        // The updater's own word that the phone's app is the store's.
+        std::fs::write(dir.join("store"), "").unwrap();
+        trek.update(cx, |_, cx| cx.notify());
+        trek.render(cx);
+        assert!(trek.visible(cx, "mobile-app-store"));
+        assert!(!trek.visible(cx, "mobile-update-phone"));
+    });
+}
+
 #[test]
 fn phone_notifications_say_a_phones_browser_needs_the_phone_server() {
     run(async |cx| {

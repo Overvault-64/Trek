@@ -1700,7 +1700,7 @@ pub struct AgentRef {
     pub key: String,
     pub name: String,
     /// The logo the Mac draws for it (`claude-code`, `codex`, `gemini`, `openai`…: its
-    /// `assets/logos/{dark,light}/<logo>.png`); `None` draws a neutral glyph.
+    /// `assets/logos/{dark,light}/<logo>.svg` (or `.png`)); `None` draws a neutral glyph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
     /// An agent without a `logo` that has an icon of its own (an added agent's registry icon),

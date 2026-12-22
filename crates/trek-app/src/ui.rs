@@ -664,7 +664,31 @@ pub fn project_badge(name: &str, look: &ProjectLook, cx: &App) -> AnyElement {
     }
 }
 
-/// Logo file key for an agent or provider (assets/logos/{dark,light}/<key>.png).
+/// The file of logo `key` for a light or dark theme: `logos/{light,dark}/<key>.svg` where Trek has
+/// one (an SVG is drawn at the size asked, on any screen), else the `.png` that is there.
+pub fn logo_file(dark: bool, key: &str) -> SharedString {
+    use gpui_kit::AssetSource as _;
+    static SVGS: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    let svgs = SVGS.get_or_init(|| {
+        crate::assets::Assets
+            .list("logos/")
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.to_string())
+            .filter(|p| p.ends_with(".svg"))
+            .collect()
+    });
+    let theme = if dark { "dark" } else { "light" };
+    let svg = format!("logos/{theme}/{key}.svg");
+    if svgs.contains(&svg) {
+        svg.into()
+    } else {
+        format!("logos/{theme}/{key}.png").into()
+    }
+}
+
+/// Logo file key for an agent or provider (assets/logos/{dark,light}/<key>.{svg,png}).
 pub fn logo_key(agent: &AgentId) -> Option<&'static str> {
     const KEYS: &[&str] = &[
         "claude-code",
@@ -740,12 +764,7 @@ pub fn agent_logo(agent: &AgentId, size: Pixels, cx: &App) -> AnyElement {
     }
     match (logo_key(agent), agent) {
         (Some(key), _) => {
-            let theme = if cx.theme().mode.is_dark() {
-                "dark"
-            } else {
-                "light"
-            };
-            img(SharedString::from(format!("logos/{theme}/{key}.png")))
+            img(logo_file(cx.theme().mode.is_dark(), key))
                 .size(size)
                 .flex_none()
                 // scale: ok, an app icon's squircle

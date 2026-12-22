@@ -256,6 +256,7 @@ fn take_noise(b: &mut Bot, from: Option<&Bot>) {
     if let Some(t) = &mut b.trek {
         let f = from.and_then(|f| f.trek.as_ref());
         t.last_run = f.and_then(|f| f.last_run);
+        t.career = f.is_some_and(|f| f.career);
         if let Some(a) = &mut t.access {
             a.before = f
                 .and_then(|f| f.access.as_ref())
@@ -394,11 +395,11 @@ fn starts_on((on, w): (&On, &Watch)) -> String {
             format!("an error in {name} has happened more than {over} times")
         }
         (On::Error, None, _) => "an error happens too often".into(),
-        (On::Recruiter, _, Some(m)) if !w.account.is_empty() => {
-            format!("a recruiter writes to {m} ({})", w.account)
+        (On::Email, _, Some(m)) if !w.account.is_empty() => {
+            format!("an email {} comes to {m} ({})", w.which(), w.account)
         }
-        (On::Recruiter, _, Some(m)) => format!("a recruiter writes to {m}"),
-        (On::Recruiter, _, None) => "a recruiter writes".into(),
+        (On::Email, _, Some(m)) => format!("an email {} comes to {m}", w.which()),
+        (On::Email, _, None) => format!("an email {} comes in", w.which()),
         (On::Deadline, ..) => "something is due".into(),
         (On::Clash, ..) => "two things are at the same time".into(),
     };

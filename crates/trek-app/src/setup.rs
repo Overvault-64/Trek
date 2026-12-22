@@ -2,9 +2,10 @@
 //! that's signed in here; everything else is a checklist (Settings › Get Set Up, and a card
 //! under the new-thread composer that can be put away), never a gate.
 //!
-//! - Where no agent is signed in yet, the new-thread screen offers to install and sign in to one
-//!   in place, without a terminal (`Connect`, `connect_panel`), with API keys and local models
-//!   beside it.
+//! - Where no agent is signed in yet, the new-thread screen offers the ways to start in plain
+//!   words (`choices`): a Claude plan, a ChatGPT plan, or free (OpenRouter's free models, signed
+//!   in to in the browser), each set up in place without a terminal (`Connect`,
+//!   `connect_panel`), and API keys, local models and other agents under "Other ways".
 //! - Each macOS permission is asked for when a feature first needs it, with a line on why
 //!   (`Feature`, `ask_card`): computer use (Accessibility, Screen Recording), dictation
 //!   (Microphone, Speech Recognition), banners for a thread that finished while you were away
@@ -190,23 +191,6 @@ fn rank(agent: &AgentId) -> u8 {
 /// The best agent of `ready` to start with (`rank`; the first of equals).
 pub fn best_agent(ready: &[AgentId]) -> Option<AgentId> {
     ready.iter().min_by_key(|a| rank(a)).cloned()
-}
-
-/// The agents the new-thread screen offers to set up, best first.
-const CONNECTABLE: [AgentId; 2] = [AgentId::ClaudeCode, AgentId::Codex];
-
-/// The agent the new-thread screen sets up when none is ready: one that's installed and only
-/// needs signing in, else the default, Claude Code, to install.
-pub fn connect_candidate(agents: &[DetectedAgent]) -> AgentId {
-    CONNECTABLE
-        .iter()
-        .find(|id| {
-            agents
-                .iter()
-                .any(|a| a.agent == **id && a.availability == Availability::NeedsLogin)
-        })
-        .cloned()
-        .unwrap_or(AgentId::ClaudeCode)
 }
 
 /// The first web address in `line` (a sign-in page a CLI printed).
@@ -482,66 +466,144 @@ fn short_name(p: Permission) -> &'static str {
     }
 }
 
-/// The panel on the new-thread screen when no agent is ready to answer: install and sign in to
-/// one here, or use an API key or a local model. `None` once an agent is ready.
+/// The provider "Start free" signs in to: OpenRouter, whose free models cost nothing to use.
+pub const FREE_PROVIDER: &str = "openrouter";
+
+/// The agent "Start free" sets up: Trek's own agent on OpenRouter's free models.
+pub fn free_agent() -> AgentId {
+    AgentId::Direct(FREE_PROVIDER.into())
+}
+
+/// One way to start, on the new-thread screen when no agent is ready, in plain words: what the
+/// person has, not what the software is called.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    /// Its row's id (and the verify driver's handle for it).
+    pub id: &'static str,
+    /// Its button's id.
+    pub go: &'static str,
+    pub agent: AgentId,
+    pub title: &'static str,
+    /// What it needs, in one line.
+    pub needs: String,
+    /// What's here already, if anything.
+    pub mark: Option<&'static str>,
+    /// Its button, when there's something to do.
+    pub action: Option<&'static str>,
+}
+
+/// The ways to start, as `agents` (what the last look found) and `free_ready` (OpenRouter has a
+/// key) have them: Claude's plan, ChatGPT's plan, or free. `off`: the agents turned off in
+/// Settings, by key.
+pub fn choices(agents: &[DetectedAgent], free_ready: bool, off: &[String]) -> Vec<Choice> {
+    let found = |agent: &AgentId| {
+        agents
+            .iter()
+            .find(|a| a.agent == *agent)
+            .map_or(Availability::NotInstalled, |a| a.availability.clone())
+    };
+    let plan = |id, go, agent: AgentId, title, plan: &str, app: &str| {
+        let (mark, action, needs) = match found(&agent) {
+            Availability::Ready if off.contains(&agent.key()) => (
+                Some("Turned off"),
+                Some("Turn on"),
+                format!("Uses your {plan} through {app}."),
+            ),
+            Availability::Ready => (
+                Some("Signed in"),
+                None,
+                format!("Uses your {plan} through {app}."),
+            ),
+            Availability::NeedsLogin => (
+                Some("Installed, not signed in"),
+                Some("Sign in"),
+                format!("Needs a {plan}. {app} is installed: sign in with your account."),
+            ),
+            _ => (
+                None,
+                Some("Set up"),
+                format!("Needs a {plan}. Trek installs {app}, then you sign in."),
+            ),
+        };
+        Choice {
+            id,
+            go,
+            agent,
+            title,
+            needs,
+            mark,
+            action,
+        }
+    };
+    vec![
+        plan(
+            "connect-claude",
+            "connect-claude-go",
+            AgentId::ClaudeCode,
+            "I pay for Claude",
+            "paid Claude plan",
+            "Claude Code",
+        ),
+        plan(
+            "connect-chatgpt",
+            "connect-chatgpt-go",
+            AgentId::Codex,
+            "I pay for ChatGPT",
+            "ChatGPT plan",
+            "Codex",
+        ),
+        Choice {
+            id: "connect-free",
+            go: "connect-free-go",
+            agent: free_agent(),
+            title: "Start free",
+            needs: "Needs a free OpenRouter account, made in your browser with no card. Free models are slower and have a daily limit.".into(),
+            mark: free_ready.then_some("Ready"),
+            action: (!free_ready).then_some("Start free"),
+        },
+    ]
+}
+
+/// The panel on the new-thread screen when no agent is ready to answer: the ways to start in
+/// plain words (`choices`), each set up in place, without a terminal, then how it's going.
+/// `None` once an agent is ready.
 pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
     let w = ws.read(cx);
     let connect = w.connect.clone();
     if connect.is_none() && (w.detecting || !w.needs_an_agent()) {
         return None;
     }
+    let Some(connect) = connect else {
+        return Some(choices_card(ws, cx));
+    };
     let theme = cx.theme().clone();
-    let this = crate::words::words().this_computer;
-    let agent = connect
-        .as_ref()
-        .map(|c| c.agent.clone())
-        .unwrap_or_else(|| connect_candidate(&w.agents));
+    let agent = connect.agent.clone();
+    let free = agent == free_agent();
     let name = agent.display_name();
-    let installed = w
-        .agents
-        .iter()
-        .any(|a| a.agent == agent && a.availability != Availability::NotInstalled);
     let go = {
-        let ws = ws.clone();
+        let (ws, agent) = (ws.clone(), agent.clone());
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            ws.update(cx, |ws, cx| ws.connect_agent(cx))
+            ws.update(cx, |ws, cx| ws.connect_agent(agent.clone(), cx))
         }
     };
-    let (title, body, action): (String, String, AnyElement) = match connect
-        .as_ref()
-        .map(|c| &c.stage)
-    {
-        None => (
-            format!("No agent is signed in on {this} yet"),
-            format!(
-                "Trek runs each vendor's own agent with your login. {} {name} here, then ask away.",
-                if installed {
-                    "Sign in to"
-                } else {
-                    "Install and sign in to"
-                }
-            ),
-            Button::new("connect-go")
-                .primary()
-                .label(if installed {
-                    format!("Sign in to {name}")
-                } else {
-                    format!("Install {name} and sign in")
-                })
-                .on_click(go.clone())
-                .into_any_element(),
-        ),
-        Some(Stage::Installing) => (
+    let (title, body, action): (String, String, AnyElement) = match &connect.stage {
+        Stage::Installing => (
             format!("Installing {name}…"),
-            connect.as_ref().map(|c| c.line.clone()).unwrap_or_default(),
+            connect.line.clone(),
             cancel_button(ws),
         ),
-        Some(Stage::SigningIn) => (
+        Stage::SigningIn => (
             format!("Finish signing in to {name} in your browser"),
-            "Trek picks it up as soon as you're signed in.".into(),
+            // "Start free" says how it's going in Trek's words; a CLI's own lines (its prompt
+            // for a pasted code) mean nothing here.
+            if free && !connect.line.is_empty() {
+                connect.line.clone()
+            } else {
+                "Trek picks it up as soon as you're signed in.".into()
+            },
             h_flex()
                 .gap(px(8.))
-                .children(connect.as_ref().and_then(|c| c.url.clone()).map(|url| {
+                .children(connect.url.clone().map(|url| {
                     Button::new("connect-open-page")
                         .small()
                         .outline()
@@ -551,7 +613,7 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                 .child(cancel_button(ws))
                 .into_any_element(),
         ),
-        Some(Stage::Failed(why)) => (
+        Stage::Failed(why) => (
             format!("{name} isn't ready yet"),
             why.clone(),
             h_flex()
@@ -566,39 +628,39 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                 .child({
                     let ws = ws.clone();
                     let agent = agent.clone();
-                    Button::new("connect-terminal")
-                        .small()
-                        .ghost()
-                        .label("Do it in a terminal")
-                        .on_click(move |_, _, cx| {
-                            ws.update(cx, |ws, cx| ws.connect_in_terminal(&agent, cx))
-                        })
+                    if free {
+                        // A key pasted in Settings is the other way to OpenRouter.
+                        Button::new("connect-keys")
+                            .small()
+                            .ghost()
+                            .label("Use a key instead")
+                            .on_click(move |_, _, cx| {
+                                ws.update(cx, |ws, cx| {
+                                    ws.cancel_connect(cx);
+                                    ws.open_settings(SettingsSection::ApiKeys, cx)
+                                })
+                            })
+                    } else {
+                        Button::new("connect-terminal")
+                            .small()
+                            .ghost()
+                            .label("Do it in a terminal")
+                            .on_click(move |_, _, cx| {
+                                ws.update(cx, |ws, cx| ws.connect_in_terminal(&agent, cx))
+                            })
+                    }
                 })
                 .into_any_element(),
         ),
     };
-    let busy = matches!(
-        connect.as_ref().map(|c| &c.stage),
-        Some(Stage::Installing | Stage::SigningIn)
-    );
-    let failed = matches!(connect.as_ref().map(|c| &c.stage), Some(Stage::Failed(_)));
+    let busy = matches!(connect.stage, Stage::Installing | Stage::SigningIn);
     let lead = if busy {
         Spinner::new().small().into_any_element()
-    } else if failed {
+    } else {
         Icon::new(IconName::TriangleAlert)
             .size(px(18.))
             .text_color(crate::palette::caution(cx))
             .into_any_element()
-    } else {
-        crate::ui::agent_logo(&agent, px(22.), cx)
-    };
-    let link = |id: &'static str, label: &'static str, place: SettingsPlace| {
-        let ws = ws.clone();
-        Button::new(id)
-            .ghost()
-            .xsmall()
-            .label(label)
-            .on_click(move |_, _, cx| ws.update(cx, |ws, cx| ws.open_settings(place, cx)))
     };
     Some(
         surface(cx)
@@ -637,34 +699,165 @@ pub fn connect_panel(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
                             .child(h_flex().pt(px(8.)).child(action)),
                     ),
             )
-            .child(
-                h_flex()
-                    .px(px(12.))
-                    .py(px(6.))
-                    .gap(px(2.))
-                    .border_t_1()
-                    .border_color(look::hairline(cx))
-                    .text_size(px(text::BODY))
-                    .text_color(theme.muted_foreground)
-                    .child(div().pl(px(4.)).pr(px(4.)).child("Or use"))
-                    .child(link(
+            .into_any_element(),
+    )
+}
+
+/// The ways to start (`choices`), a row each with what it needs and what's here, and the other
+/// ways one click further: an API key, a model on this computer, another agent.
+fn choices_card(ws: &Entity<Workspace>, cx: &App) -> AnyElement {
+    let w = ws.read(cx);
+    let theme = cx.theme().clone();
+    let muted = theme.muted_foreground;
+    let free_ready = w.ready_agents_found().contains(&free_agent());
+    let others_open = w.connect_others;
+    let agents = w.agents_to_start_with();
+    let rows = choices(&agents, free_ready, &w.settings.disabled_agents)
+        .into_iter()
+        .map(|c| {
+            let lead = if c.agent == free_agent() {
+                Icon::new(crate::assets::Lucide::Gift)
+                    .size(px(18.))
+                    .text_color(muted)
+                    .into_any_element()
+            } else {
+                crate::ui::agent_logo(&c.agent, px(22.), cx)
+            };
+            let button = c.action.map(|label| {
+                let (ws, agent) = (ws.clone(), c.agent.clone());
+                Button::new(c.go)
+                    .small()
+                    .outline()
+                    .label(label)
+                    .on_click(move |_, _, cx| {
+                        ws.update(cx, |ws, cx| ws.connect_agent(agent.clone(), cx))
+                    })
+            });
+            h_flex()
+                .id(c.id)
+                .test_support()
+                .items_center()
+                .gap(px(12.))
+                .px(px(16.))
+                .py(px(12.))
+                .border_t_1()
+                .border_color(look::hairline(cx))
+                .child(div().w(px(24.)).flex().justify_center().child(lead))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(
+                            h_flex()
+                                .gap(px(8.))
+                                .items_baseline()
+                                .child(
+                                    div()
+                                        .text_size(px(text::TITLE))
+                                        .font_medium()
+                                        .child(c.title),
+                                )
+                                .children(c.mark.map(|mark| {
+                                    div()
+                                        .text_size(px(text::LABEL))
+                                        .text_color(muted)
+                                        .child(mark)
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(text::BODY))
+                                .line_height(relative(1.45))
+                                .text_color(muted)
+                                .child(c.needs),
+                        ),
+                )
+                .children(button)
+        });
+    let link = |id: &'static str, label: &'static str, place: SettingsPlace| {
+        let ws = ws.clone();
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .label(label)
+            .on_click(move |_, _, cx| ws.update(cx, |ws, cx| ws.open_settings(place, cx)))
+    };
+    let toggle = {
+        let ws = ws.clone();
+        Button::new("connect-others")
+            .ghost()
+            .xsmall()
+            .label("Other ways")
+            .icon(
+                Icon::new(if others_open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .xsmall(),
+            )
+            .on_click(move |_, _, cx| {
+                ws.update(cx, |ws, cx| {
+                    ws.connect_others = !ws.connect_others;
+                    cx.notify();
+                })
+            })
+    };
+    surface(cx)
+        .id("connect-agent")
+        .test_support()
+        .child(
+            v_flex()
+                .px(px(16.))
+                .pt(px(14.))
+                .pb(px(12.))
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(text::TITLE))
+                        .font_medium()
+                        .child("How do you want to start?"),
+                )
+                .child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .line_height(relative(1.45))
+                        .text_color(muted)
+                        .child("Trek works with the AI you already pay for. No plan? Start free."),
+                ),
+        )
+        .children(rows)
+        .child(
+            h_flex()
+                .flex_wrap()
+                .px(px(12.))
+                .py(px(6.))
+                .gap(px(2.))
+                .border_t_1()
+                .border_color(look::hairline(cx))
+                .text_size(px(text::BODY))
+                .text_color(muted)
+                .child(toggle)
+                .when(others_open, |el| {
+                    el.child(link(
                         "connect-keys",
-                        "an API key",
+                        "An API key",
                         SettingsSection::ApiKeys.into(),
                     ))
                     .child(link(
                         "connect-local",
-                        "a local model",
+                        "A model on this computer",
                         SettingsSection::LocalModels.into(),
                     ))
                     .child(link(
                         "connect-other",
-                        "another agent",
+                        "Another agent",
                         SettingsPage::Agents.into(),
-                    )),
-            )
-            .into_any_element(),
-    )
+                    ))
+                }),
+        )
+        .into_any_element()
 }
 
 fn cancel_button(ws: &Entity<Workspace>) -> AnyElement {
@@ -744,7 +937,7 @@ pub fn setup_card(ws: &Entity<Workspace>, cx: &App) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Facts, Feature, Stage, best_agent, checklist, connect_candidate, first_url, missing,
+        Facts, Feature, Stage, best_agent, checklist, choices, first_url, free_agent, missing,
         protected_refusal, still_needed,
     };
     use crate::onboarding::Step;
@@ -843,8 +1036,10 @@ mod tests {
         assert_eq!(best_agent(&[]), None);
     }
 
+    /// With no agent ready, the ways to start are what the person has, in plain words: a
+    /// Claude plan, a ChatGPT plan, or nothing yet. Each says what it needs and what's here.
     #[test]
-    fn with_no_agent_ready_the_one_to_set_up_is_signed_in_to_before_one_is_installed() {
+    fn the_ways_to_start_say_what_they_need_and_what_is_here() {
         let found = |agent, availability| DetectedAgent {
             name: String::new(),
             agent,
@@ -854,18 +1049,55 @@ mod tests {
             models: vec![],
             install_hint: None,
         };
-        assert_eq!(connect_candidate(&[]), AgentId::ClaudeCode);
+        let fresh = choices(&[], false, &[]);
+        let titles: Vec<&str> = fresh.iter().map(|c| c.title).collect();
         assert_eq!(
-            connect_candidate(&[found(AgentId::Codex, Availability::NeedsLogin)]),
-            AgentId::Codex
+            titles,
+            ["I pay for Claude", "I pay for ChatGPT", "Start free"]
         );
         assert_eq!(
-            connect_candidate(&[
-                found(AgentId::Codex, Availability::NeedsLogin),
+            fresh.iter().map(|c| c.agent.clone()).collect::<Vec<_>>(),
+            [AgentId::ClaudeCode, AgentId::Codex, free_agent()]
+        );
+        assert_eq!(free_agent(), AgentId::Direct("openrouter".into()));
+        for c in &fresh {
+            assert_eq!(c.mark, None, "{c:?}");
+            // One line each, with none of the words people don't know yet.
+            assert!(!c.needs.contains('\n') && c.needs.len() < 140, "{c:?}");
+            for jargon in ["API key", "CLI", "ACP", "local model"] {
+                assert!(
+                    !c.needs.contains(jargon) && !c.title.contains(jargon),
+                    "{c:?}"
+                );
+            }
+        }
+        assert_eq!(fresh[0].action, Some("Set up"));
+        assert!(fresh[0].needs.starts_with("Needs a paid Claude plan."));
+        assert!(fresh[1].needs.starts_with("Needs a ChatGPT plan."));
+        assert_eq!(fresh[2].action, Some("Start free"));
+        // Claude Code installed but signed out, Codex signed in, a free key kept.
+        let here = choices(
+            &[
                 found(AgentId::ClaudeCode, Availability::NeedsLogin),
-            ]),
-            AgentId::ClaudeCode
+                found(AgentId::Codex, Availability::Ready),
+            ],
+            true,
+            &[],
         );
+        assert_eq!(here[0].mark, Some("Installed, not signed in"));
+        assert_eq!(here[0].action, Some("Sign in"));
+        assert_eq!(here[1].mark, Some("Signed in"));
+        assert_eq!(here[1].action, None);
+        // Signed in but turned off in Settings: there's something to press.
+        let off = choices(
+            &[found(AgentId::Codex, Availability::Ready)],
+            false,
+            &[AgentId::Codex.key()],
+        );
+        assert_eq!(off[1].mark, Some("Turned off"));
+        assert_eq!(off[1].action, Some("Turn on"));
+        assert_eq!(here[2].mark, Some("Ready"));
+        assert_eq!(here[2].action, None);
         assert_eq!(
             first_url("Opening browser… If it didn't open, visit: https://claude.ai/oauth/authorize?code=true&x=1 ").as_deref(),
             Some("https://claude.ai/oauth/authorize?code=true&x=1")

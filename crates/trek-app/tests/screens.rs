@@ -13,7 +13,7 @@ use trek_agents::AgentEvent;
 use trek_app::workspace::{PanelTool, Route, SettingsPage};
 use trek_core::settings::{ProjectAction, Settings, ThemeChoice};
 use trek_core::store::{Item, Store};
-use trek_core::{HandHolding, RunState};
+use trek_core::{AgentId, HandHolding, RunState};
 
 fn theme(cx: &mut TestAppContext, choice: ThemeChoice) {
     cx.update(|cx| trek_app::apply_theme(choice, None, cx));
@@ -442,9 +442,10 @@ fn get_set_up_leaves_when_its_over_and_general_opens_it_again() {
     });
 }
 
-/// With no agent ready, the new-thread screen offers one to install and sign in to in place (no
-/// terminal), and API keys or a local model beside it. Tests never run an installer: the panel
-/// walks its stages and the agent that's ready at the end is picked.
+/// With no agent ready, the new-thread screen offers the ways to start in plain words (a Claude
+/// plan, a ChatGPT plan, or free), each set up in place (no terminal), and the other ways one
+/// click further. Tests never run an installer or a sign-in: the panel walks its stages and the
+/// agent that's ready at the end is picked.
 #[test]
 fn with_no_agent_the_new_thread_screen_sets_one_up_without_a_terminal() {
     run(async |cx| {
@@ -457,13 +458,16 @@ fn with_no_agent_the_new_thread_screen_sets_one_up_without_a_terminal() {
         trek.render(cx);
         assert!(trek.read(cx, |ws, _| ws.needs_an_agent()));
         assert!(trek.visible(cx, "connect-agent"));
-        assert!(trek.visible(cx, "connect-go"));
-        assert!(trek.visible(cx, "connect-keys") && trek.visible(cx, "connect-local"));
-        trek.click(cx, "connect-go");
+        for go in ["connect-claude-go", "connect-chatgpt-go", "connect-free-go"] {
+            assert!(trek.visible(cx, go), "{go}");
+        }
+        // The words people may not know wait behind "Other ways".
+        assert!(!trek.visible(cx, "connect-keys") && !trek.visible(cx, "connect-local"));
+        trek.click(cx, "connect-claude-go");
         trek.render(cx);
         assert!(matches!(
-            trek.read(cx, |ws, _| ws.connect.clone().map(|c| c.stage)),
-            Some(trek_app::setup::Stage::Installing)
+            trek.read(cx, |ws, _| ws.connect.clone().map(|c| (c.agent, c.stage))),
+            Some((AgentId::ClaudeCode, trek_app::setup::Stage::Installing))
         ));
         assert!(trek.visible(cx, "connect-cancel"));
         assert!(!trek.visible(cx, "terminal-dock-title"), "no terminal");
@@ -471,8 +475,20 @@ fn with_no_agent_the_new_thread_screen_sets_one_up_without_a_terminal() {
         trek.click(cx, "connect-cancel");
         trek.render(cx);
         assert!(trek.read(cx, |ws, _| ws.connect.is_none()));
-        assert!(trek.visible(cx, "connect-go"));
+        assert!(trek.visible(cx, "connect-claude-go"));
+        // "Start free" signs in in the browser, with nothing to install.
+        trek.click(cx, "connect-free-go");
+        trek.render(cx);
+        assert!(matches!(
+            trek.read(cx, |ws, _| ws.connect.clone().map(|c| (c.agent, c.stage))),
+            Some((a, trek_app::setup::Stage::SigningIn)) if a == trek_app::setup::free_agent()
+        ));
+        trek.click(cx, "connect-cancel");
+        trek.render(cx);
         // The API key way goes to its part of Models.
+        trek.click(cx, "connect-others");
+        trek.render(cx);
+        assert!(trek.visible(cx, "connect-keys") && trek.visible(cx, "connect-local"));
         trek.click(cx, "connect-keys");
         trek.render(cx);
         assert_eq!(
@@ -482,7 +498,7 @@ fn with_no_agent_the_new_thread_screen_sets_one_up_without_a_terminal() {
         // Through to the end: an agent ready, the panel gone, the agent picked.
         trek.update(cx, |ws, cx| {
             ws.new_thread(cx);
-            ws.connect_agent(cx);
+            ws.connect_agent(AgentId::ClaudeCode, cx);
             ws.mock_agent = true;
         });
         cx.executor().advance_clock(Duration::from_secs(5));

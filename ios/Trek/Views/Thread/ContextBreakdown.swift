@@ -78,7 +78,7 @@ struct ContextBreakdown: View {
                 model.threadAction(threadID, .compact, done: "Compacting")
             } label: {
                 HStack(spacing: 6) {
-                    if running { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.down.right.and.arrow.up.left") }
+                    if running { ProgressView().controlSize(.mini) } else { Image(symbol: TrekSymbol.compact) }
                     Text(running ? "Compacting…" : "Compact now")
                 }
                 .font(.ui(.subheadline).weight(.medium))

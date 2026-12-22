@@ -496,7 +496,7 @@ pub(crate) fn logo_file(provider: Provider) -> &'static str {
         Provider::OnePassword => "integrations/1password.svg",
         Provider::Bitwarden | Provider::BitwardenSecrets => "integrations/bitwarden.svg",
         Provider::Doppler => "integrations/doppler.svg",
-        Provider::Infisical => "integrations/infisical.png",
+        Provider::Infisical => "integrations/infisical.svg",
     }
 }
 
