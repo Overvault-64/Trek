@@ -190,6 +190,14 @@ sealed interface ClientMessage {
                     put("approve", r.approve)
                     r.feedback?.takeIf { it.isNotBlank() }?.let { put("feedback", it) }
                 }
+                is AnswerResponse.Secret -> buildJsonObject {
+                    put("kind", "secret")
+                    r.value?.let { put("value", it) }
+                }
+                is AnswerResponse.Server -> buildJsonObject {
+                    put("kind", "server")
+                    r.answer?.let { put("answer", it) }
+                }
             })
         }
     }
@@ -209,6 +217,15 @@ sealed interface ClientMessage {
             put("call_id", callId)
             put("action", action)
             text?.let { put("text", it) }
+        }
+    }
+
+    /** "Add rule and allow": the computer keeps the rule, then allows the request (feature `rules`). */
+    data class AlwaysAllow(val threadId: String, val requestId: String, val pattern: String) : ClientMessage {
+        override fun encode(id: String?) = obj("always_allow", id) {
+            put("thread_id", threadId)
+            put("request_id", requestId)
+            put("pattern", pattern)
         }
     }
 
@@ -324,6 +341,8 @@ sealed interface ServerMessage {
         val defaultAgent: String? = null,
         val defaultModel: String? = null,
         val followUp: String? = null,
+        /** The computer lets this phone write permission rules (only the computer changes that). */
+        val phoneRules: Boolean? = null,
     ) : ServerMessage
     /** The reply to `upload_part`: how much of the file the computer has; `done` once it's all in. */
     data class UploadProgress(override val re: String?, val uploadId: String, val received: Long, val total: Long, val done: Boolean) : ServerMessage
@@ -363,7 +382,7 @@ sealed interface ServerMessage {
                     "ack" -> Ack(re, o.str("thread_id"), o.str("text"), o)
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
-                    "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
+                    "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"), o.bool("phone_rules"))
                     "upload_progress" -> UploadProgress(re, o.str("upload_id").orEmpty(), o.long("received") ?: 0, o.long("total") ?: 0, o.bool("done") ?: false)
                     "attachment" -> AttachmentImage(re, o.str("thread_id").orEmpty(), o.str("item_id").orEmpty(), o.long("index")?.toInt() ?: 0, o.str("data").orEmpty(), o.bool("cut") ?: false)
                     "usage", "search_results", "basecamp", "notes", "note", "sub_agent",

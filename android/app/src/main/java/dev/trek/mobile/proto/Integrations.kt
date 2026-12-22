@@ -550,6 +550,7 @@ val ClientMessage.carriesSecret: Boolean
         is CheckBot -> secret != null
         is DoBotAction -> action is BotAction.SetKey
         is DoConnectionAction -> action is ConnectionAction.Add || action is ConnectionAction.SetClient || action is ConnectionAction.SetValues
+        is ClientMessage.Answer -> (response as? AnswerResponse.Secret)?.value != null
         else -> false
     }
 

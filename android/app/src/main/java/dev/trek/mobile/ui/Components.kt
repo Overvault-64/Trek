@@ -170,8 +170,8 @@ fun InkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
 
 /** A glass button in the ink: never competes with what needs the user. */
 @Composable
-fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color? = null, icon: Int? = null) =
-    Capsule(text, onClick, modifier, true, null, color ?: Trek.colors.text, FontWeight.Normal, icon)
+fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color? = null, icon: Int? = null, enabled: Boolean = true) =
+    Capsule(text, onClick, modifier, enabled, null, color ?: Trek.colors.text, FontWeight.Normal, icon)
 
 /**
  * An iPhone symbol's size here: its points times its drawing's factor, from the icon table (1.2

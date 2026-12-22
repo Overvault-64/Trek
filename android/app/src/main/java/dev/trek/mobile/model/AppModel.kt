@@ -21,6 +21,9 @@ import dev.trek.mobile.proto.ProjectSummary
 import dev.trek.mobile.proto.RunState
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.ThreadSummary
+import dev.trek.mobile.proto.SecretAsk
+import dev.trek.mobile.proto.ServerAsk
+import dev.trek.mobile.proto.ServerValue
 import dev.trek.mobile.store.Pairing
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.answeredAt
@@ -66,6 +69,8 @@ data class HostUi(
     val defaultAgent: String? = null,
     val defaultModel: String? = null,
     val followUp: String? = null,
+    /** The computer lets this phone write permission rules ("Always allow…"; null: not heard yet). */
+    val phoneRules: Boolean? = null,
 ) {
     val encrypted: Boolean get() = transport.isEncrypted
     val fingerprintShort: String? get() = (transport as? Transport.Tls)?.pin?.short
@@ -151,6 +156,14 @@ class AppModel(
     /** The thread's screen came up: subscribe to its transcript (the last 200 items). */
     fun openThread(key: String) {
         val flow = open.getOrPut(key) { MutableStateFlow(ThreadUi()) }
+        subscribe(key, flow, afterSeq = null)
+    }
+
+    /** "Try again" on a thread that couldn't be loaded: asked for once more. */
+    fun retryLoad(key: String) {
+        val flow = open[key] ?: return
+        if (flow.value.store.loaded) return
+        flow.update { it.copy(error = null) }
         subscribe(key, flow, afterSeq = null)
     }
 
@@ -639,6 +652,51 @@ class AppModel(
     }
 
     /**
+     * What a server asked, picked or filled in (`answer` null closes the card, and nothing is
+     * done). It goes now or not at all. `done` gets the refusal, or null.
+     */
+    fun answerServer(key: String, ask: ServerAsk, given: Map<String, ServerValue>?, done: (String?) -> Unit) {
+        scope.launch {
+            val refused = answer(key, ask.request_id, AnswerResponse.Server(given?.let(ask.form::answer)))
+            withContext(Dispatchers.Main) { done(refused) }
+        }
+    }
+
+    /**
+     * A secret, or none to decline. It goes now or not at all: what couldn't go stays in the
+     * card's field, and nothing waits to be sent later. `done` gets the refusal, or null.
+     */
+    fun answerSecret(key: String, ask: SecretAsk, value: String?, done: (String?) -> Unit) {
+        scope.launch {
+            val hostId = split(key)?.first
+            if (value != null && (hostId == null || !takesSecrets(hostId))) {
+                return@launch withContext(Dispatchers.Main) { done("The link isn't encrypted, so a secret can't go over it. Pair again to encrypt it.") }
+            }
+            val refused = answer(key, ask.request_id, AnswerResponse.Secret(value))
+            withContext(Dispatchers.Main) { done(refused) }
+        }
+    }
+
+    /** "Add rule and allow": `done(true)` once the request is allowed and the rule kept. */
+    fun alwaysAllow(key: String, requestId: String, pattern: String, done: (Boolean) -> Unit) {
+        scope.launch {
+            val ok = run {
+                val (hostId, threadId) = split(key) ?: return@run false
+                val conn = connections[hostId] ?: return@run false
+                try {
+                    conn.request(ClientMessage.AlwaysAllow(threadId, requestId, pattern), timeoutMs = 60_000)
+                    true
+                } catch (e: RequestFailed) {
+                    show(e.message ?: "The rule wasn't added.", error = true)
+                    false
+                }
+            }
+            if (ok) show("Rule added. It runs without asking from now on.")
+            withContext(Dispatchers.Main) { done(ok) }
+        }
+    }
+
+    /**
      * Presses one of a card's buttons on the computer, in the app's own scope. The card's next
      * update shows how it goes; a refusal shows as a notice. `done` gets the refusal, or null.
      */
@@ -783,6 +841,7 @@ class AppModel(
                         defaultAgent = reply.defaultAgent,
                         defaultModel = reply.defaultModel?.ifEmpty { null },
                         followUp = reply.followUp,
+                        phoneRules = reply.phoneRules,
                     )
                 }
             }
@@ -802,11 +861,11 @@ class AppModel(
                     agents = s.agents + (hostId to m.agents),
                     fullAccess = if (m.fullAccess) s.fullAccess + hostId else s.fullAccess - hostId,
                     unlisted = s.unlisted.filterKeys { !it.startsWith("$hostId:") } +
-                        m.unlisted.map { HostThread(hostId, it) }.associateBy { it.key },
+                        m.unlisted.map { HostThread(hostId, it.tidied()) }.associateBy { it.key },
                 )
             }
             is ServerMessage.Thread -> {
-                val row = HostThread(hostId, m.thread)
+                val row = HostThread(hostId, m.thread.tidied())
                 val before = _ui.value.threads.firstOrNull { it.key == row.key }?.thread
                 _ui.update { s ->
                     val i = s.threads.indexOfFirst { it.key == row.key }
@@ -820,7 +879,7 @@ class AppModel(
             }
             // A row the list leaves out (a sub-agent's, a thread opened from elsewhere): kept apart.
             is ServerMessage.Unlisted -> _ui.update { s ->
-                val row = HostThread(hostId, m.thread)
+                val row = HostThread(hostId, m.thread.tidied())
                 s.copy(unlisted = s.unlisted + (row.key to row))
             }
             is ServerMessage.ItemUpdate -> {
@@ -1008,4 +1067,4 @@ class AppModel(
 
 /** A computer's threads as rows: one per id, whatever it sent, as the list keys its rows by them. */
 internal fun rows(hostId: String, threads: List<ThreadSummary>): List<HostThread> =
-    threads.distinctBy { it.id }.map { HostThread(hostId, it) }
+    threads.distinctBy { it.id }.map { HostThread(hostId, it.tidied()) }
