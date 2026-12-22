@@ -1779,6 +1779,91 @@ fn a_deleted_thread_takes_what_waited_with_it() {
     });
 }
 
+/// Rows of what waited in `id` that can't be read, as they're kept.
+fn cut_rows(trek: &Trek, cx: &TestAppContext, id: &str) -> usize {
+    let rows = trek.read(cx, |ws, _| ws.store.unsent_messages().unwrap());
+    let its = |m: &&trek_core::store::Unsent| m.key.ends_with(&format!("waits:{id}"));
+    rows.iter().filter(its).filter(|m| m.text == CUT).count()
+}
+
+const CUT: &str = r#"[{"said":"#;
+
+/// A thread for which such a row is kept, as Trek opens.
+fn with_a_cut_row(cx: &mut TestAppContext, db: &Path) -> (Trek, String) {
+    let trek = open_again(cx, db, &common::new_project("project"));
+    let id = trek.quiet_thread(cx);
+    let cut = trek_core::store::Unsent {
+        key: format!("waits:{id}"),
+        text: CUT.into(),
+        images: vec![],
+    };
+    trek.read(cx, |ws, _| ws.store.save_unsent_messages([&cut]).unwrap());
+    (reopened(cx, trek, db, true), id)
+}
+
+/// What waited and can't be read makes room for what waits there next: each stays, at every start.
+#[test]
+fn what_waited_and_cant_be_read_makes_room_for_what_waits_next() {
+    run(async |cx| {
+        let db = common::new_project("closing").join("trek.sqlite");
+        let (mut trek, id) = with_a_cut_row(cx, &db);
+        show(&trek, cx, &id);
+        let texts = ["mock:wait 600s stuck", "What is 2+3?"];
+        waiting_on(&trek, cx, texts[0]).await;
+        trek.send(cx, texts[1]);
+        for _ in 0..2 {
+            assert_eq!(kept(&trek, cx, &id), texts[1..]);
+            assert_eq!(cut_rows(&trek, cx, &id), 1);
+            trek = reopened(cx, trek, &db, false);
+        }
+    });
+}
+
+/// And it goes with its thread.
+#[test]
+fn what_waited_and_cant_be_read_goes_with_its_thread() {
+    run(async |cx| {
+        let db = common::new_project("closing").join("trek.sqlite");
+        let (trek, id) = with_a_cut_row(cx, &db);
+        assert_eq!(cut_rows(&trek, cx, &id), 1);
+        trek.update(cx, |ws, cx| ws.delete_thread(&id, cx));
+        trek.update(cx, |ws, _| ws.save_unsent());
+        assert_eq!(cut_rows(&trek, cx, &id), 0);
+    });
+}
+
+/// A thread can't be read at one start and can at the next: what waited there is there again.
+#[test]
+fn what_waited_in_a_thread_that_cant_be_read_is_there_once_it_can() {
+    run(async |cx| {
+        let db = common::new_project("closing").join("trek.sqlite");
+        let trek = open_again(cx, &db, &common::new_project("project"));
+        let text = "What is 2+3?";
+        let id = at_a_step(&trek, cx, &[text]).id;
+        let disk = rusqlite::Connection::open(&db).unwrap();
+        let effort: rusqlite::types::Value = disk
+            .query_row("SELECT effort FROM threads WHERE id = ?1", [&id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let set = "UPDATE threads SET effort = ?2 WHERE id = ?1";
+        let damaged = rusqlite::types::Value::Blob(vec![0xff, 0]);
+        disk.execute(set, rusqlite::params![id, damaged]).unwrap();
+        let again = reopened(cx, trek, &db, true);
+        again.update(cx, |ws, _| {
+            assert!(ws.thread(&id).is_none() && ws.save_unsent());
+        });
+        disk.execute(set, rusqlite::params![id, effort]).unwrap();
+        let again = reopened(cx, again, &db, false);
+        show(&again, cx, &id);
+        again.send(cx, "Thanks.");
+        again.wait_done(cx, &id, RunState::Idle).await;
+        let sent = took(&again, cx, &id);
+        assert!(sent.len() == 1 && sent[0].contains(text), "{sent:?}");
+        assert!(sent[0].contains("Thanks."), "{sent:?}");
+    });
+}
+
 /// A key this Trek doesn't know, from a newer one, stays as it is beside the messages it does
 /// know, and so does what it can't read of its own.
 #[test]

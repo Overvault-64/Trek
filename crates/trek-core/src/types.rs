@@ -270,10 +270,20 @@ pub struct UsageCost {
     pub reported: bool,
 }
 
+/// The most one turn is taken to have cost: past it, what said so is wrong.
+pub const MOST_USD: f64 = 1e9;
+
+/// Unix milliseconds of a time given in seconds, as agents and servers do; one past the year 9999, or
+/// before 1970, is brought within them.
+pub fn ms_of_secs(secs: i64) -> i64 {
+    secs.clamp(0, 253_402_300_799) * 1000
+}
+
 impl UsageCost {
+    /// What an agent says it cost. (Never less than nothing, nor a sum that would hide all others.)
     pub fn reported(usd: f64) -> Self {
         Self {
-            usd,
+            usd: usd.clamp(0., MOST_USD),
             reported: true,
         }
     }
@@ -287,8 +297,19 @@ impl UsageCost {
 }
 
 impl TokenUsage {
+    /// The most one count is taken to be. No turn uses a trillion: a number past that is a mistake,
+    /// and would run over in the sums made with it.
+    pub const MOST: u64 = 1_000_000_000_000;
+
+    /// A count as an agent or a model's server gives it.
+    pub fn count(v: &serde_json::Value) -> Option<u64> {
+        v.as_u64().map(|n| n.min(Self::MOST))
+    }
+
     pub fn total(&self) -> u64 {
-        self.input + self.output + self.cache_read + self.cache_write
+        [self.output, self.cache_read, self.cache_write]
+            .iter()
+            .fold(self.input, |sum, n| sum.saturating_add(*n))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -296,10 +317,14 @@ impl TokenUsage {
     }
 
     pub fn add(&mut self, other: &TokenUsage) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-        self.cache_write += other.cache_write;
+        for (mine, theirs) in [
+            (&mut self.input, other.input),
+            (&mut self.output, other.output),
+            (&mut self.cache_read, other.cache_read),
+            (&mut self.cache_write, other.cache_write),
+        ] {
+            *mine = mine.saturating_add(theirs);
+        }
     }
 
     /// What was used since `earlier`, a lower running total of the same session. A total that
@@ -324,6 +349,16 @@ impl TokenUsage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_and_costs_nobody_could_mean_are_brought_within_reason() {
+        assert_eq!(ms_of_secs(1_759_000_000), 1_759_000_000_000);
+        assert_eq!(ms_of_secs(i64::MIN), 0);
+        let last = chrono::DateTime::from_timestamp_millis(ms_of_secs(i64::MAX)).unwrap();
+        assert!(last.to_rfc3339().starts_with("9999-12-31"));
+        assert_eq!(UsageCost::reported(0.5).usd, 0.5);
+        assert_eq!(UsageCost::reported(f64::MAX).usd, MOST_USD);
+    }
 
     #[test]
     fn effort_clamps_to_nearest_supported() {

@@ -89,6 +89,9 @@ impl Workspace {
             vec![]
         });
         for turn in turns {
+            if self.thread(&turn.thread).is_none() && !self.store.may_forget(&turn.thread) {
+                continue;
+            }
             if self.thread(&turn.thread).is_none() {
                 let _ = self.store.drop_interrupted(&turn.thread);
                 continue;

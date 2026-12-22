@@ -915,9 +915,10 @@ impl Turn {
                     self.cost = Some(c);
                 }
                 // A cancelled turn reports 0 used; the window still holds the conversation.
-                if let (Some(used), Some(window)) =
-                    (u["used"].as_u64().filter(|u| *u > 0), u["size"].as_u64())
-                {
+                if let (Some(used), Some(window)) = (
+                    TokenUsage::count(&u["used"]).filter(|u| *u > 0),
+                    TokenUsage::count(&u["size"]),
+                ) {
                     out.push(AgentEvent::Context { used, window });
                 }
             }
@@ -1074,7 +1075,7 @@ fn add_usage(
 /// parts add up to `totalTokens` without them, and they're taken out. Thought tokens are
 /// output, unless the agent already counted them there.
 fn prompt_usage(u: &Value) -> Option<TokenUsage> {
-    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+    let n = |k: &str| TokenUsage::count(&u[k]).unwrap_or(0);
     let (input, output, read, written, thoughts) = (
         n("inputTokens"),
         n("outputTokens"),
@@ -1082,7 +1083,7 @@ fn prompt_usage(u: &Value) -> Option<TokenUsage> {
         n("cachedWriteTokens"),
         n("thoughtTokens"),
     );
-    let total = u["totalTokens"].as_u64();
+    let total = TokenUsage::count(&u["totalTokens"]);
     let cache_inside = read + written > 0
         && read + written <= input
         && (total == Some(input + output) || total == Some(input + output + thoughts));

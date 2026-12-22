@@ -12,6 +12,7 @@
 //! (missed questions, on a simpler SM-2 schedule). Both are written whole: a temporary file, then
 //! a rename.
 
+use crate::unread_file;
 use chrono::{Duration, Local, NaiveDate, TimeZone};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -701,15 +702,13 @@ fn store_file(dir: &Path) -> PathBuf {
 }
 
 impl Store {
-    /// The record in `dir`; an empty one when there's none or it can't be read.
+    /// The record in `dir`, as far as it can be read; an empty one when there's none.
     pub fn load(dir: &Path) -> Store {
-        std::fs::read(store_file(dir))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        unread_file::read(&store_file(dir), super::YOURS)
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        unread_file::may_save(&store_file(dir))?;
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         write_atomic(&store_file(dir), &json)
     }
@@ -1028,13 +1027,11 @@ fn bank_file(dir: &Path) -> PathBuf {
 }
 
 fn load_bank(dir: &Path) -> Vec<Missed> {
-    std::fs::read(bank_file(dir))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    unread_file::read_list(&bank_file(dir), None, super::YOURS)
 }
 
 fn save_bank(dir: &Path, bank: &[Missed]) -> std::io::Result<()> {
+    unread_file::may_save(&bank_file(dir))?;
     let json = serde_json::to_vec_pretty(bank).map_err(std::io::Error::other)?;
     write_atomic(&bank_file(dir), &json)
 }
@@ -1572,6 +1569,29 @@ mod tests {
         let s = Store::load(&dir);
         assert_eq!((s.retention, s.new_per_day), (0.99, 7));
         assert!(!dir.join("review.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Damaged records of the learner's are still there after the next change to them.
+    #[test]
+    fn a_damaged_record_is_kept_through_the_next_save() {
+        let dir = temp();
+        std::fs::create_dir_all(&dir).unwrap();
+        let kept = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+        let odd = r#"{"new_per_day": 7, "states": 5}"#;
+        std::fs::write(store_file(&dir), odd).unwrap();
+        set_retention(&dir, 0.8).unwrap();
+        let s = Store::load(&dir);
+        assert_eq!((s.retention, s.new_per_day), (0.8, 7));
+        assert_eq!(kept("review.unread.json"), odd);
+        std::fs::write(bank_file(&dir), "[{\"id\":").unwrap();
+        record_miss(&dir, "t", "x", serde_json::json!({"prompt": "?"}), 1).unwrap();
+        assert_eq!(load_bank(&dir).len(), 1);
+        assert_eq!(kept("bank.unread.json"), "[{\"id\":");
+        let tasks = b"# Tasks\n\n## To do\n\n- [ ] caf\xe9\n";
+        std::fs::write(dir.join("tasks.md"), tasks).unwrap();
+        assert_eq!(super::super::tasks::board(&dir).len(), 1);
+        assert_eq!(std::fs::read(dir.join("tasks.unread.md")).unwrap(), tasks);
         let _ = std::fs::remove_dir_all(dir);
     }
 

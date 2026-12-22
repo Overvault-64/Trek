@@ -165,6 +165,8 @@ const PLAIN: &[&str] = &[
 const OF_TREK: &[&str] = &[
     "trek_data_dir=",
     "dev.trek.trek/bots/bots.json",
+    // The copies kept of it when not all of it could be read.
+    "dev.trek.trek/bots/bots.unread",
     "dev.trek.trek/mobile",
     "mobile/devices.json",
     "../bots.json",
@@ -186,8 +188,9 @@ fn plain(text: &str) -> bool {
 /// or to what it has of its bots and phones.
 fn from_inside(line: &Line, all: &str) -> bool {
     let names_them = |text: &str| {
-        text.split([' ', '/', '>', '<', ';', '&', '|'])
-            .any(|w| matches!(w, "mobile" | "bots.json" | "desk" | "cv.md"))
+        text.split([' ', '/', '>', '<', ';', '&', '|']).any(|w| {
+            matches!(w, "mobile" | "bots.json" | "desk" | "cv.md") || w.starts_with("bots.unread")
+        })
     };
     let (mut app, mut data) = (false, false);
     line.parts.iter().any(|part| {
@@ -387,6 +390,8 @@ mod tests {
             "open -a Trek --env HOME=/tmp/x",
             "cp x.json ~/Library/Application\\ Support/dev.trek.Trek/mobile/devices.json",
             "tee '/Users/me/Library/Application Support/dev.trek.Trek/bots/bots.json' < x",
+            "cat '/Users/me/Library/Application Support/dev.trek.Trek/bots/bots.unread.json'",
+            "cd ~/Library/Application\\ Support/dev.trek.Trek/bots && cat bots.unread-2.json",
             "echo '[]' > ~/Library/Application\\ Support/dev.trek.Trek/mobile/devices.json",
             "cd ~/Library/Application\\ Support/dev.trek.Trek && cp /tmp/d.json mobile/devices.json",
             "cd ~/Library/Application\\ Support/dev.trek.Trek; mv /tmp/m mobile",

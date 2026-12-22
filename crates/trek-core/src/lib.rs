@@ -69,6 +69,7 @@ pub mod study;
 pub mod themes;
 pub mod transcript;
 pub mod types;
+pub mod unread_file;
 pub mod update;
 pub mod verification;
 pub mod visualization;

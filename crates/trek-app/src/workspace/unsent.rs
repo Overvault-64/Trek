@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trek_core::queue::{Queued, Unheard};
 use trek_core::session_secrets;
-use trek_core::store::Unsent;
+use trek_core::store::{Unsent, own_key, spare_key};
 use trek_core::{AgentId, Effort};
 
 /// How long after the last keystroke someone is taken to be typing still: an update's restart
@@ -51,6 +51,9 @@ pub struct UnsentBook {
     noted: HashMap<String, (Option<Scope>, Unsent)>,
     /// From the last run, until a composer asks for them.
     restored: HashMap<String, Unsent>,
+    /// What the last run kept for a thread that can't be read, or can't be read itself: it goes
+    /// back as it came.
+    aside: Vec<Unsent>,
     /// By key, those being looked through (`old_drafts`): a message box gets one after that.
     pub(super) sorting: HashMap<String, Sorting>,
     /// Noted since it was last saved.
@@ -59,6 +62,9 @@ pub struct UnsentBook {
     typed: Option<Instant>,
     /// Another Trek has the data folder: what's kept there is its own.
     borrowed: bool,
+    /// What the last run kept couldn't be read, none of it: it's still there, so nothing is saved
+    /// over it in this run.
+    unread: bool,
     /// The values agents were given in secret this run, taken out of whatever's kept. Its own
     /// copy: as Trek quits the secrets' files go (and `known` with them) before the last save.
     secrets: Arc<Vec<(String, String)>>,
@@ -240,10 +246,23 @@ impl Workspace {
             return;
         }
         let kept = self.store.unsent_messages().unwrap_or_else(|e| {
-            tracing::warn!("read unsent messages: {e:#}");
+            tracing::warn!("read unsent messages, so none are saved in this run: {e:#}");
+            self.unsent.unread = true;
             vec![]
         });
         for m in kept {
+            // It couldn't be used before, and something new had its key.
+            if own_key(&m.key) != m.key {
+                self.unsent.aside.push(m);
+                continue;
+            }
+            let whose = [SWITCH_KEY, QUEUE_KEY, WAITS_KEY]
+                .into_iter()
+                .find_map(|kind| m.key.strip_prefix(kind));
+            if whose.is_some_and(|id| self.thread(id).is_none() && !self.store.may_forget(id)) {
+                self.unsent.aside.push(m);
+                continue;
+            }
             // A switch the user picked waits again for the thread's next message, while it's
             // still a move (the thread may have been moved some other way since) to an agent
             // that's still on.
@@ -254,8 +273,15 @@ impl Workspace {
                             .thread(id)
                             .is_some_and(|t| t.agent != p.agent || t.account != p.account)
                 };
-                if let Some(p) = switch_from(&m.text).filter(moves) {
-                    self.live.entry(id.to_string()).or_default().pending_switch = Some(p);
+                match switch_from(&m.text) {
+                    Some(p) if moves(&p) => {
+                        self.live.entry(id.to_string()).or_default().pending_switch = Some(p);
+                    }
+                    Some(_) => {}
+                    None => {
+                        tracing::warn!("the move waiting in {id} can't be read, and is left out");
+                        self.unsent.aside.push(m);
+                    }
                 }
                 continue;
             }
@@ -263,6 +289,7 @@ impl Workspace {
                 let kept = serde_json::from_str::<KeptQueue>(&m.text);
                 if kept.is_err() {
                     tracing::warn!("what waited in {id} can't be read, and is left out");
+                    self.unsent.aside.push(m.clone());
                 }
                 if let Some(kept) = kept.ok().filter(|_| self.thread(id).is_some()) {
                     let live = self.live.entry(id.to_string()).or_default();
@@ -273,10 +300,12 @@ impl Workspace {
                 }
                 continue;
             }
-            // What can't be read stays as it is.
-            if let Some(id) = m.key.strip_prefix(WAITS_KEY)
-                && let Ok(mut waits) = serde_json::from_str::<Vec<Unheard>>(&m.text)
-            {
+            if let Some(id) = m.key.strip_prefix(WAITS_KEY) {
+                let Ok(mut waits) = serde_json::from_str::<Vec<Unheard>>(&m.text) else {
+                    tracing::warn!("what {id}'s agent may not have can't be read, and is left out");
+                    self.unsent.aside.push(m);
+                    continue;
+                };
                 if self.thread(id).is_some() {
                     for q in (waits.iter_mut()).flat_map(|u| u.said.iter_mut().chain([&mut u.sent]))
                     {
@@ -291,6 +320,17 @@ impl Workspace {
             self.unsent.restored.insert(m.key.clone(), m.clone());
             self.unsent.noted.insert(m.key.clone(), (None, m));
         }
+    }
+
+    /// Thread `id` was deleted: what was typed for it goes too.
+    pub(super) fn forget_unsent(&mut self, id: &str) {
+        let its = ["thread:", SWITCH_KEY, QUEUE_KEY, WAITS_KEY].map(|kind| format!("{kind}{id}"));
+        let stays = |key: &str| its.iter().all(|k| k != own_key(key));
+        let book = &mut self.unsent;
+        book.noted.retain(|key, _| stays(key));
+        book.restored.retain(|key, _| stays(key));
+        book.aside.retain(|m| stays(&m.key));
+        book.dirty = true;
     }
 
     /// A switch was picked, or dropped, or a thread the user had stopped goes on: kept at the
@@ -335,6 +375,15 @@ impl Workspace {
             .strip_prefix("thread:")
             .is_some_and(|id| self.asks_for_secret(id))
         {
+            return;
+        }
+        // A message box puts away what was typed as its thread goes: not for one just deleted.
+        let gone = |id: &str| {
+            !crate::machines::is_remote(id)
+                && self.thread(id).is_none()
+                && self.store.was_deleted(id)
+        };
+        if key.strip_prefix("thread:").is_some_and(gone) {
             return;
         }
         let secrets = self.secrets_to_scrub();
@@ -396,7 +445,7 @@ impl Workspace {
     /// message and what was queued behind it become one, as a turn that fails hands them back.
     /// Whether it's saved: what wasn't is tried again with the next change.
     pub fn save_unsent(&mut self) -> bool {
-        if self.unsent.borrowed {
+        if self.unsent.borrowed || self.unsent.unread {
             return false;
         }
         let secrets = self.secrets_to_scrub();
@@ -478,6 +527,13 @@ impl Workspace {
                     },
                 );
             }
+        }
+        // What was put aside stays, beside anything new that has its key now.
+        for m in &mut self.unsent.aside {
+            if all.contains_key(&m.key) {
+                m.key = spare_key(&m.key);
+            }
+            all.insert(m.key.clone(), m.clone());
         }
         // Nothing an agent was given in secret is kept, whatever it came in with.
         for m in all.values_mut() {

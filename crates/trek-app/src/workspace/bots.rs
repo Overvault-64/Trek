@@ -61,6 +61,8 @@ fn asked_for(request: &super::PendingPermission) -> String {
 #[derive(Default)]
 pub struct BotsState {
     pub bots: Vec<Bot>,
+    /// The file has others that can't be read, or can't be read itself.
+    pub(super) not_all_read: bool,
     /// Group chats of Trek bots (`trek_core::bots::group`, `super::bot_groups`).
     pub groups: Vec<bots::Group>,
     /// The group the page shows, instead of a bot.
@@ -171,7 +173,8 @@ impl Workspace {
         }
         if !self.bots.loaded {
             self.bots.loaded = true;
-            let mut file = bots::store::load();
+            let (mut file, whole) = bots::store::load_whole();
+            self.bots.not_all_read = !whole;
             // A chat app's bot from before Trek's bots could answer for one: nobody is paired
             // and the user answers, as they did, until they pick a bot on its page. (Anything else
             // changed here for an older file goes for Trek's list too, or it reads as changed
@@ -192,6 +195,7 @@ impl Workspace {
                 .filter(|b| b.platform != Platform::Trek)
                 .map(|b| b.id.clone())
                 .collect();
+            self.tell_unread(cx);
             self.bots_keys_fetch(theirs, cx);
             if self.bots.selected.is_none() {
                 self.bots.selected = self.bots.bots.first().map(|b| b.id.clone());
@@ -280,9 +284,14 @@ impl Workspace {
     }
 
     /// An error, in words for the owner, where another Trek has the bots
-    /// ([`Self::second_here`]): their keys aren't to be changed here either.
+    /// ([`Self::second_here`]): their keys aren't to be changed here either. Or where their file
+    /// can't be read, so that no change would be saved.
     pub(super) fn bots_are_here(&self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.second_here(), super::bot_staff::ELSEWHERE);
+        anyhow::ensure!(
+            bots::store::may_save().is_ok(),
+            "Trek couldn't read what it saved for your bots. Open Trek again, then try this again."
+        );
         Ok(())
     }
 

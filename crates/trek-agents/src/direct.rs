@@ -1544,9 +1544,7 @@ async fn session(
                             Ok(mut resp) => {
                                 let anthropic = resp.content.is_some();
                                 let cut_off = resp.finish.as_deref() == Some("length");
-                                let in_context = resp.usage.as_ref().map(|(t, _)| {
-                                    t.input + t.cache_read + t.cache_write + t.output
-                                });
+                                let in_context = resp.usage.as_ref().map(|(t, _)| t.total());
                                 if let Some(tokens) = in_context {
                                     events
                                         .send(AgentEvent::Context {
@@ -5009,7 +5007,7 @@ fn anthropic_usage(v: &Value, usage: &mut TokenUsage, long_writes: &mut u64) {
         _ => return,
     };
     let set = |n: &Value, field: &mut u64| {
-        if let Some(n) = n.as_u64() {
+        if let Some(n) = TokenUsage::count(n) {
             *field = n;
         }
     };
@@ -5029,20 +5027,13 @@ fn anthropic_usage(v: &Value, usage: &mut TokenUsage, long_writes: &mut u64) {
 /// that leave reasoning out of `completion_tokens` still count it in `total_tokens`).
 fn openai_usage(v: &Value) -> Option<(TokenUsage, Option<f64>)> {
     let u = v.get("usage").filter(|u| u.is_object())?;
-    let prompt = u["prompt_tokens"].as_u64().unwrap_or(0);
+    let n = |v: &Value| TokenUsage::count(v).unwrap_or(0);
+    let prompt = n(&u["prompt_tokens"]);
     let details = &u["prompt_tokens_details"];
-    let cached = details["cached_tokens"].as_u64().unwrap_or(0).min(prompt);
-    let written = details["cache_write_tokens"]
-        .as_u64()
-        .unwrap_or(0)
-        .min(prompt - cached);
-    let completion = u["completion_tokens"].as_u64().unwrap_or(0);
-    let output = completion.max(
-        u["total_tokens"]
-            .as_u64()
-            .unwrap_or(0)
-            .saturating_sub(prompt),
-    );
+    let cached = n(&details["cached_tokens"]).min(prompt);
+    let written = n(&details["cache_write_tokens"]).min(prompt - cached);
+    let completion = n(&u["completion_tokens"]);
+    let output = completion.max(n(&u["total_tokens"]).saturating_sub(prompt));
     let t = TokenUsage {
         input: prompt - cached - written,
         output,
@@ -5516,14 +5507,14 @@ fn stopped_attempts(attempts: &[Value], why: &[(String, Value)]) -> Vec<(String,
     attempts[..before]
         .iter()
         .filter_map(|it| {
-            let count = |key: &str| it[key].as_u64().unwrap_or(0);
+            let count = |key: &str| TokenUsage::count(&it[key]).unwrap_or(0);
             let tokens = TokenUsage {
                 input: count("input_tokens"),
                 output: count("output_tokens"),
                 cache_read: count("cache_read_input_tokens"),
                 cache_write: count("cache_creation_input_tokens"),
             };
-            let long = it["cache_creation"]["ephemeral_1h_input_tokens"].as_u64();
+            let long = TokenUsage::count(&it["cache_creation"]["ephemeral_1h_input_tokens"]);
             let model = it["model"].as_str()?.to_string();
             let paid = tokens.output > 0
                 || why
@@ -14968,6 +14959,25 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         );
         assert_eq!(message["content"], "look");
         assert!(skipped[0].contains("can't see images"), "{skipped:?}");
+    }
+
+    /// A server that counts wrong: what it says is added up all the same.
+    #[test]
+    fn a_count_no_turn_could_use_is_kept_small_enough_to_add_up() {
+        let most = u64::MAX;
+        let details = json!({ "cached_tokens": 5, "cache_write_tokens": 1 });
+        let usage = json!({ "prompt_tokens": most, "completion_tokens": most,
+            "total_tokens": most, "prompt_tokens_details": details });
+        let (mut t, _) = openai_usage(&json!({ "usage": usage })).unwrap();
+        assert_eq!((t.cache_read, t.cache_write), (5, 1));
+        assert_eq!(t.total(), 2 * t.output);
+        t.add(&TokenUsage { input: most, ..t });
+        assert_eq!(t.total(), most);
+        let start = json!({ "type": "message_start", "message": { "usage": {
+            "input_tokens": most, "cache_read_input_tokens": most } } });
+        let (mut t, mut long) = (TokenUsage::default(), 0);
+        anthropic_usage(&start, &mut t, &mut long);
+        assert_eq!(t.total(), 2 * t.input);
     }
 
     /// A server that answers every request with the text put in `body`.

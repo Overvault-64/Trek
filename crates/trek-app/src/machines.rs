@@ -31,6 +31,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trek_core::store::{Item, Thread, ToolStatus, now_ms};
 use trek_core::transcript::Transcript;
+use trek_core::unread_file;
 use trek_core::{AgentId, Effort, HandHolding, RunState, ThreadSource};
 use trek_remote as tr;
 use trek_remote::client::{Auth, Client, Event, Paired, State};
@@ -287,36 +288,27 @@ struct MachinesFile {
     machines: Vec<MachineEntry>,
 }
 
+/// Whose file it is, for the user, where it can't be read whole (`unread_file`).
+const YOURS: &str = "your other computers";
+
 pub fn machines_file() -> PathBuf {
     trek_core::paths::data_dir().join("machines.json")
 }
 
 /// The machines paired before, and this Mac's device id (made the first time). An entry that
-/// can't be read is left out, not the rest with it.
+/// can't be read is left out, not the rest with it, and the file as it was is kept beside this one.
 pub fn load() -> (String, Vec<MachineEntry>) {
-    let text = std::fs::read_to_string(machines_file()).unwrap_or_default();
-    let file: MachinesFile = match serde_json::from_str(&text) {
+    let bytes = unread_file::open(&machines_file(), YOURS).unwrap_or_default();
+    let file: MachinesFile = match serde_json::from_slice(&bytes) {
         Ok(file) => file,
-        Err(_) if text.trim().is_empty() => MachinesFile::default(),
+        Err(_) if bytes.trim_ascii().is_empty() => MachinesFile::default(),
         Err(e) => {
             tracing::warn!("machines.json: {e}; keeping the entries that read");
-            let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            unread_file::keep(&machines_file(), &bytes, YOURS);
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
             MachinesFile {
-                device_id: value
-                    .get("device_id")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string),
-                machines: value
-                    .get("machines")
-                    .and_then(|v| v.as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|m| {
-                        serde_json::from_value(m.clone())
-                            .inspect_err(|_| tracing::warn!("machines.json: one left out"))
-                            .ok()
-                    })
-                    .collect(),
+                device_id: value["device_id"].as_str().map(str::to_string),
+                machines: unread_file::readable(&bytes, Some("machines")),
             }
         }
     };
@@ -330,6 +322,7 @@ pub fn load() -> (String, Vec<MachineEntry>) {
 /// Write `machines.json` (only its owner may read it: it holds tokens).
 pub fn save(device_id: &str, machines: &[MachineEntry]) -> std::io::Result<()> {
     let path = machines_file();
+    unread_file::may_save(&path)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -3093,6 +3086,8 @@ impl Workspace {
             return;
         };
         let m = self.machines.list.remove(ix);
+        // Its token may be in the copy of a file that couldn't be read, too.
+        unread_file::forget(&machines_file());
         if let Some(c) = &m.client {
             c.close();
         }

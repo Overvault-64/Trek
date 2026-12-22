@@ -2699,6 +2699,8 @@ pub struct Workspace {
     /// Comments on diffs not sent yet and files marked viewed, by thread (or folder: see
     /// `diff_review`), kept in the store.
     pub review_notes: HashMap<String, crate::diff_review::Notes>,
+    /// The keys of those that can't be read, still saved under them.
+    unread_notes: HashSet<String>,
     /// Bumped when `review_notes` changes: the diffs on show build their rows again.
     pub review_notes_epoch: u64,
     /// Bumped as agents finish tool calls and turns, which may have written files: the editor's
@@ -2977,6 +2979,7 @@ impl Workspace {
             trek_core::update::blocker(),
             windows,
         ));
+        launch_toasts.extend(this.store.tell_unread());
         if !launch_toasts.is_empty() || !launch_actions.is_empty() {
             // Spawned so they land after the window has subscribed to workspace events.
             cx.spawn(async move |this, cx| {
@@ -3276,6 +3279,7 @@ impl Workspace {
             diagnostics: HashMap::new(),
             reviews: HashMap::new(),
             review_notes: HashMap::new(),
+            unread_notes: HashSet::new(),
             review_notes_epoch: 0,
             agent_edits: 0,
             reveal_hunk: None,
@@ -3468,6 +3472,22 @@ impl Workspace {
         self.projects = self.store.projects().unwrap_or_default();
         self.fetch_projects_in_the_cloud(cx);
         cx.notify();
+    }
+
+    /// Something saved couldn't be read, and is missing from what's shown: say so, once.
+    pub(crate) fn tell_unread(&mut self, cx: &mut Context<Self>) {
+        let files = trek_core::unread_file::tell();
+        for message in self.store.tell_unread().into_iter().chain(files) {
+            // Spawned: at launch the window hasn't subscribed yet.
+            cx.spawn(async move |this, cx| {
+                let toast = WorkspaceEvent::Toast {
+                    message,
+                    undo: None,
+                };
+                let _ = this.update(cx, |_, cx| cx.emit(toast));
+            })
+            .detach();
+        }
     }
 
     /// Read what the list couldn't say of projects whose files are only in the cloud, each on a
@@ -5008,6 +5028,7 @@ impl Workspace {
                     return;
                 };
                 live.loading = false;
+                this.tell_unread(cx);
                 // Deleted while it was read: nothing is left to show it in.
                 if this.thread(&id).is_none() {
                     return;
@@ -5080,6 +5101,8 @@ impl Workspace {
         live.keep_sub_logs(self.store.sub_logs(id).unwrap_or_default());
         live.items.mark_edited(0);
         let rows = self.store.items_with_ids(id).unwrap_or_default();
+        self.tell_unread(cx);
+        let live = self.live.entry(id.to_string()).or_default();
         if !rows.is_empty() {
             live.items = Transcript::stored(rows);
             // Turns saved before Trek marked their ends have none: the last one gets its end
@@ -10991,51 +11014,20 @@ impl Workspace {
         // Its file checkpoints go with it, and its side chats' (they go too): in the repos they
         // were taken in, and the one its folder is in (a checkpoint may be being taken now).
         let mut threads = vec![thread.clone()];
-        if thread.source == ThreadSource::Trek {
-            threads.extend(
-                self.threads
-                    .iter()
-                    .filter(|t| t.side_of.as_deref() == Some(id))
-                    .cloned(),
-            );
-        }
+        threads.extend(
+            self.threads
+                .iter()
+                .filter(|t| t.side_of.as_deref() == Some(id))
+                .cloned(),
+        );
         // Its sub-agents go too, theirs as well, and those its side chats started.
         let sides: Vec<String> = threads[1..].iter().map(|t| t.id.clone()).collect();
         let mut children = self.drop_children(id, cx);
-        let direct: Vec<String> = children
-            .iter()
-            .filter(|c| c.parent_id.as_deref() == Some(id))
-            .map(|c| c.id.clone())
-            .collect();
         for side in sides {
             children.extend(self.drop_children(&side, cx));
         }
         threads.extend(children);
-        // A thread in no project takes its folder to the Trash (it's the thread's own), unless a
-        // thread that stays (a fork) still works in it.
-        let gone: HashSet<&str> = threads.iter().map(|t| t.id.as_str()).collect();
-        let chat_dirs: Vec<PathBuf> = threads
-            .iter()
-            .filter_map(|t| {
-                t.cwd.clone().filter(|c| {
-                    trek_core::paths::is_chat_dir(c) && c != &trek_core::paths::chats_dir()
-                })
-            })
-            .filter(|c| {
-                !self
-                    .threads
-                    .iter()
-                    .any(|o| !gone.contains(o.id.as_str()) && o.cwd.as_ref() == Some(c))
-            })
-            .collect();
-        for dir in chat_dirs.into_iter().filter(|d| d.exists()) {
-            if let Err(e) = crate::system::trash(&dir) {
-                tracing::warn!("trash {}: {e:#}", dir.display());
-            }
-        }
-        let checkpoints = self.store.checkpoints(id).unwrap_or_default();
         let mut refs: HashSet<(String, PathBuf)> = HashSet::new();
-        let mut guards = vec![];
         for t in &threads {
             refs.extend(
                 self.store
@@ -11052,11 +11044,38 @@ impl Workspace {
             if let Some(project) = self.project_dir(t).filter(|p| in_repo(Some(p))) {
                 refs.insert((t.id.clone(), project));
             }
+        }
+        let result = if thread.source == ThreadSource::Trek {
+            self.store.delete_thread(id)
+        } else {
+            self.store.remove_imported(id) // It stays, put away for good.
+        };
+        if let Err(e) = result {
+            // All that's saved of it stays, then. Its turn and its sub-agents were stopped.
+            cx.emit(WorkspaceEvent::Failure {
+                message: format!("Couldn't delete: {e}"),
+            });
+            self.reload(cx);
+            return;
+        }
+        // A thread in no project takes its folder to the Trash (it's the thread's own), unless a
+        // thread that stays (a fork) still works in it, or may.
+        let chat_dirs: HashSet<&PathBuf> = (threads.iter().filter_map(|t| t.cwd.as_ref()))
+            .filter(|c| trek_core::paths::is_chat_dir(c) && *c != &trek_core::paths::chats_dir())
+            .collect();
+        for dir in chat_dirs.into_iter().filter(|d| d.exists()) {
+            if self.store.works_in(dir).unwrap_or(true) {
+                continue;
+            }
+            if let Err(e) = crate::system::trash(dir) {
+                tracing::warn!("trash {}: {e:#}", dir.display());
+            }
+        }
+        let mut guards = vec![];
+        for t in &threads {
             if let Some(ipc) = &self.ipc {
                 ipc.user_wrote(&t.id, false);
             }
-            // What's kept of its messages goes at the next save.
-            self.unsent_changed();
             if let Some(live) = self.live.remove(&t.id) {
                 live.git_guard
                     .gone
@@ -11092,36 +11111,16 @@ impl Workspace {
                 })
                 .detach();
         }
-        let result = if thread.source == ThreadSource::Trek {
-            self.store.delete_thread(id)
-        } else {
-            let items: Vec<String> = checkpoints.into_iter().map(|c| c.item_id).collect();
-            // It stays (removed); its sub-agents, Trek's own, don't.
-            direct
-                .iter()
-                .try_for_each(|c| self.store.delete_thread(c))
-                .and_then(|_| self.store.delete_checkpoints(id, &items).map(|_| ()))
-                .and_then(|_| self.store.clear_items(id))
-                .and_then(|_| {
-                    self.store
-                        .update_thread(id, |t| {
-                            t.archived_at = Some(now_ms());
-                            t.import_hidden = Some(trek_core::import::REMOVED.into());
-                        })
-                        .map(|_| ())
-                })
-        };
-        if let Err(e) = result {
-            cx.emit(WorkspaceEvent::Failure {
-                message: format!("Couldn't delete: {e}"),
-            });
-        }
         // The main window may be on the thread, a side chat or a sub-agent that went with it.
         let was_open = matches!(
             &self.route,
             Route::Thread(open) if threads.iter().any(|t| t.id == *open)
         );
+        if thread.source != ThreadSource::Trek {
+            self.index_for_search(cx); // Its search entries go.
+        }
         for t in &threads {
+            self.forget_unsent(&t.id);
             self.ide_chat.forget(&t.id);
             self.side_chat.forget(&t.id);
         }

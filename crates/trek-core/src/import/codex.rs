@@ -408,7 +408,11 @@ fn last_turn_in(path: &Path) -> Option<String> {
 /// input and cache writes inside `input_tokens`, as OpenAI's usage does; here they're apart, as
 /// `TokenUsage` keeps them. Output includes reasoning (`total_tokens` is input plus output).
 pub fn tokens(v: &Value) -> TokenUsage {
-    let n = |snake: &str, camel: &str| v[snake].as_u64().or(v[camel].as_u64()).unwrap_or(0);
+    let n = |snake: &str, camel: &str| {
+        TokenUsage::count(&v[snake])
+            .or(TokenUsage::count(&v[camel]))
+            .unwrap_or(0)
+    };
     let input = n("input_tokens", "inputTokens");
     let cached = n("cached_input_tokens", "cachedInputTokens").min(input);
     let written = n("cache_write_input_tokens", "cacheWriteInputTokens").min(input - cached);

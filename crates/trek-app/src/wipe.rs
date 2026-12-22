@@ -286,7 +286,7 @@ fn secrets(ws: &Workspace, listed: Vec<String>) -> Secrets {
         );
     }
     let mut named = named_secrets(&ws.settings);
-    let filed = trek_core::bots::store::load();
+    let filed = trek_core::bots::store::peek();
     let bots = filed.iter().chain(&ws.bots.bots);
     named.extend(bots.flat_map(|b| b.secret_accounts()));
     named.extend(listed);
