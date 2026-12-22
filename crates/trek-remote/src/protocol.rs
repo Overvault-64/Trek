@@ -840,7 +840,7 @@ pub mod feature {
     pub const LONG_PICTURES: &str = "long_pictures";
     /// `agent_thread` and `agent_send` (answered with `agent_sent`): another Trek's agents start
     /// threads here and message them, as its `start_thread` and `send_to_thread` do at home
-    /// (Trek 0.4.83, `agent_threads.rs`). A machine without it starts none: the other computer
+    /// (Trek 0.4.84, `agent_threads.rs`). A machine without it starts none: the other computer
     /// says which Trek it needs ([`super::AGENT_THREADS_SINCE`]).
     pub const AGENT_THREADS: &str = "agent_threads";
     /// `agent_sign_in`: an agent's sign-in started on the computer from the phone, for the person

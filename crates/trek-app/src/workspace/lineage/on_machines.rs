@@ -142,7 +142,7 @@ fn rules_to_send(
     out
 }
 
-/// "Update Trek on Studio PC: it needs Trek 0.4.83 or later to start threads for agents here.
+/// "Update Trek on Studio PC: it needs Trek 0.4.84 or later to start threads for agents here.
 /// Nothing was started."
 fn update_trek(name: &str, what: &str, so: &str) -> String {
     format!(

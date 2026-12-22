@@ -283,7 +283,7 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `server_answer` | a row's `server` while a remote server asks the person something, and `answer` with a `server` response (0.4.82; see "What a server asks") |
 | `bots`, `connections` | the Mac's Bots and Connections (see "Bots and Connections" below) |
 | `phone_sign_in` | `phone_sign_in`: a connection's sign-in finished on the phone (see "Signing in to a connection on the phone"). Announced only over TLS, and not to the web remote |
-| `agent_threads` | `agent_thread` and `agent_send`: threads another Trek's agents start and message here (0.4.83; see "Threads another computer's agents start") |
+| `agent_threads` | `agent_thread` and `agent_send`: threads another Trek's agents start and message here (0.4.84; see "Threads another computer's agents start") |
 | `agent_sign_in` | `agent_sign_in`: an agent's own sign-in opened on this computer, asked for from a phone (see "Signing in to an agent from the phone") |
 | `study` | `new_thread.study` (`learn`, `practice`, `quiz`, `solve`…): a study session started as the Mac's Study screen starts one, in the learner's study folder (`project_id`, `worktree`, `access` and `plan` don't apply). Its question cards arrive in answers as `trek-html` pages (`<meta name="trek-bare">`) whose `trek.send` posts the answer as the user's next message; the phone hands each the replies sent after it (`trek.replies`) so an answered card shows its answer again |
 
@@ -595,7 +595,7 @@ higher seq), `at` (ms or null) and `kind`:
   `finished` for one a quit or a crash cut off that nobody has picked up since. `open: false`: it was archived or
   deleted. Macs before this sent these as a `handoff` or `notice` with the title quoted; older
   phones leave `thread_link` out, as any kind they don't know (that text couldn't open anything).
-- `notice.paper` (Trek 0.4.83): the notice stands for a Paper card, and this is the card: `file`,
+- `notice.paper` (Trek 0.4.84): the notice stands for a Paper card, and this is the card: `file`,
   `file_id` and `page` (what "Open in Paper" opens), `frames` (`id`, `name`, `width`, `height`,
   `shot`: a picture on the Mac, fetched with `media`; at most 24), `loading`, `problem`,
   `created_ms`. A client that doesn't draw it shows the notice's `text`.
@@ -1293,7 +1293,7 @@ doesn't list `machine_files` (it says which Trek is needed); pictures alone go t
 {"type":"new_thread","id":"32","project_id":"p","agent":"claude-code","text":"what happens in this clip? @\"/Users/t/Library/Application Support/dev.trek.Trek/uploads/Sam's MacBook Pro 2026-11-20 at 10.15.30 724640981761510973.mov\"","files":["4e0f…"]}   → ack
 ```
 
-**Threads another computer's agents start** (feature `agent_threads`, Trek 0.4.83). An agent on
+**Threads another computer's agents start** (feature `agent_threads`, Trek 0.4.84). An agent on
 another Trek paired as a machine starts a thread here with its `start_thread` tool, follows it as
 that Trek follows any thread here (its row, `subscribe`) and sends it more with `send_to_thread`.
 `agent_thread` is `new_thread`'s fields (its `images`, `files` and `study` don't apply), a `title`

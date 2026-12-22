@@ -1757,7 +1757,7 @@ windows = "yes"
 linux = "yes"
 live_skip = "The isolated app paired with itself has the thread as its own too, so an element count can't tell the copy that was fetched from the file at home; tests/machines/components.rs reads both and says which each picture came from."
 how = { macos = "The machine's items become the rows the same things have here (`map_items`), and their files are asked of it (`attachment`, `media`) into a folder of this launch's in the cache.", windows = "The same code: a path of a Mac's is never looked for on a PC, or a PC's on a Mac, and a fetched file's name leaves out what Windows can't have in one (its devices' names, `:`)." }
-note = "New in 0.4.83 on the side that shows the thread; the machine may be older, and what it doesn't send is left out or said in words (docs/MULTI-MACHINE.md). Shared code, tested on both CIs against loopback and scripted machines. Not yet seen between two real computers."
+note = "New in 0.4.84 on the side that shows the thread; the machine may be older, and what it doesn't send is left out or said in words (docs/MULTI-MACHINE.md). Shared code, tested on both CIs against loopback and scripted machines. Not yet seen between two real computers."
 code = ["crates/trek-app/src/machines.rs", "crates/trek-app/src/machines/parts.rs", "crates/trek-app/src/machines/media.rs", "crates/trek-app/src/there.rs", "crates/trek-app/src/remote/media.rs"]
 tests = ["crates/trek-app/tests/machines.rs", "crates/trek-app/tests/machines/components.rs", "crates/trek-app/src/machines/media.rs", "crates/trek-app/src/there.rs"]
 

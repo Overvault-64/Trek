@@ -4097,7 +4097,7 @@ fn agent_threads_are_refused_plainly_when_the_machine_cant_take_them() {
         .unwrap_err();
         assert_eq!(
             err,
-            "Update Trek on Machine B: it needs Trek 0.4.83 or later to start threads for agents here. Nothing was started."
+            "Update Trek on Machine B: it needs Trek 0.4.84 or later to start threads for agents here. Nothing was started."
         );
         let listed = agent_call(&trek, cx, &caller, "list_threads", serde_json::json!({}))
             .await

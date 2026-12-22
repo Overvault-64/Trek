@@ -1,4 +1,4 @@
-//! Threads another Trek's agents start and message here (Trek 0.4.83, feature `agent_threads`).
+//! Threads another Trek's agents start and message here (Trek 0.4.84, feature `agent_threads`).
 //!
 //! An agent on machine A starts a thread on machine B with its `start_thread` tool, follows it as
 //! any thread of B's is followed (its row, `subscribe`) and sends it more with `send_to_thread`.
@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use super::NewThreadRequest;
 
 /// The first Trek that serves what's here. A machine on an older one is named with it ("Update
-/// Trek on Studio PC: it needs Trek 0.4.83 or later…"), and nothing is started there.
-pub const AGENT_THREADS_SINCE: &str = "0.4.83";
+/// Trek on Studio PC: it needs Trek 0.4.84 or later…"), and nothing is started there.
+pub const AGENT_THREADS_SINCE: &str = "0.4.84";
 
 /// The agent that asks: its thread on the computer that sent the request.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
