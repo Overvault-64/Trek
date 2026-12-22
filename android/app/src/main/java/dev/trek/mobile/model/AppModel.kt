@@ -82,6 +82,8 @@ data class HostUi(
     val connected: Boolean get() = state is ConnectionState.Connected
     /** It should be there and isn't. The demo coming up is neither. */
     val isAway: Boolean get() = !connected && state != ConnectionState.Stopped && !(hostId == DemoHost.ID && version == null)
+    /** No "New thread" while the computer can't be trusted or has refused this phone. */
+    val canStart: Boolean get() = state !is ConnectionState.IdentityChanged && state !is ConnectionState.Unauthorized
     /** It answers, but its owner hasn't let this phone in yet. */
     val notLetIn: Boolean get() = state is ConnectionState.Refused
     val encrypted: Boolean get() = transport.isEncrypted

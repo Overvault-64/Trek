@@ -147,6 +147,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             val waiting = remember(listed) { ThreadGroups.waitingOnYou(listed) }
             val needsYou = waiting.size
             val working = remember(listed) { ThreadGroups.workingCount(listed) }
+            val starts = ui.hosts.any { it.canStart }
             Box(Modifier.fillMaxSize()) {
                 tabStates.SaveableStateProvider(tab.name) {
                     PlaceStack(model, pages.getValue(tab), nav, inFront = stack.size == 1) {
@@ -166,9 +167,9 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                 val ground = when (tab) { Tab.Threads -> ArtSurface.THREAD_LIST; Tab.Basecamp, Tab.Notes -> ArtSurface.PANE; else -> null }
                 // A note draws its own, under its format bar; New thread stays out of its way too.
                 val note = pages.getValue(tab).stack.lastOrNull()?.route == Places.NOTE
-                if (!note && (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL)) BottomFade(TabBarRoom + NewThreadRoom)
+                if (!note && (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL)) BottomFade(if (starts) TabBarRoom + NewThreadRoom else TabBarRoom)
                 TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
-                if (!note) NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
+                if (starts && !note) NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
             }
         }
         Screen.Scan -> ScanScreen(

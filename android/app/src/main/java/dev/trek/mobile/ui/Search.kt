@@ -218,7 +218,7 @@ internal fun SearchField(typed: String, onTyped: (String) -> Unit, prompt: Strin
     val focus = LocalFocusManager.current
     Row(
         modifier.padding(horizontal = 16.dp).fillMaxWidth().height(FieldHeight).clip(CircleShape)
-            .background(if (c.dark) Color(0xFF1C1C1E) else Color(0xFFEEEEEF)).padding(start = 13.dp),
+            .background(Color(0xFF767680).copy(alpha = if (c.dark) 0.24f else 0.12f)).padding(start = 13.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Symbol(R.drawable.ic_magnifyingglass, 16f, c.label)
