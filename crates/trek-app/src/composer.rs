@@ -1631,6 +1631,7 @@ impl Composer {
                 .fold((0u32, 0u32), |(a, r), (fa, fr)| (a + fa, r + fr));
             // Its caret opens that turn's diff, as the card's Review does.
             let ws = self.workspace.clone();
+            let scope = self.scope.clone();
             let (thread, end) = (id.clone(), turn_end.clone().unwrap_or_default());
             changes_chip(
                 files.len(),
@@ -1638,7 +1639,12 @@ impl Composer {
                 removed,
                 move |_, _, cx| {
                     let (thread, end) = (thread.clone(), end.clone());
-                    ws.update(cx, |_, cx| {
+                    ws.update(cx, |ws, cx| {
+                        // Another machine's git isn't here to ask: its card lists the files.
+                        if crate::machines::is_remote(&thread) {
+                            let end = crate::workspace::ItemRef::Id(end);
+                            return ws.reveal_in(&scope, end, cx);
+                        }
                         cx.emit(crate::workspace::WorkspaceEvent::ShowTurnDiff {
                             thread,
                             end,

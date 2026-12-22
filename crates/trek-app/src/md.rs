@@ -8,6 +8,7 @@
 
 use crate::fluent;
 use crate::scale::{radius, text};
+pub use crate::there::Place;
 use crate::ui::Tip as _;
 use gpui_kit::base::Easing;
 use gpui_kit::base::text::{TextView, TextViewMotion, TextViewStyle};
@@ -198,18 +199,19 @@ pub fn style(size: Pixels, tone: Tone, cx: &App) -> TextViewStyle {
         })
 }
 
-/// A markdown view of an agent's answer in `cwd`, set at `size`, with Trek's style and path
+/// A markdown view of an agent's answer in `place` (its folder here, or the thread on another
+/// machine whose files it names), set at `size`, with Trek's style and path
 /// chips. `folder`: the tint of folder icons in the chips (the project's colour).
 pub fn view(
     state: &Entity<TextViewState>,
-    cwd: Option<PathBuf>,
+    place: impl Into<Place>,
     folder: Option<Hsla>,
     size: Pixels,
     cx: &App,
 ) -> TextView {
     dress(
         TextView::new(state),
-        cwd,
+        place.into(),
         folder,
         size,
         Tone::Prose,
@@ -227,7 +229,7 @@ pub fn view(
 /// drawn as far as it's written (in a finished answer one left open can't be drawn).
 pub fn answer(
     state: &Entity<TextViewState>,
-    cwd: Option<PathBuf>,
+    place: impl Into<Place>,
     folder: Option<Hsla>,
     size: Pixels,
     live: bool,
@@ -235,7 +237,7 @@ pub fn answer(
 ) -> TextView {
     dress(
         TextView::new(state),
-        cwd,
+        place.into(),
         folder,
         size,
         Tone::Prose,
@@ -249,14 +251,14 @@ pub fn answer(
 /// `view`, for the agent's reasoning: the same markdown, a step quieter.
 pub fn thought(
     state: &Entity<TextViewState>,
-    cwd: Option<PathBuf>,
+    place: impl Into<Place>,
     folder: Option<Hsla>,
     size: Pixels,
     cx: &App,
 ) -> TextView {
     dress(
         TextView::new(state),
-        cwd,
+        place.into(),
         folder,
         size,
         Tone::Muted,
@@ -275,7 +277,7 @@ pub fn thought(
 pub fn keyed(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
-    cwd: Option<PathBuf>,
+    place: impl Into<Place>,
     folder: Option<Hsla>,
     size: Pixels,
     visualizations: bool,
@@ -285,7 +287,7 @@ pub fn keyed(
 ) -> TextView {
     dress(
         TextView::markdown(id, text),
-        cwd,
+        place.into(),
         folder,
         size,
         Tone::Prose,
@@ -303,7 +305,7 @@ pub fn with_images(
     view: gpui_kit::component::text::TextView,
 ) -> gpui_kit::component::text::TextView {
     view.plugin(LocalImages {
-        cwd: None,
+        place: Place::Here(None),
         within: None,
     })
 }
@@ -320,7 +322,7 @@ pub fn note(
     let dir = images.dir.clone();
     dress(
         TextView::markdown(id, text),
-        Some(dir),
+        Some(dir).into(),
         None,
         size,
         Tone::Prose,
@@ -345,7 +347,7 @@ pub fn streaming() -> TextViewMotion {
 #[allow(clippy::too_many_arguments)]
 fn dress(
     view: TextView,
-    cwd: Option<PathBuf>,
+    place: Place,
     folder: Option<Hsla>,
     size: Pixels,
     tone: Tone,
@@ -354,8 +356,7 @@ fn dress(
     images_within: Option<Pixels>,
     cx: &App,
 ) -> TextView {
-    let link_cwd = cwd.clone();
-    let video_cwd = cwd.clone();
+    let link_place = place.clone();
     let theme = cx.theme();
     let ink = Ink::new(
         theme.foreground,
@@ -380,12 +381,15 @@ fn dress(
             })
             .plugin(images),
         None => view.plugin(LocalImages {
-            cwd: cwd.clone(),
+            place: place.clone(),
             within: images_within,
         }),
     };
     let view = view
-        .plugin(PathChips { cwd, folder })
+        .plugin(PathChips {
+            place: place.clone(),
+            folder,
+        })
         // TeX math: `$…$` and `\(…\)` inline, `$$…$$` and `\[…\]` on their own, typeset.
         .plugin(crate::math::InlineMath)
         .plugin(crate::math::DisplayMath { size, ink })
@@ -400,55 +404,37 @@ fn dress(
             // an agent writes can name anything, so a file that runs a program when it's opened,
             // or a link another app takes (ssh:, smb:, vscode:), asks first, showing where it
             // goes; javascript: and data: links open nowhere.
+            // In a thread on another machine, its files are fetched from there first.
+            let cwd = match &link_place {
+                Place::Here(cwd) => cwd.as_deref(),
+                Place::There(there) => return crate::there::follow_link(there, url, window, cx),
+            };
             // A page of a PDF (`notes.pdf#page=12`, a tutor's citation) opens beside the
             // thread at that page.
-            if let Some(page) = pdf_page(url, link_cwd.as_deref())
+            if let Some(page) = pdf_page(url, cwd)
                 && cx.has_global::<crate::workspace::GlobalWorkspace>()
             {
                 let ws = crate::workspace::workspace_global(cx);
-                return ws.update(cx, |_, cx| cx.emit(crate::workspace::WorkspaceEvent::OpenInBrowser(page)));
+                return ws.update(cx, |_, cx| {
+                    cx.emit(crate::workspace::WorkspaceEvent::OpenInBrowser(page))
+                });
             }
-            match click(url, link_cwd.as_deref(), Path::exists) {
-                Click::Trek => crate::deep_link::open(url, cx),
-                Click::Preview(path) => crate::image_preview::open(vec![path], 0, window, cx),
-                Click::Open(path) => cx.open_with_system(&path),
-                Click::Web => cx.open_url(url),
-                Click::AskOpen(path) => {
-                    let detail = format!(
-                        "{}\n\nOpening it runs a program. Only open it if you know what it does.",
-                        path.display()
-                    );
-                    ask_then(window, cx, "Open a file that runs a program?", &detail, move |cx| {
-                        cx.open_with_system(&path)
-                    });
-                }
-                Click::AskUrl(scheme) => {
-                    let detail = format!(
-                        "{url}\n\nThis link opens in the app that takes {scheme}: links. Only open it if you know where it goes."
-                    );
-                    let url = url.to_string();
-                    ask_then(window, cx, "Open a link in another app?", &detail, move |cx| {
-                        cx.open_url(&url)
-                    });
-                }
-                Click::Refuse(scheme) => crate::toast::push(
-                    window,
-                    format!("Trek doesn't open {scheme}: links"),
-                    cx,
-                ),
-                Click::Nothing => {
-                    crate::toast::push(window, format!("No file or URL at {url}"), cx)
-                }
-            }
+            follow(click(url, cwd, Path::exists), url, window, cx)
         });
     // Liveness is read only when rendering, so the answer finishing doesn't reparse it.
     // Interactive artifacts (`trek-html`) go where visualizations do: answers and the side chat,
     // never reasoning, tool output or notes. So do videos an answer links (`video`).
     let view = match visualizations {
         Some(live) => view
-            .plugin(crate::video::AnswerVideos { cwd: video_cwd })
-            .plugin(crate::visualization::VisualizationPlugin { live, size })
-            .plugin(crate::artifact::ArtifactPlugin { live, size }),
+            .plugin(crate::video::AnswerVideos {
+                place: place.clone(),
+            })
+            .plugin(crate::visualization::VisualizationPlugin {
+                live,
+                size,
+                place: place.clone(),
+            })
+            .plugin(crate::artifact::ArtifactPlugin { live, size, place }),
         None => view,
     };
     view.code_block_actions(|block, _, cx| {
@@ -536,7 +522,7 @@ impl PathRef {
 
 /// What clicking a link in an answer, a note or a message does ([`click`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Click {
+pub(crate) enum Click {
     /// `trek://`: Trek's own (`deep_link`).
     Trek,
     /// A picture on disk, previewed here.
@@ -557,20 +543,27 @@ enum Click {
     Nothing,
 }
 
-/// What clicking `url` does, for a link in text an agent wrote (or anyone it read): `exists`
-/// asks the disk.
-fn click(url: &str, cwd: Option<&Path>, exists: impl Fn(&Path) -> bool) -> Click {
-    if url.starts_with("trek://") {
-        return Click::Trek;
-    }
-    if let Some(path) = link_path_by(url, cwd, &exists) {
-        return if crate::image_preview::showable(&path) {
+impl Click {
+    /// What clicking a link to the file at `path` does.
+    pub(crate) fn of_file(path: PathBuf) -> Self {
+        if crate::image_preview::showable(&path) {
             Click::Preview(path)
         } else if runs_when_opened(&path) {
             Click::AskOpen(path)
         } else {
             Click::Open(path)
-        };
+        }
+    }
+}
+
+/// What clicking `url` does, for a link in text an agent wrote (or anyone it read): `exists`
+/// asks the disk.
+pub(crate) fn click(url: &str, cwd: Option<&Path>, exists: impl Fn(&Path) -> bool) -> Click {
+    if url.starts_with("trek://") {
+        return Click::Trek;
+    }
+    if let Some(path) = link_path_by(url, cwd, &exists) {
+        return Click::of_file(path);
     }
     if !is_url(url) {
         return Click::Nothing;
@@ -583,6 +576,46 @@ fn click(url: &str, cwd: Option<&Path>, exists: impl Fn(&Path) -> bool) -> Click
         "http" | "https" | "mailto" => Click::Web,
         "javascript" | "vbscript" | "data" | "blob" | "about" | "file" => Click::Refuse(scheme),
         _ => Click::AskUrl(scheme),
+    }
+}
+
+/// Do what clicking the link `url` does (`click`).
+pub(crate) fn follow(what: Click, url: &str, window: &mut Window, cx: &mut App) {
+    match what {
+        Click::Trek => crate::deep_link::open(url, cx),
+        Click::Preview(path) => crate::image_preview::open(vec![path], 0, window, cx),
+        Click::Open(path) => cx.open_with_system(&path),
+        Click::Web => cx.open_url(url),
+        Click::AskOpen(path) => {
+            let detail = format!(
+                "{}\n\nOpening it runs a program. Only open it if you know what it does.",
+                path.display()
+            );
+            ask_then(
+                window,
+                cx,
+                "Open a file that runs a program?",
+                &detail,
+                move |cx| cx.open_with_system(&path),
+            );
+        }
+        Click::AskUrl(scheme) => {
+            let detail = format!(
+                "{url}\n\nThis link opens in the app that takes {scheme}: links. Only open it if you know where it goes."
+            );
+            let url = url.to_string();
+            ask_then(
+                window,
+                cx,
+                "Open a link in another app?",
+                &detail,
+                move |cx| cx.open_url(&url),
+            );
+        }
+        Click::Refuse(scheme) => {
+            crate::toast::push(window, format!("Trek doesn't open {scheme}: links"), cx)
+        }
+        Click::Nothing => crate::toast::push(window, format!("No file or URL at {url}"), cx),
     }
 }
 
@@ -775,7 +808,7 @@ fn resolve_link(raw: &str, cwd: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// `url` has a scheme — https:, mailto:, vscode: — so the system can open it.
-fn is_url(s: &str) -> bool {
+pub(crate) fn is_url(s: &str) -> bool {
     let Some((scheme, _)) = s.split_once(':') else {
         return false;
     };
@@ -803,7 +836,7 @@ fn windows_style(s: &str) -> bool {
 }
 
 /// `C:\` or `C:/` at the start.
-fn drive_prefix(s: &str) -> bool {
+pub(crate) fn drive_prefix(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/')
 }
@@ -909,7 +942,7 @@ fn in_folder(raw: &str, cwd: Option<&Path>) -> bool {
 }
 
 struct PathChips {
-    cwd: Option<PathBuf>,
+    place: Place,
     /// Folder icons' tint: the project's colour.
     folder: Option<Hsla>,
 }
@@ -931,7 +964,10 @@ impl MarkdownPlugin for PathChips {
             return None;
         }
         let raw = code.value.trim().to_string();
-        let at = locate(&raw, self.cwd.as_deref());
+        let at = match &self.place {
+            Place::Here(cwd) => locate(&raw, cwd.as_deref()),
+            Place::There(_) => None,
+        };
         Some(
             MarkdownNode::new(
                 "trek-path",
@@ -956,6 +992,13 @@ impl MarkdownPlugin for PathChips {
         // `\` separates here too: a chip is only made of a `\` path where it does.
         let seps: &[char] = &['/', '\\'];
         let PathChip { resolved, dir, tip } = data.inspect(crate::system::lately::is_dir);
+        // On another machine it isn't looked for: it's drawn as there, which it was when the
+        // agent wrote it.
+        let there = match &self.place {
+            Place::Here(_) => None,
+            Place::There(there) => Some(there),
+        };
+        let real = resolved.is_some() || there.is_some();
         let trimmed = data.raw.trim_end_matches(seps);
         let label = trimmed
             .rsplit(seps)
@@ -969,17 +1012,21 @@ impl MarkdownPlugin for PathChips {
         let id = SharedString::from(format!("path-{}", data.raw));
         // Files wear their type's colour, folders the project's (others' folders stay neutral). A
         // path that isn't there wears none, its name muted and its icon dimmed: it opens nothing.
-        let tint = if resolved.is_none() {
+        let tint = if !real {
             crate::file_icon::Tint {
                 fill: transparent_black(),
                 edge: transparent_black(),
                 ink: theme.muted_foreground,
             }
         } else if dir {
-            match self
-                .folder
-                .filter(|_| in_folder(&data.raw, self.cwd.as_deref()))
-            {
+            match self.folder.filter(|_| match &self.place {
+                Place::Here(cwd) => in_folder(&data.raw, cwd.as_deref()),
+                // Its folder there isn't known, so only a relative path is surely in it.
+                Place::There(_) => {
+                    let raw = data.raw.as_str();
+                    !raw.starts_with(['~', '/', '\\']) && !drive_prefix(raw) && in_folder(raw, None)
+                }
+            }) {
                 Some(c) => crate::file_icon::tint_of(c, cx),
                 None => crate::file_icon::tint("", cx),
             }
@@ -995,7 +1042,7 @@ impl MarkdownPlugin for PathChips {
             .test_support()
             .h(height)
             // Without a rim to pad from, a dead chip's name sits against the text after it.
-            .px(px(if resolved.is_some() { 5. } else { 0. }))
+            .px(px(if real { 5. } else { 0. }))
             .gap(px(4.))
             .rounded(px(fluent::control(radius::CONTROL)))
             .border_1()
@@ -1007,15 +1054,27 @@ impl MarkdownPlugin for PathChips {
             .child(
                 div()
                     .flex_none()
-                    .when(resolved.is_none(), |el| el.opacity(0.5))
+                    .when(!real, |el| el.opacity(0.5))
                     .child(if dir {
                         crate::file_icon::folder(path_part(trimmed), false, size, cx)
                     } else {
                         crate::file_icon::badge(path_part(trimmed), size, cx)
                     }),
             )
-            .child(label)
+            .child(label);
+        let raw = path_part(&data.raw);
+        let tip = match there {
+            Some(there) => format!("On {}: {raw}", there.machine(cx)).into(),
+            None => tip,
+        };
+        let ask = there.and_then(|there| crate::there::path_click(there, raw));
+        let chip = chip
             .tip(tip)
+            .when_some(ask, |el, ask| {
+                el.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(move |_, window, cx| ask(window, cx))
+            })
             .when_some(resolved, |el, path| {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -1045,6 +1104,13 @@ struct LocalImage {
     /// The alt text, as written (empty when there's none).
     alt: String,
     pixels: (u32, u32),
+}
+
+/// An image an answer shows from the disk of the machine its thread runs on.
+struct ThereImage {
+    /// The link as written.
+    link: String,
+    alt: String,
 }
 
 /// An image in an answer Trek doesn't draw, and why: shown as a placeholder naming it.
@@ -1128,7 +1194,7 @@ fn unshown_label(link: &str, why: Unshown) -> String {
 /// one on the web, missing or that Trek can't draw is a placeholder saying so (a web one opens
 /// in the browser when clicked). A `data:` picture renders as the markdown view does.
 struct LocalImages {
-    cwd: Option<PathBuf>,
+    place: Place,
     /// The column's width, when it may be narrower than `IMAGE_MAX` (a note's preview beside
     /// its text). The text layer measures an inline image at its own size, before it knows the
     /// line's width, so the bound has to come from the view that knows it.
@@ -1137,7 +1203,7 @@ struct LocalImages {
 
 /// The widest and tallest an answer's image is drawn; the preview shows it whole. A long one
 /// shows its top at this height (`long_picture`).
-const IMAGE_MAX: (f32, f32) = (480., 320.);
+pub(crate) const IMAGE_MAX: (f32, f32) = (480., 320.);
 
 /// An image `pixels` big drawn in an answer: a point a pixel, down to fit `IMAGE_MAX`, and no
 /// wider than `within` when the column is narrower than that.
@@ -1175,12 +1241,24 @@ impl MarkdownPlugin for LocalImages {
             // The plugin's own name: the view hands a node to the renderer named as it is.
             Some(MarkdownNode::new("trek-image", data).text(image.alt.clone()))
         };
-        match answer_image(
-            &image.url,
-            self.cwd.as_deref(),
-            Path::exists,
-            crate::image_preview::showable,
-        ) {
+        let what = match &self.place {
+            Place::Here(cwd) => answer_image(
+                &image.url,
+                cwd.as_deref(),
+                Path::exists,
+                crate::image_preview::showable,
+            ),
+            // A file of that machine's: fetched as it's drawn, never looked for here.
+            Place::There(_) if crate::there::is_path(image.url.trim()) => {
+                let data = ThereImage {
+                    link: image.url.trim().to_string(),
+                    alt: image.alt.to_string(),
+                };
+                return Some(MarkdownNode::new("trek-image", data).text(image.alt.clone()));
+            }
+            Place::There(_) => answer_image(&image.url, None, |_| false, |_| false),
+        };
+        match what {
             AnswerImage::Inline => None,
             AnswerImage::Unshown(why) => unshown(why),
             AnswerImage::Local(path) => match crate::image_preview::pixels(&path) {
@@ -1210,45 +1288,61 @@ impl MarkdownPlugin for LocalImages {
         if let Some(data) = node.data::<UnshownImage>() {
             return Some(unshown_image(data, context, cx));
         }
+        if let (Some(data), Place::There(there)) = (node.data::<ThereImage>(), &self.place) {
+            // scale: ok, in proportion to the answer's text
+            let size = context.font_size() * 0.88;
+            let el =
+                crate::there::answer_picture(there, &data.link, &data.alt, self.within, size, cx);
+            return Some(InlineElement::new(el));
+        }
         let data = node.data::<LocalImage>()?;
-        let theme = cx.theme();
-        let path = data.path.clone();
-        let shown = image_size(data.pixels, self.within.map(f32::from));
-        let long = crate::long_picture::is_long(data.pixels);
-        let picture = crate::pictures::picture(&path, crate::pictures::Fit::Answer);
-        let el = div()
-            .id(SharedString::from(format!("md-image-{}", path.display())))
-            .test_support()
-            .relative()
-            .w(shown.width)
-            .h(shown.height)
-            .my(px(4.))
-            .rounded(px(radius::BUTTON))
-            .overflow_hidden()
-            .border_1()
-            .border_color(theme.border)
-            .cursor_pointer()
-            .hover(|s| s.border_color(theme.foreground.opacity(0.35)))
-            .aria_label(crate::long_picture::label(&data.alt, long))
-            .child(if long {
-                // The copy is its top, as tall as it's wide.
-                crate::long_picture::top(picture, 1., shown, theme.background, cx)
-                    .into_any_element()
-            } else {
-                (picture.size_full().rounded(crate::long_picture::CORNER)).into_any_element()
-            })
-            .child(crate::image_preview::thumb(path.clone()))
-            .on_click(move |_, window, cx| {
-                crate::image_preview::open(vec![path.clone()], 0, window, cx)
-            });
+        let el = drawn_image(&data.path, &data.alt, data.pixels, self.within, cx);
         Some(InlineElement::new(el))
     }
+}
+
+/// An answer's image, `pixels` big, from the file at `path`: clicked, it opens in the preview.
+pub(crate) fn drawn_image(
+    path: &Path,
+    alt: &str,
+    pixels: (u32, u32),
+    within: Option<Pixels>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let path = path.to_path_buf();
+    let shown = image_size(pixels, within.map(f32::from));
+    let long = crate::long_picture::is_long(pixels);
+    let picture = crate::pictures::picture(&path, crate::pictures::Fit::Answer);
+    div()
+        .id(SharedString::from(format!("md-image-{}", path.display())))
+        .test_support()
+        .relative()
+        .w(shown.width)
+        .h(shown.height)
+        .my(px(4.))
+        .rounded(px(radius::BUTTON))
+        .overflow_hidden()
+        .border_1()
+        .border_color(theme.border)
+        .cursor_pointer()
+        .hover(|s| s.border_color(theme.foreground.opacity(0.35)))
+        .aria_label(crate::long_picture::label(alt, long))
+        .child(if long {
+            // The copy is its top, as tall as it's wide.
+            crate::long_picture::top(picture, 1., shown, theme.background, cx).into_any_element()
+        } else {
+            (picture.size_full().rounded(crate::long_picture::CORNER)).into_any_element()
+        })
+        .child(crate::image_preview::thumb(path.clone()))
+        .on_click(move |_, window, cx| {
+            crate::image_preview::open(vec![path.clone()], 0, window, cx)
+        })
 }
 
 /// A placeholder where an answer's image would be, saying why it isn't: its alt text and the
 /// site or file it names, the link in full as its tip.
 fn unshown_image(data: &UnshownImage, context: &InlineRenderContext, cx: &App) -> InlineElement {
-    let theme = cx.theme();
     let headline = match data.why {
         Unshown::Web => "Web image not loaded",
         Unshown::Missing => "Image not found",
@@ -1260,39 +1354,19 @@ fn unshown_image(data: &UnshownImage, context: &InlineRenderContext, cx: &App) -
         alt => format!("{alt} · {label}"),
     };
     let link = data.link.clone();
-    // scale: ok, in proportion to the answer's text
-    let size = context.font_size() * 0.88;
-    let el = h_flex()
-        .id(SharedString::from(format!("md-image-unshown-{link}")))
-        .test_support()
-        .my(px(4.))
-        .max_w(px(IMAGE_MAX.0))
-        .px(px(10.))
-        .py(px(6.))
-        .gap(px(8.))
-        .rounded(px(radius::BUTTON))
-        .border_1()
-        .border_dashed()
-        .border_color(theme.foreground.opacity(0.2))
-        .text_size(size)
-        .text_color(theme.muted_foreground)
-        .child(
-            Icon::new(crate::assets::Lucide::ImageOff)
-                .small()
-                .flex_none(),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(format!("{headline} · {name}")),
-        )
-        .tip(link.clone())
-        .when(data.why == Unshown::Web, move |el| {
-            el.cursor_pointer()
-                .hover(|s| s.border_color(theme.foreground.opacity(0.35)))
-                .on_click(move |_, _, cx| cx.open_url(&link))
-        });
+    let el = crate::there::Placeholder {
+        id: format!("md-image-unshown-{link}").into(),
+        icon: crate::assets::Lucide::ImageOff,
+        text: format!("{headline} · {name}"),
+        tip: link.clone(),
+        // scale: ok, in proportion to the answer's text
+        size: context.font_size() * 0.88,
+        click: (data.why == Unshown::Web).then(|| {
+            std::rc::Rc::new(move |_: &mut Window, cx: &mut App| cx.open_url(&link))
+                as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
+        }),
+    }
+    .element(cx);
     InlineElement::new(el)
 }
 

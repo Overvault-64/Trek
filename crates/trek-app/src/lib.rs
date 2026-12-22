@@ -92,6 +92,7 @@ pub mod tabs;
 pub mod terminal_dock;
 pub mod test_display;
 pub mod themes;
+pub mod there;
 pub mod thread_menu;
 pub mod thread_view;
 pub mod thread_window;

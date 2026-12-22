@@ -1734,9 +1734,22 @@ windows = "yes"
 linux = "yes"
 live = ["route no-project", "pair-self", "wait 4000", "machine-draft", "type hello there", "key enter", "wait 5000", "count user-msg* 1", "hover user-msg#0", "click rewind-user#0", "wait 1500", "count confirm-card 1", "click confirm-go", "wait 4000", "count user-msg* 0", "pair-self leave", "wait 800", "count machine-head* 0"]
 how = { macos = "`turn_action`, `turn_preview` and `thread_action` over the machine's own connection; the machine rewinds, forks and deletes its own thread and this computer shows what it answers.", windows = "The same code: a PC asks a Mac, and a Mac a PC (the owner's case), with the requests a phone has always made." }
-note = "Until 0.4.67 each said \"Do that in Trek on <machine>\". Shared code, tested on both CIs against a loopback machine (tests/machines.rs). Works with a machine on 0.4.67 (it has served these to phones since 0.4.8). Not yet seen between two real computers. Still the machine's alone: its git panel and diffs, terminal, explorer and editor, side chat, queue, limit bar and PR cards' buttons (docs/MULTI-MACHINE.md)."
+note = "Until 0.4.67 each said \"Do that in Trek on <machine>\". Shared code, tested on both CIs against a loopback machine (tests/machines.rs). Works with a machine on 0.4.67 (it has served these to phones since 0.4.8). Not yet seen between two real computers. Still the machine's alone: its git panel and diffs, terminal, explorer and editor, side chat, queue and limit bar (docs/MULTI-MACHINE.md)."
 code = ["crates/trek-app/src/machines/turns.rs", "crates/trek-app/src/machines.rs", "crates/trek-app/src/workspace.rs", "crates/trek-app/src/thread_view.rs", "crates/trek-app/src/composer.rs", "crates/trek-app/src/thread_menu.rs"]
 tests = ["crates/trek-app/tests/machines.rs", "crates/trek-app/src/machines/turns.rs"]
+
+[[feature]]
+id = "machine-components"
+area = "Machines"
+what = "A thread on another machine draws its cards (pull request, run, release, Paper), changed files, pictures, videos and links as at home, their files fetched from the machine"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live_skip = "The isolated app paired with itself has the thread as its own too, so an element count can't tell the copy that was fetched from the file at home; tests/machines/components.rs reads both and says which each picture came from."
+how = { macos = "The machine's items become the rows the same things have here (`map_items`), and their files are asked of it (`attachment`, `media`) into a folder of this launch's in the cache.", windows = "The same code: a path of a Mac's is never looked for on a PC, or a PC's on a Mac, and a fetched file's name leaves out what Windows can't have in one (its devices' names, `:`)." }
+note = "New in 0.4.83 on the side that shows the thread; the machine may be older, and what it doesn't send is left out or said in words (docs/MULTI-MACHINE.md). Shared code, tested on both CIs against loopback and scripted machines. Not yet seen between two real computers."
+code = ["crates/trek-app/src/machines.rs", "crates/trek-app/src/machines/parts.rs", "crates/trek-app/src/machines/media.rs", "crates/trek-app/src/there.rs", "crates/trek-app/src/remote/media.rs"]
+tests = ["crates/trek-app/tests/machines.rs", "crates/trek-app/tests/machines/components.rs", "crates/trek-app/src/machines/media.rs", "crates/trek-app/src/there.rs"]
 
 [[feature]]
 id = "machine-secret"

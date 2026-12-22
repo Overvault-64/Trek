@@ -99,7 +99,11 @@ impl Workspace {
     /// For the phone bridge: call `load_turn_changes` first, then read this once
     /// `WorkspaceEvent::TurnChanges` names the turn.
     pub fn turn_changes(&self, thread_id: &str, turn_end_item_index: usize) -> Option<TurnChanges> {
-        let end = self.live.get(thread_id)?.items.id_at(turn_end_item_index)?;
+        let live = self.live.get(thread_id)?;
+        let end = live.items.id_at(turn_end_item_index)?;
+        if crate::machines::is_remote(thread_id) {
+            return live.machine.changes.get(end).map(|c| (**c).clone());
+        }
         self.changes_cache
             .slots
             .get(&(thread_id.to_string(), end.to_string()))?
@@ -119,6 +123,10 @@ impl Workspace {
         let live = self.live.get(id)?;
         if !matches!(live.items.get(end), Some(Item::TurnEnd { .. })) {
             return None;
+        }
+        // On another machine they were counted there, and came with the transcript.
+        if crate::machines::is_remote(id) {
+            return live.machine.changes.get(live.items.id_at(end)?).cloned();
         }
         let key = (id.to_string(), live.items.id_at(end)?.to_string());
         let waits_on: WaitsOn = (

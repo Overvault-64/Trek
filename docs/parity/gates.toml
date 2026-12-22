@@ -56,6 +56,7 @@ unclaimed = [
 "crates/trek-app/src/machines.rs" = 1
 "crates/trek-app/src/machines/clone.rs" = 3
 "crates/trek-app/src/machines/files.rs" = 1
+"crates/trek-app/src/machines/media.rs" = 1
 "crates/trek-app/src/main.rs" = 1
 "crates/trek-app/src/md.rs" = 9
 "crates/trek-app/src/memory_pressure.rs" = 4

@@ -2382,7 +2382,7 @@ fn a_request_for_a_secret_only_tells_the_phone_where_to_answer_it() {
             .iter()
             .find(|i| i.id == format!("r{request}"))
             .expect("the phone hears of it");
-        let tr::ItemBody::Notice { text } = &item.body else {
+        let tr::ItemBody::Notice { text, .. } = &item.body else {
             panic!("nothing to answer there: {:?}", item.body);
         };
         assert!(text.contains("GITHUB_TOKEN"), "{text}");

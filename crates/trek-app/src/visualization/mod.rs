@@ -133,11 +133,12 @@ fn after_inner_fence(before: &str) -> bool {
 
 /// The assistant-answer Markdown extension: claims every `trek-viz` fence. `live`: the answer
 /// is still being written, so a fence still open is one on its way rather than one never closed.
-/// `size`: the answer's text size.
-#[derive(Clone, Copy)]
+/// `size`: the answer's text size. `place`: where the files the answer names are.
+#[derive(Clone)]
 pub struct VisualizationPlugin {
     pub live: bool,
     pub size: Pixels,
+    pub place: crate::md::Place,
 }
 
 impl MarkdownPlugin for VisualizationPlugin {
@@ -237,7 +238,7 @@ impl MarkdownPlugin for VisualizationPlugin {
             Some(Block::After(text)) if !text.trim().is_empty() => crate::md::keyed(
                 SharedString::from(format!("viz-after-{key}")),
                 text.clone(),
-                None,
+                self.place.clone(),
                 None,
                 self.size,
                 false,

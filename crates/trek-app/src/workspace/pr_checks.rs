@@ -23,6 +23,7 @@ use std::time::Duration;
 use trek_core::RunState;
 use trek_core::settings::FollowUp;
 use trek_core::store::{Item, Store, Thread, ToolStatus, now_ms};
+use trek_remote as tr;
 
 /// How many times a project that asked for it sends a PR's failures by itself.
 pub const AUTO_TRIES: u32 = 2;
@@ -779,7 +780,46 @@ impl Workspace {
 
     /// What `id`'s row and composer say, while it's listed.
     pub fn pr_checks_offer(&self, id: &str) -> Option<ChecksOffer> {
-        self.pr_checks.offer(id)
+        self.pr_checks
+            .offer(id)
+            .or_else(|| self.machine_checks(id).map(|(offer, _)| offer))
+    }
+
+    /// What the machine of thread `id` says of a failing pull request the thread opened there, and
+    /// whether its own composer's bar is up. That machine watches it, and sends or dismisses it.
+    fn machine_checks(&self, id: &str) -> Option<(ChecksOffer, bool)> {
+        let checks = self.machines.reachable_row(id)?.checks.as_ref()?;
+        // The bar opens it.
+        let web = checks.url.starts_with("https://") || checks.url.starts_with("http://");
+        if !web || !self.machines.serves(id, tr::feature::FAILED_CHECKS) {
+            return None;
+        }
+        let offer = ChecksOffer {
+            url: checks.url.clone(),
+            number: checks.number,
+            failing: checks.failing.clone(),
+            stopped: checks.stopped,
+            sending: checks.sending,
+        };
+        Some((offer, checks.bar))
+    }
+
+    /// Send to agent or Dismiss, pressed here for a thread on another machine.
+    fn machine_checks_do(
+        &mut self,
+        id: &str,
+        what: &'static str,
+        action: tr::ThreadAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.machine_request(
+            id,
+            what,
+            |thread_id| {
+                tr::ClientMessage::ThreadAction(tr::ThreadActionRequest { thread_id, action })
+            },
+            cx,
+        );
     }
 
     /// A pull request `t` opened is failing and it's idle: it needs the user, in the sidebar's
@@ -792,6 +832,9 @@ impl Workspace {
     /// Whether `id`'s composer shows what's failing. Not while it's at work or asking: it may be on
     /// it already, and what it's asking comes first.
     pub fn pr_checks_bar_up(&self, id: &str) -> bool {
+        if let Some((_, bar)) = self.machine_checks(id) {
+            return bar;
+        }
         self.pr_checks.offer(id).is_some()
             && self
                 .thread(id)
@@ -800,7 +843,7 @@ impl Workspace {
 
     /// `url` is the pull request `id` is offering to send (its card's button).
     pub fn pr_checks_offered(&self, id: &str, url: Option<&str>) -> bool {
-        match (url, self.pr_checks.offer(id)) {
+        match (url, self.pr_checks_offer(id)) {
             (Some(url), Some(offer)) => offer.url == url && !offer.sending,
             _ => false,
         }
@@ -808,6 +851,10 @@ impl Workspace {
 
     /// The user's "Send to agent".
     pub fn pr_checks_send(&mut self, id: &str, cx: &mut Context<Self>) {
+        if crate::machines::is_remote(id) {
+            let send = tr::ThreadAction::SendFailedChecks;
+            return self.machine_checks_do(id, "send what failed", send, cx);
+        }
         let Some(offer) = self.pr_checks.offer(id) else {
             return;
         };
@@ -882,6 +929,10 @@ impl Workspace {
 
     /// The user's "Dismiss": this failure stays quiet until a new commit fails, or another check.
     pub fn pr_checks_dismiss(&mut self, id: &str, cx: &mut Context<Self>) {
+        if crate::machines::is_remote(id) {
+            let dismiss = tr::ThreadAction::DismissFailedChecks;
+            return self.machine_checks_do(id, "dismiss it", dismiss, cx);
+        }
         let Some(offer) = self.pr_checks.offer(id) else {
             return;
         };

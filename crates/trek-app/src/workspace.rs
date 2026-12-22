@@ -525,6 +525,9 @@ pub struct LiveThread {
     /// For a thread on another machine (`machines`): its sub-agents' rows as that machine reads
     /// them, by the row each stands for (`SubAgentRow::read` takes them from here).
     pub machine_subs: HashMap<String, trek_remote::SubAgentLink>,
+    /// For a thread on another machine: what its cards, turns and messages need beside their
+    /// items, as that machine says it.
+    pub machine: crate::machines::parts::Parts,
     /// For a thread on another machine: how often its transcript was rewritten there (a rewind,
     /// an edit) since it was opened here. Its item ids are positions, so what a view keeps by id
     /// (a long message opened, a confirmation waiting) is let go of when this moves.
@@ -1764,6 +1767,8 @@ fn typed_answers(
 pub struct Reveal {
     pub thread: String,
     pub item: ItemRef,
+    /// The view asked to, by what it's bound to; `None`: the main window's.
+    pub scope: Option<Scope>,
     /// Increases with every request, so the view can tell a new one from one it has handled.
     pub seq: u64,
 }
@@ -4371,13 +4376,26 @@ impl Workspace {
 
     /// Open a thread scrolled to one of its messages (a search result).
     pub fn open_thread_at(&mut self, id: &str, item: ItemRef, cx: &mut Context<Self>) {
+        self.ask_reveal(id, item, None);
+        self.navigate(Route::Thread(id.to_string()), cx);
+    }
+
+    /// Scroll the transcript `scope` shows, wherever it is, to an item of its thread.
+    pub fn reveal_in(&mut self, scope: &Scope, item: ItemRef, cx: &mut Context<Self>) {
+        if let Some(id) = self.thread_id_in(scope).map(str::to_string) {
+            self.ask_reveal(&id, item, Some(scope.clone()));
+            cx.notify();
+        }
+    }
+
+    fn ask_reveal(&mut self, id: &str, item: ItemRef, scope: Option<Scope>) {
         let seq = self.reveal.as_ref().map_or(1, |r| r.seq + 1);
         self.reveal = Some(Reveal {
             thread: id.to_string(),
             item,
+            scope,
             seq,
         });
-        self.navigate(Route::Thread(id.to_string()), cx);
     }
 
     // ---------- search ----------
@@ -8589,6 +8607,10 @@ impl Workspace {
     /// said where it stands (`pr_card::looked_enough`), or the thread is gone. A thread follows
     /// [`PR_WATCHERS`] cards at most: one more and the longest followed stops.
     fn watch_pr(&mut self, id: &str, row: &str, cx: &mut Context<Self>) {
+        // A machine's cards are watched there: no `gh` runs here for them.
+        if crate::machines::is_remote(id) {
+            return;
+        }
         if trek_core::detect::which("gh").is_none() && self.pr_checks.gh_path().is_none() {
             return;
         }
@@ -8762,6 +8784,10 @@ impl Workspace {
         commit: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if crate::machines::is_remote(id) {
+            let merge = trek_remote::CardActionKind::Merge;
+            return self.machine_card_action(id, row, merge, cx);
+        }
         let Some(live) = self.live.get_mut(id) else {
             return;
         };
@@ -8866,6 +8892,10 @@ impl Workspace {
     /// thread. Once GitHub has taken it, the card's failed jobs queue again and it's followed
     /// until the run ends; if it refuses, the card stays failed and says why.
     pub fn pr_rerun(&mut self, id: &str, row: &str, cx: &mut Context<Self>) {
+        if crate::machines::is_remote(id) {
+            let rerun = trek_remote::CardActionKind::Rerun;
+            return self.machine_card_action(id, row, rerun, cx);
+        }
         let Some(card) = self.live.get(id).and_then(|live| {
             live.items.iter().find_map(|i| match i {
                 Item::Tool { id, detail, .. } if *id == row => crate::pr_card::read(id, detail),
@@ -8943,6 +8973,10 @@ impl Workspace {
     /// The card's Resolve conflicts: the thread's agent is asked to merge the base into the
     /// head and push; the card counts down as the files clear.
     pub fn pr_resolve(&mut self, id: &str, row: &str, cx: &mut Context<Self>) {
+        if crate::machines::is_remote(id) {
+            let resolve = trek_remote::CardActionKind::Resolve;
+            return self.machine_card_action(id, row, resolve, cx);
+        }
         let Some(live) = self.live.get_mut(id) else {
             return;
         };

@@ -3524,17 +3524,22 @@ fn item_body(
                 },
                 _ => tr::ItemBody::Notice {
                     text: clip_text(&crate::pr_card::summary(detail)),
+                    paper: None,
                 },
             }
         }
-        // What a turn made in Paper (`paper_card`): its one line; the pictures stay on the computer.
+        // What a turn made in Paper (`paper_card`): its one line, and what the card shows, whose
+        // pictures are asked for with `media`.
         Item::Tool { id, detail, .. } if crate::paper_card::of_row(id).is_some() => {
+            let card = crate::paper_card::read(id, detail);
             tr::ItemBody::Notice {
                 text: clip_text(
-                    &crate::paper_card::read(id, detail)
-                        .map(|card| crate::paper_card::summary(&card))
+                    &card
+                        .as_ref()
+                        .map(crate::paper_card::summary)
                         .unwrap_or_else(|| "Worked in Paper".to_string()),
                 ),
+                paper: card.as_ref().map(cards::paper_shown),
             }
         }
         Item::Tool {
@@ -3584,6 +3589,7 @@ fn item_body(
         },
         Item::Notice { text } => tr::ItemBody::Notice {
             text: clip_text(text),
+            paper: None,
         },
         Item::Error { text } => tr::ItemBody::Error {
             text: clip_text(text),
@@ -3621,6 +3627,7 @@ fn thread_link(ws: &Workspace, row_id: &str, detail: &str) -> tr::ItemBody {
     let Some(row) = LineageRow::read(ws, row_id, detail) else {
         return tr::ItemBody::Notice {
             text: clip_text(detail),
+            paper: None,
         };
     };
     tr::ItemBody::ThreadLink {
@@ -3735,10 +3742,12 @@ fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
                 // Nothing to answer here: a secret is typed on the computer, into its own card.
                 Some(trek_agents::Prompt::Secret { name, .. }) => tr::ItemBody::Notice {
                     text: secret_elsewhere(name),
+                    paper: None,
                 },
                 // Its card comes from the thread's row (`ThreadSummary::server`).
                 Some(trek_agents::Prompt::Server(form)) => tr::ItemBody::Notice {
                     text: server_elsewhere(form),
+                    paper: None,
                 },
             };
             (p.request_id.clone(), body)
@@ -3952,7 +3961,7 @@ fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::I
         (tr::ItemBody::Question { state, .. }, _) => *state = tr::QuestionState::Resolved,
         (tr::ItemBody::Plan { state, .. }, _) => *state = tr::PlanState::Resolved,
         // A secret's card (`secret_elsewhere`): it no longer asks for anything.
-        (tr::ItemBody::Notice { text }, _) => {
+        (tr::ItemBody::Notice { text, .. }, _) => {
             if let Some(closed) = secret_closed(text).or_else(|| server_closed(text)) {
                 *text = closed;
             }

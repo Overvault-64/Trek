@@ -15,6 +15,8 @@
 pub mod clone;
 pub mod earlier;
 pub mod files;
+pub mod media;
+pub mod parts;
 pub mod prefs;
 pub mod sheets;
 pub mod sub_agents;
@@ -383,6 +385,8 @@ pub fn row_alert(
 struct Followed {
     items: Vec<tr::Item>,
     loaded: bool,
+    /// It was rewritten on its machine, and is as it was here until it comes again.
+    rewritten: bool,
     /// Earlier items stayed on the machine: read a page at a time once it's open (`earlier`).
     more: bool,
     /// The page before what's here, on its way.
@@ -571,6 +575,11 @@ impl Machines {
     /// machine's sidebar says "Waiting" (`waiting`).
     pub fn waiting_one(&self, id: &str) -> bool {
         self.reachable_row(id).is_some_and(waits)
+    }
+
+    /// What the machine of thread `id` is called.
+    pub fn name_of(&self, id: &str) -> Option<String> {
+        self.get(split_id(id)?.0).map(|m| m.entry.name.clone())
     }
 
     /// Whether machine `host` (of thread `id`, or the machine's id) serves `feature`.
@@ -813,6 +822,21 @@ pub struct Mapped {
     /// Its sub-agents' rows as the machine reads them, by the row each stands for (the call the
     /// agent's own works under, `orchestrate::task_row` of Trek's).
     pub subs: HashMap<String, tr::SubAgentLink>,
+    /// What its cards, turns, messages and edits need beside their rows.
+    pub parts: parts::Parts,
+}
+
+/// Whose items are mapped, and what of theirs can be shown here.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Source<'a> {
+    /// The machine's id: a link to another of its threads opens that one here.
+    pub host: &'a str,
+    /// What this computer sent it, shown as the files here: a message mentions them by their
+    /// paths here, and the pictures it sent are its images again.
+    pub sent: &'a [files::SentCopy],
+    /// It sends a message's pictures when asked (feature `attachment`). A Trek from before that
+    /// has them counted in words.
+    pub pictures: bool,
 }
 
 /// A row the machine worded from one of Trek's own spawning calls (`activity::op` words them
@@ -841,20 +865,17 @@ pub fn settle_running_tools(rows: &mut [(String, Item)]) {
     }
 }
 
-/// The machine's items as Trek's. What they can't carry is left out (a turn's changed files, the
-/// images a message had) or said in a notice (another thread it links to, a handoff).
-pub fn map_items(items: &[tr::Item]) -> Mapped {
-    map_items_with(items, &[])
-}
-
-/// `map_items`, with what this computer sent the machine shown as the files here (`sent`): a
-/// message mentions them by their paths here, and the pictures it sent are its images again.
-pub fn map_items_with(items: &[tr::Item], sent: &[files::SentCopy]) -> Mapped {
+/// The machine's items as Trek's, each a row of the kind the same thing has here, so the thread
+/// view draws it as it draws this computer's; what a row needs beside its item is in
+/// `Mapped::parts`. A card this Trek can't draw (a kind from a newer one) is said in a notice.
+pub fn map_items(items: &[tr::Item], from: Source) -> Mapped {
+    let sent = from.sent;
     let mut out = Mapped {
         rows: Vec::with_capacity(items.len()),
         requests: vec![],
         streaming: None,
         subs: HashMap::new(),
+        parts: parts::Parts::default(),
     };
     for it in items {
         let item = match &it.body {
@@ -863,14 +884,29 @@ pub fn map_items_with(items: &[tr::Item], sent: &[files::SentCopy]) -> Mapped {
                 images,
                 aside,
                 image_paths,
-                ..
+                videos,
             } => {
-                let here: Vec<String> = image_paths
+                let mut message = parts::message(text, *images, image_paths, videos, sent);
+                let here: Vec<String> = message
+                    .pictures
                     .iter()
-                    .filter_map(|p| files::here_of(p, sent))
+                    .filter_map(|p| match p {
+                        parts::Attached::Here(path) => Some(path.display().to_string()),
+                        parts::Attached::There(_) => None,
+                    })
                     .collect();
+                let mut untold = 0;
+                if !from.pictures {
+                    untold = images.saturating_sub(here.len() as u32);
+                    message
+                        .pictures
+                        .retain(|p| matches!(p, parts::Attached::Here(_)));
+                }
+                if message != parts::Message::default() {
+                    out.parts.messages.insert(it.id.clone(), message);
+                }
                 let text = files::shown_here(text, sent);
-                let text = match images.saturating_sub(here.len() as u32) {
+                let text = match untold {
                     0 => text,
                     1 => format!("{text}\n\n(1 image)"),
                     n => format!("{text}\n\n({n} images)"),
@@ -898,12 +934,16 @@ pub fn map_items_with(items: &[tr::Item], sent: &[files::SentCopy]) -> Mapped {
                 status,
                 output,
                 sub_agent,
-                ..
+                added,
+                removed,
+                watch,
             } => {
-                let id = if call_id.is_empty() {
-                    it.id.clone()
-                } else {
-                    call_id.clone()
+                // An id that would make a call read as a card or link of Trek's own isn't kept:
+                // those come as items of their own kinds, which are checked.
+                let id = match call_id.is_empty() || parts::poses(call_id) {
+                    false => call_id.clone(),
+                    true if parts::poses(&it.id) => format!("item:{}", it.id),
+                    true => it.id.clone(),
                 };
                 let trek_own = trek_core::orchestrate::task_of_row(&id).is_some();
                 // A sub-agent's row is one here too: the agent's own is titled as its call is
@@ -923,10 +963,19 @@ pub fn map_items_with(items: &[tr::Item], sent: &[files::SentCopy]) -> Mapped {
                         ("Subagent".to_string(), detail.clone())
                     }
                     None => (
-                        spawn_call(title).unwrap_or_else(|| title.clone()),
+                        spawn_call(title)
+                            .or_else(|| parts::title(*tool, title, watch.is_some()))
+                            .unwrap_or_else(|| title.clone()),
                         detail.clone(),
                     ),
                 };
+                if added.is_some() || removed.is_some() {
+                    let lines = (added.unwrap_or(0), removed.unwrap_or(0));
+                    out.parts.lines.insert(id.clone(), lines);
+                }
+                if let Some(watch) = watch {
+                    out.parts.watched.insert(id.clone(), watch.clone());
+                }
                 Item::Tool {
                     id,
                     title,
@@ -940,27 +989,81 @@ pub fn map_items_with(items: &[tr::Item], sent: &[files::SentCopy]) -> Mapped {
                     },
                 }
             }
-            tr::ItemBody::TurnEnd { took_secs, .. } => Item::TurnEnd {
-                at: it.at.unwrap_or_else(now_ms),
-                took_secs: *took_secs,
-            },
-            tr::ItemBody::Notice { text } => Item::Notice { text: text.clone() },
+            tr::ItemBody::TurnEnd {
+                took_secs,
+                verified,
+            } => {
+                if let Some(v) = verified {
+                    let verdict = trek_core::verification::Verdict {
+                        passed: v.passed,
+                        commands: v.commands.clone(),
+                    };
+                    out.parts.verified.insert(it.id.clone(), verdict);
+                }
+                Item::TurnEnd {
+                    at: it.at.unwrap_or_else(now_ms),
+                    took_secs: *took_secs,
+                }
+            }
+            tr::ItemBody::Notice { text, paper } => {
+                match paper.as_ref().and_then(|p| parts::paper(&it.id, p)) {
+                    Some((row, detail)) => parts::row(row, "Paper", detail),
+                    None => Item::Notice { text: text.clone() },
+                }
+            }
             tr::ItemBody::Error { text } => Item::Error { text: text.clone() },
             tr::ItemBody::Limit { text, resets_at } => Item::Limit {
                 text: text.clone(),
                 resets_at: *resets_at,
                 scope: Default::default(),
             },
-            tr::ItemBody::Handoff { from, to, .. } => Item::Notice {
-                text: format!("Handed over from {from} to {to}"),
+            tr::ItemBody::Handoff {
+                from,
+                to,
+                from_agent,
+                to_agent,
+            } => match (from_agent, to_agent) {
+                (Some(a), Some(b)) => Item::Handoff {
+                    from: a.key.clone(),
+                    from_model: None,
+                    to: b.key.clone(),
+                    to_model: None,
+                    from_name: Some(from.clone()),
+                    to_name: Some(to.clone()),
+                },
+                _ => Item::Notice {
+                    text: format!("Handed over from {from} to {to}"),
+                },
             },
-            tr::ItemBody::ThreadLink { link, title, .. } => Item::Notice {
-                text: format!("{} “{title}”", link.label()),
-            },
-            tr::ItemBody::Changes { .. } => continue,
-            // Another machine's card stays its own: its buttons and its `gh` run there.
-            tr::ItemBody::Card { card } => Item::Notice {
-                text: card.summary(),
+            tr::ItemBody::ThreadLink {
+                link,
+                thread_id,
+                title,
+                ..
+            } => parts::link(*link, &local_id(from.host, thread_id), title),
+            // The files of the turn that ended just before it (`c12` is of `i12`): part of that
+            // turn's row, as here.
+            tr::ItemBody::Changes { files, .. } => {
+                let end = match it.id.strip_prefix('c') {
+                    Some(n) => format!("i{n}"),
+                    None => continue,
+                };
+                if !files.is_empty() {
+                    let changes = Arc::new(parts::changes(files));
+                    out.parts.changes.insert(end, changes);
+                }
+                continue;
+            }
+            // Another machine's card stays its own: its buttons and its `gh` run there
+            // (`machine_card_action`).
+            tr::ItemBody::Card { card } => match parts::card(card) {
+                Some((row, detail)) => {
+                    out.parts.actions.insert(row.clone(), card.actions.clone());
+                    parts::row(row, "Pull request", detail)
+                }
+                None => Item::Notice {
+                    text: card.summary(),
+                },
             },
             tr::ItemBody::Approval {
                 request_id,
@@ -1084,10 +1187,10 @@ pub fn background_of(
 
 /// Whether a transcript sent again (`new`) is another conversation than the one held (`old`)
 /// under the same item ids. A machine's ids are positions (`i200`), so after a rewind there
-/// `i200` may be another message: an id both hold that names another kind of item or other
-/// words of the user's, or an item held that lies past where the new one ends. A transcript
-/// sent again as it was (a reconnect), or longer, or starting later (its earlier part is read
-/// in pages), is the same one.
+/// `i200` may be another message: an id both hold that names another kind of item or another
+/// message of the user's (its words or what it attaches), or an item held that lies past where
+/// the new one ends. A transcript sent again as it was (a reconnect), or longer, or starting later
+/// (its earlier part is read in pages), is the same one.
 pub(crate) fn rewritten(old: &[tr::Item], new: &[tr::Item]) -> bool {
     let place = |id: &str| id.strip_prefix('i').and_then(|n| n.parse::<u64>().ok());
     let now: HashMap<&str, &tr::Item> = new.iter().map(|i| (i.id.as_str(), i)).collect();
@@ -1097,7 +1200,7 @@ pub(crate) fn rewritten(old: &[tr::Item], new: &[tr::Item]) -> bool {
     };
     old.iter().any(|was| match now.get(was.id.as_str()) {
         Some(is) => match (&was.body, &is.body) {
-            (tr::ItemBody::User { text: a, .. }, tr::ItemBody::User { text: b, .. }) => a != b,
+            (tr::ItemBody::User { .. }, tr::ItemBody::User { .. }) => was.body != is.body,
             (a, b) => std::mem::discriminant(a) != std::mem::discriminant(b),
         },
         None => place(&was.id).is_some_and(|n| n > end),
@@ -1196,10 +1299,18 @@ fn server_card(mapped: &mut Mapped, row: Option<&tr::ThreadSummary>, serves: boo
 }
 
 /// Put `item` in `items`: in its place when its id is there, else at the end.
-fn upsert(items: &mut Vec<tr::Item>, item: tr::Item) {
+/// Put `item` in by its id. True when it's another one than was held under it: what that one
+/// showed isn't this one's.
+fn upsert(items: &mut Vec<tr::Item>, item: tr::Item) -> bool {
     match items.iter_mut().find(|i| i.id == item.id) {
-        Some(slot) => *slot = item,
-        None => items.push(item),
+        Some(slot) => {
+            let was = std::mem::replace(slot, item);
+            rewritten(std::slice::from_ref(&was), std::slice::from_ref(slot))
+        }
+        None => {
+            items.push(item);
+            false
+        }
     }
 }
 
@@ -1583,6 +1694,8 @@ impl Workspace {
                 m.entry.paired = paired;
                 m.entry.last_seen = Some(now_ms());
                 let client = m.client.clone();
+                // What couldn't be fetched while it was away is asked for again.
+                media::try_again(host, cx);
                 self.machines.save();
                 if let Some(client) = client {
                     self.fetch_machine_info(host, client, cx);
@@ -1648,6 +1761,8 @@ impl Workspace {
         let listed = matches!(msg, tr::ServerMessage::Thread { .. });
         // Transcripts sent again whose items aren't the ones their ids named (`rewritten`).
         let mut replaced: Vec<String> = vec![];
+        // Items (thread, item) that are others now under the ids they had.
+        let mut others: Vec<(String, String)> = vec![];
         // Transcripts that came without their start: it's read next.
         let mut earlier: Vec<String> = vec![];
         match msg {
@@ -1695,7 +1810,7 @@ impl Workspace {
                 if reset {
                     // Its item ids are positions: if what they name changed (a rewind there,
                     // then other messages), nothing kept here by id stands any more.
-                    if rewritten(&f.items, &items) {
+                    if rewritten(&f.items, &items) || std::mem::take(&mut f.rewritten) {
                         replaced.push(thread_id.clone());
                     }
                     f.items = items;
@@ -1705,7 +1820,10 @@ impl Workspace {
                     f.paging = None;
                 } else {
                     for item in items {
-                        upsert(&mut f.items, item);
+                        let id = item.id.clone();
+                        if upsert(&mut f.items, item) {
+                            others.push((thread_id.clone(), id));
+                        }
                     }
                 }
                 f.loaded = true;
@@ -1716,7 +1834,10 @@ impl Workspace {
             }
             tr::ServerMessage::Item { thread_id, item } => {
                 if let Some(f) = m.followed.get_mut(&thread_id) {
-                    upsert(&mut f.items, item);
+                    let id = item.id.clone();
+                    if upsert(&mut f.items, item) {
+                        others.push((thread_id.clone(), id));
+                    }
                     touched.push(thread_id);
                 }
             }
@@ -1734,6 +1855,14 @@ impl Workspace {
                         appended: false,
                     });
                     self.follow_machine_thread(&local, cx);
+                    // The rows here are the old ones until its transcript comes. The pictures
+                    // go then: asked for again by the old rows meanwhile, they'd come as what
+                    // those ids name now, or not at all.
+                    let m = self.machines.get_mut(host);
+                    match m.and_then(|m| m.followed.get_mut(&thread_id)) {
+                        Some(f) => f.rewritten = true,
+                        None => media::forget(&local, cx),
+                    }
                 }
                 return;
             }
@@ -1756,9 +1885,14 @@ impl Workspace {
         m.refresh_threads();
         self.threads_gen += 1;
         for tid in replaced {
-            if let Some(live) = self.live.get_mut(&local_id(host, &tid)) {
+            let local = local_id(host, &tid);
+            if let Some(live) = self.live.get_mut(&local) {
                 live.replaced += 1;
             }
+            media::forget(&local, cx);
+        }
+        for (tid, item) in others {
+            media::forget_item(&local_id(host, &tid), &item, cx);
         }
         for tid in touched {
             self.machine_live(host, &tid, cx);
@@ -1792,7 +1926,14 @@ impl Workspace {
         let context = row
             .and_then(|r| r.context.as_ref())
             .map(|c| (c.used, c.window));
-        let mut mapped = map_items_with(&f.items, &m.entry.sent);
+        let mut mapped = map_items(
+            &f.items,
+            Source {
+                host,
+                sent: &m.entry.sent,
+                pictures: m.entry.paired.serves(tr::feature::ATTACHMENT),
+            },
+        );
         if offline {
             settle_running_tools(&mut mapped.rows);
         }
@@ -1826,7 +1967,11 @@ impl Workspace {
         let reasoning = (working
             && matches!(mapped.rows.last(), Some((_, Item::Reasoning { .. }))))
         .then(|| mapped.rows.len() - 1);
+        // A card that moved on, or files counted after their turn, change rows anywhere in it.
+        let moved = parts::moved((&live.items, &live.machine), &mapped.rows, &mapped.parts);
         live.items = Transcript::stored(mapped.rows);
+        live.lines = std::mem::take(&mut mapped.parts.lines);
+        live.machine = mapped.parts;
         live.machine_subs = mapped.subs;
         if offline {
             // Nothing it runs can be seen from here: no sub-agent of its is at work.
@@ -1859,10 +2004,69 @@ impl Workspace {
         };
         live.revision += 1;
         cx.emit(WorkspaceEvent::Transcript {
-            id: local,
+            id: local.clone(),
             appended: false,
         });
+        for item in moved {
+            cx.emit(WorkspaceEvent::CardChanged {
+                id: local.clone(),
+                item,
+            });
+        }
         cx.notify();
+    }
+
+    /// Press a button of a card (`row`) in machine thread `id`: the machine does it, where the
+    /// repository and its `gh` are, if the card still offers it.
+    pub(crate) fn machine_card_action(
+        &mut self,
+        id: &str,
+        row: &str,
+        action: tr::CardActionKind,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = crate::pr_card::of_row(row).map(str::to_string) else {
+            return;
+        };
+        if !self.machine_card_offers(id, row, action) {
+            // The machine went, or the card moved on, as the button was pressed.
+            if let Some((host, _)) = split_id(id) {
+                let host = host.to_string();
+                self.machine_unavailable(&host, cx);
+            }
+            return;
+        }
+        let what = match action {
+            tr::CardActionKind::Merge => "merge it",
+            tr::CardActionKind::Resolve => "have the conflicts resolved",
+            tr::CardActionKind::Rerun => "run it again",
+        };
+        self.machine_request(
+            id,
+            what,
+            move |thread_id| {
+                tr::ClientMessage::CardAction(tr::CardActionRequest {
+                    thread_id,
+                    key,
+                    action,
+                    commit: None,
+                })
+            },
+            cx,
+        );
+    }
+
+    /// Whether the card `row` of machine thread `id` offers `action` now: the machine says so,
+    /// takes it from here, and can be reached.
+    pub fn machine_card_offers(&self, id: &str, row: &str, action: tr::CardActionKind) -> bool {
+        let offered = self
+            .live
+            .get(id)
+            .and_then(|l| l.machine.actions.get(row))
+            .is_some_and(|a| a.contains(&action));
+        offered
+            && self.machines.serves(id, tr::feature::CARD_ACTIONS)
+            && split_id(id).is_some_and(|(host, _)| self.machine_unavailable_why(host).is_none())
     }
 
     /// Open a machine's thread here: subscribe to its transcript (once; the connection subscribes
@@ -1970,7 +2174,7 @@ impl Workspace {
 
     /// Send `msg` (made from the thread's id on its machine) for the machine's thread `id`; a
     /// refusal is said in a toast that names `what` was tried.
-    fn machine_request(
+    pub(crate) fn machine_request(
         &mut self,
         id: &str,
         what: &'static str,
@@ -2628,6 +2832,7 @@ impl Workspace {
         }
         let prefix = local_id(host, "");
         self.live.retain(|id, _| !id.starts_with(&prefix));
+        media::forget_machine(host, cx);
         if matches!(&self.route, Route::Thread(id) if id.starts_with(&prefix)) {
             self.route = Route::Draft { project: None };
         }
@@ -2967,6 +3172,14 @@ mod tests {
             user(2, "second, edited"),
         ];
         assert!(rewritten(&held, &edited), "other words under the same id");
+        let mut repictured = held.clone();
+        if let tr::ItemBody::User { image_paths, .. } = &mut repictured[2].body {
+            image_paths.push("/there/other.png".into());
+        }
+        assert!(
+            rewritten(&held, &repictured),
+            "the same words, another picture"
+        );
         let other = vec![user(0, "first"), user(1, "another message")];
         assert!(
             rewritten(&held, &other),
