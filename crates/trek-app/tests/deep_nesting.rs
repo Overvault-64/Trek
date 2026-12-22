@@ -207,37 +207,44 @@ fn every_word_past_the_limit_is_shown_and_copied() {
     });
 }
 
-/// The words of the answer as a drag over all of it selects them: each paragraph answers with
-/// what it drew.
+/// The answer's text as a drag over all of it selects it: each paragraph answers with what it
+/// drew.
 fn dragged_over(trek: &Trek, cx: &mut TestAppContext) -> String {
     use gpui_kit::{MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
     let id = trek.read(cx, |ws, _| ws.current_thread().map(|t| t.id.clone()));
     let ix = trek.item_ix(cx, &id.unwrap(), |i| matches!(i, Item::Assistant { .. }));
-    let answer = trek.bounds(cx, ("answer", ix)).expect("the answer");
+    let answer = trek
+        .bounds(cx, ("answer-text", ix))
+        .expect("the answer's text");
     let from = answer.origin + point(px(1.), px(1.));
     let to = answer.bottom_right() - point(px(1.), px(1.));
     let (button, modifiers) = (MouseButton::Left, Default::default());
+    let move_to = |position| {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(button),
+            modifiers,
+        })
+    };
+    let mut drag = vec![PlatformInput::MouseDown(MouseDownEvent {
+        button,
+        position: from,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    })];
+    // Down over the lines, since a drag that met no text selects nothing.
+    let rows = (answer.size.height / px(4.)) as usize;
+    drag.extend((0..rows).map(|row| move_to(from + point(px(30.), px(4. * row as f32)))));
+    drag.push(move_to(to));
+    drag.push(PlatformInput::MouseUp(MouseUpEvent {
+        button,
+        position: to,
+        modifiers,
+        click_count: 1,
+    }));
     trek.window(cx, |window, cx| {
-        for input in [
-            PlatformInput::MouseDown(MouseDownEvent {
-                button,
-                position: from,
-                modifiers,
-                click_count: 1,
-                first_mouse: false,
-            }),
-            PlatformInput::MouseMove(MouseMoveEvent {
-                position: to,
-                pressed_button: Some(button),
-                modifiers,
-            }),
-            PlatformInput::MouseUp(MouseUpEvent {
-                button,
-                position: to,
-                modifiers,
-                click_count: 1,
-            }),
-        ] {
+        for input in drag {
             window.dispatch_event(input, cx);
         }
     });
@@ -248,7 +255,8 @@ fn dragged_over(trek: &Trek, cx: &mut TestAppContext) -> String {
 }
 
 /// Blocks from HTML have no position in the text. Cells with pictures shared one layout for it, so
-/// the first was drawn with the second's pieces, of which it may have fewer.
+/// the first was drawn with the second's pieces, of which it may have fewer, and a list's
+/// paragraphs copied cut to each other's length.
 #[test]
 fn html_with_pictures_is_each_drawn_as_it_is() {
     const PICTURE: &str = "<img src=\"https://example.com/a.png\" width=\"20\">";
@@ -266,17 +274,8 @@ fn html_with_pictures_is_each_drawn_as_it_is() {
         run(async |cx| {
             let trek = open(cx);
             let shown = answer(&trek, cx, &text, 1);
-            let words = |text: &str| -> Vec<String> {
-                let words = text.split(|c: char| !c.is_ascii_alphabetic());
-                (words.filter(|w| !w.is_empty()).map(str::to_string)).collect()
-            };
-            let mut want = words(&shown);
-            assert!(want.contains(&"four".to_string()), "{text}");
-            let mut got = words(&dragged_over(&trek, cx));
-            // A row of cells is dragged over by its corners: in order down the page only.
-            want.sort();
-            got.sort();
-            assert_eq!(got, want, "{text}");
+            assert!(shown.contains("four"), "{text}");
+            assert_eq!(dragged_over(&trek, cx), shown, "{text}");
         });
     }
 }
