@@ -70,6 +70,14 @@ struct BotCharacterTests {
         #expect(BotPose.standing(mood: .happy, unread: 0) == .open)
     }
 
+    @Test func aStartersNumberNamesTheCharacterItsBotWillBe() {
+        // The computer's own order, dressed for the first eight (`Avatar::look` there).
+        #expect(BotCast.of(pal: 1)?.character == "kitten" && BotCast.of(pal: 1)?.dressed == true)
+        #expect(BotCast.of(pal: 8)?.character == "fox" && BotCast.of(pal: 6)?.character == "bear")
+        #expect(BotCast.of(pal: 14)?.character == "bear" && BotCast.of(pal: 14)?.dressed == false)
+        #expect(BotCast.of(pal: 0) == nil && BotCast.of(pal: 17) == nil)
+    }
+
     @Test func aBotWithoutACharacterHereKeepsItsOwnPicture() throws {
         let link = HostLink(paired: PairedMac(address: "10.0.0.2:7420", token: "t", hostName: "Studio", hostId: "studio",
                                               transport: .tls(.full(String(repeating: "ab", count: 32)))), backend: RecordingBackend())

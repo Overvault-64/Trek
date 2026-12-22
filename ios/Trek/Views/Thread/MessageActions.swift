@@ -51,9 +51,12 @@ struct TurnActions: View {
     var verified: Verification? = nil
     var act: (RowAction) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isBotChat) private var botChat
 
     var body: some View {
-        if typeSize.isAccessibilitySize {
+        if botChat {
+            botFoot
+        } else if typeSize.isAccessibilitySize {
             // When it finished on a line of its own: beside the buttons, it pushed them off the side.
             VStack(alignment: .leading, spacing: 0) {
                 finished.padding(.leading, 8)
@@ -77,6 +80,39 @@ struct TurnActions: View {
 
     private var copy: some View {
         RowIconButton(systemImage: "doc.on.doc", label: "Copy response") { act(.copyResponse(end: end)) }
+    }
+
+    /// In a bot's chat: when it answered, and no more. What can be done with the answer is a
+    /// long press away, and VoiceOver's actions. One that stopped short has no time to show, so
+    /// the way to try again stays in sight.
+    @ViewBuilder
+    private var botFoot: some View {
+        Group {
+            if let at {
+                Text(When.hour(at))
+                    .font(.ui(.caption).monospacedDigit())
+                    .foregroundStyle(Trek.muted.opacity(0.85))
+                    .accessibilityLabel("Answered at \(When.clock(at))")
+            } else if latest {
+                Button("Try again") { act(.retry(end: end, model: nil)) }
+                    .font(.ui(.footnote).weight(.medium))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Trek.link)
+                    .frame(minHeight: 32)
+                    .disabled(busy)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .contextMenu { botMenu }
+        .accessibilityActions { botMenu }
+    }
+
+    @ViewBuilder
+    private var botMenu: some View {
+        Button("Copy answer", systemImage: "doc.on.doc") { act(.copyResponse(end: end)) }
+        Button("Try again", systemImage: "arrow.clockwise") { act(.retry(end: end, model: nil)) }.disabled(busy)
+        Button("Undo this turn", systemImage: "arrow.uturn.backward") { act(.undo(end: end)) }.disabled(busy)
     }
 
     @ViewBuilder
@@ -152,8 +188,35 @@ struct MessageActions: View {
     /// Not a prompt (a command Trek answered, a typed answer): there's nothing to go back to.
     var aside = false
     var act: (RowAction) -> Void
+    @Environment(\.isBotChat) private var botChat
 
     var body: some View {
+        if botChat {
+            // In a bot's chat: when it was sent, and no more (`menu` is on the message itself).
+            if let at {
+                Text(When.hour(at))
+                    .font(.ui(.caption).monospacedDigit())
+                    .foregroundStyle(Trek.muted.opacity(0.85))
+                    .padding(.trailing, 6)
+                    .accessibilityLabel("Sent at \(When.clock(at))")
+            }
+        } else {
+            row
+        }
+    }
+
+    /// What can be done with one of the user's messages in a bot's chat, on a long press and as
+    /// VoiceOver's actions.
+    @ViewBuilder
+    static func menu(item: String, text: String, busy: Bool, aside: Bool, act: @escaping (RowAction) -> Void) -> some View {
+        Button("Copy", systemImage: "doc.on.doc") { act(.copy(text)) }
+        if !aside {
+            Button("Edit", systemImage: "pencil") { act(.rewind(user: item, edit: true)) }.disabled(busy)
+            Button("Rewind to here", systemImage: "arrow.uturn.backward") { act(.rewind(user: item, edit: false)) }.disabled(busy)
+        }
+    }
+
+    private var row: some View {
         BesideOrOver(overAlignment: .trailing, spacing: 0) {
             if let at {
                 Text(When.clock(at))
@@ -187,5 +250,42 @@ struct MessageActions: View {
             }
             RowIconButton(systemImage: "doc.on.doc", label: "Copy message") { act(.copy(text)) }
         }
+    }
+}
+
+/// A long press on a message of a bot's chat, and VoiceOver's actions on it: what the rows of
+/// buttons under a thread's messages do, for a chat that has none.
+struct BotMessageMenu<Items: View>: ViewModifier {
+    var on: Bool
+    var items: Items
+
+    init(on: Bool, @ViewBuilder items: () -> Items) {
+        self.on = on
+        self.items = items()
+    }
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .contextMenu { items }
+                .accessibilityActions { items }
+        } else {
+            content
+        }
+    }
+}
+
+/// Where a day starts in a bot's chat.
+struct BotDayLine: View {
+    var words: String
+
+    var body: some View {
+        Text(words)
+            .font(.ui(.caption))
+            .foregroundStyle(Trek.muted)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+            .accessibilityAddTraits(.isHeader)
     }
 }

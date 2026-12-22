@@ -36,6 +36,13 @@ nonisolated enum BotCast {
     /// the picture the computer sends for it.
     static let all = ["kitten", "bunny", "axolotl", "yeti", "frog", "bear", "dragon", "fox"]
 
+    /// The character a computer's number names, as it gives one to a bot it makes: 1 to 8 in
+    /// the order above, dressed; the next eight the same ones, plain.
+    static func of(pal: Int) -> (character: String, dressed: Bool)? {
+        guard pal >= 1, pal <= all.count * 2 else { return nil }
+        return (all[(pal - 1) % all.count], pal <= all.count)
+    }
+
     /// How much larger than its picture a character is drawn, so the eight look one size side by
     /// side: the pictures are all on one canvas, and the fox is small on it.
     static func fit(_ character: String) -> CGFloat {

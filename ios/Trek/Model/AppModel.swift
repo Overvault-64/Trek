@@ -193,9 +193,9 @@ final class AppModel {
     @ObservationIgnored var botChatFeeds: [String: BotChatFeed] = [:]
     /// Each computer's list of bots, by the computer's id (`botsFeed(on:)`).
     @ObservationIgnored var botsFeeds: [String: BotsFeed] = [:]
-    /// A bot's chat is on screen (the Bots place, wherever it was opened): it has a composer, so
-    /// the tabs' New thread pill stays out from under it.
-    var inBotChat = false
+    /// The Bots screens on show that have a foot of their own (a chat's composer, New bot's
+    /// button), wherever Bots was opened: the tabs' New thread pill stays out from under them.
+    var botFoots: Set<String> = []
     /// Messages on their way from each thread's composer: until the Mac has answered, an empty
     /// composer doesn't drop the kept draft (the app may be ended before the answer comes).
     @ObservationIgnored var sending: [String: Int] = [:]

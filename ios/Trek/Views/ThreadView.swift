@@ -251,7 +251,7 @@ private struct ThreadScreen: View {
                         if bot == nil, let t { ThreadStatusStrip(thread: t) }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.top, bot == nil ? 6 : 0)
+                    .padding(.top, bot == nil ? 6 : -BotChatBar.lift)
                     .padding(.bottom, 6)
                     .readableWidth(extra: 40)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stripHeight = $0 }
@@ -593,6 +593,8 @@ private struct TranscriptList: View, nonisolated Equatable {
         var rows: [TranscriptRow] = []
         rows.reserveCapacity(blocks.count + 3)
         rows.append(.header(store))
+        // A bot's chat says where each day starts, as a chat does.
+        var lastDay: String?
         if !store.loaded {
             // Not in the cache, and the machine can't be asked, or was and didn't send it: say so,
             // rather than spin for ever.
@@ -621,6 +623,10 @@ private struct TranscriptList: View, nonisolated Equatable {
                                act: perform)
             if block.id == lastTurn, block.isTurnEnd { row.goAhead = goAhead }
             row.linkNote = block.id == linkTurn
+            if botChat, case .user(let text, _, let at?, _) = block.kind, !WakeNote.isWake(text) {
+                let day = BotTalkRows.day(at, now: .now, calendar: .current)
+                if day != lastDay { (row.day, lastDay) = (day, day) }
+            }
             // A long answer goes in as parts, a few paragraphs each: laid out a part at a time as
             // the reader comes to it, not several screens at once. Not while it's being written.
             if case .assistant(let text, false) = block.kind, let parts = AnswerPart.split(text, key: block.id, version: block.version) {
@@ -1066,10 +1072,13 @@ struct BlockRow: View, nonisolated Equatable {
     nonisolated(unsafe) var goAhead: String? = nil
     /// Under this turn, once in the thread: opening links comes with Plus.
     nonisolated(unsafe) var linkNote = false
+    /// In a bot's chat, the day this message starts ("Today"): said on a line over it.
+    nonisolated(unsafe) var day: String? = nil
+    @Environment(\.isBotChat) private var botChat
 
     nonisolated static func == (a: BlockRow, b: BlockRow) -> Bool {
         a.block == b.block && a.part == b.part && a.expanded == b.expanded && a.folded == b.folded && a.endsTurn == b.endsTurn
-            && a.latest == b.latest
+            && a.latest == b.latest && a.day == b.day
             && a.busy == b.busy && a.projectName == b.projectName && a.retryModels == b.retryModels && a.goAhead == b.goAhead && a.linkNote == b.linkNote
     }
 
@@ -1100,8 +1109,12 @@ struct BlockRow: View, nonisolated Equatable {
                 let attached = MessageFiles.split(parts.said)
                 let files = attached.files.filter { !block.extras.videos.contains($0) }
                 VStack(alignment: .trailing, spacing: 4) {
+                    if botChat, let day { BotDayLine(words: day) }
                     if !attached.text.isEmpty || images > 0 || attached.files.isEmpty {
                         UserBubble(text: attached.text, images: images, threadID: threadID, itemID: block.itemID)
+                            .modifier(BotMessageMenu(on: botChat) {
+                                MessageActions.menu(item: block.itemID, text: parts.said, busy: busy, aside: aside, act: act)
+                            })
                     }
                     if !block.extras.videos.isEmpty {
                         AttachedVideos(paths: block.extras.videos, threadID: threadID)
@@ -1112,9 +1125,16 @@ struct BlockRow: View, nonisolated Equatable {
                 }
             }
         case .assistant(let text, let streaming):
-            MarkdownText(text: part?.text ?? text, live: streaming)
-                .equatable()
-                .textSelection(.enabled)
+            if botChat {
+                // A long press copies what it said: a bot's chat has no row of buttons for it.
+                MarkdownText(text: part?.text ?? text, live: streaming)
+                    .equatable()
+                    .contextMenu { Button("Copy", systemImage: "doc.on.doc") { act(.copy(text)) } }
+            } else {
+                MarkdownText(text: part?.text ?? text, live: streaming)
+                    .equatable()
+                    .textSelection(.enabled)
+            }
         case .group(let items):
             ToolGroupView(items: items, expanded: expanded, toggle: toggle)
         case .resolved(let item):
@@ -1281,7 +1301,8 @@ private struct ComposerArea: View {
                                 }
                             }
                             ForEach(pending) { item in
-                                PendingRequestCard(item: item, agentName: thread?.agent.name ?? "The agent", threadID: threadID) { response in
+                                // In a bot's chat it's the bot that asks, by its name.
+                                PendingRequestCard(item: item, agentName: asks ?? thread?.agent.name ?? "The agent", threadID: threadID) { response in
                                     if let rid = Self.requestId(item) { answer(item.id, requestId: rid, response) }
                                 }
                                 .transition(requestTransition)

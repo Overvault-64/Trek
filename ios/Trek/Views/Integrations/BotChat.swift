@@ -39,13 +39,13 @@ struct BotChatScreen: View {
             // The list isn't on screen under a chat: the chat keeps it asked for.
             .task { await feed.run(model) }
             .onAppear {
-                model.inBotChat = true
+                model.botFoots.insert("chat")
                 if Launch.botShows == "page", !Self.shown {
                     Self.shown = true
                     showsPage = true
                 }
             }
-            .onDisappear { model.inBotChat = false }
+            .onDisappear { model.botFoots.remove("chat") }
             .sheet(isPresented: $showsPage) {
                 // Removed there: its chat goes too (where this chat is the whole screen, the
                 // screen turns to what's left by itself).
@@ -115,7 +115,6 @@ struct BotChatBar: ToolbarContent {
                 .buttonStyle(.press)
                 // It stands on its name, which is right under the bar.
                 .frame(width: Self.size, height: 44, alignment: .bottom)
-                .offset(y: Self.drop)
                 .accessibilityLabel([bot.name, bot.words].filter { !$0.isEmpty }.joined(separator: ", "))
                 .accessibilityHint("Opens its page")
             }
@@ -129,8 +128,9 @@ struct BotChatBar: ToolbarContent {
     }
 
     static let size: CGFloat = 52
-    /// How far below the bar its feet reach, onto the name.
-    static let drop: CGFloat = 8
+    /// How far the name under the bar comes up, to the bot's feet: the bar ends some way under
+    /// what stands in it.
+    static let lift: CGFloat = 11
 }
 
 extension EnvironmentValues {
@@ -215,6 +215,7 @@ private struct BotChatHeader<Under: View>: ViewModifier {
                     if let link = unreachable { BotsAway(link: link) }
                 }
                 .padding(.horizontal, 14)
+                .padding(.top, -BotChatBar.lift)
                 .padding(.bottom, 6)
                 .readableWidth(extra: 40)
             }

@@ -11,6 +11,7 @@ struct NewBotView: View {
     var made: (BotsList, String?) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var role: BotRole?
     @State private var hire = BotHire()
     @State private var runs = BotRuns()
@@ -38,17 +39,29 @@ struct NewBotView: View {
         .background(Trek.background)
         .navigationTitle("New bot")
         .navigationBarTitleDisplayMode(.inline)
+        // The form has the screen, as a thread has: nothing of the tabs lies over its button.
+        .toolbarVisibility(sizeClass == .regular ? .automatic : .hidden, for: .tabBar)
         .onAppear {
+            model.botFoots.insert("new")
             if role == nil, let first = list.roles.first { pick(first) }
         }
+        .onDisappear { model.botFoots.remove("new") }
     }
 
     // MARK: Who it is
 
     private var who: some View {
         VStack(spacing: 6) {
-            BotAvatar(hash: role.flatMap { list.pal($0.pal) }, pal: role?.pal, name: name, link: link, size: 96)
-                .id(role?.pal)
+            // The character the starter comes with, as the bot will stand in its chat.
+            if let pal = role?.pal, let look = BotCast.of(pal: pal) {
+                BotFigure(character: look.character, dressed: look.dressed, size: 104, id: "new-\(pal)", lively: true)
+                    .background(alignment: .bottom) { BotGround(width: 114) }
+                    .id(pal)
+                    .accessibilityHidden(true)
+            } else {
+                BotAvatar(hash: role.flatMap { list.pal($0.pal) }, pal: role?.pal, name: name, link: link, size: 96)
+                    .id(role?.pal)
+            }
             TextField("Name", text: $hire.name)
                 .font(.ui(.title2).weight(.bold))
                 .multilineTextAlignment(.center)

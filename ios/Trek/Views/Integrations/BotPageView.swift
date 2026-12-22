@@ -52,7 +52,7 @@ struct BotPageSheet: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 28)
+                .padding(.bottom, 12)
                 .readableWidth()
             }
             // The bot stands beside the Close button, not under a bar's worth of nothing: so
@@ -103,17 +103,17 @@ struct BotPageSheet: View {
         let platform = feed.list?.platform(bot.platform)
         let detail = bot.detail.flatMap { $0.isEmpty ? nil : $0 }
         let about = bot.isTrekOwn ? [detail, "one of Trek’s own"] : [BotLine.lives(on: platform?.name ?? bot.platform), detail]
-        return VStack(spacing: 4) {
-            BotCharacter(bot, link: link, size: large ? 96 : 116, spoken: false, lively: true)
+        return VStack(spacing: 3) {
+            BotCharacter(bot, link: link, size: large ? 84 : 100, spoken: false, lively: true)
                 .opacity(bot.state == .paused ? 0.5 : 1)
-                .background(alignment: .bottom) { BotGround(width: large ? 106 : 129) }
+                .background(alignment: .bottom) { BotGround(width: large ? 92 : 110) }
                 .accessibilityHidden(true)
             Text(bot.name)
                 .font(.ui(.title).weight(.bold))
                 .foregroundStyle(Trek.foreground)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
-                .padding(.top, 6)
+                .padding(.top, 4)
                 .accessibilityAddTraits(.isHeader)
             BotLineText(line: line)
                 .font(.ui(.subheadline))
@@ -127,7 +127,8 @@ struct BotPageSheet: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
-        .padding(.top, large ? 2 : -28)
+        // Beside Close, not a bar's height under it.
+        .padding(.top, large ? 2 : -42)
     }
 
     /// What it needs to go on, done here: its key, its sign-in, or taking it over from another app.
@@ -257,31 +258,54 @@ struct BotPageSheet: View {
                 VStack(spacing: 0) {
                     BotFact(name: "Runs", value: BotLine.runs(schedule: page.schedule ?? bot.schedule, next: page.nextRun ?? bot.nextRun, on: bot.on))
                     if !starts.isEmpty {
-                        Divider().overlay(Trek.border)
                         BotFact(name: "Starts on", value: ListFormatter.localizedString(byJoining: starts))
                     }
                     if let may = page.may {
-                        Divider().overlay(Trek.border)
-                        BotFact(name: "Asks", value: may.words.isEmpty ? may.level : may.words)
-                        Divider().overlay(Trek.border)
+                        BotFact(name: "Asks", value: may.words.isEmpty ? may.level : BotLine.asks(may.words))
                         BotFact(name: "Uses", value: uses.isEmpty ? "Nothing but the computer" : ListFormatter.localizedString(byJoining: uses))
                     }
-                    Divider().overlay(Trek.border)
                     BotFact(name: "Remembers", value: page.memory.isEmpty ? "Nothing yet" : page.memory.count == 1 ? "1 thing" : "\(page.memory.count) things",
                             open: page.memory.isEmpty ? nil : { path.append(.memory) })
-                    if told {
-                        Divider().overlay(Trek.border)
-                        BotFact(name: "Was told", value: page.routine.isEmpty ? page.instructions : page.routine, lines: 2) { path.append(.told) }
-                    }
+                }
+                .padding(.vertical, 8)
+            }
+            // Said once, for all of the card; and what it was told, in full, a tap away.
+            let changed = Text("Changed on \(link.name).").font(.ui(.footnote)).foregroundStyle(Trek.muted)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    changed.lineLimit(1)
+                    Spacer(minLength: 0)
+                    if told { toldLink }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    changed
+                    if told { toldLink }
                 }
             }
-            // Said once, for all of the card.
-            Text("Changed on \(link.name).")
-                .font(.ui(.footnote))
-                .foregroundStyle(Trek.muted)
-                .padding(.horizontal, 16)
+            .padding(.horizontal, 16)
         }
         .padding(.top, 22)
+    }
+
+    /// Opens its routine and its instructions, in full.
+    private var toldLink: some View {
+        Button { path.append(.told) } label: {
+            HStack(spacing: 3) {
+                Text("What it was told")
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Trek.muted)
+                    .accessibilityHidden(true)
+            }
+            .font(.ui(.footnote).weight(.medium))
+            .foregroundStyle(Trek.foreground)
+            .lineLimit(1)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // A finger's height to tap, a line's height in the page.
+        .padding(.vertical, -13)
     }
 
     // MARK: What can be done here
@@ -316,7 +340,7 @@ struct BotPageSheet: View {
                 .frame(minHeight: 44)
                 .disabled(busy)
         }
-        .padding(.top, 26)
+        .padding(.top, 18)
     }
 
     // MARK: Asking and doing
@@ -503,8 +527,7 @@ private struct BotFact: View {
         }
         .font(.ui(.subheadline))
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(minHeight: 44)
+        .padding(.vertical, 7)
         .accessibilityElement(children: .combine)
     }
 }

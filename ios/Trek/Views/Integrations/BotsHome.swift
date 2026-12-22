@@ -376,9 +376,8 @@ struct BotsEmpty: View {
     /// Adds one that lives elsewhere already.
     var elsewhere: () -> Void
 
-    /// Some dressed, as bots that have been given their own thing are.
-    private static let back: [(String, CGFloat, Bool)] = [("yeti", 66, true), ("kitten", 70, false), ("dragon", 70, false), ("bunny", 66, true)]
-    private static let front: [(String, CGFloat, Bool)] = [("frog", 84, true), ("bear", 96, true), ("fox", 92, true), ("axolotl", 82, true)]
+    private static let back: [(String, CGFloat)] = [("yeti", 66), ("kitten", 70), ("dragon", 70), ("bunny", 66)]
+    private static let front: [(String, CGFloat)] = [("frog", 84), ("bear", 96), ("fox", 92), ("axolotl", 82)]
 
     var body: some View {
         ScrollView {
@@ -399,7 +398,14 @@ struct BotsEmpty: View {
                     .padding(.top, 10)
                     .padding(.horizontal, 34)
                 Button(action: new) {
-                    Label("New bot", systemImage: "plus").frame(minWidth: 170)
+                    // Ember's own ink, as on Allow.
+                    HStack(spacing: 7) {
+                        Image(systemName: "plus").font(.system(size: 15, weight: .bold))
+                        Text("New bot").fontWeight(.semibold)
+                    }
+                    .foregroundStyle(Trek.onEmber)
+                    .frame(minWidth: 170)
+                    .accessibilityElement(children: .combine)
                 }
                 .buttonStyle(.contentProminent)
                 .controlSize(.large)
@@ -423,10 +429,11 @@ struct BotsEmpty: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func line(_ cast: [(String, CGFloat, Bool)], overlap: CGFloat) -> some View {
+    /// Each in its own thing, as a bot that's made is.
+    private func line(_ cast: [(String, CGFloat)], overlap: CGFloat) -> some View {
         HStack(alignment: .bottom, spacing: -overlap) {
             ForEach(cast.indices, id: \.self) { i in
-                BotFigure(character: cast[i].0, dressed: cast[i].2, size: cast[i].1, id: "empty-\(cast[i].0)")
+                BotFigure(character: cast[i].0, dressed: true, size: cast[i].1, id: "empty-\(cast[i].0)")
             }
         }
     }

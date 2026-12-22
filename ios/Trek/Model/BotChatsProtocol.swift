@@ -334,6 +334,15 @@ nonisolated struct BotLine: Hashable {
         return said + " · next " + (again ? date(next, calendar: calendar) : day)
     }
 
+    /// What a bot asks before, after the word "Asks": the computer's sentence without that word
+    /// said twice ("Asks before every edit and command." gives "before every edit and command").
+    /// One that says something else stays, without its last full stop.
+    static func asks(_ words: String) -> String {
+        let said = words.split(separator: ".").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if let asks = said.first(where: { $0.hasPrefix("Asks ") }) { return String(asks.dropFirst(5)) }
+        return said.joined(separator: ". ")
+    }
+
     /// "On Telegram", "On an API": where a bot that isn't Trek's own lives.
     static func lives(on place: String) -> String {
         let article = ["A ", "An "].contains { place.hasPrefix($0) }

@@ -601,9 +601,9 @@ struct MainView: View {
 extension MainView {
     /// In a thread or a note (the tab bar hides there, and the pill with it).
     fileprivate var inside: Bool {
-        // A bot's chat isn't in any of these paths (Bots opens under Basecamp, in Settings or as
-        // a place of its own), and has a composer as a thread does.
-        if model.inBotChat, tab != .threads { return true }
+        // A bot's chat and New bot aren't in any of these paths (Bots opens under Basecamp, in
+        // Settings or as a place of its own), and have a foot of their own as a thread does.
+        if !model.botFoots.isEmpty, tab != .threads { return true }
         switch tab {
         case .threads: !path.isEmpty
         case .basecamp: basecampPath.contains { if case .thread = $0 { true } else { false } }

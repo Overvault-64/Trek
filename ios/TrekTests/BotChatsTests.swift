@@ -387,6 +387,10 @@ struct BotChatsTests {
         let monday = runs("mondays at 09:00", next: 6 * 24 * 60 - 30)
         #expect(!monday.hasSuffix("Mon") && monday.contains("28") && monday.contains("Dec"))
         #expect(BotLine.lives(on: "Telegram") == "On Telegram" && BotLine.lives(on: "An API") == "On an API")
+        // Beside the word "Asks", the computer's sentence doesn't say it again.
+        #expect(BotLine.asks("Asks before every edit and command.") == "before every edit and command")
+        #expect(BotLine.asks("Applies file edits automatically. Asks before running commands.") == "before running commands")
+        #expect(BotLine.asks("Works on its own. Checks with you before risky actions.") == "Works on its own. Checks with you before risky actions")
         #expect(runs("fridays at 17:00", next: 60, on: false) == "Fridays at 17:00 · not while paused")
     }
 

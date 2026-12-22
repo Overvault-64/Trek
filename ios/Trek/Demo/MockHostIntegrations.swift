@@ -269,11 +269,11 @@ enum DemoIntegrations {
     ]
 
     static let roles: [BotRole] = [
-        BotRole(key: "lead", title: "Lead", blurb: "Plans the work and hands it out", name: "Lead", pal: 1,
+        BotRole(key: "lead", title: "Lead", blurb: "Plans the work and hands it out", name: "Alder", pal: 6,
                 instructions: "Keep a plan for the week and say each morning what's next."),
-        BotRole(key: "writer", title: "Writer", blurb: "Drafts posts, notes and replies", name: "Writer", pal: 2,
+        BotRole(key: "writer", title: "Writer", blurb: "Drafts posts, notes and replies", name: "Linden", pal: 2,
                 instructions: "Draft in my voice: short sentences, no jargon."),
-        BotRole(key: "study", title: "Study partner", blurb: "Quizzes you and keeps your notes", name: "Study partner", pal: 3),
+        BotRole(key: "study", title: "Study partner", blurb: "Quizzes you and keeps your notes", name: "Laurel", pal: 3),
         BotRole(key: "own", title: "Your own", blurb: "Start from nothing", name: "", pal: 4),
     ]
 
