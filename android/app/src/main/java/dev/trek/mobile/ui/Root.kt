@@ -1,20 +1,44 @@
 package dev.trek.mobile.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.LaunchedEffect
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.ThreadSections
 
-/** The app's screens. A plain stack: a phone remote doesn't need more navigation than this. */
+/**
+ * The app's screens. A plain stack over two tabs, Threads and Settings: a phone remote doesn't
+ * need more navigation than this.
+ */
 sealed interface Screen {
     data object Home : Screen
     data object Scan : Screen
     data object EnterCode : Screen
-    data object Settings : Screen
     data class Thread(val key: String) : Screen
 }
 
@@ -22,18 +46,54 @@ sealed interface Screen {
 fun TrekRoot(model: AppModel) {
     val ui by model.ui.collectAsStateWithLifecycle()
     var stack by rememberSaveable(stateSaver = ScreenStackSaver) { mutableStateOf(listOf<Screen>(Screen.Home)) }
-    fun push(s: Screen) { stack = stack + s }
+    // A second tap on the way out mustn't open the same screen twice.
+    fun push(s: Screen) { if (stack.last() != s) stack = stack + s }
     fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
     fun home() { stack = listOf(Screen.Home) }
 
-    BackHandler(enabled = stack.size > 1) { pop() }
+    var tab by rememberSaveable { mutableStateOf(Tab.Threads) }
 
-    when (val top = stack.last()) {
-        is Screen.Thread -> ThreadScreen(model, top.key, onBack = ::pop)
-        Screen.Home -> if (ui.loaded && ui.hosts.isEmpty()) {
+    // Screens slide, and Android's predictive back drags the screen under into view while the
+    // finger moves: let go past the line and the top one goes, or back out and it stays.
+    val screens = remember { SeekableTransitionState(stack.last()) }
+    LaunchedEffect(stack.last()) { screens.animateTo(stack.last()) }
+    PredictiveBackHandler(enabled = stack.size > 1) { events ->
+        // `enabled` lands a frame late: a second Back right after a pop finds nothing under.
+        val under = stack.getOrNull(stack.size - 2) ?: return@PredictiveBackHandler events.collect {}
+        try {
+            events.collect { screens.seekTo(it.progress, targetState = under) }
+            pop()
+        } catch (e: CancellationException) {
+            // The gesture was backed out of: this coroutine is cancelled, so settle back unbound.
+            withContext(NonCancellable) { screens.animateTo(stack.last()) }
+            throw e
+        }
+    }
+    // Back from Settings goes to Threads, then leaves the app, as Android's tabbed apps do.
+    val welcome = ui.loaded && ui.hosts.isEmpty()
+    BackHandler(enabled = stack.size == 1 && tab != Tab.Threads && !welcome) { tab = Tab.Threads }
+
+    // Each screen and tab keeps its own state (folded sections, scroll) while another is up.
+    val screenStates = rememberSaveableStateHolder()
+    val tabStates = rememberSaveableStateHolder()
+
+    @Composable
+    fun ScreenBody(screen: Screen) = when (screen) {
+        is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::pop)
+        Screen.Home -> if (welcome) {
             WelcomeScreen(onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) })
         } else {
-            HomeScreen(ui, model.notices, onSettings = { push(Screen.Settings) }, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake)
+            val needsYou = remember(ui.threads) { ThreadSections.of(ui.threads).needsYou.size }
+            Box(Modifier.fillMaxSize()) {
+                tabStates.SaveableStateProvider(tab.name) {
+                    when (tab) {
+                        Tab.Threads -> HomeScreen(ui, model.notices, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake)
+                        Tab.Settings -> SettingsScreen(ui, model, onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) })
+                    }
+                }
+                BottomFade(TabBarRoom)
+                TabBar(tab, needsYou, onTab = { tab = it })
+            }
         }
         Screen.Scan -> ScanScreen(
             onLink = { model.offer(it); pop() },
@@ -41,15 +101,40 @@ fun TrekRoot(model: AppModel) {
             onType = { pop(); push(Screen.EnterCode) },
         )
         Screen.EnterCode -> EnterCodeScreen(model, onBack = ::pop)
-        Screen.Settings -> SettingsScreen(
-            ui, model,
-            onBack = ::pop,
-            onScan = { push(Screen.Scan) },
-            onType = { push(Screen.EnterCode) },
-        )
     }
-    PairingDialogs(model, ui.pairing, onPaired = ::home)
+
+    val still = reduceMotion()
+    val screenTransition = rememberTransition(screens, label = "screen")
+    screenTransition.AnimatedContent(
+        transitionSpec = {
+            val inward = depth(targetState) - depth(initialState)
+            when {
+                still || inward == 0 -> fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                // A screen opens from the right over the one it came from, as on the iPhone.
+                inward > 0 -> (slideInHorizontally(tween(320)) { it } + fadeIn(tween(200))) togetherWith
+                    (slideOutHorizontally(tween(320)) { -it / 4 } + fadeOut(tween(320)))
+                else -> (slideInHorizontally(tween(320)) { -it / 4 } + fadeIn(tween(320))) togetherWith
+                    (slideOutHorizontally(tween(320)) { it } + fadeOut(tween(240)))
+            }
+        },
+    ) { screen ->
+        // While screens slide, only the one arriving takes touches: a tap meant for the one
+        // leaving (a second tap on a row, an Allow under the finger) goes nowhere.
+        val arriving = screen == screenTransition.targetState
+        Box(Modifier.fillMaxSize().then(if (arriving) Modifier else Modifier.pointerInput(Unit) {
+            awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+        })) {
+            screenStates.SaveableStateProvider(screenKey(screen)) { ScreenBody(screen) }
+        }
+    }
+    PairingDialogs(model, ui.pairing, onPaired = { home(); tab = Tab.Threads })
 }
+
+/** A screen's name for its saved state. */
+private fun screenKey(s: Screen) = if (s is Screen.Thread) "Thread:" + s.key else s.javaClass.simpleName
+
+/** How deep a screen sits: the tabs at the bottom, everything else one step in. */
+private fun depth(s: Screen) = if (s == Screen.Home) 0 else 1
 
 private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Screen>, List<String>>(
     save = { list -> list.map { if (it is Screen.Thread) "Thread:" + it.key else it.javaClass.simpleName } },
@@ -59,7 +144,6 @@ private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scre
                 "Home" -> Screen.Home
                 "Scan" -> Screen.Scan
                 "EnterCode" -> Screen.EnterCode
-                "Settings" -> Screen.Settings
                 else -> if (it.startsWith("Thread:")) Screen.Thread(it.removePrefix("Thread:")) else null
             }
         }.ifEmpty { listOf(Screen.Home) }

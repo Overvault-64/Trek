@@ -43,13 +43,13 @@ data class ThreadSections(
 
 /** What a row says about its thread: the reason it needs you in words, or what it's doing. */
 object RowStatus {
-    /** "Approval", "Question", "Plan to review", "Failed", "Paused": null for a quiet thread. */
+    /** "Approval", "Question", "Plan", "Failed", "Paused": null for a quiet thread. */
     fun label(t: dev.trek.mobile.proto.ThreadSummary): String? {
         t.needs?.let {
             return when (it.kind) {
                 "approval" -> "Approval"
                 "question" -> "Question"
-                "plan" -> "Plan to review"
+                "plan" -> "Plan"
                 "failed" -> "Failed"
                 "limit" -> "Paused"
                 "secret" -> "Secret asked"

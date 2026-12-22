@@ -10,7 +10,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -18,9 +20,10 @@ import androidx.compose.ui.unit.sp
 import dev.trek.mobile.R
 
 /**
- * Trek's colours (docs/COLOUR.md): Night is navy, Paper is cool white. Each colour has one
- * meaning: ember is "needs you" (and Send and the actions on what needs you), blue is working,
- * red is what broke (a ring), emerald is done and unseen. There is no amber.
+ * Trek's colours, as Trek on iPhone has them (docs/COLOUR.md): Night is navy, Paper is cool white.
+ * Each colour has one meaning: ember is "needs you" (and Send and the actions on what needs you),
+ * blue is working, red is what broke (a ring), emerald is done and unseen. What's picked or on is
+ * the ink. There is no amber.
  */
 @Immutable
 data class TrekColors(
@@ -38,7 +41,7 @@ data class TrekColors(
     /** Text on an ember fill: dark in both modes (white on ember is never used). */
     val onEmber: Color,
     val working: Color,
-    /** The main button and a switch that's on (Harbour's blue in Trek's own themes). */
+    /** What's picked or switched on: the ink in Trek's own look. Never what needs you. */
     val accent: Color,
     val onAccent: Color,
     val failed: Color,
@@ -53,6 +56,14 @@ data class TrekColors(
     val additions: Color get() = done
     val deletions: Color get() = failed
 
+    /** Ember's wash behind what needs you (the Needs you block). */
+    val emberWash: Color get() = ember.copy(alpha = 0.08f)
+    /** A glass surface's fill: buttons, chips, the bar and the composer float on it. */
+    val glass: Color get() = if (dark) Color(0xFF28303F).copy(alpha = 0.96f) else raised.copy(alpha = 0.94f)
+    /** Glass for a button on a card: lets the card's colour through, as the iPhone's material does. */
+    val glassOnCard: Color get() = if (dark) text.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.65f)
+    val glassRim: Color get() = text.copy(alpha = 0.10f)
+
     /** A project's badge (desktop `trek_palette::project_rgb`). */
     fun project(hue: Int): Color {
         val h = (((hue % 360) + 360) % 360).toFloat()
@@ -61,10 +72,10 @@ data class TrekColors(
 
     companion object {
         val Night = TrekColors(
-            window = Color(0xFF0A101C), sidebar = Color(0xFF0E1524), surface = Color(0xFF131B2C),
-            raised = Color(0xFF192336), border = Color(0xFF223049), text = Color(0xFFE3E8F2),
+            window = Color(0xFF0A101C), sidebar = Color(0xFF0A101C), surface = Color(0xFF131B2C),
+            raised = Color(0xFF131B2C), border = Color(0xFF223049), text = Color(0xFFE3E8F2),
             muted = Color(0xFF8A97B0), ember = Color(0xFFFF7A3D), emberInk = Color(0xFFFF7A3D),
-            onEmber = Color(0xFF1D1A2C), working = Color(0xFF7DB3FF), accent = Color(0xFF7DB3FF),
+            onEmber = Color(0xFF1D1A2C), working = Color(0xFF7DB3FF), accent = Color(0xFFE3E8F2),
             onAccent = Color(0xFF0A101C), failed = Color(0xFFFF5A5F), done = Color(0xFF3FCF8E),
             danger = Color(0xFFD93A3F), plan = Color(0xFF8B8CFF), projectLetters = Color(0xFF0E0F14), dark = true,
         )
@@ -72,7 +83,7 @@ data class TrekColors(
             window = Color(0xFFFFFFFF), sidebar = Color(0xFFF4F6FA), surface = Color(0xFFEFF2F7),
             raised = Color(0xFFFFFFFF), border = Color(0xFFE1E6EE), text = Color(0xFF171B24),
             muted = Color(0xFF5F6880), ember = Color(0xFFEE5A24), emberInk = Color(0xFFC23F0F),
-            onEmber = Color(0xFF1F1714), working = Color(0xFF2563C9), accent = Color(0xFF2563C9),
+            onEmber = Color(0xFF1F1714), working = Color(0xFF2563C9), accent = Color(0xFF171B24),
             onAccent = Color(0xFFFFFFFF), failed = Color(0xFFCC343A), done = Color(0xFF177D4E),
             danger = Color(0xFFD93A3F), plan = Color(0xFF5B5BD6), projectLetters = Color(0xFFFFFFFF), dark = false,
         )
@@ -106,31 +117,59 @@ val Inter = FontFamily(
 val JetBrainsMono = FontFamily(
     Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
     Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
+    Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold),
 )
+
+/**
+ * Trek on iPhone's text sizes (its text styles), in Inter at 1.21 lines: the same sizes and weights
+ * on both phones. They follow the system's font size.
+ */
+object TrekType {
+    private val trim = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
+    fun inter(size: Float, weight: FontWeight = FontWeight.Normal, extraLine: Float = 0f) = TextStyle(
+        fontFamily = Inter, fontWeight = weight, fontSize = size.sp, lineHeight = (size * 1.21f + extraLine).sp,
+        lineHeightStyle = trim, platformStyle = PlatformTextStyle(includeFontPadding = false),
+    )
+    fun mono(size: Float, weight: FontWeight = FontWeight.Normal) = TextStyle(
+        fontFamily = JetBrainsMono, fontWeight = weight, fontSize = size.sp, lineHeight = (size * 1.32f).sp,
+        lineHeightStyle = trim, platformStyle = PlatformTextStyle(includeFontPadding = false),
+    )
+    val largeTitle = inter(34f, FontWeight.Bold).copy(letterSpacing = (-0.4).sp)
+    val title = inter(28f, FontWeight.SemiBold).copy(letterSpacing = (-0.5).sp)
+    val title3 = inter(20f, FontWeight.SemiBold)
+    val headline = inter(17f, FontWeight.SemiBold)
+    val body = inter(17f)
+    /** Messages and answers in the transcript. */
+    val message = inter(16f, extraLine = 3f)
+    val subheadline = inter(15f)
+    val footnote = inter(13f)
+    val caption = inter(12f)
+    val tabular = "tnum"
+}
 
 val LocalTrek = staticCompositionLocalOf { TrekColors.Night }
 
 object Trek {
     val colors: TrekColors @Composable get() = LocalTrek.current
-    val mono = TextStyle(fontFamily = JetBrainsMono, fontSize = 13.sp, lineHeight = 18.sp)
+    val mono = TrekType.mono(13f)
 }
 
-private fun typography(): Typography {
-    val base = Typography()
-    fun TextStyle.inter() = copy(fontFamily = Inter)
-    return Typography(
-        displayLarge = base.displayLarge.inter(), displayMedium = base.displayMedium.inter(), displaySmall = base.displaySmall.inter(),
-        headlineLarge = base.headlineLarge.inter().copy(fontWeight = FontWeight.Bold),
-        headlineMedium = base.headlineMedium.inter().copy(fontWeight = FontWeight.SemiBold),
-        headlineSmall = base.headlineSmall.inter().copy(fontWeight = FontWeight.SemiBold),
-        titleLarge = base.titleLarge.inter().copy(fontWeight = FontWeight.SemiBold),
-        titleMedium = base.titleMedium.inter().copy(fontWeight = FontWeight.SemiBold),
-        titleSmall = base.titleSmall.inter().copy(fontWeight = FontWeight.Medium),
-        bodyLarge = base.bodyLarge.inter(), bodyMedium = base.bodyMedium.inter(), bodySmall = base.bodySmall.inter(),
-        labelLarge = base.labelLarge.inter().copy(fontWeight = FontWeight.SemiBold),
-        labelMedium = base.labelMedium.inter(), labelSmall = base.labelSmall.inter(),
-    )
-}
+/** Material's slots, set to Trek on iPhone's sizes: whatever draws with them draws as Trek does. */
+private fun typography(): Typography = Typography(
+    displayLarge = TrekType.inter(40f, FontWeight.Bold), displayMedium = TrekType.largeTitle, displaySmall = TrekType.title,
+    headlineLarge = TrekType.largeTitle,
+    headlineMedium = TrekType.title,
+    headlineSmall = TrekType.inter(22f, FontWeight.SemiBold),
+    titleLarge = TrekType.title3,
+    titleMedium = TrekType.headline,
+    titleSmall = TrekType.inter(15f, FontWeight.SemiBold),
+    bodyLarge = TrekType.body,
+    bodyMedium = TrekType.subheadline,
+    bodySmall = TrekType.footnote,
+    labelLarge = TrekType.inter(17f, FontWeight.SemiBold),
+    labelMedium = TrekType.inter(13f, FontWeight.Medium),
+    labelSmall = TrekType.inter(11f, FontWeight.SemiBold),
+)
 
 @Composable
 fun TrekTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {

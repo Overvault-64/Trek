@@ -1,13 +1,14 @@
 package dev.trek.mobile.ui
 
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,26 +19,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,26 +40,33 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import dev.trek.mobile.R
 import dev.trek.mobile.model.CommandRisk
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.QA
 import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.theme.TrekType
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
 
 /** Who wants to do what, and the card's rules, as plain values (tested apart from Compose). */
 object ApprovalWords {
@@ -123,6 +121,7 @@ fun RequestCard(
     /** The requests on screen: when it changes, a card can have moved under the finger. */
     arm: Any? = null,
 ) {
+    val view = LocalView.current
     var busy by remember(item.id) { mutableStateOf(false) }
     // A tap meant for the card before mustn't land on this one, nor on one that moved up into its
     // place: the buttons wait a moment each time the requests on screen change.
@@ -135,9 +134,21 @@ fun RequestCard(
     val send: (AnswerResponse) -> Unit = { r ->
         if (!busy && armed) {
             busy = true
+            // Allow, approve and answer confirm; deny and send back are the softer reject.
+            val yes = when (r) {
+                is AnswerResponse.Approval -> r.decision != "deny"
+                is AnswerResponse.Plan -> r.approve
+                else -> true
+            }
+            if (yes) Haptics.confirm(view) else Haptics.reject(view)
             // Answered: the card stays busy until the computer takes it away. Refused: it can be
             // answered again.
-            answer(r) { refusal -> if (refusal != null) busy = false }
+            answer(r) { refusal ->
+                if (refusal != null) {
+                    busy = false
+                    Haptics.reject(view)
+                }
+            }
         }
     }
     when (item.kind) {
@@ -147,27 +158,43 @@ fun RequestCard(
     }
 }
 
+/**
+ * The frame every request shares, as on the iPhone: the surface with ember through it, an ember
+ * rim (stronger for an approval), a soft shadow, and the ember mark with the title on top.
+ */
 @Composable
-private fun CardChrome(icon: ImageVector, title: String, tag: String, content: @Composable ColumnScope.() -> Unit) {
+private fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val c = Trek.colors
+    val shape = RoundedCornerShape(16.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(c.raised)
-            .border(1.5.dp, c.ember.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-            .background(c.ember.copy(alpha = 0.05f))
+            .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
+            .clip(shape)
+            .background(c.surface)
+            // Only an approval carries ember through its surface, so it stays the strongest card.
+            .background(if (strong) c.ember.copy(alpha = 0.07f) else Color.Transparent)
+            .border(1.dp, c.ember.copy(alpha = if (strong) 0.6f else 0.45f), shape)
             .padding(14.dp)
             .animateContentSize()
             .testTag(tag),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(icon, null, tint = c.ember, modifier = Modifier.size(18.dp))
-            Text(title, style = MaterialTheme.typography.titleSmall, color = c.text)
+            Icon(painterResource(icon), null, tint = c.ember, modifier = Modifier.size(16.dp))
+            Text(title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
         }
         content()
     }
+}
+
+/** A small link in the card: "Show all 12 lines", "Show the whole plan". */
+@Composable
+private fun CardLink(text: String, onClick: () -> Unit) {
+    Text(
+        text, color = Trek.colors.emberInk, style = TrekType.inter(13f, FontWeight.Medium),
+        modifier = Modifier.clickable(role = Role.Button, onClick = onClick).padding(vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -184,7 +211,7 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
     val scope = rememberCoroutineScope()
     val title = item.title.orEmpty()
 
-    CardChrome(Icons.Outlined.Shield, ApprovalWords.heading(agentName, item.request_id.orEmpty(), title), "approval-card") {
+    CardChrome(R.drawable.lucide_shield_check, ApprovalWords.heading(agentName, item.request_id.orEmpty(), title), "approval-card", strong = true) {
         // The command or file in full: wrapped, monospaced. A long one folds at about seven lines.
         Box(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = 0.05f))
@@ -193,22 +220,19 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
                 .verticalScroll(rememberScrollState(), enabled = expanded)
                 .padding(10.dp),
         ) {
-            Text(detail, style = Trek.mono, color = c.text, modifier = Modifier.testTag("approval-detail"))
+            Text(detail, style = TrekType.mono(13f), color = c.text, modifier = Modifier.testTag("approval-detail"))
         }
-        if (long) {
-            Text(
-                if (expanded) "Show less" else "Show all ${ApprovalWords.estimatedLines(detail)} lines",
-                color = c.emberInk, style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.clickable { expanded = !expanded }.padding(vertical = 4.dp),
-            )
-        }
+        if (long) CardLink(if (expanded) "Show less" else "Show all ${ApprovalWords.estimatedLines(detail)} lines") { expanded = !expanded }
         warning?.let {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.Warning, null, tint = c.failed, modifier = Modifier.size(16.dp).padding(top = 2.dp))
-                Text("Looks destructive: $it. Read it all before allowing.", color = c.failed, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), modifier = Modifier.testTag("destructive"))
+                Icon(painterResource(R.drawable.lucide_triangle_alert), null, tint = c.failed, modifier = Modifier.padding(top = 1.dp).size(14.dp))
+                Text(
+                    "Looks destructive: $it. Read it all before allowing.", color = c.failed,
+                    style = TrekType.inter(13f, FontWeight.Medium), modifier = Modifier.testTag("destructive"),
+                )
             }
         }
-        ApprovalWords.everyTime(item)?.let { Text(it, color = c.muted, style = MaterialTheme.typography.bodySmall) }
+        ApprovalWords.everyTime(item)?.let { Text(it, color = c.muted, style = TrekType.footnote) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             QuietButton("Deny", { send(AnswerResponse.Approval("deny", read = false)) }, Modifier.weight(1f).testTag("deny"))
@@ -225,12 +249,18 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
             }
             if (ApprovalWords.offersSession(item, sessionAllowed)) {
                 Box {
-                    IconButton(onClick = { menu = true }, modifier = Modifier.testTag("approval-more")) {
-                        Icon(Icons.Filled.MoreHoriz, "More options", tint = c.text)
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    val source = remember { MutableInteractionSource() }
+                    Box(
+                        Modifier.size(width = 60.dp, height = 50.dp).pressable(source).glass(CircleShape, onCard = true)
+                            .clickable(source, indication = null, role = Role.Button) { menu = true }
+                            .semantics { contentDescription = "More options" }
+                            .testTag("approval-more"),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(painterResource(R.drawable.lucide_ellipsis), null, tint = c.text, modifier = Modifier.size(20.dp)) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.raised, shape = RoundedCornerShape(14.dp)) {
                         DropdownMenuItem(
-                            text = { Text("Allow for this session…") },
+                            text = { Text("Allow for this session…", style = TrekType.body, color = c.text) },
+                            leadingIcon = { Icon(painterResource(R.drawable.lucide_shield_check), null, tint = c.text, modifier = Modifier.size(18.dp)) },
                             onClick = {
                                 menu = false
                                 // It stops the agent asking for this kind of action: the owner first.
@@ -263,6 +293,7 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
 @Composable
 private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (AnswerResponse) -> Unit) {
     val c = Trek.colors
+    val view = LocalView.current
     val questions = item.questions.orEmpty()
     val picks = remember(item.id) { mutableStateMapOf<Int, Set<String>>() }
     val typed = remember(item.id) { mutableStateMapOf<Int, String>() }
@@ -272,43 +303,69 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
         val value = own.ifEmpty { chosen.joinToString(", ") }
         if (value.isEmpty()) null else QA(q.question, value)
     }
-    CardChrome(Icons.AutoMirrored.Outlined.HelpOutline, "$agentName has a question", "question-card") {
+    CardChrome(R.drawable.lucide_message_square, "$agentName has a question", "question-card") {
         questions.forEachIndexed { qi, q ->
-            Text(q.question, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), color = c.text)
-            q.options.forEach { o ->
-                val on = picks[qi]?.contains(o.label) == true
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .border(1.dp, if (on) c.accent.copy(alpha = 0.7f) else c.text.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
-                        .background(if (on) c.accent.copy(alpha = 0.08f) else c.raised)
-                        .clickable {
-                            val now = picks[qi].orEmpty()
-                            picks[qi] = if (on) now - o.label else if (q.multi) now + o.label else setOf(o.label)
-                            if (!q.multi) typed[qi] = ""
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(q.question, style = TrekType.inter(17f, FontWeight.Medium), color = c.text)
+                q.options.forEach { o ->
+                    val on = picks[qi]?.contains(o.label) == true
+                    val source = remember { MutableInteractionSource() }
+                    val shape = RoundedCornerShape(10.dp)
+                    Row(
+                        Modifier.fillMaxWidth().pressable(source).clip(shape)
+                            .background(if (on) c.accent.copy(alpha = 0.08f) else Color.Transparent)
+                            .border(1.dp, if (on) c.accent.copy(alpha = 0.7f) else c.text.copy(alpha = 0.1f), shape)
+                            .then(run {
+                                val pick = {
+                                    Haptics.tick(view)
+                                    val now = picks[qi].orEmpty()
+                                    picks[qi] = if (on) now - o.label else if (q.multi) now + o.label else setOf(o.label)
+                                    if (!q.multi) typed[qi] = ""
+                                    Unit
+                                }
+                                // Toggleable and selectable tell TalkBack whether it's picked.
+                                if (q.multi) Modifier.toggleable(on, source, null, role = Role.Checkbox) { pick() }
+                                else Modifier.selectable(on, source, null, role = Role.RadioButton) { pick() }
+                            })
+                            .padding(10.dp)
+                            .testTag("option-${o.label}"),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Choice(on, q.multi)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(o.label, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
+                            o.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = TrekType.caption, color = c.muted) }
                         }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                        .testTag("option-${o.label}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (q.multi) {
-                        Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = c.accent))
-                    } else {
-                        RadioButton(on, null, colors = RadioButtonDefaults.colors(selectedColor = c.accent))
-                    }
-                    Column(Modifier.padding(start = 6.dp)) {
-                        Text(o.label, style = MaterialTheme.typography.titleSmall, color = c.text)
-                        o.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.muted) }
                     }
                 }
+                TrekField(
+                    typed[qi].orEmpty(), { typed[qi] = it },
+                    if (q.options.isEmpty()) "Your answer" else "Or type an answer",
+                    Modifier.testTag("answer-$qi"),
+                    secret = q.secret, maxLines = if (q.secret) 1 else 4,
+                )
             }
-            OutlinedTextField(
-                typed[qi].orEmpty(), { typed[qi] = it }, Modifier.fillMaxWidth().testTag("answer-$qi"),
-                placeholder = { Text(if (q.options.isEmpty()) "Your answer" else "Or type an answer") },
-                visualTransformation = if (q.secret) PasswordVisualTransformation() else VisualTransformation.None,
-                keyboardOptions = if (q.secret) KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false) else KeyboardOptions.Default,
-            )
         }
-        EmberButton("Answer", { send(AnswerResponse.Questions(answers)) }, Modifier.fillMaxWidth().testTag("send-answer"), enabled = !busy && answers.size == questions.size && questions.isNotEmpty())
+        EmberButton(
+            "Answer", { send(AnswerResponse.Questions(answers)) }, Modifier.fillMaxWidth().testTag("send-answer"),
+            enabled = !busy && answers.size == questions.size && questions.isNotEmpty(),
+        )
+    }
+}
+
+/** A drawn radio or check, 17dp: the ink when picked, the muted ink when not. */
+@Composable
+private fun Choice(on: Boolean, multi: Boolean) {
+    val c = Trek.colors
+    val shape = if (multi) RoundedCornerShape(4.dp) else CircleShape
+    Box(
+        Modifier.size(17.dp).clip(shape)
+            .background(if (on && multi) c.accent else Color.Transparent)
+            .border(1.5.dp, if (on) c.accent else c.muted, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (on && multi) Icon(painterResource(R.drawable.lucide_check), null, tint = c.onAccent, modifier = Modifier.size(12.dp))
+        if (on && !multi) Box(Modifier.size(8.dp).clip(CircleShape).background(c.accent))
     }
 }
 
@@ -318,30 +375,25 @@ private fun PlanCard(item: Item, agentName: String, busy: Boolean, send: (Answer
     var all by rememberSaveable(item.id) { mutableStateOf(false) }
     var revising by rememberSaveable(item.id) { mutableStateOf(false) }
     var feedback by rememberSaveable(item.id) { mutableStateOf("") }
-    CardChrome(Icons.Outlined.Checklist, "$agentName's plan", "plan-card") {
+    CardChrome(R.drawable.lucide_list_checks, "$agentName's plan", "plan-card") {
         val scroll = rememberScrollState()
         val folds = all || scroll.maxValue > 0
         Box(
-            Modifier.fillMaxWidth().fadeBottom(!all && scroll.maxValue > 0)
+            Modifier.fillMaxWidth().fadeBottom(!all && scroll.maxValue > 0, fade = 42.dp)
                 .heightIn(max = if (all) 360.dp else 150.dp).verticalScroll(scroll, enabled = all),
         ) {
-            Markdown(item.markdown.orEmpty())
+            Markdown(item.markdown.orEmpty(), size = 15f)
         }
-        if (folds) {
-            Text(
-                if (all) "Show less" else "Show the whole plan", color = c.emberInk, style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.clickable { all = !all }.padding(vertical = 4.dp),
-            )
-        }
+        if (folds) CardLink(if (all) "Show less" else "Show the whole plan") { all = !all }
         if (revising) {
-            OutlinedTextField(feedback, { feedback = it }, Modifier.fillMaxWidth().testTag("plan-feedback"), placeholder = { Text("What should change?") }, maxLines = 4)
+            TrekField(feedback, { feedback = it }, "What should change?", Modifier.testTag("plan-feedback"), maxLines = 4)
         } else {
-            Text("Nothing has been changed yet.", style = MaterialTheme.typography.bodySmall, color = c.muted)
+            Text("Nothing has been changed yet.", style = TrekType.footnote, color = c.muted)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             QuietButton(if (revising) "Send back" else "Keep planning", {
                 if (revising) send(AnswerResponse.Plan(false, feedback)) else revising = true
-            }, Modifier.weight(1f).testTag("keep-planning"))
+            }, Modifier.testTag("keep-planning"))
             val guard = rememberTouchGuard()
             EmberButton(
                 "Approve and start",

@@ -1,6 +1,40 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import android.view.MotionEvent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import dev.trek.mobile.R
+import dev.trek.mobile.ui.theme.TrekType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +60,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -36,110 +71,228 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.trek.mobile.ui.theme.Trek
 
+/** Presses as Trek's do: a little smaller and dimmer while held. */
+fun Modifier.pressable(source: MutableInteractionSource, small: Boolean = false): Modifier = composed {
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) (if (small) 0.88f else 0.97f) else 1f, spring(dampingRatio = 0.85f, stiffness = 1400f), label = "press")
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+        alpha = if (pressed) (if (small) 0.85f else 0.8f) else 1f
+    }
+}
+
+/** Trek's glass: a light surface with a faint rim and a soft shadow, for what floats over content. */
+fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false): Modifier = composed {
+    val c = Trek.colors
+    if (onCard) {
+        // A button on a card: the card's colour shows through, with a light shadow.
+        this.shadow(2.dp, shape, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.10f))
+            .clip(shape).background(c.glassOnCard).border(0.5.dp, c.glassRim, shape)
+    } else {
+        this.shadow(if (c.dark) 10.dp else 8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = if (c.dark) 0.35f else 0.12f))
+            .clip(shape).background(c.glass).border(0.5.dp, c.glassRim, shape)
+    }
+}
+
+/** A capsule button about 50dp tall, as Trek on iPhone draws its large buttons. */
+@Composable
+private fun Capsule(
+    text: String, onClick: () -> Unit, modifier: Modifier, enabled: Boolean,
+    fill: Color?, ink: Color, weight: FontWeight, icon: Int? = null,
+) {
+    val source = remember { MutableInteractionSource() }
+    val shape = CircleShape
+    val base = if (fill != null) modifier.clip(shape).background(if (enabled) fill else Trek.colors.muted.copy(alpha = 0.2f)) else modifier.glass(shape, onCard = true)
+    Row(
+        base.heightIn(min = 50.dp).pressable(source)
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val color = if (enabled) ink else Trek.colors.muted
+        icon?.let {
+            Icon(painterResource(it), null, tint = color, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, style = TrekType.inter(17f, weight), color = color, maxLines = 1)
+    }
+}
+
 /** Ember: the action on what needs you, and Send. Dark text on it in both modes. */
 @Composable
-fun EmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Trek.colors.ember, contentColor = Trek.colors.onEmber),
-        shape = RoundedCornerShape(12.dp),
-    ) { Text(text, fontWeight = FontWeight.SemiBold) }
-}
+fun EmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
+    Capsule(text, onClick, modifier, enabled, Trek.colors.ember, Trek.colors.onEmber, FontWeight.SemiBold)
 
-/** The theme's main button: the accent (Harbour's blue in Trek's own themes). */
+/** The screen's main button when nothing needs the user: the ink, filled. */
 @Composable
-fun AccentButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Trek.colors.accent, contentColor = Trek.colors.onAccent),
-        shape = RoundedCornerShape(12.dp),
-    ) { Text(text, fontWeight = FontWeight.SemiBold) }
-}
+fun InkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: Int? = null) =
+    Capsule(text, onClick, modifier, enabled, Trek.colors.text, Trek.colors.window, FontWeight.SemiBold, icon)
 
-/** A plain button in the ink: never competes with what needs the user. */
+/** A glass button in the ink: never competes with what needs the user. */
 @Composable
-fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color? = null) {
-    OutlinedButton(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = color ?: Trek.colors.text),
-    ) { Text(text, fontWeight = FontWeight.Medium) }
+fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color? = null, icon: Int? = null) =
+    Capsule(text, onClick, modifier, true, null, color ?: Trek.colors.text, FontWeight.Normal, icon)
+
+/** A round glass button for a bar: back, a menu, an action. 44dp, the icon in the ink. */
+@Composable
+fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier.size(44.dp).pressable(source, small = true).glass()
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.size(22.dp)) }
 }
 
+/** A grouped card, as Settings draws its sections. */
 @Composable
 fun Card(modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(16.dp), content: @Composable ColumnScope.() -> Unit) {
+    val c = Trek.colors
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Trek.colors.raised)
-            .border(1.dp, Trek.colors.border, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (c.dark) c.surface else c.raised)
             .padding(padding),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )
 }
 
+/** A section's name over a list or a card: muted, as Trek on iPhone sets it. */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier, color: Color? = null) {
     Text(
-        text.uppercase(),
-        modifier = modifier.padding(start = 4.dp, top = 16.dp, bottom = 6.dp),
-        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.8.sp, fontWeight = FontWeight.SemiBold),
+        text,
+        modifier = modifier.padding(start = 4.dp, top = 18.dp, bottom = 6.dp),
+        style = TrekType.inter(15f, FontWeight.SemiBold),
         color = color ?: Trek.colors.muted,
     )
 }
 
-/** A project's badge: a solid tile in its colour with its two letters. */
+/** A project's badge: its colour with its two letters (Trek on iPhone's `ProjectBadge`). */
 @Composable
-fun ProjectBadge(hue: Int, monogram: String, size: Dp = 22.dp) {
+fun ProjectBadge(hue: Int, monogram: String, size: Dp = 18.dp, label: String? = null) {
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(6.dp)).background(Trek.colors.project(hue)),
+        // Read as the project's name, not its letters.
+        Modifier.then(if (label != null) Modifier.clearAndSetSemantics { contentDescription = label } else Modifier).height(size).widthIn(min = size * 1.25f).clip(RoundedCornerShape(size * 0.25f))
+            .background(Trek.colors.project(hue)).padding(horizontal = size * 0.19f),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             monogram.take(2).uppercase(),
             color = Trek.colors.projectLetters,
-            fontSize = (size.value * 0.42f).sp,
-            fontWeight = FontWeight.Bold,
+            style = TrekType.inter(size.value * 0.59f, FontWeight.Bold).copy(lineHeight = (size.value * 0.7f).sp),
+            maxLines = 1,
         )
     }
 }
 
+/** An agent's own logo, in a rounded square; an agent with none shows the person mark. */
+@Composable
+fun AgentLogo(key: String, size: Dp = 18.dp, modifier: Modifier = Modifier, label: String? = null) {
+    val res = AgentLogos.of(key)
+    if (res != null) {
+        Image(
+            painterResource(res), label,
+            modifier.size(size).clip(RoundedCornerShape(size * 0.22f)),
+        )
+    } else {
+        Icon(
+            painterResource(if (key.startsWith("direct:")) R.drawable.lucide_box else R.drawable.lucide_circle_user_round), label,
+            modifier.size(size).padding(size * 0.06f), tint = Trek.colors.muted,
+        )
+    }
+}
+
+/** Which bundled logo an agent key draws (Trek on iPhone's `AgentLogo`). */
+object AgentLogos {
+    private val aliases = mapOf(
+        "phone:chatgpt" to "openai", "gemini-cli" to "gemini", "copilot" to "github-copilot",
+        "qwen" to "qwen-code", "factory" to "droid",
+    )
+    private val known = mapOf(
+        "amp" to R.drawable.logo_amp, "anthropic" to R.drawable.logo_anthropic, "claude-code" to R.drawable.logo_claude_code,
+        "codex" to R.drawable.logo_codex, "cursor" to R.drawable.logo_cursor, "deepseek" to R.drawable.logo_deepseek,
+        "devin" to R.drawable.logo_devin, "droid" to R.drawable.logo_droid, "figma" to R.drawable.logo_figma,
+        "gemini" to R.drawable.logo_gemini, "github-copilot" to R.drawable.logo_github_copilot, "google" to R.drawable.logo_google,
+        "goose" to R.drawable.logo_goose, "grok" to R.drawable.logo_grok, "groq" to R.drawable.logo_groq,
+        "huggingface" to R.drawable.logo_huggingface, "kimi" to R.drawable.logo_kimi, "lmstudio" to R.drawable.logo_lmstudio,
+        "mistral" to R.drawable.logo_mistral, "ollama" to R.drawable.logo_ollama, "openai" to R.drawable.logo_openai,
+        "opencode" to R.drawable.logo_opencode, "openrouter" to R.drawable.logo_openrouter, "pi" to R.drawable.logo_pi,
+        "qwen-code" to R.drawable.logo_qwen_code, "xai" to R.drawable.logo_xai,
+    )
+
+    fun name(key: String): String {
+        val id = key.removePrefix("acp:").removePrefix("direct:")
+        return aliases[key] ?: aliases[id] ?: id
+    }
+
+    fun of(key: String): Int? = known[name(key)]
+}
+
 /**
- * A status mark, never colour alone: ember dot for "needs you", blue for working, a red ring for
- * failed, emerald for done and unseen. Named for screen readers.
+ * A thread's state as Trek marks it, never colour alone: an ember dot for "needs you", a blue dot
+ * that breathes while working, a red ring for what broke, an emerald dot for done and unread, a
+ * pin or a moon for quiet rows. Named for screen readers.
  */
 @Composable
 fun StatusDot(kind: StatusKind, modifier: Modifier = Modifier) {
     val c = Trek.colors
-    val m = modifier.size(10.dp).semantics { contentDescription = kind.label }
+    val m = modifier.size(8.dp).semantics { if (kind.label.isNotEmpty()) contentDescription = kind.label }
     when (kind) {
         StatusKind.NeedsYou -> Box(m.clip(CircleShape).background(c.ember))
-        StatusKind.Working -> Box(m.clip(CircleShape).background(c.working))
+        StatusKind.Working -> Breathing(c.working, m)
         StatusKind.Failed -> Box(m.border(2.dp, c.failed, CircleShape))
         StatusKind.DoneUnseen -> Box(m.clip(CircleShape).background(c.done))
-        StatusKind.Background -> Box(m.clip(CircleShape).background(c.working.copy(alpha = 0.55f)))
+        StatusKind.Background -> Box(m.clip(CircleShape).background(c.working))
+        StatusKind.Paused -> Box(m.clip(CircleShape).background(c.text))
+        StatusKind.Pinned -> Icon(painterResource(R.drawable.lucide_pin_fill), kind.label, modifier.size(11.dp), tint = c.muted.copy(alpha = 0.8f))
+        StatusKind.Snoozed -> Icon(painterResource(R.drawable.lucide_moon), kind.label, modifier.size(11.dp), tint = c.muted)
         StatusKind.Idle -> Box(m)
     }
 }
 
-enum class StatusKind(val label: String) {
-    NeedsYou("Needs you"), Working("Working"), Failed("Failed"), DoneUnseen("Done, unread"), Background("Running in the background"), Idle("")
+/** A dot that breathes, every one in step: work going on. Still when animations are off. */
+@Composable
+fun Breathing(color: Color, modifier: Modifier = Modifier) {
+    if (reduceMotion()) {
+        Box(modifier.clip(CircleShape).background(color))
+        return
+    }
+    val t = rememberInfiniteTransition(label = "breath")
+    val level by t.animateFloat(0f, 1f, infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "level")
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(Modifier.matchParentSize().graphicsLayer { scaleX = 2.2f; scaleY = 2.2f; alpha = 0.1f + 0.8f * level }.clip(CircleShape).background(color.copy(alpha = 0.18f)))
+        Box(Modifier.matchParentSize().graphicsLayer { scaleX = 0.8f + 0.2f * level; scaleY = 0.8f + 0.2f * level }.clip(CircleShape).background(color))
+    }
 }
 
+/** The user turned animations off (Settings › Accessibility › Remove animations). */
+@Composable
+fun reduceMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+}
+
+enum class StatusKind(val label: String) {
+    NeedsYou("Needs you"), Working("Working"), Failed("Failed"), DoneUnseen("Done, unread"), Background("Running in the background"),
+    Paused("Paused"), Pinned("Pinned"), Snoozed("Snoozed"), Idle("")
+}
+
+/** A computer that isn't connected, said plainly: the ink and its words, no alarm colour. */
 @Composable
 fun Banner(text: String, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Trek.colors.surface).padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Trek.colors.surface).padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = Trek.colors.text)
+        Icon(painterResource(R.drawable.lucide_wifi_off), null, tint = Trek.colors.text, modifier = Modifier.size(16.dp))
+        Text(text, style = TrekType.subheadline, color = Trek.colors.text)
     }
 }
 
@@ -162,4 +315,47 @@ fun Modifier.watchObscured(guard: TouchGuard): Modifier = pointerInteropFilter {
         guard.obscured = e.flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
     }
     false
+}
+
+/**
+ * Trek's text field: no Material outline, the words on a soft ground with the placeholder in the
+ * muted ink (the question card's "Or type an answer", the pairing form). A secret one hides what's
+ * typed and asks for a password keyboard with no suggestions.
+ */
+@Composable
+fun TrekField(
+    value: String,
+    onValue: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = TrekType.inter(15f),
+    secret: Boolean = false,
+    keyboard: KeyboardOptions = KeyboardOptions.Default,
+    maxLines: Int = 1,
+    leading: Int? = null,
+    ground: Color? = null,
+    padding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+) {
+    val c = Trek.colors
+    BasicTextField(
+        // The placeholder goes once there's text: it stays as the field's name for TalkBack.
+        value, onValue, modifier.fillMaxWidth().semantics { contentDescription = placeholder },
+        textStyle = style.copy(color = c.text),
+        cursorBrush = SolidColor(c.text),
+        singleLine = maxLines == 1, maxLines = maxLines,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = if (secret) keyboard.copy(keyboardType = KeyboardType.Password, autoCorrectEnabled = false) else keyboard,
+        decorationBox = { inner ->
+            Row(
+                Modifier.clip(RoundedCornerShape(8.dp)).background(ground ?: c.window.copy(alpha = 0.7f)).padding(padding),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                leading?.let { Icon(painterResource(it), null, tint = c.muted, modifier = Modifier.size(15.dp)) }
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty()) Text(placeholder, style = style, color = c.muted, maxLines = 1)
+                    inner()
+                }
+            }
+        },
+    )
 }

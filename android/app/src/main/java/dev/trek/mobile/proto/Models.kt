@@ -15,7 +15,10 @@ data class ProjectRef(
     val name: String = "No project",
     val hue: Int = 212,
     val monogram: String = "",
-)
+) {
+    /** No project: the computer's "none" (an empty id, or one ending in ":"). Shows nothing. */
+    val isNone: Boolean get() = id.isEmpty() || id.endsWith(":")
+}
 
 @Serializable
 data class AgentRef(val key: String = "", val name: String = "", val logo: String? = null)

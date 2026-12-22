@@ -1,7 +1,27 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.foundation.layout.BoxWithConstraints
 import android.view.WindowManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import dev.trek.mobile.R
+import dev.trek.mobile.ui.theme.TrekType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,19 +39,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -56,7 +67,6 @@ import dev.trek.mobile.ui.theme.Trek
  * A thread: its transcript, and what it asks of you pinned at the bottom (approval, question,
  * plan) until the computer says it's answered, from here or from the computer.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
@@ -67,7 +77,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
         model.openThread(key)
         model.showing(key)
         onDispose {
-            model.showing(null)
+            // A screen sliding out mustn't undo the one that came in over it.
+            model.stopShowing(key)
             model.closeThread(key)
         }
     }
@@ -103,44 +114,45 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
         if (state.store.items.isNotEmpty()) list.scrollToItem(state.store.items.size - 1)
     }
 
-    Scaffold(
-        containerColor = Trek.colors.window,
-        snackbarHost = { SnackbarHost(snack) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(row?.thread?.title?.ifEmpty { "New thread" } ?: "Thread", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                        row?.thread?.let { t ->
-                            Text(
-                                listOfNotNull(t.agent.name, t.model_label, t.project?.name?.ifEmpty { null }).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall, color = Trek.colors.muted, maxLines = 1,
-                            )
-                        }
-                    }
-                },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Trek.colors.window),
-            )
-        },
-    ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).imePadding()) {
+    val c = Trek.colors
+    val under by remember { derivedStateOf { list.canScrollBackward } }
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.window).imePadding()) {
+        // The requests may take all the room under the bar but a strip of transcript, as on the
+        // iPhone; past that they scroll.
+        val cardsMax = (maxHeight - WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - BarHeight - 64.dp)
+            .coerceAtLeast(140.dp)
+        val cardsScroll = rememberScrollState()
+        Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     state.error != null && !state.store.loaded -> Text(
-                        "Couldn't load this thread. ${state.error}", color = Trek.colors.text,
+                        "Couldn't load this thread. ${state.error}", color = c.text, style = TrekType.subheadline,
                         modifier = Modifier.align(Alignment.Center).padding(24.dp),
                     )
-                    !state.store.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Trek.colors.working)
-                    else -> LazyColumn(Modifier.fillMaxSize().testTag("transcript"), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    !state.store.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), color = c.muted, strokeWidth = 2.5.dp)
+                    else -> LazyColumn(
+                        Modifier.fillMaxSize().testTag("transcript"), state = list,
+                        contentPadding = PaddingValues(
+                            start = 20.dp, end = 20.dp, bottom = 16.dp,
+                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight + 12.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
                         items(state.store.items.filter { !it.isPendingRequest }, key = { it.id }) { TranscriptItem(it) }
                     }
                 }
             }
             if (pending.isNotEmpty()) {
                 Column(
-                    Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())
-                        .background(Trek.colors.sidebar).padding(12.dp).navigationBarsPadding(),
+                    Modifier.fillMaxWidth().heightIn(max = cardsMax)
+                        .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.06f to c.window))
+                        // The inset sits outside the scroll: a tall card scrolls above the gesture
+                        // bar, never under it.
+                        .navigationBarsPadding()
+                        // A cut edge fades while there's more that way, so it reads as "scroll".
+                        .fadeEdges(cardsScroll.canScrollBackward, cardsScroll.canScrollForward)
+                        .verticalScroll(cardsScroll)
+                        .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     for ((p, owner, who) in pending) {
@@ -155,32 +167,67 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
                         }
                     }
                 }
+            } else {
+                Spacer(Modifier.navigationBarsPadding())
             }
         }
+        val t = row?.thread
+        TopGround(under = under, title = null, showTitle = false, leading = {
+            GlassCircle(R.drawable.lucide_chevron_left, "Back", onBack, Modifier.testTag("back"))
+            Column(Modifier.padding(start = 4.dp, end = 64.dp)) {
+                Text(
+                    t?.title?.ifEmpty { "New thread" } ?: "Thread", style = TrekType.headline, color = c.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
+                )
+                val sub = listOfNotNull(t?.project?.takeIf { !it.isNone }?.name?.ifEmpty { null }, t?.branch, t?.model_label).joinToString(" · ")
+                if (sub.isNotEmpty()) Text(sub, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        })
+        Toasts(snack)
     }
 }
 
-/** One transcript item, plainly. */
+/** One transcript item, as Trek on iPhone draws it. */
 @Composable
 fun TranscriptItem(item: Item) {
     val c = Trek.colors
     when (item.kind) {
-        "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        "user" -> Row(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalArrangement = Arrangement.End) {
+            val shape = RoundedCornerShape(18.dp)
             Text(
-                item.text.orEmpty(), color = c.text, style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(c.surface).padding(horizontal = 14.dp, vertical = 10.dp),
+                item.text.orEmpty(), color = c.text, style = TrekType.inter(16f, extraLine = 2f),
+                modifier = Modifier.clip(shape).background(c.surface).border(0.5.dp, c.border, shape).padding(horizontal = 15.dp, vertical = 11.dp),
             )
         }
         "assistant" -> Markdown(item.text.orEmpty())
-        "tool" -> Text(
-            listOfNotNull(item.title, item.detail?.ifEmpty { null }).joinToString(" "),
-            style = Trek.mono, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis,
-        )
-        "approval", "question", "plan" -> Text(requestLine(item), style = MaterialTheme.typography.bodyMedium, color = c.muted)
-        "notice", "limit", "handoff" -> Text(item.text ?: "${item.from} → ${item.to}", style = MaterialTheme.typography.bodySmall, color = c.muted)
-        "error" -> Text(item.text.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = c.failed)
+        "tool" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Icon(painterResource(R.drawable.lucide_square_terminal), null, tint = c.muted, modifier = Modifier.size(14.dp))
+            Text(
+                listOfNotNull(item.title, item.detail?.ifEmpty { null }).joinToString(" "),
+                style = TrekType.mono(13f), color = c.text.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        "approval", "question", "plan" -> Line(R.drawable.lucide_shield_check, requestLine(item), c.muted)
+        "notice", "handoff" -> Line(R.drawable.lucide_info, item.text ?: "${item.from} → ${item.to}", c.muted)
+        "limit" -> Line(R.drawable.lucide_clock, item.text.orEmpty(), c.text)
+        "error" -> Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.failed.copy(alpha = 0.08f)).padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(painterResource(R.drawable.lucide_triangle_alert), null, tint = c.failed, modifier = Modifier.padding(top = 2.dp).size(15.dp))
+            Text(item.text.orEmpty(), style = TrekType.subheadline, color = c.failed)
+        }
         "turn_end", "reasoning", "changes", "card", "thread_link" -> Unit
-        else -> Text("Update Trek on this phone to see this", style = MaterialTheme.typography.bodySmall, color = c.muted)
+        else -> Line(R.drawable.lucide_info, "Update Trek on this phone to see this", c.muted)
+    }
+}
+
+/** A quiet line in the transcript: a mark and words. */
+@Composable
+private fun Line(icon: Int, text: String, color: androidx.compose.ui.graphics.Color) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(painterResource(icon), null, tint = color, modifier = Modifier.padding(top = 2.dp).size(15.dp))
+        Text(text, style = TrekType.subheadline, color = color)
     }
 }
 
@@ -202,3 +249,20 @@ internal fun requestLine(item: Item): String = when (item.kind) {
         else -> "resolved"
     }
 }
+
+/** Fades the content's top and bottom edges out, each only while it's on. */
+private fun Modifier.fadeEdges(top: Boolean, bottom: Boolean, fade: Dp = 24.dp): Modifier =
+    if (!top && !bottom) this else this
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val h = fade.toPx().coerceAtMost(size.height / 2)
+            if (top) drawRect(
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = 0f, endY = h),
+                blendMode = BlendMode.DstIn,
+            )
+            if (bottom) drawRect(
+                Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - h, endY = size.height),
+                blendMode = BlendMode.DstIn,
+            )
+        }

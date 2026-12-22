@@ -62,7 +62,7 @@ class ThreadListTest {
         val a = t("a", run = "needs-you", needs = Needs("approval", "Run `cargo test -p auth`")).thread
         assertEquals("Approval", RowStatus.label(a))
         assertEquals("Run `cargo test -p auth`", RowStatus.reason(a))
-        assertEquals("Plan to review", RowStatus.label(t("p", needs = Needs("plan", "")).thread))
+        assertEquals("Plan", RowStatus.label(t("p", needs = Needs("plan", "")).thread))
         assertEquals("Question", RowStatus.label(t("q", needs = Needs("question", "Scope?")).thread))
         assertEquals("Failed", RowStatus.label(t("f", run = "failed").thread))
         assertEquals("Working", RowStatus.label(t("w", run = "working").thread))
@@ -124,7 +124,7 @@ class ThreadListTest {
         assertEquals(MdBlock.Code("rust", "fn x() {}"), b[4])
         assertEquals(MdBlock.Paragraph("Done."), b[5])
         val s = MarkdownParser.inline("Run `cargo test` and **then** see [docs](https://example.com)", androidx.compose.ui.text.SpanStyle(), androidx.compose.ui.text.SpanStyle())
-        assertEquals("Run cargo test and then see docs", s.text)
+        assertEquals("Run \u202Fcargo test\u202F and then see docs", s.text)
     }
 
     private fun it(id: String, seq: Long, text: String = id) = Item(id = id, seq = seq, kind = "assistant", text = text)

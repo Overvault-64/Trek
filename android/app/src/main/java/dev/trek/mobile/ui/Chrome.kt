@@ -1,0 +1,239 @@
+package dev.trek.mobile.ui
+
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.trek.mobile.R
+import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.theme.TrekType
+
+/** The height of a bar's row of buttons, under the status bar. */
+val BarHeight = 54.dp
+
+/** How far the floating tab bar reaches up from the bottom edge, past the navigation bar. */
+val TabBarRoom = 62.dp + 12.dp
+
+/**
+ * The ground behind a screen's top bar: clear while the content sits below it; solid, with a
+ * short fade under it, once the content scrolls beneath; and the small title once the large one
+ * has gone (Trek on iPhone's ScreenChrome).
+ */
+@Composable
+fun BoxScope.TopGround(
+    under: Boolean,
+    title: String?,
+    showTitle: Boolean,
+    leading: @Composable RowScope.() -> Unit = {},
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    val c = Trek.colors
+    val ground by animateFloatAsState(if (under) 1f else 0f, tween(180), label = "ground")
+    Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = ground }.background(c.window)) {
+            Spacer(Modifier.statusBarsPadding().height(BarHeight))
+        }
+        Box(
+            Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = ground }
+                .background(Brush.verticalGradient(listOf(c.window, c.window.copy(alpha = 0f)))),
+        )
+    }
+    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().height(BarHeight)) {
+        Row(
+            Modifier.align(Alignment.CenterStart).padding(start = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = leading,
+        )
+        if (title != null) {
+            AnimatedVisibility(showTitle, Modifier.align(Alignment.Center).padding(horizontal = 110.dp), enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+                Text(
+                    title, style = TrekType.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
+                )
+            }
+        }
+        Row(
+            Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing,
+        )
+    }
+}
+
+/** A screen's large title, as the first thing in its list. */
+@Composable
+fun LargeTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text, style = TrekType.largeTitle, color = Trek.colors.text,
+        modifier = modifier.padding(start = 20.dp, end = 16.dp, bottom = 6.dp).semantics { heading() },
+    )
+}
+
+/** Rows fade out above the floating tab bar rather than run under it. */
+@Composable
+fun BoxScope.BottomFade(height: Dp) {
+    val c = Trek.colors
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Box(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(nav + height + 32.dp)
+            .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.35f to c.window.copy(alpha = 0.75f), 0.6f to c.window, 1f to c.window)),
+    )
+}
+
+enum class Tab(val label: String, val icon: Int) {
+    Threads("Threads", R.drawable.lucide_messages_square),
+    Settings("Settings", R.drawable.lucide_settings),
+}
+
+/**
+ * The floating glass tab bar of Trek on iPhone: every tab in the ink, the chosen one on a soft
+ * pill, and a red count on Threads for what waits on the user.
+ */
+@Composable
+fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
+    val c = Trek.colors
+    val view = LocalView.current
+    Row(
+        Modifier.align(Alignment.BottomCenter)
+            .padding(WindowInsets.navigationBars.asPaddingValues())
+            .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+            .height(62.dp)
+            .glass(CircleShape).padding(6.dp)
+            .testTag("tab-bar"),
+    ) {
+        Tab.entries.forEach { t ->
+            val source = remember { MutableInteractionSource() }
+            val chosen = t == tab
+            Box(
+                // Each tab hugs its item, as on the iPhone; the bar wraps them, centred.
+                Modifier.width(96.dp).fillMaxHeight().clip(CircleShape)
+                    .background(if (chosen) (if (c.dark) c.window.copy(alpha = 0.85f) else c.text.copy(alpha = 0.08f)) else Color.Transparent)
+                    .pressable(source, small = true)
+                    .clickable(source, indication = null, role = Role.Tab) {
+                        if (!chosen) Haptics.tick(view)
+                        onTab(t)
+                    }
+                    .semantics {
+                        selected = chosen
+                        contentDescription = if (t == Tab.Threads && needsYou > 0) "${t.label}, $needsYou need you" else t.label
+                    }
+                    .testTag("tab-${t.name}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box {
+                        Icon(painterResource(t.icon), null, tint = c.text, modifier = Modifier.size(26.dp))
+                        if (t == Tab.Threads && needsYou > 0) {
+                            Text(
+                                if (needsYou > 99) "99+" else "$needsYou",
+                                style = TrekType.inter(12f, FontWeight.SemiBold), color = Color.White,
+                                textAlign = TextAlign.Center,
+                                // The tab's own description says the count: the badge isn't read twice.
+                                modifier = Modifier.clearAndSetSemantics {}.align(Alignment.TopEnd).offset(x = 10.dp, y = (-5).dp)
+                                    .clip(CircleShape).background(Badge).widthIn(min = 17.dp).padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(t.label, style = TrekType.inter(10f, FontWeight.Medium), color = c.text, modifier = Modifier.clearAndSetSemantics {})
+                }
+            }
+        }
+    }
+}
+
+/** The system's badge red, as on the iPhone's tab bar. */
+private val Badge = Color(0xFFFF3B30)
+
+/**
+ * Trek's toast: glass, near the top, an icon in the done or failed colour and a line or two of
+ * words. Every notice in this app says something went wrong, so it carries the failed mark.
+ */
+@Composable
+fun BoxScope.Toasts(host: SnackbarHostState) {
+    SnackbarHost(
+        host,
+        Modifier.align(Alignment.TopCenter).padding(WindowInsets.statusBars.asPaddingValues()).padding(top = 4.dp, start = 24.dp, end = 24.dp),
+    ) { data ->
+        Row(
+            Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 11.dp).testTag("toast"),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(painterResource(R.drawable.lucide_circle_alert), null, tint = Trek.colors.failed, modifier = Modifier.size(18.dp))
+            Text(data.visuals.message, style = TrekType.inter(15f, FontWeight.Medium), color = Trek.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/**
+ * The few haptics Trek on iPhone plays, in Android's own: a tick for a choice, a confirm for an
+ * answer that went, a reject for one that didn't. Android leaves them out when the user turned
+ * touch feedback off.
+ */
+object Haptics {
+    fun tick(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    fun confirm(view: View) {
+        view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
+    }
+
+    fun reject(view: View) {
+        view.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
+    }
+}

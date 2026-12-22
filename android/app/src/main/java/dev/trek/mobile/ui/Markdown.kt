@@ -11,12 +11,39 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import dev.trek.mobile.R
+import dev.trek.mobile.ui.theme.TrekType
+import kotlinx.coroutines.delay
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -103,7 +130,15 @@ object MarkdownParser {
             val c = text[i]
             if (c == '`') {
                 val end = text.indexOf('`', i + 1)
-                if (end > i) { withStyle(code) { append(text.substring(i + 1, end)) }; i = end + 1; continue }
+                if (end > i) {
+                    // Tagged, so the reader can draw its chip behind it.
+                    // A narrow no-break space at each end gives the chip room inside the run, so
+                    // it never covers the spaces beside it.
+                    pushStringAnnotation(CODE_TAG, "")
+                    withStyle(code) { append(CHIP_ROOM + text.substring(i + 1, end) + CHIP_ROOM) }
+                    pop()
+                    i = end + 1; continue
+                }
             }
             if (text.startsWith("**", i)) {
                 val end = text.indexOf("**", i + 2)
@@ -134,32 +169,114 @@ object MarkdownParser {
     }
 }
 
+/**
+ * The agent's words as Trek on iPhone sets them: plain on the ground, Inter at 16 with room
+ * between lines, code in JetBrains Mono on a soft chip, links in ember ink, code blocks in a
+ * rimmed box with their language and a Copy button.
+ */
 @Composable
-fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.colors.text) {
+fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.colors.text, size: Float = 16f) {
     val c = Trek.colors
     val blocks = remember(text) { MarkdownParser.blocks(text) }
-    val code = SpanStyle(fontFamily = JetBrainsMono, fontSize = 13.5.sp, background = c.text.copy(alpha = 0.07f))
-    val link = SpanStyle(color = c.accent)
-    val body = MaterialTheme.typography.bodyLarge.copy(color = color, lineHeight = 23.sp)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val code = SpanStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium, fontSize = (size * 0.86f).sp)
+    val link = SpanStyle(color = c.emberInk)
+    val body = TrekType.inter(size, extraLine = 3f).copy(color = color)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (b in blocks) when (b) {
-            is MdBlock.Heading -> Text(
+            is MdBlock.Heading -> CodeChipText(
                 MarkdownParser.inline(b.text, code, link),
-                style = (if (b.level <= 2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(color = color),
+                style = TrekType.inter(if (b.level <= 2) size + 4f else size + 1f, FontWeight.SemiBold).copy(color = color),
+                modifier = Modifier.semantics { heading() },
             )
-            is MdBlock.Paragraph -> Text(MarkdownParser.inline(b.text, code, link), style = body)
+            is MdBlock.Paragraph -> CodeChipText(MarkdownParser.inline(b.text, code, link), style = body)
             is MdBlock.Bullet -> Row(Modifier.padding(start = (b.depth * 14).dp)) {
                 Text(b.marker, style = body.copy(color = c.muted), modifier = Modifier.width(if (b.marker == "•") 16.dp else 24.dp))
-                Text(MarkdownParser.inline(b.text, code, link), style = body)
+                CodeChipText(MarkdownParser.inline(b.text, code, link), style = body)
             }
-            is MdBlock.Code -> Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.surface).horizontalScroll(rememberScrollState()).padding(10.dp),
-            ) { Text(b.text, style = Trek.mono.copy(color = c.text)) }
-            is MdBlock.Quote -> Row {
-                Box(Modifier.width(3.dp).background(c.border))
-                Text(MarkdownParser.inline(b.text, code, link), style = body.copy(color = c.muted), modifier = Modifier.padding(start = 10.dp))
+            is MdBlock.Code -> CodeBlock(b.lang, b.text)
+            is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
+                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(c.border))
+                CodeChipText(MarkdownParser.inline(b.text, code, link), style = body.copy(color = c.muted), modifier = Modifier.padding(start = 10.dp))
             }
-            MdBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).background(c.border).padding(top = 1.dp))
+            MdBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(c.border))
+        }
+    }
+}
+
+/** The tag on inline code runs: [CodeChipText] draws a chip behind each. */
+const val CODE_TAG = "code"
+
+/** The room inside each end of an inline code chip: a narrow no-break space. */
+const val CHIP_ROOM = "\u202F"
+
+/**
+ * Text whose inline code sits on a chip, as on the iPhone: a rounded fill with a faint rim,
+ * a little wider than the code, drawn per line when the code wraps.
+ */
+@Composable
+fun CodeChipText(text: AnnotatedString, style: TextStyle, modifier: Modifier = Modifier) {
+    val c = Trek.colors
+    val runs = remember(text) { text.getStringAnnotations(CODE_TAG, 0, text.length).filter { it.end > it.start } }
+    if (runs.isEmpty()) {
+        Text(text, style = style, modifier = modifier)
+        return
+    }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val fill = c.text.copy(alpha = 0.06f)
+    val rim = c.text.copy(alpha = 0.14f)
+    Text(
+        text, style = style, onTextLayout = { layout = it },
+        modifier = modifier.drawBehind {
+            val l = layout ?: return@drawBehind
+            val corner = CornerRadius(5.dp.toPx())
+            val stroke = Stroke(0.75.dp.toPx())
+            for (r in runs) {
+                for (line in l.getLineForOffset(r.start)..l.getLineForOffset(r.end - 1)) {
+                    val from = maxOf(r.start, l.getLineStart(line))
+                    val to = minOf(r.end, l.getLineEnd(line, visibleEnd = true))
+                    if (to <= from) continue
+                    val left = l.getBoundingBox(from).left
+                    val right = l.getBoundingBox(to - 1).right
+                    val box = l.getBoundingBox(from)
+                    // The glyphs' own height, not the line's: the chip hugs the code.
+                    val h = (box.bottom - box.top) * 0.82f
+                    val top = box.top + (box.bottom - box.top - h) / 2f
+                    val at = Offset(left, top)
+                    val size = Size(right - left, h)
+                    drawRoundRect(fill, at, size, corner)
+                    drawRoundRect(rim, at, size, corner, style = stroke)
+                }
+            }
+        },
+    )
+}
+
+/** A code block: its language and Copy on top, the code below in mono, scrolling sideways. */
+@Composable
+private fun CodeBlock(lang: String, text: String) {
+    val c = Trek.colors
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { delay(1600); copied = false } }
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.border, shape)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 30.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(lang.ifEmpty { "code" }, style = TrekType.mono(11.5f), color = c.muted, modifier = Modifier.weight(1f))
+            Row(
+                Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { clipboard.setText(AnnotatedString(text)); copied = true }
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    painterResource(if (copied) R.drawable.lucide_check else R.drawable.lucide_copy), null,
+                    tint = if (copied) c.done else c.muted, modifier = Modifier.size(12.dp),
+                )
+                Text(if (copied) "Copied" else "Copy", style = TrekType.inter(12f, FontWeight.Medium), color = if (copied) c.done else c.muted)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.border))
+        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp)) {
+            Text(text, style = TrekType.mono(12.8f).copy(color = c.text), softWrap = false)
         }
     }
 }

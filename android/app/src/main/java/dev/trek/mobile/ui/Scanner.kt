@@ -1,5 +1,20 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import dev.trek.mobile.R
+import dev.trek.mobile.ui.theme.TrekType
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,16 +35,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,7 +81,6 @@ sealed interface Scanned {
 }
 
 /** The camera, reading QR codes until one is a pairing link. A scan only opens the confirmation. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScanScreen(onLink: (PairingLink) -> Unit, onBack: () -> Unit, onType: () -> Unit) {
     val context = LocalContext.current
@@ -86,42 +92,50 @@ fun ScanScreen(onLink: (PairingLink) -> Unit, onBack: () -> Unit, onType: () -> 
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it; asked = true }
     LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
 
-    Scaffold(
-        containerColor = Color.Black,
-        topBar = {
-            TopAppBar(
-                title = { Text("Scan the code") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black, titleContentColor = Color.White, navigationIconContentColor = Color.White),
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (allowed) {
+            CameraPreview(
+                onText = { text ->
+                    when (val s = Scanned.read(text)) {
+                        is Scanned.Link -> { onLink(s.link); true }
+                        is Scanned.NotForThisApp -> { hint = s.text; false }
+                    }
+                },
+                onNoCamera = { hint = "This phone's camera isn't available. Enter the address and code instead." },
             )
-        },
-    ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
-            if (allowed) {
-                CameraPreview(
-                    onText = { text ->
-                        when (val s = Scanned.read(text)) {
-                            is Scanned.Link -> { onLink(s.link); true }
-                            is Scanned.NotForThisApp -> { hint = s.text; false }
-                        }
-                    },
-                    onNoCamera = { hint = "This phone's camera isn't available. Enter the address and code instead." },
-                )
-                Box(Modifier.align(Alignment.Center).size(240.dp).border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(20.dp)))
+            Box(Modifier.align(Alignment.Center).size(244.dp).border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(28.dp)))
+        }
+        // The bar: back, and the screen's name, over the camera.
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().height(BarHeight)) {
+            Box(
+                Modifier.align(Alignment.CenterStart).padding(start = 16.dp).size(44.dp).clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f)).border(0.5.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                    .clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = "Back" }.testTag("back"),
+                contentAlignment = Alignment.Center,
+            ) { Icon(painterResource(R.drawable.lucide_chevron_left), null, tint = Color.White, modifier = Modifier.size(19.dp)) }
+            Text(
+                "Scan pairing code", style = TrekType.headline, color = Color.White,
+                modifier = Modifier.align(Alignment.Center).semantics { heading() },
+            )
+        }
+        Column(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp).fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.55f))
+                .border(0.5.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(24.dp)).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val words = when {
+                !allowed && asked -> "Trek needs the camera to read the code. Allow it in Settings, or enter the address and code."
+                !allowed -> "Allow the camera to scan."
+                else -> hint ?: "Point the camera at the QR code in Trek's Settings › Phone & Machines."
             }
-            Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.6f)).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val words = when {
-                    !allowed && asked -> "Trek needs the camera to read the code. Allow it in Settings, or enter the address and code."
-                    !allowed -> "Allow the camera to scan."
-                    else -> hint ?: "Point the camera at the QR code in Trek's Settings › Phone & Machines."
-                }
-                Text(words, color = Color.White, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                QuietButton("Enter address and code", onType, color = Color.White)
-            }
+            Text(words, color = Color.White, style = TrekType.subheadline, textAlign = TextAlign.Center)
+            Row(
+                Modifier.fillMaxWidth().height(50.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
+                    .clickable(role = Role.Button, onClick = onType).testTag("type-instead"),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) { Text("Enter address and code", style = TrekType.body, color = Color.White) }
         }
     }
 }

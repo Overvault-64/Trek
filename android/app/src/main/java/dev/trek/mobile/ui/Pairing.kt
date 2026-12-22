@@ -1,35 +1,31 @@
 package dev.trek.mobile.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,102 +34,157 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.PairingUi
 import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.theme.TrekType
 
-/** The first screen with nothing paired: how to pair, and the two ways to. */
+/** The first screen with nothing paired: what Trek is, how to pair, and the two ways to. */
 @Composable
 fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit) {
-    Scaffold(containerColor = Trek.colors.window) { pad ->
+    val c = Trek.colors
+    Box(Modifier.fillMaxSize().background(c.window)) {
+        // The trail picture across the top, fading into the ground.
+        Image(
+            painterResource(R.drawable.backdrop), null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().height(560.dp)
+                .graphicsLayer { alpha = 0.9f; compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(Brush.verticalGradient(0f to Color.Black, 0.55f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                },
+        )
         Column(
-            Modifier.fillMaxSize().padding(pad).padding(24.dp).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().padding(bottom = 40.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
-            Spacer(Modifier.height(48.dp))
-            Icon(painterResource(R.drawable.trek_mark), contentDescription = null, tint = androidx.compose.ui.graphics.Color.Unspecified, modifier = Modifier.size(88.dp))
-            Spacer(Modifier.height(24.dp))
-            Text("Trek on your phone", style = MaterialTheme.typography.headlineMedium, color = Trek.colors.text)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Your agents keep running on your computer. Pair this phone to see what needs you, answer it, and keep threads going.",
-                style = MaterialTheme.typography.bodyLarge, color = Trek.colors.muted, textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(24.dp))
-            Card {
-                Text("On your computer", style = MaterialTheme.typography.titleSmall, color = Trek.colors.text)
+            Column(
+                Modifier.padding(top = 70.dp, start = 24.dp, end = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(140.dp).background(
+                            Brush.radialGradient(listOf(Color(0xFFFF7A3D).copy(alpha = 0.5f), Color(0xFFFF7A3D).copy(alpha = 0f))),
+                        ),
+                    )
+                    Image(painterResource(R.drawable.trek_mark), null, Modifier.size(72.dp))
+                }
+                Text("Trek", style = TrekType.inter(40f, FontWeight.Bold).copy(letterSpacing = (-0.8).sp), color = c.text, modifier = Modifier.semantics { heading() })
                 Text(
-                    "Open Trek, then Settings › Phone & Machines › Show pairing code, and choose Trek on iPhone: the same code pairs this app. Scan it here, with Scan the code, not with the phone's camera app.",
-                    style = MaterialTheme.typography.bodyMedium, color = Trek.colors.muted,
+                    "Every agent. One trail.\nKeep your agents moving from anywhere.",
+                    style = TrekType.body, color = c.muted, textAlign = TextAlign.Center,
                 )
             }
-            Spacer(Modifier.height(24.dp))
-            AccentButton("Scan the code", onScan, Modifier.fillMaxWidth().testTag("scan"))
-            Spacer(Modifier.height(10.dp))
-            QuietButton("Enter address and code", onType, Modifier.fillMaxWidth().testTag("type-code"))
-            Spacer(Modifier.height(48.dp))
+            Column(
+                Modifier.padding(horizontal = 24.dp).fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Step(1, "Open Trek on your computer", "Settings › Phone & Machines › Show pairing code")
+                Step(2, "Scan the code here, in Trek", "Not with the camera app. Same Wi-Fi, or anywhere over Tailscale")
+                Step(3, "Approve, steer and start work", "Agents keep running on your computer")
+            }
+            Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                InkButton("Scan pairing code", onScan, Modifier.fillMaxWidth().testTag("scan"), icon = R.drawable.lucide_scan_qr_code)
+                QuietButton("Enter address and code", onType, Modifier.fillMaxWidth().testTag("type-code"))
+            }
+        }
+    }
+}
+
+/** One numbered step on the welcome card. */
+@Composable
+private fun Step(n: Int, title: String, detail: String) {
+    val c = Trek.colors
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(24.dp).clip(CircleShape).background(c.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            Text("$n", style = TrekType.inter(13f, FontWeight.Bold).copy(fontFeatureSettings = TrekType.tabular), color = c.accent)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
+            Text(detail, style = TrekType.footnote, color = c.muted)
         }
     }
 }
 
 /** Typed pairing: the address, the code and the short fingerprint, as the computer shows them. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EnterCodeScreen(model: AppModel, onBack: () -> Unit) {
+    val c = Trek.colors
     var address by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var fingerprint by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    Scaffold(
-        containerColor = Trek.colors.window,
-        topBar = {
-            TopAppBar(
-                title = { Text("Enter address and code") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Trek.colors.window),
-            )
-        },
-    ) { pad ->
+    val scroll = rememberScrollState()
+    Box(Modifier.fillMaxSize().background(c.sidebar).imePadding()) {
         Column(
-            Modifier.fillMaxSize().padding(pad).imePadding().padding(horizontal = 20.dp).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().verticalScroll(scroll).systemBarsPadding().padding(top = BarHeight + 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            LargeTitle("Pair by address")
             Text(
                 "Type what your computer shows beside the QR code.",
-                style = MaterialTheme.typography.bodyMedium, color = Trek.colors.muted,
+                style = TrekType.subheadline, color = c.muted, modifier = Modifier.padding(horizontal = 20.dp),
             )
-            OutlinedTextField(
-                address, { address = it; error = null }, Modifier.fillMaxWidth().testTag("address"),
-                label = { Text("Address") }, placeholder = { Text("192.168.1.20:7420") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            val mono = TrekType.mono(17f)
+            Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.raised)) {
+                val pad = PaddingValues(horizontal = 16.dp, vertical = 15.dp)
+                TrekField(
+                    address, { address = it; error = null }, "Address, e.g. 192.168.1.20:7420", Modifier.testTag("address"),
+                    style = TrekType.body, leading = R.drawable.lucide_laptop, ground = Color.Transparent, padding = pad,
+                    keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                )
+                HorizontalDivider(Modifier.padding(start = 39.dp), thickness = 0.5.dp, color = c.border)
+                TrekField(
+                    code, { code = it; error = null }, "Pairing code, e.g. K7Q2-9XMV", Modifier.testTag("code"),
+                    style = if (code.isEmpty()) TrekType.body else mono, leading = R.drawable.lucide_qr_code, ground = Color.Transparent, padding = pad,
+                    keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii),
+                )
+                HorizontalDivider(Modifier.padding(start = 39.dp), thickness = 0.5.dp, color = c.border)
+                TrekField(
+                    fingerprint, { fingerprint = it; error = null }, "Fingerprint", Modifier.testTag("fingerprint"),
+                    style = if (fingerprint.isEmpty()) TrekType.body else mono, leading = R.drawable.lucide_lock, ground = Color.Transparent, padding = pad,
+                    keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii),
+                )
+            }
+            Text(
+                "Leave the fingerprint empty only for a computer that doesn't encrypt its connection.",
+                style = TrekType.footnote, color = c.muted, modifier = Modifier.padding(horizontal = 20.dp),
             )
-            OutlinedTextField(
-                code, { code = it; error = null }, Modifier.fillMaxWidth().testTag("code"),
-                label = { Text("Pairing code") }, placeholder = { Text("K7Q2-9XMV") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii),
-            )
-            OutlinedTextField(
-                fingerprint, { fingerprint = it; error = null }, Modifier.fillMaxWidth().testTag("fingerprint"),
-                label = { Text("Fingerprint") }, placeholder = { Text("ABCD-1234-EF56-7890") }, singleLine = true,
-                textStyle = Trek.mono,
-                supportingText = { Text("Leave it empty only for a computer that doesn't encrypt its connection.") },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii),
-            )
-            error?.let { Text(it, color = Trek.colors.failed, style = MaterialTheme.typography.bodyMedium) }
-            AccentButton("Continue", {
+            error?.let {
+                Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(painterResource(R.drawable.lucide_circle_alert), null, tint = c.failed, modifier = Modifier.padding(top = 1.dp).size(14.dp))
+                    Text(it, color = c.failed, style = TrekType.footnote, modifier = Modifier.testTag("pair-error"))
+                }
+            }
+            InkButton("Continue", {
                 error = model.offerTyped(address, code, fingerprint)
-            }, Modifier.fillMaxWidth().testTag("continue"))
+            }, Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("continue"))
         }
+        TopGround(under = scroll.value > 0, title = "Pair by address", showTitle = scroll.value > 120, leading = {
+            GlassCircle(R.drawable.lucide_chevron_left, "Back", onBack, Modifier.testTag("back"))
+        })
     }
 }
 
@@ -149,7 +200,7 @@ fun PairingDialogs(model: AppModel, pairing: PairingUi?, onPaired: () -> Unit) {
         is PairingUi.Confirm -> if (pairing.encrypted) {
             AlertDialog(
                 onDismissRequest = model::cancelPairing,
-                icon = { Icon(Icons.Filled.Lock, null) },
+                icon = { Icon(painterResource(R.drawable.lucide_lock), null, Modifier.size(22.dp)) },
                 title = { Text("Pair with ${pairing.link.name ?: "this computer"}?") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -175,7 +226,7 @@ fun PairingDialogs(model: AppModel, pairing: PairingUi?, onPaired: () -> Unit) {
         } else {
             AlertDialog(
                 onDismissRequest = model::cancelPairing,
-                icon = { Icon(Icons.Filled.LockOpen, null) },
+                icon = { Icon(painterResource(R.drawable.lucide_lock_open), null, Modifier.size(22.dp), tint = Trek.colors.failed) },
                 title = { Text("Unencrypted connection") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

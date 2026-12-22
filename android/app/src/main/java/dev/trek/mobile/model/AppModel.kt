@@ -147,6 +147,11 @@ class AppModel(
         key?.let(::noteSeen)
     }
 
+    /** A thread's screen went: forget it, unless another thread's screen has come since. */
+    fun stopShowing(key: String) {
+        if (showing == key) showing(null)
+    }
+
     /** The app came to the front or went away. */
     fun active(front: Boolean) {
         active = front

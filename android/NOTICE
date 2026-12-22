@@ -1,0 +1,15 @@
+Trek for Android
+================
+
+The app in this folder is part of Trek and under the same licence (../LICENSE). It bundles:
+
+* Lucide icons (Lucide Icons and Contributors), ISC, some derived from Feather (Cole Bemis), MIT,
+  converted to Android vector drawables: app/src/main/res/drawable/lucide_*.xml. Both licence
+  texts are in LICENSE-Lucide.txt.
+* Inter (The Inter Project Authors) and JetBrains Mono (The JetBrains Mono Project Authors),
+  SIL Open Font License 1.1: app/src/main/res/font. The licence texts are OFL-Inter.txt and
+  OFL-JetBrainsMono.txt.
+* Agent and provider logos, app/src/main/res/drawable*-nodpi/logo_*: trademarks of their
+  respective owners, included only to identify which agent or provider a thread uses, as
+  ../NOTICE says of the same logos elsewhere in the repository.
+* Trek's own mark and the welcome backdrop, as the iPhone app has them.
