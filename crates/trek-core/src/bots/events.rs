@@ -1390,6 +1390,11 @@ mod tests {
 
     #[test]
     fn naming_someone_else_doesnt_pass_over_what_came_meanwhile() {
+        let named = |people, about| Watch {
+            on: true,
+            mailbox: Some("gmail".into()),
+            ..named(people, about)
+        };
         let w = named("alder.example", "");
         assert!(named("alder.example, tern.example", "rent").renamed(&w, On::Email));
         assert!(!named("", "").renamed(&w, On::Email));
