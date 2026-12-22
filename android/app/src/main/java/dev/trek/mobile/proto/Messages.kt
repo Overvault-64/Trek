@@ -258,9 +258,9 @@ sealed interface ServerMessage {
         inline fun <reified T> read(): T = try {
             wireJson.decodeFromJsonElement(raw)
         } catch (e: kotlinx.serialization.SerializationException) {
-            throw dev.trek.mobile.net.RequestFailed("The computer answered in a way this app can't read. Update Trek on both.")
+            throw dev.trek.mobile.net.RequestFailed("The computer answered in a way this app can't read. Update Trek on both.", dev.trek.mobile.net.RequestFailed.UNREADABLE)
         } catch (e: IllegalArgumentException) {
-            throw dev.trek.mobile.net.RequestFailed("The computer answered in a way this app can't read. Update Trek on both.")
+            throw dev.trek.mobile.net.RequestFailed("The computer answered in a way this app can't read. Update Trek on both.", dev.trek.mobile.net.RequestFailed.UNREADABLE)
         }
     }
 
