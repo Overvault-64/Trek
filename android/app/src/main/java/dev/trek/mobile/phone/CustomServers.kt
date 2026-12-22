@@ -5,7 +5,6 @@ import dev.trek.mobile.proto.ModelOption
 import dev.trek.mobile.proto.wireJson
 import java.io.IOException
 import java.net.ConnectException
-import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
@@ -214,7 +213,7 @@ sealed interface CustomServerCheck {
                 e is UnknownHostException ->
                     if (local) "No device called $host was found. Are both on the same Wi-Fi, or both on Tailscale? Its number (like 192.168.1.20) works too."
                     else "There's no server called $host. Check the spelling, and that this ${ThisDevice.NOUN} is online."
-                e is NoRouteToHostException || "ENETUNREACH" in e.message.orEmpty() || "EHOSTUNREACH" in e.message.orEmpty() ->
+                e.noRoute ->
                     if (local) "This ${ThisDevice.NOUN} couldn't get to $place. Check that it's on the same Wi-Fi, or on Tailscale."
                     else "This ${ThisDevice.NOUN} is offline."
                 e is SocketTimeoutException || e.message == "timeout" ->

@@ -179,6 +179,9 @@ class PhoneTools(http: OkHttpClient, private val dns: Dns = Dns.SYSTEM, private 
                 return '%' in h || h == "::1" || h == "::" || listOf("fe80", "fc", "fd", "::ffff:").any(h::startsWith)
             }
             val parts = h.split('.')
+            // A number written another way (`127.1`, `010.0.0.1`): some systems read it as an address of this network.
+            val number = parts.all { p -> p.isNotEmpty() && (p.all(Char::isDigit) || p.startsWith("0x")) }
+            if (number && (parts.size != 4 || parts.any { it.length > 1 && it.startsWith("0") })) return true
             val v4 = parts.mapNotNull { it.toIntOrNull()?.takeIf { n -> n in 0..255 } }
             if (parts.size != 4 || v4.size != 4) return false
             return when (v4[0]) {

@@ -14,6 +14,12 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppearanceKey
+import dev.trek.mobile.model.MapPrefs
+import dev.trek.mobile.model.SharingRecipient
+import dev.trek.mobile.phone.PhoneModels
+import dev.trek.mobile.phone.PhoneStore
+import dev.trek.mobile.phone.SealedBox
+import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.store.PairingStore
 import dev.trek.mobile.store.Sealer
 import dev.trek.mobile.ui.Places
@@ -110,6 +116,13 @@ class ScreenShots(private val name: String, private val mode: String) {
             computer("computer-rules-end", place(Places.RULES, DemoHost.ID)),
             Triple("feedback-form", Tab.Settings, listOf(place(Places.FEEDBACK))),
             Triple("feedback-report", Tab.Settings, listOf(place(Places.FEEDBACK))),
+            phone("phone-models"), phone("phone-models-end"),
+            phone("phone-providers", place(Places.PROVIDERS)),
+            phone("phone-provider", place(Places.PROVIDERS), place(Places.PROVIDER, "anthropic")),
+            phone("phone-server", place(Places.SERVER)),
+            phone("phone-chatgpt", place(Places.CHATGPT)),
+            Triple("sharing", Tab.Threads, thread("t-wrap")),
+            Triple("sharing-phone", Tab.Threads, emptyList()),
             Triple("look-console", Tab.Threads, emptyList()),
             Triple("look-journal", Tab.Threads, thread("t-markdown")),
             Triple("look-alpenglow", Tab.Threads, emptyList()),
@@ -120,6 +133,8 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple(name, Tab.Settings, listOf(place(Places.CONNECTIONS)) + pages)
         private fun computer(name: String, vararg pages: Screen.Place) =
             Triple(name, Tab.Settings, listOf(place(Places.COMPUTER, DemoHost.ID)) + pages)
+        private fun phone(name: String, vararg pages: Screen.Place) =
+            Triple(name, Tab.Settings, listOf(place(Places.PHONE_MODELS)) + pages)
         private fun appearance(name: String) = Triple(name, Tab.Settings, listOf(place(Places.APPEARANCE)))
         private val addBot get() = place(Places.ADD_BOT, DemoHost.ID)
         private fun bot(id: String) = place(Places.BOT, DemoHost.ID, id)
@@ -134,6 +149,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             "appearance-end" to { onNodeWithTag("form-list").performScrollToKey("motion-top") },
             "appearance-own" to { onNodeWithTag("form-list").performScrollToKey("own-top") },
             "study-start-end" to { end() },
+            "phone-models-end" to { end() },
             "computer-2" to { onNodeWithTag("form-list").performScrollToKey("interruptions-top") },
             "computer-end" to { end() },
             "computer-rules-end" to { end() },
@@ -181,10 +197,19 @@ class ScreenShots(private val name: String, private val mode: String) {
 
     @After fun stop() = scope.cancel()
 
-    private fun demo() = AppModel(
-        PairingStore(File(Files.createTempDirectory("trek").toFile(), "p.bin"), Plain),
-        OkHttpClient(), scope, "shots", { "Phone" },
-    ).also { it.startDemo() }
+    private fun demo(): AppModel {
+        val dir = Files.createTempDirectory("trek").toFile()
+        val http = OkHttpClient()
+        val phone = if (!name.startsWith("phone-")) null
+        else PhoneModels(MapPrefs(), SealedBox(File(dir, "phone.bin"), Plain), http, scope, PhoneStore(File(dir, "PhoneThreads")))
+        return AppModel(PairingStore(File(dir, "p.bin"), Plain), http, scope, "shots", { "Phone" }, phone = phone).also { it.startDemo() }
+    }
+
+    /** Who a sheet asks about, for the pictures of it: the demo itself is never asked. */
+    private val asked = mapOf(
+        "sharing" to (SharingRecipient.of("claude-code", "Claude Code") to DemoHost.NAME),
+        "sharing-phone" to (SharingRecipient.onPhone("direct:anthropic", "Anthropic API", null) to ThisDevice.NAME),
+    )
 
     @Test fun screen() {
         val (_, tab, start) = screens.first { it.first == name }
@@ -196,6 +221,7 @@ class ScreenShots(private val name: String, private val mode: String) {
         // The demo answers after a moment, as a computer would; then the screen asks for its own.
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
         settle(8)
+        asked[name]?.let { (who, machine) -> model.sharing.ask(who, machine) {}; settle(4) }
         acts[name]?.let { act -> compose.act(); settle(4) }
         // The whole screen, so a dialog over the app is in it too.
         captureScreenRoboImage("build/outputs/roborazzi/$name-$mode.png")

@@ -110,10 +110,15 @@ private object StayPut : Interceptor {
     private val KEEPS = listOf(307, 308)
 }
 
+/** There's no way there from here: no network, or none that reaches it. OkHttp keeps the system's words in the cause. */
+internal val IOException.noRoute: Boolean
+    get() = generateSequence<Throwable>(this) { it.cause }.take(8).any { e ->
+        e is NoRouteToHostException || e.message.orEmpty().let { "ENETUNREACH" in it || "EHOSTUNREACH" in it }
+    }
+
 /** Why the network didn't do it. */
-internal fun IOException.words(): String = when (this) {
+internal fun IOException.words(): String = if (noRoute) "This phone couldn't get there." else when (this) {
     is UnknownHostException -> "A server with that name couldn't be found. Is this phone online?"
-    is NoRouteToHostException -> "This phone couldn't get there."
     is ConnectException -> "Could not connect to the server."
     is SocketTimeoutException -> "The request timed out."
     is SSLException -> "A secure connection to the server couldn't be made."

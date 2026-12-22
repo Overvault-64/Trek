@@ -296,7 +296,7 @@ private fun ModelSheet(thread: ThreadSummary, agents: List<AgentOption>, onDismi
                     )
                     val models = agent?.models.orEmpty()
                     if (models.size > 12) SearchField(query, "Search ${models.size} models") { query = it }
-                    val listed = models.filter { query.isBlank() || it.label.contains(query, true) || it.id.contains(query, true) }
+                    val listed = matching(models, query)
                     if (models.isEmpty()) Text("No models on offer.", style = TrekType.subheadline, color = c.muted, modifier = Modifier.padding(12.dp))
                     for (m in listed) {
                         val on = m.id == thread.model && agent?.key == thread.agent.key
@@ -337,6 +337,12 @@ private fun ModelSheet(thread: ThreadSummary, agents: List<AgentOption>, onDismi
             }
         }
     }
+}
+
+/** The models whose name or id has every word of [query], in any order. */
+internal fun matching(models: List<ModelOption>, query: String): List<ModelOption> {
+    val words = query.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return models.filter { m -> words.all { "${m.label} ${m.id}".contains(it, ignoreCase = true) } }
 }
 
 /** One segment per effort, lowest first, each with a small meter. */
