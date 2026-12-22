@@ -232,8 +232,9 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
             val activity = context.activity()
             if (deleted || (activity?.isChangingConfigurations == true && !draft.isLong)) return@onDispose
             // Android may take the screen away behind another app and bring it back: the note isn't left then.
-            val returns = isOpen() || (lifecycle.currentState == Lifecycle.State.DESTROYED && activity?.isFinishing != true)
-            if (made && loaded && field.text.isBlank()) { if (!returns) notes.delete(hostId, noteId) }
+            val returns = activity?.isFinishing != true && (isOpen() || lifecycle.currentState == Lifecycle.State.DESTROYED)
+            // A photo on its way is something to keep: its line goes in when the note is opened again.
+            if (made && loaded && field.text.isBlank()) { if (!returns && photoKey !in notes.photos.value) notes.delete(hostId, noteId) }
             // Saved by the app, after a save still out or once the computer is back.
             else if (loaded && theirs == null && field.text != saved) notes.leave(hostId, noteId, field.text)
         }
