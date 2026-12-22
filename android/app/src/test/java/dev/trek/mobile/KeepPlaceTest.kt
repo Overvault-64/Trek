@@ -85,6 +85,21 @@ class KeepPlaceTest {
         assertEquals(before.getValue("r33"), places().getValue("r33"))
     }
 
+    @Test fun aJumpWhileTheOldRowsAreAwayIsWhereTheReaderIs() {
+        start()
+        scroll(30)
+        compose.runOnIdle { shown = false }
+        compose.waitForIdle()
+        val old = rows
+        // Back before its rows are: others stand there, and the reader jumps among them.
+        compose.runOnIdle { rows = (1..60).map { "x$it" } }
+        compose.runOnIdle { shown = true }
+        scroll(12)
+        val before = places()
+        compose.runOnIdle { rows = old + rows }
+        assertEquals(before, places())
+    }
+
     @Test fun atTheTopItStaysAtTheTop() {
         start()
         compose.waitForIdle()

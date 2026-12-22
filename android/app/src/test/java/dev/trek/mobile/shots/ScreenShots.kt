@@ -19,6 +19,7 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.trek.mobile.demo.DemoCards
 import dev.trek.mobile.demo.DemoHost
+import dev.trek.mobile.demo.DemoStage
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppearanceKey
 import dev.trek.mobile.store.PairingStore
@@ -77,11 +78,13 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("notes", Tab.Notes, emptyList()),
             Triple("settings", Tab.Settings, emptyList()),
             Triple("search", Tab.Search, emptyList()),
+            Triple("search-two-machines", Tab.Search, emptyList()),
             Triple("search-hits", Tab.Search, emptyList()),
             Triple("search-scrolled", Tab.Search, emptyList()),
             Triple("search-sub-agent", Tab.Search, emptyList()),
             Triple("search-none", Tab.Search, emptyList()),
             Triple("newthread", Tab.Threads, listOf(Screen.NewThread)),
+            Triple("newthread-two-machines", Tab.Threads, listOf(Screen.NewThread)),
             Triple("newthread-model", Tab.Threads, listOf(Screen.NewThread)),
             Triple("newthread-access", Tab.Threads, listOf(Screen.NewThread)),
             Triple("newthread-project-menu", Tab.Threads, listOf(Screen.NewThread)),
@@ -215,7 +218,7 @@ class ScreenShots(private val name: String, private val mode: String) {
     private fun demo() = AppModel(
         PairingStore(File(Files.createTempDirectory("trek").toFile(), "p.bin"), Plain),
         OkHttpClient(), scope, "shots", { "Phone" },
-    ).also { it.startDemo() }
+    ).also { it.startDemo(if (name.endsWith("-no-threads")) DemoStage.EMPTY else DemoStage.BUSY, second = name.endsWith("-two-machines")) }
 
     @Test fun screen() {
         val (_, tab, start) = screens.first { it.first == name }
@@ -226,7 +229,7 @@ class ScreenShots(private val name: String, private val mode: String) {
         if (mode == "dark") RuntimeEnvironment.setQualifiers("+night")
         compose.setContent { TrekTheme(model.looks) { TrekRoot(model, startTab = tab, start = start) } }
         // The demo answers after a moment, as a computer would; then the screen asks for its own.
-        compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
+        compose.waitUntil(10_000) { model.ui.value.run { hosts.all { h -> h.connected && (name.endsWith("-no-threads") || threads.any { it.hostId == h.hostId }) } } }
         settle(8)
         acts[name]?.let { act -> compose.act(); settle(4) }
         // The whole screen, so a dialog over the app is in it too.
