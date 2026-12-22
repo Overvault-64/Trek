@@ -273,6 +273,60 @@ fn why(earlier: Consent) -> &'static str {
     }
 }
 
+/// The card's parts in order, each a label and what it says. Whoever answered an earlier list
+/// has what was added first, on a line of its own: it's why they're asked again, and in a small
+/// window the rest is a scroll away.
+fn parts(earlier: Consent) -> Vec<(&'static str, &'static str)> {
+    let new_here = earlier == Consent::Unasked;
+    let mut parts = vec![
+        ("Shared", SHARED),
+        (
+            "And usage totals",
+            if new_here { TOTALS } else { TOTALS_BEFORE },
+        ),
+        ("Never shared", NEVER),
+    ];
+    if !new_here {
+        parts.insert(0, ("New in usage totals", ADDED));
+    }
+    parts
+}
+
+/// How tall the fade at the list's lower edge is, and how near its end it starts to go.
+const FADE: f32 = 48.;
+const FADE_ENDS: f32 = 24.;
+
+/// Over the whole list, inside what scrolls: a fade into `bg` along the lower edge of what's in
+/// sight while there's more below, as the tabs fade where they're cut off. Nothing when it all
+/// fits. Measured as it's drawn, so it keeps up with the scroll and the window's size.
+fn more_below(bg: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |list, _, window, _| {
+            let seen = window.content_mask().bounds;
+            let below = (list.bottom() - seen.bottom()).as_f32();
+            if below < 1. {
+                return;
+            }
+            let height = px(FADE).min(seen.size.height);
+            let edge = Bounds::new(
+                point(seen.left(), seen.bottom() - height),
+                size(seen.size.width, height),
+            );
+            window.paint_quad(fill(
+                edge,
+                linear_gradient(
+                    180.,
+                    linear_color_stop(bg.opacity(0.), 0.),
+                    linear_color_stop(bg.opacity((below / FADE_ENDS).min(1.)), 1.),
+                ),
+            ));
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// The card, for whoever this is.
 pub fn open_card(window: &mut Window, cx: &mut App) {
     let earlier = trek_telemetry::consent().unwrap_or_default();
@@ -285,7 +339,6 @@ pub fn open_card(window: &mut Window, cx: &mut App) {
 pub fn open_card_for(earlier: Consent, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let muted = cx.theme().muted_foreground;
-        let new_here = earlier == Consent::Unasked;
         let line = |label: &'static str, text: &'static str| {
             v_flex()
                 .gap(px(2.))
@@ -320,6 +373,7 @@ pub fn open_card_for(earlier: Consent, window: &mut Window, cx: &mut App) {
                 v_flex()
                     .id("consent-card")
                     .test_support()
+                    .relative()
                     .gap(px(14.))
                     .child(
                         v_flex()
@@ -338,14 +392,7 @@ pub fn open_card_for(earlier: Consent, window: &mut Window, cx: &mut App) {
                                     .child(why(earlier)),
                             ),
                     )
-                    .child(line("Shared", SHARED))
-                    .child(line(
-                        "And usage totals",
-                        if new_here { TOTALS } else { TOTALS_BEFORE },
-                    ))
-                    // What was added has a line of its own for whoever answered without it.
-                    .children((!new_here).then(|| line("New in usage totals", ADDED)))
-                    .child(line("Never shared", NEVER))
+                    .children(parts(earlier).into_iter().map(|(l, t)| line(l, t)))
                     .child(
                         h_flex().child(
                             Button::new("consent-details")
@@ -357,7 +404,9 @@ pub fn open_card_for(earlier: Consent, window: &mut Window, cx: &mut App) {
                                 .label("Privacy: every event and what it carries")
                                 .on_click(|_, _, cx| cx.open_url(DETAILS)),
                         ),
-                    ),
+                    )
+                    // Last, so it's drawn over the rest.
+                    .child(more_below(cx.theme().background)),
             )
             // Outside what scrolls: in a small window the choice stays in sight.
             .footer(
@@ -542,6 +591,7 @@ pub fn count_tool(tool: crate::workspace::PanelTool) {
 mod tests {
     // Not `super::*`: GPUI's `test` attribute would come with it.
     use super::{NEVER, SHARED};
+    use trek_telemetry::Consent;
 
     #[test]
     fn the_card_names_what_never_leaves() {
@@ -567,6 +617,26 @@ mod tests {
             assert!(super::ADDED.contains(added) && super::TOTALS.contains(added));
             assert!(!super::TOTALS_BEFORE.contains(added), "{added}");
         }
+        // First for whoever answered before, so they see why they're asked again without
+        // scrolling; someone new has it among the totals.
+        let labels =
+            |earlier| -> Vec<&str> { super::parts(earlier).into_iter().map(|(l, _)| l).collect() };
+        for earlier in [Consent::Yes, Consent::No] {
+            assert_eq!(super::parts(earlier)[0].1, super::ADDED);
+            assert_eq!(
+                labels(earlier),
+                [
+                    "New in usage totals",
+                    "Shared",
+                    "And usage totals",
+                    "Never shared"
+                ]
+            );
+        }
+        assert_eq!(
+            labels(Consent::Unasked),
+            ["Shared", "And usage totals", "Never shared"]
+        );
         for shared in [
             "usage counts",
             "crash",
