@@ -215,7 +215,7 @@ class ThreadMedia(
         val chunk = try { ask(MediaRequest(threadId, path, maxPx = maxPx, long = long)) } catch (e: RequestFailed) { return null }
         return withContext(Dispatchers.Default) {
             val bytes = runCatching { Base64.decode(chunk.bytes_b64, Base64.DEFAULT) }.getOrNull() ?: return@withContext null
-            decode(bytes, maxPx)?.let { ShownPicture(it, chunk.cut == true) }
+            decode(bytes, maxPx, whole = long == "whole")?.let { ShownPicture(it, chunk.cut == true) }
         }?.also { cache.put(k, it) }
     }
 
@@ -230,12 +230,18 @@ class ThreadMedia(
             override fun sizeOf(key: String, value: ShownPicture) = value.image.width * value.image.height * 4
         }
 
-        /** `bytes` as a picture no more than about `maxPx` a side. */
-        private fun decode(bytes: ByteArray, maxPx: Int): ImageBitmap? {
+        /** The tallest a whole long picture is kept, as a message's pictures are. */
+        private const val TALLEST = 8192
+
+        /** `bytes` as a picture no more than about `maxPx` a side; a whole long one `maxPx` wide
+         *  and up to [TALLEST] tall, so it stays readable. */
+        private fun decode(bytes: ByteArray, maxPx: Int, whole: Boolean = false): ImageBitmap? {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val (w, h) = bounds.outWidth to bounds.outHeight
+            val long = whole && isLongPicture(w, h)
             var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
+            while (if (long) w / (sample * 2) >= maxPx || h / sample > TALLEST else maxOf(w, h) / (sample * 2) >= maxPx) sample *= 2
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
             return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
         }
@@ -253,8 +259,8 @@ class ThreadMedia(
         }
 
         /** A picture on the web, from there, scaled to fit `maxPx` a side. */
-        suspend fun web(url: String, maxPx: Int): ShownPicture? {
-            val k = "web:$url@$maxPx"
+        suspend fun web(url: String, maxPx: Int, whole: Boolean = false): ShownPicture? {
+            val k = if (whole) "web:$url@$maxPx/whole" else "web:$url@$maxPx"
             cache.get(k)?.let { return it }
             return withContext(Dispatchers.IO) {
                 runCatching {
@@ -264,7 +270,7 @@ class ThreadMedia(
                     try {
                         if (conn.responseCode !in 200..299 || conn.contentLengthLong > WEB_MOST) return@runCatching null
                         val bytes = conn.inputStream.use { readAtMost(it, WEB_MOST) } ?: return@runCatching null
-                        decode(bytes, maxPx)?.let { ShownPicture(it) }
+                        decode(bytes, maxPx, whole)?.let { ShownPicture(it) }
                     } finally {
                         conn.disconnect()
                     }
@@ -295,9 +301,12 @@ fun AnswerImages(pictures: List<MediaLink>) {
     }
     // Opened: all of each, sharp, one page each, in the viewer a message's pictures open in.
     open?.let { start ->
-        ImageViewer(pictures.size, start, onDismiss = { open = null }) { i ->
+        ImageViewer(
+            pictures.size, start, onDismiss = { open = null },
+            first = { i -> pictures[i].let { p -> media?.cached(p.web ?: p.path, THUMB_PX)?.image?.asAndroidBitmap() } },
+        ) { i ->
             val p = pictures[i]
-            val whole = if (p.web != null) ThreadMedia.web(p.web!!, VIEW_PX) else media?.image(p.path, VIEW_PX, long = "whole")
+            val whole = if (p.web != null) ThreadMedia.web(p.web!!, VIEW_PX, whole = true) else media?.image(p.path, VIEW_PX, long = "whole")
             whole?.image?.asAndroidBitmap()
         }
     }
@@ -337,7 +346,8 @@ private fun AnswerImage(picture: MediaLink, onOpen: () -> Unit) {
                 val h = with(density) { image.height.toDp() }
                 // A long one's top: as wide as it may be, never taller than that.
                 val (bw, bh) = if (long) {
-                    val bw = minOf(maxWidth, w)
+                    // A point a pixel at most, as the iPhone draws one.
+                    val bw = minOf(maxWidth, image.width.dp)
                     bw to minOf(bw, 360.dp)
                 } else {
                     val k = min(maxWidth / w, 360.dp / h)

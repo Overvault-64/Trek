@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.ui.layout.FirstBaseline
@@ -78,9 +79,11 @@ import dev.trek.mobile.ui.theme.Trek
  * and pictures.
  */
 @Composable
-fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.colors.text, size: Float = 16f) {
+fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified, size: Float = 16f) {
     val blocks = remember(text) { MarkdownParser.blocks(text) }
-    MarkdownBlocks(blocks, size, color, 10.dp, modifier)
+    // The iPhone's answers are in the system's primary colour: pure black, or pure white at night.
+    val ink = color.takeOrElse { if (Trek.colors.dark) Color.White else Color.Black }
+    MarkdownBlocks(blocks, size, ink, 10.dp, modifier)
 }
 
 /** Blocks one under the other: an answer's, a list item's or a quote's. */
