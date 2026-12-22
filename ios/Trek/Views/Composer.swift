@@ -126,25 +126,14 @@ struct Composer: View {
                         .padding(5)
                         .accessibilityLabel("Discard dictation")
                         Button {
-                            Task {
-                                let heard = await voice.finished()
-                                if !heard.isEmpty { text = heard.merged(into: text) }
-                                focused = true
-                            }
+                            keepDictation()
                         } label: {
-                            Group {
-                                if voice.settling {
-                                    ProgressView().tint(Trek.background).controlSize(.small)
-                                } else {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 15, weight: .bold))
-                                }
-                            }
-                            .foregroundStyle(Trek.background)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(Trek.foreground))
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(Trek.background)
+                                .frame(width: 34, height: 34)
+                                .background(Circle().fill(Trek.foreground))
                         }
-                        .disabled(voice.settling)
                         .buttonStyle(.pressRound)
                         .padding(5)
                         .accessibilityLabel("Keep dictation")
@@ -204,14 +193,10 @@ struct Composer: View {
         .onChange(of: echoDropped.count) { FieldEcho.clear(echoDropped.text) }
         // Listening can't carry on in the background; keep the words rather than lose them.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { voice.abandon() }
-            if phase != .active && voice.listening { keepDictation() }
+            if phase != .active && voice.listening { keepDictation(focus: false) }
         }
         // Leaving the thread stops the engine and keeps the words in the draft.
-        .onDisappear {
-            voice.abandon()
-            if voice.listening { keepDictation() }
-        }
+        .onDisappear { if voice.listening { keepDictation(focus: false) } }
     }
 
     /// Typed words plain, the interim dictation italic and muted (a TextField can't style a range,
@@ -225,11 +210,11 @@ struct Composer: View {
     }
 
     /// Fold what's been heard into the field — after whatever was typed — and stop listening.
-    /// At once: the words as they stand, for when there's no time to let the last ones settle.
-    private func keepDictation() {
+    private func keepDictation(focus: Bool = true) {
         let heard = voice.heard
         let kept = voice.keep()
         if !kept.isEmpty { text = heard.merged(into: text) }
+        if focus { focused = true }
     }
 }
 
