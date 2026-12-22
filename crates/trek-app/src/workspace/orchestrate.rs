@@ -1567,6 +1567,7 @@ impl Workspace {
             live._events = None;
             live.held.clear();
             live.queued.clear();
+            live.forget_sent();
             live.permissions.clear();
             if live.turn_started.take().is_some() {
                 live.close_turn(false);

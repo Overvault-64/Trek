@@ -9803,10 +9803,13 @@ impl Workspace {
                 let _ = tx.try_send(Command::Shutdown);
             }
             live._events = None;
+            // Nor does it say any more what it was sent and hasn't read.
+            live.forget_sent();
             live.permissions.clear();
             live.lose_background();
             live.revision += 1;
         }
+        self.keep_waiting(id);
         self.retire_ipc_session(id);
         // What it asked between turns (a plan's approval) went with it.
         if self

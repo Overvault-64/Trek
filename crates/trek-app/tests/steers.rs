@@ -1763,6 +1763,124 @@ fn a_message_that_waited_doesnt_go_to_another_agent() {
     });
 }
 
+/// The agent meets its usage limit with messages waiting, one of which it hasn't spoken of yet, and
+/// the user has the thread go on. On another account they go along with that, once. On the one it's
+/// on they wait where they are, in its process.
+#[test]
+fn what_waited_at_a_usage_limit_goes_on_with_the_thread() {
+    run(async |cx| {
+        let trek = open(cx);
+        let work = trek.update(cx, |ws, cx| ws.add_account(&common::mock(), cx));
+        let work = work.expect("an account");
+        for moves in [true, false] {
+            let texts = ["What is 2+3?", "And 2+4?"];
+            let mut claude = at_a_step(&trek, cx, &texts[..1]);
+            let id = claude.id.clone();
+            trek.send(cx, texts[1]);
+            let why = "You've hit your session limit · resets 7:40pm (America/New_York)";
+            let limit = json!({"type":"result","subtype":"success","is_error":true,"result":why,"session_id":"s"});
+            claude.says(&trek, cx, [limit]);
+            trek.read(cx, |ws, _| {
+                assert!(ws.pause(&id).is_some() && !ws.turn_running(&id));
+            });
+            claude.sent();
+            let account = moves.then(|| work.clone());
+            trek.update(cx, |ws, cx| ws.continue_on_account(&id, account, cx));
+            cx.run_until_parked();
+            if !moves {
+                let went = claude.prompts().join("\n");
+                assert!(!went.is_empty() && !texts.iter().any(|t| went.contains(t)));
+                assert_eq!(kept(&trek, cx, &id)[..2], texts);
+                continue;
+            }
+            trek.wait_done(cx, &id, RunState::Idle).await;
+            let sent = took(&trek, cx, &id);
+            // (The new session has what was said so far, before it.)
+            let note = "may not have reached you";
+            assert_eq!(sent.iter().filter(|m| m.contains(note)).count(), 1);
+            let (_, again) =
+                (sent.last().unwrap().split_once(note)).unwrap_or_else(|| panic!("{sent:?}"));
+            let at = texts.map(|t| (again.matches(t).count(), again.find(t)));
+            assert!(at[0].0 == 1 && at[1].0 == 1, "{sent:?}");
+            assert!(at[0].1 < at[1].1, "{sent:?}");
+            assert_eq!(kept(&trek, cx, &id), [""; 0]);
+        }
+    });
+}
+
+/// The agent takes no notice of a Stop, and Trek ends its process: what that was sent and hadn't
+/// read is stopped too, whether it had spoken of it or not, and isn't kept for a restart.
+#[test]
+fn what_waited_is_stopped_with_an_agent_that_takes_no_notice() {
+    run(async |cx| {
+        let project = common::new_project("project");
+        for told in [true, false] {
+            let db = common::new_project("closing").join("trek.sqlite");
+            let trek = open_again(cx, &db, &project);
+            let text = "What is 2+3?";
+            let mut claude = at_a_step(&trek, cx, &[]);
+            let id = claude.id.clone();
+            match told {
+                true => _ = claude.hears(&trek, cx, text),
+                false => _ = trek.send(cx, text),
+            }
+            assert_eq!(kept(&trek, cx, &id), [text]);
+            trek.update(cx, |ws, cx| ws.interrupt(&id, cx));
+            let grace = trek_app::workspace::STOP_GRACE + Duration::from_secs(1);
+            pass(cx, grace);
+            assert!(trek.read(cx, |ws, _| !ws.turn_running(&id)));
+            assert_eq!(kept(&trek, cx, &id), [""; 0], "told: {told}");
+            let again = reopened(cx, trek, &db, true);
+            show(&again, cx, &id);
+            again.send(cx, "Thanks.");
+            again.wait_done(cx, &id, RunState::Idle).await;
+            assert_eq!(took(&again, cx, &id), ["Thanks."], "told: {told}");
+        }
+    });
+}
+
+/// So it is with a sub-agent its parent stops.
+#[test]
+fn what_waited_is_stopped_with_a_sub_agent() {
+    run(async |cx| {
+        let trek = open(cx);
+        let parent = trek.quiet_thread(cx);
+        let task =
+            json!({"title": "Wait", "prompt": "mock:wait 600s stuck", "agent": "direct:mock"});
+        trek.update(cx, |ws, cx| ws.delegate(&parent, &task, cx))
+            .expect("a sub-agent");
+        let child = trek.read(cx, |ws, _| ws.children(&parent)[0].id.clone());
+        let tid = child.clone();
+        trek.wait(cx, "its call to run", move |ws| {
+            call(ws, &tid).is_some_and(|(status, _)| status == ToolStatus::Running)
+        })
+        .await;
+        // From here on it takes no notice of anything.
+        let (tx, _deaf) = async_channel::unbounded();
+        let _mock = trek.update(cx, |ws, _| {
+            ws.live.get_mut(&child).unwrap().commands.replace(tx)
+        });
+        let text = "What is 2+3?";
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&child, text.into(), vec![], cx);
+            ws.apply_events(&child, vec![AgentEvent::Waits(text.into())], cx);
+        });
+        assert_eq!(kept(&trek, cx, &child), [text]);
+        trek.update(cx, |ws, cx| ws.cancel_task(&parent, &child, cx))
+            .expect("stopped");
+        pass(cx, Duration::from_secs(6));
+        assert!(trek.read(cx, |ws, _| !ws.turn_running(&child)));
+        assert_eq!(kept(&trek, cx, &child), [""; 0]);
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&child, "Thanks.".into(), vec![], cx);
+        });
+        trek.wait_done(cx, &child, RunState::Idle).await;
+        let took = took(&trek, cx, &child);
+        assert!(took.last().unwrap().contains("Thanks."), "{took:?}");
+        assert!(!took.iter().any(|m| m.contains(text)), "{took:?}");
+    });
+}
+
 /// What's kept of a thread's messages goes with the thread.
 #[test]
 fn a_deleted_thread_takes_what_waited_with_it() {
