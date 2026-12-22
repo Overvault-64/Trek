@@ -638,6 +638,14 @@ impl SettingsView {
                         ),
                         cx,
                     ),
+                    Self::row(
+                        t!("settings-general-voice-send"),
+                        t!("settings-general-voice-send-note"),
+                        self.switch("voice-send", s.general.voice_send, |s, v| {
+                            s.general.voice_send = v
+                        }),
+                        cx,
+                    ),
                     self.prediction_row(cx),
                     Self::row(
                         t!("settings-general-compact"),

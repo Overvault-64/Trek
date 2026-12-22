@@ -226,6 +226,9 @@ pub struct Card {
     pub workflow: bool,
     /// Release cards: the workflow run this dispatch made, once it shows in `gh run list`.
     pub run_id: Option<u64>,
+    /// A pull request's cancelled GitHub Actions runs, by id: what "Run again" starts over.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cancelled_runs: Vec<u64>,
     /// Run cards: the workflow a `gh workflow run` dispatched (`live.yml`, a release dry run's
     /// `release.yml`), whose run the card finds (`number`) once `gh run list` has it.
     pub dispatch: String,
@@ -1408,6 +1411,34 @@ pub fn rerun_id(card: &Card) -> Option<u64> {
         Kind::Release if is_workflow(card) => card.run_id,
         _ => None,
     }
+}
+
+/// The workflow runs "Run again" starts over: those of a pull request whose checks were cancelled
+/// (`checks_cancelled`), else a failed run's or release workflow's own.
+pub fn rerun_runs(card: &Card) -> Vec<u64> {
+    if checks_cancelled(card) {
+        return card.cancelled_runs.clone();
+    }
+    rerun_id(card).into_iter().collect()
+}
+
+/// The `gh` arguments that start `run` over: a cancelled run whole, a failed one's failed jobs.
+pub fn rerun_args(card: &Card, run: u64) -> Vec<String> {
+    let mut args = vec!["run".to_string(), "rerun".into(), run.to_string()];
+    if !checks_cancelled(card) {
+        args.push("--failed".into());
+    }
+    args
+}
+
+/// A pull request's cancelled checks asked to run again: they wait for a runner, the card follows.
+pub fn rerun_queued(card: &mut Card) {
+    for c in card.checks.iter_mut().filter(|c| c.cancelled) {
+        c.cancelled = false;
+        c.state = CheckState::Queued;
+    }
+    card.cancelled_runs.clear();
+    card.step = "Running the checks again".into();
 }
 
 /// `card` re-run (`gh run rerun --failed`): its failed and skipped jobs queue again and it's
@@ -2699,10 +2730,9 @@ fn pr_from_view(card: &Card, view: PrView, run_cancelled: cancelled::RunCancelle
         .into_iter()
         .find(|u| !u.is_empty())
         .unwrap_or_default();
-    card.checks = cancelled::checks(at, &view.checks, run_cancelled)
-        .into_iter()
-        .map(|(check, _)| check)
-        .collect();
+    let read = cancelled::checks(at, &view.checks, run_cancelled);
+    card.cancelled_runs = cancelled::runs(at, &read);
+    card.checks = read.into_iter().map(|(check, _)| check).collect();
     let pending = card.checks.iter().filter(|c| c.state.pending()).count();
     let failing: Vec<String> = card
         .checks
@@ -5019,6 +5049,9 @@ fn footer(
                     .iter()
                     .filter(|c| c.state == CheckState::Pass)
                     .count();
+                if let Some(f) = actions.rerun.clone() {
+                    buttons.push(dark_button(("pr-rerun", ix), None, "Run again", f, ink, cx));
+                }
                 if let Some(f) = actions.open.clone() {
                     buttons.push(light_button(("pr-view", ix), "View on GitHub", f, ink));
                 }

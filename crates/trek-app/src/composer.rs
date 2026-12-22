@@ -2716,7 +2716,9 @@ impl Composer {
             let s = self.input.read(cx);
             (s.value().to_string(), s.cursor())
         };
-        self.voice.sends = self.editing.is_none() && self.queue_edit.is_none();
+        self.voice.sends = self.editing.is_none()
+            && self.queue_edit.is_none()
+            && self.workspace.read(cx).settings.general.voice_send;
         self.voice_step(
             voice::Event::Started {
                 live,
@@ -6681,6 +6683,7 @@ mod tests {
         );
         // A list still loading.
         assert_eq!(model_name(&[], "claude-opus-5-5-20261001"), "Opus 5.5");
+        assert_eq!(model_name(&[], "claude-haiku-5-5"), "Haiku 5.5");
         // Not Claude's: as it is.
         assert_eq!(model_name(&[], "big-pickle"), "big-pickle");
     }

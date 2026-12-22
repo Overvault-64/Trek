@@ -97,6 +97,9 @@ impl CloneForm {
     }
 }
 
+/// How many characters of the folder the form shows before it cuts the front by folders.
+const CLONE_PATH_CHARS: usize = 44;
+
 impl Render for CloneForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -131,10 +134,15 @@ impl Render for CloneForm {
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            // The folder's own name is at the end, so a long path loses its middle.
-                            .text_ellipsis_middle()
+                            // The folder's own name is at the end, so a long path loses its
+                            // front: "…/Developer/repositories". Cut by folders, as the palette's
+                            // hints are; the start-ellipsis is only for a column still narrower.
+                            .text_ellipsis_start()
                             .tip(trek_core::paths::tildify(&self.into))
-                            .child(trek_core::paths::tildify(&self.into)),
+                            .child(crate::command_palette::path_tail(
+                                &trek_core::paths::tildify(&self.into),
+                                CLONE_PATH_CHARS,
+                            )),
                     )
                     .child(
                         Button::new("choose-clone-folder")

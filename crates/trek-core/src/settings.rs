@@ -1433,6 +1433,9 @@ pub struct General {
     pub follow_up: FollowUp,
     /// Send with ⌘↩ instead of ↩.
     pub send_with_cmd_enter: bool,
+    /// Ending a dictated message with "send it" sends it (`trek_dictate::written`). Off, those
+    /// words are written into the message like any others.
+    pub voice_send: bool,
     /// Give new threads a short title with a small, fast model after the first message.
     pub auto_title: bool,
     /// The composer predicts the next message: grey text after the caret that Tab takes. Unset
@@ -1521,6 +1524,7 @@ impl Default for General {
             hand_holding: HandHolding::AutoAcceptEdits,
             follow_up: FollowUp::Steer,
             send_with_cmd_enter: false,
+            voice_send: true,
             auto_title: true,
             predict_next: None,
             predict_model: None,
@@ -3367,6 +3371,15 @@ keep_in_tray = false
         assert!(!s.tools.computer_use);
         let s: Settings = toml::from_str("[tools]\ncomputer_use = true\n").unwrap();
         assert!(s.tools.computer_use);
+    }
+
+    #[test]
+    fn spoken_sending_is_on_unless_turned_off() {
+        assert!(Settings::default().general.voice_send);
+        let s: Settings = toml::from_str("[general]\nsend_with_cmd_enter = true\n").unwrap();
+        assert!(s.general.voice_send, "a settings file from before it");
+        let s: Settings = toml::from_str("[general]\nvoice_send = false\n").unwrap();
+        assert!(!s.general.voice_send);
     }
 
     #[test]

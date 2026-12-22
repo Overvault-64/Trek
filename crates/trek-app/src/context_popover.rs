@@ -1792,7 +1792,11 @@ fn limit_row(
         })
         // Over the fill, as on the Usage card's bars.
         .when_some(row.pace.filter(|_| !expanded), |el, pace| {
-            el.child(crate::limit_bar::pace_mark(pace, cx))
+            el.child(crate::limit_bar::pace_mark(
+                format!("pace-{}", row.id),
+                pace,
+                cx,
+            ))
         });
     let id = row.id;
     v_flex()

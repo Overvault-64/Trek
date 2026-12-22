@@ -146,7 +146,7 @@ fn actions(card: &Card) -> Vec<tr::CardActionKind> {
     if pr && card.phase == Phase::Conflicted && !card.resolving {
         out.push(tr::CardActionKind::Resolve);
     }
-    if pr_card::rerun_id(card).is_some() {
+    if !pr_card::rerun_runs(card).is_empty() {
         out.push(tr::CardActionKind::Rerun);
     }
     out
