@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.proto.SubAgent
+import dev.trek.mobile.proto.SubAgentLink
 import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
@@ -74,12 +75,15 @@ fun rememberNow(): Long {
  * `WorkingFooter`): the sub-agents card, then the hiker, the model at work and what it's on.
  */
 @Composable
-fun WorkingFooter(t: ThreadSummary, working: Boolean, onOpen: ((SubAgent) -> Unit)?, onStop: ((SubAgent) -> Unit)?) {
+fun WorkingFooter(
+    t: ThreadSummary, working: Boolean, onOpen: ((SubAgent) -> Unit)?, onStop: ((SubAgent) -> Unit)?,
+    opens: (SubAgent) -> Boolean = { it.thread_id != null },
+) {
     val agents = t.sub_agents.orEmpty()
     val out = t.runningSubAgents.isNotEmpty()
     if (agents.isEmpty() && !working) return
     Column(Modifier.fillMaxWidth().testTag("working-footer"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (agents.isNotEmpty() && (working || out)) SubAgentsCard(agents, onOpen, onStop)
+        if (agents.isNotEmpty() && (working || out)) SubAgentsCard(agents, onOpen, onStop, opens)
         if (working) WorkingLine(
             t.id, t.agent.logo ?: t.agent.key, t.working_since, t.activity, t.model_label,
             running = t.runningSubAgents.size, total = agents.size,
@@ -114,7 +118,7 @@ fun WorkingLine(
             }
             if (total > 0) {
                 if (model != null) Text("·", style = style, color = c.muted.copy(alpha = 0.6f))
-                Icon(painterResource(R.drawable.lucide_users), null, tint = c.muted, modifier = Modifier.size(11.dp))
+                Icon(painterResource(R.drawable.ic_person_2_fill), null, tint = c.muted, modifier = Modifier.size(sym(10f, 1.37f)))
                 Text("$running/$total sub-agents", style = style, color = c.muted, maxLines = 1)
             }
         }
@@ -153,12 +157,16 @@ fun Modifier.shimmering(): Modifier {
 
 /**
  * At the foot of the transcript while a thread has sub-agents out: who they are, what each is on,
- * on which agent and model, and for how long. A row opens the sub-agent's thread where the computer
- * lets it, and a long press stops one still at it; the header folds the list.
+ * on which agent and model, and for how long. A row opens the sub-agent's thread, or for one of the
+ * agent's own shows what it's doing, where the computer lets it ([opens]); a long press stops one
+ * with a thread still at it; the header folds the list.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SubAgentsCard(agents: List<SubAgent>, onOpen: ((SubAgent) -> Unit)?, onStop: ((SubAgent) -> Unit)?) {
+fun SubAgentsCard(
+    agents: List<SubAgent>, onOpen: ((SubAgent) -> Unit)?, onStop: ((SubAgent) -> Unit)?,
+    opens: (SubAgent) -> Boolean = { it.thread_id != null },
+) {
     val c = Trek.colors
     var open by rememberSaveable { mutableStateOf(true) }
     val now = rememberNow()
@@ -197,8 +205,8 @@ fun SubAgentsCard(agents: List<SubAgent>, onOpen: ((SubAgent) -> Unit)?, onStop:
                 style = TrekType.footnote.copy(fontFeatureSettings = TrekType.tabular), color = c.muted,
             )
             Icon(
-                painterResource(R.drawable.lucide_chevron_down), null, tint = c.muted.copy(alpha = 0.8f),
-                modifier = Modifier.size(12.dp).rotate(turn),
+                painterResource(R.drawable.ic_chevron_down), null, tint = c.muted.copy(alpha = 0.8f),
+                modifier = Modifier.size(sym(12f)).rotate(turn),
             )
         }
         if (open) {
@@ -206,7 +214,7 @@ fun SubAgentsCard(agents: List<SubAgent>, onOpen: ((SubAgent) -> Unit)?, onStop:
             Column(Modifier.padding(vertical = 4.dp)) {
                 agents.forEachIndexed { i, s ->
                     if (i > 0) Box(Modifier.padding(start = 34.dp).fillMaxWidth().height(0.5.dp).background(c.border.copy(alpha = 0.6f)))
-                    SubAgentLine(s, now, onOpen.takeIf { s.thread_id != null }, onStop.takeIf { s.thread_id != null && (s.state == "running" || s.state == "needs_you") })
+                    SubAgentLine(s, now, onOpen.takeIf { opens(s) }, onStop.takeIf { s.thread_id != null && (s.state == "running" || s.state == "needs_you") })
                 }
             }
         }
@@ -225,14 +233,15 @@ private fun SubAgentLine(s: SubAgent, now: Long, onOpen: ((SubAgent) -> Unit)?, 
             Modifier.fillMaxWidth()
                 .then(
                     if (onOpen != null || onStop != null) Modifier.combinedClickable(
-                        role = Role.Button, onClickLabel = if (onOpen != null) "Open its thread" else null,
+                        role = Role.Button,
+                        onClickLabel = if (onOpen == null) null else if (s.thread_id != null) "Open its thread" else "Show what it's doing",
                         onLongClickLabel = if (onStop != null) "Stop sub-agent" else null,
                         onLongClick = onStop?.let { { menu = true } },
                         onClick = { onOpen?.invoke(s) },
                     ) else Modifier,
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp)
-                .testTag("subagent-${s.thread_id ?: s.title}"),
+                .testTag("subagent-${s.thread_id ?: s.call_id ?: s.title}"),
             verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(Modifier.width(12.dp).height(18.dp), contentAlignment = Alignment.Center) {
@@ -262,15 +271,15 @@ private fun SubAgentLine(s: SubAgent, now: Long, onOpen: ((SubAgent) -> Unit)?, 
             }
             Box(Modifier.height(18.dp), contentAlignment = Alignment.Center) {
                 Icon(
-                    painterResource(R.drawable.lucide_chevron_right), null,
-                    tint = c.muted.copy(alpha = if (onOpen != null) 0.7f else 0f), modifier = Modifier.size(12.dp),
+                    painterResource(R.drawable.ic_chevron_right), null,
+                    tint = c.muted.copy(alpha = if (onOpen != null) 0.7f else 0f), modifier = Modifier.size(sym(12f)),
                 )
             }
         }
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem(
                 text = { Text("Stop sub-agent", color = c.failed) },
-                leadingIcon = { Icon(painterResource(R.drawable.lucide_square_fill), null, tint = c.failed, modifier = Modifier.size(14.dp)) },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_stop_fill), null, tint = c.failed, modifier = Modifier.size(sym(15f))) },
                 onClick = { menu = false; onStop?.invoke(s) },
             )
         }
@@ -332,3 +341,6 @@ fun atWork(agents: List<SubAgent>): String {
     ).ifEmpty { listOf("all done") }
     return "${agents.size} sub-agent${if (agents.size == 1) "" else "s"}: ${parts.joinToString(", ")}"
 }
+
+/** A card row as the row its sheet starts from, before the computer answers. */
+fun SubAgent.asLink() = SubAgentLink(agent, title, null, state, thread_id, since)

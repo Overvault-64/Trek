@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -190,7 +191,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                 if (needsModel) EmberButton("Set up a model on this ${ThisDevice.NOUN}", onSetUp, Modifier.testTag("set-up-model"), icon = R.drawable.ic_key)
                 else blocker?.let {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(painterResource(if (noStudyHere) R.drawable.lucide_download else R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(14.dp))
+                        Icon(painterResource(if (noStudyHere) R.drawable.ic_arrow_down_circle else R.drawable.ic_wifi_exclamationmark), null, tint = c.caution, modifier = Modifier.size(sym(13f)))
                         Text(it, style = TrekType.footnote, color = c.caution, textAlign = TextAlign.Center, modifier = Modifier.testTag("cant-start"))
                     }
                 }
@@ -222,7 +223,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                             MenuChip(
                                 "Computer: ${host.name}", "pick-computer",
                                 label = {
-                                    Icon(painterResource(R.drawable.lucide_laptop), null, tint = c.text, modifier = Modifier.size(14.dp))
+                                    Icon(painterResource(R.drawable.ic_laptopcomputer), null, tint = c.text, modifier = Modifier.requiredSize(sym(13f, 1.45f)))
                                     ChipText(host.name)
                                 },
                             ) { close ->
@@ -236,7 +237,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                                 ChipText(study?.label ?: "Study")
                             },
                         ) { close ->
-                            MenuRow("Off", study == null, lead = { StudyLead(R.drawable.lucide_hammer) }) { studyKey = null; close() }
+                            MenuRow("Off", study == null, lead = { StudyLead(R.drawable.ic_hammer) }) { studyKey = null; close() }
                             for (k in StudyKind.entries) {
                                 MenuRow(k.label, study == k, tag = "study-${k.key}", lead = { StudyLead(R.drawable.lucide_graduation_cap) }) { studyKey = k.key; close() }
                             }
@@ -250,14 +251,14 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                                         ProjectBadge(project.hue, project.monogram.ifEmpty { project.name }, 18.dp)
                                         ChipText(project.name)
                                     } else {
-                                        Icon(painterResource(R.drawable.lucide_inbox), null, tint = c.text, modifier = Modifier.size(14.dp))
+                                        Icon(painterResource(R.drawable.ic_tray), null, tint = c.text, modifier = Modifier.size(sym(13f)))
                                         ChipText("No project")
                                     }
                                 },
                             ) { close ->
                                 for (p in projects) MenuRow(p.name, p.id == project?.id, lead = { ProjectLead(p) }) { projectId = p.id; close() }
                                 MenuRow("No project", project == null, lead = {
-                                    Icon(painterResource(R.drawable.lucide_inbox), null, tint = c.text, modifier = Modifier.size(16.dp))
+                                    Icon(painterResource(R.drawable.ic_tray), null, tint = c.text, modifier = Modifier.size(sym(15f)))
                                 }) { projectId = ""; close() }
                             }
                         }
@@ -295,7 +296,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                                 if (worktree) "Worktree: new" else "Worktree: off, works in the project's folder", "worktree",
                                 selected = worktree, onClick = { worktree = !worktree },
                             ) {
-                                Icon(painterResource(if (worktree) R.drawable.lucide_git_branch else R.drawable.lucide_laptop), null, tint = c.text, modifier = Modifier.size(14.dp))
+                                Icon(painterResource(if (worktree) R.drawable.ic_arrow_triangle_branch else R.drawable.ic_laptopcomputer), null, tint = c.text, modifier = Modifier.requiredSize(sym(13f, if (worktree) 1.2f else 1.45f)))
                                 ChipText(if (worktree) "New worktree" else "Local")
                             }
                         }
@@ -310,13 +311,13 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                         contentAlignment = Alignment.Center,
                     ) {
                         if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = c.onEmber, strokeWidth = 2.dp)
-                        else Icon(painterResource(R.drawable.lucide_arrow_up), null, tint = c.onEmber, modifier = Modifier.size(18.dp))
+                        else Icon(painterResource(R.drawable.ic_arrow_up), null, tint = c.onEmber, modifier = Modifier.size(sym(16f)))
                     }
                 }
             }
         }
         TopGround(under = false, title = if (study == null) "New thread" else "Study", showTitle = true, leading = {
-            GlassCircle(R.drawable.lucide_x, "Close", onBack, Modifier.testTag("back"))
+            GlassCircle(R.drawable.ic_xmark, "Close", onBack, Modifier.testTag("back"))
         })
         Toasts(snack)
     }
@@ -351,7 +352,7 @@ private fun MenuChip(
     Box {
         Chip(description, tag, selected, onClick = { open = true }) {
             label()
-            if (arrow) Icon(painterResource(R.drawable.lucide_chevron_down), null, tint = Trek.colors.muted, modifier = Modifier.size(12.dp))
+            if (arrow) Icon(painterResource(R.drawable.ic_chevron_down), null, tint = Trek.colors.muted, modifier = Modifier.size(sym(9f)))
         }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = Trek.colors.raised) {
             items { open = false }
@@ -366,7 +367,7 @@ private fun MenuRow(text: String, chosen: Boolean, tag: String? = null, lead: (@
         text = { Text(text, style = TrekType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = lead,
         trailingIcon = if (chosen) {
-            { Icon(painterResource(R.drawable.lucide_check), null, tint = c.text, modifier = Modifier.size(16.dp)) }
+            { Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.text, modifier = Modifier.size(sym(15f))) }
         } else null,
         onClick = onClick,
         modifier = (if (tag != null) Modifier.testTag(tag) else Modifier).semantics { selected = chosen },
