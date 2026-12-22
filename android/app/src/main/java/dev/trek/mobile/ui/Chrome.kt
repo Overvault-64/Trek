@@ -58,6 +58,8 @@ import dev.trek.mobile.model.HostThread
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -107,6 +109,8 @@ fun BoxScope.TopGround(
     ground: Color = Trek.colors.window,
     /** Once the page scrolls: a bar of its own colour closed off by a line, not a ground that fades. */
     bar: Boolean = false,
+    /** A title of the page's own between the buttons, always shown (the thread's, with its subtitle). */
+    middle: (@Composable () -> Unit)? = null,
 ) {
     val c = Trek.colors
     val shown by animateFloatAsState(if (under) 1f else 0f, tween(180), label = "ground")
@@ -120,6 +124,35 @@ fun BoxScope.TopGround(
             Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = shown }
                 .background(Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f)))),
         )
+    }
+    if (middle != null) {
+        // A title between the bar's buttons, as iOS sets an inline one: centred on the screen
+        // while it fits there, else in the room the buttons leave, cut short at its end.
+        Layout(
+            content = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = leading)
+                Box(contentAlignment = Alignment.Center) { middle() }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing)
+            },
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().height(BarHeight).padding(horizontal = 16.dp),
+        ) { parts, box ->
+            val w = box.maxWidth
+            val h = box.maxHeight
+            val loose = Constraints(maxWidth = w, maxHeight = h)
+            val lead = parts[0].measure(loose)
+            val trail = parts[2].measure(loose)
+            val gap = 10.dp.roundToPx()
+            val left = if (lead.width > 0) lead.width + gap else 0
+            val right = if (trail.width > 0) trail.width + gap else 0
+            val mid = parts[1].measure(Constraints(maxWidth = (w - left - right).coerceAtLeast(0), maxHeight = h))
+            val x = ((w - mid.width) / 2).coerceIn(left, (w - right - mid.width).coerceAtLeast(left))
+            layout(w, h) {
+                lead.place(0, (h - lead.height) / 2)
+                mid.place(x, (h - mid.height) / 2)
+                trail.place(w - trail.width, (h - trail.height) / 2)
+            }
+        }
+        return
     }
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().height(BarHeight)) {
         Row(

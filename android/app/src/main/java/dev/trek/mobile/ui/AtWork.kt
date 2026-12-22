@@ -1,0 +1,286 @@
+package dev.trek.mobile.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.trek.mobile.R
+import dev.trek.mobile.proto.AgentRef
+import dev.trek.mobile.proto.SubAgent
+import dev.trek.mobile.proto.ThreadSummary
+import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.theme.TrekType
+
+/**
+ * Under the thread's title: how full its context is and what it cost, and who's at work for it
+ * (sub-agents and background tasks). Glass capsules from the left, each opening its details;
+ * nothing when the computer hasn't said yet (the iPhone's `ThreadStatusStrip`).
+ */
+@Composable
+fun StatusStrip(
+    thread: ThreadSummary,
+    earlier: Int,
+    onCost: () -> Unit,
+    onWork: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val agents = thread.sub_agents.orEmpty()
+    val background = thread.background.orEmpty().size
+    val waiting = thread.waitsInBackground
+    val work = agents.isNotEmpty() || background > 0 || earlier > 0 || waiting
+    if (thread.context == null && thread.cost == null && !work) return
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The cost gives way first: the at-work capsule keeps its counts whole.
+        if (thread.context != null || thread.cost != null) {
+            ContextPill(thread.context, thread.cost, onCost, Modifier.weight(1f, fill = false))
+        }
+        if (work) AtWorkPill(agents, background, earlier, waiting, onWork)
+    }
+}
+
+/** The at-work capsule: one logo per agent with how many it runs, then the background tasks. */
+@Composable
+fun AtWorkPill(agents: List<SubAgent>, background: Int, earlier: Int, waiting: Boolean, onClick: () -> Unit) {
+    val c = Trek.colors
+    val style = TrekType.footnote.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = TrekType.tabular)
+    Row(
+        Modifier.height(30.dp).glass(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 11.dp).testTag("at-work-pill")
+            .clearAndSetSemantics {
+                contentDescription = atWorkSpoken(agents, background, earlier, waiting)
+                role = Role.Button
+            },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (waiting) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Breathing(c.working, Modifier.size(6.dp))
+            Text("Waiting", style = style, color = c.working)
+        }
+        for ((agent, count) in byAgent(agents)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                AgentLogo(agent.logo ?: agent.key, 15.dp)
+                Text("$count", style = style, color = c.text)
+            }
+        }
+        if (background > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Icon(painterResource(R.drawable.ic_apple_terminal), null, tint = c.muted, modifier = Modifier.size(sym(12f)))
+            Text("$background", style = style, color = c.text)
+        }
+        if (agents.isEmpty() && background == 0 && earlier > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(painterResource(R.drawable.ic_person_2), null, tint = c.muted, modifier = Modifier.size(sym(12f, 1.37f)))
+            Text("$earlier", style = style, color = c.text)
+        }
+    }
+}
+
+/** The agents at work, in order of first appearance, with how many each runs. */
+internal fun byAgent(agents: List<SubAgent>): List<Pair<AgentRef, Int>> {
+    val out = mutableListOf<Pair<AgentRef, Int>>()
+    for (s in agents) {
+        val a = s.agent ?: AgentRef()
+        val key = a.logo ?: a.key
+        val i = out.indexOfFirst { (it.first.logo ?: it.first.key) == key }
+        if (i >= 0) out[i] = out[i].first to out[i].second + 1 else out += a to 1
+    }
+    return out
+}
+
+internal fun atWorkSpoken(agents: List<SubAgent>, background: Int, earlier: Int, waiting: Boolean): String {
+    val parts = mutableListOf<String>()
+    if (waiting) parts += "Waiting on what it started"
+    if (agents.isEmpty() && background == 0 && earlier > 0) parts += "$earlier sub-agent${if (earlier == 1) "" else "s"} done"
+    if (agents.isNotEmpty()) parts += "${agents.size} sub-agent${if (agents.size == 1) "" else "s"} at work"
+    if (background > 0) parts += "$background background task${if (background == 1) "" else "s"}"
+    return parts.joinToString(", ")
+}
+
+/**
+ * Who's at work for the thread: its sub-agents (logo, title, model, state, how long), the ones
+ * done whose threads still open, then what its agent runs in the background.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AtWorkSheet(
+    thread: ThreadSummary,
+    earlier: List<ThreadSummary>,
+    opens: (SubAgent) -> Boolean,
+    onOpen: (SubAgent) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = Trek.colors
+    val now = rememberNow()
+    val agents = thread.sub_agents.orEmpty()
+    val background = thread.background.orEmpty()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+        containerColor = c.window,
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp).testTag("at-work-sheet")) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(44.dp)) {
+                Text(
+                    "At work", style = TrekType.headline, color = c.text,
+                    modifier = Modifier.align(Alignment.Center).semantics { heading() },
+                )
+                GlassCircle(R.drawable.ic_checkmark, "Done", onDismiss, Modifier.align(Alignment.CenterEnd))
+            }
+            if (agents.isNotEmpty()) GroupSection("Sub-agents") {
+                agents.forEachIndexed { i, s ->
+                    if (i > 0) Hairline(52.dp)
+                    AtWorkRow(s, now, if (opens(s)) { { onDismiss(); onOpen(s) } } else null)
+                }
+            }
+            if (earlier.isNotEmpty()) GroupSection(if (agents.isEmpty()) "Sub-agents" else "Done") {
+                earlier.forEachIndexed { i, t ->
+                    if (i > 0) Hairline(52.dp)
+                    val s = SubAgent(t.agent, t.model_label, t.title, doneState(t), thread_id = t.id)
+                    AtWorkRow(s, now) { onDismiss(); onOpen(s) }
+                }
+            }
+            if (background.isNotEmpty()) GroupSection(
+                "In the background",
+                footer = "Dev servers, watchers and other work ${thread.agent.name.ifEmpty { "the agent" }} left running. Stop them on the computer.",
+            ) {
+                background.forEachIndexed { i, title ->
+                    if (i > 0) Hairline(52.dp)
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_apple_terminal), null, tint = c.muted, modifier = Modifier.size(sym(15f)))
+                        Text(title, style = TrekType.mono(15f), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            if (agents.isEmpty() && background.isEmpty() && earlier.isEmpty()) {
+                Text("Nothing at work now.", style = TrekType.body, color = c.muted, modifier = Modifier.padding(20.dp))
+            }
+        }
+    }
+}
+
+/** A sub-agent's thread that's over, in the state its row has. */
+private fun doneState(t: ThreadSummary) = when (t.runState) {
+    dev.trek.mobile.proto.RunState.FAILED -> "failed"
+    dev.trek.mobile.proto.RunState.WORKING -> "running"
+    dev.trek.mobile.proto.RunState.NEEDS_YOU -> "needs_you"
+    else -> "done"
+}
+
+/** A sub-agent: its logo, what it's on, its model and how long it's been at it, and its state. */
+@Composable
+private fun AtWorkRow(s: SubAgent, now: Long, onOpen: (() -> Unit)?) {
+    val c = Trek.colors
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Open its thread", onClick = onOpen) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val agent = s.agent ?: AgentRef()
+        AgentLogo(agent.logo ?: agent.key, 24.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(s.title, style = TrekType.subheadline.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            val name = agent.name.ifEmpty { "Agent" }
+            val since = s.since
+            val line = listOfNotNull(
+                s.model?.let { "$name · $it" } ?: name,
+                if (since != null && (s.state == "running" || s.state == "needs_you")) duration(((now - since) / 1000).coerceAtLeast(0)) else null,
+            ).joinToString(" · ")
+            Text(line, style = TrekType.footnote.copy(fontFeatureSettings = TrekType.tabular), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        StatePill(s.state)
+        Icon(
+            painterResource(R.drawable.ic_chevron_right), null,
+            tint = c.muted.copy(alpha = if (onOpen != null) 0.7f else 0f),
+            modifier = Modifier.padding(top = 4.dp).size(sym(12f)),
+        )
+    }
+}
+
+/** A sub-agent's state in a tinted capsule, with its mark (the iPhone's `StatusPill`). */
+@Composable
+private fun StatePill(state: String) {
+    val c = Trek.colors
+    val tint = subAgentColor(state)
+    val icon = when (state) {
+        "needs_you" -> R.drawable.ic_hand_raised_fill
+        "done" -> R.drawable.ic_checkmark
+        "failed" -> R.drawable.ic_exclamationmark_triangle_fill
+        "stopped" -> R.drawable.ic_stop_fill
+        else -> null
+    }
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(tint.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (icon == null) Breathing(tint, Modifier.size(6.dp))
+        else Icon(painterResource(icon), null, tint = if (state == "needs_you") c.ember else tint, modifier = Modifier.size(sym(10f)))
+        Text(subAgentLabel(state), style = TrekType.caption.copy(fontWeight = FontWeight.SemiBold), color = tint, maxLines = 1)
+    }
+}
+
+/**
+ * Over a sub-agent's request pinned in its parent's thread: whose request it is, and the way into
+ * its thread (the computer's "Sub-agent “…” is asking" with "Open it"). The request under it is
+ * answered here, and the answer goes to the sub-agent.
+ */
+@Composable
+fun SubAgentAskLine(kid: ThreadSummary?, onOpen: (() -> Unit)?) {
+    val c = Trek.colors
+    val name = kid?.title.orEmpty()
+    val f = TrekType.footnote.copy(fontWeight = FontWeight.Medium)
+    Row(
+        Modifier.fillMaxWidth().padding(start = 6.dp, end = 2.dp).testTag("sub-agent-asks"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier.weight(1f).clearAndSetSemantics { contentDescription = if (name.isEmpty()) "A sub-agent is asking" else "Sub-agent $name is asking" },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AgentLogo(kid?.agent?.let { it.logo ?: it.key }.orEmpty(), 16.dp)
+            // A long title gives way, not the words after it: "Sub-agent “Benchmark the scr…” is asking".
+            Row(Modifier.weight(1f, fill = false)) {
+                Text(
+                    if (name.isEmpty()) "A sub-agent" else "Sub-agent “$name", style = f, color = c.muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                Text(if (name.isEmpty()) " is asking" else "” is asking", style = f, color = c.muted, maxLines = 1, softWrap = false)
+            }
+        }
+        if (onOpen != null) Box(
+            Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClickLabel = "Open the sub-agent's thread", onClick = onOpen)
+                .background(c.text.copy(alpha = 0.08f)).height(30.dp).padding(horizontal = 12.dp)
+                .semantics { contentDescription = "Open the sub-agent's thread" }.testTag("sub-agent-open"),
+            contentAlignment = Alignment.Center,
+        ) { Text("Open it", style = TrekType.footnote.copy(fontWeight = FontWeight.SemiBold), color = c.text) }
+    }
+}
