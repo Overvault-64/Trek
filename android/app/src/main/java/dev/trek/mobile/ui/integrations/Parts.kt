@@ -1,5 +1,8 @@
 package dev.trek.mobile.ui.integrations
 
+import androidx.compose.ui.platform.testTag
+import dev.trek.mobile.ui.Symbol
+import dev.trek.mobile.ui.form.SmallSpinner
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -210,12 +213,12 @@ fun RowsScope.pairAgain(takes: Boolean, scan: () -> Unit) {
 fun RowsScope.machineAsk(host: HostUi, asking: String, failure: String?, retry: () -> Unit) = row("ask") {
     val c = Trek.colors
     if (failure != null && host.connected) {
-        Icon(painterResource(R.drawable.ic_wifi_exclamationmark), null, tint = c.caution, modifier = Modifier.size(20.dp))
+        Symbol(R.drawable.ic_wifi_exclamationmark, 17f, c.caution)
         Text(failure, style = TrekType.body, color = c.muted, modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
-        GlassWord("Try again", retry)
+        GlassWord("Try again", retry, Modifier.testTag("try-again"), style = TrekType.inter(15f, FontWeight.SemiBold))
     } else {
         if (host.connected) {
-            Spinner()
+            Spinner(SmallSpinner)
             Spacer(Modifier.size(10.dp))
         }
         Text(if (host.connected) asking else host.waitingWords, style = TrekType.body, color = c.muted)

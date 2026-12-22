@@ -101,7 +101,7 @@ class DemoIntegrations(private val now: Long) {
             reply("bots", botsList())
         }
         is GetConnections, is GetConnectionCatalog, is DoConnectionAction -> connections.answer(m)
-        is IntegrationIcon -> throw RequestFailed("No icon for that", "not_found")
+        is IntegrationIcon -> m.project?.let { DemoIcons.of(it)?.let { ServerMessage.Reply("icon", null, it) } } ?: throw RequestFailed("No icon for that", "not_found")
         else -> null
     }
 

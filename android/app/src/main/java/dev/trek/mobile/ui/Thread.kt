@@ -69,7 +69,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -115,7 +114,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val ui by model.ui.collectAsStateWithLifecycle()
     val state by model.thread(key).collectAsStateWithLifecycle()
     val row = ui.threads.firstOrNull { it.key == key } ?: ui.unlisted[key]
-    val snack = remember { SnackbarHostState() }
+    val snack = remember { ToastState() }
     DisposableEffect(key) {
         model.openThread(key)
         model.showing(key)
@@ -278,8 +277,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     }
     val mode = ComposerRules.mode(working, picked, model.followUp.collectAsStateWithLifecycle().value.name)
     // `/side` and the menu open a side chat beside this thread, where its computer serves them and
-    // it isn't one itself (or a sub-agent).
-    val offersSide = side == null && serves("side_chat") && t?.parent_id == null
+    // it isn't one itself: beside a sub-agent too.
+    val offersSide = side == null && serves("side_chat")
     var sideAsk by remember(key) { mutableStateOf<String?>(null) }
     // The `/` picker: the thread's commands that match what's typed after the slash, asked for
     // afresh each time a slash starts the message (the agent's may have changed).

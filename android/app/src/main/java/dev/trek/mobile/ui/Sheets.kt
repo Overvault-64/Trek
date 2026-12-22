@@ -19,6 +19,7 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,6 +38,12 @@ import dev.trek.mobile.ui.theme.TrekType
 
 /** The iPhone's own ground for a sheet that sets none. */
 val TrekColors.sheet: Color get() = if (dark) Color(0xFF1C1C1E) else Color.White
+
+/** What's drawn is in a [FullSheet], where neither the status bar nor the tab bar is over it. */
+val LocalInSheet = staticCompositionLocalOf { false }
+
+/** Over a page's bar in a sheet: its buttons stand 16dp under the sheet's top. */
+internal val SheetBarGap = 11.dp
 
 /** Between the status bar and a sheet at its full height. */
 internal val SheetGap = 8.dp
@@ -76,7 +83,7 @@ fun SheetBar(title: String, confirm: String, enabled: Boolean, onCancel: () -> U
 
 /** A bar's button of words, in glass. */
 @Composable
-private fun BarWords(text: String, weight: FontWeight, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun BarWords(text: String, weight: FontWeight, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val c = Trek.colors
     Box(

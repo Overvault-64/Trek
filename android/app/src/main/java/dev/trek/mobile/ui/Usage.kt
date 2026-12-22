@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetState
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -155,14 +155,15 @@ private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, inView: 
     val providers = now.reply?.providers.orEmpty()
     // Nothing is asked until the computer is there to answer, and again once it's back.
     LaunchedEffect(host?.hostId, host?.connected) { if (host?.connected == true) model.usages.load(host.hostId, quiet = now.reply == null) }
-    val toasts = remember { SnackbarHostState() }
+    val toasts = remember { ToastState() }
     CollectToasts(model.notices, toasts)
     val density = LocalDensity.current
     val scroll = rememberScrollState()
     val under by remember { derivedStateOf { scroll.value > 0 } }
     val small by remember { derivedStateOf { scroll.value > with(density) { 36.dp.toPx() } } }
     val top = if (sheet) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (sheet) 24.dp else TabBarRoom + NewThreadRoom + BottomFadeLift + BottomFadeHeight
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val room = if (sheet) PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + 24.dp) else aboveBars(top + BarHeight + 4.dp, bottom + BottomFadeLift + BottomFadeHeight)
     var pulled by rememberPulled(now.loading)
     val pull = rememberPullToRefreshState()
     val asking = now.asking && providers.isNotEmpty()
@@ -176,7 +177,7 @@ private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, inView: 
             modifier = Modifier.fillMaxSize(),
         ) {
             Column(
-                Modifier.fillMaxSize().verticalScroll(scroll).padding(top = top + BarHeight + 4.dp, bottom = bottom).testTag("usage-list"),
+                Modifier.fillMaxSize().verticalScroll(scroll).padding(room).testTag("usage-list"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (!sheet) Column {
@@ -198,7 +199,7 @@ private fun UsageBody(model: AppModel, hostId: String?, sheet: Boolean, inView: 
                 }
             }
         }
-        if (providers.isEmpty()) Box(inView.fillMaxSize().padding(top = top + BarHeight, bottom = bottom, start = 32.dp, end = 32.dp), contentAlignment = Alignment.Center) {
+        if (providers.isEmpty()) Box(inView.fillMaxSize().padding(room).padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
             Nothing(host, now) { host?.let { model.usages.load(it.hostId) } }
         }
         TopGround(

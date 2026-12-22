@@ -8,6 +8,11 @@ import kotlinx.serialization.json.put
 // What the thread list and the Usage card ask a computer for (docs/MOBILE.md).
 
 /** What a computer serves beyond the first protocol, as `welcome` lists it (`features`). */
+/** Build the app and install it here (a computer whose features say `update_phone`). */
+data class UpdatePhone(val version: String?) : ClientMessage {
+    override fun encode(id: String?) = obj("update_phone", id) { version?.let { put("version", it) } }
+}
+
 object Feature {
     const val SEARCH = "search"
     const val SUB_AGENTS = "sub_agents"

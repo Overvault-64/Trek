@@ -265,6 +265,9 @@ fun TrekSwitch(on: Boolean, enabled: Boolean = true, tint: Color? = null) {
     }
 }
 
+/** The iPhone's small spinner (`controlSize(.small)`): 14 points across its spokes. */
+val SmallSpinner = 15.5.dp
+
 /** The system's spinner on the iPhone: eight spokes, turning a step at a time. Still when animations are off. */
 @Composable
 fun Spinner(size: Dp = 20.dp, color: Color? = null) {

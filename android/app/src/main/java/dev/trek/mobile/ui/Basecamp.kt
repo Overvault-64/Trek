@@ -42,12 +42,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -103,6 +103,7 @@ import dev.trek.mobile.proto.Feature
 import dev.trek.mobile.proto.ReviewRow
 import dev.trek.mobile.proto.Totals
 import dev.trek.mobile.proto.UseRow
+import dev.trek.mobile.ui.form.SmallSpinner
 import dev.trek.mobile.ui.form.Spinner
 import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.integrations.GlassWord
@@ -152,7 +153,7 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
     val small by remember { derivedStateOf { scroll.value > with(density) { 36.dp.toPx() } } }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val toasts = remember { SnackbarHostState() }
+    val toasts = remember { ToastState() }
     CollectToasts(model.notices, toasts)
     var pulled by rememberPulled(held(range).loading)
     val pull = rememberPullToRefreshState()
@@ -173,7 +174,7 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
         ) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(scroll)
-                    .padding(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + BottomFadeLift + BottomFadeHeight).testTag("basecamp"),
+                    .padding(aboveBars(top + BarHeight + 4.dp, bottom + BottomFadeLift + BottomFadeHeight)).testTag("basecamp"),
             ) {
                 LargeTitle("Basecamp")
                 if (host?.features?.contains(Feature.BASECAMP_V2) == false) recap?.greeting?.ifEmpty { null }?.let {
@@ -188,17 +189,18 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
                             prefs.edit().putString(RANGE, it).apply()
                         }
                     }
-                    AnimatedContent(range, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(200)) }, label = "range") { shown ->
+                    // Another range, or the answer to what was asked, fades in over what was there.
+                    AnimatedContent(range to (held(range).reply == null), transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(200)) }, label = "range") { (shown, asks) ->
                         val now = held(shown)
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        CompositionLocalProvider(LocalIconHost provides hostId) { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             val r = now.reply
                             val open = { id: String -> hostId?.let { onOpen("$it:$id") }; Unit }
                             when {
-                                r == null -> Asking(host, now.failed) { hostId?.let { model.basecamps.load(it, shown) } }
+                                r == null || asks -> Asking(host, now.failed) { hostId?.let { model.basecamps.load(it, shown) } }
                                 host?.features?.contains(Feature.BASECAMP_V2) == true -> Sections(host.hostId, r, open, onNewThread)
                                 else -> OlderRecap(r, now.loading, open, onNewThread, usage)
                             }
-                        }
+                        } }
                     }
                 }
             }
@@ -234,16 +236,16 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
 private fun Asking(host: HostUi?, failed: String?, retry: () -> Unit) {
     val c = Trek.colors
     Row(
-        Modifier.fillMaxWidth().padding(top = 44.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().padding(top = 60.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
     ) {
         if (failed != null && host?.connected == true) {
             Symbol(R.drawable.ic_wifi_exclamationmark, 15f, c.caution)
             Text(failed, style = TrekType.subheadline, color = c.muted, modifier = Modifier.weight(1f))
-            GlassWord("Try again", retry, Modifier.testTag("try-again"))
+            GlassWord("Try again", retry, Modifier.testTag("try-again"), style = TrekType.inter(15f, FontWeight.SemiBold))
         } else {
             val up = host == null || host.connected
-            if (up) Spinner()
+            if (up) Spinner(SmallSpinner)
             Text(if (up) "Reading the trail…" else host.waitingWords, style = TrekType.subheadline, color = c.muted)
         }
     }
@@ -383,7 +385,7 @@ internal fun ReviewLine(row: ReviewRow, showsAgent: Boolean, onClick: () -> Unit
             if (showsAgent || project != null || added + removed > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (showsAgent) row.agent?.let { AgentLogo(it.logo ?: it.key, 14.dp) }
                 project?.let {
-                    ProjectBadge(it.hue, it.monogram.ifEmpty { it.name }, 14.dp)
+                    ProjectBadge(it, 14.dp)
                     Text(it.name, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 }
                 if (added + removed > 0) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -558,7 +560,7 @@ private fun UseTable(title: String, rows: List<UseRow>) {
                     Box(Modifier.defaultMinSize(22.dp, 20.dp), contentAlignment = Alignment.Center) {
                         when {
                             row.agent != null -> AgentLogo(row.agent.logo ?: row.agent.key, 18.dp)
-                            row.project != null && !row.project.isNone -> ProjectBadge(row.project.hue, row.project.monogram.ifEmpty { row.project.name }, 18.dp)
+                            row.project != null && !row.project.isNone -> ProjectBadge(row.project, 18.dp)
                             else -> Symbol(R.drawable.ic_tray, 13f, c.muted)
                         }
                     }

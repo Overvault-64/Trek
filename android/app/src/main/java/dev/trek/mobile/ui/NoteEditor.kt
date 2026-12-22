@@ -39,7 +39,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -284,7 +283,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
         text != saved -> "Edited"
         else -> base?.let { "Saved · ${clock(it)}" }.orEmpty()
     }
-    val toasts = remember { SnackbarHostState() }
+    val toasts = remember { ToastState() }
     if (theirs == null) CollectToasts(model.notices, toasts)
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight
     val scroll = rememberScrollState()
@@ -324,7 +323,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
                 }
             }
         }
-        BottomFade(TabBarRoom)
+        BottomFade { TabBarRoom }
         AnimatedVisibility(
             loaded && writing, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut(),
         ) {

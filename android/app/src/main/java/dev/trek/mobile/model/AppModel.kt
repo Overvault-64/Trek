@@ -1,5 +1,6 @@
 package dev.trek.mobile.model
 
+import dev.trek.mobile.proto.UpdatePhone
 import dev.trek.mobile.net.Address
 import dev.trek.mobile.net.CertificatePin
 import dev.trek.mobile.net.ConnectionState
@@ -95,6 +96,8 @@ data class HostUi(
     /** How the computer looks, and whether it has said (its snapshot has come). */
     val look: MacLook? = null,
     val lookHeard: Boolean = false,
+    /** The newest Trek it knows of, once its snapshot has come. */
+    val release: TrekRelease? = null,
 ) {
     val kind: MachineKind get() = MachineKind.of(platform)
     val connected: Boolean get() = state is ConnectionState.Connected
@@ -154,6 +157,10 @@ data class UiState(
     val unlisted: Map<String, HostThread> = emptyMap(),
     /** The machine picked for the tabs that show one at a time, by its id. */
     val pickedHost: String? = null,
+    /** The update of this app a computer is running, or how the last one ended until it's closed. */
+    val phoneUpdate: PhoneUpdate? = null,
+    /** The update put off, "Later". */
+    val updateLater: AppUpdate.Dismissal? = null,
 ) {
     /** The machines that are computers: this phone left out. */
     val computers: List<HostUi> get() = hosts.filter { !it.isPhone }
@@ -1192,8 +1199,39 @@ class AppModel(
         if (connections[DemoHost.ID] == null && !_ui.value.demo) return
         forget(DemoHost.ID)
         forget(DemoHost.PC)
-        _ui.update { it.copy(demo = false) }
+        _ui.update { it.copy(demo = false, phoneUpdate = null) }
         attachPhone()
+    }
+
+    // Updating this app from a computer
+
+    /** A newer Trek than this app, whether or not the user put it off. */
+    fun appUpdate(s: UiState = _ui.value): AppUpdate.Available? = AppUpdate.available(s.hosts, appVersion)
+
+    /** The offer to show above the threads: one not put off, or any while an update runs. */
+    fun offeredUpdate(s: UiState = _ui.value): AppUpdate.Available? = appUpdate(s)?.takeIf { s.phoneUpdate != null || s.updateLater?.hides(it.version) != true }
+
+    /** "Later": out of sight for this version until the next launch or a day. */
+    fun later(update: AppUpdate.Available) = _ui.update { it.copy(updateLater = AppUpdate.Dismissal(update.version, System.currentTimeMillis()), phoneUpdate = null) }
+
+    /** Done with a finished or failed update's card. */
+    fun closeUpdate() = _ui.update { it.copy(phoneUpdate = null) }
+
+    /** "Update now": the computer builds the app and installs it on this phone. */
+    fun updatePhone(update: AppUpdate.Available) {
+        val host = _ui.value.hosts.firstOrNull { it.hostId == update.hostId } ?: return
+        if (!AppUpdate.offers(host) || AppUpdate.FEATURE !in host.features) return
+        val link = connections[update.hostId] ?: return
+        _ui.update { it.copy(phoneUpdate = PhoneUpdate(PhoneUpdate.State.ASKING, update.version)) }
+        later {
+            try {
+                link.request(UpdatePhone(update.version))
+                // Started: the pushes say how it goes, unless one already has.
+                _ui.update { if (it.phoneUpdate?.state == PhoneUpdate.State.ASKING) it.copy(phoneUpdate = PhoneUpdate(PhoneUpdate.State.BUILDING, update.version)) else it }
+            } catch (e: RequestFailed) {
+                _ui.update { it.copy(phoneUpdate = PhoneUpdate(PhoneUpdate.State.FAILED, update.version, e.message)) }
+            }
+        }
     }
 
     /** Back in front or the network changed: every connection checks itself. */
@@ -1309,7 +1347,7 @@ class AppModel(
         when (m) {
             is ServerMessage.Snapshot -> _ui.update { s ->
                 s.copy(
-                    hosts = s.hosts.map { if (it.hostId == hostId) it.copy(look = m.look, lookHeard = true) else it },
+                    hosts = s.hosts.map { if (it.hostId == hostId) it.copy(look = m.look, lookHeard = true, release = m.release) else it },
                     threads = s.threads.filter { it.hostId != hostId } + rows(hostId, m.threads),
                     projects = s.projects + (hostId to m.projects),
                     agents = s.agents + (hostId to m.agents),
@@ -1344,6 +1382,10 @@ class AppModel(
             }
             // Rewound, or this phone fell behind: subscribe afresh, whole.
             is ServerMessage.TranscriptReset -> open["$hostId:${m.threadId}"]?.let { subscribe("$hostId:${m.threadId}", it, afterSeq = null) }
+            // Only from one that can install this app: another may be updating someone's iPhone.
+            is ServerMessage.PhoneUpdated -> if (m.update.state != PhoneUpdate.State.UNKNOWN && _ui.value.hosts.any { it.hostId == hostId && AppUpdate.offers(it) }) {
+                _ui.update { it.copy(phoneUpdate = m.update) }
+            }
             // A `subscribe` reply, in the order it came.
             is ServerMessage.Transcript -> open["$hostId:${m.threadId}"]?.let { flow ->
                 flow.update { it.copy(store = it.store.transcript(m.reset, m.items, m.seq, m.more), error = null) }

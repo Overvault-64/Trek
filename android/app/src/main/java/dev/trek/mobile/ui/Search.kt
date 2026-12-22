@@ -161,7 +161,7 @@ fun SearchScreen(model: AppModel, onOpen: (String) -> Unit) {
     Box(Modifier.fillMaxSize().background(c.window)) {
         KeptColumn(
             Modifier.fillMaxSize().testTag("search-list"), list,
-            contentPadding = PaddingValues(top = top + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 42.dp),
+            contentPadding = aboveBars(top + 4.dp, bottom + 42.dp),
         ) {
             item(key = "title") { LargeTitle("Search") }
             item(key = "field") { Spacer(Modifier.height(FieldHeight + FieldRoom)) }

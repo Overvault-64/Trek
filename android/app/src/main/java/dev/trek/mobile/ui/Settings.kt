@@ -103,6 +103,12 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, nav: Nav) {
         section(key = "header") {
             raw("header") { Header(ui, set.icon, SettingsGlance.activity(working, waiting), onPair = model::endDemo) }
         }
+        // Only the demo offers one yet: a real computer builds the iPhone's app.
+        model.appUpdate(ui)?.let { update ->
+            section(key = "update") {
+                raw("update") { UpdateCard(model, update, ui.phoneUpdate, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), offersLater = false) }
+            }
+        }
         section(
             if (ui.hosts.size > 1) "Machines" else "Machine",
             if (ui.hosts.isEmpty()) null

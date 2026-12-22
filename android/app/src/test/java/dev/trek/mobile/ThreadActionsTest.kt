@@ -9,8 +9,10 @@ import dev.trek.mobile.net.Transport
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.proto.HomeMessage
 import dev.trek.mobile.proto.HostInfo
+import dev.trek.mobile.proto.OpenSideChat
 import dev.trek.mobile.proto.Section
 import dev.trek.mobile.proto.ServerMessage
+import dev.trek.mobile.proto.SideChatReply
 import dev.trek.mobile.proto.SnoozePreset
 import dev.trek.mobile.proto.ThreadAction
 import dev.trek.mobile.proto.ThreadSummary
@@ -87,5 +89,14 @@ class ThreadActionsTest {
         assertEquals("Can't reach MacBook Pro", awayWords(listOf(here, away))?.words)
         assertEquals("2 machines offline", awayWords(listOf(away, host("Mini", ConnectionState.Unauthorized("No"))))?.words)
         assertEquals("Not let in yet", awayWords(listOf(host("Mini", ConnectionState.Refused("Wait"))))?.words)
+    }
+
+    /** A side chat beside a sub-agent is nobody's sub-agent: the thread above lists it with none of its own. */
+    @Test fun aSideChatBesideASubAgentHasNoParent() = runTest {
+        val demo = demo(Heard())
+        val reply = demo.request(OpenSideChat("t-profile-bench", "Which run is the baseline?"), 5_000) as ServerMessage.Reply
+        val side = reply.read<SideChatReply>().side!!
+        assertNull(side.parent_id)
+        assertEquals("Which run is the baseline?", side.title)
     }
 }

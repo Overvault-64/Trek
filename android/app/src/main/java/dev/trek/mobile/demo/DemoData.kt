@@ -30,8 +30,8 @@ internal class DemoData(val now: Long) {
     val projects = listOf(
         project("p-trek", "trek", 272, "main"),
         project("p-api", "trek-api", 175, "main"),
-        project("p-atlas", "atlas-web", 145, "develop"),
-        project("p-field", "fieldnotes-ios", 300, "main"),
+        project("p-atlas", "atlas-web", 145, "develop", icon = DemoIcons.COMPASS),
+        project("p-field", "fieldnotes-ios", 300, "main", icon = DemoIcons.PHOTO),
         project("p-mobile", "mobile", 335, "main"),
     )
 
@@ -63,13 +63,13 @@ internal class DemoData(val now: Long) {
     fun nextSeq(): Long = ++seq
     fun nextId(prefix: String = "i"): String = "$prefix${++ids}"
 
-    private fun project(id: String, name: String, hue: Int, branch: String) =
-        ProjectSummary(id, name, hue, monogram(name), branch, is_repo = true)
+    private fun project(id: String, name: String, hue: Int, branch: String, icon: String? = null) =
+        ProjectSummary(id, name, hue, monogram(name), branch, is_repo = true, icon = icon)
 
     private fun agent(key: String, name: String, default: String, logo: String?, vararg models: Pair<String, String>) =
         AgentOption(key, name, default, models.map { ModelOption(it.first, it.second, efforts) }, logo)
 
-    fun ref(pid: String): ProjectRef? = projects.firstOrNull { it.id == pid }?.let { ProjectRef(it.id, it.name, it.hue, it.monogram) }
+    fun ref(pid: String): ProjectRef? = projects.firstOrNull { it.id == pid }?.ref
 
     fun agentRef(key: String): AgentRef = agents.first { it.key == key }.let { AgentRef(it.key, it.name, it.logo) }
 
