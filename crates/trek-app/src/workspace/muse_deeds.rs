@@ -1313,7 +1313,7 @@ impl Workspace {
     }
 
     /// What the policy has to know of a bot before a message to it.
-    fn muse_bot_facts(&self, bot: &Bot) -> Facts {
+    pub(super) fn muse_bot_facts(&self, bot: &Bot) -> Facts {
         use trek_core::permission_rules::RuleAction;
         let access = bot_access(bot);
         let above = access.level() != HandHolding::Supervised;

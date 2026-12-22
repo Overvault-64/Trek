@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 mod agent_threads;
+mod bot_chats;
 mod cards;
 mod composer_bars;
 mod from_here;
@@ -24,6 +25,7 @@ mod thread_parity;
 mod uploads;
 mod viewed;
 pub use agent_threads::*;
+pub use bot_chats::*;
 pub use cards::*;
 pub use composer_bars::*;
 pub use from_here::*;
@@ -311,6 +313,17 @@ pub enum ClientMessage {
     BotAdd(BotAddRequest),
     /// Make one of Trek's own bots (answered with `bots`).
     BotHire(BotHireRequest),
+    // Bots as chats (`bot_chats.rs`; feature `bot_chats`).
+    /// A page of a conversation with another platform's bot (answered with `bot_chat`).
+    BotChat(BotChatRequest),
+    /// A message to a bot (answered with `ack`, and its thread for one of Trek's own).
+    BotSend(BotSendRequest),
+    /// The user is looking at a bot's chat (answered with `ack`).
+    BotSeen(BotSeenRequest),
+    /// A bot's page, to read (answered with `bot_page`).
+    BotPage {
+        bot_id: String,
+    },
     /// The user's MCP servers (answered with `connections`).
     Connections,
     /// Every listed server to add (answered with `connection_catalog`).
@@ -426,6 +439,10 @@ impl ClientMessage {
             Self::BotCheck(_) => "bot_check",
             Self::BotAdd(_) => "bot_add",
             Self::BotHire(_) => "bot_hire",
+            Self::BotChat(_) => "bot_chat",
+            Self::BotSend(_) => "bot_send",
+            Self::BotSeen(_) => "bot_seen",
+            Self::BotPage { .. } => "bot_page",
             Self::Connections => "connections",
             Self::ConnectionCatalog => "connection_catalog",
             Self::ConnectionAction(_) => "connection_action",
@@ -466,6 +483,8 @@ impl ClientMessage {
                 | Self::Rules
                 | Self::RuleTest(_)
                 | Self::Bots
+                | Self::BotChat(_)
+                | Self::BotPage { .. }
                 | Self::Connections
                 | Self::ConnectionCatalog
         )
@@ -846,6 +865,9 @@ pub mod feature {
     /// `agent_sign_in`: an agent's sign-in started on the computer from the phone, for the person
     /// to finish there. Nothing of it but "started" comes back.
     pub const AGENT_SIGN_IN: &str = "agent_sign_in";
+    /// `bot_chat`, `bot_send`, `bot_seen` and `bot_page`, and what a row of `bots` says beside its
+    /// state: Bots as chats (`bot_chats.rs`).
+    pub const BOT_CHATS: &str = "bot_chats";
 
     /// Every feature above, for a Mac that serves them all.
     pub const ALL: &[&str] = &[
@@ -892,6 +914,7 @@ pub mod feature {
         LONG_PICTURES,
         AGENT_THREADS,
         AGENT_SIGN_IN,
+        BOT_CHATS,
     ];
 }
 
@@ -1313,6 +1336,10 @@ pub enum ServerMessage {
     Bots(BotsList),
     /// The reply to `bot_check`.
     BotCheck(BotCheck),
+    /// The reply to `bot_chat`.
+    BotChat(BotChat),
+    /// The reply to `bot_page`.
+    BotPage(BotPage),
     /// The reply to `connections` and `connection_action`.
     Connections(ConnectionsList),
     /// The reply to `connection_catalog`.

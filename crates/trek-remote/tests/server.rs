@@ -2613,9 +2613,32 @@ async fn welcome_lists_the_features_and_a_host_without_them_says_so() {
 /// A phone on a USB cable reaches the Mac at a link-local IPv6 address on the cable's interface
 /// (`fe80::…%en7`). Here, the loopback's own link-local address (`fe80::1%lo0`, on every Mac):
 /// it's admitted, asked about and described with its scope (the interface) kept, and pairs.
+///
+/// On a thread of its own with 30 s to finish: it depends on the Mac's network, and a limit inside
+/// its runtime wouldn't end a call that blocks.
 #[cfg(target_os = "macos")]
-#[tokio::test]
-async fn a_link_local_peer_keeps_its_interface_and_pairs() {
+#[test]
+fn a_link_local_peer_keeps_its_interface_and_pairs() {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    let (done, finished) = channel();
+    let test = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(link_local_peer_pairs());
+        let _ = done.send(());
+    });
+    if finished.recv_timeout(Duration::from_secs(30)) == Err(RecvTimeoutError::Timeout) {
+        panic!("a_link_local_peer_keeps_its_interface_and_pairs didn't finish in 30 s");
+    }
+    if let Err(failed) = test.join() {
+        std::panic::resume_unwind(failed);
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn link_local_peer_pairs() {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let described = Arc::new(Mutex::new(Vec::new()));
     let (handle, _) = start_with(|c| {

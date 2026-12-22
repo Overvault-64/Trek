@@ -1579,6 +1579,10 @@ fn parity_requests_and_replies() {
         r#"{"type":"icon","id":"7","agent":"acp:mistral-vibe"}"#,
         r#"{"type":"icon","id":"8","project_id":"p"}"#,
         r#"{"type":"agent_sign_in","id":"10","agent":"claude-code"}"#,
+        r#"{"type":"bot_chat","id":"11","bot_id":"b7","conversation":"5f1c","before":"1766400000000-0","limit":50}"#,
+        r#"{"type":"bot_send","id":"12","bot_id":"b7","conversation":"5f1c","text":"And yesterday?"}"#,
+        r#"{"type":"bot_seen","id":"13","bot_id":"b7","conversation":"5f1c","taken":["u1"]}"#,
+        r#"{"type":"bot_page","id":"14","bot_id":"b1"}"#,
     ];
     for line in requests {
         let env = client_round_trip(line);
@@ -1596,7 +1600,8 @@ fn parity_requests_and_replies() {
     assert_eq!(
         reads,
         [
-            false, false, false, false, true, true, false, true, true, false
+            false, false, false, false, true, true, false, true, true, false, true, false, false,
+            true
         ],
         "only reads may overtake"
     );
@@ -1607,12 +1612,20 @@ fn parity_requests_and_replies() {
         r#"{"type":"background_output","re":"5","thread_id":"t","task_id":"b1"}"#,
         r#"{"type":"icon","re":"7","agent":"acp:mistral-vibe","hash":"0f3a","png":"iVBORw0K","template":true}"#,
         r#"{"type":"ack","re":"2","text":"and open a PR"}"#,
-        r#"{"type":"welcome","re":"1","protocol":1,"host":{"id":"h","name":"Mac","version":"0.4.0"},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","card_actions","update_phone","media","limit_actions","context_card","turn_preview","consult","resume_interrupted","uploads","side_chat","sub_agent_view","failed_checks","rules","continue_on_account","compact_offer","switch_preview","diff_viewed","machine_files","secret_answer","bots","connections","phone_sign_in","study","server_answer","queue_send","long_pictures","agent_threads","agent_sign_in"]}"#,
+        r#"{"type":"welcome","re":"1","protocol":1,"host":{"id":"h","name":"Mac","version":"0.4.0"},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","card_actions","update_phone","media","limit_actions","context_card","turn_preview","consult","resume_interrupted","uploads","side_chat","sub_agent_view","failed_checks","rules","continue_on_account","compact_offer","switch_preview","diff_viewed","machine_files","secret_answer","bots","connections","phone_sign_in","study","server_answer","queue_send","long_pictures","agent_threads","agent_sign_in","bot_chats"]}"#,
         r#"{"type":"usage","re":"9","providers":[{"agent":{"key":"codex","name":"Codex","logo":"codex"},"plan":"ChatGPT Pro","limits":[],
             "resets":[{"id":"rc-1","title":"Full reset (Weekly + 5 hr)","expires_at":1791030000000}]},
             {"agent":{"key":"acp:devin","name":"Devin"},"limits":[],"no_limits":true,"as_of":1791020000000,"today":"Today in Trek: 12K tokens"}],"picked":true}"#,
     ];
     for line in replies {
+        server_round_trip(line);
+    }
+    for line in [
+        r#"{"type":"bot_chat","re":"11","bot_id":"b7","conversation":"5f1c","messages":[{"id":"1766400000000-0","from":"you","text":"What changed?","at":1766400000000},{"id":"1766400004000-0","from":"person","name":"Ana","text":"Three things","cut":true,"at":1766400004000,"files":["notes.pdf"]}],"more":true,"working":true,"conversations":[{"id":"5f1c","title":"Ana","at":1766400004000,"waits":true}],"unsent":[{"id":"u1","text":"And yesterday?","why":"It took too long to answer","at":1766400020000}],"cant_send":"This bot is paused: resume it to send."}"#,
+        r#"{"type":"bot_chat","re":"11","bot_id":"b7","messages":[]}"#,
+        r#"{"type":"bot_page","re":"14","bot_id":"b1","instructions":"List what needs me","threads":[{"thread_id":"t2","title":"Links","at":1766400000000,"words":"It took too long to answer","failed":true},{"thread_id":"t1","title":"Today","at":1766390000000,"words":"Two things need you today."},{"thread_id":"t0","title":"Old","at":1766380000000}],"did":[{"at":1766400000000,"text":"Ran its routine"},{"at":1766390000000,"text":"It took too long to answer","failed":true}],"schedule":"every day at 08:30","next_run":1766478600000,"last_run":1766392200000,"routine":"List what needs me today","may":{"level":"Supervised","words":"Asks before every edit and command.","uses":["Browser"],"starts":["An error happens too often"]},"memory":[{"text":"Prefers short lists","at":1766300000000,"pinned":true}]}"#,
+        r#"{"type":"bot_page","re":"14","bot_id":"b7"}"#,
+    ] {
         server_round_trip(line);
     }
     let welcome: ServerEnvelope = serde_json::from_str(replies[5]).unwrap();
