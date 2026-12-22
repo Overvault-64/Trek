@@ -84,7 +84,7 @@ fun RulesPage(model: AppModel, nav: Nav, hostId: String) {
     var tried by rememberSaveable { mutableStateOf("") }
     var test by remember { mutableStateOf<RuleTest?>(null) }
     var busy by remember { mutableStateOf(false) }
-    if (host == null) return FormPage("Permission rules", nav::pop) {}
+    if (host == null) return FormPage("Permission rules", nav::pop, inset = true) {}
 
     suspend fun load() {
         failure = null
@@ -131,7 +131,7 @@ fun RulesPage(model: AppModel, nav: Nav, hostId: String) {
         }
     }
 
-    FormPage("Permission rules", nav::pop, subtitle = host.name, large = true) {
+    FormPage("Permission rules", nav::pop, inset = true, subtitle = host.name, large = true) {
         val rules = list
         section("Rules", "A deny holds at every level. An ask puts a card up even at Full access. An allow lets it through without asking. Deny is tried first, then ask, then allow.", key = "rules") {
             if (rules == null) machineAsk(host, "Asking your Mac…", failure) { scope.launch { load() } }

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.trek.mobile.R
 import dev.trek.mobile.ui.BarHeight
 import dev.trek.mobile.ui.GlassCircle
@@ -146,7 +147,7 @@ internal fun RowBody(
     )
 }
 
-class FormScope internal constructor(private val list: LazyListScope, private val inset: Boolean, private val large: Boolean) {
+class FormScope internal constructor(private val list: LazyListScope, private val inset: Boolean, private val large: Boolean, private val subtitled: Boolean) {
     private var sections = 0
     private var footerBefore = false
 
@@ -167,7 +168,8 @@ class FormScope internal constructor(private val list: LazyListScope, private va
         val first = sections == 0
         // The space over a section: more under a page's title than none, less after a footer.
         val top = when {
-            first -> if (header != null) 16.dp else if (large) 8.dp else 39.5.dp
+            // With no line under the page's title, the first header is nearer to it.
+            first -> if (header != null) (if (large && !subtitled) 10.dp else 16.dp) else if (large) 8.dp else 39.5.dp
             footerBefore -> if (header != null) 15.dp else 22.dp
             else -> if (header != null) 28.dp else 35.dp
         }
@@ -191,7 +193,12 @@ class FormScope internal constructor(private val list: LazyListScope, private va
     }
 
     /** Anything between sections, as wide as the page. */
-    fun free(key: Any, content: @Composable () -> Unit) = list.item(key, "free") { content() }
+    fun free(key: Any, content: @Composable () -> Unit) {
+        // What follows is no longer the page's first section.
+        sections += 1
+        footerBefore = false
+        list.item(key, "free") { content() }
+    }
 
     @Composable
     private fun Ground(row: FormRow, first: Boolean, last: Boolean) {
@@ -264,13 +271,13 @@ fun FormPage(
                     if (!subtitle.isNullOrEmpty()) {
                         // Tight under the title, small and grey, as the iPhone's bar has it.
                         Text(
-                            subtitle, style = TrekType.inter(11f, FontWeight.Medium), color = c.sectionName,
+                            subtitle, style = TrekType.inter(11f, FontWeight.Medium).copy(letterSpacing = 0.25.sp), color = c.sectionName,
                             modifier = Modifier.padding(start = 16.dp, bottom = 2.5.dp).offset(y = (-2.5).dp),
                         )
                     }
                 }
             }
-            FormScope(this, inset, large).content()
+            FormScope(this, inset, large, !subtitle.isNullOrEmpty()).content()
         }
         TopGround(
             under = under, title = null, showTitle = false, below = belowHeight, ground = c.formGround, bar = true,
