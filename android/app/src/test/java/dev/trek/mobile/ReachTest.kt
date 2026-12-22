@@ -5,6 +5,8 @@ import dev.trek.mobile.net.LinkFailure
 import dev.trek.mobile.net.Reach
 import dev.trek.mobile.net.Transport
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,5 +50,17 @@ class ReachTest {
     @Test fun aPairedComputerCutOffMidHandshakeIsRetried() {
         assertEquals(Reach.Verdict.Retry, Reach.afterRound(mapOf("192.168.1.20:7420" to LinkFailure.NotTls), pinned, pairing = false))
         assertEquals(Reach.Verdict.Retry, Reach.afterRound(mapOf("a:1" to LinkFailure.Other("refused")), Transport.Plain, pairing = false))
+    }
+
+    @Test fun plainConnectionsGoOnlyToThisNetworkOrATailnet() {
+        for (a in listOf("192.168.1.20:7420", "10.0.0.5:7420", "172.20.1.1:7420", "169.254.3.4:7420", "100.101.1.2:7420",
+            "studio.local:7420", "studio.tail1234.ts.net:7420", "studio-mac:7420", "[fe80::1]:7420", "[fd12::3]:7420")) {
+            assertTrue(a, dev.trek.mobile.net.Address.isLocal(a))
+        }
+        for (a in listOf("8.8.8.8:7420", "172.32.0.1:7420", "100.128.0.1:7420", "example.com:7420", "[2001:db8::1]:7420")) {
+            assertFalse(a, dev.trek.mobile.net.Address.isLocal(a))
+            assertNull(a, dev.trek.mobile.net.Address.url(a, encrypted = false))
+        }
+        assertEquals("wss://8.8.8.8:7420/", dev.trek.mobile.net.Address.url("8.8.8.8:7420", encrypted = true))
     }
 }

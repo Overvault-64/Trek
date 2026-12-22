@@ -82,6 +82,8 @@ object Address {
             // A bare IPv6 address with no port; the Mac always names one, so leave it out.
             return null
         } else a
+        // Unencrypted only on this network or a tailnet.
+        if (!encrypted && !isLocal(a)) return null
         return (if (encrypted) "wss://" else "ws://") + withBrackets + "/"
     }
 
@@ -91,6 +93,29 @@ object Address {
         if (host.endsWith(".ts.net")) return true
         val parts = host.split('.').mapNotNull { it.toIntOrNull() }
         return parts.size == 4 && parts[0] == 100 && parts[1] in 64..127
+    }
+
+    /**
+     * An address plain `ws://` may go to: a private, link-local or loopback IP, a tailnet one, a
+     * `.local` or MagicDNS name, or a single-label name the network resolves. Never a host out on
+     * the internet: unencrypted, a token there could be read on the way.
+     */
+    fun isLocal(address: String): Boolean {
+        val host = host(address).lowercase().trimEnd('.')
+        if (host.isEmpty()) return false
+        if (host.endsWith(".local") || host.endsWith(".ts.net") || host == "localhost") return true
+        val v4 = host.split('.')
+        if (v4.size == 4 && v4.all { p -> p.toIntOrNull()?.let { it in 0..255 } == true }) {
+            val (a, b) = v4[0].toInt() to v4[1].toInt()
+            return a == 10 || a == 127 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
+                (a == 169 && b == 254) || (a == 100 && b in 64..127)
+        }
+        if (host.contains(':')) {
+            val first = host.substringBefore(':').ifEmpty { "0" }.toIntOrNull(16) ?: return false
+            return host == "::1" || (first and 0xffc0) == 0xfe80 || (first and 0xfe00) == 0xfc00
+        }
+        // A bare name ("studio-mac"): resolved on this network, not on the internet.
+        return !host.contains('.') && host.all { it.isLetterOrDigit() || it == '-' }
     }
 
     fun host(address: String): String {

@@ -54,6 +54,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
     implementation("androidx.lifecycle:lifecycle-process:2.9.1")
     implementation("androidx.biometric:biometric:1.1.0")
+    // Biometric alone brings fragment 1.2.5, which refuses the request codes activity 1.10 hands
+    // out (the camera permission prompt crashed on a fresh install).
+    implementation("androidx.fragment:fragment-ktx:1.8.8")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")

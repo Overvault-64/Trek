@@ -1,6 +1,7 @@
 package dev.trek.mobile
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,7 +16,11 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        handle(intent)
+        // Other apps' windows can't be drawn over Trek's (tapjacking Pair or Allow).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
+        // A link opens the confirmation once: not again when the activity is recreated (rotation,
+        // a theme change) with the same intent.
+        if (savedInstanceState == null) handle(intent)
         setContent {
             TrekTheme {
                 TrekRoot(model)
@@ -25,6 +30,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handle(intent)
     }
 

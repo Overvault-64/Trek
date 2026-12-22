@@ -221,4 +221,35 @@ class PinnedPairingTest {
         val s = seen.waitFor { it is ConnectionState.Unauthorized } as ConnectionState.Unauthorized?
         assertTrue(s!!.text.contains("Pair again"))
     }
+
+    @Test fun aComputerThatOpensAndNeverAnswersIsGivenUpOn() {
+        serve(macCert) { null }
+        val seen = Seen()
+        TrekConnection(
+            base = http, parent = scope,
+            auth = TrekConnection.Auth.Hello("DEV1", "tok"),
+            transport = Transport.Tls(CertificatePin.Full(macFp)),
+            candidates = { listOf(address) },
+            appVersion = "0.1.0", listener = seen,
+            timings = fast.copy(authTimeoutMs = 300, backoffMs = listOf(200)),
+        ).start()
+        // Opened, sent hello, heard nothing: it hangs up and dials again, rather than waiting for ever.
+        Thread.sleep(1_500)
+        assertTrue("hellos: ${heard.size}", heard.size >= 2)
+    }
+
+    @Test fun aPairingThatReachesNothingEndsWithTheReason() {
+        val seen = Seen()
+        TrekConnection(
+            base = http, parent = scope,
+            auth = TrekConnection.Auth.Pair("K7Q2-9XMV", "DEV1", "Pixel"),
+            transport = Transport.Tls(CertificatePin.Full(macFp)),
+            // A mistyped address: nothing listens there.
+            candidates = { listOf("127.0.0.1:1") },
+            appVersion = "0.1.0", listener = seen,
+            timings = fast.copy(pairDeadlineMs = 600, backoffMs = listOf(100)),
+        ).start()
+        val s = seen.waitFor(3_000) { it is ConnectionState.Refused } as ConnectionState.Refused?
+        assertTrue("states: ${seen.states}", s?.text?.startsWith("Couldn't reach") == true)
+    }
 }

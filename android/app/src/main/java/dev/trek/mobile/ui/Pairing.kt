@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -141,6 +143,7 @@ fun EnterCodeScreen(model: AppModel, onBack: () -> Unit) {
  */
 @Composable
 fun PairingDialogs(model: AppModel, pairing: PairingUi?, onPaired: () -> Unit) {
+    val context = LocalContext.current
     when (pairing) {
         null -> Unit
         is PairingUi.Confirm -> if (pairing.encrypted) {
@@ -160,7 +163,13 @@ fun PairingDialogs(model: AppModel, pairing: PairingUi?, onPaired: () -> Unit) {
                         )
                     }
                 },
-                confirmButton = { TextButton(onClick = { model.pair(pairing) }, modifier = Modifier.testTag("confirm-pair")) { Text("Pair") } },
+                confirmButton = {
+                    val guard = rememberTouchGuard()
+                    TextButton(
+                        onClick = { if (guard.obscured) Toast.makeText(context, OBSCURED, Toast.LENGTH_LONG).show() else model.pair(pairing) },
+                        modifier = Modifier.watchObscured(guard).testTag("confirm-pair"),
+                    ) { Text("Pair") }
+                },
                 dismissButton = { TextButton(onClick = model::cancelPairing) { Text("Cancel") } },
             )
         } else {
@@ -169,13 +178,20 @@ fun PairingDialogs(model: AppModel, pairing: PairingUi?, onPaired: () -> Unit) {
                 icon = { Icon(Icons.Filled.LockOpen, null) },
                 title = { Text("Unencrypted connection") },
                 text = {
-                    Text(
-                        "${pairing.link.name ?: pairing.link.address} doesn't encrypt its connection. Anyone on this network could read your threads " +
-                            "and the token this phone gets. Pair only on a network you trust, or update Trek on the computer.",
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(pairing.link.address, style = Trek.mono, color = Trek.colors.text, modifier = Modifier.testTag("plain-address"))
+                        Text(
+                            "${pairing.link.name ?: "This computer"} doesn't encrypt its connection. Anyone on this network could read your threads " +
+                                "and the token this phone gets. Pair only on a network you trust, or update Trek on the computer.",
+                        )
+                    }
                 },
                 confirmButton = {
-                    TextButton(onClick = { model.pair(pairing) }, modifier = Modifier.testTag("pair-plain")) {
+                    val guard = rememberTouchGuard()
+                    TextButton(
+                        onClick = { if (guard.obscured) Toast.makeText(context, OBSCURED, Toast.LENGTH_LONG).show() else model.pair(pairing) },
+                        modifier = Modifier.watchObscured(guard).testTag("pair-plain"),
+                    ) {
                         Text("Pair without encryption", color = Trek.colors.failed)
                     }
                 },
@@ -210,3 +226,6 @@ fun PairingDialogs(model: AppModel, pairing: PairingUi?, onPaired: () -> Unit) {
         )
     }
 }
+
+/** Said when a tap on Pair or Allow came through another app's window. */
+const val OBSCURED = "Another app is drawn over Trek, so that tap didn't count. Close it and try again."

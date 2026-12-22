@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import android.view.MotionEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,4 +141,25 @@ fun Banner(text: String, modifier: Modifier = Modifier) {
     ) {
         Text(text, style = MaterialTheme.typography.bodyMedium, color = Trek.colors.text)
     }
+}
+
+/**
+ * Whether the touch that's about to click came through another app's window drawn over Trek
+ * (tapjacking). Pair and Allow ignore such a touch; Android 12 and later also hide those windows.
+ */
+class TouchGuard {
+    var obscured = false
+        internal set
+}
+
+@Composable
+fun rememberTouchGuard(): TouchGuard = remember { TouchGuard() }
+
+/** Watches the touches that reach this element for [TouchGuard]; it never consumes one. */
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.watchObscured(guard: TouchGuard): Modifier = pointerInteropFilter { e ->
+    if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+        guard.obscured = e.flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+    }
+    false
 }

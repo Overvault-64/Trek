@@ -1,5 +1,6 @@
 package dev.trek.mobile.model
 
+import dev.trek.mobile.net.Address
 import dev.trek.mobile.net.CertificatePin
 import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.Fingerprint
@@ -157,6 +158,10 @@ class AppModel(
 
     /** A link scanned or opened: show the confirmation. Nothing is sent yet. */
     fun offer(link: PairingLink) {
+        if (link.fingerprint == null && !Address.isLocal(link.address)) {
+            _ui.update { it.copy(pairing = PairingUi.Failed(PLAIN_FAR)) }
+            return
+        }
         _ui.update { it.copy(pairing = PairingUi.Confirm(link)) }
     }
 
@@ -172,6 +177,7 @@ class AppModel(
         if (c.isEmpty()) return "Enter the pairing code."
         val fp = fingerprint.trim()
         val prefix = if (fp.isEmpty()) null else Fingerprint.typedPrefix(fp) ?: return "The fingerprint is 16 letters and digits, like ABCD-1234-EF56-7890."
+        if (prefix == null && !Address.isLocal(a)) return PLAIN_FAR
         _ui.update { it.copy(pairing = PairingUi.Confirm(PairingLink(address = a, code = c, fingerprint = null), typedPin = prefix)) }
         return null
     }
@@ -272,4 +278,9 @@ class AppModel(
     }
 
     private fun Pairing.toUi(state: ConnectionState) = HostUi(hostId, name, state, transport, address)
+
+    private companion object {
+        const val PLAIN_FAR = "Without the fingerprint, this phone pairs only with a computer on this network or your tailnet. " +
+            "Enter the fingerprint your computer shows beside the code."
+    }
 }

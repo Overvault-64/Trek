@@ -46,7 +46,12 @@ sealed interface LinkFailure {
 
 /** How long things take. Tests shorten them. */
 data class Timings(
+    /** How long a dial may take to open (TCP, TLS and the upgrade, all told). */
     val dialTimeoutMs: Long = 8_000,
+    /** How long the computer may take to answer `hello` or `pair` on a socket that opened. */
+    val authTimeoutMs: Long = 8_000,
+    /** The longest a pairing may take, all told: after it, the pairing ends with the reason. */
+    val pairDeadlineMs: Long = 20_000,
     val pingEveryMs: Long = 10_000,
     val silentAfterMs: Long = 25_000,
     val probeMs: Long = 4_000,
@@ -156,10 +161,27 @@ class TrekConnection(
 
     val isConnected: Boolean get() = state is ConnectionState.Connected
 
+    private var starts = 0
+
     fun start() = scope.launch {
         stopped = false
         attempt = 0
+        starts++
+        val s = starts
         search()
+        // A pairing doesn't go on looking: a mistyped or unreachable address ends it, with the reason.
+        if (auth is Auth.Pair) launch {
+            delay(timings.pairDeadlineMs)
+            if (starts == s && !stopped && !authenticated) {
+                val tailnet = candidates().isNotEmpty() && candidates().all { Address.isTailnet(it) }
+                halt(
+                    ConnectionState.Refused(
+                        if (tailnet) "Couldn't reach ${name()} over Tailscale. Is Tailscale on, on this phone?"
+                        else "Couldn't reach ${name()}. Check the address, and that it's awake with Trek open on this network.",
+                    ),
+                )
+            }
+        }
     }
 
     fun stop() = scope.launch {
@@ -265,6 +287,14 @@ class TrekConnection(
         })
         dial = Dial(address, socket, trust)
         dials[address] = dial
+        // TLS and the upgrade count too: a dial that hasn't opened in time is given up on.
+        scope.launch {
+            delay(timings.dialTimeoutMs)
+            if (dials[address] === dial && !dial.open && dial.failure == null) {
+                socket.cancel()
+                ended(dial, gen, LinkFailure.Other("Timed out"))
+            }
+        }
     }
 
     private fun opened(dial: Dial, gen: Int) {
@@ -296,6 +326,14 @@ class TrekConnection(
         }
         if (state !is ConnectionState.Refused) setState(ConnectionState.Searching("Found ${name()}, connecting…"))
         dial.socket.send(hello.encode("hello"))
+        // A computer that opens and never answers is given up on.
+        scope.launch {
+            delay(timings.authTimeoutMs)
+            if (live === dial && !authenticated && !stopped) {
+                dial.socket.cancel()
+                dropped()
+            }
+        }
     }
 
     private fun received(dial: Dial, text: String) {
@@ -355,7 +393,9 @@ class TrekConnection(
             return
         }
         if (gen != generation || live != null || stopped) return
-        if (dial.failure == null) dial.failure = why
+        // Counted once: a dial given up on reports again when its socket is cancelled.
+        if (dial.failure != null) return
+        dial.failure = why
         if (dials.values.any { it.failure == null }) return
         roundLost()
     }

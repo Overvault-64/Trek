@@ -98,12 +98,15 @@ fun ScanScreen(onLink: (PairingLink) -> Unit, onBack: () -> Unit, onType: () -> 
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             if (allowed) {
-                CameraPreview { text ->
-                    when (val s = Scanned.read(text)) {
-                        is Scanned.Link -> { onLink(s.link); true }
-                        is Scanned.NotForThisApp -> { hint = s.text; false }
-                    }
-                }
+                CameraPreview(
+                    onText = { text ->
+                        when (val s = Scanned.read(text)) {
+                            is Scanned.Link -> { onLink(s.link); true }
+                            is Scanned.NotForThisApp -> { hint = s.text; false }
+                        }
+                    },
+                    onNoCamera = { hint = "This phone's camera isn't available. Enter the address and code instead." },
+                )
                 Box(Modifier.align(Alignment.Center).size(240.dp).border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(20.dp)))
             }
             Column(
@@ -123,44 +126,66 @@ fun ScanScreen(onLink: (PairingLink) -> Unit, onBack: () -> Unit, onType: () -> 
     }
 }
 
-/** CameraX preview with ZXing reading each frame's luminance. `onText` returns true to stop. */
+/**
+ * CameraX preview with ZXing reading each frame's luminance. `onText` returns true to stop. The
+ * camera is let go when the screen goes, and never taken once it has: Back or "Enter address and
+ * code" mid-start mustn't leave it on. A phone without a back camera uses its front one.
+ */
 @Composable
-private fun CameraPreview(onText: (String) -> Boolean) {
+private fun CameraPreview(onText: (String) -> Boolean, onNoCamera: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
     val reader = remember {
         MultiFormatReader().apply { setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE), DecodeHintType.TRY_HARDER to true)) }
     }
-    var done by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) { onDispose { executor.shutdown() } }
+    // Touched on the main thread only.
+    val camera = remember { CameraHold() }
+    DisposableEffect(Unit) {
+        onDispose {
+            camera.gone = true
+            camera.provider?.unbindAll()
+            executor.shutdown()
+        }
+    }
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
             val view = PreviewView(ctx)
             val future = ProcessCameraProvider.getInstance(ctx)
             future.addListener({
-                val provider = future.get()
+                if (camera.gone) return@addListener
+                val provider = runCatching { future.get() }.getOrNull() ?: return@addListener onNoCamera()
+                camera.provider = provider
+                val selector = listOf(CameraSelector.DEFAULT_BACK_CAMERA, CameraSelector.DEFAULT_FRONT_CAMERA)
+                    .firstOrNull { runCatching { provider.hasCamera(it) }.getOrDefault(false) }
+                    ?: return@addListener onNoCamera()
                 val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
                 val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                 analysis.setAnalyzer(executor) { image ->
                     val text = decode(reader, image)
                     image.close()
-                    if (text != null && !done) {
+                    if (text != null && !camera.done) {
                         ContextCompat.getMainExecutor(context).execute {
-                            if (!done && onText(text)) {
-                                done = true
+                            if (!camera.done && !camera.gone && onText(text)) {
+                                camera.done = true
                                 provider.unbindAll()
                             }
                         }
                     }
                 }
                 provider.unbindAll()
-                provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                runCatching { provider.bindToLifecycle(owner, selector, preview, analysis) }.onFailure { onNoCamera() }
             }, ContextCompat.getMainExecutor(ctx))
             view
         },
     )
+}
+
+private class CameraHold {
+    var provider: ProcessCameraProvider? = null
+    var gone = false
+    var done = false
 }
 
 private fun decode(reader: MultiFormatReader, image: ImageProxy): String? {

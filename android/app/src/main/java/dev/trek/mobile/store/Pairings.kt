@@ -52,7 +52,9 @@ class PairingStore(private val file: File, private val sealer: Sealer) {
     @Synchronized
     private fun load(): Stored {
         cached?.let { return it }
-        if (!file.exists()) return Stored(deviceId = UUID.randomUUID().toString().uppercase()).also { write(it) }
+        // Writing can fail (the Keystore refuses to seal): what's held in memory serves until a later
+        // save manages it, rather than the app failing to start.
+        if (!file.exists()) return Stored(deviceId = UUID.randomUUID().toString().uppercase()).also { runCatching { write(it) }; cached = it }
         // A Keystore hiccup mustn't cost every pairing: try again before giving up on the file.
         var read: Stored? = null
         for (attempt in 0 until 3) {
@@ -66,7 +68,7 @@ class PairingStore(private val file: File, private val sealer: Sealer) {
             // Still unreadable (its key is gone): set it aside rather than write over it, and start afresh.
             file.renameTo(File(file.parentFile, file.name + ".unreadable"))
             read = Stored(deviceId = UUID.randomUUID().toString().uppercase())
-            write(read)
+            runCatching { write(read) }
         }
         cached = read
         return read
