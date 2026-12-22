@@ -122,7 +122,7 @@ fun VizTimeline(content: VizContent.Timeline, ctx: VizContext) {
         hi = scale.hi
         marks = scale.ticks.map { Mark(it, VizFormat.withUnit(VizFormat.tick(it, scale.step), content.unit), it) }
     }
-    fun frac(v: Double): Float = ((v - lo) / max(hi - lo, Math.ulp(1.0))).toFloat()
+    fun frac(v: Double): Float = (if (hi > lo) (v - lo) / (hi - lo) else 0.0).toFloat()
 
     val lanes = events.mapNotNull { it.lane?.ifEmpty { null } }.distinct()
     val laned = events.any { it.lane != null }

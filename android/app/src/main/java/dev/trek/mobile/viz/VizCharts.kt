@@ -475,7 +475,7 @@ fun VizDonut(content: VizContent.Donut, ctx: VizContext) {
                             var angle = (atan2(dy, dx) + PI / 2) / (2 * PI)
                             if (angle < 0) angle += 1.0
                             var acc = 0.0
-                            val hit = parts.indices.firstOrNull { acc += parts[it].value / total; angle <= acc } ?: parts.lastIndex
+                            val hit = if (total > 0) parts.indices.firstOrNull { acc += parts[it].value / total; angle <= acc } ?: parts.lastIndex else null
                             ctx.pick(hit)
                         }
                     }.clearAndSetSemantics { },
@@ -607,7 +607,7 @@ private fun Sparkline(values: List<Double>, line: Color, accent: Color, gap: Col
         if (n == 0) return@Canvas
         val lo = values.min()
         val hi = values.max()
-        val pad = if (hi > lo) (hi - lo) * 0.1 else 1.0
+        val pad = if (hi - lo > VizScale.LEAST) (hi - lo) * 0.1 else 1.0
         fun x(i: Int) = size.width * i / max(n - 1, 1)
         fun y(v: Double) = (size.height * (1 - (v - (lo - pad)) / (hi - lo + 2 * pad))).toFloat()
         val p = values.indices.map { Offset(x(it), y(values[it])) }
@@ -754,8 +754,8 @@ fun VizHeatmap(content: VizContent.Heatmap, ctx: VizContext) {
     val mx = flat.maxOrNull() ?: 0.0
     // Values on both sides of zero diverge from it (two hues); otherwise one hue, light to dark.
     val diverging = mn < 0 && mx > 0
-    val reach = maxOf(abs(mn), abs(mx), Math.ulp(1.0))
-    val span = max(mx - mn, Math.ulp(1.0))
+    val reach = max(abs(mn), abs(mx))
+    val span = if (mx > mn) mx - mn else 1.0
     val cols = max(xLabels.size, 1)
     fun read(v: Double?) = if (v == null) VizDataTable.NONE else VizFormat.withUnit(VizFormat.number(v), content.unit)
     val picked = ctx.selected?.takeIf { it < cols * yLabels.size }?.let { it / cols to it % cols }
@@ -876,7 +876,7 @@ fun VizTreemap(content: VizContent.Treemap, ctx: VizContext) {
     val items = content.items
     fun read(v: Double) = VizFormat.withUnit(VizFormat.number(v), content.unit)
     val total = items.sumOf { it.value }
-    val biggest = max(items.maxOfOrNull { it.value } ?: 1.0, Math.ulp(1.0))
+    val biggest = max(items.maxOfOrNull { it.value } ?: 1.0, Double.MIN_VALUE)
     val byWeight = items.indices.sortedByDescending { items[it].value }
     BoxWithConstraints(Modifier.fillMaxWidth().height(TREEMAP_HEIGHT.dp)) {
         val width = maxWidth.value
