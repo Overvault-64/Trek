@@ -47,8 +47,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 code, kbd, pre { font-family: var(--mono); }
 ::selection { background: color-mix(in srgb, var(--work) 28%, transparent); }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
-.skip { position: absolute; left: 16px; top: -60px; z-index: 50; padding: 10px 14px; border-radius: 10px; background: var(--ink); color: var(--bg); font-weight: 600; }
-.skip:focus { top: 12px; }
+.skip { position: absolute; left: 16px; top: -60px; z-index: 50; width: fit-content; padding: 10px 14px; border-radius: 10px; background: var(--ink); color: var(--bg); font-weight: 600; }
+/* In focus it takes a line of its own above the bar, so it covers nothing. */
+.skip:focus { position: relative; top: 0; left: 0; display: block; margin: 12px auto 4px; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .sprite .stroke, .stroke { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -62,12 +63,6 @@ code, kbd, pre { font-family: var(--mono); }
 @media (hover: hover) {
   .text-link { background-size: 0 1px, 100% 1px; background-position: 100% 100%, 0 100%; transition: background-size 320ms var(--out); }
   .text-link:hover { background-size: 100% 1px, 100% 1px; background-position: 0 100%, 0 100%; }
-}
-/* "Read more" links: the arrow leaves to the right and comes back in from the left. */
-.more-link { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
-.more-link .go { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
-@media (hover: hover) {
-  .more-link:hover .go { animation: go-round 520ms var(--out); }
 }
 @keyframes go-round { 0% { transform: none; opacity: 1; } 45% { transform: translateX(12px); opacity: 0; } 46% { transform: translateX(-12px); opacity: 0; } 100% { transform: none; opacity: 1; } }
 
@@ -83,35 +78,18 @@ code, kbd, pre { font-family: var(--mono); }
 /* What the three directions share under their first screens: the bar, the sections, the closing
    page and the compare page. Each direction's own sheet sets its first screen and its accents. */
 :root { interpolate-size: allow-keywords; }
-.page { min-height: 100vh; }
-/* ---- sections ---- */
-.sec { max-width: calc(var(--wide) + 2 * var(--gutter)); margin-inline: auto; padding: clamp(76px, 9vw, 136px) var(--gutter) 0; }
-.say { font-family: var(--display); font-weight: 680; text-wrap: balance; }
-.say, .doc-also h2 { line-height: 1.03; letter-spacing: calc(-0.032em * var(--track)); }
+.doc-also h2 { line-height: 1.03; letter-spacing: calc(-0.032em * var(--track)); }
 .doc-also h2 { font-size: clamp(32px, 3.7vw, 54px); }
-.body { margin-top: 18px; max-width: 56ch; font-size: 18.5px; color: var(--ink-2); }
 
-.spot { display: grid; gap: clamp(28px, 3.4vw, 44px); }
 .crop img { width: 100%; border-radius: 12px; box-shadow: 0 0 0 1px var(--bd-2), 0 24px 60px -24px rgb(var(--shade) / 0.3); }
 .crop-wide img { max-width: 1260px; }
-.sub { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 894px); gap: 16px; }
-.sub-cap { max-width: 60ch; color: var(--ink-2); }
-.sub-cap h3 { margin-bottom: 6px; font: 640 21px/1.2 var(--text); letter-spacing: calc(-0.02em * var(--track)); color: var(--ink); }
 .crop-mid img { max-width: 930px; }
 
-.agents { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(32px, 5vw, 80px); align-items: start; }
-.agents-lists { display: grid; gap: 36px; }
-.agents-lists h3 { font: 600 14.5px/1 var(--text); color: var(--ink-2); margin-bottom: 12px; }
-.names { display: flex; flex-wrap: wrap; gap: 2px 0; margin-left: -10px; }
-.names li { padding: 3px 10px; font: 600 clamp(19px, 1.75vw, 25px)/1.3 var(--text); letter-spacing: calc(-0.02em * var(--track)); color: var(--ink); }
-
-.every-head { margin-bottom: clamp(24px, 3vw, 40px); }
-details.row, details.qa { border-top: 1px solid var(--bd-2); }
-details.row:last-child, details.qa:last-child { border-bottom: 1px solid var(--bd-2); }
+details.qa { border-top: 1px solid var(--bd-2); }
+details.qa:last-child { border-bottom: 1px solid var(--bd-2); }
 details summary { display: flex; align-items: center; gap: 14px; padding: 20px 0; cursor: pointer; list-style: none; }
 details summary::-webkit-details-marker { display: none; }
 details summary h3 { font-size: clamp(21px, 2vw, 27px); letter-spacing: calc(-0.022em * var(--track)); }
-details.row .n { font: 550 15px/1 var(--text); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 /* A row's plus: the upright stroke leans when the pointer arrives and lies down when the row opens. */
 .pm { position: relative; flex: none; width: 18px; height: 18px; margin-left: auto; color: var(--ink-2); }
 .pm::before, .pm::after { content: ""; position: absolute; left: 0; top: 8px; width: 18px; height: 2px; border-radius: 1px; background: currentColor; transition: transform 420ms var(--spring); }
@@ -123,31 +101,14 @@ details.row .n { font: 550 15px/1 var(--text); color: var(--ink-2); font-variant
 details[open] > summary .pm::after { transform: rotate(0deg); }
 details::details-content { block-size: 0; overflow: clip; transition: block-size 420ms var(--out), content-visibility 420ms allow-discrete; }
 details[open]::details-content { block-size: auto; }
-.run { columns: 3 260px; column-gap: 40px; padding: 2px 0 28px; font-size: 16px; line-height: 1.45; color: var(--ink-2); }
-.run li { break-inside: avoid; padding: 5px 0; }
 details.qa p { padding: 0 0 26px; max-width: var(--measure); color: var(--ink-2); font-size: 18px; }
 
-/* What stays on your computer gets a ground of its own: the one tinted band on the page. */
-.private { max-width: none; margin-top: clamp(76px, 9vw, 136px); padding-block: clamp(56px, 6.4vw, 96px); background: var(--surface); }
-.private > * { max-width: var(--wide); margin-inline: auto; }
-.faq-list { margin-top: clamp(24px, 3vw, 40px); }
-.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 clamp(24px, 3.4vw, 56px); margin-top: clamp(28px, 3.4vw, 44px); }
-.facts > div { position: relative; padding-top: 20px; }
-/* Ruled blocks arrive rule first: the line is drawn from the left, then the words settle under it. */
-.is-armed .facts > div[data-rise] { opacity: 1; transform: none; filter: none; }
-.is-armed .facts > div[data-rise]::before { transform: scaleX(0); }
-.is-armed .facts > div[data-rise] > * { opacity: 0; transform: translateY(10px); }
-.is-armed .facts > div[data-rise].is-in::before { transform: none; transition: transform 900ms var(--out) calc(var(--i, 0) * 110ms); }
-.is-armed .facts > div[data-rise].is-in > * { opacity: 1; transform: none; transition: opacity 600ms var(--out), transform 800ms var(--out); transition-delay: calc(var(--i, 0) * 110ms + 240ms); }
 /* A capture arrives the way a window opens: from a touch smaller, with no blur over its words. */
-.is-armed figure[data-rise]:not(.is-in), .is-armed .sub[data-rise]:not(.is-in) { transform: scale(0.972); filter: none; }
-figure[data-rise], .sub[data-rise] { transform-origin: 50% 0; }
+.is-armed figure[data-rise]:not(.is-in) { transform: scale(0.972); filter: none; }
+figure[data-rise] { transform-origin: 50% 0; }
 /* The names come in one after the other, along their lines. */
 .is-armed [data-names] li { opacity: 0; transform: translateY(6px); }
 .is-armed .is-in [data-names] li { opacity: 1; transform: none; transition: opacity 420ms var(--out), transform 520ms var(--out); transition-delay: calc(var(--n, 0) * 22ms + 120ms); }
-.facts dt { font: 640 21px/1.2 var(--text); letter-spacing: calc(-0.02em * var(--track)); }
-.facts dd { margin-top: 8px; color: var(--ink-2); }
-.private-more { margin-top: 28px; font-weight: 600; }
 
 /* Compare rows: the row's rule is drawn in ink from the left, and the arrow goes round. */
 .vs-list { margin-top: clamp(24px, 3vw, 40px); border-top: 1px solid var(--bd-2); }
@@ -162,9 +123,6 @@ figure[data-rise], .sub[data-rise] { transform-origin: 50% 0; }
 }
 
 @media (max-width: 900px) {
-  .agents { grid-template-columns: minmax(0, 1fr); }
-  .facts, .sub { grid-template-columns: minmax(0, 1fr); }
-  .facts > div { padding-bottom: 22px; }
   .vs-list a { grid-template-columns: minmax(0, 1fr) 24px; gap: 6px 16px; }
   .vs-line { grid-column: 1; grid-row: 2; }
   .vs-list .go { grid-row: 1 / 3; grid-column: 2; }
@@ -246,6 +204,8 @@ figure[data-rise], .sub[data-rise] { transform-origin: 50% 0; }
 .get-meta { display: grid; gap: 1px; font-size: 14.5px; line-height: 1.4; color: var(--ink-2); }
 .get-meta .get-chip { font-weight: 500; color: var(--ink); }
 .get-meta a, .get-files a { color: var(--ink); }
+/* The file's size arrives after the page: its room is kept, so nothing moves when it does. */
+.js .get-meta [data-size] { display: inline-block; min-width: 3.45em; }
 .get-note { font-size: 14px; line-height: 1.45; color: var(--ink-2); max-width: 52ch; }
 .get-files { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14.5px; color: var(--ink-2); }
 /* Command line: each command on its own row, with its copy button. */
@@ -266,6 +226,9 @@ figure[data-rise], .sub[data-rise] { transform-origin: 50% 0; }
   .copy rect.c1 { transition: transform 260ms var(--spring); }
   .copy:hover rect.c1 { transform: translate(1.5px, 1.5px); }
 }
+/* What a press did, in words beside the button for as long as its tick shows. */
+.copy { position: relative; }
+.copy[data-said]::after { content: attr(data-said); position: absolute; right: calc(100% + 4px); top: 50%; transform: translateY(-50%); padding: 6px 9px; border-radius: 8px; background: var(--ink); color: var(--win); font: 600 13px/1 var(--text); white-space: nowrap; pointer-events: none; }
 .get-rel { font-size: 14px; color: var(--ink-2); }
 .get-phone { display: none; font-size: 14.5px; color: var(--ink-2); }
 
@@ -286,39 +249,42 @@ figure[data-rise], .sub[data-rise] { transform-origin: 50% 0; }
 
 /* A visitor on another system never sees the Mac button first: the block waits a moment for the
    script that knows, and shows as written if it does not come. */
-html.js[data-os0="win"] .get:not(.is-set) .get-top, html.js[data-os0="win"] .get:not(.is-set) .get-panes,
-html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] .get:not(.is-set) .get-panes { visibility: hidden; animation: get-safe 1ms 2.4s forwards; }
+html.js[data-os0="win"] .get:not(.is-set) .get-panes, html.js[data-os0="linux"] .get:not(.is-set) .get-panes { visibility: hidden; animation: get-safe 1ms 2.4s forwards; }
 @keyframes get-safe { to { visibility: visible; } }
 /* On a phone the ember action is the one a phone can do; the installers stay, quieter, to read. */
 .get-share[hidden] { display: none; }
-.get-share { order: -1; width: 100%; justify-content: center; }
-.get.is-phone .get-phone, [data-phone] .get .get-phone { order: -2; display: block; }
+.get-share { width: 100%; justify-content: center; }
+.get.is-phone .get-phone, [data-phone] .get .get-phone { display: block; }
 /* pre.js knows a phone before the first paint, so the card is laid out as a phone's from the start. */
 [data-phone] .get-share[hidden] { display: inline-flex; }
+/* The systems, their files and the releases wait behind one row, a tap away. */
+.get-more, .get-more[hidden] { display: none; }
+[data-phone] .get-more { display: flex; align-items: center; width: 100%; min-height: 44px; font: 600 15px/1.3 var(--text); text-align: left; }
+.get-more[aria-expanded="true"] .pm::after { transform: rotate(0deg); }
+[data-phone] .ask-card .get:not(.is-open) :is(.get-os, .get-panes, .get-rel), [data-phone] .ask-card:not(.is-done) [data-wait] { display: none; }
 @media (max-width: 720px) and (pointer: coarse) { html:not(.js) .get-phone { display: block; } }
 .get.is-phone .btn-get[data-primary], [data-phone] .get .btn-get[data-primary] { background: none; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--bd-2); }
+/* Without script nothing picks the visitor's system, so there is no picker: every system's files
+   and every command are listed, one after the other. */
+html:not(.js) :is(.get-os, .get-how) { display: none; }
+html:not(.js) .get .get-panes { gap: 22px; }
+html:not(.js) .get .get-pane { position: static; display: grid; visibility: visible; opacity: 1; transform: none; filter: none; }
+html:not(.js) #get .get-pane { grid-area: auto; }
 
 .thread { container: thread / inline-size; min-width: 0; min-height: 100vh; }
 .thread main { max-width: 1440px; margin-inline: auto; }
-.d-ask .agents > .q, .d-ask .spot > .q, .d-ask .wt > .q { grid-column: 1 / -1; }
-.d-ask .sec, .d-ask .doc { padding-inline: clamp(24px, 5vw, 72px); max-width: none; margin-inline: 0; }
+.d-ask .doc { padding-inline: clamp(24px, 5vw, 72px); max-width: none; margin-inline: 0; }
 .d-ask .q { display: block; width: fit-content; max-width: min(100%, 34em); margin: 0 0 clamp(18px, 2.2vw, 30px) auto; padding: 11px 18px 12px; border-radius: 18px 18px 6px 18px; background: var(--surface); font-family: var(--text); font-weight: 500; font-size: clamp(16.5px, 1.3vw, 19px); line-height: 1.4; letter-spacing: 0; color: var(--ink); text-wrap: balance; transform-origin: 100% 100%; }
 .is-armed .d-ask .q:not(.q-first) { opacity: 0; transform: translateY(10px) scale(0.92); }
 .is-armed .d-ask .q.is-in { opacity: 1; transform: none; transition: opacity 320ms var(--out), transform 620ms var(--spring); }
 .d-ask [data-rise] { --lag: 180ms; }
 .is-armed .d-ask [data-rise].is-in { transition-delay: calc(var(--lag) + var(--i, 0) * 70ms); }
-/* The answer is always its three lines, sized from the room its column has beside the card. */
-.answer { font-family: var(--display); font-weight: 700; font-size: clamp(40px, calc((100cqw - 468px - 3.4vw) / var(--answer-w)), 80px); line-height: 0.97; letter-spacing: calc(-0.032em * var(--track)); }
-.answer .w { display: block; white-space: nowrap; }
-.d-ask .hero .lede { margin-top: 22px; font-size: clamp(17.5px, 1.45vw, 20.5px); color: var(--ink-2); max-width: 46ch; }
 
 /* The download, as the thing in the Inbox that waits on you: the same row the sidebar shows, opened. */
 .ask-card { display: grid; gap: 14px; width: 100%; max-width: 468px; padding: 15px 18px 18px; border-radius: 16px; background: var(--win); box-shadow: 0 0 0 1px var(--bd-2), 0 1px 2px rgb(var(--shade) / 0.05), 0 26px 60px -34px rgb(var(--shade) / 0.34); }
 .ask-card-h { display: flex; align-items: center; gap: 9px; font: 500 15px/1.3 var(--text); }
 .ask-card-h b { font: 660 19px/1.2 var(--text); letter-spacing: calc(-0.02em * var(--track)); }
 .ask-card-h span { margin-left: auto; font-weight: 580; color: var(--ink); }
-.ask-card-h .p-dot { position: relative; flex: none; width: 9px; height: 9px; margin: 0 4px 0 3px; border-radius: 50%; background: var(--ember); }
-.ask-card-h .p-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--ember); animation: side-ping 2.6s var(--out) 3; }
 /* Inside the card the keys lie flat on it: no tray inside a tray. */
 .ask-card .get-os { background: none; box-shadow: none; padding: 0; gap: 4px; }
 .ask-card .get.is-live .get-os::before { top: 0; }
@@ -334,42 +300,16 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .ask-card .get-rel { margin-top: -4px; }
 .ask-card .get-panes { min-width: 0; }
 .is-done ~ * .ask-card-h span, .ask-card.is-done .ask-card-h span { color: var(--done); }
-.ask-card.is-done .ask-card-h .p-dot { background: var(--done); }
-.ask-card.is-done .ask-card-h .p-dot::after { animation: none; opacity: 0; }
-.js .d-ask .hero:not(.is-ready) > .ask-card { opacity: 0; animation: ask-safe 1ms 2.4s forwards; }
 @keyframes ask-safe { to { opacity: 1; } }
-
-.d-ask .sec .say { font-size: clamp(30px, 3.3vw, 48px); }
-/* Here the visitor asks to be shown, so the window follows the bubble with nothing between. */
-/* The window takes all the room the thread has, so its words can be read. */
-.d-ask .look { padding-top: clamp(20px, 3.2vh, 38px); padding-inline: clamp(16px, 2vw, 28px); }
-.d-ask .private > * { margin-inline: 0; }
-/* On the tinted band the visitor's bubble is the window's colour, on the right like every other. */
-.d-ask .private > .q { max-width: min(100%, 34em); margin-left: auto; background: var(--win); }
-.d-ask .look .q { margin-bottom: 14px; margin-right: calc(clamp(24px, 5vw, 72px) - clamp(16px, 2vw, 28px)); }
-.d-ask .sec:not(.look) { padding-top: clamp(64px, 6.5vw, 96px); }
-.side-back { margin: 10px 10px 0; font: 550 14px/1.3 var(--text); color: var(--ink-2); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-@media (hover: hover) { .side-back:hover { color: var(--ink); } }
 
 @media (max-width: 360px) {
   .ask-card-h b { font-size: 17px; }
   .ask-card-h span { font-size: 13.5px; white-space: nowrap; }
 }
 
-/* ---- sections new to the home page ---- */
-.spot-text .body, .agents-text .body, .wt-text .body, .every-head .body { margin-top: 16px; }
-/* Each agent in its own worktree: the words, then the two places it shows in the app, side by side. */
-.wt { display: grid; gap: clamp(28px, 3.4vw, 44px); }
-.wt-text .body { max-width: 62ch; }
-.wt-more { margin-top: 20px; font-weight: 600; }
-.wt-pics { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 22px 28px; }
-.wt-pics > figure { min-width: 0; }
-.wt-pics figcaption { margin-top: 12px; font-size: 14.5px; color: var(--ink-2); }
 .crop-menu img { width: 253px; max-width: 253px; }
 .crop-pr { flex: 1 1 380px; }
 .crop-pr img { max-width: 611px; }
-/* Terminal, Browser and editor: the words beside one capture at its real size. */
-.spot-side { grid-template-columns: minmax(0, 1fr) minmax(0, 611px); align-items: center; column-gap: clamp(28px, 4vw, 64px); }
 .crop-term img { max-width: 611px; }
 
 /* ---- the last exchange and the footer: across the whole page, on the sidebar's tint, so the
@@ -443,10 +383,6 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
   .table tbody tr:hover { box-shadow: inset 0 -1px 0 var(--ink); }
   .table tbody tr:hover th { color: var(--ink); }
 }
-
-@container thread (max-width: 980px) {
-  .wt, .spot-side { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 860px) {
   .doc-pair { grid-template-columns: minmax(0, 1fr); }
 }
@@ -457,7 +393,6 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
   .foot-in { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 16px; padding: 20px 0 28px; }
   .foot nav { grid-column: 1 / -1; grid-row: 2; gap: 6px 20px; }
   .foot .who { grid-column: 2; grid-row: 1; margin: 0; font-size: 14px; }
-  .wt-pics { display: grid; grid-template-columns: minmax(0, 1fr); }
   .doc-picks .pick { padding: 20px 18px 22px; }
   .table { overflow: visible; }
   .table table { min-width: 0; }
@@ -530,7 +465,7 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .read-after .doc-faq h2, .read-after .hub-table h2 { font-size: clamp(28px, 2.6vw, 36px); }
 .doc-hub { margin-top: 28px; font-size: 16px; color: var(--ink-2); }
 .hub-note { margin-top: 16px; max-width: var(--measure); font-size: 15px; color: var(--ink-2); }
-.table-hub table { min-width: 860px; font-size: 15.5px; }
+.table-hub table { font-size: 15.5px; }
 .table-hub tbody th { width: 14%; }
 .table-hub td:nth-child(2) { width: 38%; }
 .table-hub td:nth-child(3), .table-hub td:nth-child(4), .table-hub td:nth-child(5) { color: var(--ink-2); }
@@ -548,10 +483,8 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 }
 @media (max-width: 720px) {
   .prose > .fig { margin-inline: 0; }
-  .table-hub table { min-width: 0; }
 }
 
-.get-share.is-nudge { animation: op-nudge 700ms var(--out); }
 @keyframes op-nudge { 0% { transform: none; } 30% { transform: scale(1.035); } 100% { transform: none; } }
 
 /* ---- the comparisons, drawn: a matrix of marks, small bar charts and a card for each pick ----
@@ -580,9 +513,17 @@ html.js[data-os0="linux"] .get:not(.is-set) .get-top, html.js[data-os0="linux"] 
 .mx-key { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 16px; font-size: 14px; color: var(--ink-2); }
 .mx-key li { display: inline-flex; align-items: center; gap: 7px; }
 /* The hub's matrix: eleven apps across, dots only; each column's name leads to its page. */
-.mx-hub { contain: paint; position: relative; overflow-x: auto; scrollbar-width: thin; }
-.mx-hub .mx { min-width: 1200px; table-layout: fixed; font-size: 14.5px; }
+/* Until its last column shows, its right edge is shaded: a cover that scrolls with the table hides
+   the shade at the end. The row names stay in view. */
+.mx-hub { contain: paint; position: relative; overflow-x: auto; scrollbar-width: thin;
+  background: linear-gradient(to left, var(--win) 40%, transparent) 100% 0 / 60px 100% no-repeat local, linear-gradient(to left, color-mix(in srgb, var(--bd-2) 75%, transparent), transparent) 100% 0 / 20px 100% no-repeat scroll; }
+.mx-hub .mx tbody th, .mx-hub .mx thead td { position: sticky; left: 0; z-index: 1; background: var(--win); box-shadow: 1px 0 0 var(--bd); }
+.hub-glance { container-type: inline-size; }
+.mx-hint { margin-bottom: 14px; }
+@container (min-width: 1100px) { .mx-hint { display: none; } }
+.mx-hub .mx { min-width: 1100px; table-layout: fixed; font-size: 14.5px; }
 .mx-hub .mx tbody th { width: 210px; }
+.mx-hub .mx thead td { width: 200px; }
 .mx-hub .mx thead th { font-size: 14.5px; line-height: 1.2; padding-right: 8px; text-align: center; letter-spacing: calc(-0.005em * var(--track)); }
 .mx-hub .mx thead th a { display: inline-block; padding-bottom: 2px; background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat; }
 .mx-hub .mx td { padding: 11px 4px; text-align: center; }
@@ -662,7 +603,9 @@ details.facts-all > ul { padding-bottom: 24px; }
   .mx-n2 { --cols: 2; } .mx-n3 { --cols: 3; } .mx-n4 { --cols: 4; }
   .mx-wrap:not(.mx-hub) .mx-n4 .mx-note { margin-left: 0; }
   .mx-n4 .mx-c .mk { display: block; margin-bottom: 4px; }
-  .mx-hub { margin-inline: calc(var(--gutter) * -1); padding-inline: var(--gutter); }
+  /* To the screen's right edge; three apps and part of a fourth show beside the row names. */
+  .mx-hub { margin-right: calc(clamp(24px, 5vw, 72px) * -1); }
+  .mx-hub .mx { min-width: 920px; }
 }
 /* Three or four apps don't fit side by side on a narrow phone: two to a line, each cell named. The
    header row stays for a screen reader, which reads the name from it rather than from the cell. */
@@ -675,8 +618,8 @@ details.facts-all > ul { padding-bottom: 24px; }
   .mx-wrap:not(.mx-hub) .mx-n4 .mx-note { margin-left: 24px; }
 }
 @media (max-width: 640px) {
-  .mx-hub .mx tbody th, .mx-hub .mx thead td { position: sticky; left: 0; z-index: 1; background: var(--win); width: 150px; }
-
+  .mx-hub .mx tbody th, .mx-hub .mx thead td { width: 128px; padding-right: 8px; font-size: 13.5px; }
+  .mx-hub .mx thead th { font-size: 12.5px; padding-inline: 2px; }
   .doc-picks .pick, .pick-row .pick { padding: 20px 18px 18px; }
   .pick-list { font-size: 17px; }
   .bars th { width: 44%; }
@@ -684,7 +627,6 @@ details.facts-all > ul { padding-bottom: 24px; }
 .doc-sec ul.mx-key, .prose ul.mx-key { display: flex; gap: 8px 22px; padding-left: 0; list-style: none; font-size: 14px; }
 .doc-sec ul.mx-key li, .prose ul.mx-key li { padding-left: 0; margin: 0; }
 .doc-sec ul.mx-key li::before { display: none; }
-.mx-hub .mx thead td { width: 200px; }
 /* A grid item is as wide as its content by default; the hub's matrix scrolls inside its own box. */
 .read-after > *, .doc-body > *, .viz-row > *, .doc-sec { min-width: 0; }
 .doc-sec .hub-note { font-size: 15px; }
@@ -693,31 +635,42 @@ details.facts-all > ul { padding-bottom: 24px; }
 /* Site masthead and product tour */
 :root { --wide: 1260px; }
 .page-ask { display: block; }
-.mast, .d-ask .hero, .d-ask .look { width: min(90%, 1180px); margin-inline: auto; padding-inline: 0; }
-.mast, .mast nav, .actions, .tour { display: flex; align-items: center; }
+.mast { width: min(90%, 1180px); margin-inline: auto; padding-inline: 0; }
+.mast, .mast nav { display: flex; align-items: center; }
 .mast { padding-block: 20px; justify-content: space-between; border-bottom: 1px solid var(--bd); font-size: 15px; font-weight: 550; }
-.mast nav, .actions { gap: clamp(16px, 2.5vw, 36px); }
-.mast nav a, .actions a { padding-block: 10px; }
-.mast nav a:hover, .actions a:not(.primary):hover { color: var(--ink); }
-.mast .primary, .actions .primary { padding: 10px 18px; border-radius: 10px; background: var(--ink); color: var(--win); }
-.actions .primary { padding: 14px 24px; }
+.mast nav { gap: clamp(16px, 2.5vw, 36px); }
+.mast nav a { padding-block: 10px; }
+.mast nav a:hover { color: var(--ink); }
+.mast .primary { padding: 10px 18px; border-radius: 10px; background: var(--ink); color: var(--win); }
 .primary:hover { background: var(--ink); }
-.actions { margin-block: 24px 12px; font-size: 16px; font-weight: 600; }
-.platforms { color: var(--ink-2); font-size: 14px; }
-.d-ask .look { padding-top: 0; position: relative; }
-.d-ask .q, .d-ask .private > .q { margin: 0 0 16px; padding: 0; background: transparent; color: var(--ink); font-weight: 600; font-size: 16px; }
+.d-ask .q { margin: 0 0 16px; padding: 0; background: transparent; color: var(--ink); font-weight: 600; font-size: 16px; }
 .doc { padding-top: clamp(42px, 6vw, 96px); }
-.doc h1, .d-ask .say, .close-h, .prose h2 { letter-spacing: -.025em; line-height: 1.06; }
+.doc h1, .close-h, .prose h2 { letter-spacing: -.025em; line-height: 1.06; }
 .doc h1 { font-size: clamp(38px, 5.6vw, 80px); }
 .doc-head { padding-bottom: 36px; border-bottom: 1px solid var(--bd); }
-#download, .tw { min-width: 0; }
+#download { min-width: 0; }
+/* The bar's links are a popover: laid out in the bar where they fit, and behind Menu on a phone. It
+   needs no script. A browser without popovers skips the :popover-open rules and shows the links in
+   the bar's second row. */
+.mast nav { position: static; inset: auto; width: auto; height: auto; margin: 0; padding: 0; border: 0; overflow: visible; background: none; color: inherit; }
+.mast-menu { display: none; }
 @media (max-width: 800px) {
-  .mast { flex-wrap: wrap; padding: 14px 0 4px; }
-  .mast nav { order: 3; width: 100%; justify-content: space-between; font-size: clamp(13px, 3.55vw, 15px); gap: 4px; margin-top: 6px; }
-
-
-  .actions { margin-top: 18px; }
-
+  .mast { padding: 14px 0; }
+}
+@media (max-width: 640px) {
+  .mast { flex-wrap: wrap; gap: 0 6px; }
+  .mast-menu { margin-left: auto; padding: 10px 12px; border-radius: 10px; }
+  .mast nav { order: 3; width: 100%; justify-content: space-between; font-size: clamp(13px, 3.55vw, 15px); gap: 4px; }
+}
+@supports selector(:popover-open) {
+  @media (max-width: 640px) {
+    .mast-menu { display: block; }
+    .mast-menu:has(+ :popover-open) { background: var(--surface); }
+    .mast nav:not(:popover-open) { display: none; }
+    .mast nav:popover-open { position: absolute; top: 68px; right: 5%; display: grid; width: 220px; padding: 8px; border: 1px solid var(--bd-2); border-radius: 14px; background: var(--raised); color: var(--ink); font-size: 17px; box-shadow: 0 20px 44px -12px rgb(var(--shade) / 0.26); }
+    .mast nav:popover-open a { padding: 11px 12px; border-radius: 8px; }
+    .mast nav a:active { background: var(--surface); }
+  }
 }
 
 .contents { display: grid; gap: 12px; padding-top: 36px; font-size: 15px; line-height: 1.4; }
@@ -729,13 +682,11 @@ details.facts-all > ul { padding-bottom: 24px; }
   /* A wide table runs under the list's column, so there the list scrolls away with the page. */
   .reading:has(.prose > .table-wide) .contents { position: static; max-height: none; }
 }
-.d-ask .sec.private { background: transparent; border-block: 1px solid var(--bd); }
-.d-ask .doc, .d-ask .sec:not(.look) { max-width: 1324px; margin-inline: auto; }
+.d-ask .doc { max-width: 1324px; margin-inline: auto; }
 
 .jumps { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 15px; }
 .jumps a { padding-block: 6px; text-decoration: underline; text-underline-offset: 5px; text-decoration-color: var(--bd-2); }
 .jumps a:hover { color: var(--ink); text-decoration-color: currentColor; }
-.look:not(:has(.is-live)) .tour-title { position: static; margin-bottom: 16px; }
 
 .route { width: min(90%, 1152px); margin: auto; }
 .route h2, .doc:has(.stage) h1 { font: 590 clamp(38px, 4.1vw, 64px)/1.05 var(--display); letter-spacing: -.022em; }
@@ -799,16 +750,16 @@ body:has(.summit) { background: linear-gradient(var(--win) 140px,var(--surface) 
 #get .get-meta { font-size: 14px; }
 #get .get-cmds { margin-inline: auto; }
 #get .get-pane { grid-area: 1/1; position: relative; }
-#get .get-pane[data-os=cli]:has(select) { grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 6px; width: min(100%, 610px); margin-inline: auto; }
+.js #get .get-pane[data-os=cli] { grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 6px; width: min(100%, 610px); margin-inline: auto; }
 #get select { font: 540 14px var(--text); border: 1px solid var(--bd-2); background: var(--raised); color: var(--ink); border-radius: 10px; padding: 0 8px; height: 46px; cursor: pointer; }
-#get select + .get-cmds .k, #get .get-cmds li[hidden] { display: none; }
-#get select + .get-cmds li { grid-template-columns: minmax(0,1fr) 34px; height: 46px; }
-#get select + .get-cmds .copy { grid-area: 1/2; }
+.js #get .get-cmds .k, #get .get-cmds li[hidden], .js #get .get-cmds:not(.is-set) li + li { display: none; }
+.js #get .get-cmds li { grid-template-columns: minmax(0,1fr) 34px; height: 46px; }
+.js #get .get-cmds .copy { grid-area: 1/2; }
 #get .get-pane[data-os=cli] { align-content: center; }
 @media (max-width:720px) {
-  #get .get-pane[data-os=cli]:has(select) { grid-template-columns: minmax(0,1fr); gap: 4px; }
+  .js #get .get-pane[data-os=cli] { grid-template-columns: minmax(0,1fr); gap: 4px; }
   #get select { height: 30px; justify-self: center; font-size: 13px; }
-  #get select + .get-cmds li { height: 44px; padding-block: 3px; }
+  .js #get .get-cmds li { height: 44px; padding-block: 3px; }
   #get .get-cmds code { font-size: 12px; line-height: 1.3; }
   #get .get-files { gap: 8px; font-size: 13px; }
   #get .get-extra { display: none; }
@@ -820,8 +771,9 @@ body:has(.summit) { background: linear-gradient(var(--win) 140px,var(--surface) 
   .get.is-live .get-os::before { transition: none; }
 }
 .explorer { width: min(94%,1360px); margin: 24px auto 0; display: flex; flex-direction: column; gap: 12px; }
-.viewport { border-radius: 14px; overflow: auto; box-shadow: 0 1px 0 1px var(--bd-2), 0 12px 32px -12px rgb(var(--shade)/.24),0 38px 90px -38px rgb(var(--shade)/.25); background: var(--bg); scrollbar-width: thin; }
-.screen { width: 1360px; height: 850px; position: relative; }
+/* The whole window at every width: the capture is drawn as wide as there is room for. */
+.viewport { border-radius: 14px; overflow: hidden; box-shadow: 0 1px 0 1px var(--bd-2), 0 12px 32px -12px rgb(var(--shade)/.24),0 38px 90px -38px rgb(var(--shade)/.25); background: var(--bg); }
+.screen { aspect-ratio: 1360 / 850; position: relative; }
 .screen picture { position: absolute; inset: 0; }
 .screen img { width: 100%; height: auto; }
 .screen picture[aria-hidden=true] { opacity: 0; }
@@ -843,7 +795,6 @@ html:not(.js) .views { display: none; }
   .intro h1 span { display: block; }
   .intro > p { margin-block: 12px 18px; }
   .explorer { width: 92%; gap: 10px; margin-top: 18px; }
-  .viewport { height: 450px; scrollbar-width: none; }
   .views { order: 0; gap: 0; }
   .views button { font-size: clamp(12px,3.4vw,15px); padding: 13px 2.1vw; }
 }
@@ -855,9 +806,8 @@ html:not(.js) .views { display: none; }
 }
 
 @media (max-width: 640px) {
-  .explorer .viewport { width: min(100%,359px); margin: auto; height: auto; overflow: hidden; }
-  .screen { width: 100%; height: auto; aspect-ratio: 359 / 487; }
-  .screen img { width: 100%; }
+  .explorer .viewport { width: min(100%,359px); margin: auto; }
+  .screen { aspect-ratio: 359 / 487; }
 }
 
 #every h3 { font-size: 24px; color: var(--ink); margin: 20px 0 6px; }

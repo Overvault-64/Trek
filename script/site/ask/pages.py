@@ -244,7 +244,7 @@ def compare_hub(reg):
         rows.append((slug, fm))
     trek = ("Trek", "Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models",
             "macOS 13 or later, Windows 11 x64, Linux (preview), with an iPhone and iPad app", "Apache-2.0", "Free desktop app. Trek Plus in the iPhone app is optional, from $4.99 a month in the US")
-    head_row = "".join(f'<th scope="col">{h}</th>' for h in ("", "Agents", "Platforms", "Licence", "Price"))
+    head_row = "".join(f'<th scope="col">{h}</th>' for h in ('<span class="vh">App</span>', "Agents", "Platforms", "Licence", "Price"))
 
     def tr(cells, href=None):
         name = f'<a class="text-link" href="{href}">{html.escape(cells[0])}</a>' if href else html.escape(cells[0])
@@ -266,6 +266,7 @@ def compare_hub(reg):
         if p.get("memory"):
             mem.append(p["memory"])
     grid = (f'<section class="doc-sec hub-glance" id="table" aria-labelledby="table-h"><h2 id="table-h">At a glance</h2>'
+            f'<p class="mx-hint">Scroll the table sideways to see all {len(cols)} apps.</p>'
             f'{viz.matrix(cols, "What each app does, row by row", notes=False, links=links, cls="mx-hub")}{viz.legend()}'
             f'<p class="hub-note">Each mark restates a line of that app’s comparison page, where the reason and its source are. '
             f'Trek’s column is for Trek {b.VERSION or ""}, made by one developer, Toby Dokyi.</p></section>')
