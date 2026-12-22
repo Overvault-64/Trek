@@ -1315,6 +1315,134 @@ fn a_follow_up_sent_on_the_mac_reaches_a_phone_that_follows_the_thread() {
     });
 }
 
+/// A model that hides its reasoning thinks before every step. A phone that follows its turn is
+/// sent each step, and is never told to read the thread again because the thoughts went.
+#[test]
+fn a_turn_of_hidden_thoughts_never_resets_a_phone_that_follows_it() {
+    use trek_agents::AgentEvent;
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "first thread");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.update(cx, |ws, cx| {
+            ws.start_test_remote();
+            ws.push_remote_changes(cx);
+        });
+        for (turn, error) in [(0, None), (1, Some("Interrupted".to_string()))] {
+            let mut seq = ask(&trek, cx, transcript_req(&id, None, Some(50)))
+                .unwrap()
+                .seq;
+            let mut catch_up = |cx: &mut gpui_kit::TestAppContext, what: &str| {
+                trek.update(cx, |ws, cx| ws.push_remote_changes(cx));
+                let got = ask(&trek, cx, transcript_req(&id, Some(seq), Some(50))).unwrap();
+                assert!(
+                    got.base <= seq,
+                    "read again from the start after {what} of turn {turn}: {got:#?}"
+                );
+                seq = got.seq;
+            };
+            for step in 0..5 {
+                for events in [
+                    vec![AgentEvent::ReasoningDelta(String::new())],
+                    vec![AgentEvent::ToolStarted {
+                        id: format!("call-{turn}-{step}"),
+                        title: "Bash".into(),
+                        detail: "cargo test".into(),
+                    }],
+                    vec![AgentEvent::ToolFinished {
+                        id: format!("call-{turn}-{step}"),
+                        output: "ok".into(),
+                        ok: true,
+                    }],
+                    vec![
+                        AgentEvent::ReasoningDelta(String::new()),
+                        AgentEvent::TextDelta(format!("Step {step} of {turn} is done.")),
+                        AgentEvent::TextDone(format!("Step {step} of {turn} is done.")),
+                    ],
+                ] {
+                    trek.update(cx, |ws, cx| ws.apply_events(&id, events, cx));
+                    catch_up(cx, &format!("step {step}"));
+                }
+            }
+            let blank = trek.read(cx, |ws, _| {
+                (ws.live[&id].items.iter())
+                    .filter(|i| matches!(i, trek_core::store::Item::Reasoning { text } if text.trim().is_empty()))
+                    .count()
+            });
+            assert_eq!(blank, 0, "each went as the next step came");
+            // Stopped while it thinks, the last of them is still there.
+            if error.is_some() {
+                let thinks = vec![AgentEvent::ReasoningDelta(String::new())];
+                trek.update(cx, |ws, cx| ws.apply_events(&id, thinks, cx));
+                catch_up(cx, "the last thought");
+            }
+            trek.update(cx, |ws, cx| {
+                ws.apply_events(&id, vec![AgentEvent::TurnComplete { error }], cx)
+            });
+            catch_up(cx, "the end");
+        }
+    });
+}
+
+/// A message sent while a model thinks in hiding: a phone has been sent the empty thought and the
+/// message after it. What comes next adds no row, and the thought isn't taken out for it: the
+/// transcript would be shorter than what the phone has.
+#[test]
+fn a_message_sent_during_a_hidden_thought_never_resets_a_phone() {
+    use trek_agents::AgentEvent;
+    use trek_core::store::Item;
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "first thread");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.update(cx, |ws, cx| {
+            ws.start_test_remote();
+            ws.push_remote_changes(cx);
+            ws.apply_events(&id, vec![AgentEvent::ReasoningDelta(String::new())], cx);
+            // As sending does while a turn runs.
+            let live = ws.live.get_mut(&id).unwrap();
+            live.items.push(Item::User {
+                text: "Mind the tests too".into(),
+                images: vec![],
+                at: Some(1),
+                resume: None,
+                aside: false,
+            });
+            live.reasoning = None;
+            ws.push_remote_changes(cx);
+        });
+        let blank = |trek: &common::Trek, cx: &mut gpui_kit::TestAppContext| {
+            trek.read(cx, |ws, _| {
+                (ws.live[&id].items.iter())
+                    .filter(|i| matches!(i, Item::Reasoning { text } if text.trim().is_empty()))
+                    .count()
+            })
+        };
+        let mut seq = ask(&trek, cx, transcript_req(&id, None, Some(50)))
+            .unwrap()
+            .seq;
+        for (events, left) in [
+            (
+                vec![AgentEvent::Context {
+                    used: 10,
+                    window: 100,
+                }],
+                1,
+            ),
+            (vec![AgentEvent::TextDelta("I will.".into())], 0),
+        ] {
+            trek.update(cx, |ws, cx| {
+                ws.apply_events(&id, events, cx);
+                ws.push_remote_changes(cx);
+            });
+            assert_eq!(blank(&trek, cx), left, "it goes once a row takes its place");
+            let got = ask(&trek, cx, transcript_req(&id, Some(seq), Some(50))).unwrap();
+            assert!(got.base <= seq, "read again from the start: {got:#?}");
+            seq = got.seq;
+        }
+    });
+}
+
 #[test]
 fn a_row_says_what_it_waits_on_and_which_request_answers_it() {
     run(async |cx| {

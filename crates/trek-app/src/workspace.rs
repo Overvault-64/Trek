@@ -1592,6 +1592,34 @@ impl LiveThread {
         }
     }
 
+    /// Models that hide their reasoning leave an empty "Thought" before each step. It goes as soon
+    /// as something follows it: left to the turn's end, hundreds went at once, every row after
+    /// them moved, and the transcript was suddenly shorter than what a phone had been sent, which
+    /// then had to read it again. `before`: how long it was before what just came in; it never
+    /// gets shorter than that (a phone may have been sent all of it), so one that nothing took the
+    /// place of yet stays until something does.
+    fn drop_blank_thoughts(&mut self, before: usize) {
+        // A card brought down to the end moves the rows after it up by one.
+        const MOVED: usize = 8;
+        let last = self.items.len().saturating_sub(1);
+        let mut spare = self.items.len().saturating_sub(before);
+        for ix in (before.saturating_sub(MOVED)..last).rev() {
+            if spare == 0 {
+                break;
+            }
+            if self.reasoning == Some(ix)
+                || !matches!(&self.items[ix], Item::Reasoning { text } if text.trim().is_empty())
+            {
+                continue;
+            }
+            self.items.remove(ix);
+            spare -= 1;
+            for at in [&mut self.streaming, &mut self.reasoning] {
+                *at = at.map(|p| p - usize::from(p > ix));
+            }
+        }
+    }
+
     /// One of its agent's own sub-agents called `delegate_task` (or `start_thread`, `handoff`):
     /// the row Trek makes for it has no call in this transcript to wait for.
     fn spawned_by_step(&mut self) {
@@ -7310,6 +7338,7 @@ impl Workspace {
         let mut agents_lost = false;
         {
             let live = self.live.entry(id.to_string()).or_default();
+            let rows_before = live.items.len();
             let had_agents = live.background_agents().next().is_some();
             live.last_active = Some(cx.background_executor().now());
             // When the turn ending here began, as wall time (`note_branch`).
@@ -7828,8 +7857,8 @@ impl Workspace {
                             true => "Interrupted".to_string(),
                             false => e,
                         });
-                        // Models that hide their reasoning leave empty "Thought" rows behind. Removing
-                        // them shifts positions; the rows' ids keep saves and views lined up.
+                        // An empty "Thought" row (a model that hides its reasoning) with nothing
+                        // after it yet goes too (`drop_blank_thoughts`), and any from before.
                         live.items.retain(
                             |i| !matches!(i, Item::Reasoning { text } if text.trim().is_empty()),
                         );
@@ -7952,6 +7981,7 @@ impl Workspace {
                 }
             }
             live.place_task_rows(false);
+            live.drop_blank_thoughts(rows_before);
             live.revision += 1;
             agents_gone = had_agents
                 && !exited

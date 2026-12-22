@@ -183,6 +183,11 @@ final class MockHost: Backend {
                 }
             }
         }
+        // `-TrekDemoHidden <seconds>`: the opened thread works for that long with a model that hides its
+        // reasoning, then its turn ends as a real computer ends one: the empty thoughts go, every
+        // item after them moves up, and the phone is told to read the thread again.
+        let hidden = UserDefaults.standard.double(forKey: "TrekDemoHidden")
+        if hidden > 0, let tid = Launch.open { workHiding(in: tid, for: hidden) }
         // `-TrekDemoChat <seconds>`: a message into the opened thread that often, each answered, so
         // new answers keep arriving under the reader (the transcript's layout as a long thread grows).
         if Launch.demoChat > 0, let tid = Launch.open {
@@ -782,6 +787,37 @@ final class MockHost: Backend {
             // own screen, whoever is subscribed. A phone reading it says so again (`mark_seen`).
             $0.unseen = true
             if $0.section == .working { $0.section = .inbox }
+        }
+    }
+
+    private func workHiding(in tid: String, for secs: Double) {
+        later(2) { [weak self] in
+            guard let self else { return }
+            append(tid, .user(text: "Check every crate, one by one", images: 0))
+            update(tid) { $0.runState = .working; $0.workingSince = Self.now; $0.activity = "Running" }
+            for k in 0..<12 {
+                append(tid, .reasoning(text: ""))
+                append(tid, .tool(ToolCall(callId: "hidden-\(k)", tool: .command, title: "Run", detail: "cargo test -p crate-\(k)",
+                                           status: .done, output: "", added: nil, removed: nil)))
+            }
+        }
+        later(secs) { [weak self] in
+            guard let self else { return }
+            append(tid, .assistant(text: "Every crate passes.", streaming: false))
+            append(tid, .turnEnd(tookSecs: Int(secs)))
+            var n = -1
+            var kept: [TItem] = []
+            for item in items[tid] ?? [] {
+                if case .reasoning("") = item.body { continue }
+                let kind = item.id.prefix(1)
+                if kind == "i" { n += 1 }
+                kept.append(kind == "r" ? item : TItem(id: "\(kind)\(max(n, 0))", seq: item.seq, at: item.at, body: item.body, extras: item.extras))
+            }
+            items[tid] = kept
+            counters[tid] = n
+            rewritten[tid] = nextSeq(tid)
+            update(tid) { $0.runState = .idle; $0.activity = nil; $0.workingSince = nil }
+            deliver(.transcriptReset(tid))
         }
     }
 

@@ -161,6 +161,8 @@ final class AppModel {
     /// How many items a thread opens with; earlier ones come a page at a time as the user scrolls up.
     static let firstPage = 60
     static let earlierPage = 200
+    /// The most a host sends at once.
+    static let bridgePage = 500
     @ObservationIgnored private var cacheSaves: Set<String> = []
     /// The Live Activity.
     @ObservationIgnored let activities = TurnActivities()
@@ -193,6 +195,9 @@ final class AppModel {
     @ObservationIgnored var offDisk: Set<String> = []
     /// The thread screens up, the one in view last (a side chat's sheet is over its thread's).
     @ObservationIgnored private(set) var screens: [String] = []
+    /// The views on each of those screens: an iPad window made narrow or wide draws the thread in
+    /// a new view, and the old one goes after the new one is up.
+    @ObservationIgnored private var views: [String: Set<UUID>] = [:]
     /// The app is in front (not in the background, nor under the app switcher).
     @ObservationIgnored var sceneActive = true
     /// When the Mac is told a thread has been seen.
@@ -575,6 +580,7 @@ final class AppModel {
         stores = stores.filter { !link.owns($0.key) }
         holders = holders.filter { !link.owns($0.key) }
         screens.removeAll { link.owns($0) }
+        views = views.filter { !link.owns($0.key) }
         // Their text is kept on disk (a machine paired again finds it); photos and files aren't.
         for (id, c) in composers where link.owns(id) { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = composers.filter { !link.owns($0.key) }
@@ -645,6 +651,7 @@ final class AppModel {
         stores = [:]
         holders = [:]
         screens = []
+        views = [:]
         for c in composers.values { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = [:]
         sending = [:]
@@ -1034,6 +1041,7 @@ final class AppModel {
         let s = ThreadStore(id: tid, host: link(for: tid)?.id ?? "demo", summary: thread(tid))
         s.onChange = { [weak self, weak s] in if let s { self?.scheduleCacheSave(s) } }
         s.onArrived = { [weak self, weak s] in if let s { self?.itemsArrived(s) } }
+        s.onGap = { [weak self, weak s] in if let s { self?.bridgeGap(s) } }
         stores[tid] = s
         return s
     }
@@ -1044,8 +1052,9 @@ final class AppModel {
     /// Opens a thread's transcript: what the cache has shows at once, and the host sends what's
     /// newer (or the last page, when it's the first time). `holder`: who wants it (the thread's
     /// own screen unless said); it stays open until each has let go (`unsubscribe`).
-    func subscribe(_ tid: String, as holder: String = AppModel.onScreen) {
+    func subscribe(_ tid: String, as holder: String = AppModel.onScreen, view: UUID? = nil) {
         holders[tid, default: []].insert(holder)
+        if let view { views[tid, default: []].insert(view) }
         if holder == Self.onScreen {
             // Its screen is the one in view now, over any that was (a side chat over its thread).
             screens.removeAll { $0 == tid }
@@ -1100,7 +1109,12 @@ final class AppModel {
     }
 
     /// `holder` is done with `tid`'s transcript; the last one to let go closes it.
-    func unsubscribe(_ tid: String, as holder: String = AppModel.onScreen) {
+    func unsubscribe(_ tid: String, as holder: String = AppModel.onScreen, view: UUID? = nil) {
+        if let view {
+            views[tid]?.remove(view)
+            guard views[tid]?.isEmpty ?? true else { return }
+            views[tid] = nil
+        }
         holders[tid]?.remove(holder)
         if holder == Self.onScreen {
             let was = screens.last
@@ -1117,6 +1131,37 @@ final class AppModel {
         saveCache(s)
         s.trim(to: TranscriptCache.keepItems)
         link(for: tid)?.backend.send(.unsubscribe(threadId: s.bareId), id: nil)
+    }
+
+    /// How long after a thread's list has gone another may still take over from it.
+    @ObservationIgnored var listTakesOver: Duration = .seconds(1)
+
+    /// The list that showed `s` is gone. When none has taken over a moment later (an iPad window
+    /// made narrow draws the thread in a new one), it was left: opened again, it's at the latest,
+    /// with its last page.
+    func listGone(_ s: ThreadStore) {
+        Task {
+            try? await Task.sleep(for: listTakesOver)
+            guard s.list == nil else { return }
+            s.place = nil
+            if !s.subscribed { s.trim(to: TranscriptCache.keepItems) }
+        }
+    }
+
+    /// The pages between what's being read and the transcript's last page, one after another.
+    private func bridgeGap(_ s: ThreadStore) {
+        guard let gap = s.gap else { return }
+        guard let before = gap.before else { return s.closeGap() }
+        protocolLog.info("transcript \(s.id, privacy: .public): someone is reading further up: the pages before \(before, privacy: .public) first")
+        request(.transcriptBefore(threadId: s.id, before: before, limit: Self.bridgePage)) { [weak self, weak s] reply in
+            guard let s else { return }
+            switch reply {
+            case .transcriptPage(_, _, let items, let more):
+                if s.bridge(items, more: more, number: gap.number) { self?.bridgeGap(s) }
+            case .error(_, let code, _) where code == .notSent || code == .dropped: s.dropGap(number: gap.number)
+            default: if s.gap?.number == gap.number { s.closeGap() }
+            }
+        }
     }
 
     /// The page before the earliest item loaded, when there is one.

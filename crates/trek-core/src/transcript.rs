@@ -240,6 +240,22 @@ impl Transcript {
         }
     }
 
+    /// Take the item at `ix` out; its row is deleted on the next save.
+    pub fn remove(&mut self, ix: usize) {
+        if ix >= self.items.len() {
+            return;
+        }
+        self.settle();
+        self.edited(ix);
+        self.items.remove(ix);
+        let id = self.ids.remove(ix);
+        self.forget(id);
+        self.own.retain(|o| *o != ix);
+        for o in &mut self.own {
+            *o -= usize::from(*o > ix);
+        }
+    }
+
     /// Keep only the items `keep` accepts; the rest are deleted on the next save.
     pub fn retain(&mut self, mut keep: impl FnMut(&Item) -> bool) {
         let mut kept_items = Vec::with_capacity(self.items.len());
@@ -450,6 +466,24 @@ mod tests {
         // The stored empty row is deleted; the unsaved one simply never gets written.
         assert_eq!(c.removed, ["r".to_string()]);
         assert_eq!(c.appended, vec![(tail_id.as_str(), &text("more"))]);
+    }
+
+    #[test]
+    fn remove_takes_one_row_out_and_moves_the_rest_up() {
+        let mut t = Transcript::stored(vec![
+            ("a".into(), text("1")),
+            ("b".into(), text("2")),
+            ("own".into(), tool("trek-pr:1")),
+        ]);
+        t.push(tool("trek-task:2"));
+        let _ = t.take_edited_from();
+        t.remove(1);
+        t.remove(9);
+        assert_eq!(t.len(), 3);
+        assert_eq!(t.ids()[..2], ["a".to_string(), "own".to_string()]);
+        assert_eq!(t.own_rows().map(|(ix, _)| ix).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(t.take_edited_from(), Some(1));
+        assert_eq!(t.changes().removed, ["b".to_string()]);
     }
 
     #[test]

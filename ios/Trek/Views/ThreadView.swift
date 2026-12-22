@@ -173,6 +173,8 @@ private struct ThreadScreen: View {
     @Environment(\.leaveDetail) private var leaveDetail
     /// The thread's composer, kept by the model: leaving this screen doesn't lose what's in it.
     let composer: ComposerState
+    /// This view of it (`AppModel.subscribe`).
+    @State private var view = UUID()
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var archiving = false
@@ -304,7 +306,7 @@ private struct ThreadScreen: View {
             }
             .onAppear {
                 composer.mode = model.followUpMode
-                model.subscribe(threadID)
+                model.subscribe(threadID, view: view)
                 let link = model.link(for: threadID)
                 if link?.usage == nil { model.loadUsage(quiet: true, on: link) }
                 // Screenshots' sheets are the thread's own, not a side chat's in its sheet.
@@ -331,7 +333,7 @@ private struct ThreadScreen: View {
                 default: break
                 }
             }
-            .onDisappear { model.unsubscribe(threadID) }
+            .onDisappear { model.unsubscribe(threadID, view: view) }
     }
 
     /// The models a turn can be retried with: the thread's agent's others.
@@ -483,7 +485,7 @@ private struct TranscriptList: View, nonisolated Equatable {
         // The list itself is UIKit (`TranscriptCollection`): it keeps the reader's place as rows
         // are measured, earlier pages land and answers grow. SwiftUI says what the rows are.
         GeometryReader { geo in
-            TranscriptCollection(rows: rows, generation: store.generation,
+            TranscriptCollection(rows: rows, generation: store.generation, store: store,
                                  environment: TranscriptEnvironment(model: model, projectHue: projectHue, liveThreadID: liveThreadID,
                                                                     calm: calm, compact: compact, openThread: openThread,
                                                                     dynamicTypeSize: dynamicTypeSize),
@@ -579,14 +581,14 @@ private struct TranscriptList: View, nonisolated Equatable {
             rows.append(.earlier(loading: store.loadingEarlier))
         }
         for block in blocks {
-            let open = groupOpen[block.id] ?? ((block.id == lastGroup && working) || Launch.expandAll)
+            let open = groupOpen[block.openKey] ?? ((block.id == lastGroup && working) || Launch.expandAll)
             var row = BlockRow(block: block, threadID: store.id, projectName: projectName,
                                expanded: open,
                                folded: folded[block.id] ?? [],
                                endsTurn: ends.contains(block.id),
                                latest: block.id == lastTurn || block.id == lastUser,
                                busy: working, retryModels: retryModels,
-                               toggle: { groupOpen[block.id] = !open },
+                               toggle: { groupOpen[block.openKey] = !open },
                                fold: { folded[block.id] = $0 },
                                act: perform)
             if block.id == lastTurn, block.isTurnEnd { row.goAhead = goAhead }
@@ -751,6 +753,32 @@ enum TranscriptRow: View, nonisolated Equatable, Identifiable {
         case .earlier: "~earlier"
         case .block(let r): r.part.map { "\(r.block.id)#\($0.index)" } ?? r.block.id
         case .footer: "~footer"
+        }
+    }
+
+    /// What the row says, the same for as long as it's there, whatever its id: ids are places in
+    /// the transcript, and stand for other rows once some before them have gone.
+    var says: String {
+        guard case .block(let r) = self else { return id }
+        switch r.block.kind {
+        case .user(let text, _, let at, _): return "user \(at ?? 0) \(text.prefix(80))"
+        case .assistant(let text, _): return "answer \(r.part?.index ?? 0) \(text.prefix(48))"
+        case .group(let items):
+            if let call = r.block.firstCall { return "group \(call)" }
+            for case .reasoning(let text) in items.map(\.body) where !text.isEmpty { return "thought \(text.prefix(48))" }
+            return "thought"
+        case .turnEnd(_, let at): return "end \(at ?? 0)"
+        case .subAgent(let call): return "agent \(call.callId)"
+        case .notice(let text): return "notice \(text.prefix(48))"
+        case .error(let text): return "error \(text.prefix(48))"
+        case .limit(let text, _): return "limit \(text.prefix(48))"
+        case .handoff(let from, let to): return "handoff \(from) \(to)"
+        case .changes(let c): return "changes \(c.files.map(\.path).joined(separator: " ").prefix(200))"
+        case .threadLink(let link): return "link \(link.threadId)"
+        case .card(let card): return "card \(card.key)"
+        case .unsupported: return "unsupported"
+        // A request's id is its own.
+        case .resolved: return id
         }
     }
 
