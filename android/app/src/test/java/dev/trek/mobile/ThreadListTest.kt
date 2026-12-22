@@ -70,10 +70,12 @@ class ThreadListTest {
     @Test fun markdownBlocksAndInline() {
         val b = MarkdownParser.blocks("# Plan\n\n1. Read the test\n2. Fix **the race**\n- nested\n\n```rust\nfn x() {}\n```\nDone.")
         assertEquals(MdBlock.Heading(1, "Plan"), b[0])
-        assertEquals(MdBlock.Bullet("1.", "Read the test", 0), b[1])
-        assertEquals(MdBlock.Bullet("•", "nested", 0), b[3])
-        assertEquals(MdBlock.Code("rust", "fn x() {}"), b[4])
-        assertEquals(MdBlock.Paragraph("Done."), b[5])
+        val numbered = (b[1] as MdBlock.Listed).list
+        assertTrue(numbered.ordered)
+        assertEquals(listOf(MdBlock.Paragraph("Read the test")), numbered.items[0].blocks)
+        assertEquals(listOf(MdBlock.Paragraph("nested")), (b[2] as MdBlock.Listed).list.items.single().blocks)
+        assertEquals(MdBlock.Code("rust", "fn x() {}"), b[3])
+        assertEquals(MdBlock.Paragraph("Done."), b[4])
         val s = MarkdownParser.inline("Run `cargo test` and **then** see [docs](https://example.com)", androidx.compose.ui.text.SpanStyle(), androidx.compose.ui.text.SpanStyle())
         assertEquals("Run \u202Fcargo test\u202F and then see docs", s.text)
     }

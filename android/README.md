@@ -60,10 +60,12 @@ Use these rather than drawing your own, so every screen matches.
 | Glass, buttons | `Components.kt`: `Modifier.glass`, `pressable`, `EmberButton`, `InkButton`, `QuietButton`, `GlassCircle` |
 | Inset-grouped sections and rows | `Components.kt`: `GroupSection`, `IconRow`, `Hairline`, `Card`, `SectionLabel` |
 | `AgentGlyph`, `ProjectBadge`, `BeaconDot`, `DiffStat` | `Components.kt`: `AgentLogo`, `ProjectBadge`, `StatusDot`, `DiffStat` |
-| `FileChip` | `Steps.kt`: `FileChip` |
+| `FileChip`, `FileBadge`, `FolderIcon`, `FileTint` | `Steps.kt`: `FileChip`; `FileIcons.kt`: `FileBadge`, `FolderIcon`, `FileTint` |
 | Toasts, haptics | `Chrome.kt`: `Toasts`, `Haptics` |
 
 Icons are Lucide, as on the iPhone, converted to vector drawables (`res/drawable/lucide_*.xml`).
+File and folder icons are Catppuccin's, as on the iPhone (`res/drawable*/fi_*.xml`, Latte for light and
+Mocha for dark): `script/file-icons.py` imports them for every platform at once.
 
 ## Adding a screen
 
