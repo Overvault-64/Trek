@@ -1,5 +1,5 @@
 //! Recordings through the Mac's dictation as a take would hear them: the sound goes to the helper
-//! in real time, then ✓. For measuring words, names and waits (docs/PERF.md, "Dictation"); no
+//! in real time, then ✓. For measuring words, names and waits (docs/PERFORMANCE.md, "Dictation"); no
 //! microphone is opened.
 //!
 //!     dictate_bench <cases.json> <names.txt> <out.jsonl>

@@ -307,6 +307,31 @@ turn, permission, queue, sub-agent, git job or phone watching it, and whose rows
 keep its `LiveThread` with `loaded` false so `ensure_loaded` brings it back as it does a thread
 never opened.
 
+## Dictation
+
+Taken on 2026-12-21 on the same Mac at a load average of 6 to 16, with 115 recordings: 43 openly licensed ones
+of people reading and talking, and 72 lines spoken by the system's voices (accents, noise, speed, hesitation,
+corrections, file and function names, spoken commands). "Before" is `SFSpeechRecognizer` as Trek used it;
+"after" is what `dictate_bench` runs: the helper, `fuse.rs` and `written.rs`. No microphone was opened, so how
+long the microphone itself takes to start isn't in here.
+
+| What | Before | After |
+|---|---|---|
+| Words wrong, people | 14.6 % | 6.8 % |
+| Words wrong, spoken lines against what was meant | 19.2 % | 3.9 % |
+| Names written as the project does (36) | 12 | 34 |
+| Lines exactly as meant (72) | 3 | 48 |
+| First words after speech starts, median / 90th percentile | 0.74 / 0.97 s | 0.74 / 1.01 s |
+| ✓ to the final text, median / 90th percentile | 0.03 / 0.13 s | 0.07 / 0.23 s |
+
+The first words come no sooner: Apple's recognizers wait about as long for their first guess, old and new. The
+helper is started when the pointer reaches the mic (0.3 to 0.9 s) and sound from the first moment is kept for it.
+
+```sh
+script/cargo-locked build --release -p trek-dictate --example dictate_bench
+<target>/release/examples/dictate_bench <cases.json> <names.txt> <out.jsonl>   # trek-dictate-helper beside it
+```
+
 ## What didn't need changing
 
 - **Idle timers.** A hidden Trek has nothing that ticks for nothing: in 20 seconds of `sample` its threads spent nearly all their

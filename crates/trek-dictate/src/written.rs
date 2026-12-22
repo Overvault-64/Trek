@@ -54,7 +54,12 @@ impl Tok {
         plain(&self.core)
     }
     fn stops(&self) -> bool {
-        self.marks.contains(['.', '?', '!', ':'])
+        self.marks.contains(['?', '!', ':']) || self.marks.contains('.') && !self.shortened()
+    }
+    /// "p.m.", "e.g.", "vs.": its full stop is its own, not the sentence's.
+    fn shortened(&self) -> bool {
+        self.core.contains('.') && self.core.split('.').all(|p| p.chars().count() == 1)
+            || is(&self.low(), &["vs", "approx", "mr", "mrs", "ms", "dr"])
     }
     fn marked(&self) -> bool {
         !self.marks.is_empty()
@@ -235,6 +240,19 @@ fn upper_first(t: &mut Tok) {
 
 // Code said aloud.
 
+/// Flags a recognizer may write after one long dash ("cargo build — release").
+const FLAGS: &[&str] = &[
+    "release",
+    "workspace",
+    "verbose",
+    "json",
+    "locked",
+    "features",
+];
+
+/// File endings that are words or letters of their own.
+const WORDS_TOO: &[&str] = &["go", "c", "h", "lock", "env", "swift", "java", "vue"];
+
 /// "slash plan" where it starts a take, "dash dash release", "main dot rs".
 fn code(toks: &mut Vec<Tok>, names: &Names) {
     let words = lows(toks);
@@ -267,11 +285,14 @@ fn code(toks: &mut Vec<Tok>, names: &Names) {
     }
     let mut i = 0;
     while i < toks.len() {
-        let words = lows(&toks[i..]);
+        let words = lows(&toks[i..toks.len().min(i + 4)]);
         let dash =
             |t: &Tok| t.core.chars().all(|c| matches!(c, '-' | '–' | '—')) || t.low() == "dash";
-        // "dash dash workspace", however the dashes were written.
-        let doubled = toks[i].core == "--" || toks[i].core == "—";
+        // "dash dash workspace", however the dashes were written. One long dash by itself is a
+        // sentence's own, unless what follows is only ever a flag.
+        let doubled = i > 0
+            && matches!(toks[i].core.as_str(), "--" | "—")
+            && words.get(1).is_some_and(|w| is(w, FLAGS));
         let dashes = if doubled {
             1
         } else if dash(&toks[i]) && toks.get(i + 1).is_some_and(dash) {
@@ -308,8 +329,11 @@ fn code(toks: &mut Vec<Tok>, names: &Names) {
             } else {
                 is(&one, EXTENSIONS).then_some((one, 1))
             };
+            let file = |ext: &str| format!("{}.{ext}", toks[i - 1].core.to_lowercase());
+            // "The red dot go away": an ending that's a word too needs a file that has it.
+            let n = n.filter(|(ext, _)| !is(ext, WORDS_TOO) || names.file(&file(ext)).is_some());
             if let Some((ext, n)) = n {
-                toks[i - 1].core = format!("{}.{ext}", toks[i - 1].core.to_lowercase());
+                toks[i - 1].core = file(&ext);
                 toks[i - 1].marks = toks[i + n].marks.clone();
                 toks.drain(i..=i + n);
                 continue;
@@ -380,9 +404,13 @@ fn name(toks: &mut Vec<Tok>, names: &Names) {
     }
     // "the … function": a name beside a word that points to it.
     let mut named = toks.iter().map(|t| t.fixed).collect::<Vec<_>>();
+    let mut words = lows(toks);
     let mut i = 0;
     while i < toks.len() {
-        let words = lows(toks);
+        if named[i] || !Names::points(&words[i]) {
+            i += 1;
+            continue;
+        }
         let from = sentence(toks, i).max(i.saturating_sub(6));
         let from = (from..i).rev().find(|j| named[*j]).map_or(from, |j| j + 1);
         let to = sentence_end(toks, i).min(i + 7);
@@ -394,14 +422,13 @@ fn name(toks: &mut Vec<Tok>, names: &Names) {
         } else {
             &words[i + 1..to]
         };
-        if !named[i]
-            && let Some(f) = names.beside(&words[i], before, after)
-        {
+        if let Some(f) = names.beside(&words[i], before, after) {
             let a = if f.before { i - f.words } else { i + 1 };
             let b = a + f.words;
             let shown = f.shown.to_string();
             replace(toks, a, b, &shown);
             named.splice(a..b, [true]);
+            words = lows(toks);
             i = if f.before { a + 2 } else { a + 1 };
             continue;
         }
@@ -446,6 +473,12 @@ const UNFINISHED: &[&str] = &[
     "which", "because", "as", "should", "could", "would", "can", "will", "must", "we", "i", "they",
 ];
 
+/// Of those, the ones that don't end a sentence even where a recognizer put a stop.
+const DANGLING: &[&str] = &[
+    "a", "an", "the", "and", "but", "or", "my", "your", "our", "their", "because", "if", "we",
+    "they", "i",
+];
+
 /// What opens a first half that a comma closes.
 const OPENERS: &[&str] = &[
     "if", "when", "once", "after", "before", "since", "because", "although", "while", "unless",
@@ -458,7 +491,14 @@ fn fillers(toks: &mut Vec<Tok>) {
         let low = toks[i].low();
         // "Ah" is a word with something to say; between commas or pauses it's a breath.
         let breath = low == "ah" && starts_or_comma(toks, i) && toks[i].marked();
-        if !(is(&low, FILLERS) || breath) || toks[i].fixed || toks.len() == 1 {
+        // "The ER diagram", "a gap of 5 mm".
+        let capitals = toks[i].core.len() > 1 && !toks[i].core.chars().any(char::is_lowercase);
+        let measure = low == "mm"
+            && i > 0
+            && toks[i - 1].core.ends_with(|c: char| c.is_ascii_digit())
+            && !toks[i - 1].marked();
+        let filler = is(&low, FILLERS) && !capitals && !measure || breath;
+        if !filler || toks[i].fixed || toks.len() == 1 {
             i += 1;
             continue;
         }
@@ -472,14 +512,15 @@ fn fillers(toks: &mut Vec<Tok>) {
         let Some(p) = i.checked_sub(1) else {
             continue;
         };
-        if is(&toks[p].low(), UNFINISHED) {
-            // "and then, uh, move it"; "keep them in. Ah, separate commits".
-            let stopped = toks[p].stops() || gone.stops();
+        let before = toks[p].low();
+        let stopped = toks[p].stops() || gone.stops();
+        if is(&before, if stopped { DANGLING } else { UNFINISHED }) {
+            // "and then, uh, move it"; "check the. Um, sidebar". "I can't log in. Um, …" ended.
             toks[p].marks.clear();
             if stopped && let Some(next) = toks.get_mut(i) {
                 lower_first(next);
             }
-        } else if !toks[p].marked() && gone.stops() {
+        } else if !toks[p].stops() && gone.stops() {
             toks[p].marks = gone.marks;
         } else if toks[p].marks == "," && gone.marks == "," {
             // Both commas were there for the "um" ("can you, uh, check"), unless the sentence
@@ -499,14 +540,20 @@ fn starts_or_comma(toks: &[Tok], i: usize) -> bool {
 /// should split it". "Very, very slow" and "that that" are meant.
 fn again(toks: &mut Vec<Tok>) {
     const STUTTER: &[&str] = &[
-        "the", "a", "an", "i", "we", "you", "they", "it's", "its", "to", "of", "in", "on", "at",
-        "for", "and", "but", "with", "my", "your", "can", "if", "is", "this", "when",
+        "the", "a", "an", "i", "we", "you", "they", "it's", "its", "and", "but", "my", "your",
+        "can", "if", "this", "when",
     ];
+    // Right twice in a row ("turn it on on startup", "what this is is a race"): a stutter only
+    // with a comma or a pause between.
+    const TWICE: &[&str] = &["is", "in", "on", "to", "of", "at", "for", "with"];
+    let mut words = lows(toks);
     let mut i = 0;
     while i + 1 < toks.len() {
-        let words = lows(toks);
-        if words[i] == words[i + 1] && is(&words[i], STUTTER) && !toks[i].stops() {
+        let halted = toks[i].marked() || toks[i + 1].pause.is_some_and(|p| p >= APART);
+        let stutter = is(&words[i], STUTTER) || is(&words[i], TWICE) && halted;
+        if words[i] == words[i + 1] && stutter && !toks[i].stops() {
             drop_words(toks, i, i + 1);
+            words.remove(i);
             continue;
         }
         let rest = toks.len() - i;
@@ -521,7 +568,10 @@ fn again(toks: &mut Vec<Tok>) {
                 && !toks[i + 2 * n - 1].stops()
         });
         match repeated {
-            Some(n) => drop_words(toks, i, i + n),
+            Some(n) => {
+                drop_words(toks, i, i + n);
+                words.drain(i..i + n);
+            }
             None => i += 1,
         }
     }
@@ -605,7 +655,7 @@ fn command(words: &[String]) -> Option<Command> {
 fn commands(toks: &mut Vec<Tok>, sends: bool) -> bool {
     let mut i = 0;
     while i < toks.len() {
-        if !apart(toks, i) {
+        if !apart(toks, i) || leads_on(toks, i) {
             i += 1;
             continue;
         }
@@ -699,6 +749,25 @@ fn apart(toks: &[Tok], i: usize) -> bool {
         Some(Some(p)) => p >= APART || (toks[i - 1].stops() && p > 0.),
         Some(None) => toks[i - 1].stops() || toks[i].brk != Break::None,
     }
+}
+
+/// The words before `i` go on into it, pause or none: "but don't … send it", "the button should
+/// say … send message", "it's on the … next line".
+fn leads_on(toks: &[Tok], i: usize) -> bool {
+    const INTO: &[&str] = &[
+        "dont", "not", "never", "cant", "cannot", "wont", "didnt", "doesnt", "shouldnt", "say",
+        "says", "said", "saying", "called", "reads", "titled", "labeled", "labelled", "named",
+        "when", "before", "after", "until", "do", "does", "did", "just", "lets", "it", "you",
+        "ill", "well", "be",
+    ];
+    let Some(before) = i.checked_sub(1).map(|p| &toks[p]).filter(|t| !t.stops()) else {
+        return false;
+    };
+    let low = before.low();
+    // "Like that … scratch that", "do it … send it" with a comma or a long wait are ended.
+    let ended = is(&low, &["that", "it", "you", "well", "do"])
+        && (before.marked() || toks.get(i).is_some_and(|t| t.pause >= Some(2. * APART)));
+    !ended && low != "that" && (is(&low, UNFINISHED) || is(&low, INTO))
 }
 
 /// The text ends here now: with a stop, not a comma.
@@ -873,9 +942,9 @@ fn same_kind(a: &str, b: &str, names: &Names) -> bool {
 /// the same kind (a day for a day). Otherwise all of it stays, "no wait" and all, for whoever
 /// reads it to follow.
 fn corrections(toks: &mut Vec<Tok>, names: &Names) {
+    let mut words = lows(toks);
     let mut m = 1;
     while m < toks.len() {
-        let words = lows(toks);
         let marker = TAKEBACKS.iter().find(|t| {
             words[m..].len() > t.len() && words[m..m + t.len()].iter().zip(**t).all(|(a, b)| a == b)
         });
@@ -890,7 +959,9 @@ fn corrections(toks: &mut Vec<Tok>, names: &Names) {
             && is(&words[y], &["for", "until", "till", "a", "and", "to"]);
         let end = sentence_end(toks, y);
         let x = sentence(toks, m - 1);
-        match taken_back(&toks[x..m], &toks[y..end], names) {
+        // "I tried again. No, it still crashes": a "no" after a full stop mostly answers.
+        let answers = marker.len() == 1 && toks[m - 1].stops();
+        match taken_back(&toks[x..m], &toks[y..end], names, answers) {
             // A bare "no" or "sorry" needs a mark after it too: "no tests" isn't one.
             Some(keep) if !waits && (marker.len() > 1 || toks[y - 1].marked()) => {
                 let first = x + keep.0;
@@ -909,6 +980,7 @@ fn corrections(toks: &mut Vec<Tok>, names: &Names) {
                         }
                     }
                 }
+                words = lows(toks);
                 m = first.max(1);
             }
             _ => m += 1,
@@ -918,7 +990,8 @@ fn corrections(toks: &mut Vec<Tok>, names: &Names) {
 
 /// How `new` corrects `old`: how many of `old`'s words stay, and how many of `new`'s are left
 /// out ("make it"). `None` when it isn't plain.
-fn taken_back(old: &[Tok], new: &[Tok], names: &Names) -> Option<(usize, usize)> {
+/// `answers`: only a thing for one of its kind, or a place for a place.
+fn taken_back(old: &[Tok], new: &[Tok], names: &Names, answers: bool) -> Option<(usize, usize)> {
     let (x, y) = (lows(old), lows(new));
     let (first, last) = (y.first()?, x.last()?);
     // "…on Tuesday, I mean Wednesday."
@@ -931,7 +1004,7 @@ fn taken_back(old: &[Tok], new: &[Tok], names: &Names) -> Option<(usize, usize)>
     if y.len() >= tail.len() && y[..tail.len()] == *tail {
         return None;
     }
-    if y.get(1).is_some_and(|w| w == "it") && tail.get(1).is_some_and(|w| w != "it") {
+    if !answers && y.get(1).is_some_and(|w| w == "it") && tail.get(1).is_some_and(|w| w != "it") {
         // "make the button red … make it blue": the thing stays, what's said of it changes.
         let said = &y[2..];
         let k = said.len();
@@ -952,6 +1025,13 @@ fn taken_back(old: &[Tok], new: &[Tok], names: &Names) -> Option<(usize, usize)>
         // "to the left, sorry, to the right": as long as each other, near enough.
         let close = y.len() <= tail.len() + 1 && tail.len() <= y.len() + 1 && y.len() >= 2;
         return (close && is(first, PREPOSITIONS)).then_some((j, 0));
+    }
+    const SUBJECTS: &[&str] = &[
+        "it", "its", "you", "he", "she", "this", "that", "these", "those", "there", "theres",
+        "what", "not", "no",
+    ];
+    if answers || is(first, SUBJECTS) {
+        return None;
     }
     // "use the green icon, no wait, use the grey icon": from the same verb on.
     (y.len() >= 2 && tail.len() >= 2 && tail.len() <= y.len() + 3 && y.len() <= tail.len() + 6)
@@ -1061,7 +1141,7 @@ fn finish(toks: &mut [Tok]) {
     let command = toks.first().is_some_and(|t| t.core.starts_with('/'));
     for i in 0..toks.len() {
         let first =
-            i == 0 || toks[i].brk != Break::None || toks[i - 1].marks.contains(['.', '?', '!']);
+            i == 0 || toks[i].brk != Break::None || toks[i - 1].stops() && toks[i - 1].marks != ":";
         if first && !toks[i].core.contains(['/', '-', '.', '_']) {
             upper_first(&mut toks[i]);
         }
@@ -1090,18 +1170,24 @@ fn finish(toks: &mut [Tok]) {
     }
 }
 
-/// Every word of `written` was said in `raw`, or is a name (`names`) or something `code` writes:
-/// what the tests hold every take to.
+/// Every word of `written` was said in `raw` (as one word or a few in a row), or is a name
+/// (`names`) or a list's number: what the tests hold every take to.
 #[cfg(any(test, feature = "test-support"))]
 pub fn nothing_is_added(raw: &str, written: &str, names: &Names) -> Result<(), String> {
-    let said = plain(raw);
+    let said: Vec<String> = raw
+        .split_whitespace()
+        .map(plain)
+        .filter(|w| !is(w, &["", "dot"]))
+        .collect();
     for word in written.split_whitespace() {
         let w = plain(word);
         let list = word.trim_end_matches('.').parse::<usize>().is_ok() && word.ends_with('.');
         let named = names
             .iter()
             .any(|n| plain(&n.shown) == w || spoken(&n.shown).concat() == w);
-        if !(w.is_empty() || list || named || said.contains(&w)) {
+        let heard = (0..said.len())
+            .any(|a| (1..=4).any(|n| said.get(a..a + n).is_some_and(|r| r.concat() == w)));
+        if !(w.is_empty() || list || named || heard) {
             return Err(format!("{word:?} wasn't said in {raw:?}"));
         }
     }
@@ -1176,8 +1262,8 @@ mod tests {
             ),
             ("If it fails, um, try again.", "If it fails, try again."),
             (
-                "Keep them in. | Ah, separate commits.",
-                "Keep them in separate commits.",
+                "I can't log in. | Um, the page is blank.",
+                "I can't log in. The page is blank.",
             ),
             (
                 "I think we should. | I think we should split this file in two.",
@@ -1193,6 +1279,37 @@ mod tests {
                 "Run the tests. Run the tests again.",
             ),
         ]);
+    }
+
+    /// Words that look like hesitation, a stutter, a correction or a command, and aren't.
+    #[test]
+    fn what_was_meant_is_all_there() {
+        for raw in [
+            "Update the ER diagram.",
+            "Set the gap to 5 mm.",
+            "Turn it on on startup.",
+            "What this is is a race condition.",
+            "Log in in Safari.",
+            "I tried it again. No, it still crashes.",
+            "Is it done? No, it failed.",
+            "Meet at 3 p.m. on Tuesday.",
+            "Use a tool, e.g. ripgrep, for that.",
+            "Make the red dot go away.",
+            "The new one — that's faster.",
+            "Write the email but don't | send it.",
+            "The button should say | send message.",
+            "The error is on the | next line.",
+            "Show it when they | send it.",
+        ] {
+            let said = heard(raw);
+            let got = write(&said, &names());
+            assert_eq!((got.text.as_str(), got.send), (said.text.as_str(), false));
+        }
+        let got = write(
+            &heard("Write the email but don't, um, | send it."),
+            &names(),
+        );
+        assert!(!got.send && got.text.ends_with("send it."), "{}", got.text);
     }
 
     #[test]

@@ -434,10 +434,16 @@ mod imp {
     /// Nothing is opened before `start`, so a take given up while asking holds nothing.
     pub fn abandon() {}
 
-    /// The user's language, as macOS names it ("en_US").
+    /// The language the user reads and speaks first, as macOS names it ("en-US"). The current
+    /// locale isn't asked: in an app without translations its language is the app's, not theirs.
     fn locale() -> String {
-        let id = NSLocale::currentLocale().localeIdentifier().to_string();
-        id.split('@').next().unwrap_or_default().to_string()
+        match NSLocale::preferredLanguages().firstObject() {
+            Some(first) => first.to_string(),
+            None => {
+                let id = NSLocale::currentLocale().localeIdentifier().to_string();
+                id.split('@').next().unwrap_or_default().to_string()
+            }
+        }
     }
 
     pub fn warm() {
@@ -648,6 +654,15 @@ mod imp {
             }
         }
 
+        /// The take is over, whatever Speech still has to say. The task is taken out, so its
+        /// handler (which holds this) is all that's left.
+        fn cancel(&self) {
+            self.listening.store(false, Ordering::Relaxed);
+            if let Some(task) = self.task.lock().ok().and_then(|mut t| t.take()) {
+                unsafe { task.cancel() };
+            }
+        }
+
         /// ✓: the mic is off, so the request's last result is the take's text.
         fn end_audio(&self) {
             self.listening.store(false, Ordering::Relaxed);
@@ -743,12 +758,7 @@ mod imp {
         fn drop(&mut self) {
             match &self.ears {
                 Ears::Helper(take) => take.cancel(),
-                // Taken out, so the task's handler (which holds `speech`) is all that's left.
-                Ears::Speech(speech) => {
-                    if let Some(task) = speech.task.lock().ok().and_then(|mut t| t.take()) {
-                        unsafe { task.cancel() };
-                    }
-                }
+                Ears::Speech(speech) => speech.cancel(),
             }
             match &mut self.source {
                 Source::Live { engine, open, .. } => {
@@ -887,14 +897,16 @@ mod imp {
         unsafe {
             let request = SFSpeechAudioBufferRecognitionRequest::new();
             request.setShouldReportPartialResults(true);
-            let hints: Vec<_> = names
-                .hints()
-                .iter()
-                .map(|n| NSString::from_str(n))
-                .collect();
-            request.setContextualStrings(&NSArray::from_retained_slice(&hints));
+            // The project's names stay on this Mac: a request Apple's servers would hear gets
+            // none.
             if recognizer.supportsOnDeviceRecognition() {
                 request.setRequiresOnDeviceRecognition(true);
+                let hints: Vec<_> = names
+                    .hints()
+                    .iter()
+                    .map(|n| NSString::from_str(n))
+                    .collect();
+                request.setContextualStrings(&NSArray::from_retained_slice(&hints));
             }
             request
         }
@@ -935,6 +947,12 @@ mod imp {
     // SAFETY: the Speech objects in it are used as `Speech` says they are, from whichever thread
     // feeds the request (behind its mutex) and the main queue; none belongs to a thread.
     unsafe impl Send for Older {}
+
+    impl Drop for Older {
+        fn drop(&mut self) {
+            self.speech.cancel();
+        }
+    }
 
     impl listen::Fallback for Older {
         fn sound(&self, samples: &[f32]) {

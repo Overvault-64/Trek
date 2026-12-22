@@ -44,6 +44,8 @@ pub struct Names {
     all: Vec<Name>,
     /// Where each is in `all`, as the project writes it: a big project has thousands of files.
     at: HashMap<String, usize>,
+    /// Which are agents and models.
+    models: Vec<usize>,
 }
 
 /// Names a hinting recognizer is given at most: past this Apple's gains nothing and starts
@@ -171,6 +173,9 @@ impl Names {
             return;
         }
         self.at.insert(shown.to_string(), self.all.len());
+        if kind == Kind::Model {
+            self.models.push(self.all.len());
+        }
         self.all.push(name);
     }
 
@@ -213,9 +218,10 @@ impl Names {
     /// An agent or model called exactly `word`, whatever its capitals.
     pub fn model(&self, word: &str) -> Option<&str> {
         let word = plain(word);
-        self.all
+        self.models
             .iter()
-            .find(|n| n.kind == Kind::Model && n.parts == 1 && n.plain == word)
+            .map(|i| &self.all[*i])
+            .find(|n| n.parts == 1 && n.plain == word)
             .map(|n| n.shown.as_str())
     }
 
@@ -236,7 +242,14 @@ impl Names {
                 continue;
             };
             let e = e.to_lowercase();
-            let near = alike(&plain(s), &stem);
+            let real = plain(s);
+            // "voices.rs" beside "voice.rs", "step2.rs" beside "step1.rs": another file.
+            let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+            let another = real != stem
+                && (real.starts_with(&stem) && real != format!("{stem}s")
+                    || stem.starts_with(&real)
+                    || digits(&real) != digits(&stem));
+            let near = if another { 0. } else { alike(&real, &stem) };
             let known = EXTENSIONS.contains(&ext.as_str());
             let score = match () {
                 _ if known && e != ext => continue,
@@ -257,6 +270,13 @@ impl Names {
         best.filter(|_| !tied).map(|(_, shown)| shown)
     }
 
+    /// Whether `cue` points to a name beside it.
+    pub fn points(cue: &str) -> bool {
+        [Kind::File, Kind::Package, Kind::Symbol, Kind::Branch]
+            .iter()
+            .any(|k| k.cues().contains(&cue))
+    }
+
     /// The name said right before or after `cue` ("the ensure permission function", "branch
     /// better dictation"): which words of the `before` (or `after`) it took, counted from the
     /// cue, and the name. A name one word long is left alone: "the settings file" is a file.
@@ -273,6 +293,11 @@ impl Names {
                     (after.len() >= take).then(|| (false, &after[..take])),
                 ];
                 for (is_before, words) in spans.into_iter().flatten() {
+                    // Too long or too short to be near enough, whatever its letters.
+                    let (long, real) = (words.iter().map(String::len).sum(), n.plain.len());
+                    if usize::abs_diff(long, real) * 4 > long.max(real) {
+                        continue;
+                    }
                     let said = words.concat();
                     let near = alike(&said, &n.plain);
                     let enough = if n.plain.len() < 7 { 1. } else { 0.77 };
@@ -300,6 +325,11 @@ impl Names {
         self.all
             .iter()
             .filter(|n| n.parts > 1 && !matches!(n.kind, Kind::Model | Kind::Command | Kind::File))
+            .filter(|n| {
+                words
+                    .first()
+                    .is_some_and(|w| n.plain.starts_with(w.as_str()))
+            })
             .filter(|n| words.len() >= n.parts && words[..n.parts].concat() == n.plain)
             .max_by_key(|n| n.parts)
             .map(|n| (n.shown.as_str(), n.parts))
@@ -397,6 +427,11 @@ mod tests {
         assert_eq!(n.file("agent.md"), Some("AGENTS.md"));
         assert_eq!(n.file("speech.swift"), Some("Speech.swift"));
         assert_eq!(n.file("composer.js"), None, "a file about to be made");
+        assert_eq!(
+            n.file("composers.rs"),
+            None,
+            "another one, about to be made"
+        );
         assert_eq!(n.file("example.com"), None);
         let mut two = names();
         two.add(Kind::File, "composer.ts");

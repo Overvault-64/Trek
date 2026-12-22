@@ -204,10 +204,14 @@ struct Composer: View {
         .onChange(of: echoDropped.count) { FieldEcho.clear(echoDropped.text) }
         // Listening can't carry on in the background; keep the words rather than lose them.
         .onChange(of: scenePhase) { _, phase in
+            if phase == .background { voice.abandon() }
             if phase != .active && voice.listening { keepDictation() }
         }
         // Leaving the thread stops the engine and keeps the words in the draft.
-        .onDisappear { if voice.listening { keepDictation() } }
+        .onDisappear {
+            voice.abandon()
+            if voice.listening { keepDictation() }
+        }
     }
 
     /// Typed words plain, the interim dictation italic and muted (a TextField can't style a range,

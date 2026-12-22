@@ -143,7 +143,9 @@ nonisolated final class Transcript: @unchecked Sendable {
         for channel in 0..<Int(buffer.format.channelCount) {
             to[channel].update(from: from[channel], count: Int(buffer.frameLength))
         }
-        sound.yield(copy)
+        // The copy is this call's alone, whatever it took its format from.
+        nonisolated(unsafe) let own = copy
+        sound.yield(own)
     }
 
     /// The sound is over: the rest of the text comes, then `ended`.
@@ -240,11 +242,17 @@ nonisolated final class Transcript: @unchecked Sendable {
     /// benign error landing after its `isFinal`); without this stamp it would open another round on
     /// top of the live one and orphan its task.
     private var generation = 0
+    /// `start` is asking, and the answer is still wanted: a composer that left meanwhile opens no
+    /// microphone.
+    private var starting = false
+    private var wanted = false
 
     /// Ask for the microphone and for speech recognition, then listen until `keep()` or `drop()`.
     /// `failed` gets one plain sentence whenever it can't start or recognition breaks.
     func start(failed: @escaping (String) -> Void) async {
-        guard !listening else { return }
+        guard !listening, !starting else { return }
+        (starting, wanted) = (true, true)
+        defer { starting = false }
         onFailure = failed
 
         // Since iOS 18 an app's switches are under Settings › Apps, not at the top of Settings.
@@ -264,6 +272,7 @@ nonisolated final class Transcript: @unchecked Sendable {
         }
 
         let language = await Transcript.language(.current)
+        guard wanted else { return }
 
         do {
             let session = AVAudioSession.sharedInstance()
@@ -312,11 +321,13 @@ nonisolated final class Transcript: @unchecked Sendable {
         engine?.stop()
         transcript.finish()
         let grace = Task { [weak self] in
-            try? await Task.sleep(for: Self.grace)
+            guard (try? await Task.sleep(for: Self.grace)) != nil else { return }
             self?.settle()
         }
         await withCheckedContinuation { settled = $0 }
         grace.cancel()
+        // Kept or dropped meanwhile: there's nothing left to hand back.
+        guard stage == .settling else { return Dictated() }
         let heard = heard
         keep()
         return heard
@@ -326,6 +337,9 @@ nonisolated final class Transcript: @unchecked Sendable {
         settled?.resume()
         settled = nil
     }
+
+    /// The composer is going away: a start still asking comes to nothing.
+    func abandon() { wanted = false }
 
     /// Stop listening and throw the words away.
     func drop() { finish() }

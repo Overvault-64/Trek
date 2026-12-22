@@ -345,8 +345,8 @@ impl Voice {
                     ..Default::default()
                 }
             }
-            // Stopped: the text stays in the composer.
-            (Sending, Event::Cancel) => {
+            // Stopped, or out of sight: the text stays in the composer.
+            (Sending, Event::Cancel | Event::Background) => {
                 self.phase = Idle;
                 Effect::default()
             }
