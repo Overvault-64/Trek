@@ -2,6 +2,7 @@ package dev.trek.mobile.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -83,6 +84,8 @@ import dev.trek.mobile.model.MachineNames
 import dev.trek.mobile.model.StatusLook
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** How far the floating tab bar reaches up from the bottom edge, past the navigation bar. */
 val TabBarRoom = 62.dp + 12.dp
@@ -112,8 +115,11 @@ private val FoldAfter = 60.dp
 class BottomBars {
     var folded by mutableStateOf(false)
         private set
-    /** 0 open, 1 folded. */
+    /** 0 open, 1 folded: the tab bar, closing to its circles. */
     internal val fold = Animatable(0f)
+    /** The same for how wide New thread is, and for its way down between them, which comes last. */
+    internal val pill = Animatable(0f)
+    internal val drop = Animatable(0f)
     /** New thread stands over the tab bar: this phone can start one somewhere. */
     var starts by mutableStateOf(true)
     /** Off where the page keeps its bars whatever scrolls (a note, over its format bar). */
@@ -144,7 +150,7 @@ class BottomBars {
     val openRoom: Dp get() = if (starts) TabBarRoom + NewThreadRoom else TabBarRoom
 
     /** How far the bars reach up now. */
-    val room: Dp get() = lerp(openRoom, FoldedMiddle + FoldedHeight / 2, fold.value.coerceIn(0f, 1f))
+    val room: Dp get() = lerp(openRoom, FoldedMiddle + FoldedHeight / 2, drop.value.coerceIn(0f, 1f))
 }
 
 /** The bars over the page being drawn; outside the tabs, open ones. */
@@ -154,7 +160,15 @@ val LocalBottomBars = staticCompositionLocalOf { BottomBars() }
 fun rememberBottomBars(): BottomBars {
     val bars = remember { BottomBars() }
     val still = reduceMotion()
-    LaunchedEffect(bars.folded) { bars.fold.animateTo(if (bars.folded) 1f else 0f, if (still) tween(1) else Fling.spring(0.4)) }
+    // As measured on the iPhone: the bar has all but closed when New thread starts down.
+    LaunchedEffect(bars.folded) {
+        val to = if (bars.folded) 1f else 0f
+        fun way(seconds: Double): AnimationSpec<Float> = if (still) tween(1) else Fling.spring(seconds, threshold = 0.001f)
+        launch { bars.fold.animateTo(to, way(0.23)) }
+        launch { bars.pill.animateTo(to, way(0.34)) }
+        if (bars.folded && !still) delay(50)
+        bars.drop.animateTo(to, way(0.37))
+    }
     return bars
 }
 
@@ -231,13 +245,13 @@ enum class Tab(val label: String, val icon: Int, val points: Float) {
 /** What goes with the bars' fold leaves in its first half, and is back in the last of the way open. */
 private fun leaving(fold: Float) = (1 - 2 * fold).coerceIn(0f, 1f)
 
-/** Lays its content out in a box between two, [fold] of the way: each its left, its width, its height and how far its middle is over the foot. */
-private fun Modifier.between(bars: BottomBars, open: (Dp) -> Frame, folded: (Dp) -> Frame): Modifier = layout { measurable, constraints ->
+/** Lays its content out in a box between two, [across] and [down] of the way: each its left, its width, its height and how far its middle is over the foot. */
+private fun Modifier.between(across: Animatable<Float, *>, down: Animatable<Float, *>, open: (Dp) -> Frame, folded: (Dp) -> Frame): Modifier = layout { measurable, constraints ->
     val whole = constraints.maxWidth.toDp()
-    val (a, b, f) = Triple(open(whole), folded(whole), bars.fold.value)
+    val (a, b, f) = Triple(open(whole), folded(whole), across.value)
     val w = lerp(a.width, b.width, f).roundToPx().coerceAtLeast(0)
     val h = lerp(a.height, b.height, f).roundToPx().coerceAtLeast(0)
-    val middle = lerp(a.middle, b.middle, f)
+    val middle = lerp(a.middle, b.middle, down.value)
     val placed = measurable.measure(Constraints.fixed(w, h))
     layout(constraints.maxWidth, (middle.roundToPx() + h / 2).coerceAtLeast(h)) { placed.placeRelative(lerp(a.left, b.left, f).roundToPx(), 0) }
 }
@@ -262,12 +276,12 @@ fun BoxScope.TabBar(bars: BottomBars, tabs: List<Tab>, tab: Tab, kept: Tab, need
     // Search's circle parts from the bar's end; the bar itself closes to the other.
     Box(foot) {
         Box(
-            Modifier.between(bars, { Frame(it - OpenSide - 62.dp, 62.dp, 62.dp, FoldedMiddle) }, { Frame(it - FoldedSide - FoldedHeight, FoldedHeight, FoldedHeight, FoldedMiddle) })
+            Modifier.between(bars.fold, bars.fold, { Frame(it - OpenSide - 62.dp, 62.dp, 62.dp, FoldedMiddle) }, { Frame(it - FoldedSide - FoldedHeight, FoldedHeight, FoldedHeight, FoldedMiddle) })
                 .graphicsLayer { alpha = (bars.fold.value * 3).coerceIn(0f, 1f) }.glass(CircleShape),
         )
     }
     Box(foot) {
-        Box(Modifier.between(bars, { Frame(OpenSide, it - OpenSide * 2, 62.dp, FoldedMiddle) }, { Frame(FoldedSide, FoldedHeight, FoldedHeight, FoldedMiddle) }).glass(CircleShape))
+        Box(Modifier.between(bars.fold, bars.fold, { Frame(OpenSide, it - OpenSide * 2, 62.dp, FoldedMiddle) }, { Frame(FoldedSide, FoldedHeight, FoldedHeight, FoldedMiddle) }).glass(CircleShape))
     }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     BoxWithConstraints(foot.padding(bottom = 12.dp).height(62.dp).testTag("tab-bar")) {
@@ -388,7 +402,7 @@ fun BoxScope.NewThreadPill(bars: BottomBars, working: Int, waiting: List<HostThr
     val side = FoldedSide + FoldedHeight + FoldedGap
     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(WindowInsets.navigationBars.asPaddingValues())) {
         Row(
-            Modifier.between(bars, { Frame(OpenSide, it - OpenSide * 2, 50.dp, TabBarRoom + 10.dp + 25.dp) }, { Frame(side, it - side * 2, FoldedHeight, FoldedMiddle) })
+            Modifier.between(bars.pill, bars.drop, { Frame(OpenSide, it - OpenSide * 2, 50.dp, TabBarRoom + 10.dp + 25.dp) }, { Frame(side, it - side * 2, FoldedHeight, FoldedMiddle) })
                 .glass(CircleShape)
                 .testTag("new-thread-pill"),
             verticalAlignment = Alignment.CenterVertically,

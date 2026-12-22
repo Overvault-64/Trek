@@ -90,7 +90,7 @@ class BarsAndToastTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             val here = androidx.compose.runtime.rememberCoroutineScope()
-            androidx.compose.runtime.LaunchedEffect(Unit) { 
+            androidx.compose.runtime.LaunchedEffect(Unit) {
                 val first = here.launch { state.show(Toast("Settled", isError = false)) }
                 if (then != null) {
                     kotlinx.coroutines.delay(1_500)
