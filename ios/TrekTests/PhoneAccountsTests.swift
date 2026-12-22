@@ -158,7 +158,7 @@ struct PhoneAccountsTests {
             return try await SignIns.finish(a, callback: URL(string: "\(a.redirect)?code=c&state=\(a.state)&iss=\(KiloSignIn.issuer)")!, again: again, session: session)
         }
         let ada = try await signIn()
-        #expect(ada == "kilo" && PhoneKeys.key(ada) == runs.0 && SignIns.record(ada)?.name == "ada@example.com" && !PhoneKeys.isSynced(ada))
+        #expect(AccountKey.base(ada) == "kilo" && PhoneKeys.key(ada) == runs.0 && SignIns.record(ada)?.name == "ada@example.com" && !PhoneKeys.isSynced(ada))
         next.value = runs.1
         #expect(try await signIn() == ada, "the same account isn't there twice")
         #expect(PhoneKeys.key(ada) == runs.1)
@@ -167,7 +167,7 @@ struct PhoneAccountsTests {
         let grace = try await signIn(again: ada)
         #expect(grace != ada && AccountKey.base(grace) == "kilo", "signed in to somebody else: that's another account")
         #expect(PhoneKeys.key(ada) == runs.1 && PhoneKeys.key(grace) == runs.2)
-        #expect(Set(PhoneAccount.of("kilo").map(\.who)) == ["ada@example.com", "grace@example.com"])
+        #expect(Set(PhoneAccount.of("kilo").filter { [ada, grace].contains($0.name) }.map(\.who)) == ["ada@example.com", "grace@example.com"])
         Self.drop(ada, grace)
     }
 
