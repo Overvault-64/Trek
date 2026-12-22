@@ -2,6 +2,7 @@ package dev.trek.mobile
 
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyListState
@@ -43,12 +44,13 @@ class KeepPlaceTest {
     private lateinit var list: LazyListState
     private lateinit var scope: CoroutineScope
 
-    private fun start() = compose.setContent {
+    /** [bar]: how much of the list's top a bar covers. */
+    private fun start(bar: Int = 0) = compose.setContent {
         val states = rememberSaveableStateHolder()
         scope = rememberCoroutineScope()
         if (shown) states.SaveableStateProvider("list") {
             list = rememberLazyListState()
-            KeptColumn(state = list) {
+            KeptColumn(state = list, contentPadding = PaddingValues(top = bar.dp)) {
                 item(key = "title") { Box(Modifier.fillMaxWidth().height(50.dp)) }
                 items(rows, key = { it }) { Box(Modifier.fillMaxWidth().height(50.dp)) }
             }
@@ -121,6 +123,31 @@ class KeepPlaceTest {
         scroll(12)
         val before = places()
         compose.runOnIdle { rows = old + rows }
+        assertEquals(before, places())
+    }
+
+    @Test fun aRowComingInBehindTheBarMovesNothing() {
+        start(bar = 100)
+        scroll(3)
+        val before = places()
+        // Between two rows the bar covers.
+        compose.runOnIdle { rows = listOf("r1", "new") + (rows - "r1") }
+        val after = places()
+        assertEquals(before.getValue("r3"), after.getValue("r3"))
+        assertEquals(before.getValue("r6"), after.getValue("r6"))
+    }
+
+    @Test fun rowsThatComeALittleLaterStillFindTheirPlace() {
+        start()
+        scroll(0, 20)
+        val before = places()
+        compose.runOnIdle { shown = false }
+        compose.waitForIdle()
+        val old = rows
+        compose.runOnIdle { rows = emptyList() }
+        compose.runOnIdle { shown = true }
+        compose.waitForIdle()
+        compose.runOnIdle { rows = old }
         assertEquals(before, places())
     }
 
