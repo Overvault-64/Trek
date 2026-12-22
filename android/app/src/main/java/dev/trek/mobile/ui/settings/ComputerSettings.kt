@@ -35,6 +35,7 @@ import dev.trek.mobile.ui.form.FormPage
 import dev.trek.mobile.ui.form.FormScope
 import dev.trek.mobile.ui.form.Pick
 import dev.trek.mobile.ui.form.Segments
+import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.link
 import dev.trek.mobile.ui.form.picker
 import dev.trek.mobile.ui.form.toggle
@@ -133,7 +134,7 @@ private fun FormScope.settings(
     ) {
         link("Hand-holding", key = "access", tag = "default-access", value = s.access.label) { open(Places.HAND_HOLDING) }
         // The rules on top of the level: read and tried from here, written where the computer lets it.
-        if (rules) link("Permission rules", key = "rules", tag = "rules", value = if (s.phone_rules == true) null else "Read only") { open(Places.RULES) }
+        if (rules) link("Permission rules", key = "rules", tag = "rules", value = if (s.phone_rules == true) "" else "Read only") { open(Places.RULES) }
     }
     val repos = projects.filter { it.is_repo }
     if (s.send_failed_checks != null && repos.isNotEmpty()) section(
