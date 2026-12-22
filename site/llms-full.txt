@@ -9,11 +9,13 @@ Each page below starts with its address and the date it was last changed. Built 
 URL: https://trekdesktop.com/
 Updated: 2026-12-16
 
-# Every agent. One trail.
+# Run your coding agents side by side.
 
-Trek ADE runs Claude Code, Codex and more side by side in one free desktop app. One inbox, with the logins you already use.
+Trek ADE is a free, open-source desktop app for Claude Code, Codex and more. A thread that needs you goes to the top.
 
-[iPhone and iPad on the App Store ↗](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022)
+Your agents are at work. Nothing needs you yet.One thread needs a yes. It moved to the Inbox, at the top.Claude Code asks before it runs the migration script.You said yes. Claude Code ran the migration.
+
+Open it
 
 ## Bring your agents
 
@@ -44,6 +46,10 @@ Keep the same logins and subscriptions you use in the terminal.
 - Pi
 
 Also supports Droid, Antigravity CLI and other agents that speak ACP.
+
+## Look around the window
+
+Five views of the same window. Pick one, or click inside it.
 
 01
 

@@ -44,6 +44,10 @@ The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated te
   `@1x` copies. Crop `approval` at (0,163) to 1260×212 and `subagents` at (364,84) to
   894×302 points. For `phone-*`, resize Trek to 576×1000 and capture the 359×487 chat at
   (209,35). The review, PR and terminal stills come from `script/site/masters.sh`.
+- The first screen's window (`FIRST` in `tour.py`) is four of those states in order: `w-b-split`,
+  `w-a-split`, `w-a-migrate`, `w-b-migrate`. A phone shows the sidebar first: `side-quiet-*` and
+  `side-waiting-*` are cut lossless from `w-b-split-*` and `w-a-split-*` at (0,35), 272×487 points.
+  The ringed controls (`SPOTS`) are in points from each picture's top left.
 - `worktree-paper.webp`, `worktree-night.webp` (and `@1x`): the "New thread runs in" menu, from the
   isolated app (`trek-dev start`, a demo Git project with three changed files, `control type x`,
   `control key "backspace shift-enter shift-enter shift-enter shift-enter shift-enter"` so the empty

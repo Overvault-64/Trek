@@ -25,7 +25,59 @@ def mark(name):
     return svg.replace('<svg ', f'<svg class="agent-mark {slug}" aria-hidden="true" fill="currentColor" ', 1)
 
 
-def window():
+# The first screen's sequence: one capture a step, with the phone's crop of it and what it shows.
+# The boxes are the capture's own controls, in points from its top left: x, y, width, height.
+FIRST = [
+    ("w-b-split", "side-quiet", 272, "Trek with Claude Code and Codex threads side by side. Nothing is waiting in the sidebar."),
+    ("w-a-split", "side-waiting", 272, "The same window. Migrate the schema has moved into the Inbox at the top of the sidebar and waits for an answer."),
+    ("w-a-migrate", "phone-migrate", 359, "The thread Migrate the schema. Claude Code wants to run ./scripts/migrate.sh --apply, with Deny, Allow for session, Always allow and Allow."),
+    ("w-b-migrate", "phone-applied", 359, "The same thread after Allow. The migrations are applied."),
+]
+SAY = [
+    ("At work", "Your agents are at work. Nothing needs you yet.", "Next"),
+    ("Needs you", "One thread needs a yes. It moved to the Inbox, at the top.", "Open it"),
+    ("Your call", "Claude Code asks before it runs the migration script.", "Allow"),
+    ("Done", "You said yes. Claude Code ran the migration.", "Replay"),
+]
+SPOTS = [
+    (1, "Open Migrate the schema from the Inbox", (7, 199, 258, 83), (7, 164, 258, 83, 272)),
+    (2, "Allow", (1151, 315, 85, 28), (241, 357, 86, 21, 359)),
+]
+
+
+def first():
+    """The window on the first screen. It opens on the thread that waits, so that is what shows
+    without script or with reduced motion; with script it starts a step earlier and arrives there."""
+    pictures = []
+    for i, (wide, narrow, nw, alt) in enumerate(FIRST):
+        def both(name, theme):
+            src = f"/assets/img/ask/{name}-{theme}"
+            return f"{src}@1x.webp 1x, {src}.webp 2x"
+        load = 'fetchpriority="high"' if i < 2 else 'loading="lazy"'
+        pictures.append(f'''<picture data-step="{i}" aria-hidden="{str(i != 1).lower()}">
+          <source width="{nw}" height="487" media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="/assets/img/ask/{narrow}-night.webp">
+          <source width="{nw}" height="487" media="(max-width: 640px)" srcset="/assets/img/ask/{narrow}-paper.webp">
+          <source width="1360" height="850" media="(prefers-color-scheme: dark)" srcset="{both(wide, "night")}">
+          <img src="/assets/img/ask/{wide}-paper.webp" srcset="{both(wide, "paper")}" width="1360" height="850" alt="{alt}" {load}></picture>''')
+    spots = "".join(
+        f'<button type="button" class="needs" data-at="{at}" data-box="{",".join(map(str, box))},1360" data-box-phone="{",".join(map(str, phone))}" aria-label="{label}" tabindex="-1" hidden></button>'
+        for at, label, box, phone in SPOTS)
+    here = ' aria-current="step"'
+    dots = "".join(f'<li><button type="button" data-go="{i}" aria-label="Step {i + 1} of {len(SAY)}, {name.lower()}"{here if i == 1 else ""}></button></li>'
+                   for i, (name, _, _) in enumerate(SAY))
+    says = "".join(f'<span data-say="{i}" data-do="{do}"{"" if i == 1 else " hidden"}>{text}</span>' for i, (_, text, do) in enumerate(SAY))
+    return f'''<section class="first" id="first" aria-label="A thread that needs you" data-step="1">
+      <div class="first-rail">
+        <ol class="first-steps" aria-label="Steps">{dots}</ol>
+        <p class="first-say">{says}</p>
+        <button type="button" class="first-do">{SAY[1][2]}</button>
+        <span class="vh" role="status"></span>
+      </div>
+      <div class="first-stage"><div class="viewport"><div class="screen">{"".join(pictures)}{spots}</div></div></div>
+    </section>'''
+
+
+def window(lazy=False):
     rows = json.loads(Path(__file__).with_name("spots-b.json").read_text())
     titles = dict(split="Split view", changes="Edits", tour="Code", working="Agents", migrate="Inbox")
     keys = "".join(f'<button type="button" data-view="{name}" aria-pressed="{str(name == "split").lower()}">{label}</button>'
@@ -34,12 +86,12 @@ def window():
     for name, x, y, w, h, label in rows + [["applied", 0, 0, 0, 0, "Schema migration complete"]]:
         prefix = "a" if name == "migrate" else "b"
         src = f"/assets/img/ask/w-{prefix}-{'migrate' if name == 'applied' else name}"
-        load = 'fetchpriority="high"' if name == "split" else 'loading="lazy"'
+        load = 'fetchpriority="high"' if name == "split" and not lazy else 'loading="lazy"'
         pictures.append(f'''<picture data-shot="{name}" data-row="{x},{y},{w},{h}" aria-hidden="{str(name != 'split').lower()}">
           <source width="359" height="487" media="(max-width: 640px) and (prefers-color-scheme: dark)" data-phone-night srcset="/assets/img/ask/phone-{name}-night.webp">
           <source width="359" height="487" media="(max-width: 640px)" srcset="/assets/img/ask/phone-{name}-paper.webp">
-          <source width="1360" height="850" media="(prefers-color-scheme: dark)" data-night srcset="{src}-night.webp">
-          <img src="{src}-paper.webp" width="1360" height="850" alt="Trek · {label}" {load}></picture>''')
+          <source width="1360" height="850" media="(prefers-color-scheme: dark)" data-night srcset="{src}-night@1x.webp 1x, {src}-night.webp 2x">
+          <img src="{src}-paper.webp" srcset="{src}-paper@1x.webp 1x, {src}-paper.webp 2x" width="1360" height="850" alt="Trek · {label}" {load}></picture>''')
     return f'''<section class="explorer" id="look" aria-label="Trek desktop" data-current="split">
       <div class="views" role="group" aria-label="Threads">{keys}
         <button type="button" class="theme" aria-label="Night theme" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="8"/><path d="M10 2a8 8 0 0 1 0 16Z" fill="currentColor"/></svg></button></div>
@@ -170,6 +222,11 @@ def workspace():
           </a></details>''' for i, (key, width, height, title, copy, alt) in enumerate(views)) + '</section>'
 
 
+# The first screen's words. The closing band keeps "Every agent. One trail."
+HEADLINE = "Run your coding agents side by side."
+LEDE = "Trek ADE is a free, open-source desktop app for Claude Code, Codex and more. A thread that needs you goes to the top."
+
+
 def home(capture, rows, installer, sponsors_enabled):
     catalog = "".join(f'<h3>{row["name"]}</h3><ul>{row["items"]}</ul>' for row in rows if row["name"] != "Away from your desk")
     logos = ''.join(f'<li>{mark(n)}{n}</li>' for n in NAMES)
@@ -179,15 +236,16 @@ def home(capture, rows, installer, sponsors_enabled):
     faq = ''.join(f'<details><summary>{q}</summary><p>{a}</p></details>' for q,a in FAQ)
     return f'''<div class="summit">
     <section class="intro" id="top">
-      <h1>Every agent. <span>One trail.</span></h1>
-      <p>Trek ADE runs Claude Code, Codex and more side by side in one free desktop app. One inbox, with the logins you already use.</p>
+      <h1>{HEADLINE}</h1>
+      <p>{LEDE}</p>
       {installer}
-      <a class="mobile-download" href="{APP_STORE}">iPhone and iPad on the App Store ↗</a>
-    </section>{capture}</div>
+    </section>{first()}</div>
     <div class="route">
       <section id="agents" class="roster"><h2>Bring your agents</h2><p>Keep the same logins and subscriptions you use in the terminal.</p>
         <ul>{logos}</ul><p>Also supports Droid, Antigravity CLI and other agents that speak ACP.</p>
       </section>
+      <section class="look" aria-labelledby="look-title"><h2 id="look-title">Look around the window</h2>
+        <p>Five views of the same window. Pick one, or click inside it.</p>{capture}</section>
       <div id="features"><div id="more">{steps}</div></div>
       {companion()}
       {workspace()}

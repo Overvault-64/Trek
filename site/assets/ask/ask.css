@@ -206,6 +206,7 @@ figure[data-rise] { transform-origin: 50% 0; }
 .get-meta a, .get-files a { color: var(--ink); }
 /* The file's size arrives after the page: its room is kept, so nothing moves when it does. */
 .js .get-meta [data-size] { display: inline-block; min-width: 3.45em; }
+.js .get-meta [data-size][data-none] { min-width: 0; }
 .get-note { font-size: 14px; line-height: 1.45; color: var(--ink-2); max-width: 52ch; }
 .get-files { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14.5px; color: var(--ink-2); }
 /* Command line: each command on its own row, with its copy button. */
@@ -731,7 +732,7 @@ details.facts-all > ul { padding-bottom: 24px; }
   .roster li:nth-child(-n+9) { border-bottom: 1px solid var(--bd); }
 }
 @media (max-width: 640px) {
-  .intro h1 { font-size: clamp(44px,11.9vw,64px); }
+  .intro h1 { font-size: clamp(34px,10.4vw,56px); }
   .doc-head:has(.stage) { gap: 18px; padding-bottom: 36px; }
   .doc:has(.stage) .q { margin-bottom: 12px; }
   .doc:has(.stage) h1 { font-size: 36px; }
@@ -740,27 +741,63 @@ details.facts-all > ul { padding-bottom: 24px; }
 
 /* Install and explore */
 body:has(.summit) { background: linear-gradient(var(--win) 140px,var(--surface) 690px,var(--win) 1300px) no-repeat; }
-.summit { padding-top: clamp(28px,3.2vw,54px); }
+.summit { padding-top: clamp(20px,1.8vw,26px); }
 .intro { text-align: center; padding-inline: 16px; }
-.intro h1 { font: 590 clamp(48px,6vw,94px)/1.03 var(--display); letter-spacing: -.022em; }
-.intro > p { max-width: 620px; margin: 16px auto 24px; font-size: clamp(17px,1.4vw,21px); line-height: 1.45; text-wrap: balance; color: var(--ink-2); }
+.intro h1 { font: 590 clamp(40px,4.7vw,72px)/1.03 var(--display); letter-spacing: -.022em; }
+.intro > p { max-width: 1080px; margin: 12px auto 18px; font-size: clamp(17px,1.32vw,19px); line-height: 1.45; text-wrap: balance; color: var(--ink-2); }
+/* The first screen's download is one plate, as wide as its four systems: the systems, the chosen
+   system's button under them at the same width, and its file's details in a line under that.
+   Without script there is no plate: every system's files are listed, their buttons in one column. */
 #get { width: min(100%,700px); margin: auto; justify-items: center; text-align: left; scroll-margin-top: 24px; }
-#get .get-main { justify-content: center; }
+#get .get-main { justify-content: center; flex-wrap: nowrap; gap: 14px; }
 #get .get-note { display: none; }
-#get .btn-get { height: 50px; }
-#get .get-meta { font-size: 14px; }
+#get .btn-get { height: 48px; border-radius: 12px; }
+#get .get-meta { font-size: 13.5px; white-space: nowrap; }
+#get .get-files { flex-wrap: nowrap; gap: 0 10px; font-size: 13.5px; }
 #get .get-cmds { margin-inline: auto; }
 #get .get-pane { grid-area: 1/1; position: relative; }
-.js #get .get-pane[data-os=cli] { grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 6px; width: min(100%, 610px); margin-inline: auto; }
-#get select { font: 540 14px var(--text); border: 1px solid var(--bd-2); background: var(--raised); color: var(--ink); border-radius: 10px; padding: 0 8px; height: 46px; cursor: pointer; }
+#get .mobile-download { display: none; justify-self: center; padding-block: 6px; text-align: center; text-wrap: balance; }
+.js #get { width: min(100%,460px); gap: 4px; padding: 4px 4px 2px; border-radius: 16px; background: var(--raised); box-shadow: 0 0 0 1px var(--bd-2), 0 1px 2px rgb(var(--shade) / 0.05), 0 16px 36px -20px rgb(var(--shade) / 0.32); }
+.js #get .get-os { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); width: 100%; padding: 0; background: none; box-shadow: none; }
+.js #get .os-k { justify-content: center; height: 44px; padding-inline: 4px; border-radius: 12px; }
+.js #get .os-k:has(:checked) { background: color-mix(in srgb, var(--ink) 7%, transparent); box-shadow: none; }
+.js #get.is-live .os-k:has(:checked) { background: none; }
+.js #get.is-live .get-os::before { top: 0; height: 44px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 7%, transparent); box-shadow: none; }
+.js #get .get-panes { justify-self: stretch; }
+.js #get .get-main { display: grid; justify-content: stretch; justify-items: center; gap: 0; }
+.js #get .btn-get { width: 100%; justify-content: center; }
+.js #get .get-meta { display: flex; justify-content: center; align-items: center; gap: 0 14px; min-height: 32px; font-size: 13px; }
+.js #get .get-files { font-size: 13px; }
+.js #get .get-files .get-extra { display: none; }
+/* From a terminal: the way to install in the small line, the command where the button is. */
+.js #get .get-pane[data-os=cli] { justify-items: center; gap: 2px; }
+#get select { font: 540 13px var(--text); border: 1px solid var(--bd-2); background: var(--raised); color: var(--ink); border-radius: 8px; padding: 0 6px; height: 28px; cursor: pointer; }
+.js #get .get-cmds { max-width: none; }
 .js #get .get-cmds .k, #get .get-cmds li[hidden], .js #get .get-cmds:not(.is-set) li + li { display: none; }
-.js #get .get-cmds li { grid-template-columns: minmax(0,1fr) 34px; height: 46px; }
+.js #get .get-cmds li { grid-template-columns: minmax(0,1fr) 34px; height: 48px; border-radius: 12px; }
 .js #get .get-cmds .copy { grid-area: 1/2; }
-#get .get-pane[data-os=cli] { align-content: center; }
+@media (min-width: 721px) {
+  html:not(.js) #get .get-main { justify-content: flex-start; }
+  html:not(.js) #get .btn-get { width: 260px; justify-content: center; padding-inline: 0; }
+}
+/* A phone, or a narrow window: the App Store's link shows here. On a phone the button stays the
+   download's, and sending the page to a computer is a line under it. */
+[data-phone] #get .mobile-download { display: block; }
+#get.is-phone .btn-get[data-primary], [data-phone] #get .btn-get[data-primary] { background: var(--ember); color: var(--on-ember); box-shadow: none; }
+#get .get-share { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: auto; min-height: 40px; justify-self: center; font: 550 14.5px/1.3 var(--text); color: var(--ink); }
+#get .get-share svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#get .get-share[hidden] { display: none; }
+[data-phone] #get .get-share[hidden] { display: inline-flex; }
+#get .get-share + .mobile-download { margin-top: -8px; }
 @media (max-width:720px) {
-  .js #get .get-pane[data-os=cli] { grid-template-columns: minmax(0,1fr); gap: 4px; }
-  #get select { height: 30px; justify-self: center; font-size: 13px; }
-  .js #get .get-cmds li { height: 44px; padding-block: 3px; }
+  #get .mobile-download { display: block; }
+  .js #get { width: 100%; padding: 6px 6px 4px; }
+  .js #get .os-k { height: 56px; padding-inline: 2px; }
+  .js #get.is-live .get-os::before { height: 56px; }
+  #get .get-main { flex-wrap: wrap; }
+  #get .get-meta { white-space: normal; }
+  #get .get-files { flex-wrap: wrap; }
+  .js #get .get-cmds li { padding-block: 3px; }
   #get .get-cmds code { font-size: 12px; line-height: 1.3; }
   #get .get-files { gap: 8px; font-size: 13px; }
   #get .get-extra { display: none; }
@@ -793,7 +830,6 @@ html:not(.js) .views { display: none; }
   }
 }
 @media (max-width: 800px) {
-  .intro h1 span { display: block; }
   .intro > p { margin-block: 12px 18px; }
   .explorer { width: 92%; gap: 10px; margin-top: 18px; }
   .views { order: 0; gap: 0; }
@@ -802,14 +838,84 @@ html:not(.js) .views { display: none; }
 @media (max-width:720px) {
   #get { justify-items: stretch; gap: 10px; }
   #get .get-main { gap: 10px; }
-  #get .get-meta { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; font-size: 13px; }
-  [data-phone] #get .btn-get[data-primary] { background: var(--ember); color: var(--on-ember); box-shadow: none; }
+  #get .get-meta { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 10px; font-size: 12.5px; }
 }
 
 @media (max-width: 640px) {
   .explorer .viewport { width: min(100%,359px); margin: auto; }
   .screen { aspect-ratio: 359 / 487; }
 }
+
+/* ---- the first screen's window: one thread, from at work to done, in four real captures ----
+   The page is written on the step where the thread waits, so that is the picture without script and
+   with reduced motion. With script and motion it opens a step earlier and the thread arrives. A ring
+   in ember marks the capture's own control that waits on the visitor; a press there, or on the key
+   beside the words, moves on. Nothing loops, so there is nothing to pause. */
+.first { display: grid; justify-items: center; gap: 7px; margin-top: 14px; padding-inline: 3%; }
+.first-rail { display: flex; align-items: center; justify-content: center; gap: 6px 14px; min-height: 32px; font-size: 15.5px; line-height: 1.35; }
+/* Every step's words share one place, as wide as the longest, and the key keeps its room: nothing
+   in the row moves when the step does. */
+.first-say { display: grid; justify-items: center; color: var(--ink); font-weight: 500; text-wrap: balance; }
+.first-say span { grid-area: 1 / 1; }
+.js .first-say [hidden] { display: block; visibility: hidden; }
+.first-steps, .first-steps li { display: flex; align-items: center; }
+.first-steps li + li::before { content: ""; width: 12px; height: 2px; border-radius: 1px; background: var(--bd-2); }
+.first-steps li.is-past + li::before { background: var(--ink-2); }
+.first-steps button { display: grid; place-items: center; width: 24px; height: 28px; }
+.first-steps button::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--bd-2); }
+.first-steps .is-past button::before { background: var(--ink-2); }
+.first-steps [aria-current]::before { background: var(--ember); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ember) 22%, transparent); }
+.first[data-step="0"] .first-steps [aria-current]::before { background: var(--work); box-shadow: 0 0 0 4px color-mix(in srgb, var(--work) 22%, transparent); }
+.first[data-step="3"] .first-steps [aria-current]::before { background: var(--done); box-shadow: 0 0 0 4px color-mix(in srgb, var(--done) 22%, transparent); }
+.first-do { height: 32px; min-width: 84px; padding: 0 12px; border-radius: 8px; background: var(--raised); box-shadow: 0 0 0 1px var(--bd-2), 0 1px 2px rgb(var(--shade) / 0.1); font: 600 14.5px/1 var(--text); white-space: nowrap; }
+.first-do:active { transform: scale(0.97); }
+.first:is([data-step="1"], [data-step="2"]) .first-do { box-shadow: 0 0 0 2px var(--ember); }
+.first-steps button:focus-visible, .first-do:focus-visible { outline: 2px solid var(--work); outline-offset: 2px; }
+/* As much of the window as the screen's height has room for, never smaller than reads well. */
+.first-stage { width: clamp(min(100%, 1080px), calc((100svh - 340px) * 2.1), min(100%, 1360px)); }
+.first .needs { border-radius: 9px; outline: 2px solid var(--ember); outline-offset: -1px; }
+.first .needs[data-at="2"] { border-radius: 6px; outline-offset: 2px; }
+.first .needs::after { content: ""; position: absolute; inset: -12px; }
+.first .screen .needs:hover { background: color-mix(in srgb, var(--ember) 10%, transparent); }
+.first .needs[hidden] { display: none; }
+html:not(.js) :is(.first-steps, .first-do) { display: none; }
+@media (hover: hover) { .first-do:hover { background: var(--surface); } }
+@media (prefers-reduced-motion: no-preference) {
+  .first .screen picture { transition: opacity 300ms ease; }
+  .first .needs { animation: needs-you 1500ms var(--out) 3; }
+  @keyframes needs-you { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ember) 50%, transparent); } to { box-shadow: 0 0 0 14px transparent; } }
+  /* Until the script is ready the window rests a step earlier, where it will start. */
+  .js .first:not(.is-live) picture[data-step="1"] { opacity: 0; }
+  .js .first:not(.is-live) picture[data-step="0"] { opacity: 1; }
+  .js .first:not(.is-live) :is(.first-steps, .first-do, [data-say="1"]) { visibility: hidden; }
+  .js .first:not(.is-live) [data-say="0"] { visibility: visible; }
+}
+/* Narrower than the row: the steps and the key together on one line, the words under them. */
+@media (max-width: 860px) {
+  .first { margin-top: 18px; padding-inline: 4%; }
+  .first-rail { flex-wrap: wrap; gap: 4px 14px; width: min(100%, 520px); min-height: 0; }
+  .first-steps { min-height: 32px; }
+  .first-say { order: 1; flex-basis: 100%; align-content: center; text-align: center; }
+}
+/* A phone shows the sidebar at its real size, then the thread it opens, in one frame that widens. */
+@media (max-width: 640px) {
+  /* The words take one line or two: room for two is kept, so the picture stays put. */
+  .first-rail { width: min(100%, 359px); font-size: 15px; }
+  .first-say { min-height: 2.7em; }
+  .first-stage { container-type: inline-size; width: min(100%, 359px); }
+  .first-stage .viewport { width: 100cqw; margin-inline: auto; }
+  .first:is([data-step="0"], [data-step="1"]) .viewport { width: 75.766cqw; }
+  .first .screen { width: 100cqw; }
+  .first .screen picture:is([data-step="0"], [data-step="1"]) { right: auto; width: 75.766%; }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .first.is-live .viewport { transition: width 360ms var(--out); }
+}
+
+/* The window's other views, further down, with their keys. */
+.look { padding: clamp(42px,5vw,72px) 0; border-top: 1px solid var(--bd); text-align: center; }
+.look > p { max-width: 56ch; margin: 20px auto 0; }
+.look .explorer { width: 100%; margin-top: 28px; }
 
 #every h3 { font-size: 24px; color: var(--ink); margin: 20px 0 6px; }
 #every ul { padding-left: 22px; list-style: disc; margin-bottom: 20px; font-size: 16px; }
@@ -903,7 +1009,6 @@ html:not(.js) .detail button { display: none; }
 
 .mobile-download { display: inline-block; color: var(--ink-2); font-size: 14px; padding-block: 8px; text-underline-offset: 4px; }
 .mobile-download:hover { color: var(--ink); text-decoration: underline; }
-.intro + .explorer { margin-top: 6px; }
 #download .mobile-download { margin-top: 6px; }
 .pricing { display: grid; grid-template-columns: 2fr 3fr; gap: 5%; align-items: start; padding: 56px 0; border-top: 1px solid var(--bd); }
 .pricing > div > p { margin-top: 18px; max-width: 34ch; }

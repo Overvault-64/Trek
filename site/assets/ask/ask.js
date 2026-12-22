@@ -6,7 +6,8 @@
       slides the thumb, copies commands, points each file at the latest release once GitHub's API
       answers (version and sizes come from there, never from the page), and on a phone offers to
       send the page to a computer.
-   2. Explore native desktop captures and their controls.
+   2. The first screen's window plays one thread from at work to done; further down, the native
+      desktop captures and their controls can be explored.
    3. Optional transitions respect reduced motion. */
 (() => {
   "use strict";
@@ -110,7 +111,7 @@
     }
   }
 
-  function paint(rel) {
+  function paint(rel, settled) {
     const assets = (rel && rel.assets) || {};
     const href = (k) => (assets[k] && assets[k].url) || FALLBACK[k] || LATEST;
     for (const a of all("[data-build]")) {
@@ -118,7 +119,11 @@
       a.href = href(k);
       if (a.hasAttribute("data-primary")) {
         const s = a.closest(".get-pane").querySelector("[data-size]");
-        if (s) s.textContent = assets[k] && assets[k].size ? `· ${mb(assets[k].size)}` : "";
+        if (s) {
+          s.textContent = assets[k] && assets[k].size ? `· ${mb(assets[k].size)}` : "";
+          // The release was asked for and gave no size: its room is given back.
+          s.toggleAttribute("data-none", Boolean(settled) && !s.textContent);
+        }
       }
       if (a.hasAttribute("data-optional")) a.hidden = !assets[k];
     }
@@ -207,6 +212,7 @@
       });
       // Everything else in the card is one tap away.
       const more = set.querySelector("[data-more]");
+      if (!more) continue;
       more.hidden = false;
       more.addEventListener("click", () => {
         more.setAttribute("aria-expanded", String(set.classList.toggle("is-open")));
@@ -223,7 +229,7 @@
     for (const set of sets) set.classList.add("is-set");
     if (who.mobile) phone();
     paint(null);
-    latest().then((rel) => { if (rel) paint(rel); });
+    latest().then((rel) => paint(rel, true));
   });
 
   // Call attention to the control once, as it becomes visible. Never
@@ -267,7 +273,7 @@
       const rect = opening.getBoundingClientRect();
       const range = document.createRange();
       lines = [];
-      for (const el of all(".intro h1, .intro > p, .get-meta, .get-os, .mobile-download, .views", opening)) {
+      for (const el of all(".intro h1, .intro > p, .get-meta, .get-os, .mobile-download, .first-rail", opening)) {
         range.selectNodeContents(el);
         for (const box of range.getClientRects()) {
           lines.push({ left: box.left - rect.left, right: box.right - rect.left,
@@ -385,6 +391,76 @@
       dots.clear();
       if (width) ctx.clearRect(0, 0, width, height);
     });
+  }
+
+  /* ---- 2. the first screen's window ---- */
+  // Four captures of one thread: at work, waiting in the Inbox, open with its question, done. The
+  // page is written on the second, the one that waits. With motion it starts on the first and the
+  // thread arrives once; after that only the visitor moves it on.
+  for (const first of all(".first")) {
+    const screen = first.querySelector(".screen");
+    const shots = all("picture[data-step]", screen);
+    const spots = all("[data-at]", screen);
+    const dots = all("[data-go]", first);
+    const says = all("[data-say]", first);
+    const act = first.querySelector(".first-do");
+    const status = first.querySelector("[role=status]");
+    const narrow = matchMedia("(max-width: 640px)");
+    const last = shots.length - 1;
+    let step = 1, arrive;
+    function place() {
+      const [w, h] = narrow.matches ? [359, 487] : [1360, 850];
+      for (const spot of spots) {
+        const [x, y, bw, bh] = (narrow.matches ? spot.dataset.boxPhone : spot.dataset.box).split(",").map(Number);
+        Object.assign(spot.style, { left: `${100 * x / w}%`, top: `${100 * y / h}%`, width: `${100 * bw / w}%`, height: `${100 * bh / h}%` });
+      }
+    }
+    function go(n, said = false) {
+      clearTimeout(arrive);
+      step = n;
+      first.dataset.step = String(n);
+      for (const shot of shots) shot.setAttribute("aria-hidden", String(Number(shot.dataset.step) !== n));
+      for (const spot of spots) spot.hidden = Number(spot.dataset.at) !== n;
+      dots.forEach((dot, i) => {
+        dot.parentElement.classList.toggle("is-past", i < n);
+        if (i === n) dot.setAttribute("aria-current", "step"); else dot.removeAttribute("aria-current");
+      });
+      for (const say of says) say.hidden = Number(say.dataset.say) !== n;
+      act.textContent = says[n].dataset.do;
+      if (said) status.textContent = says[n].textContent;
+      // On a phone the thread's question can open under the edge of the screen.
+      const spot = said && spots.find((s) => !s.hidden);
+      if (spot) requestAnimationFrame(() => {
+        const box = spot.getBoundingClientRect();
+        if (box.bottom > innerHeight - 12 || box.top < 12) spot.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+      });
+    }
+    const next = () => go(step === last ? 0 : step + 1, true);
+    act.addEventListener("click", () => {
+      const again = step === last;
+      next();
+      // Replay starts at work and the thread arrives again; with reduced motion the key moves it on.
+      if (again && !calm) arrive = setTimeout(() => go(1, true), 1600);
+    });
+    for (const spot of spots) spot.addEventListener("click", next);
+    for (const dot of dots) dot.addEventListener("click", () => go(Number(dot.dataset.go), true));
+    narrow.addEventListener("change", place);
+    place();
+    if (calm) go(1);
+    else {
+      go(0);
+      // The thread arrives once the window has been in view for a moment.
+      // (enough of it that the Inbox shows: it sits lower in the phone's picture).
+      const start = () => { arrive = setTimeout(() => { if (step === 0) go(1); }, 2400); };
+      if ("IntersectionObserver" in window) {
+        new IntersectionObserver((es, io) => {
+          if (!es.some((e) => e.intersectionRatio >= (narrow.matches ? 0.55 : 0.36))) return;
+          io.disconnect();
+          start();
+        }, { threshold: [0.36, 0.55] }).observe(screen);
+      } else start();
+    }
+    first.classList.add("is-live");
   }
 
   for (const summary of all(".workspace summary")) {
