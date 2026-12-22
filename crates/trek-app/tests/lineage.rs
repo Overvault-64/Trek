@@ -1051,6 +1051,15 @@ fn threads_wake_their_starter_as_asked_and_again_after_each_message() {
             !trek.read(cx, |ws, _| ws.waiting(&id)),
             "it isn't at work for it"
         );
+        // Nor is a request the user has settled since.
+        let asking = trek
+            .update(cx, |ws, cx| {
+                ws.start_agent_thread(&id, &json!({ "prompt": "permission" }), cx)
+            })
+            .unwrap();
+        trek.wait_needs_you(cx, &asking).await;
+        trek.update(cx, |ws, cx| ws.interrupt(&asking, cx));
+        trek.wait_done(cx, &asking, RunState::Idle).await;
         // Read meanwhile, one of them isn't news any more.
         transcript_call(&trek, cx, &id, "read_thread", json!({ "id": another }))
             .await
@@ -1065,7 +1074,8 @@ fn threads_wake_their_starter_as_asked_and_again_after_each_message() {
         trek.wait_done(cx, &id, RunState::Idle).await;
         settle(cx).await;
         assert_eq!(trek.read(cx, |ws, _| wakes_in(ws, &id)), before + 1);
-        assert!(last_wake(&trek, cx).contains(&more));
+        let last = last_wake(&trek, cx);
+        assert!(last.contains(&more) && !last.contains(&another) && !last.contains(&asking));
         assert!(trek.read(cx, |ws, _| ws.store.held_reports().unwrap().is_empty()));
     });
 }

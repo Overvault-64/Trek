@@ -1923,8 +1923,17 @@ impl Workspace {
         if self.wakes.is_empty() {
             return;
         }
+        // Threads cut off that go on by themselves have started by then: that they were cut off is
+        // no news (`still_news`). One that couldn't is.
+        let wait = if self.settings.general.resume_interrupted
+            && (self.wakes.values().flatten()).any(super::lineage::says_cut_off)
+        {
+            Duration::from_millis(super::limits::LAUNCH_DELAY_MS as u64) + LAUNCH_WAKE.max(GATHER)
+        } else {
+            LAUNCH_WAKE
+        };
         let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(LAUNCH_WAKE).await;
+            cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |ws, cx| {
                 let parents: Vec<String> = ws.wakes.keys().cloned().collect();
                 for p in parents {
@@ -1975,6 +1984,14 @@ impl Workspace {
                 .entry(id.to_string())
                 .or_default()
                 .extend(reports);
+        }
+    }
+
+    /// Whether `id`'s transcript promises kept reports for after the user's next message there.
+    pub(super) fn promised_later(&self, id: &str) -> bool {
+        match self.live.get(id).filter(|l| l.loaded) {
+            Some(l) => still_parked(&l.items.to_vec()),
+            None => self.store.items(id).is_ok_and(|i| still_parked(&i)),
         }
     }
 
@@ -2057,17 +2074,21 @@ impl Workspace {
         if busy || paused {
             return;
         }
-        // Woken by its sub-agents anyway, it hears what was kept of its threads too.
-        if self.parked.contains_key(parent)
-            && self.interrupted_offer(parent).is_none_or(|o| !o.open())
-        {
+        // Woken by its sub-agents past the cap on news of its threads, it hears what was kept of
+        // those too. Not what a restart kept: that waits for the user.
+        let left = self.interrupted_offer(parent).is_some_and(|o| o.open());
+        if self.parked.contains_key(parent) && !left && self.capped(parent) {
             self.take_parked(parent);
         }
-        let Some(reports) = self.wakes.remove(parent).filter(|r| !r.is_empty()) else {
-            return;
-        };
+        let mut reports = self.wakes.remove(parent).unwrap_or_default();
         for r in &reports {
             let _ = self.store.drop_report(&r.id);
+        }
+        // What has changed since isn't news: a request answered, a thread picked up again.
+        reports.retain(|r| self.still_news(r));
+        if reports.is_empty() {
+            cx.notify();
+            return;
         }
         // Follow-ups still queued here were left by a turn that failed or stopped.
         if let Some(l) = self.live.get_mut(parent).filter(|l| !l.queued.is_empty()) {

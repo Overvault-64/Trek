@@ -1200,7 +1200,11 @@ fn news_a_starter_read_or_that_is_over_isnt_told() {
         let run_ = Run::new("lead-resumed");
         let (lead, worker) = lead_and_worker(&run_);
         let trek = run_.launch(cx, |_| {});
-        trek.update(cx, |ws, cx| ws.resume_interrupted(&worker, cx));
+        // Its starter's own offer dismissed, it's still not woken: its transcript said when.
+        trek.update(cx, |ws, cx| {
+            ws.dismiss_interrupted(&lead, cx);
+            ws.resume_interrupted(&worker, cx)
+        });
         trek.wait_done(cx, &worker, RunState::Idle).await;
         quiet_for_a_while(cx).await;
         assert!(
@@ -1208,6 +1212,35 @@ fn news_a_starter_read_or_that_is_over_isnt_told() {
             "the lead waits for the user"
         );
         trek.update(cx, |ws, cx| ws.send_to(&lead, "go on".into(), vec![], cx));
+        let id = lead.clone();
+        trek.wait(cx, "the news", move |ws| {
+            ws.live.get(&id).is_some_and(|l| {
+                l.items.iter().any(|i| matches!(i, Item::User { text, .. } if trek_core::orchestrate::is_thread_wake(text)))
+            })
+        })
+        .await;
+        trek.wait_done(cx, &lead, RunState::Idle).await;
+        quiet_for_a_while(cx).await;
+        let heard = news(&trek, cx, &lead);
+        assert!(
+            heard.len() == 1 && heard[0].contains(") finished:"),
+            "{heard:?}"
+        );
+    });
+}
+
+#[test]
+fn threads_that_go_on_at_launch_arent_told_as_cut_off() {
+    run(async |cx| {
+        let run_ = Run::new("lead-auto");
+        let (lead, worker) = lead_and_worker(&run_);
+        let trek = run_.launch(cx, |s| s.general.resume_interrupted = true);
+        for _ in 0..3 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(5));
+            cx.run_until_parked();
+        }
+        trek.wait_done(cx, &worker, RunState::Idle).await;
         let id = lead.clone();
         trek.wait(cx, "the news", move |ws| {
             ws.live.get(&id).is_some_and(|l| {

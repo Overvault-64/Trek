@@ -10665,6 +10665,11 @@ impl Workspace {
         };
         self.split_lost(id, cx);
         self.forget_interrupted(id);
+        // Its starter could do nothing with news of it.
+        self.stop_awaiting(id);
+        if let Some(starter) = &thread.started_by {
+            self.heard(starter, id);
+        }
         trek_core::session_secrets::forget(id);
         // A sub-agent still at its task: its parent hears it was stopped, rather than wait on it.
         if self.delegations.contains_key(id) {

@@ -52,6 +52,11 @@ const PAUSED: &str = "paused";
 /// News only: it goes on after a pause its starter was told of.
 const CARRIED_ON: &str = "carried_on";
 
+/// Whether `r` says a quit cut its thread off.
+pub(super) fn says_cut_off(r: &Report) -> bool {
+    r.thread.as_deref() == Some(INTERRUPTED)
+}
+
 /// How long a thread that goes on after a usage limit has to stay at it before its starter hears:
 /// one that meets the limit again straight away didn't.
 const CARRIES_ON_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
@@ -667,13 +672,7 @@ impl Workspace {
             }
         }
         let cut = self.store.interrupted_turns().unwrap_or_default();
-        // One that goes on by itself in a moment has nothing to tell yet.
-        let by_itself = self.settings.general.resume_interrupted;
-        for id in cut
-            .into_iter()
-            .filter(|t| !(by_itself && t.may_auto_resume()))
-            .map(|t| t.thread)
-        {
+        for id in cut.into_iter().map(|t| t.thread) {
             if !self.awaited.contains_key(&id) || self.told(&id) == Some(INTERRUPTED) {
                 continue;
             }
@@ -691,6 +690,8 @@ impl Workspace {
     /// it. After a pause it was told of, it hears that the thread carries on, once it has.
     pub(super) fn awaited_goes_on(&mut self, id: &str, cx: &mut Context<Self>) {
         match self.told(id) {
+            // Only a command (`/compact`): it's as cut off as it was.
+            Some(INTERRUPTED) if self.interrupted_offer(id).is_some_and(|o| o.open()) => {}
             Some(INTERRUPTED) => {
                 self.set_told(id, None);
                 self.drop_news(id, INTERRUPTED);
@@ -716,6 +717,20 @@ impl Workspace {
         // It never heard of the pause: neither is news.
         if !self.drop_news(id, PAUSED) && state == ThreadState::Working {
             self.wake_starter(id, CARRIED_ON, cx);
+        }
+    }
+
+    /// Whether what `r` says of a thread still holds, as it's about to be told. How work ended
+    /// always does.
+    pub(super) fn still_news(&self, r: &Report) -> bool {
+        let state = || self.thread_state(&r.id);
+        match r.thread.as_deref() {
+            Some("waiting_for_approval") => state() == ThreadState::NeedsApproval,
+            Some(INTERRUPTED) => state() == ThreadState::Interrupted,
+            // One whose limit reset with nobody resuming it stopped there all the same.
+            Some(PAUSED) => self.thread(&r.id).is_some() && state() != ThreadState::Working,
+            Some(CARRIED_ON) => state() == ThreadState::Working,
+            _ => true,
         }
     }
 
@@ -970,6 +985,10 @@ impl Workspace {
         // Its answer reached the agent in a call, or the user stopped it: no message needed.
         let finished = matches!(state, ThreadState::Finished | ThreadState::Failed);
         if heard || interrupted {
+            // Older news of it, still on its way, is over too.
+            if let Some(parent) = self.thread(id).and_then(|t| t.started_by.clone()) {
+                self.heard(&parent, id);
+            }
             if finished || interrupted {
                 self.stop_awaiting(id);
             } else if state == ThreadState::Paused {
@@ -1081,7 +1100,9 @@ impl Workspace {
             }
         }
         let capped = self.capped(&parent);
-        let left = self.interrupted_offer(&parent).is_some_and(|o| o.open());
+        // Its offer dismissed, its transcript still promises the news for later.
+        let left = self.interrupted_offer(&parent).is_some_and(|o| o.open())
+            || self.promised_later(&parent);
         if capped || left {
             self.parked.entry(parent.clone()).or_default().push(report);
             self.say_news_kept(&parent, capped, cx);
