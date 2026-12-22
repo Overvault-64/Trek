@@ -18,6 +18,7 @@
 //! is read; whole ones are few (`WHOLE_BUDGET`) and all go when the viewer closes.
 
 use crate::budget::ByteLru;
+use crate::picture_size::{Known, Stamp, drawn_from, undrawable};
 use gpui_kit::*;
 use std::path::Path;
 use std::sync::Arc;
@@ -108,15 +109,16 @@ const UNSEEN: Duration = Duration::from_secs(2 * 60);
 
 type Loaded = Result<Arc<RenderImage>, ImageCacheError>;
 
-/// A picture's small copy.
+/// A picture's small copy, of the writing of its file that's there: another written over it is
+/// another picture, and one that was cut short is read again once there's more.
 enum Small {}
 
 impl Asset for Small {
-    type Source = (Arc<Path>, Fit);
+    type Source = (Arc<Path>, Fit, Stamp);
     type Output = Loaded;
 
     fn load(
-        (path, fit): Self::Source,
+        (path, fit, _): Self::Source,
         cx: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         // What the decoder here can't read (an SVG), GPUI's own loader draws at its own size.
@@ -135,11 +137,11 @@ impl Asset for Small {
 enum Whole {}
 
 impl Asset for Whole {
-    type Source = Arc<Path>;
+    type Source = (Arc<Path>, Stamp);
     type Output = Loaded;
 
     fn load(
-        path: Self::Source,
+        (path, _): Self::Source,
         cx: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         let as_it_is = ImageAssetLoader::load(Resource::Path(path.clone()), cx);
@@ -152,9 +154,24 @@ impl Asset for Whole {
     }
 }
 
+/// A picture as GPUI's own loader reads it.
+enum AsItIs {}
+
+impl Asset for AsItIs {
+    type Source = (Arc<Path>, Stamp);
+    type Output = Loaded;
+
+    fn load(
+        (path, _): Self::Source,
+        cx: &mut App,
+    ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        ImageAssetLoader::load(Resource::Path(path), cx)
+    }
+}
+
 /// `path` decoded and scaled down to `longest` on its long side, if it's longer.
 fn scaled_to(path: &Path, longest: u32) -> Option<Arc<RenderImage>> {
-    let (w, h) = crate::image_preview::pixels_now(path)?;
+    let (w, h) = crate::picture_size::pixels_now(path)?;
     if w.max(h) <= longest {
         return None;
     }
@@ -217,8 +234,8 @@ struct Held {
 }
 
 struct Pictures {
-    small: ByteLru<(Arc<Path>, Fit), Held>,
-    whole: ByteLru<Arc<Path>, Held>,
+    small: ByteLru<(Arc<Path>, Fit, Stamp), Held>,
+    whole: ByteLru<(Arc<Path>, Stamp), Held>,
     /// Pictures decoded so far, small and whole (`perf mem`: one read again shows here).
     loads: usize,
     /// When `forget_idle` last had every window draw afresh, to see which pictures are on
@@ -327,9 +344,13 @@ fn idle_pictures<K: Eq + std::hash::Hash + Clone>(
 
 /// `path`'s picture as an image element, from a copy sized for `fit`. Empty until it's read.
 pub fn picture(path: impl AsRef<Path>, fit: Fit) -> Img {
-    let source: (Arc<Path>, Fit) = (path.as_ref().into(), fit);
+    let path: Arc<Path> = path.as_ref().into();
     img(move |window: &mut Window, cx: &mut App| {
+        let source = (path.clone(), fit, readable(&path, cx)?);
         let loaded = window.use_asset::<Small>(&source, cx)?;
+        if loaded.is_err() {
+            undrawable(&path, source.2, cx);
+        }
         if let Ok(image) = &loaded {
             // The executor's clock: a test's own, there.
             let now = cx.background_executor().now();
@@ -344,8 +365,9 @@ pub fn picture(path: impl AsRef<Path>, fit: Fit) -> Img {
 
 /// `path`'s picture at its full size, for the viewer.
 pub fn whole(path: impl AsRef<Path>) -> Img {
-    let source: Arc<Path> = path.as_ref().into();
+    let path: Arc<Path> = path.as_ref().into();
     img(move |window: &mut Window, cx: &mut App| {
+        let source = (path.clone(), readable(&path, cx)?);
         let loaded = window.use_asset::<Whole>(&source, cx)?;
         if let Ok(image) = &loaded {
             let now = cx.background_executor().now();
@@ -358,14 +380,35 @@ pub fn whole(path: impl AsRef<Path>) -> Img {
     })
 }
 
+/// Every pixel of `path`'s picture, or a drawing (an SVG) at its own size: kept while Trek runs,
+/// as GPUI does by itself, but read again when the file is written over.
+pub fn as_it_is(path: impl AsRef<Path>) -> ImageSource {
+    let path: Arc<Path> = path.as_ref().into();
+    ImageSource::Custom(Arc::new(move |window: &mut Window, cx: &mut App| {
+        let source = (path.clone(), readable(&path, cx)?);
+        let loaded = window.use_asset::<AsItIs>(&source, cx)?;
+        if loaded.is_err() {
+            undrawable(&path, source.1, cx);
+        }
+        Some(loaded)
+    }))
+}
+
+/// Which writing of `path` there is to read; `None` until the disk has answered.
+fn readable(path: &Path, cx: &App) -> Option<Stamp> {
+    let (known, stamp) = drawn_from(path, cx);
+    (known != Known::NotYet).then_some(stamp)
+}
+
 /// The small copy of `path` that's already decoded, if one is: what the viewer draws under the
 /// whole picture while that is read, and where it's drawn. The sharper ones before a tile's.
 pub fn decoded(path: &Path, cx: &App) -> Option<(Img, Fit)> {
     let pictures = cx.try_global::<Pictures>()?;
+    let stamp = readable(path, cx)?;
     let path: Arc<Path> = path.into();
     [Fit::NoteTop, Fit::Answer, Fit::Tile]
         .into_iter()
-        .find(|fit| pictures.small.contains(&(path.clone(), *fit)))
+        .find(|fit| pictures.small.contains(&(path.clone(), *fit, stamp)))
         .map(|fit| (picture(path, fit), fit))
 }
 

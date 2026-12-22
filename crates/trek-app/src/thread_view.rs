@@ -482,6 +482,8 @@ pub struct ThreadView {
     md: Documents,
     /// How many times the transcript has been drawn (`Markdown::drawn`).
     draws: u64,
+    /// `picture_size::news` as of the last frame.
+    picture_news: usize,
     /// Items (by id) opened by the user: long messages, thoughts, tool groups, tool output.
     expanded: HashSet<String>,
     /// What a thread off screen kept: documents, expansion, scroll. Cycling back to it restores
@@ -851,7 +853,10 @@ impl ThreadView {
             cx.observe_global::<crate::speech::Speech>(|_, cx| cx.notify()),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.active = window.is_window_active() || crate::mascot::force_active();
-                if this.flash.is_some() {
+                if window.is_window_active() {
+                    crate::picture_size::look_again();
+                }
+                if this.flash.is_some() || window.is_window_active() {
                     cx.notify();
                 }
             }),
@@ -868,6 +873,7 @@ impl ThreadView {
             replaced: 0,
             md: Documents::new(MD_BUDGET, MD_CAP),
             draws: 0,
+            picture_news: crate::picture_size::news(),
             expanded: HashSet::new(),
             stashed: HashMap::new(),
             stash_order: Default::default(),
@@ -1027,6 +1033,7 @@ impl ThreadView {
         // restored thread's documents diff and re-measure like a thread still on screen.
         let mut restored = false;
         if switched {
+            crate::picture_size::look_again();
             self.park(cx);
             restored = id.as_ref().is_some_and(|id| self.restore(id, cx));
         }
@@ -1540,6 +1547,39 @@ impl ThreadView {
             }
         });
         cx.notify();
+    }
+
+    /// Pictures whose size came since the last frame are drawn at it in this one: what's read
+    /// further down stays where it is on screen (at the thread's end, the end does), and rows out
+    /// of view are measured again. A wheel or a flick goes on from there; what a drag of the
+    /// scroll bar stands for would move, so it all waits until that ends.
+    fn make_room_for_pictures(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let list = self.scroller.read(cx).list_state().clone();
+        let dragged = list.is_scrollbar_dragging();
+        let by = crate::md::grown(list.viewport_bounds(), dragged, window, cx);
+        let mut top = list.logical_scroll_top();
+        if by != px(0.) && !list.is_following_tail() && top.item_ix < list.item_count() {
+            // Measured again, so that the offset is kept within its new height, not the old one.
+            list.remeasure_items(top.item_ix..top.item_ix + 1);
+            top.offset_in_item = (top.offset_in_item + by).max(px(0.));
+            list.scroll_to(top);
+        }
+        let news = crate::picture_size::news();
+        if dragged || std::mem::replace(&mut self.picture_news, news) == news {
+            return;
+        }
+        let rows = self.rows(cx);
+        let ws = self.workspace.read(cx);
+        let Some(live) = self.current.as_ref().and_then(|id| ws.live.get(id)) else {
+            return;
+        };
+        let named = |row: &Row| matches!(live.items.get(row.item()), Some(Item::Assistant { text }) if text.contains("!["));
+        let rows: Vec<usize> = (rows.rows.iter().enumerate())
+            .filter(|(_, row)| named(row))
+            .map(|(ix, _)| ix)
+            .collect();
+        rows.into_iter()
+            .for_each(|row| list.remeasure_items(row..row + 1));
     }
 
     /// The markdown document for part `part` of item `key` (at `ix`; a long answer is drawn in
@@ -5995,6 +6035,7 @@ impl Render for ThreadView {
             "ThreadView"
         });
         self.draws += 1;
+        self.make_room_for_pictures(window, cx);
         // The rows about to be drawn say how soon they want it again.
         self.drawn = true;
         self.redraw.set(None);
@@ -6002,7 +6043,8 @@ impl Render for ThreadView {
             let view = cx.entity().downgrade();
             canvas(
                 |_, _, _| {},
-                move |_, _, _, cx| {
+                move |_, _, window, cx| {
+                    crate::md::laid_out(window, cx);
                     let _ = view.update(cx, |this, cx| this.keep_ticking(cx));
                 },
             )
@@ -6329,6 +6371,12 @@ impl ThreadView {
     pub fn scroll_to_row(&mut self, row: usize, cx: &mut Context<Self>) {
         self.scroller
             .update(cx, |s, cx| _ = s.scroll_to_item(row, cx));
+    }
+
+    /// The transcript's list, to scroll it as its bar does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn list(&self, cx: &App) -> gpui_kit::ListState {
+        self.scroller.read(cx).list_state().clone()
     }
 
     /// Scroll the transcript to its first row, as a reader going back up would.

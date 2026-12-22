@@ -198,6 +198,36 @@ fn pictures_go_into_a_note_and_show_in_every_mode() {
     });
 }
 
+/// A busy computer, iCloud or a network folder can take longer over a file than drawing waits.
+#[test]
+fn a_notes_picture_that_is_read_late_comes_by_itself() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek.click(cx, "open-notes");
+        trek.render(cx);
+        let notes = notes_view(&trek, cx);
+        let late = trek_core::paths::data_dir().join("late.png");
+        png(&late, 200, 100);
+        trek_app::picture_size::held::hold(&late);
+        let text = format!("Trip\n\n![Map]({})\n", late.display());
+        trek.window(cx, |window, cx| {
+            notes.update(cx, |n, cx| n.set_text(text, window, cx))
+        });
+        trek.render(cx);
+        let drawn = |cx: &mut TestAppContext| {
+            (trek.bounds(cx, gpui_kit::SharedString::from("note-image-late.png")))
+                .map(|b| (b.size.width.as_f32(), b.size.height.as_f32()))
+        };
+        assert_eq!(drawn(cx), None, "nothing is said of it yet");
+        trek_app::picture_size::held::release(&late);
+        let came = (0..400).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            drawn(cx) == Some((200., 100.))
+        });
+        assert!(came, "{:?}", drawn(cx));
+    });
+}
+
 /// A note holding `clip` attached from a made-up `.mp4`, shown as it reads.
 async fn note_with_video(trek: &Trek, cx: &mut TestAppContext) -> String {
     trek.click(cx, "open-notes");

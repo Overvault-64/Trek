@@ -70,6 +70,12 @@ pub(crate) struct Placeholder {
 }
 
 impl Placeholder {
+    /// How tall one is, its text `size` big.
+    pub(crate) fn height(size: Pixels) -> Pixels {
+        // scale: ok, in proportion to its text
+        (size * 1.6).round() + px(14.)
+    }
+
     pub(crate) fn element(self, cx: &App) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let hover = theme.foreground.opacity(0.35);
@@ -80,7 +86,7 @@ impl Placeholder {
             .my(px(4.))
             .max_w(px(md::IMAGE_MAX.0))
             .px(px(10.))
-            .py(px(6.))
+            .h(Self::height(self.size))
             .gap(px(8.))
             .rounded(px(radius::BUTTON))
             .border_1()
@@ -158,21 +164,21 @@ fn stand_in(
     .into_any_element()
 }
 
-/// A picture of an answer, linked as `link`: drawn from its copy, or its placeholder.
+/// A picture of an answer, linked as `link`: drawn from its copy (or said to be no picture, once
+/// that was read), or its placeholder.
 pub(crate) fn answer_picture(
     there: &There,
     link: &str,
     alt: &str,
     within: Option<Pixels>,
     size: Pixels,
+    window: &Window,
     cx: &mut App,
 ) -> AnyElement {
     let key = there.key(What::Picture(link.to_string()));
     let shown = media::shown(&key, cx);
-    if let Shown::Ready(path) = &shown
-        && let Some(pixels) = crate::image_preview::pixels(path)
-    {
-        return md::drawn_image(path, alt, pixels, within, cx).into_any_element();
+    if let Shown::Ready(path) = &shown {
+        return md::local_image(path, link, alt, within, size, window, cx);
     }
     let machine = there.machine(cx);
     let name = match alt.trim() {
