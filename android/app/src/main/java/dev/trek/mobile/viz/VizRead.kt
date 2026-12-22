@@ -174,7 +174,9 @@ sealed interface VizBlock {
         fun make(payload: String, closed: Boolean): VizBlock {
             val key = (if (closed) "c" else "o") + payload
             synchronized(cache) { cache[key] }?.let { return it }
-            val block = if (closed) Drawn(VizRead.read(payload)) else Arriving(VizParse.partial(payload), payload)
+            // One still being written changes with every word: not worth keeping.
+            if (!closed) return Arriving(VizParse.partial(payload), payload)
+            val block = Drawn(VizRead.read(payload))
             synchronized(cache) {
                 if (cache.size > 512) cache.clear()
                 cache[key] = block

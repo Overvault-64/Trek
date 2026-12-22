@@ -33,6 +33,16 @@ class VizDrawnTest {
     }
 
     @Test
+    fun tildesFenceABlockToo() {
+        val code = MarkdownParser.blocks("~~~trek-viz\n$json\n~~~").single() as MdBlock.Code
+        assertEquals("trek-viz", code.lang)
+        assertTrue(code.closed)
+        assertEquals(json, code.text)
+        // Backticks with more after them on the line are code in a line, not a fence.
+        assertTrue(MarkdownParser.blocks("```ls``` lists them").single() is MdBlock.Paragraph)
+    }
+
+    @Test
     fun numbersReadAsTheComputerWritesThem() {
         assertEquals("1,284", VizFormat.number(1284.0))
         assertEquals("12.8K", VizFormat.number(12_840.0))
@@ -55,6 +65,9 @@ class VizDrawnTest {
         assertEquals(VizScale(0.0, 150.0, 50.0), VizScale.nice(0.0, 142.0, 3))
         assertEquals(VizScale(0.0, 1.0, 0.5), VizScale.nice(0.0, 0.0, 2))
         assertEquals(listOf(-5.0, 0.0, 5.0, 10.0), VizScale.nice(-4.0, 9.0, 2).ticks)
+        // A number too small to have a power of ten still gets an axis of real numbers.
+        val tiny = VizScale.nice(0.0, 1e-323, 3)
+        assertTrue((tiny.ticks + tiny.frac(1e-323)).all { it.isFinite() })
     }
 
     @Test

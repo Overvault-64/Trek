@@ -1,9 +1,9 @@
 package dev.trek.mobile.viz
 
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -214,7 +214,7 @@ fun VizTimeline(content: VizContent.Timeline, ctx: VizContext) {
                                     ),
                                     contentAlignment = if (right) Alignment.CenterStart else Alignment.CenterEnd,
                                 ) {
-                                    VizReadout(look) {
+                                    VizReadout(look, Modifier.wrapContentWidth(if (right) Alignment.Start else Alignment.End, unbounded = true)) {
                                         Text(e.label, style = vizStyle(12f, look.fg, FontWeight.Medium))
                                         Text(e.end?.let { "${whenIs(e.start)} – ${whenIs(it)}" } ?: whenIs(e.start), style = vizStyle(12f, look.muted))
                                     }
@@ -246,7 +246,7 @@ private fun TimelineEvent(
     val presence = ctx.presence(ix)
     val on = ctx.selected == ix
     val grown = vizArrive(ctx.enter, ix, count)
-    val tap = Modifier.clickable(interactionSource = null, indication = null) { ctx.pick(ix) }.semantics(mergeDescendants = true) { contentDescription = said }
+    val tap = Modifier.vizTap(quiet = true) { ctx.pick(ix) }.semantics(mergeDescendants = true) { contentDescription = said }
     if (s.milestone) {
         // Its label ends where the axis does.
         Row(
@@ -427,7 +427,7 @@ fun VizFlowChart(content: VizContent.Flow, ctx: VizContext) {
                                         drawRoundRect(colors[v], Offset(4.dp.toPx(), 8.dp.toPx()), Size(3.dp.toPx(), size.height - 16.dp.toPx()), CornerRadius(1.5f.dp.toPx()))
                                     }
                                 }
-                                .clickable { ctx.pick(v) }
+                                .vizTap { ctx.pick(v) }
                                 .semantics(mergeDescendants = true) {}
                                 .padding(start = if (toned) 13.dp else 10.dp, end = 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -492,7 +492,7 @@ fun VizLayers(layers: List<VizLayer>, ctx: VizContext) {
                             .alpha(max(ctx.presence(i), 0.45f) * (0.3f + 0.7f * vizArrive(ctx.enter, layers.size - 1 - i, layers.size)))
                             .clip(shape).background(if (on) look.fg.copy(alpha = 0.035f) else Color.Transparent)
                             .border(1.dp, if (on) colors[i].copy(alpha = 0.45f) else Color.Transparent, shape)
-                            .clickable { ctx.pick(i) }.semantics(mergeDescendants = true) {}
+                            .vizTap { ctx.pick(i) }.semantics(mergeDescendants = true) {}
                             .padding(horizontal = 11.dp, vertical = 9.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {

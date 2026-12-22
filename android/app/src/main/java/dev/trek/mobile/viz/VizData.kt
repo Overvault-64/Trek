@@ -295,7 +295,9 @@ data class VizScale(val lo: Double, val hi: Double, val step: Double) {
             if (!raw.isFinite() || raw <= 0) return 1.0
             val magnitude = 10.0.pow(floor(log10(raw)))
             val n = raw / magnitude
-            return (if (n < 1.5) 1.0 else if (n < 3) 2.0 else if (n < 7) 5.0 else 10.0) * magnitude
+            val step = (if (n < 1.5) 1.0 else if (n < 3) 2.0 else if (n < 7) 5.0 else 10.0) * magnitude
+            // A number so small that its power of ten is zero still gets an axis.
+            return if (step.isFinite() && step > 0) step else 1.0
         }
     }
 }

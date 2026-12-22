@@ -3,7 +3,6 @@ package dev.trek.mobile.viz
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -97,6 +96,7 @@ private fun axisName(label: String?, unit: String?): String? {
 
 @Composable
 fun VizBars(content: VizContent.Bar, ctx: VizContext) {
+    val menu = LocalVizMenu.current
     val look = ctx.look
     val bars = content.bars
     val lo = bars.fold(0.0) { a, b -> min(a, b.value) }
@@ -132,7 +132,7 @@ fun VizBars(content: VizContent.Bar, ctx: VizContext) {
                     }
                     Canvas(
                         Modifier.weight(1f).height((bars.size * 30).dp)
-                            .pointerInput(ctx) { detectTapGestures { p -> (p.y / 30.dp.toPx()).toInt().takeIf { it in bars.indices }?.let(ctx::pick) } }
+                            .pointerInput(ctx) { detectTapGestures(onLongPress = { menu() }) { p -> (p.y / 30.dp.toPx()).toInt().takeIf { it in bars.indices }?.let(ctx::pick) } }
                             .semantics { contentDescription = bars.indices.joinToString("; ") { "${bars[it].label} ${texts[it]}" } },
                     ) {
                         val one = 1.dp.toPx()
@@ -220,6 +220,7 @@ private fun Path.monotone(p: List<Offset>, move: Boolean = true) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VizLine(content: VizContent.Line, ctx: VizContext) {
+    val menu = LocalVizMenu.current
     val look = ctx.look
     val series = content.series
     val xLabels = content.xLabels
@@ -255,7 +256,7 @@ fun VizLine(content: VizContent.Line, ctx: VizContext) {
                         val off = i in ctx.hidden
                         Row(
                             Modifier.height(26.dp).clip(CircleShape).border(1.dp, if (off) look.grid else look.hairline, CircleShape)
-                                .clickable { ctx.toggle(i, series.size) }
+                                .vizTap { ctx.toggle(i, series.size) }
                                 .semantics { stateDescription = if (off) "Hidden" else "Shown" }
                                 .padding(horizontal = 9.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -280,7 +281,7 @@ fun VizLine(content: VizContent.Line, ctx: VizContext) {
                         Canvas(
                             Modifier.fillMaxWidth().height(160.dp)
                                 .pointerInput(ctx, n) {
-                                    detectTapGestures { p ->
+                                    detectTapGestures(onLongPress = { menu() }) { p ->
                                         val from = left.toPx()
                                         val frac = (p.x - from) / max(size.width - from, 1f)
                                         ctx.pick((frac * (n - 1)).roundToInt().coerceIn(0, max(n - 1, 0)))
@@ -422,6 +423,7 @@ private fun FitText(text: String, size: Float, color: Color, width: Float, weigh
 
 @Composable
 fun VizDonut(content: VizContent.Donut, ctx: VizContext) {
+    val menu = LocalVizMenu.current
     val look = ctx.look
     val parts = content.parts
     val colors = parts.indices.map { look.series(it, parts[it].tone) }
@@ -433,7 +435,7 @@ fun VizDonut(content: VizContent.Donut, ctx: VizContext) {
             Box(Modifier.size(DONUT.dp), contentAlignment = Alignment.Center) {
                 Canvas(
                     Modifier.fillMaxSize().pointerInput(ctx) {
-                        detectTapGestures { p ->
+                        detectTapGestures(onLongPress = { menu() }) { p ->
                             // Which part the tap landed on: by its angle, within the ring.
                             val dx = p.x - size.width / 2f
                             val dy = p.y - size.height / 2f
@@ -490,7 +492,7 @@ fun VizDonut(content: VizContent.Donut, ctx: VizContext) {
                     Row(
                         Modifier.fillMaxWidth().height(30.dp).alpha(max(ctx.presence(i), 0.5f)).clip(RoundedCornerShape(7.dp))
                             .background(if (picked == i) look.fg.copy(alpha = 0.05f) else Color.Transparent)
-                            .clickable { ctx.pick(i) }.semantics(mergeDescendants = true) {}.padding(horizontal = 8.dp),
+                            .vizTap { ctx.pick(i) }.semantics(mergeDescendants = true) {}.padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Box(Modifier.size(10.dp).background(colors[i], RoundedCornerShape(2.5.dp)))
@@ -757,7 +759,7 @@ fun VizHeatmap(content: VizContent.Heatmap, ctx: VizContext) {
                     val style = vizStyle(11f, ink, mono = true)
                     val small = vizStyle(6.6f, ink, mono = true)
                     Canvas(
-                        Modifier.size(cellW.dp, 26.dp).clickable(interactionSource = null, indication = null) { ctx.pick(ix) }
+                        Modifier.size(cellW.dp, 26.dp).vizTap(quiet = true) { ctx.pick(ix) }
                             .semantics { contentDescription = "${yLabels.getOrElse(r) { "" }} · ${xLabels.getOrElse(c) { "" }}: ${if (v == null) "no value" else read(v)}" },
                     ) {
                         val corner = CornerRadius(4.dp.toPx())
@@ -869,7 +871,7 @@ fun VizTreemap(content: VizContent.Treemap, ctx: VizContext) {
                 Modifier.offset((r.x + 1.5f).dp, (r.y + 1.5f).dp).size(w.dp, h.dp).alpha(max(ctx.presence(i), 0.45f)).clip(shape)
                     .background(color.copy(alpha = strength * enter))
                     .border(1.dp, color.copy(alpha = if (picked) 0.6f else if (toned) 0.32f else 0.07f), shape)
-                    .clickable { ctx.pick(i) }
+                    .vizTap { ctx.pick(i) }
                     .semantics(mergeDescendants = true) { contentDescription = "${item.label}, ${read(item.value)}, ${VizFormat.share(item.value, total)}" }
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),

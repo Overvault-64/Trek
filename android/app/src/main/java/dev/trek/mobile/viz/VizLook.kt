@@ -157,6 +157,21 @@ fun vizStyle(size: Float, color: Color, weight: FontWeight = FontWeight.Normal, 
 val LocalVizWhole = compositionLocalOf<Map<String, String>> { emptyMap() }
 
 /** A line (or a few) of a picture's text. A long press on text cut to fit shows the whole of it. */
+/** Opens the card's menu: a long press on a mark does it, as one anywhere on the card does. */
+val LocalVizMenu = compositionLocalOf<() -> Unit> { {} }
+
+/** A mark that is picked by a tap; a long press on it is the card's. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.vizTap(quiet: Boolean = false, onTap: () -> Unit): Modifier {
+    val menu = LocalVizMenu.current
+    return if (quiet) {
+        combinedClickable(interactionSource = null, indication = null, onLongClick = menu, onClick = onTap)
+    } else {
+        combinedClickable(onLongClick = menu, onClick = onTap)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VizText(

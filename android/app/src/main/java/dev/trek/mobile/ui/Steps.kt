@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -15,12 +16,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -114,9 +113,15 @@ fun StepsRow(block: Block.Steps, open: Boolean, onToggle: () -> Unit) {
         if (open) {
             var shown by remember(block.id) { mutableStateOf(SHOWN_AT_FIRST) }
             val hidden = (block.items.size - shown).coerceAtLeast(0)
-            Box(Modifier.padding(start = 6.dp, top = 8.dp).height(IntrinsicSize.Min)) {
-                Box(Modifier.padding(vertical = 6.dp).width(1.dp).fillMaxHeight().background(c.border))
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // The line down the side is drawn, not measured: a chart in a step can't say its height ahead.
+            Box(Modifier.padding(start = 6.dp, top = 8.dp)) {
+                Column(
+                    Modifier.drawBehind {
+                        val inset = 6.dp.toPx()
+                        drawRect(c.border, Offset(0f, inset), Size(1.dp.toPx(), (size.height - 2 * inset).coerceAtLeast(0f)))
+                    },
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     if (hidden > 0) {
                         Text(
                             if (hidden > 200) "Show 200 earlier · $hidden in all" else "Show $hidden earlier",
@@ -177,7 +182,7 @@ internal fun StepRow(item: Item) {
         }
         if (open) Column(Modifier.padding(start = 41.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (item.kind == "reasoning") {
-                Markdown(item.text.orEmpty(), color = c.muted, size = 15f)
+                Markdown(item.text.orEmpty(), color = c.muted, size = 15f, live = item.streaming == true)
             } else {
                 val detail = item.detail.orEmpty()
                 if (detail.length > 38 || item.tool == "command") Text(detail, style = TrekType.mono(12f), color = c.text.copy(alpha = 0.85f))

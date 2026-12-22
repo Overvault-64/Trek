@@ -103,15 +103,16 @@ object MarkdownParser {
                     val table = table(run)
                     if (table != null) out.add(table) else out.add(MdBlock.Paragraph(run.joinToString(" ") { it.trim() }))
                 }
-                t.startsWith("```") -> {
+                opensFence(t) -> {
                     flush()
-                    val ticks = t.takeWhile { it == '`' }.length
+                    val mark = t.first()
+                    val ticks = t.takeWhile { it == mark }.length
                     val lang = t.drop(ticks).trim()
                     val body = mutableListOf<String>()
                     var closed = false
                     i++
                     while (i < lines.size) {
-                        if (closes(lines[i], ticks)) {
+                        if (closes(lines[i], mark, ticks)) {
                             closed = true
                             break
                         }
@@ -123,7 +124,7 @@ object MarkdownParser {
                         // block's own closing line is still to come.
                         var j = i + 1
                         while (j < lines.size && lines[j].isBlank()) j++
-                        if (j < lines.size && closes(lines[j], ticks)) i = j
+                        if (j < lines.size && closes(lines[j], mark, ticks)) i = j
                         // A page's inner fence isn't part of the page.
                         if (firstWord(lang) == "trek-html") repeat(body.indexOfFirst { it.isNotBlank() } + 1) { body.removeAt(0) }
                     }
@@ -155,9 +156,13 @@ object MarkdownParser {
     }
 
     /** A closing fence: backticks only, as many as opened it or more. */
-    private fun closes(line: String, ticks: Int): Boolean {
+    /** Three or more backticks or tildes; backticks with another after them are code in a line. */
+    private fun opensFence(t: String): Boolean =
+        t.startsWith("~~~") || (t.startsWith("```") && '`' !in t.trimStart('`'))
+
+    private fun closes(line: String, mark: Char, count: Int): Boolean {
         val t = line.trim()
-        return t.length >= ticks && t.all { it == '`' }
+        return t.length >= count && t.all { it == mark }
     }
 
     /** A fence's first word: what kind of block it is. */

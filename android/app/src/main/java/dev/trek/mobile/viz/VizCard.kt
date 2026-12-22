@@ -1,5 +1,8 @@
 package dev.trek.mobile.viz
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.produceState
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
@@ -80,9 +83,23 @@ private val entered = HashSet<Int>()
 /** A ```trek-viz block's body as a picture. [closed]: its fence has closed. [live]: the answer is still being written. */
 @Composable
 fun VizFence(payload: String, closed: Boolean, live: Boolean = false, modifier: Modifier = Modifier) {
-    val block = remember(payload, closed) { VizBlock.make(payload, closed) }
-    VizBlockView(block, live, modifier)
+    val block = vizBlock(payload, closed)
+    if (block != null) VizBlockView(block, live, modifier) else Box(modifier.padding(vertical = 4.dp)) { VizPending(null, null) }
 }
+
+/** The longest block read while the screen waits; the forgiving reader takes a while over a long one. */
+private const val READ_AT_ONCE = 4_000
+
+/** [payload] read, or null while a long one is being read off the main thread. */
+@Composable
+private fun vizBlock(payload: String, closed: Boolean): VizBlock? =
+    if (!closed || payload.length <= READ_AT_ONCE) {
+        remember(payload, closed) { VizBlock.make(payload, closed) }
+    } else {
+        produceState<VizBlock?>(null, payload, closed) {
+            value = withContext(Dispatchers.Default) { VizBlock.make(payload, closed) }
+        }.value
+    }
 
 /** One `trek-viz` block: drawn, or still arriving. */
 @Composable
@@ -99,7 +116,7 @@ fun VizBlockView(block: VizBlock, live: Boolean, modifier: Modifier = Modifier) 
                 }
             } else {
                 // The answer ended with its fence still open: what there is of it is finished.
-                val done = remember(block.source) { VizBlock.make(block.source, closed = true) }
+                val done = vizBlock(block.source, closed = true)
                 if (done is VizBlock.Drawn) VizCard(done.drawn, drawing = false)
             }
         }
@@ -134,10 +151,11 @@ fun VizCard(drawn: VizDrawn, drawing: Boolean, showData: Boolean = false, picked
         if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, done, Toast.LENGTH_SHORT).show()
     }
 
-    CompositionLocalProvider(LocalVizWhole provides drawn.whole) {
+    val openMenu = remember(drawing) { { if (!drawing) menu = true } }
+    CompositionLocalProvider(LocalVizWhole provides drawn.whole, LocalVizMenu provides openMenu) {
         VizShell(
             look,
-            Modifier.pointerInput(drawing) { detectTapGestures(onLongPress = { if (!drawing) menu = true }) }
+            Modifier.pointerInput(openMenu) { detectTapGestures(onLongPress = { openMenu() }) }
                 .semantics { contentDescription = viz.accessibleDescription },
         ) {
             VizHeader(
