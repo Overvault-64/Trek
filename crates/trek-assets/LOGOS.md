@@ -8,6 +8,9 @@ its own in thesvg's `src/data/icons.json`; only icons whose own licence lets Tre
 (Apache-2.0, BSD-2-Clause, BSD-3-Clause, CC-BY-4.0, CC0-1.0, ISC, MIT, Unlicense) are used. The brands' marks remain their owners' trademarks;
 see `assets/logos/README.md`.
 
+thesvg's registry names a licence for each icon but no separate copyright holder, so the notice
+Trek keeps is thesvg's own MIT notice (in `assets/logos/README.md`), and the licence of each file is below.
+
 ## Integrations (`assets/integrations`): 143 files
 
 | File | thesvg icon | Variant | Licence | Drawn |

@@ -431,6 +431,9 @@ def sources_page(cfg: dict, registry: dict, written: list[dict], problems: list[
         "(" + ", ".join(sorted(ALLOWED)) + ") are used. The brands' marks remain their owners' trademarks;",
         "see `assets/logos/README.md`.",
         "",
+        "thesvg's registry names a licence for each icon but no separate copyright holder, so the notice",
+        "Trek keeps is thesvg's own MIT notice (in `assets/logos/README.md`), and the licence of each file is below.",
+        "",
     ]
     by_file = {w["file"]: w for w in written}
     for title, prefix in (("Integrations (`assets/integrations`)", "integrations/"), ("Agents and providers (`assets/logos`)", "logos/")):
