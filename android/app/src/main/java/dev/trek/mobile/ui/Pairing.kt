@@ -83,7 +83,7 @@ fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit, onDemo: () -> Unit) {
                             Brush.radialGradient(listOf(Color(0xFFFF7A3D).copy(alpha = 0.5f), Color(0xFFFF7A3D).copy(alpha = 0f))),
                         ),
                     )
-                    Image(painterResource(R.drawable.trek_mark), null, Modifier.size(72.dp))
+                    Image(painterResource(trekMark()), null, Modifier.size(72.dp))
                 }
                 Text("Trek", style = TrekType.inter(40f, FontWeight.Bold).copy(letterSpacing = (-0.8).sp), color = c.text, modifier = Modifier.semantics { heading() })
                 Text(

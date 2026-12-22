@@ -127,7 +127,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
 
     @Composable
     fun ScreenBody(screen: Screen) = when (screen) {
-        is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::popScreen)
+        is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::popScreen, onOpen = { pushScreen(Screen.Thread(it)) })
         is Screen.Note -> NoteScreen(model, screen.hostId, screen.noteId, onBack = ::popScreen)
         is Screen.Place -> PlaceBody(model, screen, nav)
         Screen.Home -> if (welcome) {
