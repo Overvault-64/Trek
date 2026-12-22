@@ -7,12 +7,14 @@ import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.HomeMessage
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.ModelOption
 import dev.trek.mobile.proto.RunState
 import dev.trek.mobile.proto.Section
 import dev.trek.mobile.proto.ServerMessage
+import dev.trek.mobile.proto.ThreadAction
 import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.proto.effortLabel
 import java.time.LocalDate
@@ -205,6 +207,7 @@ class PhoneHost(
         is ClientMessage.CreateNote -> notes.create(m.body)
         is ClientMessage.SaveNote -> notes.save(m.noteId, m.body, m.modified)
         is ClientMessage.DeleteNote -> { notes.delete(m.noteId); ack() }
+        is HomeMessage.Act -> threadAction(m.threadId, m.action)
         else -> throw RequestFailed("${ThisDevice.NAME} doesn't serve that.", "not_found")
     }
 
@@ -220,22 +223,32 @@ class PhoneHost(
         return if (m.agent != null || m.model != null) t.withEffort(effort(t)) else t
     }
 
-    // The thread's menu. A computer's `thread_action` and `turn_action`, by name.
+    // The thread's menu
 
-    suspend fun pin(tid: String, on: Boolean) = act(tid) { edit(tid) { it.with { copy(pinned = on, section = if (on) "pinned" else "inbox") } } }
-    suspend fun settle(tid: String) = act(tid) { edit(tid) { it.with { copy(pinned = false, section = "settled") } } }
-    suspend fun unsettle(tid: String) = pin(tid, false)
-    suspend fun rename(tid: String, title: String) = act(tid) { edit(tid) { it.with { copy(title = title) } } }
-
-    suspend fun delete(tid: String, confirmed: Boolean) = act(tid) {
-        if (!confirmed) throw RequestFailed("The thread and its transcript are deleted from this ${ThisDevice.NOUN}. This can't be undone.", "conflict")
-        running.remove(tid)?.cancel()
-        pending.remove(tid)
-        threads.remove(tid)
-        subscribed.remove(tid)
-        if (!retired) store.delete(tid)
-        deliver(ServerMessage.ThreadRemoved(tid))
+    private fun threadAction(tid: String, action: ThreadAction): ServerMessage {
+        thread(tid)
+        fun row(change: ThreadSummary.() -> ThreadSummary) = edit(tid) { it.with(change) }
+        when (action) {
+            ThreadAction.Pin -> row { copy(pinned = true, section = "pinned") }
+            ThreadAction.Unpin, ThreadAction.Unsettle -> row { copy(pinned = false, section = "inbox") }
+            ThreadAction.Settle, ThreadAction.Archive -> row { copy(pinned = false, section = "settled") }
+            is ThreadAction.Rename -> row { copy(title = action.title) }
+            is ThreadAction.Delete -> {
+                if (!action.confirmed) throw RequestFailed("The thread and its transcript are deleted from this ${ThisDevice.NOUN}. This can't be undone.", "conflict")
+                running.remove(tid)?.cancel()
+                pending.remove(tid)
+                threads.remove(tid)
+                subscribed.remove(tid)
+                if (!retired) store.delete(tid)
+                deliver(ServerMessage.ThreadRemoved(tid))
+            }
+            // What this phone doesn't offer (`FEATURES`) changes nothing.
+            else -> Unit
+        }
+        return ack(tid)
     }
+
+    // A computer's `turn_action`, by name.
 
     /**
      * A copy of the thread: from an answer, everything up to its end; from a message, what came before

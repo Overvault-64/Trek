@@ -5,11 +5,13 @@ import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.HomeMessage
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.ModelOption
 import dev.trek.mobile.proto.NoteReply
 import dev.trek.mobile.proto.NotesReply
 import dev.trek.mobile.proto.ServerMessage
+import dev.trek.mobile.proto.ThreadAction
 import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.proto.wireJson
 import java.io.File
@@ -81,6 +83,8 @@ class PhoneHostTest {
         @Volatile var runner: (PhoneToolCall, Int) -> ToolAnswer = { _, _ -> ToolAnswer("page", false) }
         val heard = CopyOnWriteArrayList<ServerMessage>()
         val scripted get() = provider as Scripted
+
+        suspend fun act(tid: String, action: ThreadAction) = host.request(HomeMessage.Act(tid, action), 5_000)
 
         override fun agents() = agents
         override fun provider(agent: String): PhoneProvider? = provider
@@ -158,11 +162,24 @@ class PhoneHostTest {
     @Test fun deletingAsksFirstThenTakesItOffThePhone() = runBlocking {
         val h = Harness()
         val tid = h.start("hi")
-        assertEquals("conflict", refused { h.host.delete(tid, confirmed = false) }.code)
-        h.host.delete(tid, confirmed = true)
+        assertEquals("conflict", refused { h.act(tid, ThreadAction.Delete(confirmed = false)) }.code)
+        h.act(tid, ThreadAction.Delete(confirmed = true))
         assertTrue(h.heard.any { it == ServerMessage.ThreadRemoved(tid) })
         assertFalse(File(h.root, tid).exists())
         assertEquals(emptyList<ThreadSummary>(), Harness(root = h.root).snapshot())
+    }
+
+    @Test fun theMenuMovesAndRenamesAThread() = runBlocking {
+        val h = Harness()
+        val tid = h.start("hi")
+        suspend fun after(action: ThreadAction): Pair<String?, Boolean?> { h.act(tid, action); return Harness(root = h.root).snapshot().first().let { it.section to it.pinned } }
+        assertEquals("pinned" to true, after(ThreadAction.Pin))
+        assertEquals("settled" to false, after(ThreadAction.Settle))
+        assertEquals("inbox" to false, after(ThreadAction.Unsettle))
+        assertEquals("settled" to false, after(ThreadAction.Archive))
+        h.act(tid, ThreadAction.Rename("Another name"))
+        assertEquals("Another name", Harness(root = h.root).snapshot().first().title)
+        assertEquals("not_found", refused { h.act("p-gone", ThreadAction.Pin) }.code)
     }
 
     @Test fun aTurnTheAppWasEndedInSaysSoWhenItOpensAgain() = runBlocking {
@@ -272,7 +289,7 @@ class PhoneHostTest {
         val h = Harness()
         val tid = h.start("hi")
         h.host.stop()
-        h.host.rename(tid, "Changed")
+        h.act(tid, ThreadAction.Rename("Changed"))
         assertEquals("another host may own the store now", "Hi", Harness(root = h.root).snapshot().first().title)
     }
 
