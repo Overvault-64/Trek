@@ -12,6 +12,10 @@ sealed interface RowAction {
     data class Retry(val end: String, val model: ModelOption?) : RowAction
     data class Fork(val item: String) : RowAction
     data class Rewind(val user: String, val edit: Boolean) : RowAction
+    /** The restatement was right: send the go-ahead (with what the asking message held back). */
+    data class GoAhead(val text: String) : RowAction
+    /** The restatement was off: the keyboard comes up to correct it. */
+    data object Correct : RowAction
 }
 
 /** An undo, retry or rewind waiting for the user to confirm it: what the confirmation says. */
@@ -148,9 +152,76 @@ object QueueRows {
 
 /** The background card's words. */
 object BackgroundWords {
+    /** What the computer's strip calls a task of this kind. */
+    fun kind(kind: String?): String = when (kind) {
+        "shell" -> "Command"
+        "monitor" -> "Watching"
+        else -> "Task"
+    }
+
     /** A command's first line, its runs of spaces closed up. */
     fun oneLine(title: String): String {
         val first = title.lineSequence().firstOrNull { it.isNotEmpty() } ?: title
         return first.split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+    }
+}
+
+/**
+ * A message as the computer's transcript shows it: what the user wrote, without what Trek added
+ * for the agent at its end (a consult, a request to restate it first, the editor's context).
+ */
+data class MessageText(val said: String, val consult: Boolean = false, val restate: Boolean = false) {
+    companion object {
+        const val CONSULT_OPEN = "<trek-consult"
+
+        fun of(text: String): MessageText {
+            if (!text.contains("\n\n<trek-")) return MessageText(text)
+            var rest = text
+            var consult = false
+            var restate = false
+            // In the order the computer takes them off: the consult, the restate, then the editor's.
+            block(rest, CONSULT_OPEN, "</trek-consult>")?.let { rest = it; consult = true }
+            block(rest, "<trek-restate>", "</trek-restate>")?.let { rest = it; restate = true }
+            block(rest, "<trek-ask>", "</trek-ask>")?.let { rest = it }
+            block(rest, "<trek-context>\n", "</trek-context>")?.let { rest = it }
+            return MessageText(rest.trimEnd(), consult, restate)
+        }
+
+        /** The text before a trailing `\n\n<open>…<close>` block, or null when it has none. */
+        private fun block(text: String, open: String, close: String): String? {
+            val at = text.lastIndexOf("\n\n$open")
+            if (at < 0 || !text.substring(at).trim().endsWith(close)) return null
+            return text.substring(0, at).trimEnd()
+        }
+    }
+}
+
+/** The computer's restate check: a turn asked to restate its request ends with "Is that what you meant?". */
+object RestateCheck {
+    const val GO_AHEAD = "That's right — go ahead."
+
+    /**
+     * The go-ahead for the turn ending at block `end`, or null when its message didn't ask for a
+     * restatement. A consult the asking message held back goes ahead with it.
+     */
+    fun goAhead(blocks: List<Block>, end: String): String? {
+        val i = blocks.indexOfFirst { it.id == end }
+        if (i < 0) return null
+        // The user's messages before it, newest first (Trek's own wake-ups and asides aren't).
+        val asked = blocks.subList(0, i).asReversed().mapNotNull { b ->
+            val item = (b as? Block.One)?.item ?: return@mapNotNull null
+            if (item.kind == "user" && item.aside != true && !TurnRows.isWake(item.text)) item.text.orEmpty() else null
+        }
+        val last = asked.firstOrNull() ?: return null
+        if (!MessageText.of(last).restate) return null
+        for (text in asked) {
+            val parts = MessageText.of(text)
+            if (!parts.restate) break
+            if (parts.consult) {
+                val at = text.lastIndexOf("\n\n${MessageText.CONSULT_OPEN}")
+                if (at >= 0) return GO_AHEAD + text.substring(at)
+            }
+        }
+        return GO_AHEAD
     }
 }

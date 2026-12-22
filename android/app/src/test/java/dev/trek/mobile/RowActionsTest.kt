@@ -5,7 +5,9 @@ import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.Block
 import dev.trek.mobile.model.BackgroundWords
 import dev.trek.mobile.model.Confirmation
+import dev.trek.mobile.model.MessageText
 import dev.trek.mobile.model.QueueRows
+import dev.trek.mobile.model.RestateCheck
 import dev.trek.mobile.model.TurnRows
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.proto.BackgroundOutput
@@ -134,6 +136,31 @@ class RowActionsTest {
         assertEquals(listOf("claude-sonnet-5-5", "claude-haiku-4-5"), TurnRows.retryModels(models, null).map { it.id })
         val other = listOf(ModelOption("gpt-5.6"), ModelOption("gpt-5.6-sol"))
         assertEquals(listOf("gpt-5.6"), TurnRows.retryModels(other, null, "gpt-5.6-sol").map { it.id })
+    }
+
+    @Test fun aMessageIsWhatWasWritten() {
+        val asked = "Then make the cache survive a restart.\n\n<trek-restate>\nRestate it first.\n</trek-restate>"
+        assertEquals(MessageText("Then make the cache survive a restart.", restate = true), MessageText.of(asked))
+        val consulted = "Fix it.\n\n<trek-consult style=\"advise\" with=\"codex/gpt-5.6-sol/high\">\nAsk first.\n</trek-consult>"
+        assertEquals(MessageText("Fix it.", consult = true), MessageText.of(consulted))
+        assertEquals(MessageText("Plain <trek-restate> mention"), MessageText.of("Plain <trek-restate> mention"))
+    }
+
+    @Test fun aRestatedTurnAsksToGoAhead() {
+        val asked = "Cache it.\n\n<trek-restate>\nRestate it first.\n</trek-restate>"
+        val blocks = listOf(one("u1", "user", text = asked), one("a1", "assistant"), one("e1", "turn_end"))
+        assertEquals(RestateCheck.GO_AHEAD, RestateCheck.goAhead(blocks, "e1"))
+        // A message that didn't ask, or a turn after the go-ahead, has no check.
+        val plain = listOf(one("u1", "user", text = "Cache it."), one("e1", "turn_end"))
+        assertNull(RestateCheck.goAhead(plain, "e1"))
+        // A consult held back goes ahead with it.
+        val consult = "\n\n<trek-consult style=\"advise\" with=\"codex/gpt-5.6-sol/high\">\nAsk first.\n</trek-consult>"
+        val both = listOf(one("u1", "user", text = "Cache it.\n\n<trek-restate>\nR\n</trek-restate>$consult"), one("e1", "turn_end"))
+        assertEquals(RestateCheck.GO_AHEAD + consult, RestateCheck.goAhead(both, "e1"))
+    }
+
+    @Test fun aTaskIsNamedByItsKind() {
+        assertEquals(listOf("Command", "Watching", "Task", "Task"), listOf("shell", "monitor", "other", null).map(BackgroundWords::kind))
     }
 
     @Test fun copyResponseTakesTheTurnsAnswerOnly() {

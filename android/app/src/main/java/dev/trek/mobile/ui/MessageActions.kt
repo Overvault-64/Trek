@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -24,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -51,6 +56,7 @@ import dev.trek.mobile.model.TurnRows
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.proto.ModelOption
 import dev.trek.mobile.proto.TurnPreview
+import dev.trek.mobile.ui.cards.CardInk
 import dev.trek.mobile.ui.form.Spinner
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
@@ -65,7 +71,8 @@ private fun factor(icon: Int) = if (icon == R.drawable.ic_doc_on_doc) 1.26f else
 @Composable
 fun RowIconButton(icon: Int, label: String, disabled: Boolean = false, width: Dp = 36.dp, tag: String? = null, onClick: () -> Unit) {
     Box(
-        Modifier.width(width).height(32.dp).alpha(if (disabled) 0.35f else 1f)
+        // Drawn at 36 by 32, as the iPhone's; a tap anywhere in 48 by 48 still reaches it.
+        Modifier.minimumInteractiveComponentSize().width(width).height(32.dp).alpha(if (disabled) 0.35f else 1f)
             .clickable(enabled = !disabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label }
             .then(if (tag != null) Modifier.testTag(tag) else Modifier),
@@ -116,31 +123,81 @@ fun TurnActions(
     act: (RowAction) -> Unit, modifier: Modifier = Modifier,
 ) {
     val c = Trek.colors
-    Row(modifier.fillMaxWidth().testTag("turn-actions"), verticalAlignment = Alignment.CenterVertically) {
-        RowIconButton(R.drawable.ic_doc_on_doc, "Copy response", tag = "copy-response") { act(RowAction.CopyResponse(end)) }
+    val finished: @Composable (Modifier) -> Unit = { m ->
         if (at != null || secs != null) {
             val words = listOfNotNull(at?.let { TurnRows.clock(it) }, secs?.let { duration(it.toLong()) }).joinToString(" · ")
             Text(
                 words, style = RowTime, color = c.muted.copy(alpha = 0.85f), maxLines = 1, softWrap = false,
-                modifier = Modifier.semantics {
+                modifier = m.semantics {
                     contentDescription = "Finished" + (at?.let { " at ${TurnRows.clock(it)}" } ?: "") + (secs?.let { ", worked for ${duration(it.toLong())}" } ?: "")
                 },
             )
         }
-        Box(Modifier.weight(1f).padding(horizontal = 10.dp).height(0.5.dp).background(c.border))
-        val undo = MenuLine("Undo this turn", R.drawable.ic_arrow_uturn_backward, !busy) { act(RowAction.Undo(end)) }
-        val retry = MenuLine("Retry", R.drawable.ic_arrow_clockwise, !busy) { act(RowAction.Retry(end, null)) }
-        val fork = MenuLine("Fork from here", R.drawable.ic_arrow_triangle_branch) { act(RowAction.Fork(end)) }
-        val retryWith = if (models.isEmpty()) emptyList() else
-            listOf(MenuLine("Retry with", null, header = true)) + models.map { m -> MenuLine(m.label.ifEmpty { m.id }, null, !busy) { act(RowAction.Retry(end, m)) } }
-        if (latest) {
-            RowIconButton(R.drawable.ic_arrow_uturn_backward, "Undo this turn", busy, tag = "undo") { act(RowAction.Undo(end)) }
-            RowIconButton(R.drawable.ic_arrow_clockwise, "Retry", busy, tag = "retry") { act(RowAction.Retry(end, null)) }
-            if (models.isNotEmpty()) RowMenu(R.drawable.ic_chevron_down, "Retry with another model", retryWith, width = 24.dp, disabled = busy, tag = "retry-with")
-            RowIconButton(R.drawable.ic_arrow_triangle_branch, "Fork from here", tag = "fork") { act(RowAction.Fork(end)) }
-        } else {
-            RowMenu(R.drawable.ic_ellipsis, "Turn actions", listOf(undo, retry) + retryWith + fork, tag = "turn-menu")
+    }
+    val copy: @Composable () -> Unit = {
+        RowIconButton(R.drawable.ic_doc_on_doc, "Copy response", tag = "copy-response") { act(RowAction.CopyResponse(end)) }
+    }
+    // At large type, when it finished goes on a line of its own: beside the buttons, it pushed them off the side.
+    if (LocalDensity.current.fontScale >= 1.3f) {
+        Column(modifier.fillMaxWidth().testTag("turn-actions")) {
+            finished(Modifier.padding(start = 8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                copy()
+                Spacer(Modifier.weight(1f))
+                TurnButtons(end, latest, busy, models, act)
+            }
         }
+    } else {
+        Row(modifier.fillMaxWidth().testTag("turn-actions"), verticalAlignment = Alignment.CenterVertically) {
+            copy()
+            finished(Modifier)
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp).height(0.5.dp).background(c.border))
+            TurnButtons(end, latest, busy, models, act)
+        }
+    }
+}
+
+/** A turn's undo, retry (or retry with another model) and fork; an earlier turn's in a menu. */
+@Composable
+private fun TurnButtons(end: String, latest: Boolean, busy: Boolean, models: List<ModelOption>, act: (RowAction) -> Unit) {
+    val undo = MenuLine("Undo this turn", R.drawable.ic_arrow_uturn_backward, !busy) { act(RowAction.Undo(end)) }
+    val retry = MenuLine("Retry", R.drawable.ic_arrow_clockwise, !busy) { act(RowAction.Retry(end, null)) }
+    val fork = MenuLine("Fork from here", R.drawable.ic_arrow_triangle_branch) { act(RowAction.Fork(end)) }
+    val retryWith = if (models.isEmpty()) emptyList() else
+        listOf(MenuLine("Retry with", null, header = true)) + models.map { m -> MenuLine(m.label.ifEmpty { m.id }, null, !busy) { act(RowAction.Retry(end, m)) } }
+    if (latest) {
+        RowIconButton(R.drawable.ic_arrow_uturn_backward, "Undo this turn", busy, tag = "undo") { act(RowAction.Undo(end)) }
+        RowIconButton(R.drawable.ic_arrow_clockwise, "Retry", busy, tag = "retry") { act(RowAction.Retry(end, null)) }
+        if (models.isNotEmpty()) RowMenu(R.drawable.ic_chevron_down, "Retry with another model", retryWith, width = 24.dp, disabled = busy, tag = "retry-with")
+        RowIconButton(R.drawable.ic_arrow_triangle_branch, "Fork from here", tag = "fork") { act(RowAction.Fork(end)) }
+    } else {
+        RowMenu(R.drawable.ic_ellipsis, "Turn actions", listOf(undo, retry) + retryWith + fork, tag = "turn-menu")
+    }
+}
+
+/** Under a turn that restated what it was asked: "Is that what you meant?" with its two answers. */
+@Composable
+fun RestateCheckRow(yes: () -> Unit, no: () -> Unit) {
+    val c = Trek.colors
+    Row(
+        Modifier.fillMaxWidth().padding(top = 2.dp).testTag("restate-check"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "Is that what you meant?", style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            Modifier.minimumInteractiveComponentSize().heightIn(min = 32.dp).clip(CircleShape).background(c.text.copy(alpha = 0.06f))
+                .clickable(role = Role.Button, onClick = no).padding(horizontal = 10.dp).testTag("restate-no"),
+            contentAlignment = Alignment.Center,
+        ) { Text("Not quite…", style = TrekType.footnote.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1) }
+        Box(
+            Modifier.minimumInteractiveComponentSize().heightIn(min = 32.dp).clip(CircleShape).background(CardInk.button)
+                .clickable(role = Role.Button, onClick = yes).padding(horizontal = 12.dp)
+                .semantics { contentDescription = "That's right, go ahead" }.testTag("restate-yes"),
+            contentAlignment = Alignment.Center,
+        ) { Text("Go ahead", style = TrekType.footnote.copy(fontWeight = FontWeight.SemiBold), color = CardInk.onButton, maxLines = 1) }
     }
 }
 
@@ -153,7 +210,7 @@ fun TurnActions(
 fun MessageActions(item: String, text: String, at: Long?, latest: Boolean, busy: Boolean, aside: Boolean, act: (RowAction) -> Unit) {
     val c = Trek.colors
     // Out to the bubble's edge: the last icon's glyph lines up with it, its tap target past it.
-    Row(Modifier.offset(x = 8.dp).testTag("message-actions"), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.offset(x = 14.dp).testTag("message-actions"), verticalAlignment = Alignment.CenterVertically) {
         if (at != null) {
             val clock = TurnRows.clock(at)
             Text(
@@ -237,7 +294,7 @@ private fun ConfirmSheet(
                 p != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val list = p.files.orEmpty()
                     Row(
-                        Modifier.clickable(role = Role.Checkbox) { restore = !restore }.testTag("restore-files"),
+                        Modifier.toggleable(restore, role = Role.Checkbox) { restore = it }.testTag("restore-files"),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(

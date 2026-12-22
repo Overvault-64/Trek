@@ -78,6 +78,9 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("queued-menu", Tab.Threads, thread("t-inbox")),
             Triple("background", Tab.Threads, thread("t-background")),
             Triple("background-output", Tab.Threads, thread("t-background")),
+            // A turn that restated what it was asked, and a turn's row at large type.
+            Triple("restate", Tab.Threads, thread("t-parity")),
+            Triple("failed-large", Tab.Threads, thread("t-vite")),
             // The live cards, each held in one state on the `t-card` thread ("card-" and the state).
             Triple("card-pr-creating", Tab.Threads, thread(DemoCards.THREAD)),
             Triple("card-pr-checking", Tab.Threads, thread(DemoCards.THREAD)),
@@ -155,6 +158,7 @@ class ScreenShots(private val name: String, private val mode: String) {
         val model = demo()
         // Dark as the phone is set dark: the logos and backdrops have night versions too.
         if (mode == "dark") RuntimeEnvironment.setQualifiers("+night")
+        if (name.endsWith("-large")) RuntimeEnvironment.setFontScale(1.5f)
         compose.setContent { TrekTheme { TrekRoot(model, startTab = tab, start = start) } }
         // The demo answers after a moment, as a computer would; then the screen asks for its own.
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }

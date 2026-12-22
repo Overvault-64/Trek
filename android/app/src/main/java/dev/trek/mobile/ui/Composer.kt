@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -77,7 +78,9 @@ fun Composer(
     var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     val shown = if (field.text == text) field else TextFieldValue(text, TextRange(text.length)).also { field = it }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(focusRequest) { if (focusRequest > 0) runCatching { focus.requestFocus() } }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // The keyboard comes up even when the field already had focus (and had put it away).
+    LaunchedEffect(focusRequest) { if (focusRequest > 0) { runCatching { focus.requestFocus() }; keyboard?.show() } }
     Row(
         modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)),
         verticalAlignment = Alignment.Bottom,

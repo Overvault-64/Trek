@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,10 +55,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,6 +74,7 @@ import dev.trek.mobile.model.QueueRows
 import dev.trek.mobile.proto.BackgroundOutput
 import dev.trek.mobile.proto.BackgroundTask
 import dev.trek.mobile.proto.Queued
+import dev.trek.mobile.ui.integrations.WhileShown
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 import kotlinx.coroutines.delay
@@ -125,7 +131,7 @@ private fun QueuedMenu(q: Queued, canSendNow: Boolean, sendNow: () -> Unit, edit
     Box {
         Box(
             Modifier.size(36.dp).clickable(role = Role.Button) { open = true }
-                .semantics { contentDescription = "Queued message actions" }.testTag("queued-menu"),
+                .semantics { contentDescription = "Actions for “${QueueRows.preview(q.text, q.images)}”" }.testTag("queued-menu"),
             contentAlignment = Alignment.Center,
         ) { Icon(painterResource(R.drawable.ic_ellipsis), null, tint = c.muted, modifier = Modifier.size(sym(14f))) }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
@@ -173,7 +179,8 @@ private fun EditQueued(q: Queued, onDismiss: () -> Unit, save: (String) -> Unit)
                 textStyle = TrekType.body.copy(color = c.text), cursorBrush = SolidColor(c.text),
             )
             // Inside the sheet, so the field is there when the keyboard is asked for.
-            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            val keyboard = LocalSoftwareKeyboardController.current
+            LaunchedEffect(Unit) { runCatching { focus.requestFocus() }; keyboard?.show() }
         }
     }
 }
@@ -196,6 +203,8 @@ fun BackgroundStrip(
     agentName: String,
     onStop: (BackgroundTask) -> Unit,
     readOutput: suspend (BackgroundTask) -> BackgroundOutput?,
+    /** Lists what's at work, for a task with no output to show here. */
+    onList: () -> Unit,
 ) {
     if (tasks.isEmpty()) return
     val c = Trek.colors
@@ -217,7 +226,8 @@ fun BackgroundStrip(
             BackgroundRow(
                 task, more = if (n == 0) tasks.size - 1 else 0, expanded = expanded, now = now,
                 stops = served && task.stoppable,
-                onOpen = if (served && !task.titleOnly) { { open = task.id } } else null,
+                outputs = served && !task.titleOnly,
+                onOpen = { if (served && !task.titleOnly) open = task.id else onList() },
                 onMore = { expanded = !expanded },
                 onStop = { confirming = task },
             )
@@ -245,7 +255,7 @@ fun BackgroundStrip(
 @Composable
 private fun BackgroundRow(
     task: BackgroundTask, more: Int, expanded: Boolean, now: Long, stops: Boolean,
-    onOpen: (() -> Unit)?, onMore: () -> Unit, onStop: () -> Unit,
+    outputs: Boolean, onOpen: () -> Unit, onMore: () -> Unit, onStop: () -> Unit,
 ) {
     val c = Trek.colors
     val stopping = task.stopping
@@ -254,7 +264,8 @@ private fun BackgroundRow(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            Modifier.weight(1f).then(if (onOpen != null) Modifier.clickable(role = Role.Button, onClick = onOpen) else Modifier)
+            Modifier.weight(1f)
+                .clickable(role = Role.Button, onClickLabel = if (outputs) "Show output" else "List what runs in the background", onClick = onOpen)
                 .semantics(mergeDescendants = true) {},
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -280,8 +291,9 @@ private fun BackgroundRow(
         }
         if (more > 0) {
             Row(
-                Modifier.height(26.dp).clip(CircleShape).background(c.text.copy(alpha = 0.06f)).clickable(role = Role.Button, onClick = onMore)
-                    .padding(horizontal = 8.dp).semantics { contentDescription = if (expanded) "Show one" else "Show all ${more + 1}" }
+                Modifier.minimumInteractiveComponentSize().height(26.dp).clip(CircleShape).background(c.text.copy(alpha = 0.06f))
+                    .clickable(role = Role.Button, onClick = onMore).padding(horizontal = 8.dp)
+                    .clearAndSetSemantics { contentDescription = if (expanded) "Show one" else "Show all ${more + 1}"; role = Role.Button; onClick { onMore(); true } }
                     .testTag("background-more"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -315,7 +327,8 @@ private fun BackgroundOutputSheet(task: BackgroundTask?, agentName: String, onDi
     var output by remember { mutableStateOf<String?>(null) }
     var wasRead by remember { mutableStateOf(false) }
     val alive = task != null
-    LaunchedEffect(alive) {
+    // Read while it's open and the app is in front.
+    WhileShown(alive) {
         while (alive) {
             // Only an answer counts as read: a read that failed keeps what was there.
             read()?.let { output = it.output; wasRead = true }
@@ -329,7 +342,7 @@ private fun BackgroundOutputSheet(task: BackgroundTask?, agentName: String, onDi
         Column(Modifier.fillMaxWidth().testTag("background-output")) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
                 Text(
-                    if (task?.kind == "monitor") "Monitor" else "Background command", style = TrekType.headline, color = c.text,
+                    task?.let { BackgroundWords.kind(it.kind) } ?: "Background", style = TrekType.headline, color = c.text,
                     modifier = Modifier.align(Alignment.Center),
                 )
                 if (task?.stoppable == true) TextButton(onStop, Modifier.align(Alignment.CenterEnd), enabled = !task.stopping) {
@@ -341,7 +354,7 @@ private fun BackgroundOutputSheet(task: BackgroundTask?, agentName: String, onDi
             Column(Modifier.verticalScroll(scroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (task != null) {
                     Text(
-                        listOfNotNull("Command", task.since?.let { duration(((now - it) / 1000).coerceAtLeast(0)) }).joinToString(" · "),
+                        listOfNotNull(BackgroundWords.kind(task.kind), task.since?.let { duration(((now - it) / 1000).coerceAtLeast(0)) }).joinToString(" · "),
                         style = TrekType.footnote, color = c.muted,
                     )
                     Text(task.title, style = TrekType.mono(16f, FontWeight.Medium), color = c.text)

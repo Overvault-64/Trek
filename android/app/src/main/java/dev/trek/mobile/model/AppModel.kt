@@ -526,12 +526,6 @@ class AppModel(
         _notices.trySend(text)
     }
 
-    /** Whether the computer a thread is on does `feature`. */
-    fun serves(key: String, feature: String): Boolean {
-        val hostId = split(key)?.first ?: return false
-        return _ui.value.hosts.firstOrNull { it.hostId == hostId }?.features?.contains(feature) == true
-    }
-
     /**
      * Undo, retry, rewind or fork, in the app's own scope; a refusal is a notice. `done` gets, once
      * the computer has done it, the message taken back (for the composer) and, for a fork, the new
