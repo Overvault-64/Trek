@@ -244,7 +244,9 @@ fn consults_and_agents_lists_leave_out_personal_plan_google_agents() {
         assert!(arena.iter().all(|(a, _)| *a != antigravity()));
         assert!(arena.iter().any(|(a, _)| *a == gemini()));
         // What list_models tells an agent: not on offer, and why.
-        let listed = trek.read(cx, |ws, _| ws.list_models(&id));
+        let listed = trek
+            .read(cx, |ws, _| ws.list_models(&id, &serde_json::json!({})))
+            .unwrap();
         let keys: Vec<&str> = listed["agents"]
             .as_array()
             .unwrap()

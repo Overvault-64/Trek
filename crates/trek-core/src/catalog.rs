@@ -89,7 +89,11 @@ pub fn context_window(model: &str) -> u64 {
         .to_ascii_lowercase();
     let has = |p: &str| id.contains(p);
     if has("claude") {
-        200_000
+        // The 1M window came with 4.6; Haiku's with 5.5.
+        match claude_version(model) {
+            Some((_, version)) if version >= (4, 6) => 1_000_000,
+            _ => 200_000,
+        }
     } else if has("gpt-5") || has("gpt-6") || has("gpt-4.1") || has("o3") || has("o4") {
         400_000
     } else if has("gemini") {
@@ -159,6 +163,30 @@ pub fn claude_model_name(id: &str) -> Option<String> {
     Some(name)
 }
 
+/// A Claude model's family and version from its id, however a provider writes it:
+/// `claude-opus-5-6` and `anthropic/claude-opus-5.6` are ("opus", (5, 6)), `claude-sonnet-5` is
+/// ("sonnet", (5, 0)), `claude-3-5-haiku-20241022` ("haiku", (3, 5)). `None` for an id without a
+/// version, or one that isn't a Claude model's.
+pub fn claude_version(id: &str) -> Option<(String, (u32, u32))> {
+    let id = id.to_ascii_lowercase().replace('.', "-");
+    let rest = &id[id.find("claude-")? + "claude-".len()..];
+    let parts: Vec<&str> = rest
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|p| !p.is_empty())
+        .collect();
+    let family = parts
+        .iter()
+        .find(|p| p.bytes().all(|b| b.is_ascii_alphabetic()))?;
+    // A release date (`20251001`) isn't part of the version.
+    let mut numbers = parts
+        .iter()
+        .skip_while(|p| *p == family)
+        .take_while(|p| p.len() <= 2 || *p == family)
+        .filter_map(|p| p.parse::<u32>().ok());
+    let major = numbers.next()?;
+    Some((family.to_string(), (major, numbers.next().unwrap_or(0))))
+}
+
 /// A Codex model's name as Codex gives it, with one separator: it sends "GPT-6.1-Sol" beside
 /// "GPT-6.1 Terra", and Trek shows both as the latter.
 pub fn codex_model_name(name: &str) -> String {
@@ -183,6 +211,14 @@ const CODEX_EFFORTS: &[Effort] = &[Low, Medium, High, XHigh, Max];
 pub fn default_models(agent: &AgentId) -> Vec<ModelInfo> {
     match agent {
         AgentId::ClaudeCode => vec![
+            ModelInfo::new("claude-haiku-5-5", "Haiku 5.5", 0, CLAUDE_EFFORTS),
+            ModelInfo::new("claude-sonnet-5-6", "Sonnet 5.6", 1, CLAUDE_EFFORTS),
+            // No fast mode for 5.6 on Anthropic's own API.
+            ModelInfo::new("claude-opus-5-6", "Opus 5.6", 2, CLAUDE_EFFORTS),
+            ModelInfo {
+                fast: Some("settings".into()),
+                ..ModelInfo::new("claude-fable-5-2", "Fable 5.2", 3, CLAUDE_EFFORTS)
+            },
             ModelInfo::new(
                 "claude-haiku-4-5",
                 "Haiku 4.5",
@@ -932,6 +968,45 @@ mod tests {
     }
 
     #[test]
+    fn a_claude_version_is_read_however_the_id_is_written() {
+        for (id, family, version) in [
+            ("claude-opus-5-6", "opus", (5, 6)),
+            ("anthropic/claude-opus-5.6", "opus", (5, 6)),
+            ("claude-sonnet-5", "sonnet", (5, 0)),
+            ("claude-sonnet-5-20260101", "sonnet", (5, 0)),
+            ("claude-haiku-4-5-20251001", "haiku", (4, 5)),
+            ("claude-3-5-haiku-20241022", "haiku", (3, 5)),
+            ("claude-fable-5-2[1m]", "fable", (5, 2)),
+            ("us.anthropic.claude-opus-4-6-v1:0", "opus", (4, 6)),
+        ] {
+            assert_eq!(
+                claude_version(id),
+                Some((family.to_string(), version)),
+                "{id}"
+            );
+        }
+        for id in ["claude-x", "claude-mythos-preview", "gpt-5.6-sol", ""] {
+            assert_eq!(claude_version(id), None, "{id}");
+        }
+    }
+
+    /// What Trek assumes when the provider's list didn't say.
+    #[test]
+    fn claude_windows_are_a_million_from_4_6_on() {
+        for id in [
+            "claude-opus-5-6",
+            "anthropic/claude-sonnet-5.6",
+            "claude-haiku-5-5",
+            "claude-opus-4-6",
+        ] {
+            assert_eq!(context_window(id), 1_000_000, "{id}");
+        }
+        for id in ["claude-haiku-4-5", "claude-opus-4-5-20251101", "claude-x"] {
+            assert_eq!(context_window(id), 200_000, "{id}");
+        }
+    }
+
+    #[test]
     fn codex_models_get_one_separator() {
         assert_eq!(codex_model_name("GPT-6.1-Sol"), "GPT-6.1 Sol");
         assert_eq!(codex_model_name("GPT-6-Astra"), "GPT-6 Astra");
@@ -946,7 +1021,7 @@ mod tests {
     #[test]
     fn claude_presets_run_fast_to_smart() {
         let presets = power_presets(&default_models(&AgentId::ClaudeCode));
-        assert_eq!(presets.first().unwrap().model, "claude-haiku-4-5");
+        assert_eq!(presets.first().unwrap().model, "claude-haiku-5-5");
         assert_eq!(presets.last().unwrap().effort, Effort::Max);
         assert!(presets.len() >= 4);
     }

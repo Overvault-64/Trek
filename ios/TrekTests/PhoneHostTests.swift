@@ -334,6 +334,107 @@ struct PhoneHostTests {
         #expect(h.provider.asked.isEmpty)
     }
 
+    /// Sends `text` and waits for the turn to end.
+    private func say(_ text: String, to tid: String, _ h: Harness) async throws {
+        let before = h.provider.asked.count
+        h.heard.removeAll()
+        h.host.send(.send(threadId: tid, text: text, mode: nil, images: []), id: text)
+        try await h.until("answer to \(text)") { h.provider.asked.count > before && h.rows.last { $0.id == tid }?.runState == .idle }
+    }
+
+    @Test func aStoppedAnswerIsToldToTheModelAndLeftOutIfItHappensAgain() async throws {
+        let stop: [PhoneEvent] = [.text("Well"), .declined("Stopped."), .done(raw: nil, input: 1, output: 1, refused: true)]
+        let fine: [PhoneEvent] = [.text("Sure."), .done(raw: #"[{"type":"text","text":"Sure."}]"#, input: 1, output: 1, refused: false)]
+        let provider = ScriptedProvider([])
+        provider.rounds = [stop, stop, fine, stop, fine, stop, fine]
+        let h = Harness(provider: provider)
+        let tid = try await h.start("one")
+        #expect(try await h.transcript(tid).contains { if case .notice("Stopped.") = $0.body { true } else { false } })
+
+        // The next message carries the note, after what the stopped answer had said. Stopped again:
+        // once more, without the first stopped turn.
+        try await say("two", to: tid, h)
+        #expect(provider.asked.count == 3)
+        #expect(provider.asked[1].map(\.text) == ["one", "Well", AnthropicStream.declinedNote + "\n\ntwo"])
+        #expect(provider.asked[2].map(\.text) == ["two"])
+
+        // An answer came since, so this stop is that message's own.
+        try await say("three", to: tid, h)
+        #expect(provider.asked.count == 4)
+        try await say("four", to: tid, h)
+        #expect(provider.asked[4].map(\.text) == ["two", "Sure.", "three", "Well", AnthropicStream.declinedNote + "\n\nfour"])
+
+        // Another model gets the question as it was asked.
+        try await say("five", to: tid, h)
+        h.host.send(.setPrefs(threadId: tid, agent: nil, model: "claude-sonnet-5-6", effort: nil, access: nil, plan: nil), id: "p")
+        try await say("again", to: tid, h)
+        #expect(provider.asked[6].map(\.text) == ["two", "Sure.", "three", "Well", AnthropicStream.declinedNote + "\n\nfour", "Sure.", "five\n\nagain"])
+        #expect(try await Harness(root: h.root).snapshot().count == 1, "it reads back")
+    }
+
+    /// The work done before a stop isn't thrown away for a second one: only a message that got
+    /// nowhere is left out.
+    @Test func workDoneBeforeAStopStaysWhenTheNextIsStoppedToo() async throws {
+        let stop: [PhoneEvent] = [.text("Well"), .declined("Stopped."), .done(raw: nil, input: 1, output: 1, refused: true)]
+        let fine: [PhoneEvent] = [.text("Sure."), .done(raw: #"[{"type":"text","text":"Sure."}]"#, input: 1, output: 1, refused: false)]
+        func call(_ id: String) -> [PhoneEvent] {
+            [.toolCall(PhoneToolCall(id: id, name: "web_fetch", arguments: #"{"url":"https://swift.org"}"#)),
+             .done(raw: #"[{"type":"tool_use","id":"\#(id)","name":"web_fetch","input":{"url":"https://swift.org"}}]"#, input: 1, output: 1, refused: false)]
+        }
+        let provider = ScriptedProvider([])
+        provider.rounds = [call("c1"), stop, stop, stop, fine, stop, call("c2"), stop, stop, fine]
+        let h = Harness(provider: provider)
+        h.host.toolRunner = { c, _ in ("found by \(c.id)", false) }
+        func outputs(_ n: Int) -> String { provider.asked[n].map { "\($0)" }.joined(separator: "\n") }
+        func told(_ words: String, _ tid: String) async throws -> Bool {
+            try await h.transcript(tid).contains { if case .notice(words) = $0.body { true } else { false } }
+        }
+        let again = "Stopped." + AnthropicStream.declinedAgain
+
+        let tid = try await h.start("one")
+        #expect(try await !told(again, tid))
+        try await say("two", to: tid, h)
+        #expect(provider.asked.count == 3, "not asked again")
+        #expect(try await told(again, tid), "it says the work is still there")
+        // The one after leaves out "two", which got nowhere, and still has the work.
+        try await say("three", to: tid, h)
+        #expect(provider.asked.count == 5)
+        #expect(outputs(3).contains("two") && !outputs(4).contains("two"))
+        #expect(outputs(4).contains("found by c1") && outputs(4).contains("one"))
+
+        // A round answered since the last stop: that one isn't why this one was stopped.
+        try await say("four", to: tid, h)
+        try await say("five", to: tid, h)
+        #expect(provider.asked.count == 8)
+        try await say("six", to: tid, h)
+        #expect(provider.asked.count == 9)
+        #expect(outputs(8).contains("four") && outputs(8).contains("found by c2"))
+
+        // Another model has the work, and isn't told of either stop.
+        h.host.send(.setPrefs(threadId: tid, agent: nil, model: "claude-sonnet-5-6", effort: nil, access: nil, plan: nil), id: "p")
+        try await say("seven", to: tid, h)
+        #expect(outputs(9).contains("found by c2") && outputs(9).contains("six"))
+        #expect(provider.asked[9].last.map { !$0.text.contains(AnthropicStream.declinedNote) } == true)
+    }
+
+    /// Claude refuses its own thinking once anything before it changed, so the date can't.
+    @Test func aLaterDayIsSaidInItsMessageNotInTheInstructions() throws {
+        let day: Int64 = 86_400_000, start: Int64 = 1_760_000_000_000
+        let h = Harness()
+        var t = PhoneThread(summary: ThreadSummary(id: "t", title: "T", project: nil, agent: agent.ref, model: "claude-opus-5-6",
+                                                   modelLabel: nil, runState: .idle, needs: nil, section: .inbox, unseen: false, pinned: false,
+                                                   branch: nil, worktree: false, activity: nil, workingSince: nil, updatedAt: 0, additions: 0,
+                                                   deletions: 0, effort: nil))
+        t.items = [TItem(id: "i1", seq: 1, at: start, body: .user(text: "a", images: 0)),
+                   TItem(id: "i2", seq: 2, at: start, body: .assistant(text: "b", streaming: false)),
+                   TItem(id: "i3", seq: 3, at: start + 2 * day, body: .user(text: "c", images: 0)),
+                   TItem(id: "i4", seq: 4, at: start + 2 * day, body: .assistant(text: "d", streaming: false)),
+                   TItem(id: "i5", seq: 5, at: start + 2 * day, body: .user(text: "e", images: 0))]
+        let later = PhoneHost.day(PhoneHost.date(start + 2 * day))
+        #expect(h.host.conversation(t).map(\.text) == ["a", "b", "(Sent on \(later).)\n\nc", "d", "e"])
+        #expect(PhoneHost.system(tools: [], since: PhoneHost.began(t)).contains(PhoneHost.day(PhoneHost.date(start))))
+    }
+
     @Test func aStoppedHostWritesNothingMore() async throws {
         let h = Harness()
         let tid = try await h.start("hi")
@@ -368,6 +469,78 @@ struct AnthropicWireTests {
         #expect(blocks == [["type": "thinking", "thinking": "Hmm", "signature": "sig"], ["type": "text", "text": "Hi"]])
     }
 
+    /// Feeds a whole answer to a new stream.
+    private func events(_ lines: [String]) throws -> [PhoneEvent] {
+        var s = AnthropicStream()
+        return try lines.flatMap { try s.take(event: "", data: Data($0.utf8)) }
+    }
+
+    @Test func aStoppedAnswerSaysWhyAndItsCallsDontRun() throws {
+        let out = try events([
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+            #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"First,"}}"#,
+            #"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"web_fetch","input":{}}}"#,
+            #"{"type":"content_block_stop","index":1}"#,
+            #"{"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"category":"bio","explanation":null}}}"#,
+            #"{"type":"message_stop"}"#,
+        ])
+        #expect(!out.contains { if case .toolCall = $0 { true } else { false } })
+        guard case .declined(let why) = out.dropLast().last, case .done(nil, _, _, true) = out.last else { Issue.record("events: \(out)"); return }
+        #expect(why.contains("biology"))
+        #expect(AnthropicStream.declined(nil).hasPrefix("Claude's safety check stopped this answer."))
+    }
+
+    @Test func whereAnotherModelTookOverTheFirstOnesCallsStayOut() throws {
+        let out = try events([
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+            #"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"So"}}"#,
+            #"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t1","name":"web_fetch","input":{}}}"#,
+            #"{"type":"content_block_stop","index":2}"#,
+            #"{"type":"content_block_start","index":3,"content_block":{"type":"fallback","from":{"model":"claude-opus-5-6"},"to":{"model":"claude-opus-4-8"}}}"#,
+            #"{"type":"content_block_start","index":4,"content_block":{"type":"tool_use","id":"t2","name":"web_fetch","input":{}}}"#,
+            #"{"type":"content_block_stop","index":4}"#,
+            #"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
+            #"{"type":"message_stop"}"#,
+        ])
+        #expect(out.compactMap { if case .toolCall(let c) = $0 { c.id } else { nil } } == ["t2"])
+        #expect(out.compactMap { if case .notice(let n) = $0 { n } else { nil } } == ["Opus 5.6's safety check stopped its answer, so Opus 4.8 is answering instead."])
+        guard case .done(let raw?, _, _, false) = out.last else { Issue.record("no end: \(out)"); return }
+        let kept = try #require(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [[String: Any]])
+        #expect(kept.map { $0["type"] as? String } == ["text", "fallback", "tool_use"])
+    }
+
+    @Test func aCallCutOffByTheLengthLimitDoesntRun() throws {
+        let out = try events([
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"web_fetch","input":{}}}"#,
+            #"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"url\": \"htt"}}"#,
+            #"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#,
+            #"{"type":"message_stop"}"#,
+        ])
+        #expect(!out.contains { if case .toolCall = $0 { true } else { false } })
+        guard case .notice = out.first, case .done(nil, _, _, false) = out.last else { Issue.record("events: \(out)"); return }
+    }
+
+    @Test func eachStretchOfThinkingIsAParagraph() throws {
+        let out = try events([
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+            #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Reading."}}"#,
+            #"{"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}"#,
+            #"{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":""}}"#,
+            #"{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"Now "}}"#,
+            #"{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"writing."}}"#,
+        ])
+        #expect(out.map { if case .reasoning(let t) = $0 { t } else { "?" } }.joined() == "Reading.\n\nNow writing.")
+    }
+
+    @Test func newThreadsStartOnOpusAtMediumEffort() {
+        let agent = PhoneAgents.anthropicAgent()
+        #expect(agent.defaultModel == "claude-opus-5-6" && ModelNaming.defaultModel(agent)?.label == "Opus 5.6")
+        func usual(_ id: String) -> String? { PhoneHost.effort(nil, of: agent.models.first { $0.id == id }) }
+        #expect(usual("claude-opus-5-6") == "medium" && usual("claude-fable-5-2") == "high")
+        #expect(PhoneHost.effort("max", of: agent.models.first) == "max")
+        #expect(PhoneHost.effort(nil, of: ModelOption(id: "gpt-5.6-sol", label: "Sol", efforts: ["low", "high"])) == "high")
+    }
+
     @Test func anOverloadedStreamSaysSo() {
         var s = AnthropicStream()
         #expect(throws: PhoneProviderError.self) {
@@ -381,8 +554,11 @@ struct AnthropicWireTests {
                         PhoneMessage(role: .user, text: "more")]
         let body = AnthropicProvider.body(model: "claude-opus-5-5", effort: nil, system: "Be brief.", messages: messages)
         #expect(body["model"] as? String == "claude-opus-5-5")
-        #expect((body["thinking"] as? [String: String]) == ["type": "adaptive", "display": "summarized"])
-        #expect((body["output_config"] as? [String: String]) == ["effort": "high"])
+        var thinking = try #require(body["thinking"] as? [String: Any])
+        #expect((thinking.removeValue(forKey: "block_binding") as? [String: String]) == ["prefix_mismatch_behavior": "drop_block"])
+        #expect((thinking as? [String: String]) == ["type": "adaptive", "display": "summarized"])
+        #expect((body["output_config"] as? [String: String]) == ["effort": "medium"])
+        #expect(body["max_tokens"] as? Int == 128_000)
         #expect(body["fallbacks"] as? String == "default")
         #expect(body["tools"] == nil)
         let msgs = try #require(body["messages"] as? [[String: Any]])

@@ -886,7 +886,7 @@ fn rows_carry_the_thread_s_details_and_switching_agent_picks_its_default_model()
                 .unwrap()
         };
         let r = row(&trek, cx);
-        assert_eq!(r.effort_label.as_deref(), Some("High"));
+        assert_eq!(r.effort_label.as_deref(), Some("Medium"));
         assert!(r.model_label.is_some(), "the default model is named too");
         assert_eq!(r.agent.key, common::mock().key());
 

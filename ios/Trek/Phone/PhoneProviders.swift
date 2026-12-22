@@ -35,6 +35,11 @@ nonisolated enum PhoneEvent: Sendable {
     case reasoning(String)
     /// The model calls a tool; the host runs it and asks again with the result.
     case toolCall(PhoneToolCall)
+    /// Something the user should know about the answer: another model took it over, or it ran out
+    /// of room.
+    case notice(String)
+    /// The provider stopped the answer, and why in words. `done(refused: true)` follows.
+    case declined(String)
     /// The answer is complete: its content to keep (JSON, for the next turn), and its token counts.
     case done(raw: String?, input: Int, output: Int, refused: Bool)
 }
@@ -75,12 +80,21 @@ nonisolated enum PhoneAgents {
 
     static let claudeEfforts = ["low", "medium", "high", "xhigh", "max"]
 
+    /// The effort a Claude model starts at: medium, where Anthropic starts them, and high for
+    /// Fable. Nil for another provider's model.
+    static func claudeEffort(_ model: String) -> String? {
+        guard model.hasPrefix("claude-") else { return nil }
+        return model.hasPrefix("claude-fable-") ? "high" : "medium"
+    }
+
     static func anthropicAgent() -> AgentOption {
-        AgentOption(key: anthropic, name: "Anthropic API", defaultModel: "claude-opus-5-5", models: [
-            ModelOption(id: "claude-opus-5-5", label: "Opus 5.5", efforts: claudeEfforts),
-            ModelOption(id: "claude-sonnet-5-5", label: "Sonnet 5.5", efforts: claudeEfforts),
+        AgentOption(key: anthropic, name: "Anthropic API", defaultModel: "claude-opus-5-6", models: [
+            ModelOption(id: "claude-opus-5-6", label: "Opus 5.6", efforts: claudeEfforts),
+            ModelOption(id: "claude-sonnet-5-6", label: "Sonnet 5.6", efforts: claudeEfforts),
             ModelOption(id: "claude-haiku-5-5", label: "Haiku 5.5", efforts: claudeEfforts),
             ModelOption(id: "claude-fable-5-2", label: "Fable 5.2", efforts: claudeEfforts),
+            ModelOption(id: "claude-opus-5-5", label: "Opus 5.5", efforts: claudeEfforts),
+            ModelOption(id: "claude-sonnet-5-5", label: "Sonnet 5.5", efforts: claudeEfforts),
         ], logo: "anthropic")
     }
 
@@ -199,6 +213,8 @@ nonisolated struct AnthropicProvider: PhoneProvider {
     var session: URLSession = .accounts
 
     static let fallbackBeta = "server-side-fallback-2026-07-01"
+    /// Lets a request say what happens to thinking that no longer matches what came before it.
+    static let bindingBeta = "thinking-binding-controls-2026-08-01"
 
     func request(model: String, effort: String?, system: String, messages: [PhoneMessage], tools: [PhoneToolSpec] = [], final: Bool = false) throws -> URLRequest {
         var req = URLRequest(url: endpoint)
@@ -207,7 +223,7 @@ nonisolated struct AnthropicProvider: PhoneProvider {
         req.setValue(key, forHTTPHeaderField: "x-api-key")
         req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         req.setValue("application/json", forHTTPHeaderField: "content-type")
-        req.setValue(Self.fallbackBeta, forHTTPHeaderField: "anthropic-beta")
+        req.setValue("\(Self.fallbackBeta),\(Self.bindingBeta)", forHTTPHeaderField: "anthropic-beta")
         req.httpBody = try JSONSerialization.data(withJSONObject: Self.body(model: model, effort: effort, system: system, messages: messages, tools: tools, final: final))
         return req
     }
@@ -227,16 +243,19 @@ nonisolated struct AnthropicProvider: PhoneProvider {
                 msgs.append(["role": role, "content": content])
             }
         }
-        let efforts = PhoneAgents.claudeEfforts
+        let effort = effort.flatMap { PhoneAgents.claudeEfforts.contains($0) ? $0 : nil } ?? PhoneAgents.claudeEffort(model) ?? "medium"
         var body: [String: Any] = [
             "model": model,
-            "max_tokens": 64000,
+            // All these models can write; thinking counts too, and only what's written is billed.
+            "max_tokens": 128_000,
             "stream": true,
             "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
             "messages": msgs,
             "cache_control": ["type": "ephemeral"],
-            "thinking": ["type": "adaptive", "display": "summarized"],
-            "output_config": ["effort": efforts.contains(effort ?? "") ? effort! : "high"],
+            // A thread whose tools or instructions changed (web reading switched off, an update)
+            // goes on without its earlier thinking, rather than being refused.
+            "thinking": ["type": "adaptive", "display": "summarized", "block_binding": ["prefix_mismatch_behavior": "drop_block"]],
+            "output_config": ["effort": effort],
             "fallbacks": "default",
         ]
         if !tools.isEmpty {
@@ -342,11 +361,16 @@ nonisolated struct AnthropicProvider: PhoneProvider {
 }
 
 /// Reads Anthropic's server-sent events into `PhoneEvent`s, keeping the content blocks whole.
+/// Tool calls are given at the end, once it's known that the answer they're in stands.
 nonisolated struct AnthropicStream {
     private(set) var blocks: [[String: Any]] = []
     private var input = 0
     private var output = 0
     private var stop: String?
+    private var stopDetails: [String: Any]?
+    /// Some thinking has been shown, and a new stretch of it has begun since.
+    private var thought = false
+    private var newThought = false
     private(set) var finished = false
     /// A tool call's input as it arrives, by block.
     private var partial: [Int: String] = [:]
@@ -362,6 +386,11 @@ nonisolated struct AnthropicStream {
             guard let i = obj["index"] as? Int, let block = obj["content_block"] as? [String: Any] else { return [] }
             while blocks.count <= i { blocks.append([:]) }
             blocks[i] = block
+            switch block["type"] as? String {
+            case "thinking": newThought = thought
+            case "fallback": return [.notice(Self.tookOver(block))]
+            default: break
+            }
         case "content_block_delta":
             guard let i = obj["index"] as? Int, i < blocks.count, let d = obj["delta"] as? [String: Any] else { return [] }
             switch d["type"] as? String {
@@ -372,7 +401,10 @@ nonisolated struct AnthropicStream {
             case "thinking_delta":
                 let t = d["thinking"] as? String ?? ""
                 blocks[i]["thinking"] = (blocks[i]["thinking"] as? String ?? "") + t
-                return [.reasoning(t)]
+                guard !t.isEmpty else { return [.reasoning("")] }
+                // Each stretch of thinking is a paragraph of its own.
+                defer { thought = true; newThought = false }
+                return [.reasoning(newThought ? "\n\n" + t : t)]
             case "signature_delta":
                 blocks[i]["signature"] = (blocks[i]["signature"] as? String ?? "") + (d["signature"] as? String ?? "")
             case "input_json_delta":
@@ -385,17 +417,35 @@ nonisolated struct AnthropicStream {
             let json = partial[i].flatMap { $0.isEmpty ? nil : $0 } ?? "{}"
             let input = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
             blocks[i]["input"] = input
-            let args = (try? JSONSerialization.data(withJSONObject: input)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-            return [.toolCall(PhoneToolCall(id: blocks[i]["id"] as? String ?? PhoneToolCall.newId(), name: blocks[i]["name"] as? String ?? "", arguments: args))]
         case "message_delta":
-            if let s = (obj["delta"] as? [String: Any])?["stop_reason"] as? String { stop = s }
+            let delta = obj["delta"] as? [String: Any]
+            if let s = delta?["stop_reason"] as? String { stop = s }
+            if let d = delta?["stop_details"] as? [String: Any] { stopDetails = d }
             let usage = obj["usage"] as? [String: Any]
             output = (usage?["output_tokens"] as? Int) ?? output
         case "message_stop":
             finished = true
-            let kept = blocks.filter { !$0.isEmpty }
-            let raw = (try? JSONSerialization.data(withJSONObject: kept)).map { String(decoding: $0, as: UTF8.self) }
-            return [.done(raw: raw, input: input, output: output, refused: stop == "refusal")]
+            // A stopped answer keeps only its words (the host has them): its thinking and calls
+            // aren't to be sent back.
+            if stop == "refusal" {
+                return [.declined(Self.declined(stopDetails)), .done(raw: nil, input: input, output: output, refused: true)]
+            }
+            var kept = Self.sentBack(blocks.filter { !$0.isEmpty })
+            var out: [PhoneEvent] = []
+            if ["max_tokens", "model_context_window_exceeded", "schema_enforcement_failed"].contains(stop) {
+                // The last call may be cut off in the middle, so none of them run.
+                kept.removeAll { $0["type"] as? String == "tool_use" }
+                out.append(.notice(stop == "max_tokens"
+                    ? "The answer reached the most the model can write at once, so it may stop part way. Send a message to carry on."
+                    : "The answer stopped part way. Send a message to carry on, or start a new thread if this one has grown very long."))
+            }
+            for b in kept where b["type"] as? String == "tool_use" {
+                let args = (try? JSONSerialization.data(withJSONObject: b["input"] ?? [:])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                out.append(.toolCall(PhoneToolCall(id: b["id"] as? String ?? PhoneToolCall.newId(), name: b["name"] as? String ?? "", arguments: args)))
+            }
+            let says = kept.contains { ["text", "tool_use"].contains($0["type"] as? String) }
+            let raw = says ? (try? JSONSerialization.data(withJSONObject: kept)).map { String(decoding: $0, as: UTF8.self) } : nil
+            return out + [.done(raw: raw, input: input, output: output, refused: false)]
         case "error":
             let e = obj["error"] as? [String: Any]
             let kind = e?["type"] as? String
@@ -405,6 +455,44 @@ nonisolated struct AnthropicStream {
         }
         return []
     }
+
+    /// An answer's blocks as they go back: where another model took over, what the first one
+    /// thought and called before that stays out (`sent_back` in direct.rs).
+    static func sentBack(_ blocks: [[String: Any]]) -> [[String: Any]] {
+        guard let last = blocks.lastIndex(where: { $0["type"] as? String == "fallback" }) else { return blocks }
+        return blocks.enumerated().filter { i, b in i >= last || ["text", "fallback"].contains(b["type"] as? String) }.map(\.element)
+    }
+
+    /// Which model answers now, and why (`fallback_notice` in direct.rs).
+    static func tookOver(_ block: [String: Any]) -> String {
+        func name(_ side: String) -> String? {
+            ((block[side] as? [String: Any])?["model"] as? String).map(ModelNaming.display)
+        }
+        return "\(name("from") ?? "The model")'s safety check stopped its answer, so \(name("to") ?? "another model") is answering instead."
+    }
+
+    /// Why an answer was stopped, in words (`declined` in direct/failure.rs).
+    static func declined(_ details: [String: Any]?) -> String {
+        let about: String? = switch details?["category"] as? String {
+        case "cyber": "cybersecurity"
+        case "cryptanalysis": "breaking cryptography"
+        case "bio": "biology"
+        case "frontier_llm": "building large AI models"
+        default: nil
+        }
+        if details?["category"] as? String == "reasoning_extraction" {
+            return "Claude's safety check stopped this answer: it read the request as asking for the model's private reasoning word for word. Ask for a short explanation instead."
+        }
+        let why = about.map { "Claude's safety check stopped this answer, under its rules on \($0)." } ?? "Claude's safety check stopped this answer."
+        return why + " It can stop harmless requests too: say it another way, or pick another model."
+    }
+
+    /// What the model is told after its answer was stopped, in Anthropic's words
+    /// (`DECLINED_NOTE` in direct/failure.rs).
+    static let declinedNote = "Your response above was stopped by a safety classifier \u{2014} this is not a tool or API error. The rest of it was withheld, and tool calls in it that had not finished did not run. Do not produce that content again, even reworded. Assume the stop was right. Tell the person that an automated safety check stopped the response and don't guess why it happened."
+
+    /// Added when the answer before was stopped too, after work that's kept (`DECLINED_AGAIN`).
+    static let declinedAgain = " It stopped the answer before this one too. The work done for that one is still in the conversation, so the next answer may be stopped as well. Another model can carry on from it."
 
     private static func tokens(_ usage: [String: Any]?) -> Int {
         guard let usage else { return 0 }

@@ -1517,7 +1517,7 @@ impl Default for General {
             language: None,
             default_agent: "claude-code".into(),
             default_model: None,
-            default_effort: Effort::High,
+            default_effort: Effort::Medium,
             hand_holding: HandHolding::AutoAcceptEdits,
             follow_up: FollowUp::Steer,
             send_with_cmd_enter: false,

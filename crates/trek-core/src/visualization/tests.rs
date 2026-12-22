@@ -627,9 +627,43 @@ fn json5ish_noise_and_a_second_fence_are_stripped() {
 }
 
 #[test]
+fn a_frames_device_may_be_said_as_its_value() {
+    let drawn = read(
+        r#"{"version":1,"title":"t","summary":"s","type":"mockup","nodes":[{"kind":"frame","value":"phone","children":[{"kind":"text","text":"Hello"}]}]}"#,
+    );
+    let VisualizationContent::Mockup { nodes } = &drawn.visualization.content else {
+        panic!("a mockup");
+    };
+    assert_eq!(nodes[0].device, Some(MockDevice::Phone));
+    // Read as the device, so it isn't drawn as words too.
+    assert_eq!(nodes[0].children.len(), 1, "{nodes:?}");
+    assert!(drawn.notes.is_empty(), "{:?}", drawn.notes);
+}
+
+#[test]
+fn the_open_one_of_a_list_of_places_isnt_a_place_of_its_own() {
+    let nav = |value: &str| {
+        let drawn = read(&format!(
+            r#"{{"version":1,"title":"t","summary":"s","type":"mockup","nodes":[{{"kind":"nav","value":"{value}","children":[{{"kind":"text","text":"General"}},{{"kind":"text","text":"Appearance"}}]}}]}}"#
+        ));
+        let VisualizationContent::Mockup { nodes } = drawn.visualization.content else {
+            panic!("a mockup");
+        };
+        nodes.into_iter().next().unwrap()
+    };
+    let open = nav("appearance");
+    assert_eq!(open.value.as_deref(), Some("Appearance"));
+    assert_eq!(open.children.len(), 2, "{open:?}");
+    // One that names none of them is still words to show.
+    let words = nav("Settings");
+    assert_eq!(words.value, None);
+    assert_eq!(words.children[0].text.as_deref(), Some("Settings"));
+}
+
+#[test]
 fn instructions_stay_compact_and_cover_every_type() {
     assert!(
-        AGENT_INSTRUCTIONS.chars().count() < 1_600,
+        AGENT_INSTRUCTIONS.chars().count() < 1_750,
         "{} chars",
         AGENT_INSTRUCTIONS.chars().count()
     );

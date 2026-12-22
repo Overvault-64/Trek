@@ -22,10 +22,15 @@ nonisolated struct PhoneThread: Codable, Sendable {
     /// Which round of a turn (one answer from the provider) each item came from, by item id: the
     /// answer's words, thinking and calls go back together, its `raw` under the round's id.
     var rounds: [String: String] = [:]
+    /// The notices that say an answer was stopped by the provider's safety check, by item id: the
+    /// model is told so in their place.
+    var declined: [String] = []
+    /// Items the model no longer gets: a stopped turn that had the next one stopped too.
+    var leftOut: [String] = []
 
     init(summary: ThreadSummary) { self.summary = summary }
 
-    private enum CodingKeys: String, CodingKey { case summary, items, seq, counter, raw, pictures, rewritten, calls, rounds }
+    private enum CodingKeys: String, CodingKey { case summary, items, seq, counter, raw, pictures, rewritten, calls, rounds, declined, leftOut }
 
     /// A thread saved before tools (no `calls`, `rounds`) still reads.
     init(from decoder: Decoder) throws {
@@ -39,6 +44,8 @@ nonisolated struct PhoneThread: Codable, Sendable {
         rewritten = try c.decodeIfPresent(Int64.self, forKey: .rewritten)
         calls = try c.decodeIfPresent([String: PhoneToolCall].self, forKey: .calls) ?? [:]
         rounds = try c.decodeIfPresent([String: String].self, forKey: .rounds) ?? [:]
+        declined = try c.decodeIfPresent([String].self, forKey: .declined) ?? []
+        leftOut = try c.decodeIfPresent([String].self, forKey: .leftOut) ?? []
     }
 }
 

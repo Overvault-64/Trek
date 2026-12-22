@@ -31,10 +31,7 @@ pub(super) fn mockup(nodes: &[MockNode], frame: &Frame, cx: &App) -> AnyElement 
         frames: Cell::new(0),
     };
     let framed = nodes.iter().any(|n| n.kind == MockNodeKind::Frame);
-    let body = v_flex()
-        .w_full()
-        .gap_3()
-        .children(nodes.iter().map(|node| m.node(node, cx)));
+    let body = v_flex().w_full().gap_3().children(m.each(nodes, cx));
     if framed {
         // Devices stand on the inset surface, like artboards.
         super::inset(&look)
@@ -69,23 +66,215 @@ fn initials(name: &str) -> String {
         .collect()
 }
 
+/// Which of `nodes`, side by side, are buttons that stand back: one main button, the way an
+/// interface has one. A button that takes back or puts off is never it, nor one beside another
+/// marked as the main one.
+fn standing_back(nodes: &[MockNode]) -> Vec<bool> {
+    const BACK: &[&str] = &[
+        "back", "cancel", "close", "decline", "discard", "dismiss", "later", "no", "not now",
+        "skip",
+    ];
+    let button = |n: &MockNode| n.kind == MockNodeKind::Button;
+    let mut main = nodes
+        .iter()
+        .any(|n| button(n) && n.tone == Some(SemanticTone::Accent));
+    nodes
+        .iter()
+        .map(|n| {
+            if !button(n) || n.tone.is_some() {
+                return false;
+            }
+            let says = n.text.as_deref().unwrap_or_default().trim().to_lowercase();
+            let back = main || BACK.contains(&says.as_str());
+            main |= !back;
+            back
+        })
+        .collect()
+}
+
+/// What a page is headed with: the first words in it. A list of places has none of its own.
+fn heading(page: &MockNode) -> Option<&str> {
+    if page.kind == MockNodeKind::Nav {
+        return None;
+    }
+    let first = || page.children.first().and_then(heading);
+    page.text.as_deref().or_else(first)
+}
+
+/// It fills the width it's given, rather than keeping its own.
+fn fills(kind: MockNodeKind) -> bool {
+    use MockNodeKind as K;
+    matches!(
+        kind,
+        K::Row
+            | K::Column
+            | K::Card
+            | K::List
+            | K::Nav
+            | K::Tabs
+            | K::Frame
+            | K::Input
+            | K::Toggle
+            | K::Progress
+            | K::Image
+            | K::Metric
+    )
+}
+
 impl Mock<'_> {
-    fn children(&self, node: &MockNode, cx: &App) -> Vec<AnyElement> {
-        node.children
+    fn each(&self, nodes: &[MockNode], cx: &App) -> Vec<AnyElement> {
+        nodes
             .iter()
-            .map(|child| self.node(child, cx))
+            .zip(standing_back(nodes))
+            .map(|(child, back)| self.node(child, back, cx))
             .collect()
     }
 
     fn color(&self, node: &MockNode, cx: &App) -> Hsla {
-        tone(node.tone, cx)
+        match node.tone {
+            // The main button and what's on, in the colour Trek's own have.
+            None | Some(SemanticTone::Accent) => cx.theme().primary,
+            given => tone(given, cx),
+        }
+    }
+
+    /// What stands side by side. Parts that fill share the width; a line of words takes what the
+    /// controls beside it leave; and a list of places to go, beside a page, is its sidebar.
+    fn row(&self, node: &MockNode, children: Vec<AnyElement>, cx: &App) -> AnyElement {
+        let any_fills = node.children.iter().any(|n| fills(n.kind));
+        let controls = node
+            .children
+            .iter()
+            .any(|n| matches!(n.kind, MockNodeKind::Button | MockNodeKind::Badge));
+        // Beside a button or an avatar it's a bar across the top instead.
+        let page = |n: &MockNode| {
+            !matches!(
+                n.kind,
+                MockNodeKind::Nav
+                    | MockNodeKind::Button
+                    | MockNodeKind::Badge
+                    | MockNodeKind::Avatar
+                    | MockNodeKind::Input
+                    | MockNodeKind::Text
+                    | MockNodeKind::Toggle
+                    | MockNodeKind::Divider
+            )
+        };
+        let paged = node.children.iter().any(page);
+        let side = |i: usize| paged && node.children[i].kind == MockNodeKind::Nav;
+        let sidebar = (0..node.children.len()).any(side);
+        h_flex()
+            .w_full()
+            .map(|el| {
+                if any_fills {
+                    el.items_stretch()
+                } else {
+                    el.items_center()
+                }
+            })
+            .gap(px(if sidebar { 16. } else { 8. }))
+            .when(!sidebar || self.frame.narrow(), |el| el.flex_wrap())
+            .children(children.into_iter().enumerate().map(|(i, el)| {
+                let child = &node.children[i];
+                if side(i) {
+                    self.sidebar(child, &node.children, cx)
+                } else if child.kind == MockNodeKind::Image
+                    && matches!(child.value.as_deref(), Some("square" | "tall"))
+                {
+                    el
+                } else if fills(child.kind) {
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(if child.kind == MockNodeKind::Metric {
+                            88.
+                        } else {
+                            140.
+                        }))
+                        .child(el)
+                        .into_any_element()
+                } else if child.kind == MockNodeKind::Text && controls {
+                    div().flex_1().min_w(px(48.)).child(el).into_any_element()
+                } else {
+                    el
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// Places to go down the side of a page: the one it says is open, or the one the page beside
+    /// it is headed with, or the first.
+    fn sidebar(&self, node: &MockNode, row: &[MockNode], cx: &App) -> AnyElement {
+        let look = &self.look;
+        let place = |n: &MockNode| n.kind == MockNodeKind::Text;
+        let open = node
+            .children
+            .iter()
+            .position(|n| place(n) && node.value.is_some() && n.text == node.value)
+            .or_else(|| {
+                let head = row.iter().find_map(heading)?;
+                (node.children.iter()).position(|n| place(n) && n.text.as_deref() == Some(head))
+            })
+            .or_else(|| node.children.iter().position(place));
+        let narrow = self.frame.narrow();
+        v_flex()
+            .flex_none()
+            .gap(px(2.))
+            // Beside the page, or in a narrow column over it.
+            .when(!narrow, |el| {
+                el.w(px(148.))
+                    .pr(px(12.))
+                    .border_r_1()
+                    .border_color(look.hairline)
+            })
+            .when(narrow, |el| {
+                el.w_full()
+                    .pb(px(8.))
+                    .border_b_1()
+                    .border_color(look.hairline)
+            })
+            .when_some(node.text.clone(), |el, title| {
+                el.child(
+                    div()
+                        .px(px(8.))
+                        .pb(px(4.))
+                        .truncate()
+                        .text_size(px(text::META))
+                        .font_medium()
+                        .text_color(look.muted)
+                        .child(title),
+                )
+            })
+            .children(node.children.iter().enumerate().map(|(i, child)| {
+                if child.kind != MockNodeKind::Text {
+                    return self.node(child, false, cx);
+                }
+                let on = Some(i) == open;
+                div()
+                    .h(px(26.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(fluent::control(radius::CONTROL)))
+                    .when(on, |el| el.bg(look.fg.opacity(0.07)).font_medium())
+                    .text_size(px(text::LABEL))
+                    .text_color(if on { look.fg } else { look.muted })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(child.text.clone().unwrap_or_default()),
+                    )
+                    .into_any_element()
+            }))
+            .into_any_element()
     }
 
     /// A node and what's in it. Its children are built here, before `part`: this small frame is
     /// the only one that repeats for each level, where `part`'s, with a builder for every kind,
     /// would take a small stack (a test's, the main one on Windows) with it.
-    fn node(&self, node: &MockNode, cx: &App) -> AnyElement {
-        let el = self.part(node, self.children(node, cx), cx);
+    fn node(&self, node: &MockNode, back: bool, cx: &App) -> AnyElement {
+        let el = self.part(node, back, self.each(&node.children, cx), cx);
         // Controls keep their own width in a column instead of stretching across it.
         match node.kind {
             MockNodeKind::Button | MockNodeKind::Badge | MockNodeKind::Avatar => {
@@ -95,26 +284,20 @@ impl Mock<'_> {
         }
     }
 
-    fn part(&self, node: &MockNode, children: Vec<AnyElement>, cx: &App) -> AnyElement {
+    fn part(&self, node: &MockNode, back: bool, children: Vec<AnyElement>, cx: &App) -> AnyElement {
         let look = &self.look;
         let text = node.text.clone().unwrap_or_default();
         match node.kind {
             MockNodeKind::Frame => self.device(node, children, cx),
-            MockNodeKind::Row => h_flex()
-                .w_full()
-                .items_stretch()
-                .gap_2()
-                .flex_wrap()
-                .children(children)
-                .into_any_element(),
+            MockNodeKind::Row => self.row(node, children, cx),
             MockNodeKind::Column => v_flex()
                 .w_full()
                 .gap_2()
                 .children(children)
                 .into_any_element(),
             MockNodeKind::Card => v_flex()
-                .flex_1()
-                .min_w(px(160.))
+                .w_full()
+                .min_w_0()
                 .gap_2()
                 .p_3()
                 .rounded(px(fluent::surface(radius::CARD)))
@@ -197,7 +380,11 @@ impl Mock<'_> {
                             .min_w_0()
                             .truncate()
                             .text_size(px(text::LABEL))
-                            .text_color(look.muted)
+                            .text_color(if node.value.is_some() && child.text == node.value {
+                                look.fg
+                            } else {
+                                look.muted
+                            })
                             .child(child.text.clone().unwrap_or_default())
                             .into_any_element(),
                         _ => el,
@@ -268,8 +455,8 @@ impl Mock<'_> {
                 .into_any_element(),
             MockNodeKind::Button => {
                 let color = self.color(node, cx);
-                let primary = matches!(node.tone, None | Some(SemanticTone::Accent));
-                let neutral = node.tone == Some(SemanticTone::Neutral);
+                let neutral = back || node.tone == Some(SemanticTone::Neutral);
+                let primary = !neutral && matches!(node.tone, None | Some(SemanticTone::Accent));
                 h_flex()
                     .max_w_full()
                     .justify_center()
@@ -301,7 +488,7 @@ impl Mock<'_> {
                     .into_any_element()
             }
             MockNodeKind::Badge => {
-                let color = self.color(node, cx);
+                let color = tone(node.tone.or(Some(SemanticTone::Neutral)), cx);
                 h_flex()
                     .max_w_full()
                     .gap(px(5.))
@@ -323,6 +510,10 @@ impl Mock<'_> {
                 .into_any_element(),
             MockNodeKind::Input => {
                 let typed = node.value.clone();
+                let says = text.to_lowercase();
+                let searches = ["search", "find", "filter"]
+                    .iter()
+                    .any(|word| says.starts_with(word));
                 v_flex()
                     .w_full()
                     .gap(px(4.))
@@ -342,17 +533,18 @@ impl Mock<'_> {
                             .gap(px(8.))
                             .rounded(px(fluent::control(radius::BUTTON)))
                             .border_1()
-                            .border_color(if typed.is_some() {
-                                self.color(node, cx).opacity(0.6)
-                            } else {
-                                look.fg.opacity(0.14)
+                            .border_color(match node.tone {
+                                Some(_) => self.color(node, cx).opacity(0.7),
+                                None => look.fg.opacity(0.14),
                             })
                             .bg(self.screen)
-                            .child(
-                                Icon::new(gpui_kit::component::IconName::Search)
-                                    .size(px(13.))
-                                    .text_color(look.muted),
-                            )
+                            .when(searches, |el| {
+                                el.child(
+                                    Icon::new(gpui_kit::component::IconName::Search)
+                                        .size(px(13.))
+                                        .text_color(look.muted),
+                                )
+                            })
                             .child(match typed {
                                 Some(v) => div()
                                     .min_w_0()
@@ -435,7 +627,7 @@ impl Mock<'_> {
                             )
                             .child(
                                 div()
-                                    .font_family(look.mono.clone())
+                                    .font_features(crate::context_popover::figures())
                                     .text_size(px(text::META))
                                     .text_color(look.muted)
                                     .child(if value.ends_with('%') {
@@ -521,11 +713,25 @@ impl Mock<'_> {
         }
     }
 
-    fn device(&self, node: &MockNode, children: Vec<AnyElement>, cx: &App) -> AnyElement {
+    fn device(&self, node: &MockNode, mut children: Vec<AnyElement>, cx: &App) -> AnyElement {
         let look = &self.look;
         let ix = self.frames.get();
         self.frames.set(ix + 1);
         let title = node.text.clone();
+        let device = node.device.unwrap_or(MockDevice::Window);
+        // Places to go at the foot of a phone's screen are its tab bar.
+        let places = node.children.last().filter(|last| {
+            device == MockDevice::Phone
+                && node.children.len() > 1
+                && last.kind == MockNodeKind::Nav
+                && last.children.len() > 1
+                && last.children.iter().all(|n| n.kind == MockNodeKind::Text)
+                // A name that isn't one of the places has no room in it.
+                && (last.text.is_none() || last.children.iter().any(|n| n.text == last.text))
+        });
+        if places.is_some() {
+            children.pop();
+        }
         let content = v_flex().w_full().gap_3().children(children);
         let shadow = fluent::flyout_shadow(
             vec![
@@ -556,7 +762,6 @@ impl Mock<'_> {
                         .bg(Hsla::from(rgb(c)).opacity(if look.dark { 0.85 } else { 1. }))
                 }))
         };
-        let device = node.device.unwrap_or(MockDevice::Window);
         let el = match device {
             MockDevice::Phone | MockDevice::Tablet => {
                 let phone = device == MockDevice::Phone;
@@ -595,7 +800,8 @@ impl Mock<'_> {
                     .rounded(px(if phone { 30. } else { 14. }))
                     .bg(self.screen)
                     .overflow_hidden()
-                    .when(phone, |el| {
+                    // In a narrow column it would run into the time.
+                    .when(phone && !self.frame.narrow(), |el| {
                         el.child(
                             div()
                                 .absolute()
@@ -633,6 +839,36 @@ impl Mock<'_> {
                             })
                             .child(content),
                     )
+                    .when_some(places, |el, places| {
+                        let named = |at: &Option<String>| {
+                            let mut its = places.children.iter();
+                            its.position(|n| at.is_some() && n.text == *at)
+                        };
+                        let open = named(&places.value).or_else(|| named(&places.text));
+                        el.child(
+                            h_flex()
+                                .w_full()
+                                .h(px(40.))
+                                .px(px(10.))
+                                .border_t_1()
+                                .border_color(look.hairline)
+                                .children(places.children.iter().enumerate().map(|(i, place)| {
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_center()
+                                        .text_size(px(text::META))
+                                        .font_medium()
+                                        .text_color(if i == open.unwrap_or(0) {
+                                            cx.theme().primary
+                                        } else {
+                                            look.muted
+                                        })
+                                        .child(place.text.clone().unwrap_or_default())
+                                })),
+                        )
+                    })
                     .when(phone, |el| {
                         el.child(
                             h_flex()
@@ -670,6 +906,8 @@ impl Mock<'_> {
                 let bar = h_flex()
                     .w_full()
                     .h(px(if browser { 38. } else { 32. }))
+                    // scale: ok, inside the frame's edge: clipping is square
+                    .rounded_t(px(fluent::surface(radius::CARD) - 1.))
                     .px(px(12.))
                     .gap(px(12.))
                     .border_b_1()
@@ -720,7 +958,8 @@ impl Mock<'_> {
                                 .text_color(look.fg.opacity(0.8))
                                 .child(title.clone().unwrap_or_default()),
                         )
-                        .child(div().w(px(46.)))
+                        // As wide as the lights, so the title is in the middle where it fits.
+                        .when(!self.frame.narrow(), |el| el.child(div().w(px(46.))))
                     });
                 v_flex()
                     .w_full()
@@ -752,5 +991,47 @@ mod tests {
         assert_eq!(super::initials("Ada Lovelace"), "AL");
         assert_eq!(super::initials("grace"), "G");
         assert_eq!(super::initials("Jean-Luc Picard Third"), "JP");
+    }
+
+    #[test]
+    fn a_page_is_headed_with_its_first_words() {
+        let node = |json: &str| -> trek_core::visualization::MockNode {
+            serde_json::from_str(json).unwrap()
+        };
+        let page = node(
+            r#"{"kind":"column","children":[{"kind":"text","text":"Appearance"},{"kind":"toggle","text":"Dark"}]}"#,
+        );
+        assert_eq!(super::heading(&page), Some("Appearance"));
+        let places = node(r#"{"kind":"nav","children":[{"kind":"text","text":"General"}]}"#);
+        assert_eq!(super::heading(&places), None);
+    }
+
+    #[test]
+    fn buttons_side_by_side_have_one_main_one() {
+        let row = |json: &str| -> Vec<bool> {
+            let nodes: Vec<trek_core::visualization::MockNode> =
+                serde_json::from_str(json).unwrap();
+            super::standing_back(&nodes)
+        };
+        assert_eq!(
+            row(
+                r#"[{"kind":"button","text":"Cancel"},{"kind":"button","text":"Save"},{"kind":"button","text":"Save as"}]"#
+            ),
+            [true, false, true]
+        );
+        assert_eq!(
+            row(
+                r#"[{"kind":"button","text":"Preview"},{"kind":"button","text":"Publish","tone":"accent"}]"#
+            ),
+            [true, false]
+        );
+        // Alone, it's the main one; and a tone that was given stays.
+        assert_eq!(row(r#"[{"kind":"button","text":"Deploy"}]"#), [false]);
+        assert_eq!(
+            row(
+                r#"[{"kind":"button","text":"Delete","tone":"negative"},{"kind":"text","text":"no"}]"#
+            ),
+            [false, false]
+        );
     }
 }

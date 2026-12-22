@@ -206,11 +206,12 @@ pub fn model_name(models: &[ModelInfo], id: &str) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
-/// The agent's default when the thread hasn't picked one: Opus 5.5 for Claude, the first live model otherwise.
+/// The agent's default when the thread hasn't picked one: the newest Opus for Claude (5.6, or 5.5
+/// where the list has no 5.6), the first live model otherwise.
 pub fn default_model(models: &[ModelInfo]) -> Option<&ModelInfo> {
-    models
+    ["claude-opus-5-6", "claude-opus-5-5"]
         .iter()
-        .find(|m| m.id == "claude-opus-5-5")
+        .find_map(|id| models.iter().find(|m| m.id == *id))
         .or_else(|| models.first())
 }
 

@@ -10,10 +10,11 @@ enum ModelNaming {
         return date.count == 8 && date.allSatisfy(\.isNumber)
     }
 
-    /// The agent's model when the thread hasn't picked one: Opus 5.5 for Claude, else the first.
+    /// The agent's model when the thread hasn't picked one: Opus 5.6 for Claude, or 5.5, else the first.
     static func defaultModel(_ agent: AgentOption?) -> ModelOption? {
         guard let agent else { return nil }
-        return agent.models.first { $0.id == "claude-opus-5-5" }
+        return agent.models.first { $0.id == "claude-opus-5-6" }
+            ?? agent.models.first { $0.id == "claude-opus-5-5" }
             ?? agent.models.first { $0.id == agent.defaultModel }
             ?? agent.models.first
     }
