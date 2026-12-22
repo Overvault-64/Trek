@@ -107,7 +107,7 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("switch-preview", "t-release") { tap("switch-preview") }
 
             // Rows around messages.
-            shot("message-edit", "t-release") { first("edit-message") }
+            shot("message-edit", "t-release") { first("edit") }
             shot("message-rewind", "t-release") { first("rewind") }
             shot("turn-retry-model", "t-release") { first("retry") }
             shot("retry-models-menu", "t-release") { said("Retry with another model") }
@@ -117,7 +117,8 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("delete-confirm", "t-worktree") { said("Thread actions"); words("Delete") }
             shot("background-strip", "t-background")
             shot("background-output", "t-background") { tap("background-task") }
-            shot("background-strip-open", "t-inbox") { tap("background-strip") }
+            // One task: the strip as it is (a tap on it would open the task's output).
+            shot("background-strip-open", "t-inbox")
 
             // Sub-agents.
             shot("sub-agents-profile", "t-profile")

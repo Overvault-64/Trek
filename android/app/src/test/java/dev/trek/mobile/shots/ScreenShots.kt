@@ -83,6 +83,14 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("viz", Tab.Threads, thread("t-viz")),
             Triple("changes", Tab.Threads, thread("t-wrap")),
             Triple("failed", Tab.Threads, thread("t-vite")),
+            // The rows around messages: confirming an undo, a queued message's menu, what runs in the background.
+            Triple("turn-confirm", Tab.Threads, thread("t-vite")),
+            Triple("queued-menu", Tab.Threads, thread("t-inbox")),
+            Triple("background", Tab.Threads, thread("t-background")),
+            Triple("background-output", Tab.Threads, thread("t-background")),
+            // A turn that restated what it was asked, and a turn's row at large type.
+            Triple("restate", Tab.Threads, thread("t-parity")),
+            Triple("failed-large", Tab.Threads, thread("t-vite")),
             // The live cards, each held in one state on the `t-card` thread ("card-" and the state).
             Triple("card-pr-creating", Tab.Threads, thread(DemoCards.THREAD)),
             Triple("card-pr-checking", Tab.Threads, thread(DemoCards.THREAD)),
@@ -182,6 +190,9 @@ class ScreenShots(private val name: String, private val mode: String) {
                 // The computer answers with the code in its own time.
                 waitUntil(5_000) { onAllNodesWithTag("allow-code").fetchSemanticsNodes().isNotEmpty() }
             },
+            "turn-confirm" to { onNodeWithTag("undo").performClick() },
+            "queued-menu" to { onAllNodesWithTag("queued-menu")[0].performClick() },
+            "background-output" to { onNodeWithTag("background-task").performClick() },
         )
 
         /** What Settings › Appearance has, for the screens that show it. */
@@ -231,6 +242,7 @@ class ScreenShots(private val name: String, private val mode: String) {
         settings[name]?.forEach { (key, value) -> model.looks.set(key, value) }
         // Dark as the phone is set dark: the logos and backdrops have night versions too.
         if (mode == "dark") RuntimeEnvironment.setQualifiers("+night")
+        if (name.endsWith("-large")) RuntimeEnvironment.setFontScale(1.5f)
         compose.setContent { TrekTheme(model.looks) { TrekRoot(model, startTab = tab, start = start) } }
         // The demo answers after a moment, as a computer would; then the screen asks for its own.
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }

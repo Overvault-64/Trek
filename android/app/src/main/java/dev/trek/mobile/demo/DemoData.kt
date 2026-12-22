@@ -12,6 +12,7 @@ import dev.trek.mobile.proto.ProjectRef
 import dev.trek.mobile.proto.ProjectSummary
 import dev.trek.mobile.proto.Question
 import dev.trek.mobile.proto.QuestionOption
+import dev.trek.mobile.proto.BackgroundTask
 import dev.trek.mobile.proto.Queued
 import dev.trek.mobile.proto.RuleDraft
 import dev.trek.mobile.proto.SecretAsk
@@ -182,6 +183,10 @@ internal class DemoData(val now: Long) {
                     SubAgent(claude, null, "Check the sidebar's empty state copy", "done", now - 300_000, call_id = "toolu-copy"),
                 ),
                 background = listOf("cargo watch -x 'test -p trek-core'"),
+                background_tasks = listOf(
+                    BackgroundTask("bg-watch", "shell", "cargo watch -x 'test -p trek-core'", "test result: ok. 214 passed; 0 failed",
+                        now - 18 * 60_000, readable = true, stoppable = true),
+                ),
                 queued = listOf(
                     Queued("Once the tests pass, write a short note in CHANGELOG.md under Unreleased."),
                     Queued("Leave the release script as it is.", from = "Plan the release"),
@@ -212,6 +217,10 @@ internal class DemoData(val now: Long) {
                 section = "working", branch = "feat/offline", worktree = true, activity = "Editing OfflineBanner.swift", since = 3,
                 ago = 0, add = 64, del = 8).copy(
                 context = ContextUse(88_000, 200_000, 44), cost = plan, background = listOf("xcodebuild -scheme Fieldnotes test"),
+                background_tasks = listOf(
+                    BackgroundTask("bg-xcode", "shell", "xcodebuild -scheme Fieldnotes test", "Test Suite 'OfflineBannerTests' passed",
+                        now - 4 * 60_000, readable = true, stoppable = true),
+                ),
             ),
             t("t-profile", "Profile the transcript renderer", "p-trek", "codex", "gpt-5.6-sol", "working", section = "working",
                 branch = "perf/transcript", worktree = true, activity = "Reading thread_view.rs", since = 12, ago = 1).copy(
@@ -266,6 +275,10 @@ internal class DemoData(val now: Long) {
             t("t-background", "Start the web app and check the proxy", "p-field", "claude-code", "claude-opus-5-5", "idle",
                 section = "inbox", branch = "main", ago = 60, add = 24, del = 2).copy(
                 context = ContextUse(48_000, 200_000, 24), cost = plan, background = listOf(DEV_COMMAND),
+                background_tasks = listOf(
+                    BackgroundTask("bg-dev", "shell", DEV_COMMAND, "GET /api/health 200 in 4ms", now - 61 * 60_000 + 38_000,
+                        readable = true, stoppable = true),
+                ),
             ),
             // What the computer's transcript draws besides plain messages and answers.
             t("t-parity", "Cache the session lookups", "p-trek", "claude-code", "claude-opus-5-5", "idle", section = "inbox",

@@ -918,6 +918,94 @@ class AppModel(
         _notices.trySend(text)
     }
 
+    /**
+     * Undo, retry, rewind or fork, in the app's own scope; a refusal is a notice. `done` gets, once
+     * the computer has done it, the message taken back (for the composer) and, for a fork, the new
+     * thread's key, with the message forked from waiting in its draft.
+     */
+    fun turnAction(
+        key: String, itemId: String, action: String, model: String? = null, restoreFiles: Boolean = true,
+        done: (text: String?, forked: String?) -> Unit = { _, _ -> },
+    ) {
+        val (hostId, threadId) = split(key) ?: return
+        scope.launch {
+            val reply = try {
+                val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+                conn.request(ClientMessage.TurnAction(threadId, itemId, action, model, restoreFiles), timeoutMs = 60_000)
+            } catch (e: RequestFailed) {
+                notice(e.message ?: "The computer didn't take that.")
+                return@launch
+            }
+            val ack = reply as? ServerMessage.Ack
+            withContext(Dispatchers.Main) {
+                if (action == "fork") {
+                    val forked = ack?.threadId?.let { "$hostId:$it" }
+                    if (forked == null) notice("Forked") else ack?.text?.let { keepDraft(forked, it) }
+                    done(null, forked)
+                } else {
+                    done(ack?.text, null)
+                }
+            }
+        }
+    }
+
+    /** What the confirmation before an undo, retry or rewind lists. Throws [RequestFailed] with the computer's words. */
+    suspend fun turnPreview(key: String, itemId: String, action: String): dev.trek.mobile.proto.TurnPreview {
+        val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return ask(hostId, ClientMessage.TurnPreview(threadId, itemId, action)).read()
+    }
+
+    /**
+     * Drop a queued follow-up (`edit` null; its words come back to [taken], for the composer) or
+     * change it. A refusal is a notice.
+     */
+    fun queueAction(key: String, index: Int, q: dev.trek.mobile.proto.Queued, edit: String? = null, taken: (String) -> Unit = {}) {
+        val (hostId, threadId) = split(key) ?: return
+        val message = ClientMessage.QueueAction(threadId, index, q.reset, q.text, if (edit != null) "edit" else "remove", edit)
+        scope.launch {
+            try {
+                val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+                val ack = conn.request(message, timeoutMs = 30_000) as? ServerMessage.Ack
+                withContext(Dispatchers.Main) {
+                    val text = ack?.text
+                    if (text != null) taken(text) else if (edit != null) notice("Changed")
+                }
+            } catch (e: RequestFailed) {
+                notice(e.message ?: "The computer didn't take that.")
+            }
+        }
+    }
+
+    /** Send a queued message now, rather than when its turn comes. */
+    fun queueSend(key: String, index: Int, q: dev.trek.mobile.proto.Queued) =
+        fire(key) { ClientMessage.QueueAction(it, index, false, q.text, "send") }
+
+    /** Stop a background task its agent can stop. */
+    fun stopBackground(key: String, taskId: String) = fire(key) { ClientMessage.StopBackground(it, taskId) }
+
+    /** The end of a background task's output; null when it couldn't be read. */
+    suspend fun backgroundOutput(key: String, taskId: String): dev.trek.mobile.proto.BackgroundOutput? {
+        val (hostId, threadId) = split(key) ?: return null
+        return try {
+            ask(hostId, ClientMessage.BackgroundOutput(threadId, taskId)).read()
+        } catch (e: RequestFailed) {
+            null
+        }
+    }
+
+    /** A request whose answer is only whether it went: a refusal is a notice. */
+    private fun fire(key: String, message: (threadId: String) -> ClientMessage) {
+        val (hostId, threadId) = split(key) ?: return
+        scope.launch {
+            try {
+                val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+                conn.request(message(threadId), timeoutMs = 30_000)
+            } catch (e: RequestFailed) {
+                notice(e.message ?: "The computer didn't take that.")
+            }
+        }
+    }
+
     private fun split(key: String): Pair<String, String>? {
         val i = key.indexOf(':')
         return if (i > 0) key.substring(0, i) to key.substring(i + 1) else null

@@ -7,6 +7,9 @@ import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.proto.AnswerResponse
+import dev.trek.mobile.proto.BackgroundOutput
+import dev.trek.mobile.proto.PreviewFile
+import dev.trek.mobile.proto.TurnPreview
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.AskSwitchPreview
@@ -44,6 +47,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private var made = 0
     private val cards = DemoCardPlay(::append, ::replace) { tid, ms, step -> later(tid, ms, step) }
     private var vizRunning = false
+    private var backgroundReads = 0
     private val uploads = DemoUploads()
     /** Threads already left unanswered once ([DemoSwitches.noAnswer]). */
     private val unanswered = mutableSetOf<String>()
@@ -214,6 +218,30 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             }
             ack(t.id)
         }
+        is ClientMessage.TurnAction -> turnAction(m)
+        is ClientMessage.TurnPreview -> {
+            if (m.action == "fork") throw RequestFailed("A fork asks nothing first.", "bad_request")
+            reads.reply("turn_preview", TurnPreview(m.threadId, m.itemId, files = listOf(
+                PreviewFile("crates/trek-auth/src/session.rs", "revert"),
+                PreviewFile("crates/trek-auth/tests/session_cache.rs", "delete"),
+                PreviewFile("crates/trek-auth/src/cache.rs", "bring_back"),
+            )))
+        }
+        is ClientMessage.QueueAction -> queueAction(m)
+        is ClientMessage.BackgroundOutput -> {
+            backgroundReads++
+            reads.reply("background_output", BackgroundOutput(m.threadId, m.taskId, DemoTexts.backgroundOutput(m.taskId, backgroundReads)))
+        }
+        is ClientMessage.StopBackground -> {
+            update(m.threadId) { t -> t.copy(background_tasks = t.background_tasks?.map { if (it.id == m.taskId) it.copy(stopping = true) else it }) }
+            later(m.threadId, 1_200) {
+                update(m.threadId) { t ->
+                    val left = t.background_tasks.orEmpty().filter { it.id != m.taskId }
+                    t.copy(background_tasks = left.ifEmpty { null }, background = left.map { it.title }.ifEmpty { null })
+                }
+            }
+            ack(m.threadId)
+        }
         else -> git.answer(m) ?: settings.answer(m) ?: integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
     }
 
@@ -249,6 +277,104 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             update(tid) { it.copy(activity = "Reading src/worktrees.rs") }
         }
         later(tid, 2_600) { finish(tid, DemoComposer.ASIDE, 3) }
+    }
+
+    /**
+     * A queued follow-up dropped, changed or sent now, as the computer does it: one that isn't
+     * where the phone saw it any more (sent meanwhile) is refused.
+     */
+    private fun queueAction(m: ClientMessage.QueueAction): ServerMessage {
+        if (m.kind == "read_now") throw RequestFailed("It's been read already.", "conflict")
+        val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+        val queued = t.queued.toMutableList()
+        val places = queued.indices.filter { queued[it].reset == (m.reset && m.kind != "send") }
+        val at = places.getOrNull(m.index)?.takeIf { queued[it].text == m.text }
+            ?: throw RequestFailed("That message isn't queued any more", "conflict")
+        var taken: String? = null
+        when (m.kind) {
+            "edit" -> queued[at] = queued[at].copy(text = m.edit.orEmpty())
+            "send" -> {
+                val q = queued.removeAt(at)
+                append(t.id, data.user(q.text, System.currentTimeMillis()))
+            }
+            else -> queued.removeAt(at).let { if (it.from == null) taken = it.text }
+        }
+        update(t.id) { it.copy(queued = queued) }
+        return ServerMessage.Ack(null, null, taken, JsonObject(emptyMap()))
+    }
+
+    /**
+     * Undo, retry, rewind or fork, as the computer does them: undo, retry and rewind cut the
+     * transcript back (to before the turn's message) and tell subscribers to load it again.
+     */
+    private fun turnAction(m: ClientMessage.TurnAction): ServerMessage {
+        val tid = m.threadId
+        val all = data.items[tid].orEmpty()
+        val i = all.indexOfFirst { it.id == m.itemId }
+        if (i < 0) throw RequestFailed("That message isn't in this thread any more.", "not_found")
+        val t = thread(tid) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
+        if (m.action != "fork" && t.runState == dev.trek.mobile.proto.RunState.WORKING) {
+            throw RequestFailed("Stop the running turn to ${m.action}.", "bad_request")
+        }
+        val message = all[i].takeIf { it.kind == "user" }
+        when (m.action) {
+            "fork" -> {
+                // From a turn: everything up to its end (and what it changed). From a message: what came before it.
+                var end = if (message != null) i else i + 1
+                if (message == null && end < all.size && all[end].kind == "changes") end++
+                val id = "t-fork-${++made}"
+                val now = System.currentTimeMillis()
+                val forked = t.copy(
+                    id = id, title = "Fork of ${t.title}", run_state = "idle", needs = null, needs_thread = null, activity = null,
+                    working_since = null, section = "inbox", pinned = false, unseen = false, updated_at = now, queued = emptyList(),
+                    background = null, background_tasks = null, sub_agents = null,
+                )
+                data.threads.add(0, forked)
+                data.items[id] = all.take(end).filter { !it.isPendingRequest }.toMutableList()
+                deliver(ServerMessage.Thread(forked))
+                return ServerMessage.Ack(null, id, message?.text, JsonObject(emptyMap()))
+            }
+            "rewind" -> {
+                message ?: throw RequestFailed("Rewind from one of your messages.", "bad_request")
+                cut(tid, i)
+                rewound(tid, m.restoreFiles)
+                return ServerMessage.Ack(null, null, message.text, JsonObject(emptyMap()))
+            }
+            else -> {
+                val start = all.subList(0, i + 1).indexOfLast { it.kind == "user" }
+                if (start < 0) throw RequestFailed("This turn didn't start from a message of yours.", "bad_request")
+                val text = all[start].text.orEmpty()
+                cut(tid, start)
+                rewound(tid, m.restoreFiles)
+                if (m.action == "retry") {
+                    m.model?.let { id ->
+                        val label = data.agents.flatMap { it.models }.firstOrNull { it.id == id }?.label
+                        update(tid) { it.copy(model = id, model_label = label ?: it.model_label) }
+                    }
+                    later(tid, 300) {
+                        append(tid, data.user(text, System.currentTimeMillis()))
+                        working(tid, "Thinking")
+                        respond(tid, text)
+                    }
+                    return ack(tid)
+                }
+                return ServerMessage.Ack(null, null, text, JsonObject(emptyMap()))
+            }
+        }
+    }
+
+    /** Drops item `at` and everything after it. */
+    private fun cut(tid: String, at: Int) {
+        data.items[tid]?.let { list -> while (list.size > at) list.removeAt(list.size - 1) }
+        update(tid) { it.copy(run_state = "idle", needs = null, activity = null, working_since = null, updated_at = System.currentTimeMillis()) }
+    }
+
+    private fun rewound(tid: String, restoreFiles: Boolean) {
+        if (restoreFiles) update(tid) { it.copy(additions = it.additions?.let { n -> maxOf(0, n - 12) }, deletions = it.deletions?.let { n -> maxOf(0, n - 3) }) }
+        scope.launch {
+            delay(50)
+            synchronized(lock) { if (started) deliver(ServerMessage.TranscriptReset(tid)) }
+        }
     }
 
     /** One of an agent's own sub-agents was stopped: its row and its parent's at-work card say so. */
@@ -518,6 +644,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         val FEATURES = listOf(
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "card_actions", "uploads", "attachment",
             "diff_viewed", "secret_answer", "server_answer", "connections", "rules", "side_chat", "switch_preview",
+            "queue_send", "turn_preview", "background",
         )
     }
 }

@@ -138,3 +138,32 @@ data class SubAgentView(
     /** Still at work, and the computer still has it: worth asking again. */
     val keepsChanging: Boolean get() = (link.state == "running" || link.state == "needs_you") && !gone
 }
+
+/** The reply to `turn_preview`: what confirming an undo, retry or rewind would take back. */
+@Serializable
+data class TurnPreview(
+    val thread_id: String? = null,
+    val item_id: String? = null,
+    /** The agent can't take its own session back: it carries on in a new one, with a recap. */
+    val recap: Boolean = false,
+    /** What "Also restore files" would do, file by file; null when there's no checkpoint (`unavailable` says why). */
+    val files: List<PreviewFile>? = null,
+    val unavailable: String? = null,
+)
+
+@Serializable
+data class PreviewFile(val path: String = "", val change: String = "") {
+    /** What restoring does to it, as the computer's confirmation says it. */
+    val verb: String
+        get() = when (change) {
+            "revert" -> "revert"
+            "delete" -> "delete"
+            "bring_back" -> "bring back"
+            "kept" -> "left as is (newer)"
+            else -> "left as is"
+        }
+}
+
+/** The reply to `background_output`: the end of a task's output, or none when it can't be read yet. */
+@Serializable
+data class BackgroundOutput(val thread_id: String? = null, val task_id: String? = null, val output: String? = null)
