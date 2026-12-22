@@ -815,6 +815,50 @@ fn sending_from_the_chat_scrolls_it_to_the_end() {
     });
 }
 
+#[test]
+fn sending_from_the_chat_during_a_turn_keeps_the_place() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.editor_chat(cx);
+        trek.update(cx, |ws, cx| ws.set_mode(Mode::Editor, cx));
+        trek.update(cx, |ws, cx| ws.ide_open_thread(&id, cx));
+        let text =
+            "Startup parses the flags, loads the settings, then opens the window. ".repeat(20);
+        for n in 0..6 {
+            let events = vec![
+                AgentEvent::TextDone(format!("Answer {n}. {text}")),
+                AgentEvent::TurnComplete { error: None },
+            ];
+            trek.update(cx, |ws, cx| ws.apply_events(&id, events, cx));
+        }
+        // A turn under way: it waits.
+        ai_send(&trek, cx, "mock:wait 600s", "enter");
+        let tid = id.clone();
+        trek.wait(cx, "the turn to run", move |ws| ws.turn_running(&tid))
+            .await;
+        trek.render(cx);
+        let panel = trek.bounds(cx, "ai-transcript").expect("the chat");
+        let wheel = gpui_kit::ScrollWheelEvent {
+            position: panel.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(9000.),
+            )),
+            ..Default::default()
+        };
+        trek.window(cx, |window, cx| {
+            _ = window.dispatch_event(gpui_kit::InputEvent::to_platform_input(wheel), cx)
+        });
+        trek.render(cx);
+        let first = trek.bounds(cx, ("ai-answer", 0)).expect("the first answer");
+        assert!(first.top() >= panel.top(), "scrolled to the top");
+        ai_send(&trek, cx, "and then?", "enter");
+        trek.render(cx);
+        let still = trek.bounds(cx, ("ai-answer", 0)).expect("still on screen");
+        assert_eq!(still.top(), first.top(), "the place is kept");
+    });
+}
+
 /// The user's messages in `id`, as sent.
 fn sent(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<String> {
     trek.items(cx, id)

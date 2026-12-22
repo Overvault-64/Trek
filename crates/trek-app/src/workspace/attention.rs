@@ -361,11 +361,26 @@ impl Workspace {
         Ok(list[at].clone())
     }
 
-    /// The user sent a prompt from `scope`'s composer: its transcript goes to its end, and the key
-    /// back to it goes there. A side chat answers beside its thread, which is what's on screen
-    /// anyway.
-    pub fn note_prompt_sent(&mut self, scope: &Scope, cx: &mut gpui_kit::Context<Self>) {
-        cx.emit(super::WorkspaceEvent::PromptSent(scope.clone()));
+    /// A turn is under way on the thread `scope` shows. Ask before sending: sending starts one.
+    pub fn turn_running_in(&self, scope: &Scope) -> bool {
+        self.thread_id_in(scope)
+            .is_some_and(|id| self.turn_running(id))
+    }
+
+    /// The user sent a prompt from `scope`'s composer: the key back to it goes there, and its
+    /// transcript goes to its end, unless `was_running`: the message joined a turn under way (or
+    /// waits in the queue), and the reader stays where they are, perhaps commenting on something
+    /// above. A reader already at the end keeps following either way. A side chat answers beside
+    /// its thread, which is what's on screen anyway.
+    pub fn note_prompt_sent(
+        &mut self,
+        scope: &Scope,
+        was_running: bool,
+        cx: &mut gpui_kit::Context<Self>,
+    ) {
+        if !was_running {
+            cx.emit(super::WorkspaceEvent::PromptSent(scope.clone()));
+        }
         if matches!(scope, Scope::Side) {
             return;
         }
