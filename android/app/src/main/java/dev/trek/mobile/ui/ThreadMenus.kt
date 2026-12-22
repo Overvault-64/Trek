@@ -2,6 +2,7 @@ package dev.trek.mobile.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -54,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.Clock
@@ -108,7 +111,7 @@ fun rowSwipes(row: HostThread, actions: ThreadActions, onSnooze: () -> Unit): Pa
     val trailing = when {
         !actions.serves(row, Feature.SNOOZE) -> null
         t.sectionKind == Section.SNOOZED -> SwipeAction("Wake", R.drawable.lucide_sun, teal()) { actions.wake(row) }
-        else -> SwipeAction("Snooze", R.drawable.lucide_moon, indigo(), onSnooze)
+        else -> SwipeAction("Snooze", R.drawable.moon_zzz, indigo(), onSnooze)
     }
     return leading to trailing
 }
@@ -118,7 +121,7 @@ private enum class Side { LEADING, TRAILING }
 /**
  * A row that slides under the finger to uncover its action, as a list's rows do on the iPhone: let
  * go part way and the button stays out to tap; carry on across and it's done. One row at a time
- * (`open`, by key). A screen reader gets the same actions from its menu.
+ * (`open`, by key). A screen reader gets the same actions by name ([swipesByName]).
  */
 @Composable
 fun SwipeRow(key: String, open: MutableState<String?>, leading: SwipeAction?, trailing: SwipeAction?, content: @Composable () -> Unit) {
@@ -137,8 +140,11 @@ fun SwipeRow(key: String, open: MutableState<String?>, leading: SwipeAction?, tr
     }
     // Another row opened, or the list scrolled: this one closes.
     LaunchedEffect(open.value) { if (open.value != key && offset.value != 0f) settle(0f) }
+    // Where the finger has it, added up here: the drawn offset follows a moment later.
+    val finger = remember(key) { floatArrayOf(0f) }
     val drag = rememberDraggableState { d ->
-        val to = (offset.value + d).coerceIn(if (trailing != null) -width.toFloat() else 0f, if (leading != null) width.toFloat() else 0f)
+        val to = (finger[0] + d).coerceIn(if (trailing != null) -width.toFloat() else 0f, if (leading != null) width.toFloat() else 0f)
+        finger[0] = to
         // Past here, letting go does it: felt once each way.
         val now = abs(to) > width * FULL
         if (now != armed) {
@@ -147,15 +153,17 @@ fun SwipeRow(key: String, open: MutableState<String?>, leading: SwipeAction?, tr
         }
         scope.launch { offset.snapTo(to) }
     }
-    val named = listOfNotNull(leading, trailing).map { a -> CustomAccessibilityAction(a.label) { a.run(); true } }
     Box(
         Modifier.fillMaxWidth().onSizeChanged { width = it.width.coerceAtLeast(1) }
-            .semantics { if (named.isNotEmpty()) customActions = named }
             .draggable(
                 drag, Orientation.Horizontal, enabled = leading != null || trailing != null,
-                onDragStarted = { open.value = key },
+                reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl,
+                onDragStarted = {
+                    finger[0] = offset.value
+                    open.value = key
+                },
                 onDragStopped = { speed ->
-                    val x = offset.value
+                    val x = finger[0]
                     val action = if (x > 0) leading else trailing
                     armed = false
                     when {
@@ -177,6 +185,12 @@ fun SwipeRow(key: String, open: MutableState<String?>, leading: SwipeAction?, tr
     }
 }
 
+/** The swipes, by name, for a screen reader: on the row itself, which is what it lands on. */
+fun Modifier.swipesByName(leading: SwipeAction?, trailing: SwipeAction?): Modifier {
+    val named = listOfNotNull(leading, trailing).map { a -> CustomAccessibilityAction(a.label) { a.run(); true } }
+    return if (named.isEmpty()) this else semantics { customActions = named }
+}
+
 /** How far across a row the finger goes for the action to run by itself. */
 private const val FULL = 0.55f
 
@@ -196,16 +210,14 @@ private fun androidx.compose.foundation.layout.BoxScope.Uncovered(a: SwipeAction
 
 /** A row of a menu: its words, then its symbol, red for what stops or deletes. */
 @Composable
-internal fun MenuRow(text: String, icon: Int? = null, danger: Boolean = false, checked: Boolean = false, onClick: () -> Unit) {
+internal fun MenuRow(text: String, icon: Int? = null, danger: Boolean = false, onClick: () -> Unit) {
     val c = Trek.colors
     val ink = if (danger) c.failed else c.text
     DropdownMenuItem(
         text = { Text(text, style = TrekType.body, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = {
             if (icon != null) Icon(painterResource(icon), null, tint = ink, modifier = Modifier.size(19.dp))
-            else if (checked) Icon(painterResource(R.drawable.lucide_check), "Chosen", tint = ink, modifier = Modifier.size(19.dp))
         },
-        trailingIcon = if (icon != null && checked) ({ Icon(painterResource(R.drawable.lucide_check), "Chosen", tint = ink, modifier = Modifier.size(17.dp)) }) else null,
         onClick = onClick,
     )
 }
@@ -213,7 +225,7 @@ internal fun MenuRow(text: String, icon: Int? = null, danger: Boolean = false, c
 /** Trek's menus: a raised card with round corners. */
 @Composable
 internal fun TrekMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    DropdownMenu(open, onDismiss, shape = RoundedCornerShape(18.dp), containerColor = Trek.colors.raised, content = content)
+    DropdownMenu(open, onDismiss, shape = RoundedCornerShape(18.dp), containerColor = Trek.colors.raised, border = BorderStroke(0.75.dp, Trek.colors.border), content = content)
 }
 
 /** A thread's long-press menu: what its computer serves of Trek's own thread menu. */
@@ -224,7 +236,9 @@ fun RowMenu(
 ) {
     val t = row.thread
     val clipboard = LocalClipboardManager.current
-    var snoozing by remember(open) { mutableStateOf(false) }
+    var snoozing by remember { mutableStateOf(false) }
+    // Back to the first page as it opens, not as it closes: it would show for the fade out.
+    LaunchedEffect(open) { if (open) snoozing = false }
     fun pick(run: () -> Unit) {
         onDismiss()
         run()
@@ -247,7 +261,7 @@ fun RowMenu(
         if (t.runState == RunState.WORKING) MenuRow("Stop", R.drawable.lucide_square_fill, danger = true) { pick { actions.stop(row) } }
         if (t.sectionKind == Section.SETTLED) MenuRow("Back to the inbox", R.drawable.lucide_inbox) { pick { actions.unsettle(row) } }
         else if (t.sectionKind != Section.PINNED) MenuRow("Settle", R.drawable.lucide_circle_check) { pick { actions.settle(row) } }
-        if (actions.serves(row, Feature.SNOOZE)) MenuRow(if (snoozed) "Snoozed" else "Snooze", R.drawable.lucide_moon) { snoozing = true }
+        if (actions.serves(row, Feature.SNOOZE)) MenuRow(if (snoozed) "Snoozed" else "Snooze", R.drawable.moon_zzz) { snoozing = true }
         if (t.unseen) MenuRow("Mark read", R.drawable.lucide_circle_check) { pick { actions.markRead(row) } }
         else if (actions.serves(row, Feature.MARK_UNREAD)) MenuRow("Mark unread", R.drawable.lucide_circle) { pick { actions.markUnread(row) } }
         if (actions.serves(row, Feature.REGENERATE_TITLE)) MenuRow("Regenerate title", R.drawable.lucide_sparkles) { pick { actions.regenerateTitle(row) } }

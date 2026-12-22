@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -39,6 +40,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +64,7 @@ import dev.trek.mobile.ui.theme.JetBrainsMono
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekColors
 import dev.trek.mobile.ui.theme.TrekType
+import kotlin.math.ceil
 import kotlinx.coroutines.delay
 
 /** One line a row, whatever it says (Settings › Appearance). */
@@ -97,7 +100,7 @@ internal fun StateColumn(state: RowState, modifier: Modifier = Modifier) {
             RowState.Mark.DOT -> Box(Modifier.size(8.dp).clip(CircleShape).background(mark))
             RowState.Mark.RING -> Box(Modifier.size(8.dp).border(2.dp, mark, CircleShape))
             RowState.Mark.PIN -> Icon(painterResource(R.drawable.lucide_pin_fill), null, Modifier.size(11.dp), tint = c.muted.copy(alpha = 0.8f))
-            RowState.Mark.SNOOZED -> Icon(painterResource(R.drawable.lucide_moon), null, Modifier.size(12.dp), tint = c.muted)
+            RowState.Mark.SNOOZED -> Icon(painterResource(R.drawable.moon_zzz), null, Modifier.size(12.dp), tint = c.muted)
             RowState.Mark.NONE -> Spacer(Modifier.size(8.dp))
         }
     }
@@ -261,6 +264,8 @@ private fun Standing(t: ThreadSummary, state: RowState, showsProject: Boolean, m
     val c = Trek.colors
     val reason = RowWords.reason(t)
     val where = listOfNotNull(if (showsProject) t.project?.name else null, machine?.let(MachineNames::short)).joinToString(" · ")
+    // How far the words of why reach once they're cut short: less than the room they were given.
+    val cut = remember { arrayOfNulls<TextLayoutResult>(1) }
     Layout(
         modifier = modifier.fillMaxWidth(),
         content = {
@@ -277,7 +282,7 @@ private fun Standing(t: ThreadSummary, state: RowState, showsProject: Boolean, m
                     }
                 },
                 style = TrekType.subheadline, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clipToBounds().testTag("reason-${t.id}"),
+                modifier = Modifier.clipToBounds().testTag("reason-${t.id}"), onTextLayout = { cut[0] = it },
             )
             Text(
                 if (where.isEmpty()) "" else " · $where", style = TrekType.subheadline, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -290,9 +295,10 @@ private fun Standing(t: ThreadSummary, state: RowState, showsProject: Boolean, m
         val height = placed.maxOf { it.height }
         layout(constraints.maxWidth, height) {
             var x = 0
-            for (part in placed) {
+            placed.forEachIndexed { i, part ->
                 part.placeRelative(x, (height - part.height) / 2)
-                x += part.width
+                val words = cut[0]?.takeIf { i == 1 && it.lineCount > 0 && it.isLineEllipsized(0) }
+                x += if (words != null) minOf(part.width, ceil(words.getLineRight(0) - words.getLineLeft(0)).toInt()) else part.width
             }
         }
     }

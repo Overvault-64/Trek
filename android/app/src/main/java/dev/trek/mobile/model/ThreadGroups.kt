@@ -115,7 +115,6 @@ data class ThreadSections(
             val by = listed(threads).groupBy { it.thread.sectionKind }
             fun kind(s: Section) = by[s].orEmpty()
             val inbox = kind(Section.INBOX)
-            val open = inbox + kind(Section.WORKING)
             val settled = kind(Section.SETTLED)
             val newest = compareByDescending<HostThread> { it.thread.updated_at }
             return ThreadSections(
@@ -123,7 +122,7 @@ data class ThreadSections(
                 needsYou = inbox.filter { it.thread.waitsOnYou }.sortedWith(newest),
                 working = (kind(Section.WORKING) + inbox.filter { it.thread.atWork }).filter { !it.thread.waitsOnYou }
                     .sortedByDescending { it.thread.working_since ?: it.thread.updated_at },
-                inBackground = (open + settled).filter { it.thread.onlyRunsInBackground }
+                inBackground = (inbox + settled).filter { it.thread.onlyRunsInBackground }
                     .sortedByDescending { r -> r.thread.backgroundWork.mapNotNull { it.since }.maxOrNull() ?: r.thread.updated_at },
                 snoozed = kind(Section.SNOOZED).sortedBy { it.thread.snoozed_until ?: Long.MAX_VALUE },
                 recent = (inbox.filter { !it.thread.waitsOnYou && !it.thread.atWork } + settled)

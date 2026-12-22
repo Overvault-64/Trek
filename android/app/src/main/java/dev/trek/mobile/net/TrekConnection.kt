@@ -1,5 +1,6 @@
 package dev.trek.mobile.net
 
+import dev.trek.mobile.model.MachineNames
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.HostInfo
 import dev.trek.mobile.proto.ServerMessage
@@ -250,7 +251,9 @@ class TrekConnection(
         kotlinx.coroutines.withContext(serial) { waiting.remove(id) }
         return when (got) {
             null -> throw RequestFailed("${name()} didn't answer. Check that it went through before trying again.", RequestFailed.UNSURE)
-            is ServerMessage.Error -> throw RequestFailed(got.message.ifEmpty { "${name()} refused that (${got.code})." }, got.code)
+            is ServerMessage.Error -> throw RequestFailed(
+                MachineNames.naming(name(), got.message).ifEmpty { "${name()} refused that (${got.code})." }, got.code,
+            )
             else -> got
         }
     }

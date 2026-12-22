@@ -71,6 +71,8 @@ data class HostUi(
 ) {
     val kind: MachineKind get() = MachineKind.of(platform)
     val connected: Boolean get() = state is ConnectionState.Connected
+    /** It should be there and isn't. The demo coming up is neither. */
+    val isAway: Boolean get() = !connected && state != ConnectionState.Stopped && !(hostId == DemoHost.ID && state is ConnectionState.Searching)
     /** It answers, but its owner hasn't let this phone in yet. */
     val notLetIn: Boolean get() = state is ConnectionState.Refused
     val encrypted: Boolean get() = transport.isEncrypted
@@ -620,7 +622,10 @@ class AppModel(
         scope.launch {
             val reply = runCatching { conn.request(HomeMessage.MachineInfo, 20_000) }.getOrNull() as? ServerMessage.Reply ?: return@launch
             val platform = runCatching { reply.read<MachineInfoReply>().platform }.getOrNull()?.ifEmpty { null } ?: return@launch
-            if (connections[hostId] === conn) setHost(hostId) { it.copy(platform = platform) }
+            if (connections[hostId] !== conn) return@launch
+            setHost(hostId) { it.copy(platform = platform) }
+            // Kept with the pairing: its mark holds while it's away.
+            if (store.all().any { it.hostId == hostId && it.platform != platform }) store.update(hostId) { it.copy(platform = platform) }
         }
     }
 
@@ -830,7 +835,7 @@ class AppModel(
         }
     }
 
-    private fun Pairing.toUi(state: ConnectionState) = HostUi(hostId, name, state, transport, address)
+    private fun Pairing.toUi(state: ConnectionState) = HostUi(hostId, name, state, transport, address, platform = platform)
 
     companion object {
         /** The new-thread screen's draft, beside the threads' own. */

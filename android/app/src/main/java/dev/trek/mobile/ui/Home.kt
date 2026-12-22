@@ -41,6 +41,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -66,8 +67,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -141,7 +140,6 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     var refreshing by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
     val under by remember { derivedStateOf { list.canScrollBackward } }
     val smallTitle by remember {
         derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > with(density) { 36.dp.toPx() } }
@@ -154,6 +152,9 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     }
     val sections = remember(shown) { ThreadSections.of(shown) }
     val hosts = remember(ui.hosts) { ui.hosts.associateBy { it.hostId } }
+
+    // A row left open that isn't in the list any more would swallow the next tap.
+    LaunchedEffect(shown, folded, grouping, settledOpen, showingAll) { swiped.value = null }
 
     fun toggle(name: String, on: List<String>, set: (List<String>) -> Unit) = set(if (name in on) on - name else on + name)
     fun fold(key: String) = toggle(key, folded) { folded = it }
@@ -171,11 +172,8 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
                     row, showsProject = showsProject, machine = host?.name, kind = host?.kind ?: MachineKind.UNKNOWN,
                     modifier = Modifier.combinedClickable(
                         onLongClickLabel = "Thread actions",
-                        onLongClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            menu = row.key
-                        },
-                    ) { if (swiped.value != null) swiped.value = null else onOpen(row.key) },
+                        onLongClick = { menu = row.key },
+                    ) { if (swiped.value != null) swiped.value = null else onOpen(row.key) }.swipesByName(leading, trailing),
                 )
             }
             RowMenu(
@@ -188,14 +186,14 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     fun LazyListScope.section(title: String, rows: List<HostThread>) {
         if (rows.isEmpty()) return
         val shut = title in folded
-        stickyHeader(key = "section:$title") { SectionHeader(title, rows.size, shut) { fold(title) } }
+        item(key = "section:$title") { SectionHeader(title, rows.size, shut) { fold(title) } }
         if (!shut) items(rows, key = { it.key }) { Row(it, showsProject = true) }
     }
 
     fun LazyListScope.project(g: ProjectGroup) {
         val key = "project:${g.id}"
         val shut = key in folded
-        stickyHeader(key = key) { ProjectHeader(g, shut) { fold(key) } }
+        item(key = key) { ProjectHeader(g, shut) { fold(key) } }
         if (shut) return
         val everything = key in showingAll
         items(if (everything) g.rows else g.rows.take(QUIET_SHOWN), key = { it.key }) { Row(it, showsProject = false) }
@@ -205,7 +203,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     fun LazyListScope.settled(groups: List<ProjectGroup>) {
         val total = groups.sumOf { it.count }
         if (total == 0) return
-        stickyHeader(key = "section:Settled") { SectionHeader("Settled", total, !settledOpen) { settledOpen = !settledOpen } }
+        item(key = "section:Settled") { SectionHeader("Settled", total, !settledOpen) { settledOpen = !settledOpen } }
         if (settledOpen) for (g in groups) {
             val key = "settled:${g.id}"
             val everything = key in showingAll
@@ -249,7 +247,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
                 if (ui.hosts.size > 1) item(key = "machines") {
                     MachineChips(ui.hosts, machine, Modifier.padding(horizontal = 16.dp)) { pickedMachine = it }
                 }
-                items(ui.hosts.filter { !it.connected && it.state != ConnectionState.Stopped }, key = { "host:" + it.hostId }) { h ->
+                items(ui.hosts.filter { it.isAway }, key = { "host:" + it.hostId }) { h ->
                     Box(Modifier.animateItem().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
                         val state = h.state
                         if (state is ConnectionState.IdentityChanged) IdentityChangedCard(h.name, state, onPairAgain)
@@ -369,7 +367,7 @@ private fun RollingCount(count: Int, color: androidx.compose.ui.graphics.Color, 
 private fun NeedsHeader(count: Int) {
     val c = Trek.colors
     Row(
-        Modifier.needsWash(Wash.TOP).fillMaxWidth().padding(start = 20.dp, end = 18.dp, top = 16.dp, bottom = 2.dp).testTag("section-Needs you")
+        Modifier.needsWash(Wash.TOP).fillMaxWidth().padding(start = 20.dp, end = 18.dp, top = 14.dp, bottom = 5.dp).testTag("section-Needs you")
             .semantics(mergeDescendants = true) { heading(); contentDescription = "Needs you, $count" },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -395,17 +393,17 @@ private fun Chevron(folded: Boolean) {
     val turn by animateFloatAsState(if (folded) -90f else 0f, label = "fold")
     Icon(
         painterResource(R.drawable.lucide_chevron_down), null, tint = Trek.colors.muted.copy(alpha = 0.8f),
-        modifier = Modifier.size(14.dp).graphicsLayer { rotationZ = turn },
+        modifier = Modifier.size(19.dp).graphicsLayer { rotationZ = turn },
     )
 }
 
-/** A section's title, how many it holds, and its fold chevron. It stands on the list's own ground while it's held at the top. */
+/** A section's title, how many it holds, and its fold chevron. */
 @Composable
 private fun SectionHeader(title: String, count: Int, folded: Boolean, onFold: () -> Unit) {
     val c = Trek.colors
     Row(
-        Modifier.fillMaxWidth().background(c.window).clickable(onClickLabel = if (folded) "Shows them" else "Folds them away", onClick = onFold)
-            .padding(start = 24.dp, end = 22.dp, top = 18.dp, bottom = 6.dp)
+        Modifier.fillMaxWidth().clickable(onClickLabel = if (folded) "Shows them" else "Folds them away", onClick = onFold)
+            .padding(start = 20.dp, end = 17.dp, top = 26.dp, bottom = 10.dp)
             .semantics(mergeDescendants = true) { heading(); contentDescription = "$title, $count" }
             .testTag("section-$title"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -422,7 +420,7 @@ private fun SectionHeader(title: String, count: Int, folded: Boolean, onFold: ()
 private fun ProjectsLabel(count: Int) {
     val c = Trek.colors
     Row(
-        Modifier.fillMaxWidth().padding(start = 24.dp, end = 22.dp, top = 18.dp).semantics(mergeDescendants = true) { heading() }.testTag("section-Projects"),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 18.dp, top = 26.dp, bottom = 10.dp).semantics(mergeDescendants = true) { heading() }.testTag("section-Projects"),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Text("Projects", style = TrekType.inter(15f, FontWeight.SemiBold), color = c.muted)
@@ -436,9 +434,9 @@ private fun ProjectHeader(g: ProjectGroup, folded: Boolean, onFold: () -> Unit) 
     val c = Trek.colors
     val small = TrekType.inter(13f, FontWeight.Medium).copy(fontFeatureSettings = TrekType.tabular)
     Row(
-        Modifier.fillMaxWidth().background(c.window)
+        Modifier.fillMaxWidth()
             .clickable(onClickLabel = if (folded) "Shows its threads" else "Folds its threads away", onClick = onFold)
-            .padding(start = 24.dp, end = 22.dp, top = 16.dp, bottom = 6.dp)
+            .padding(start = 20.dp, end = 17.dp, top = 25.dp, bottom = 11.dp)
             .semantics(mergeDescendants = true) { heading() }.testTag("project-${g.name}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -601,32 +599,40 @@ private fun ListMenu(
             if (filtering) "Group and filter, filtered" else "Group and filter", { open = true }, Modifier.testTag("list-menu"),
         )
         TrekMenu(open, { open = false }) {
-            MenuTitle("Group by")
             for (g in ThreadGrouping.entries) {
-                MenuRow(g.label, if (g == ThreadGrouping.PROJECT) R.drawable.lucide_folder else R.drawable.lucide_circle_dot, checked = g == grouping) { pick { onGrouping(g) } }
+                CheckRow(g.label, g == grouping, if (g == ThreadGrouping.PROJECT) R.drawable.lucide_folder else R.drawable.two_circles) { pick { onGrouping(g) } }
             }
             HorizontalDivider(color = c.border)
             if (ui.hosts.size > 1) {
-                MenuTitle("Machine")
-                MenuRow("All machines", checked = machine == null) { pick { onMachine(null) } }
-                for (h in ui.hosts) MenuRow(h.name, checked = machine == h.hostId) { pick { onMachine(h.hostId) } }
+                CheckRow("All machines", machine == null) { pick { onMachine(null) } }
+                for (h in ui.hosts) CheckRow(h.name, machine == h.hostId) { pick { onMachine(h.hostId) } }
                 HorizontalDivider(color = c.border)
             }
-            MenuTitle("Project")
-            MenuRow("All projects", checked = project == null) { pick { onProject(null) } }
+            CheckRow("All projects", project == null) { pick { onProject(null) } }
             for (h in ui.hosts) for (p in ui.projects[h.hostId].orEmpty()) {
                 val id = "${h.hostId}:${p.id}"
-                MenuRow(if (ui.hosts.size > 1) "${p.name} · ${h.name}" else p.name, checked = project == id) { pick { onProject(id) } }
+                CheckRow(if (ui.hosts.size > 1) "${p.name} · ${h.name}" else p.name, project == id) { pick { onProject(id) } }
             }
             HorizontalDivider(color = c.border)
-            MenuRow("Mark all read", R.drawable.lucide_circle_check) { pick(onAllRead) }
-            MenuRow("New thread", R.drawable.lucide_plus) { pick(onNewThread) }
+            CheckRow("Mark all read", null, R.drawable.lucide_circle_check) { pick(onAllRead) }
+            CheckRow("New thread", null, R.drawable.lucide_plus) { pick(onNewThread) }
         }
     }
 }
 
+/** A row of the list's menu: a tick's place, a symbol if it has one, its words. [on] null: it isn't a choice. */
 @Composable
-private fun MenuTitle(text: String) = Text(
-    text, style = TrekType.footnote, color = Trek.colors.muted,
-    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp).semantics { heading() },
-)
+private fun CheckRow(text: String, on: Boolean?, icon: Int? = null, onClick: () -> Unit) {
+    val c = Trek.colors
+    DropdownMenuItem(
+        text = { Text(text, style = TrekType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(17.dp)) { if (on == true) Icon(painterResource(R.drawable.lucide_check), null, tint = c.text) }
+                if (icon != null) Icon(painterResource(icon), null, tint = c.text, modifier = Modifier.size(20.dp))
+            }
+        },
+        onClick = onClick,
+        modifier = if (on != null) Modifier.semantics { selected = on } else Modifier,
+    )
+}

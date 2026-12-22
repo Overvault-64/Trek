@@ -210,10 +210,14 @@ fun Backdrop(height: Dp, modifier: Modifier = Modifier) {
 fun BoxScope.BottomFade(height: Dp) {
     val c = Trek.colors
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    Box(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(nav + height + 32.dp)
-            .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.35f to c.window.copy(alpha = 0.75f), 0.6f to c.window, 1f to c.window)),
-    )
+    // As on the iPhone: 32 of fade, most of the way to solid by its middle, ending 10 above the bars.
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        Box(
+            Modifier.fillMaxWidth().height(32.dp)
+                .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.55f to c.window.copy(alpha = 0.75f), 1f to c.window)),
+        )
+        Box(Modifier.fillMaxWidth().height(nav + height + 10.dp).background(c.window))
+    }
 }
 
 enum class Tab(val label: String, val icon: Int) {
@@ -317,7 +321,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
         if (waiting.isNotEmpty()) Box {
             Row(
                 Modifier.fillMaxHeight().clip(CircleShape)
-                    .clickable(role = Role.Button) {
+                    .clickable(role = Role.Button, onClickLabel = if (waiting.size == 1) "Opens it" else "Lists them") {
                         if (waiting.size == 1) onOpen(waiting.first().key) else choosing = true
                     }
                     .semantics(mergeDescendants = true) { contentDescription = "${waiting.size} waiting on you" }
@@ -325,7 +329,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
                     .testTag("waiting"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Icon(painterResource(R.drawable.lucide_hand_fill), null, tint = c.emberInk, modifier = Modifier.size(16.dp))
+                Icon(painterResource(R.drawable.hand_raised), null, tint = c.emberInk, modifier = Modifier.size(16.dp))
                 Text("${waiting.size}", style = TrekType.inter(13f, FontWeight.SemiBold), color = c.emberInk, modifier = Modifier.clearAndSetSemantics {})
             }
             DropdownMenu(choosing, onDismissRequest = { choosing = false }, containerColor = c.raised) {
@@ -371,7 +375,7 @@ data class Away(val words: String, val notLetIn: Boolean)
 
 /** "Can't reach MacBook Pro", "Not let in yet" by one that answers, or how many are offline. */
 fun awayWords(hosts: List<HostUi>): Away? {
-    val away = hosts.filter { !it.connected && it.state != ConnectionState.Stopped }
+    val away = hosts.filter { it.isAway }
     val one = away.singleOrNull()
     return when {
         away.isEmpty() -> null

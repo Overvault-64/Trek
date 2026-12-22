@@ -1,6 +1,7 @@
 package dev.trek.mobile.demo
 
 import dev.trek.mobile.model.Clock
+import dev.trek.mobile.proto.BackgroundTask
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.ChangedFile
@@ -179,6 +180,14 @@ internal class DemoData(val now: Long) {
                 ),
                 busy_in_background = true,
             ),
+            // Done with its turn an hour ago; the dev server it started still runs.
+            t("t-background", "Start the web app and check the proxy", "p-field", "claude-code", "claude-opus-5-5", "idle", section = "inbox",
+                branch = "main", ago = 60, add = 24, del = 2).copy(
+                background = listOf(DEV_COMMAND),
+                background_tasks = listOf(
+                    BackgroundTask("bg-dev", "shell", DEV_COMMAND, "GET /api/health 200 in 4ms", now - 61 * m + 38_000, readable = true, stoppable = true),
+                ),
+            ),
             t("t-worktree", "Explain the worktree cleanup job", "p-api", "codex", "gpt-6-astra", "idle", section = "inbox",
                 branch = "main", ago = 60 * 3),
             t("t-tokio", "Bump tokio and fix deprecations", "p-trek", "opencode", "kimi-k3", "idle", section = "settled",
@@ -294,6 +303,13 @@ internal class DemoData(val now: Long) {
         add(id, tool("read", "Read", "crates/trek-app/benches/transcript_scroll.rs"))
         add(id, Item("rr-bench", kind = "approval", request_id = "r-bench", title = "Run command",
             detail = "cargo bench -p trek-app --bench transcript_scroll", state = "pending"))
+        id = "t-background"
+        add(id, user("Start the web app with the API proxy on and check /api/health answers through it.", now - 61 * m))
+        add(id, tool("edit", "Edit", "web/vite.config.ts", added = 24, removed = 2))
+        add(id, tool("command", "Run", DEV_COMMAND, out = "Command running in background with ID: bash_1. Output is being written to: /tmp/bash_1.log"))
+        add(id, tool("command", "Run", "curl -s localhost:5173/api/health", out = "{\"ok\":true}"))
+        add(id, assistant("The dev server is up on http://localhost:5173 with the proxy on: `/api/health` answers `{\"ok\":true}` through it. It keeps running in the background while you try the app."))
+        add(id, turnEnd(52))
         id = "t-docs"
         add(id, user("Add a dark theme to the docs site that follows the system setting.", now - 1 * m))
         add(id, tool("edit", "Edit", "docs/.vitepress/theme/style.css", added = 31, removed = 14))
@@ -359,6 +375,9 @@ internal class DemoData(val now: Long) {
     }
 
     companion object {
+        /** The command `t-background` left running: a dev server, started from its folder. */
+        private const val DEV_COMMAND = "cd \"/Users/sam/Developer/Fieldnotes/web\" && npm run dev -- --port 5173"
+
         fun monogram(name: String): String {
             val words = name.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
             return when (words.size) {

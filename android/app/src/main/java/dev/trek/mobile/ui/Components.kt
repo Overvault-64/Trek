@@ -1,5 +1,7 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -142,14 +144,19 @@ fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 
 /** A round glass button for a bar: back, a menu, an action. 44dp, the icon in the ink. */
 @Composable
-fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null) {
+fun GlassCircle(icon: Int, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null) =
+    GlassCircle(label, onClick, modifier) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.size(22.dp)) }
+
+/** The same, around a mark of its own. */
+@Composable
+fun GlassCircle(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, mark: @Composable () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(
         modifier.size(44.dp).pressable(source, small = true).glass()
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(icon), null, tint = tint ?: Trek.colors.text, modifier = Modifier.size(22.dp)) }
+    ) { mark() }
 }
 
 /** A grouped card, as Settings draws its sections. */
@@ -256,7 +263,7 @@ fun StatusDot(kind: StatusKind, modifier: Modifier = Modifier) {
         StatusKind.Background -> Box(m.clip(CircleShape).background(c.working))
         StatusKind.Paused -> Box(m.clip(CircleShape).background(c.text))
         StatusKind.Pinned -> Icon(painterResource(R.drawable.lucide_pin_fill), kind.label, modifier.size(11.dp), tint = c.muted.copy(alpha = 0.8f))
-        StatusKind.Snoozed -> Icon(painterResource(R.drawable.lucide_moon), kind.label, modifier.size(11.dp), tint = c.muted)
+        StatusKind.Snoozed -> Icon(painterResource(R.drawable.moon_zzz), kind.label, modifier.size(11.dp), tint = c.muted)
         StatusKind.Idle -> Box(m)
     }
 }
@@ -271,7 +278,17 @@ fun Breathing(color: Color, modifier: Modifier = Modifier) {
     val t = rememberInfiniteTransition(label = "breath")
     val level by t.animateFloat(0f, 1f, infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "level")
     Box(modifier, contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().graphicsLayer { scaleX = 2.2f; scaleY = 2.2f; alpha = 0.1f + 0.8f * level }.clip(CircleShape).background(color.copy(alpha = 0.18f)))
+        // The iPhone's glow: a disc 2.2 times the dot, 35 % of its colour, blurred by 3.
+        Box(
+            Modifier.matchParentSize().drawBehind {
+                val reach = size.minDimension * 1.1f + 5.dp.toPx()
+                fun ink(a: Float) = color.copy(alpha = a * (0.1f + 0.8f * level))
+                drawCircle(
+                    Brush.radialGradient(0f to ink(0.35f), 0.38f to ink(0.32f), 0.62f to ink(0.17f), 0.84f to ink(0.04f), 1f to ink(0f), radius = reach),
+                    radius = reach,
+                )
+            },
+        )
         Box(Modifier.matchParentSize().graphicsLayer { scaleX = 0.8f + 0.2f * level; scaleY = 0.8f + 0.2f * level }.clip(CircleShape).background(color))
     }
 }
