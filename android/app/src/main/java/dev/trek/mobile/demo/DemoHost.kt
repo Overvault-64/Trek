@@ -26,6 +26,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private val lock = Any()
     private var data = DemoData(System.currentTimeMillis())
     private var reads = DemoReads(data)
+    private val study = DemoStudy(data)
     private val integrations = DemoIntegrations(System.currentTimeMillis())
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
@@ -159,6 +160,14 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private fun ack(threadId: String?) = ServerMessage.Ack(null, threadId, null, JsonObject(emptyMap()))
 
     private fun newThread(m: ClientMessage.NewThread): ServerMessage {
+        if (m.study != null) {
+            val t = study.start("t-study-${++made}", m, System.currentTimeMillis())
+            data.threads.add(0, t)
+            deliver(ServerMessage.Thread(t))
+            append(t.id, data.user(m.text, t.updated_at))
+            respond(t.id, m.text)
+            return ack(t.id)
+        }
         val id = "t-new-${++made}"
         val agent = data.agents.firstOrNull { it.key == m.agent } ?: data.agents[0]
         val model = m.model ?: agent.default_model
@@ -253,6 +262,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
 
     /** A short turn: a thought, a look around, then an answer. */
     private fun respond(tid: String, text: String, after: String? = null) {
+        study.reply(tid)?.let { tutor -> return later(tid, 1_600) { finish(tid, tutor, 3) } }
         later(tid, 1_000) {
             append(tid, data.reasoning("The user wants: ${text.take(80)}. Let me look at the relevant code first."))
             update(tid) { it.copy(activity = "Reading files") }
@@ -335,6 +345,6 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "bots")
+        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "bots", "study")
     }
 }
