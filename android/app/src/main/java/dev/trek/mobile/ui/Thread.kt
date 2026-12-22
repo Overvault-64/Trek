@@ -430,7 +430,7 @@ fun TranscriptItem(item: Item) {
     val c = Trek.colors
     when (item.kind) {
         "user" -> Row(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalArrangement = Arrangement.End) {
-            val shape = RoundedCornerShape(18.dp)
+            val shape = RoundedCornerShape(Trek.corner(18f))
             Text(
                 item.text.orEmpty(), color = c.text, style = TrekType.inter(16f, extraLine = 2f),
                 modifier = Modifier.clip(shape).background(c.surface).border(0.5.dp, c.border, shape).padding(horizontal = 15.dp, vertical = 11.dp),

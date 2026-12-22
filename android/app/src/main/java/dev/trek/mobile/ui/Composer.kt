@@ -73,7 +73,7 @@ fun Composer(
     var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     val shown = if (field.text == text) field else TextFieldValue(text, TextRange(text.length)).also { field = it }
     Row(
-        modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)),
+        modifier.fillMaxWidth().glass(RoundedCornerShape(Trek.corner(22f))),
         verticalAlignment = Alignment.Bottom,
     ) {
         Column(Modifier.weight(1f).padding(start = 16.dp, top = 11.dp, bottom = 11.dp, end = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

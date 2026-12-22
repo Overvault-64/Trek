@@ -182,7 +182,7 @@ internal fun StepRow(item: Item) {
                 val detail = item.detail.orEmpty()
                 if (detail.length > 38 || item.tool == "command") Text(detail, style = TrekType.mono(12f), color = c.text.copy(alpha = 0.85f))
                 item.output?.takeIf { it.isNotEmpty() }?.let { out ->
-                    val shape = RoundedCornerShape(10.dp)
+                    val shape = RoundedCornerShape(Trek.corner(10f))
                     Box(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.border, shape)) {
                         Text(
                             out, style = TrekType.mono(11.5f), color = if (failed) c.failed else c.muted, softWrap = false,

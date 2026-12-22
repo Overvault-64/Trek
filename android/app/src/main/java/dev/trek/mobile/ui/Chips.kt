@@ -134,7 +134,8 @@ fun ThreadChips(
     if (consultOpen) ConsultSheet(agents, consult, onConsult, onDismiss = { consultOpen = false })
 }
 
-private val ChipStyle = TrekType.inter(13f, FontWeight.Medium)
+/** Asked for each time: a theme changes the font. */
+private val ChipStyle get() = TrekType.inter(13f, FontWeight.Medium)
 
 @Composable
 private fun ChipWords(text: String) =
