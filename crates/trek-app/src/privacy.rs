@@ -1,25 +1,42 @@
-//! Telemetry in the app (`trek_telemetry`): started at launch, the card that asks once
-//! (after onboarding, never in a test or the verify profile, never with `DO_NOT_TRACK`), and
+//! Telemetry in the app (`trek_telemetry`): started at launch, the card that asks everyone once
+//! for each list of what's shared (`trek_telemetry::should_ask`: after onboarding, once Trek is
+//! quiet, never in a test or the verify profile, never with `DO_NOT_TRACK`), and
 //! the names agents and tools are counted under. Settings › Privacy changes the answer
 //! (`settings_view::privacy`); Help › Send Feedback… is `feedback`.
 
 use crate::scale::text;
 use crate::workspace::{Route, SettingsPage, Workspace};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, IconName, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::*;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 use trek_core::AgentId;
+use trek_telemetry::Consent;
 
-const CARD_WIDTH: f32 = 400.;
+/// Wide enough for the card's question on one line, beside the ×.
+const CARD_WIDTH: f32 = 470.;
 
+/// What the card asks: one answer covers both.
+pub const QUESTION: &str = "Share anonymous usage data and crash reports?";
+/// What each answer does, right above the two buttons.
+pub const ONE_ANSWER: &str = "Yes shares the usage data and crash reports listed here. No stops both and deletes anything not sent yet. You can change this in Settings › Privacy.";
 /// What's shared, as the card and Settings › Privacy say it.
 pub const SHARED: &str = "Anonymous usage counts (how often Trek opens, which agents and tools you use), crash and error reports, the app version, OS and architecture.";
 /// What usage totals add, which have a yes of their own.
 pub const TOTALS: &str = "Each day's token counts and their cost at API prices, by agent and model; which of Trek's features you use, how far setting up an agent got, and why a turn failed, in a word; how many projects, threads and agents you have, and your theme.";
-/// `TOTALS` as a yes from before 0.4.84 covers it: without what was added then.
+/// `TOTALS` as an earlier yes covers it: without what this list added (`ADDED`).
 pub const TOTALS_BEFORE: &str = "Each day's token counts and their cost at API prices, by agent and model; which of Trek's features you use; how many projects, threads and agents you have, and your theme.";
-/// What was added, under the totals' switch in Settings › Privacy for someone with such a yes.
+/// What this list of what's shared added to the one before.
+pub const ADDED: &str =
+    "How far setting up an agent got, step by step, and why a turn failed, in a word.";
+/// The same, under the totals' switch in Settings › Privacy for someone with such a yes.
 pub const TOTALS_NEW: &str = "Trek can now also count how far setting up an agent got and why a turn failed, in a word: turn this off and on again to add them.";
+/// The privacy policy, where every event and what it carries is listed.
+pub const DETAILS: &str = "https://trekdesktop.com/privacy/";
 /// What never is.
 pub const NEVER: &str = "Prompts, code, file names, paths, transcripts, keys or account emails.";
 
@@ -51,7 +68,7 @@ pub fn start(ws: &Entity<Workspace>, cx: &mut App) {
         })
         .detach();
     }
-    ask_when_ready(ws.clone(), cx);
+    ask_when_ready(ws, cx);
 }
 
 /// What takes paths, emails and secrets out of a report, knowing this user's projects.
@@ -179,145 +196,96 @@ fn os_version() -> Option<String> {
     }
 }
 
-/// Holds the watch on the workspace until the card has been put up.
-struct Asking {
-    _watch: Option<Subscription>,
-}
+/// How often a launch that has to ask looks whether it may, and how many looks in a row must
+/// find Trek quiet.
+const LOOK: Duration = Duration::from_secs(1);
+const QUIET_LOOKS: u32 = 3;
+/// No key pressed for this long: the card never comes up under someone's typing.
+const KEYS_QUIET: Duration = Duration::from_secs(3);
 
-impl Global for Asking {}
-
-/// Put the card up once, as soon as the main window is past onboarding.
-fn ask_when_ready(ws: Entity<Workspace>, cx: &mut App) {
-    if !asking() || try_ask(&ws, cx) {
+/// Put the card up once, when the main window is in front and nothing goes on in it.
+fn ask_when_ready(ws: &Entity<Workspace>, cx: &mut App) {
+    if !trek_telemetry::should_ask() {
         return;
     }
-    let watch = cx.observe(&ws, |ws, cx| {
-        if try_ask(&ws, cx) {
-            cx.defer(|cx| cx.set_global(Asking { _watch: None }));
-        }
-    });
-    cx.set_global(Asking {
-        _watch: Some(watch),
-    });
-}
-
-/// Whether there's nothing left to wait for: asked now, or no longer to be asked.
-fn try_ask(ws: &Entity<Workspace>, cx: &mut App) -> bool {
-    if !asking() {
-        return true;
-    }
-    let w = ws.read(cx);
-    if w.route == Route::Onboarding || w.settings.onboarding.due() {
-        return false;
-    }
-    let Some(main) = w.main_window else {
-        return false;
-    };
-    main.update(cx, |_, window, _| {
-        window.on_next_frame(|window, cx| {
-            if trek_telemetry::should_ask() {
-                open_card(window, cx)
-            } else if trek_telemetry::should_ask_totals() {
-                open_totals_card(window, cx)
+    let ws = ws.downgrade();
+    let typed = Rc::new(Cell::new(Instant::now()));
+    let last = typed.clone();
+    let keys = cx.observe_keystrokes(move |_, _, _| last.set(Instant::now()));
+    cx.spawn(async move |cx| {
+        let _keys = keys;
+        let mut quiet = 0;
+        loop {
+            cx.background_executor().timer(LOOK).await;
+            let done = cx.update(|cx| {
+                // Answered in Settings meanwhile, or the workspace is gone.
+                let Some(ws) = ws.upgrade().filter(|_| trek_telemetry::should_ask()) else {
+                    return true;
+                };
+                let Some(main) = ws.read(cx).main_window else {
+                    return false;
+                };
+                main.update(cx, |_, window, cx| {
+                    let now = window.is_window_active()
+                        && typed.get().elapsed() >= KEYS_QUIET
+                        && may_ask(&ws, window, cx);
+                    quiet = if now { quiet + 1 } else { 0 };
+                    if quiet < QUIET_LOOKS {
+                        return false;
+                    }
+                    open_card(window, cx);
+                    true
+                })
+                .unwrap_or(false)
+            });
+            if done {
+                break;
             }
-        })
+        }
     })
-    .is_ok()
+    .detach();
 }
 
-/// There's a card to put up: the first one, or the one about usage totals for someone who
-/// said yes before they existed.
-fn asking() -> bool {
-    trek_telemetry::should_ask() || trek_telemetry::should_ask_totals()
+/// Nothing the card would cover: onboarding's steps, an install or sign-in on the new-thread
+/// screen, a request waiting for an answer, or another card, sheet or menu.
+pub fn may_ask(ws: &Entity<Workspace>, window: &mut Window, cx: &mut App) -> bool {
+    let w = ws.read(cx);
+    let busy = w.route == Route::Onboarding
+        || w.settings.onboarding.due()
+        || w.connecting()
+        || w.overlay_open
+        || w.request_waiting();
+    !busy && !window.has_active_dialog(cx) && !window.has_active_sheet(cx)
 }
 
-/// One of a card's two lines: a label over what it covers.
-fn card_line(label: &'static str, text: &'static str, cx: &App) -> Div {
-    v_flex()
-        .gap(px(2.))
-        .child(div().text_size(px(text::BODY)).font_medium().child(label))
-        .child(
-            div()
-                .text_size(px(text::BODY))
-                .line_height(relative(1.5))
-                .text_color(cx.theme().muted_foreground)
-                .child(text),
-        )
+/// Why the card is up, by what they said to an earlier list, and what holds until they answer.
+fn why(earlier: Consent) -> &'static str {
+    match earlier {
+        Consent::Unasked => {
+            "It shows what breaks and how Trek is used. Nothing is shared unless you say yes."
+        }
+        Consent::Yes => {
+            "The list of what Trek can share has grown, so everyone is asked again, once. Until you answer, only what you said yes to before is shared."
+        }
+        Consent::No => {
+            "The list of what Trek can share has grown, so everyone is asked again, once. You said no before, and nothing is shared unless you say yes."
+        }
+    }
 }
 
-/// The card for someone who already shares usage data: Trek can now add usage totals, which
-/// their yes didn't cover. Either answer leaves what they share today as it is.
-pub fn open_totals_card(window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let muted = cx.theme().muted_foreground;
-        dialog
-            .w(px(CARD_WIDTH))
-            .close_button(false)
-            .overlay_closable(false)
-            .keyboard(false)
-            .child(
-                v_flex()
-                    .id("totals-card")
-                    .test_support()
-                    .gap(px(14.))
-                    .child(
-                        v_flex()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .text_size(px(text::HEADING))
-                                    .font_semibold()
-                                    .child("Share usage totals too?"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(text::BODY))
-                                    .line_height(relative(1.5))
-                                    .text_color(muted)
-                                    .child("You already share anonymous usage data. Trek can now add totals that show how much it's used, and for what."),
-                            ),
-                    )
-                    .child(card_line("Added with a yes", TOTALS, cx))
-                    .child(card_line("Never shared", NEVER, cx))
-                    .child(
-                        div()
-                            .text_size(px(text::LABEL))
-                            .text_color(muted)
-                            .child("Nothing from before today is sent. You can change this in Settings › Privacy."),
-                    )
-                    .child(
-                        h_flex()
-                            .pt(px(4.))
-                            .gap(px(8.))
-                            .justify_end()
-                            .child(
-                                Button::new("totals-no")
-                                    .outline()
-                                    .label("No")
-                                    .on_click(|_, window, cx| answer_totals(false, window, cx)),
-                            )
-                            .child(
-                                Button::new("totals-yes")
-                                    .primary()
-                                    .label("Yes")
-                                    .on_click(|_, window, cx| answer_totals(true, window, cx)),
-                            ),
-                    ),
-            )
-    });
-}
-
-fn answer_totals(yes: bool, window: &mut Window, cx: &mut App) {
-    trek_telemetry::set_totals(yes);
-    window.close_dialog(cx);
-    cx.refresh_windows();
-}
-
-/// The card: what's shared and what never is, Yes or No. It takes an answer (no ×, no click
-/// beside it), and either is changed in Settings › Privacy.
+/// The card, for whoever this is.
 pub fn open_card(window: &mut Window, cx: &mut App) {
+    let earlier = trek_telemetry::consent().unwrap_or_default();
+    open_card_for(earlier, window, cx);
+}
+
+/// The card: what's shared and what never is, No or Yes, neither chosen for them. Closing it
+/// (×, Esc) is no answer and changes nothing; Enter does nothing. Either answer is changed in
+/// Settings › Privacy.
+pub fn open_card_for(earlier: Consent, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let muted = cx.theme().muted_foreground;
+        let new_here = earlier == Consent::Unasked;
         let line = |label: &'static str, text: &'static str| {
             v_flex()
                 .gap(px(2.))
@@ -330,11 +298,24 @@ pub fn open_card(window: &mut Window, cx: &mut App) {
                         .child(text),
                 )
         };
+        // Two choices of one size and one weight.
+        let choice = |id: &'static str, label: &'static str, yes: bool| {
+            div().flex_1().child(
+                Button::new(id)
+                    .outline()
+                    .w_full()
+                    .label(label)
+                    .on_click(move |_, window, cx| answer(yes, window, cx)),
+            )
+        };
         dialog
             .w(px(CARD_WIDTH))
-            .close_button(false)
             .overlay_closable(false)
-            .keyboard(false)
+            .on_ok(|_, _, _| false)
+            .on_close(|_, _, cx| {
+                trek_telemetry::close_ask();
+                cx.refresh_windows();
+            })
             .child(
                 v_flex()
                     .id("consent-card")
@@ -347,42 +328,53 @@ pub fn open_card(window: &mut Window, cx: &mut App) {
                                 div()
                                     .text_size(px(text::HEADING))
                                     .font_semibold()
-                                    .child("Share anonymous usage data?"),
+                                    .child(QUESTION),
                             )
                             .child(
                                 div()
                                     .text_size(px(text::BODY))
                                     .line_height(relative(1.5))
                                     .text_color(muted)
-                                    .child("It shows what breaks and how many people use Trek."),
+                                    .child(why(earlier)),
                             ),
                     )
                     .child(line("Shared", SHARED))
-                    .child(line("And usage totals", TOTALS))
+                    .child(line(
+                        "And usage totals",
+                        if new_here { TOTALS } else { TOTALS_BEFORE },
+                    ))
+                    // What was added has a line of its own for whoever answered without it.
+                    .children((!new_here).then(|| line("New in usage totals", ADDED)))
                     .child(line("Never shared", NEVER))
                     .child(
+                        h_flex().child(
+                            Button::new("consent-details")
+                                .small()
+                                .ghost()
+                                // Its words line up with the text above.
+                                .ml(px(-8.))
+                                .icon(IconName::ExternalLink)
+                                .label("Privacy: every event and what it carries")
+                                .on_click(|_, _, cx| cx.open_url(DETAILS)),
+                        ),
+                    ),
+            )
+            // Outside what scrolls: in a small window the choice stays in sight.
+            .footer(
+                v_flex()
+                    .gap(px(14.))
+                    // Beside the choice, in plain words: one answer for both.
+                    .child(
                         div()
-                            .text_size(px(text::LABEL))
-                            .text_color(muted)
-                            .child("You can change this in Settings › Privacy."),
+                            .text_size(px(text::BODY))
+                            .line_height(relative(1.5))
+                            .child(ONE_ANSWER),
                     )
                     .child(
                         h_flex()
-                            .pt(px(4.))
                             .gap(px(8.))
-                            .justify_end()
-                            .child(
-                                Button::new("consent-no")
-                                    .outline()
-                                    .label("No")
-                                    .on_click(|_, window, cx| answer(false, window, cx)),
-                            )
-                            .child(
-                                Button::new("consent-yes")
-                                    .primary()
-                                    .label("Yes")
-                                    .on_click(|_, window, cx| answer(true, window, cx)),
-                            ),
+                            .child(choice("consent-no", "No", false))
+                            .child(choice("consent-yes", "Yes", true)),
                     ),
             )
     });
@@ -566,6 +558,14 @@ mod tests {
         }
         for totals in ["token counts", "cost at API prices", "features"] {
             assert!(super::TOTALS.contains(totals), "{totals}");
+        }
+        for said in [super::QUESTION, super::ONE_ANSWER] {
+            assert!(said.contains("usage data and crash reports"), "{said}");
+        }
+        // The card names what this list added on a line of its own.
+        for added in ["etting up an agent got", "why a turn failed"] {
+            assert!(super::ADDED.contains(added) && super::TOTALS.contains(added));
+            assert!(!super::TOTALS_BEFORE.contains(added), "{added}");
         }
         for shared in [
             "usage counts",

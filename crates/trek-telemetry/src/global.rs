@@ -222,9 +222,9 @@ pub fn set_totals(yes: bool) {
     changed();
 }
 
-/// Whether to ask someone who already shares usage data about the totals.
-pub fn should_ask_totals() -> bool {
-    with(|t| t.should_ask_totals()).unwrap_or(false)
+/// The card was closed without a choice (`Telemetry::close_ask`).
+pub fn close_ask() {
+    with(|t| t.close_ask());
 }
 
 /// A turn's tokens for today's totals (`Telemetry::tokens`).

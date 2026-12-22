@@ -564,8 +564,14 @@ def blog_pages():
     return pages
 
 
+def asked_again_version():
+    """The version that asks everyone about usage data again: written once, in docs/PRIVACY.md."""
+    return re.search(r"asked again from version ([0-9.]+[0-9])", (ROOT / "docs" / "PRIVACY.md").read_text()).group(1)
+
+
 def legal(slug):
     top, body_html = (HERE / "content" / f"{slug}.html").read_text().split("\n", 1)
+    body_html = body_html.replace("{{asked_again_version}}", asked_again_version())
     m = json.loads(top)
     return read(path=m["slug"], title=m["title"], desc=m["description"], og_desc=m["og_description"],
                 ld=[crumbs(m["h1"], m["slug"])], question=m["question"], h1=m["h1"], lede=m["lede"],

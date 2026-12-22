@@ -42,9 +42,12 @@ pub struct State {
     /// by agent and model, which of Trek's features are used, and the setup's few numbers. Asked
     /// apart from `consent`, so a yes given before these existed doesn't cover them.
     pub totals: Consent,
-    /// Which list of totals that yes was to (`TOTALS_LIST` when it was given). 0: a yes from
+    /// Which list of totals that yes was to (`SHARED_LIST` when it was given). 0: a yes from
     /// before this was kept, or no yes.
     pub totals_list: u32,
+    /// The list of what's shared that was last asked about: answered, here or in Settings, or its
+    /// card closed. 0: none since this was kept, so an answer from before is asked about again.
+    pub asked_list: u32,
     /// Tokens not sent yet, by day, then `agent|model`.
     pub tokens: BTreeMap<String, BTreeMap<String, Tokens>>,
     /// The day `setup` last went out (`YYYY-MM-DD`, local time).

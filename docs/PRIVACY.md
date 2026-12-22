@@ -1,10 +1,15 @@
 # Privacy: usage data, crash reports and feedback
 
-Trek asks once, on the first launch after onboarding (and once for anyone who used an earlier version), whether it may share anonymous usage data. The answer can be changed any time in **Settings › Privacy**, which also shows exactly what was sent last.
+Trek asks whether it may share anonymous usage data and crash reports (one answer for both), once for each list of what's shared: after onboarding, when Trek is quiet, or at the first launch of a version whose list has grown. The answer can be changed any time in **Settings › Privacy**, which also shows exactly what was sent last.
 
 - **Shared, with a yes:** anonymous usage counts (how often Trek opens, which agents and tools are used), crash and error reports, the app version, OS and architecture.
-- **Usage totals, with a yes of their own (from 0.4.58):** each day's token counts and their cost at API prices, by agent and model; which of Trek's features are used, how far setting up an agent got, and why a turn failed, in a word; how many projects, threads and agents there are, and the theme. The first card's yes covers them, since it lists them. Someone who said yes before 0.4.58 is asked about them once, in a card of its own ("Share usage totals too?"), and shares what they shared before whatever they answer. **Settings › Privacy › Share usage totals** changes it. Nothing counted before the yes is sent.
-- **If you said yes to usage totals before version 0.4.84,** that yes keeps covering exactly what it did. The two things added in 0.4.84 aren't counted: how far setting up an agent got (the `setup-…` names), and why a turn failed (`turn-failed:…`; the plain `turn-failed` count goes on). Trek doesn't ask again; **Settings › Privacy** says what's new beside the switch. To share them too, turn **Share usage totals** off and on again in **Settings › Privacy**.
+- **Usage totals, with a yes of their own (from 0.4.58):** each day's token counts and their cost at API prices, by agent and model; which of Trek's features are used, how far setting up an agent got, and why a turn failed, in a word; how many projects, threads and agents there are, and the theme. The card's yes covers them, since it lists them. A yes from before 0.4.58 was to a list without them, so it doesn't. **Settings › Privacy › Share usage totals** changes it. Nothing counted before the yes is sent.
+- **Everyone is asked again from version 0.4.84,** once, whatever they said before, because the list grew: Trek can now also count how far setting up an agent got (the `setup-…` names), and why a turn failed, in a word (`turn-failed:…`).
+  - **Until you answer, nothing changes.** An earlier no stays a no. An earlier yes covers exactly what it did: neither new thing is counted, and the plain `turn-failed` count goes on. Someone new shares nothing.
+  - **A yes** covers everything listed here.
+  - **A no** stops everything an earlier yes allowed, at once, crash reports included, and deletes what wasn't sent yet: the counts, the queue and any crash report waiting for the next launch.
+  - **Closing the card** without choosing changes nothing, and Trek doesn't ask about this list again. For an earlier yes, **Settings › Privacy** then says what's new beside the switch: turn **Share usage totals** off and on again to share it too.
+  - Later versions ask again only if the list changes.
 - **Never shared:** prompts, code, file names, paths, transcripts, keys or account emails.
 - **With a no:** nothing is sent, ever, except feedback the user sends themselves.
 
@@ -33,7 +38,7 @@ In `telemetry/` in Trek's data folder:
 
 | File | What |
 | --- | --- |
-| `state.json` | The answer, the answer about usage totals and which list of them a yes was to, the install id, the days `app_opened` and `setup` last went, the version that last ran, and the counts and token totals not sent yet. |
+| `state.json` | The answer, the answer about usage totals which list of them a yes was to and which list was last asked about, the install id, the days `app_opened` and `setup` last went, the version that last ran, and the counts and token totals not sent yet. |
 | `queue.json` | Events waiting to be sent (at most 500; each is dropped after 5 failed tries or a week). |
 | `last-sent.json` | The last request, exactly as it was sent, for Settings › Privacy. |
 | `posthog.toml` | Only if you put one there (see above). |

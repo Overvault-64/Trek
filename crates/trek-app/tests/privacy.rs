@@ -217,22 +217,44 @@ fn the_privacy_page_takes_the_answer_the_card_asks_for() {
         for id in ["privacy-consent", "privacy-totals", "privacy-reset"] {
             assert!(trek.visible(cx, id), "{id}");
         }
-        // Their yes doesn't cover what was added since: a line by the switch says what that is,
-        // until the switch is turned off and on again.
+        // Their yes doesn't cover what was added since: a line by the switch says what that is.
+        let said = || {
+            let s = trek_telemetry::status().expect("started");
+            (s.consent, s.totals, s.totals_grew)
+        };
+        let earlier = (Consent::Yes, Consent::Yes, true);
         assert!(trek.visible(cx, "privacy-totals-new"));
-        for totals in [Consent::No, Consent::Yes] {
-            trek.click(cx, "privacy-totals");
+        let ask = |cx: &mut TestAppContext| {
+            trek.window(cx, |window, cx| trek_app::privacy::open_card(window, cx));
             trek.render(cx);
-            assert_eq!(trek_telemetry::status().unwrap().totals, totals);
-            assert!(!trek.visible(cx, "privacy-totals-new"), "{totals:?}");
-        }
-        // The card, as the verify profile puts it up: an answer, and it's gone.
-        trek.window(cx, |window, cx| trek_app::privacy::open_card(window, cx));
+            assert!(trek.visible(cx, "consent-card"));
+        };
+        // The card, as the verify profile puts it up. Two choices of one size, and none is made
+        // for them: Enter does nothing, and closing it changes nothing.
+        ask(cx);
+        let size = |cx: &mut TestAppContext, id: &'static str| trek.bounds(cx, id).unwrap().size;
+        assert_eq!(size(cx, "consent-no"), size(cx, "consent-yes"));
+        assert!(trek.visible(cx, "consent-details"));
+        trek.press(cx, "enter");
         trek.render(cx);
         assert!(trek.visible(cx, "consent-card"));
-        trek.click(cx, "consent-yes");
+        trek.press(cx, "escape");
         trek.render(cx);
         assert!(!trek.visible(cx, "consent-card"));
+        assert_eq!(said(), earlier);
+        assert!(trek.visible(cx, "privacy-totals-new"));
+        // A no: all of it stops, and so does the line.
+        ask(cx);
+        trek.click(cx, "consent-no");
+        trek.render(cx);
+        assert!(!trek.visible(cx, "consent-card") && !trek.visible(cx, "privacy-totals-new"));
+        assert_eq!(said(), (Consent::No, Consent::No, false));
+        // A yes covers the list as it is now.
+        ask(cx);
+        trek.click(cx, "consent-yes");
+        trek.render(cx);
+        assert!(!trek.visible(cx, "consent-card") && !trek.visible(cx, "privacy-totals-new"));
+        assert_eq!(said(), (Consent::Yes, Consent::Yes, false));
         let status = trek_telemetry::status().expect("started");
         assert_eq!(status.consent, Consent::Yes);
         let id = status.install_id.expect("an id with the yes");
@@ -247,18 +269,48 @@ fn the_privacy_page_takes_the_answer_the_card_asks_for() {
         trek.click(cx, "privacy-totals");
         let status = trek_telemetry::status().unwrap();
         assert_eq!((status.consent, status.totals), (Consent::Yes, Consent::No));
-        // The card for someone who said yes before the totals existed: its yes turns them on.
-        trek.window(cx, |window, cx| {
-            trek_app::privacy::open_totals_card(window, cx)
-        });
-        trek.render(cx);
-        assert!(trek.visible(cx, "totals-card"));
-        trek.click(cx, "totals-yes");
-        trek.render(cx);
-        assert!(!trek.visible(cx, "totals-card"));
-        assert_eq!(trek_telemetry::status().unwrap().totals, Consent::Yes);
         trek.click(cx, "privacy-consent");
         assert_eq!(trek_telemetry::consent(), Some(Consent::No));
+    });
+}
+
+#[test]
+fn the_card_waits_for_onboarding_a_request_and_another_card() {
+    run(async |cx| {
+        let trek = open(cx);
+        let ws = trek.ws.clone();
+        let may = |cx: &mut TestAppContext| {
+            trek.window(cx, |window, cx| trek_app::privacy::may_ask(&ws, window, cx))
+        };
+        assert!(may(cx));
+        // Onboarding's steps.
+        let back = trek.read(cx, |ws, _| ws.route.clone());
+        trek.update(cx, |ws, cx| ws.navigate(Route::Onboarding, cx));
+        assert!(!may(cx));
+        trek.update(cx, |ws, cx| ws.navigate(back, cx));
+        assert!(may(cx));
+        // Another card, and a menu or the palette.
+        trek.window(cx, |window, cx| trek_app::privacy::open_card(window, cx));
+        trek.render(cx);
+        assert!(!may(cx), "one card at a time");
+        trek.press(cx, "escape");
+        trek.render(cx);
+        assert!(may(cx));
+        trek.update(cx, |ws, cx| ws.set_overlay_open(true, cx));
+        assert!(!may(cx));
+        trek.update(cx, |ws, cx| ws.set_overlay_open(false, cx));
+        // An agent waiting for an answer, whichever thread is on screen.
+        let id = trek.quiet_thread(cx);
+        assert!(may(cx));
+        let ask = trek_agents::AgentEvent::PermissionRequest {
+            request_id: "run".into(),
+            title: "Run command".into(),
+            detail: "make".into(),
+            prompt: None,
+            call: None,
+        };
+        trek.update(cx, |ws, cx| ws.apply_events(&id, vec![ask], cx));
+        assert!(!may(cx));
     });
 }
 

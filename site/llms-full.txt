@@ -6308,17 +6308,21 @@ What does Trek send, and where?
 
 # Privacy
 
-Trek asks once whether it may share anonymous usage data. Say no and it sends nothing, except feedback you choose to send. Either way it never sends your prompts, code, file names, paths, transcripts, keys or account emails.
+Trek asks whether it may share anonymous usage data. Say no and it sends nothing, except feedback you choose to send. Either way it never sends your prompts, code, file names, paths, transcripts, keys or account emails.
 
 ## The question Trek asks
 
-On the first launch after setup, Trek asks whether it may share anonymous usage data. If you used an earlier version, it asks you once too. You can change your answer at any time in Settings, Privacy, and that page shows exactly what was sent last.
+After setup, Trek asks whether it may share anonymous usage data and crash reports, with one answer for both. It asks once for each list of what’s shared, so a version that adds something asks everyone again. You can change your answer at any time in Settings, Privacy, and that page shows exactly what was sent last.
 
 - With a yes, Trek shares anonymous usage counts (how often Trek opens, which agents and tools are used), crash reports, and the app version, operating system and architecture.
 
-- From version 0.4.58, a yes also covers usage totals: each day’s token counts and what they would cost at API prices, by agent and model, which of Trek’s features you use, how many projects, threads and agents you have, and your theme. If you said yes before that version, Trek asks you about the totals once, and keeps sharing only what you agreed to if you say no. Usage totals have their own switch in Settings, Privacy.
+- From version 0.4.58, a yes also covers usage totals: each day’s token counts and what they would cost at API prices, by agent and model, which of Trek’s features you use, how many projects, threads and agents you have, and your theme. A yes from before that version doesn’t cover them. Usage totals have their own switch in Settings, Privacy.
 
-- Version 0.4.84 added two things to usage totals: how far setting up a first agent got, and a one-word reason when a turn fails. If you said yes to usage totals before that version, neither is counted, and everything else goes on as before. Trek doesn’t ask again; Settings, Privacy says what’s new beside the switch. To share them too, turn usage totals off and on again in Settings, Privacy.
+- From version 0.4.84, Trek asks everyone again, once, whatever they said before, because the list grew. It can now also count how far setting up a first agent got, and why a turn failed, in one word.
+
+- Until you answer, nothing changes: an earlier no stays a no, an earlier yes covers only what it did, and someone new shares nothing. A yes covers everything listed here. A no stops everything at once, crash reports included, and deletes anything not sent yet.
+
+- If you close the question without choosing, nothing changes and Trek doesn’t ask about this list again. You can still choose in Settings, Privacy. If you said yes before, turn usage totals off and on again there to share the new things too.
 
 - Trek never shares prompts, code, file names, paths, transcripts, keys or account emails.
 

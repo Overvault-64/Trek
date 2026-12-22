@@ -20,9 +20,9 @@ pub use config::{Blocked, Config, Key};
 pub use event::{Event, Feature, Platform, Setup};
 pub use feedback::{Diagnostics, Feedback, Kind, NotSent};
 pub use global::{
-    Answer, Start, answered, changes, consent, count, feedback_destination, platform, quit,
-    quit_wait, reset_install_id, send_feedback, set_consent, set_setup, set_shared, set_totals,
-    should_ask, should_ask_totals, start, status, stop, tokens,
+    Answer, Start, answered, changes, close_ask, consent, count, feedback_destination, platform,
+    quit, quit_wait, reset_install_id, send_feedback, set_consent, set_setup, set_shared,
+    set_totals, should_ask, start, status, stop, tokens,
 };
 pub use queue::Outcome;
 pub use scrub::Scrubber;
@@ -38,10 +38,11 @@ use std::path::{Path, PathBuf};
 const MAX_NAMES_A_DAY: usize = 64;
 /// The events that are usage totals alone: a no to the totals takes them out of the queue.
 const TOTALS_EVENTS: &[&str] = &["tokens_used", "setup"];
-/// The list of usage totals a yes covers today. Raise it when a new kind of count is added, and
-/// say in `list_of` which names came with it: an earlier yes was to a shorter list, so it never
-/// covers them. 1 (from 0.4.84) added the setup's steps and why a turn failed.
-const TOTALS_LIST: u32 = 1;
+/// The list of what's shared, as it is today. Raise it when something is added, and only then:
+/// everyone is asked again, once (`Telemetry::should_ask`), whatever they said to an earlier
+/// list. Say in `list_of` which names came with it: an earlier yes was to a shorter list, so it
+/// never covers them. 1 added the setup's steps and why a turn failed.
+const SHARED_LIST: u32 = 1;
 
 /// The list the action `name` came with (0: the first, from 0.4.58).
 fn list_of(name: &str) -> u32 {
@@ -130,10 +131,19 @@ impl Telemetry {
         self.state.consent
     }
 
-    /// The card asking should show: not answered yet, and nothing rules telemetry out already
-    /// (`DO_NOT_TRACK`, a test or the verify profile). A build without a key asks too.
+    /// The card asking should show: this list of what's shared (`SHARED_LIST`) hasn't been
+    /// answered, or its card closed, and nothing rules telemetry out already (`DO_NOT_TRACK`, a
+    /// test or the verify profile). An answer to an earlier list holds until then. A build
+    /// without a key asks too.
     pub fn should_ask(&self) -> bool {
-        self.state.consent == Consent::Unasked && self.config.blocked.is_none()
+        self.state.asked_list < SHARED_LIST && self.config.blocked.is_none()
+    }
+
+    /// The card was closed without a choice: whatever was shared before still is, and nothing
+    /// else, and this list isn't asked about again.
+    pub fn close_ask(&mut self) {
+        self.state.asked_list = SHARED_LIST;
+        self.files.save_state(&self.state);
     }
 
     /// The user said yes and nothing blocks it: things are counted and queued.
@@ -164,10 +174,11 @@ impl Telemetry {
     /// Keep an answer about the totals, and that a yes is to the list as it is now.
     fn answer_totals(&mut self, yes: bool) {
         self.state.totals = if yes { Consent::Yes } else { Consent::No };
-        self.state.totals_list = if yes { TOTALS_LIST } else { 0 };
+        self.state.totals_list = if yes { SHARED_LIST } else { 0 };
     }
 
     fn share(&mut self, yes: bool, now: DateTime<Utc>) {
+        self.state.asked_list = SHARED_LIST;
         self.state.consent = if yes { Consent::Yes } else { Consent::No };
         // Sentry's crash and error reports go with the same answer.
         crashes::set_allowed(yes);
@@ -181,14 +192,17 @@ impl Telemetry {
             self.state.counts.clear();
             self.state.tokens.clear();
             self.files.save_queue(&self.queue);
+            // And the crash reports kept for the next launch.
+            drop(trek_logging::take_crash_reports(&self.data_dir));
         }
         self.files.save_state(&self.state);
     }
 
     /// The answer about usage totals: tokens and cost by agent and model, features used, the
-    /// setup. A yes is to all that's listed now (`TOTALS_LIST`), so off and on again moves an
+    /// setup. A yes is to all that's listed now (`SHARED_LIST`), so off and on again moves an
     /// earlier yes to it. A no drops what was counted for them and not yet sent.
     pub fn set_totals(&mut self, yes: bool) {
+        self.state.asked_list = SHARED_LIST;
         self.answer_totals(yes);
         if !yes {
             self.cancel_pending();
@@ -201,14 +215,6 @@ impl Telemetry {
             self.files.save_queue(&self.queue);
         }
         self.files.save_state(&self.state);
-    }
-
-    /// Someone who said yes before the totals existed is asked about them, once: that yes
-    /// was to what the card listed then.
-    pub fn should_ask_totals(&self) -> bool {
-        self.state.consent == Consent::Yes
-            && self.state.totals == Consent::Unasked
-            && self.config.blocked.is_none()
     }
 
     /// Usage totals may be counted and sent: a yes to both, a key, nothing blocking.
@@ -601,7 +607,7 @@ impl Telemetry {
         Status {
             consent: self.state.consent,
             totals: self.state.totals,
-            totals_grew: self.state.totals == Consent::Yes && self.state.totals_list < TOTALS_LIST,
+            totals_grew: self.state.totals == Consent::Yes && self.state.totals_list < SHARED_LIST,
             blocked: self.config.blocked,
             key: self.config.key.clone(),
             install_id: self.state.install_id.clone(),
@@ -855,7 +861,7 @@ mod tests {
     #[test]
     fn a_quit_sends_the_days_counts_so_far_and_the_rest_go_after() {
         let dir = scratch("quit");
-        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.84"));
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.90"));
         t.set_consent(true, Utc::now());
         t.launched(false, &scrubber(), day(5, 9));
         t.queue.clear();
@@ -888,7 +894,7 @@ mod tests {
         assert_eq!(events(&t, "tokens_used").len(), 1);
         assert!(t.state.counts.is_empty() && t.state.tokens.is_empty());
         // Kept on disk at once: a quit may end the process before the send.
-        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.84"));
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.90"));
         assert_eq!(names(&t), ["tokens_used", "feature_used", "feature_used"]);
         // Opened again the same day: only what's new is counted, never what went already.
         t.queue.clear();
@@ -903,7 +909,7 @@ mod tests {
         );
         // Counted with a yes, then quit with DO_NOT_TRACK set: nothing goes.
         let dir = scratch("quit-blocked");
-        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.84"));
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.90"));
         t.set_consent(true, Utc::now());
         assert!(t.count(Feature::Agent, "codex", day(5, 10)));
         t.save_if_changed();
@@ -911,12 +917,12 @@ mod tests {
             blocked: Some(Blocked::DoNotTrack),
             ..keyed()
         };
-        let mut t = Telemetry::open(&dir, blocked.clone(), platform("0.4.84"));
+        let mut t = Telemetry::open(&dir, blocked.clone(), platform("0.4.90"));
         assert!(!t.state.counts.is_empty());
         t.quitting(day(5, 11));
         assert!(t.queue.is_empty());
         assert!(
-            Telemetry::open(&dir, blocked, platform("0.4.84"))
+            Telemetry::open(&dir, blocked, platform("0.4.90"))
                 .queue
                 .is_empty()
         );
@@ -925,11 +931,11 @@ mod tests {
     #[test]
     fn a_batch_out_being_sent_stays_on_disk_until_it_has_gone() {
         let dir = scratch("out");
-        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.84"));
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.90"));
         t.set_consent(true, Utc::now());
         t.launched(false, &scrubber(), day(5, 9));
         t.count(Feature::Agent, "codex", day(5, 10));
-        let reopened = || Telemetry::open(&dir, keyed(), platform("0.4.84"));
+        let reopened = || Telemetry::open(&dir, keyed(), platform("0.4.90"));
         // The loop has one out when Trek quits: the quit's save keeps it.
         let first = t.take_batch(day(5, 10).timestamp()).unwrap();
         assert!(t.queue.is_empty());
@@ -1160,8 +1166,8 @@ mod tests {
         )
         .unwrap();
         let mut t = Telemetry::open(&dir, keyed(), platform("0.4.58"));
-        assert!(!t.should_ask(), "the first answer stands");
-        assert!(t.should_ask_totals(), "the totals are asked about, once");
+        assert!(t.should_ask(), "asked about the list as it is now");
+        assert_eq!(t.consent(), Consent::Yes, "the first answer stands");
         assert!(!t.totals_on());
         // Until they answer, a turn's tokens, an action and the setup go nowhere; what they
         // agreed to before still does.
@@ -1181,7 +1187,7 @@ mod tests {
         assert_eq!(events(&t, "feature_used")[0]["properties"]["kind"], "agent");
         // A no: not asked again, still nothing of them, the rest as before.
         t.set_totals(false);
-        assert!(!t.should_ask_totals());
+        assert!(!t.should_ask());
         assert_eq!(t.consent(), Consent::Yes);
         t.tokens(
             "claude-code",
@@ -1193,7 +1199,7 @@ mod tests {
         t.daily(day(7, 9));
         assert!(events(&t, "tokens_used").is_empty() && events(&t, "setup").is_empty());
         let t = Telemetry::open(&dir, keyed(), platform("0.4.58"));
-        assert!(!t.should_ask_totals(), "the answer is kept");
+        assert!(!t.should_ask(), "the answer is kept");
     }
 
     #[test]
@@ -1225,8 +1231,8 @@ mod tests {
             dir
         };
         let old = state("old-list");
-        let mut t = Telemetry::open(&old, keyed(), platform("0.4.84"));
-        assert!(t.totals_on() && !t.should_ask_totals(), "not asked again");
+        let mut t = Telemetry::open(&old, keyed(), platform("0.4.90"));
+        assert!(t.totals_on());
         assert!(t.status().totals_grew, "Settings says what's new");
         t.set_setup(setup());
         assert_eq!(count_all(&mut t, day(5, 9)), [false; 3]);
@@ -1238,7 +1244,7 @@ mod tests {
         t.set_shared(true, Utc::now());
         assert_eq!(count_all(&mut t, day(5, 11)), [false; 3]);
         t.quitting(day(5, 11));
-        let mut t = Telemetry::open(&old, keyed(), platform("0.4.84"));
+        let mut t = Telemetry::open(&old, keyed(), platform("0.4.90"));
         assert_eq!(count_all(&mut t, day(6, 9)), [false; 3]);
         // The totals off and on again: a yes to the list as it is now, and it's kept.
         t.set_totals(false);
@@ -1248,16 +1254,151 @@ mod tests {
         assert_eq!(count_all(&mut t, day(6, 10)), [true; 3]);
         t.quitting(day(6, 11));
         assert!(NEW.iter().all(|n| sent(&t).contains(&n.to_string())));
-        let mut t = Telemetry::open(&old, keyed(), platform("0.4.84"));
+        let mut t = Telemetry::open(&old, keyed(), platform("0.4.90"));
         assert_eq!(count_all(&mut t, day(7, 9)), [true; 3]);
-        // A yes on the first card, or on the totals' own card, covers them from the start.
-        let mut t = Telemetry::open(&scratch("new-list"), keyed(), platform("0.4.84"));
+        // A yes on the card, or to the totals' switch, covers them from the start.
+        let mut t = Telemetry::open(&scratch("new-list"), keyed(), platform("0.4.90"));
         t.set_consent(true, Utc::now());
         assert_eq!(count_all(&mut t, day(5, 9)), [true; 3]);
-        let mut t = Telemetry::open(&scratch("second-card"), keyed(), platform("0.4.84"));
+        let mut t = Telemetry::open(&scratch("totals-switch"), keyed(), platform("0.4.90"));
         t.state.consent = Consent::Yes;
         t.set_totals(true);
         assert_eq!(count_all(&mut t, day(5, 9)), [true; 3]);
+    }
+
+    /// The state files of someone who said yes to it all, and of someone who said no, as Trek
+    /// wrote them before it kept which list was asked about.
+    const OLD_YES: &str = r#"{"consent":"yes","answered_at":1,"install_id":"11111111-1111-4111-8111-111111111111","install_sent":true,"totals":"yes"}"#;
+    const OLD_NO: &str = r#"{"consent":"no","answered_at":1,"totals":"no"}"#;
+
+    /// A data folder with `state` in it; none for someone new.
+    fn kept(name: &str, state: Option<&str>) -> PathBuf {
+        let dir = scratch(name);
+        if let Some(state) = state {
+            std::fs::create_dir_all(dir.join("telemetry")).unwrap();
+            std::fs::write(dir.join("telemetry/state.json"), state).unwrap();
+        }
+        dir
+    }
+
+    /// What a run counts, one it agreed to at first and one added since. Whether each was.
+    fn use_it(t: &mut Telemetry, at: DateTime<Local>) -> [bool; 3] {
+        t.tokens("codex", "gpt-6.1", &used(5, 5, 5), true, at);
+        [
+            t.count(Feature::Agent, "codex", at),
+            t.count(Feature::Action, "turn-failed", at),
+            t.count(Feature::Action, "turn-failed:network", at),
+        ]
+    }
+
+    #[test]
+    fn everyone_is_asked_once_about_this_list_and_nothing_changes_until_they_answer() {
+        for (who, state, before) in [
+            ("yes", Some(OLD_YES), [true, true, false]),
+            ("no", Some(OLD_NO), [false; 3]),
+            ("new", None, [false; 3]),
+        ] {
+            // Closed without a choice, a yes, a no.
+            for answer in [None, Some(true), Some(false)] {
+                let dir = kept(&format!("ask-{who}-{answer:?}"), state);
+                let mut t = Telemetry::open(&dir, keyed(), platform("0.4.90"));
+                assert!(t.should_ask(), "{who}");
+                let (consent, totals) = (t.state.consent, t.state.totals);
+                t.launched(true, &scrubber(), day(5, 9));
+                assert_eq!(use_it(&mut t, day(5, 9)), before, "{who}: before an answer");
+                assert_eq!(
+                    t.take_batch(day(5, 9).timestamp()).is_some(),
+                    before[0],
+                    "{who}"
+                );
+                match answer {
+                    Some(yes) => t.set_consent(yes, Utc::now()),
+                    None => t.close_ask(),
+                }
+                let after = match answer {
+                    Some(yes) => [yes; 3],
+                    None => before,
+                };
+                // Not asked again: now, at the next launch, or by a later version.
+                for version in [None, Some("0.4.90"), Some("0.5.0")] {
+                    if let Some(version) = version {
+                        t = Telemetry::open(&dir, keyed(), platform(version));
+                    }
+                    assert!(!t.should_ask(), "{who} {answer:?}");
+                    assert_eq!(use_it(&mut t, day(6, 9)), after, "{who} {answer:?}");
+                    if answer.is_none() {
+                        assert_eq!(
+                            (t.state.consent, t.state.totals),
+                            (consent, totals),
+                            "{who}"
+                        );
+                    }
+                    // Settings' line about what's new: only for a yes that doesn't cover it.
+                    let grew = who == "yes" && answer.is_none();
+                    assert_eq!(t.status().totals_grew, grew, "{who} {answer:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_no_to_the_card_stops_what_an_earlier_yes_had_waiting() {
+        let dir = kept("ask-waiting", Some(OLD_YES));
+        let mut t = Telemetry::open(&dir, keyed(), platform("0.4.90"));
+        t.set_setup(setup());
+        t.launched(true, &scrubber(), day(5, 9));
+        use_it(&mut t, day(5, 9));
+        t.daily(day(6, 9));
+        // Counted today, queued from yesterday, and one batch on its way out.
+        let batch = t.take_batch(day(6, 9).timestamp()).unwrap();
+        use_it(&mut t, day(6, 9));
+        t.enqueue(&Event::Opened, day(6, 9).to_utc());
+        t.save();
+        assert!(!t.queue.is_empty() && !t.state.counts.is_empty() && !t.state.tokens.is_empty());
+        assert!(t.should_ask());
+        // A crash since the launch, kept for the next one.
+        let crash = dir.join("crash-reports/panic-7-0.json");
+        std::fs::create_dir_all(crash.parent().unwrap()).unwrap();
+        std::fs::write(&crash, "{}").unwrap();
+        t.set_consent(false, Utc::now());
+        assert!(!crash.exists(), "deleted with the rest");
+        assert!(
+            batch.permission.as_ref().unwrap().has_changed().unwrap(),
+            "called off"
+        );
+        t.settle(batch, &Outcome::Retry("offline".into()), 0);
+        t.quitting(day(6, 10));
+        for t in [t, Telemetry::open(&dir, keyed(), platform("0.4.90"))] {
+            assert!(t.queue.is_empty() && t.state.counts.is_empty() && t.state.tokens.is_empty());
+            assert_eq!(
+                (t.state.consent, t.state.totals),
+                (Consent::No, Consent::No)
+            );
+        }
+    }
+
+    #[test]
+    fn nobody_is_asked_and_nothing_goes_with_do_not_track_or_in_a_test_profile() {
+        for blocked in [Blocked::DoNotTrack, Blocked::Isolated] {
+            for (who, state) in [("yes", Some(OLD_YES)), ("no", Some(OLD_NO)), ("new", None)] {
+                let dir = kept(&format!("ask-{blocked:?}-{who}"), state);
+                let config = Config {
+                    blocked: Some(blocked),
+                    ..keyed()
+                };
+                let mut t = Telemetry::open(&dir, config, platform("0.4.90"));
+                assert!(!t.should_ask(), "{blocked:?} {who}");
+                t.launched(true, &scrubber(), day(5, 9));
+                assert_eq!(use_it(&mut t, day(5, 9)), [false; 3], "{blocked:?} {who}");
+                t.quitting(day(5, 10));
+                assert!(
+                    t.take_batch(day(5, 10).timestamp()).is_none(),
+                    "{blocked:?} {who}"
+                );
+                // Without it, a later launch asks.
+                assert!(Telemetry::open(&dir, keyed(), platform("0.4.90")).should_ask());
+            }
+        }
     }
 
     #[test]
@@ -1266,7 +1407,7 @@ mod tests {
         let mut t = Telemetry::open(&dir, keyed(), platform("0.4.58"));
         // The first card's yes covers what it lists: the totals too.
         t.set_consent(true, Utc::now());
-        assert!(t.totals_on() && !t.should_ask_totals());
+        assert!(t.totals_on() && !t.should_ask());
         t.set_setup(setup());
         t.launched(false, &scrubber(), day(5, 9));
         t.tokens(
@@ -1419,7 +1560,7 @@ mod tests {
         let mut t = Telemetry::open(&scratch("switch"), keyed(), platform("0.4.58"));
         t.set_shared(true, Utc::now());
         assert_eq!(t.consent(), Consent::Yes);
-        assert!(!t.totals_on() && !t.should_ask_totals());
+        assert!(!t.totals_on() && !t.should_ask());
         t.set_totals(true);
         assert!(t.totals_on());
         // And a no to everything stops the totals with the rest.

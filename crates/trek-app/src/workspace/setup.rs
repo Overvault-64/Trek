@@ -200,7 +200,7 @@ impl Workspace {
     }
 
     /// An install or sign-in from the new-thread screen is under way.
-    fn connecting(&self) -> bool {
+    pub(crate) fn connecting(&self) -> bool {
         self.connect
             .as_ref()
             .is_some_and(|c| matches!(c.stage, Stage::Installing | Stage::SigningIn))

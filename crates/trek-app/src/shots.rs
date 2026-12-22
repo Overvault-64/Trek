@@ -7557,9 +7557,9 @@ fn shop_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `privacy-demo card|totals|feedback|nokey|failed|sent`: the card asking about usage data, which a
-/// capture run never puts up by itself, the one asking someone who already shares it about usage
-/// totals (`totals`), or the feedback sheet as a build with a PostHog key draws
+/// `privacy-demo card|card-yes|card-no|feedback|nokey|failed|sent`: the card asking about usage
+/// data, which a capture run never puts up by itself, as someone new gets it or someone who said
+/// yes or no to an earlier list, or the feedback sheet as a build with a PostHog key draws
 /// it (`feedback`), one without (`nokey`), after a failed send, or once sent. Nothing is sent: a
 /// capture run is a test profile.
 fn privacy_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Result<()> {
@@ -7576,8 +7576,12 @@ fn privacy_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resu
             crate::privacy::open_card(window, cx);
             Ok(())
         }
-        "totals" => {
-            crate::privacy::open_totals_card(window, cx);
+        "card-yes" => {
+            crate::privacy::open_card_for(trek_telemetry::Consent::Yes, window, cx);
+            Ok(())
+        }
+        "card-no" => {
+            crate::privacy::open_card_for(trek_telemetry::Consent::No, window, cx);
             Ok(())
         }
         "feedback" | "nokey" | "failed" | "sent" => {

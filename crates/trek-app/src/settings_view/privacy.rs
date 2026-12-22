@@ -15,9 +15,6 @@ use trek_telemetry::{Blocked, Consent};
 /// What was last sent is on show.
 static SHOWING_SENT: AtomicBool = AtomicBool::new(false);
 
-/// The privacy policy, where every event and what it carries is listed.
-const DETAILS: &str = "https://trekdesktop.com/privacy/";
-
 impl SettingsView {
     pub(super) fn privacy_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
@@ -216,7 +213,7 @@ impl SettingsView {
                         .ghost()
                         .icon(IconName::ExternalLink)
                         .label("Every event and what it carries")
-                        .on_click(|_, _, cx| cx.open_url(DETAILS)),
+                        .on_click(|_, _, cx| cx.open_url(crate::privacy::DETAILS)),
                 )
                 .into_any_element(),
         );
