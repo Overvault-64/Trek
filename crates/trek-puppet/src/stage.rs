@@ -270,10 +270,13 @@ impl Stage {
     /// What `i` does for the pointer that has stayed with it.
     fn greet(&mut self, actors: &mut [&mut Actor], i: usize, pointer: Option<(f32, f32)>) {
         let t = self.t;
+        // One slow blink, and its own next one waits until that is well over.
         let mut slow_blink = |actor: &mut Actor, after: f32| {
             if free(&self.blinks, t + after as f64) {
                 actor.blink(after, Blink::Slow);
                 self.blinks.push(t + after as f64);
+                let own = actor.blinks_due().pop().unwrap_or(9.);
+                actor.put_off_blink((after + 1.6 - own).max(0.));
             }
         };
         match actors[i].temper.greeting {
@@ -286,7 +289,7 @@ impl Stage {
                     Some((x, _)) if x > actors[i].place.x => -1.,
                     _ => 1.,
                 };
-                slow_blink(actors[i], 1.05);
+                slow_blink(actors[i], 0.12);
                 self.seats[i].cues.push(Cue {
                     from: t + 0.08,
                     until: t + 1.5,
@@ -419,8 +422,8 @@ fn hold(greeting: Greeting, seat: &Seat, over: bool, perk: bool, t: f64) -> Hold
     let mut hold = Hold::default();
     if perk {
         // Ready: taller, brows and ears up, eyes wide.
-        hold.tall = 0.06;
-        hold.brow = 4.5;
+        hold.tall = 0.08;
+        hold.brow = 5.;
         hold.pop = 0.05;
         hold.ears = (1.5, -4.);
         hold.cheek = 0.4;
@@ -463,25 +466,29 @@ fn hold(greeting: Greeting, seat: &Seat, over: bool, perk: bool, t: f64) -> Hold
         }
         Greeting::Nod => {
             // Down, held a moment, and up again; then it listens.
-            hold.nod = 0.95 * sstep(0., 0.22, since) * (1. - sstep(0.6, 1.05, since));
+            let down = sstep(0., 0.22, since) * (1. - sstep(0.6, 1.05, since));
+            hold.nod = 1.2 * down;
+            hold.dip = 14. * down;
+            hold.tall = -0.04 * down;
             hold.brow = 1.5;
         }
         Greeting::Croak => {
             // Twice, low in its body, and then it only looks.
             let swell =
                 |at: f32| sstep(at, at + 0.12, since) * (1. - sstep(at + 0.2, at + 0.45, since));
-            hold.chest = 0.14 * (swell(0.1) + swell(0.62));
-            hold.tall = -0.02;
+            hold.chest = 0.24 * (swell(0.1) + swell(0.62));
+            hold.tall = -0.03;
             hold.pop = 0.06;
             hold.brow = 2.;
         }
         Greeting::Puff => {
             // Chest out, a little taller, eyes wide.
-            hold.chest = 0.13;
-            hold.tall = 0.035;
-            hold.pop = 0.05;
-            hold.brow = 3.5;
-            hold.lean = -0.012;
+            hold.chest = 0.2;
+            hold.tall = 0.06;
+            hold.nod = -0.3;
+            hold.pop = 0.06;
+            hold.brow = 4.;
+            hold.lean = -0.015;
         }
     }
     hold

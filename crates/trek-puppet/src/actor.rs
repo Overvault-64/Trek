@@ -195,7 +195,7 @@ pub const BEAR_TEMPER: Temper = Temper {
     head_speed: 9.5,
     head_damping: 0.80,
     head_delay: 0.22,
-    head_gain: 0.8,
+    head_gain: 0.62,
     follow: (0.9, 0.25, 0.7),
     tilt: 0.028,
     body_speed: 4.2,
@@ -325,6 +325,8 @@ pub struct Hold {
     pub tall: f32,
     /// A breath held on top of its own.
     pub chest: f32,
+    /// The head lower on the body, in units.
+    pub dip: f32,
     /// It blinks by itself.
     pub blinks: bool,
 }
@@ -344,6 +346,7 @@ impl Default for Hold {
             sway: 0.,
             tall: 0.,
             chest: 0.,
+            dip: 0.,
             blinks: true,
         }
     }
@@ -464,6 +467,7 @@ pub struct Actor {
     lids: Spring2,
     tall: Spring,
     chest: Spring,
+    dip: Spring,
     brow: Spring,
     pop: Spring,
     cheek: Spring,
@@ -536,6 +540,7 @@ impl Actor {
             lids: Spring2::default(),
             tall: Spring::default(),
             chest: Spring::default(),
+            dip: Spring::default(),
             brow: Spring::default(),
             pop: Spring::default(),
             cheek: Spring::default(),
@@ -641,6 +646,7 @@ impl Actor {
             || fast(&self.sway, 15.)
             || fast(&self.tall, 0.12)
             || fast(&self.chest, 0.12)
+            || fast(&self.dip, 25.)
     }
 
     /// Whether anything but breath and drift is going on, its eyes and lids included: a page
@@ -848,6 +854,7 @@ impl Actor {
         let cheek = self.cheek.step(self.hold.cheek, 13., 0.8, dt);
         let tall = self.tall.step(self.hold.tall, 13., 0.55, dt);
         let chest = self.chest.step(self.hold.chest, 14., 0.7, dt);
+        let dip = self.dip.step(self.hold.dip, 12., 0.7, dt);
         // Breath: in a little quicker than out, and it never stops.
         let (period, deep) = temper.breath;
         self.breath = (self.breath + dt / period).fract();
@@ -867,7 +874,7 @@ impl Actor {
             roll,
             hx: 11. * head.0,
             // The chest lifts the shoulders; the head rides it, less and later.
-            hy: 4. * head.1 + 97.5 * (breath - 0.62 * head_breath),
+            hy: 4. * head.1 + 97.5 * (breath - 0.62 * head_breath) + dip,
             gx: eye(eyes.0, head.0),
             gy: eye(eyes.1, head.1),
             lid: blink.max(lids.0).clamp(0., 1.),
