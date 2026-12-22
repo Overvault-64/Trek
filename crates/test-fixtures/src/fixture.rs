@@ -200,7 +200,8 @@ fn copied_as(name: &str) -> Option<std::path::PathBuf> {
 
 /// A made-up `gh` answering from files in `dir`, its own folder: `pr view` prints `view.json`,
 /// `run view` `log.txt` (`run.json` asked with `--json`, when there is one), `run list`
-/// `runs.json`, `api rate_limit` `rate.json`, and every call is noted in `calls`
+/// `runs.json`, `api rate_limit` `rate.json`, a job's notes
+/// (`api .../annotations`) `notes.txt`, and every call is noted in `calls`
 /// (its arguments joined by spaces). With `offline` there, it fails as `gh` does with no
 /// connection.
 fn fake_gh(dir: &std::path::Path, args: &[String]) -> i32 {
@@ -225,6 +226,7 @@ fn fake_gh(dir: &std::path::Path, args: &[String]) -> i32 {
         (Some("run"), Some("view")) => "log.txt",
         (Some("run"), Some("list")) => "runs.json",
         (Some("api"), Some("rate_limit")) => "rate.json",
+        (Some("api"), Some(path)) if path.ends_with("/annotations") => "notes.txt",
         _ => return 0,
     };
     let mut out = std::io::stdout().lock();

@@ -1330,7 +1330,8 @@ a phone may ignore both. The Mac also re-sends a sub-agent's item whenever where
 
 **`failed_checks`**: the Mac's failing-checks bar. While a pull request a thread opened has
 failing checks nobody has dealt with, its row carries `checks`: the PR's `url` and `number`, the
-`failing` checks by name, `bar` while the Mac shows the bar over the composer (the thread is idle or
+`failing` checks by name (one that was cancelled, or only sums up a cancelled run, isn't among
+them; the card says "5 checks were cancelled" in its `step` and has it as `skipped`), `bar` while the Mac shows the bar over the composer (the thread is idle or
 its turn failed: at work or asking, it may be on it already), `stopped` once sending by itself has
 used up its two tries ("CI still failing"), `sending` while the log is being read ("Reading the
 log…"), and `auto` when the thread's project sends failing checks by itself. While the thread is

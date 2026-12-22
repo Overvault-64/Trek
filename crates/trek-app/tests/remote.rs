@@ -6433,6 +6433,7 @@ fn failing_pr(trek: &common::Trek, cx: &mut gpui_kit::TestAppContext, id: &str, 
             checks: vec![trek_app::pr_card::Check {
                 name: "clippy".into(),
                 state: trek_app::pr_card::CheckState::Fail,
+                ..Default::default()
             }],
             ..Default::default()
         };
