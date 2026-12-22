@@ -2,6 +2,7 @@ package dev.trek.mobile.ui
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -32,6 +33,14 @@ class Dictation(private val context: Context) {
         private set
 
     private var recognizer: SpeechRecognizer? = null
+    /** The recogniser keeps the audio on the phone. */
+    private var onDevice = false
+    /**
+     * The round listening now. Each round has its own listener; one from an older round (a late
+     * result or error from the round before) is ignored, so it can't settle words twice or open a
+     * second round.
+     */
+    private var generation = 0
     private var onFailure: ((String) -> Unit)? = null
     private var pendingLevel = 0f
     private var lastLevelAt = 0L
@@ -47,9 +56,15 @@ class Dictation(private val context: Context) {
             val language = Locale.getDefault().displayLanguage.ifEmpty { "your language" }
             return fail("Speech recognition isn't available for $language on this phone.")
         }
-        val r = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
+        // On the phone where it can be, as on the iPhone: the audio doesn't leave it.
+        onDevice = if (Build.VERSION.SDK_INT >= 31) {
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+        } else false
+        val r = runCatching {
+            if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            else SpeechRecognizer.createSpeechRecognizer(context)
+        }.getOrNull()
             ?: return fail("Speech recognition isn't available right now. Try again in a moment.")
-        r.setRecognitionListener(listener)
         recognizer = r
         listening = true
         openRound()
@@ -74,11 +89,15 @@ class Dictation(private val context: Context) {
     }
 
     private fun openRound() {
+        generation += 1
+        recognizer?.setRecognitionListener(Round(generation))
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            // Where the recogniser can't be on the phone alone, it's asked to stay there if it can.
+            .apply { if (!onDevice) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true) }
         runCatching { recognizer?.startListening(intent) }
             .onFailure { fail("Speech recognition isn't available right now. Try again in a moment.") }
     }
@@ -96,35 +115,39 @@ class Dictation(private val context: Context) {
     /** For a round put off a moment while the recogniser is still busy with the last. */
     private val later = Handler(Looper.getMainLooper())
 
-    private val listener = object : RecognitionListener {
+    private inner class Round(private val round: Int) : RecognitionListener {
+        private val current get() = listening && round == generation
+
         override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
-        override fun onRmsChanged(rmsdB: Float) = push(Dictated.level(rmsdB))
+        override fun onRmsChanged(rmsdB: Float) {
+            if (current) push(Dictated.level(rmsdB))
+        }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (!listening) return
+            if (!current) return
             words(partialResults)?.let { heard = heard.revise(it) }
         }
 
         override fun onResults(results: Bundle?) {
-            if (!listening) return
+            if (!current) return
             words(results)?.let { heard = heard.revise(it) }
             nextRound()
         }
 
         override fun onError(error: Int) {
-            if (!listening) return
+            if (!current) return
             when (error) {
                 // Nothing to transcribe yet, or a round ended under the next one: listening goes on.
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_CLIENT -> nextRound()
                 // The last round hasn't let go yet: cancel it and start the next a moment later.
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
                     runCatching { recognizer?.cancel() }
-                    later.postDelayed({ if (listening) nextRound() }, 250)
+                    later.postDelayed({ if (current) nextRound() }, 250)
                 }
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                     fail("Trek needs the microphone to hear you. Turn it on in Settings › Apps › Trek › Permissions.")
@@ -158,6 +181,7 @@ class Dictation(private val context: Context) {
     /** Everything stops, and the heard words and bars are cleared. */
     private fun finish() {
         later.removeCallbacksAndMessages(null)
+        generation += 1
         recognizer?.let {
             runCatching { it.cancel() }
             runCatching { it.destroy() }

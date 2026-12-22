@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,14 +49,18 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.ComposerAttachments
@@ -88,7 +93,7 @@ fun AttachmentStrip(attached: ComposerAttachments, locked: Boolean) {
                 Removable(!locked, "Remove photo", { attached.photos.removeAll { it.id == p.id } }) {
                     Image(
                         p.image.asImageBitmap(), null,
-                        Modifier.size(Tile).clip(TileShape).clickable(role = Role.Image) { open = i }
+                        Modifier.size(Tile).clip(TileShape).clickable(role = Role.Button, onClickLabel = "Open full screen") { open = i }
                             .semantics { contentDescription = "Attached photo" }.testTag("attached-photo"),
                         contentScale = ContentScale.Crop,
                     )
@@ -110,6 +115,18 @@ fun AttachmentStrip(attached: ComposerAttachments, locked: Boolean) {
     }
 }
 
+/**
+ * Lays out `drawn` square, as it's drawn, and takes touches `touch` square around its centre: a
+ * small control that's still easy to hit, with nothing moved around it. What follows it in the
+ * chain is `touch` big; put the drawn size back after it (`wrapContentSize().size(drawn)`).
+ */
+fun Modifier.reach(drawn: Dp, touch: Dp = 48.dp): Modifier = layout { measurable, _ ->
+    val t = touch.roundToPx()
+    val d = drawn.roundToPx()
+    val placeable = measurable.measure(Constraints.fixed(t, t))
+    layout(d, d) { placeable.place((d - t) / 2, (d - t) / 2) }
+}
+
 /** A tile with its × at the top corner, beside it rather than in it: a tap there only removes. */
 @Composable
 private fun Removable(removable: Boolean, label: String, remove: () -> Unit, tile: @Composable () -> Unit) {
@@ -119,9 +136,11 @@ private fun Removable(removable: Boolean, label: String, remove: () -> Unit, til
         AnimatedVisibility(removable, Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-8).dp), enter = fadeIn(), exit = fadeOut()) {
             val source = remember { MutableInteractionSource() }
             Box(
-                Modifier.size(22.dp).pressable(source, small = true)
+                // 22dp as drawn, 48dp to touch.
+                Modifier.reach(22.dp)
                     .clickable(source, indication = null, role = Role.Button, onClick = remove)
-                    .semantics { contentDescription = label }.testTag("remove-attachment"),
+                    .semantics { contentDescription = label }.testTag("remove-attachment")
+                    .wrapContentSize().size(22.dp).pressable(source, small = true),
                 contentAlignment = Alignment.Center,
             ) {
                 // The iPhone's xmark.circle.fill in its palette: a white cross on a dark disc.
@@ -139,7 +158,8 @@ private fun VideoTile(file: PickedFile) {
     val c = Trek.colors
     Box(
         Modifier.size(Tile).clip(TileShape).background(Color.Black).border(0.5.dp, c.border, TileShape)
-            .semantics {
+            // Read once, as one: not its length again from the badge.
+            .clearAndSetSemantics {
                 contentDescription = "Attached video, " + (file.progress?.let { "Sending, ${(it * 100).toInt()} percent" }
                     ?: listOfNotNull(file.duration?.let(Uploads::clock), fileSizeWords(file.size)).joinToString(", "))
             },
@@ -179,7 +199,8 @@ private fun FileTile(file: PickedFile) {
     Row(
         Modifier.height(Tile).clip(TileShape).background(c.text.copy(alpha = 0.05f)).border(0.5.dp, c.border, TileShape)
             .padding(start = 10.dp, end = 14.dp)
-            .semantics(mergeDescendants = true) {
+            // Read once, as one: not "N% sent" again from its line.
+            .clearAndSetSemantics {
                 contentDescription = "Attached file ${file.name}, " + (file.progress?.let { "Sending, ${(it * 100).toInt()} percent" } ?: fileSizeWords(file.size))
             },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp),

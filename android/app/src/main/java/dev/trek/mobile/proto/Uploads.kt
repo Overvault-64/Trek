@@ -28,6 +28,8 @@ object Uploads {
 
     /** At most this many photos and videos picked in one go. */
     const val PICK_LIMIT = 4
+    /** The name a file sent from here is kept under on the computer, before its date (an iPhone's says `iPhone`). */
+    const val FROM = "Android"
 
     /** A photo's longest side as it's sent, and about the most it weighs. */
     const val PHOTO_SIDE = 1600
@@ -134,13 +136,13 @@ object MessageFiles {
      */
     fun displayName(path: String): String {
         val name = path.trimEnd('/').substringAfterLast('/')
-        // `0` stands for a digit.
-        val prefix = "iPhone 0000-00-00 at 00.00.00 "
-        if (name.length <= prefix.length) return name
-        for ((c, p) in name.zip(prefix)) {
-            val ok = if (p == '0') c in '0'..'9' else c == p
-            if (!ok) return name
+        for (from in listOf("iPhone", Uploads.FROM)) {
+            // `0` stands for a digit.
+            val prefix = "$from 0000-00-00 at 00.00.00 "
+            if (name.length <= prefix.length) continue
+            val matches = name.zip(prefix).all { (c, p) -> if (p == '0') c in '0'..'9' else c == p }
+            if (matches) return name.substring(prefix.length)
         }
-        return name.substring(prefix.length)
+        return name
     }
 }

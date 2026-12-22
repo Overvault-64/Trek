@@ -116,16 +116,18 @@ object Picking {
             val videos = mutableListOf<PickedFile>()
             var lostVideo = false
             for (uri in uris) {
-                val type = context.contentResolver.getType(uri).orEmpty()
+                // A provider may refuse even to say what it holds: that pick is lost, not the app.
+                val type = runCatching { context.contentResolver.getType(uri).orEmpty() }.getOrDefault("")
                 if (type.startsWith("video/")) {
-                    val (name, size) = describe(context, uri)
-                    val refused = Uploads.tooBig(name, size)
-                    if (refused != null) {
-                        failed(refused)
-                        continue
+                    try {
+                        val (name, size) = describe(context, uri)
+                        Uploads.tooBig(name, size)?.let { throw TooBig(it) }
+                        videos.add(copy(context, uri, false, name))
+                    } catch (e: TooBig) {
+                        failed(e.message.orEmpty())
+                    } catch (e: Exception) {
+                        lostVideo = true
                     }
-                    val copied = runCatching { copy(context, uri, false, name) }.getOrNull()
-                    if (copied == null) lostVideo = true else videos.add(copied)
                 } else {
                     val image = runCatching { picture(context, uri) }.getOrNull()
                     if (image != null) photos.add(PickedPhoto(image)) else failed("That photo couldn't be read")
@@ -138,21 +140,35 @@ object Picking {
     /** Files from the document picker, copied here; one too big for the computer is said, not taken. */
     suspend fun files(context: Context, uris: List<Uri>, failed: (String) -> Unit): List<PickedFile> = withContext(Dispatchers.IO) {
         uris.mapNotNull { uri ->
-            val (name, size) = describe(context, uri)
-            Uploads.tooBig(name, size)?.let { failed(it); return@mapNotNull null }
-            val video = context.contentResolver.getType(uri).orEmpty().startsWith("video/")
-            runCatching { copy(context, uri, video, name) }.getOrElse {
+            var name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+            try {
+                val (named, size) = describe(context, uri)
+                name = named
+                Uploads.tooBig(name, size)?.let { throw TooBig(it) }
+                val video = context.contentResolver.getType(uri).orEmpty().startsWith("video/")
+                copy(context, uri, video, name)
+            } catch (e: TooBig) {
+                failed(e.message.orEmpty())
+                null
+            } catch (e: Exception) {
                 failed("Couldn't read $name")
                 null
             }
         }
     }
 
+    /** A pick the computer won't take, and why. */
+    private class TooBig(why: String) : Exception(why)
+
     /**
      * Where picks are read and copied: the app's, not the screen's, so a pick finishes, and lands in
-     * its thread's composer, even if the screen went meanwhile.
+     * its thread's composer, even if the screen went meanwhile. Anything a pick throws that wasn't
+     * caught on the way is dropped with it, never the app.
      */
-    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)
+    val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("Trek", "A pick failed", e) },
+    )
 
     /** Empties the copies (at launch: no composer holds one then). */
     fun clearCopies(context: Context) {
@@ -186,7 +202,7 @@ object Picking {
                         if (n < 0) break
                         total += n
                         // Stop copying past what the computer takes.
-                        Uploads.tooBig(name, total)?.let { throw IllegalStateException(it) }
+                        Uploads.tooBig(name, total)?.let { throw TooBig(it) }
                         out.write(buffer, 0, n)
                     }
                 }
@@ -213,12 +229,12 @@ object Picking {
         }
     }.getOrDefault(f)
 
-    /** A photo, at most twice the sent size along its long side (a camera's is 48 MB whole). */
+    /** A photo at the size it's sent, 1600 pixels along its long side at most (a camera's is 48 MB whole). */
     private fun picture(context: Context, uri: Uri): Bitmap {
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val longest = maxOf(info.size.width, info.size.height)
-            val most = Uploads.PHOTO_SIDE * 2
+            val most = Uploads.PHOTO_SIDE
             if (longest > most) {
                 val s = most.toFloat() / longest
                 decoder.setTargetSize((info.size.width * s).toInt().coerceAtLeast(1), (info.size.height * s).toInt().coerceAtLeast(1))
@@ -227,9 +243,28 @@ object Picking {
         }
     }
 
-    /** A picture from the computer's base64, or null. */
+    /** The most one decoded picture may weigh: a tall screenshot is made smaller to fit, as on the iPhone. */
+    const val PICTURE_BYTES = 24 shl 20
+    /** The longest side drawn: past it, some phones can't draw a picture at all. */
+    const val PICTURE_SIDE = 8192
+
+    /** A picture from the computer's base64, or null: under [PICTURE_BYTES] and [PICTURE_SIDE] decoded. */
     fun decode(base64: String): Bitmap? = runCatching {
         val bytes = Base64.decode(base64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val w = bounds.outWidth.toDouble()
+        val h = bounds.outHeight.toDouble()
+        if (w <= 0 || h <= 0) return@runCatching null
+        val k = minOf(1.0, Math.sqrt(PICTURE_BYTES * 0.98 / 4 / (w * h)), PICTURE_SIDE / maxOf(w, h))
+        var sample = 1
+        while (sample * 2 <= 1 / k) sample *= 2
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return@runCatching null
+        if (k >= 1.0) return@runCatching decoded
+        val tw = (w * k).toInt().coerceAtLeast(1)
+        val th = (h * k).toInt().coerceAtLeast(1)
+        if (decoded.width <= tw && decoded.height <= th) decoded
+        else Bitmap.createScaledBitmap(decoded, tw, th, true).also { if (it !== decoded) decoded.recycle() }
     }.getOrNull()
 }

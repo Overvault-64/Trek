@@ -49,6 +49,16 @@ class UploadsTest {
         assertEquals(4_194_304L, o["offset"]!!.jsonPrimitive.long)
         assertEquals("AAAA", o["data"]!!.jsonPrimitive.content)
         assertEquals("3", o["id"]!!.jsonPrimitive.content)
+        assertEquals(null, o["from"])
+        // From this phone, the computer keeps it under the phone's name, not "iPhone".
+        val from = obj(ClientMessage.UploadPart("id-1", "clip.mov", 1, 0, "AA", from = Uploads.FROM).encode("3"))
+        assertEquals("Android", from["from"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun aLongPictureIsATallScreenshotNotAPhonesScreen() {
+        assertEquals(true, dev.trek.mobile.ui.isLongPicture(1000, 2700))
+        assertEquals(false, dev.trek.mobile.ui.isLongPicture(1080, 2400))
+        assertEquals(false, dev.trek.mobile.ui.isLongPicture(100, 2000))
     }
 
     @Test fun aMessagesImageIsAskedForByItemAndIndexAtASize() {
@@ -116,6 +126,7 @@ class UploadsTest {
         assertEquals("mail sam@example.com" to emptyList<String>(), MessageFiles.split("mail sam@example.com"))
         assertEquals("clip.mov", MessageFiles.displayName("/a/clip.mov"))
         assertEquals("iPhone notes.txt", MessageFiles.displayName("/a/iPhone notes.txt"))
+        assertEquals("clip.mov", MessageFiles.displayName("/u/Android 2026-12-22 at 05.10.44 clip.mov"))
     }
 
     @Test fun somethingAttachedCanBeSentWithNoWords() {

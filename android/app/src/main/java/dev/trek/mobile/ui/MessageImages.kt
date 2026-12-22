@@ -6,11 +6,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -107,6 +110,13 @@ private fun UserBubble(text: String, images: Int, itemId: String) {
     }
 }
 
+/**
+ * A picture too tall to read whole fitted in the screen: a page's full-length screenshot, not a
+ * phone's screen (more than 2.6 times as tall as it's wide, and 240 pixels across at least), as
+ * the iPhone and the computer tell one.
+ */
+fun isLongPicture(width: Int, height: Int): Boolean = width >= 240 && height > width * 2.6f
+
 /** A tile's side: one large, a few side by side, and four that still fit the bubble. */
 fun messageImageSide(count: Int): Dp = when (count) {
     1 -> 168.dp
@@ -124,7 +134,7 @@ private fun MessageImages(itemId: String, count: Int, pictures: MessagePictures)
         for (i in 0 until shown) {
             val shape = RoundedCornerShape(10.dp)
             Box(
-                Modifier.size(side).clip(shape).clickable(role = Role.Image) { open = i }
+                Modifier.size(side).clip(shape).clickable(role = Role.Button, onClickLabel = "Open full screen") { open = i }
                     .semantics { contentDescription = "Image ${i + 1} of $count" }.testTag("message-image"),
             ) {
                 Thumbnail(side) { pictures.load(itemId, i, 480, "top") }
@@ -153,7 +163,7 @@ private fun Thumbnail(side: Dp, load: suspend () -> Bitmap?) {
                 b != null -> Image(
                     b.asImageBitmap(), null, Modifier.size(side), contentScale = ContentScale.Crop,
                     // A long one's top: its middle says nothing.
-                    alignment = if (b.height > b.width * 2) Alignment.TopCenter else Alignment.Center,
+                    alignment = if (isLongPicture(b.width, b.height)) Alignment.TopCenter else Alignment.Center,
                 )
                 got != null -> Icon(painterResource(R.drawable.ic_photo), null, tint = c.muted, modifier = Modifier.size(sym(17f)))
                 else -> CircularProgressIndicator(Modifier.size(16.dp), color = c.muted, strokeWidth = 1.5.dp)
@@ -181,6 +191,17 @@ fun ImageViewer(count: Int, start: Int, onDismiss: () -> Unit, load: suspend (In
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val b = image?.getOrNull()
                     when {
+                        // A page's full-length screenshot: as wide as the screen, scrolled down, as on the iPhone.
+                        b != null && isLongPicture(b.width, b.height) -> Box(
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Image(
+                                b.asImageBitmap(), "Image ${page + 1} of $count",
+                                Modifier.statusBarsPadding().padding(top = 56.dp).fillMaxWidth().aspectRatio(b.width.toFloat() / b.height),
+                                contentScale = ContentScale.FillWidth,
+                            )
+                        }
                         b != null -> Image(
                             b.asImageBitmap(), "Image ${page + 1} of $count",
                             Modifier.fillMaxSize()

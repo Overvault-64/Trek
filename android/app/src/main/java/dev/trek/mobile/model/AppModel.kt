@@ -298,28 +298,39 @@ class AppModel(
         val composer = attachments(key)
         composer.uploading = true
         scope.launch {
-            val failed: Pair<String, Boolean>? = try {
-                val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
-                val ids = upload(key, files) { id, f -> withContext(Dispatchers.Main) { composer.change(id, f) } }
-                sendFor(key, text, mode, consult, images, ids)?.let { (it.message ?: "The computer didn't take that.") to (it.code == "bad_request") }
-            } catch (e: RequestFailed) {
-                (e.message ?: "A file didn't go.") to false
-            }
-            withContext(Dispatchers.Main) {
-                composer.uploading = false
-                if (failed == null) {
-                    if (draft(key).trim() == typed) {
-                        keepDraft(key, "")
-                        _draftResets.tryEmit(key)
-                    }
-                    composer.clear()
-                } else {
-                    // The computer didn't take the message: a file it names may be gone from it, so
-                    // they go again next time.
-                    if (failed.second) files.forEach { f -> composer.change(f.id) { it.copy(sent = null) } }
-                    notice(failed.first)
+            var failed: Pair<String, Boolean>? = "The message didn't go." to false
+            try {
+                failed = try {
+                    val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
+                    val ids = upload(key, files) { id, f -> withContext(Dispatchers.Main) { composer.change(id, f) } }
+                    sendFor(key, text, mode, consult, images, ids)?.let { (it.message ?: "The computer didn't take that.") to (it.code == "bad_request") }
+                } catch (e: RequestFailed) {
+                    (e.message ?: "A file didn't go.") to false
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // Out of memory or anything else: said, and the composer is the user's again.
+                    "The message didn't go: ${e.message ?: e.javaClass.simpleName}" to false
                 }
-                done(failed?.first)
+            } finally {
+                // Whatever happened, the composer doesn't stay locked.
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                    composer.uploading = false
+                    val result = failed
+                    if (result == null) {
+                        if (draft(key).trim() == typed) {
+                            keepDraft(key, "")
+                            _draftResets.tryEmit(key)
+                        }
+                        composer.clear()
+                    } else {
+                        // The computer didn't take the message: a file it names may be gone from it, so
+                        // they go again next time.
+                        if (result.second) files.forEach { f -> composer.change(f.id) { it.copy(sent = null) } }
+                        notice(result.first)
+                    }
+                    done(result?.first)
+                }
             }
         }
     }
@@ -357,7 +368,7 @@ class AppModel(
         Uploads.tooBig(file.name, total)?.let { throw RequestFailed(it) }
         for ((offset, length) in Uploads.pieces(total)) {
             val data = withContext(Dispatchers.IO) { file.piece(offset, length) }
-            when (val reply = conn.request(ClientMessage.UploadPart(id, file.name, total, offset, data), timeoutMs = 120_000)) {
+            when (val reply = conn.request(ClientMessage.UploadPart(id, file.name, total, offset, data, from = Uploads.FROM), timeoutMs = 120_000)) {
                 is ServerMessage.UploadProgress -> {
                     progress(reply.received.toDouble() / maxOf(1L, reply.total))
                     if (reply.done) return id
@@ -381,7 +392,8 @@ class AppModel(
     }
 
     /** Messages' pictures, by thread, item, index and size. */
-    private val pictures = object : android.util.LruCache<String, android.graphics.Bitmap>(24 shl 20) {
+    // 64 MB of pixels, as on the iPhone; each picture is under 24 MB as decoded (Picking.decode).
+    private val pictures = object : android.util.LruCache<String, android.graphics.Bitmap>(64 shl 20) {
         override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
     }
 
@@ -400,8 +412,8 @@ class AppModel(
                 if (failed != null) {
                     val typed = draft(key)
                     keepDraft(key, if (typed.isBlank()) text else text + "\n" + typed)
-                    // Its photos too, unless others were picked since.
-                    attachments(key).photos.let { if (it.isEmpty()) it.addAll(photos) }
+                    // Its photos too, ahead of any picked since.
+                    attachments(key).photos.addAll(0, photos)
                     _draftResets.tryEmit(key)
                     notice(failed)
                 }

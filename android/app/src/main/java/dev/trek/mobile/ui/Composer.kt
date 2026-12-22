@@ -13,6 +13,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -259,10 +260,12 @@ private fun RoundButton(
 ) {
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(34.dp).pressable(source, small = true).clip(CircleShape).background(fill)
+        // 34dp as drawn, 48dp to touch.
+        modifier.reach(34.dp)
             .clickable(source, indication = null, role = Role.Button, enabled = enabled, onClick = onClick)
             .semantics { contentDescription = label }
-            .testTag(tag),
+            .testTag(tag)
+            .wrapContentSize().size(34.dp).pressable(source, small = true).clip(CircleShape).background(fill),
         contentAlignment = Alignment.Center,
     ) { icon() }
 }

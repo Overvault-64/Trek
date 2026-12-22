@@ -105,13 +105,18 @@ sealed interface ClientMessage {
      * A piece of a video or file going with a message (feature `uploads`): `data` is base64 of the
      * bytes of `name` from `offset`, at most [Uploads.PIECE] of them. Answered with `upload_progress`.
      */
-    data class UploadPart(val uploadId: String, val name: String, val total: Long, val offset: Long, val data: String) : ClientMessage {
+    data class UploadPart(
+        val uploadId: String, val name: String, val total: Long, val offset: Long, val data: String,
+        /** Who sends it, for the name the computer keeps it under (else it says `iPhone`). */
+        val from: String? = null,
+    ) : ClientMessage {
         override fun encode(id: String?) = obj("upload_part", id) {
             put("upload_id", uploadId)
             put("name", name)
             put("total", total)
             put("offset", offset)
             put("data", data)
+            from?.let { put("from", it) }
         }
     }
 
