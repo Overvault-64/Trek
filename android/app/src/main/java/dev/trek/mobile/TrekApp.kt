@@ -4,9 +4,12 @@ import android.app.Application
 import android.os.Build
 import android.provider.Settings
 import android.text.format.DateFormat
+import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.Clock
 import dev.trek.mobile.model.IconStore
+import dev.trek.mobile.model.LookStore
+import dev.trek.mobile.model.Prefs
 import dev.trek.mobile.store.KeystoreSealer
 import dev.trek.mobile.store.PairingStore
 import java.io.File
@@ -31,6 +34,7 @@ class TrekApp : Application() {
             deviceName = ::deviceName,
             demoFlag = PrefsDemoFlag(getSharedPreferences("trek", MODE_PRIVATE)),
             icons = IconStore(File(cacheDir, "icons")),
+            looks = LookStore(AppPrefs(getSharedPreferences("appearance", MODE_PRIVATE))) { it == DemoHost.ID },
         )
         model.start()
     }
@@ -46,4 +50,10 @@ private class PrefsDemoFlag(private val prefs: android.content.SharedPreferences
     override var on: Boolean
         get() = prefs.getBoolean("demo", false)
         set(value) = prefs.edit().putBoolean("demo", value).apply()
+}
+
+/** Settings › Appearance and the last look a computer sent. */
+private class AppPrefs(private val prefs: android.content.SharedPreferences) : Prefs {
+    override fun string(key: String): String? = prefs.getString(key, null)
+    override fun set(key: String, value: String?) = prefs.edit().putString(key, value).apply()
 }

@@ -26,7 +26,7 @@ class MainActivity : FragmentActivity() {
         val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !fromRecents) handle(intent)
         setContent {
-            TrekTheme {
+            TrekTheme(model.looks) {
                 TrekRoot(model)
             }
         }
@@ -48,6 +48,11 @@ class MainActivity : FragmentActivity() {
     override fun onPause() {
         model.active(false)
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) AppIcon.apply(this, model.looks.appearance.value.icon)
     }
 
     /** A `trek://pair` link only opens the confirmation: links don't act. */

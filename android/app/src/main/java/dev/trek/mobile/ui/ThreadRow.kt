@@ -22,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,9 +65,6 @@ import dev.trek.mobile.ui.theme.TrekColors
 import dev.trek.mobile.ui.theme.TrekType
 import kotlin.math.ceil
 import kotlinx.coroutines.delay
-
-/** One line a row, whatever it says (Settings › Appearance). */
-val LocalCompactRows = staticCompositionLocalOf { false }
 
 /** Where a row's title starts, from its leading edge: past the state column. */
 val TitleInset = 30.dp
@@ -125,7 +121,7 @@ fun ThreadRow(
 ) {
     val t = row.thread
     val state = RowState.of(t)
-    val compact = LocalCompactRows.current
+    val compact = Trek.compact
     val pad = if (compact) 7.dp else if (state.says) 8.dp else 10.dp
     Box(
         modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 20.dp, end = 18.dp, top = pad, bottom = pad)

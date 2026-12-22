@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,6 +55,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.trek.mobile.model.StatusLook
+import dev.trek.mobile.model.ArtStyle
+import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.HostThread
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -114,18 +117,23 @@ fun BoxScope.TopGround(
     below: Dp = 0.dp,
     /** The page's own ground, where it isn't the window's. */
     ground: Color = Trek.colors.window,
+    /** The page's art, which goes on under the bar where it's edge to edge. */
+    art: ArtSurface? = null,
     /** Once the page scrolls: a bar of its own colour closed off by a line, not a ground that fades. */
     bar: Boolean = false,
 ) {
+    val over = art != null && artStyle(art) == ArtStyle.FULL
     val c = Trek.colors
     val shown by animateFloatAsState(if (under) 1f else 0f, tween(180), label = "ground")
     Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
         // [below] keeps the ground going under whatever rides just beneath the bar (the context pill).
-        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = shown }.background(if (!bar) ground else if (c.dark) Color(0xF5171C27) else Color(0xF5FFFFFF))) {
+        val fill = if (!bar) ground else if (c.dark) c.text.copy(alpha = 0.055f).compositeOver(ground).copy(alpha = 0.96f) else c.raised.copy(alpha = 0.96f)
+        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = shown }.background(fill)) {
+            if (art != null) ArtBackdrop(art, fullOnly = true, modifier = Modifier.matchParentSize())
             Spacer(Modifier.statusBarsPadding().height(BarHeight + below))
         }
         if (bar) Box(Modifier.fillMaxWidth().height(0.5.dp).graphicsLayer { alpha = shown }.background(c.text.copy(alpha = 0.12f)))
-        else Box(
+        else if (!over) Box(
             Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = shown }
                 .background(Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f)))),
         )
@@ -197,17 +205,12 @@ fun LargeTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** The trail picture across the top of a screen, fading into the ground (Welcome, New thread). */
+/** The trail picture across the top of a screen, fading into the ground (Welcome). */
 @Composable
 fun Backdrop(height: Dp, modifier: Modifier = Modifier) {
     Image(
         painterResource(R.drawable.backdrop), null, contentScale = ContentScale.Crop,
-        modifier = modifier.fillMaxWidth().height(height)
-            .graphicsLayer { alpha = 0.9f; compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                drawRect(Brush.verticalGradient(0f to Color.Black, 0.55f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent), blendMode = BlendMode.DstIn)
-            },
+        modifier = modifier.fillMaxWidth().height(height).fadingDown(),
     )
 }
 

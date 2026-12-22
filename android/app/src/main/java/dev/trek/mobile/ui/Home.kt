@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.HostThread
 import dev.trek.mobile.model.HostUi
 import dev.trek.mobile.model.MachineKind
@@ -221,6 +222,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Box(Modifier.fillMaxSize().background(c.window)) {
+        ArtBackdrop(ArtSurface.THREAD_LIST, 300.dp)
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
@@ -319,6 +321,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
                     onNewThread = onNewThread,
                 )
             },
+            art = ArtSurface.THREAD_LIST,
         )
         Toasts(toasts)
     }

@@ -19,8 +19,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.ComposerRules
 import dev.trek.mobile.proto.RunState
+import dev.trek.mobile.ui.theme.activity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.scrollBy
@@ -121,7 +123,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
     // card is up (one flag for the screen, so answering one doesn't lift it from another).
     val secret = pending.any { (p, _, _) -> p.kind == "question" && p.questions.orEmpty().any { it.secret } }
     if (secret) {
-        val activity = LocalContext.current as? android.app.Activity
+        val activity = LocalContext.current.activity()
         DisposableEffect(activity) {
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
@@ -201,6 +203,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
     val c = Trek.colors
     val under by remember { derivedStateOf { list.canScrollBackward } }
     BoxWithConstraints(Modifier.fillMaxSize().background(c.window).imePadding()) {
+        ArtBackdrop(ArtSurface.THREAD)
         // The requests may take all the room under the bar but a strip of transcript, as on the
         // iPhone; past that they scroll.
         val cardsMax = (maxHeight - WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - BarHeight - 64.dp - ComposerRoom)
@@ -342,7 +345,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit) {
             }
         }
         val t = row?.thread
-        TopGround(under = under, title = null, showTitle = false, below = if (t?.context != null || t?.cost != null) 40.dp else 0.dp, leading = {
+        TopGround(under = under, title = null, showTitle = false, art = ArtSurface.THREAD, below = if (t?.context != null || t?.cost != null) 40.dp else 0.dp, leading = {
             GlassCircle(R.drawable.lucide_chevron_left, "Back", onBack, Modifier.testTag("back"))
             Column(Modifier.padding(start = 4.dp, end = 64.dp)) {
                 Text(

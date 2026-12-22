@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.Note
@@ -101,6 +102,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val shown = notes.orEmpty().filter { query.isBlank() || it.title.contains(query, true) || it.preview.contains(query, true) }
     Box(Modifier.fillMaxSize().background(c.window)) {
+        ArtBackdrop(ArtSurface.PANE, 300.dp)
         LazyColumn(
             Modifier.fillMaxSize().testTag("notes"), state = list,
             contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 32.dp),
@@ -160,7 +162,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
                 })
             }
         }
-        TopGround(under = list.canScrollBackward, title = "Notes", showTitle = list.firstVisibleItemIndex > 0, trailing = {
+        TopGround(under = list.canScrollBackward, title = "Notes", showTitle = list.firstVisibleItemIndex > 0, art = ArtSurface.PANE, trailing = {
             if (hostId != null) GlassCircle(R.drawable.lucide_square_pen, "New note", onClick = {
                 scope.launch {
                     try {

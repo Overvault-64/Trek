@@ -234,6 +234,8 @@ sealed interface ServerMessage {
         val unlisted: List<ThreadSummary>,
         /** Whether the computer lets a thread run with no prompts and no sandbox. */
         val fullAccess: Boolean = false,
+        /** How the computer looks; none from one too old to say, or that said it in a way this app can't read. */
+        val look: dev.trek.mobile.model.MacLook? = null,
     ) : ServerMessage
     data class Thread(val thread: ThreadSummary) : ServerMessage
     data class Unlisted(val thread: ThreadSummary) : ServerMessage
@@ -277,7 +279,7 @@ sealed interface ServerMessage {
                 when (type) {
                     "paired" -> Paired(re, o.str("token")!!, o.decode("host")!!, o.strings("routes"), o.strings("features"))
                     "welcome" -> Welcome(re, o.decode("host")!!, o.strings("routes"), o.strings("features"))
-                    "snapshot" -> Snapshot(o.each("threads"), o.each("projects"), o.each("agents"), o.each("unlisted"), o.bool("full_access") ?: false)
+                    "snapshot" -> Snapshot(o.each("threads"), o.each("projects"), o.each("agents"), o.each("unlisted"), o.bool("full_access") ?: false, o.look())
                     "thread" -> Thread(o.decode("thread")!!)
                     "unlisted" -> Unlisted(o.decode("thread")!!)
                     "thread_removed" -> ThreadRemoved(o.str("thread_id")!!)
@@ -303,6 +305,10 @@ private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitiv
 private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
 private fun JsonObject.strings(key: String): List<String> =
     (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
+
+/** A look this app can't read costs only itself, not the threads that came with it. */
+private fun JsonObject.look(): dev.trek.mobile.model.MacLook? =
+    runCatching { decode<dev.trek.mobile.model.MacLook>("look") }.getOrNull()
 
 internal inline fun <reified T> JsonObject.decode(key: String): T? =
     this[key]?.let { wireJson.decodeFromJsonElement<T>(it) }

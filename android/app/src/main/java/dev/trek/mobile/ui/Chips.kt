@@ -69,6 +69,7 @@ import dev.trek.mobile.proto.ThreadSummary
 import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
+import dev.trek.mobile.ui.theme.activity
 import kotlinx.coroutines.launch
 
 /**
@@ -177,7 +178,7 @@ private fun AccessChip(
 ) {
     val c = Trek.colors
     var open by remember { mutableStateOf(false) }
-    val activity = LocalContext.current as? FragmentActivity
+    val activity = LocalContext.current.activity() as? FragmentActivity
     val scope = rememberCoroutineScope()
     Box {
         Chip("Access: ${access.label}", "chip-access", onClick = { open = true }) {

@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppModel.Companion.NEW_THREAD_DRAFT
+import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.NewThreadDefaults
 import dev.trek.mobile.model.StudyKind
 import dev.trek.mobile.model.needsUpdateLine
@@ -149,7 +150,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
     Box(Modifier.fillMaxSize().background(c.window)) {
-        Backdrop(420.dp)
+        ArtBackdrop(ArtSurface.NEW_THREAD, 520.dp)
         Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding().statusBarsPadding().padding(top = BarHeight)) {
             Spacer(Modifier.weight(1f))
             Column(

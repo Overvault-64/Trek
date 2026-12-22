@@ -3,6 +3,7 @@ package dev.trek.mobile.ui
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.LaunchedEffect
+import dev.trek.mobile.ui.theme.activity
 import kotlinx.coroutines.delay
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -207,7 +208,7 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
     val warning = remember(detail) { CommandRisk.warning(detail) }
     val read = !long || expanded
     val locked = ApprovalWords.mustOpen(item.request_id.orEmpty(), long, expanded)
-    val activity = LocalContext.current as? FragmentActivity
+    val activity = LocalContext.current.activity() as? FragmentActivity
     val scope = rememberCoroutineScope()
     val title = item.title.orEmpty()
 
