@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,6 +86,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
@@ -126,6 +129,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
     val context = LocalContext.current
     val view = LocalView.current
     val clipboard = LocalClipboardManager.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     val notes = model.notes
     val ui by model.ui.collectAsStateWithLifecycle()
@@ -134,14 +138,17 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
     val features = host?.features.orEmpty()
 
     // What's on screen, and what the computer has as far as the phone knows: kept through a turn of the phone.
-    var field by rememberSaveable(noteId, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    var saved by rememberSaveable(noteId) { mutableStateOf("") }
-    var base by rememberSaveable(noteId) { mutableStateOf<Long?>(null) }
-    var loaded by rememberSaveable(noteId) { mutableStateOf(false) }
-    var writing by rememberSaveable(noteId) { mutableStateOf(false) }
+    val draft = rememberSaveable(noteId, saver = Draft.Saver) { Draft() }
+    var field by draft::field
+    var saved by draft::saved
+    var base by draft::base
+    var loaded by draft::loaded
+    var writing by draft::writing
     var confirming by rememberSaveable(noteId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
-    var adding by remember { mutableStateOf(false) }
+    val photosComing by notes.photos.collectAsStateWithLifecycle()
+    val photoKey = notes.key(hostId, noteId)
+    val adding = photoKey in photosComing
     /** The words a save failed with: the next change, or the connection coming back, tries again. */
     var stuck by remember { mutableStateOf<String?>(null) }
     /** The computer's version, when it refused a save because it had changed. */
@@ -178,7 +185,12 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
                 base = n.modified
             } catch (e: RequestFailed) {
                 stuck = body
-                if (e.code == "conflict") theirs = try { notes.read(hostId, noteId) } catch (_: RequestFailed) { null }
+                if (e.code == "conflict") theirs = try {
+                    notes.read(hostId, noteId)
+                } catch (e: RequestFailed) {
+                    model.notice(e.message ?: "Couldn't open the note.")
+                    null
+                }
                 else model.notice(e.message ?: "Couldn't save the note.")
             } finally {
                 saving = false
@@ -191,8 +203,8 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
             // Back after the app was closed: the words were made on this version.
             base?.let { notes.adoptIfNone(hostId, Note(noteId, "", saved, it)) }
         } else notes.held(hostId, noteId)?.let(::load)
-        // Closed with changes not yet saved: carry on from them. The save they wait on still goes.
-        notes.left(hostId, noteId)?.let { if (it != field.text) { field = TextFieldValue(it, TextRange(it.length)); loaded = true } }
+        // Closed with changes not yet saved: carry on from them, and save them from here.
+        notes.takeLeft(hostId, noteId)?.let { if (it != field.text) { field = TextFieldValue(it, TextRange(it.length)); loaded = true } }
     }
     LaunchedEffect(noteId, connected) {
         stuck = null
@@ -212,8 +224,11 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
     }
     DisposableEffect(noteId) {
         onDispose {
-            if (deleted || context.activity()?.isChangingConfigurations == true) return@onDispose
-            if (made && loaded && field.text.isBlank()) notes.delete(hostId, noteId)
+            val activity = context.activity()
+            if (deleted || (activity?.isChangingConfigurations == true && !draft.isLong)) return@onDispose
+            // Android may take the screen away behind another app and bring it back: the note isn't left then.
+            val returns = lifecycle.currentState == Lifecycle.State.DESTROYED && activity?.isFinishing != true
+            if (made && loaded && field.text.isBlank()) { if (!returns) notes.delete(hostId, noteId) }
             // Saved by the app, after a save still out or once the computer is back.
             else if (loaded && theirs == null && field.text != saved) notes.leave(hostId, noteId, field.text)
         }
@@ -222,7 +237,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
     fun apply(e: NoteEditing.Edit) { field = TextFieldValue(e.text, TextRange(e.start.coerceIn(0, e.text.length), e.end.coerceIn(0, e.text.length))) }
     fun typed(new: TextFieldValue) {
         // Return after a list item carries the list on (or ends it, after an empty one).
-        val carried = NoteEditing.insertedNewline(field.text, new.text)?.let { NoteEditing.newline(new.text, it) }
+        val carried = NoteEditing.insertedNewline(field.text, new.text, new.selection.start)?.let { NoteEditing.newline(new.text, it) }
         if (carried != null) apply(carried) else field = new
     }
     fun format(action: FormatAction) {
@@ -237,27 +252,24 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
         )
     }
 
-    // The picked photo goes to the computer, to keep with the notes, and the line that shows it where the cursor was.
+    // The picked photo goes to the computer, to keep with the notes; then the line that shows it goes where the cursor was.
+    var photoAt by rememberSaveable(noteId) { mutableStateOf<List<Int>?>(null) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val at = field.selection
-        adding = true
-        scope.launch {
-            try {
-                val picked = Picking.media(context.applicationContext, listOf(uri)) {}.first.firstOrNull()
-                val data = picked?.let { withContext(Dispatchers.Default) { it.upload() } }?.data
-                if (data == null) model.notice("That photo couldn't be read")
-                else {
-                    val image = notes.addImage(hostId, noteId, data)
-                    val end = field.text.length
-                    apply(NoteEditing.insertLines(field.text, at.min.coerceAtMost(end), at.max.coerceAtMost(end), image.markdown))
-                }
-            } catch (e: RequestFailed) {
-                model.notice(e.message ?: "Couldn't add that photo.")
-            } finally {
-                adding = false
-            }
+        val app = context.applicationContext
+        photoAt = arrayListOf(field.selection.min, field.selection.max)
+        notes.addPhoto(hostId, noteId) {
+            val picked = Picking.media(app, listOf(uri)) {}.first.firstOrNull()
+            withContext(Dispatchers.Default) { picked?.upload()?.data }
         }
+    }
+    val photoLine = photosComing[photoKey]
+    LaunchedEffect(photoLine, loaded) {
+        if (photoLine == null || !loaded) return@LaunchedEffect
+        val end = field.text.length
+        apply(NoteEditing.insertLines(field.text, (photoAt?.get(0) ?: end).coerceAtMost(end), (photoAt?.get(1) ?: end).coerceAtMost(end), photoLine))
+        photoAt = null
+        notes.photoPlaced(hostId, noteId)
     }
 
     val status = when {
@@ -375,6 +387,33 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
                 stuck = null
                 theirs = null
                 load(n)
+            },
+        )
+    }
+}
+
+/** A note's words while it's open, and what the computer has as far as the phone knows. */
+private class Draft {
+    var field by mutableStateOf(TextFieldValue())
+    var saved by mutableStateOf("")
+    var base by mutableStateOf<Long?>(null)
+    var loaded by mutableStateOf(false)
+    var writing by mutableStateOf(false)
+
+    /** More than Android keeps for a screen it takes away: such a note is read again, its unsaved words left with [AppModel.notes]. */
+    val isLong get() = field.text.length + saved.length > 100_000
+
+    companion object {
+        val Saver = Saver<Draft, ArrayList<Any?>>(
+            save = { d -> if (d.isLong) null else arrayListOf(d.field.text, d.field.selection.start, d.field.selection.end, d.saved, d.base, d.loaded, d.writing) },
+            restore = { s ->
+                Draft().apply {
+                    field = TextFieldValue(s[0] as String, TextRange(s[1] as Int, s[2] as Int))
+                    saved = s[3] as String
+                    base = s[4] as Long?
+                    loaded = s[5] as Boolean
+                    writing = s[6] as Boolean
+                }
             },
         )
     }

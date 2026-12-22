@@ -142,12 +142,12 @@ object NoteEditing {
         return Edit(text.substring(0, at) + next + text.substring(at), at + next.length)
     }
 
-    /** Where a single new line went in, as the offset just after it; null when that isn't what happened. */
-    fun insertedNewline(old: String, new: String): Int? {
-        if (new.length != old.length + 1) return null
-        var i = 0
-        while (i < old.length && old[i] == new[i]) i++
-        return if (new[i] == '\n' && old.regionMatches(i, new, i + 1, old.length - i)) i + 1 else null
+    /** Where a single new line went in, as the offset just after it ([cursor]: where typing left it); null when that isn't what happened. */
+    fun insertedNewline(old: String, new: String, cursor: Int): Int? {
+        // By the cursor, which is right after it: beside another new line the two texts alone don't say which is the new one.
+        val i = cursor - 1
+        if (new.length != old.length + 1 || i !in new.indices || new[i] != '\n') return null
+        return if (old.regionMatches(0, new, 0, i) && old.regionMatches(i, new, cursor, old.length - i)) cursor else null
     }
 
     private val box = Regex("""^(\s*[-*+]\s+\[)([ xX])(\])""")

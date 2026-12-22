@@ -10,6 +10,7 @@ import dev.trek.mobile.proto.NoteSummary
 import dev.trek.mobile.proto.NotesReply
 import dev.trek.mobile.proto.ServerMessage
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +29,8 @@ class Notes(
     /** Waits until the computer is in reach: false when it isn't paired any more. */
     private val reached: suspend (hostId: String) -> Boolean,
     private val isConnected: (hostId: String) -> Boolean,
+    /** Waits until the computer is out of reach. */
+    private val lost: suspend (hostId: String) -> Unit,
     private val later: (suspend () -> Unit) -> Unit,
     private val notice: (String, Boolean) -> Unit,
 ) {
@@ -42,20 +45,31 @@ class Notes(
 
     /** What a closed note had that isn't saved yet. */
     private val left = ConcurrentHashMap<String, String>()
-    private val deleted: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Notes deleted here, and which asking for the list came after the computer had: an earlier one may still hold them. */
+    private val deleted = ConcurrentHashMap<String, Long>()
+    private val asks = AtomicLong()
+
+    private val _photos = MutableStateFlow<Map<String, String?>>(emptyMap())
+    /** Photos on their way into a note, by "host/note": null until the computer has it, then the line that shows it. */
+    val photos: StateFlow<Map<String, String?>> = _photos
 
     /** Notes made here: left empty, they go again. */
     private val made: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private fun key(hostId: String, id: String) = "$hostId/$id"
+    fun key(hostId: String, id: String) = "$hostId/$id"
     private fun change(hostId: String, with: (HeldNotes) -> HeldNotes) = _held.update { it + (hostId to with(it[hostId] ?: HeldNotes())) }
 
     fun load(hostId: String) {
         change(hostId) { it.copy(loading = true) }
+        val asked = asks.incrementAndGet()
         later {
             try {
                 val list = ask(hostId, ClientMessage.Notes).read<NotesReply>().notes.sortedByDescending { it.modified }
-                change(hostId) { it.copy(list = list.filterNot { n -> key(hostId, n.id) in deleted }, loaded = true, loading = false, failed = false) }
+                    .filter { n -> (deleted[key(hostId, n.id)] ?: 0) <= asked }
+                // Brought back on the computer since: a note like any other.
+                list.forEach { deleted.remove(key(hostId, it.id)) }
+                change(hostId) { it.copy(list = list, loaded = true, loading = false, failed = false) }
             } catch (e: RequestFailed) {
                 change(hostId) { it.copy(loading = false, failed = true) }
             }
@@ -73,6 +87,9 @@ class Notes(
 
     fun held(hostId: String, id: String): Note? = open[key(hostId, id)]
     fun left(hostId: String, id: String): String? = left[key(hostId, id)]
+
+    /** What the note had unsaved as it closed, for the screen that shows it again: its to save now. */
+    fun takeLeft(hostId: String, id: String): String? = left.remove(key(hostId, id))
     fun isMade(hostId: String, id: String): Boolean = key(hostId, id) in made
 
     suspend fun create(hostId: String): Note {
@@ -90,7 +107,13 @@ class Notes(
     suspend fun save(hostId: String, id: String, body: String): Note {
         val key = key(hostId, id)
         return locks.getOrPut(key) { Mutex() }.withLock {
-            val note = ask(hostId, ClientMessage.SaveNote(id, body, open[key]?.modified)).read<NoteReply>().note
+            val note = try {
+                ask(hostId, ClientMessage.SaveNote(id, body, open[key]?.modified)).read<NoteReply>().note
+            } catch (e: RequestFailed) {
+                // A save that went through though its answer was lost: the change is this one.
+                if (e.code != "conflict") throw e
+                read(hostId, id).takeIf { it.body == body } ?: throw e
+            }
             open[key] = note
             left.remove(key, body)
             change(hostId) { h -> h.copy(list = h.list.map { if (it.id == id) it.copy(title = note.title, modified = note.modified) else it }) }
@@ -120,9 +143,9 @@ class Notes(
                         left.remove(key, body)
                         notice("That note changed on ${name(hostId)}, so your last changes to it weren't saved.", true)
                     } else if (isConnected(hostId)) {
-                        // Kept: opening the note again carries on from these words.
+                        // Kept, and tried again once the computer has gone and come back.
                         notice(e.message ?: "Couldn't save the note.", true)
-                        return@later
+                        lost(hostId)
                     }
                 }
             }
@@ -132,7 +155,7 @@ class Notes(
     /** Delete a note: the computer keeps it in the notes folder's Deleted. */
     fun delete(hostId: String, id: String) {
         val key = key(hostId, id)
-        if (!deleted.add(key)) return
+        if (deleted.putIfAbsent(key, Long.MAX_VALUE) != null) return
         val gone = _held.value[hostId]?.list?.firstOrNull { it.id == id }
         change(hostId) { h -> h.copy(list = h.list.filterNot { it.id == id }) }
         left.remove(key)
@@ -140,6 +163,7 @@ class Notes(
             try {
                 tell(hostId, ClientMessage.DeleteNote(id))
                 open.remove(key)
+                deleted[key] = asks.get() + 1
             } catch (e: RequestFailed) {
                 deleted.remove(key)
                 notice(e.message ?: "Couldn't delete the note.", true)
@@ -150,6 +174,26 @@ class Notes(
         }
     }
 
-    /** Keep a photo with the computer's notes: the line that shows it. */
-    suspend fun addImage(hostId: String, id: String, data: String): NoteImage = ask(hostId, AddNoteImage(id, data)).read()
+    /**
+     * Keeps a photo with the computer's notes ([read]: the photo as it goes there, null when it can't
+     * be read). The app's work, not the screen's: turning the phone meanwhile loses nothing.
+     */
+    fun addPhoto(hostId: String, id: String, read: suspend () -> String?) {
+        val key = key(hostId, id)
+        _photos.update { it + (key to null) }
+        later {
+            var line: String? = null
+            try {
+                val data = read()
+                if (data == null) notice("That photo couldn't be read", true) else line = ask(hostId, AddNoteImage(id, data)).read<NoteImage>().markdown
+            } catch (e: RequestFailed) {
+                notice(e.message ?: "Couldn't add that photo.", true)
+            } finally {
+                _photos.update { if (line == null) it - key else it + (key to line) }
+            }
+        }
+    }
+
+    /** The photo's line is in the note. */
+    fun photoPlaced(hostId: String, id: String) = _photos.update { it - key(hostId, id) }
 }

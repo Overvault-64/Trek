@@ -712,7 +712,8 @@ class AppModel(
         { id -> _ui.value.hosts.firstOrNull { it.hostId == id }?.name ?: "your computer" },
         reached = { id -> _ui.first { s -> s.hosts.none { it.hostId == id } || s.hosts.any { it.hostId == id && it.connected } }.hosts.any { it.hostId == id } },
         isConnected = { id -> _ui.value.hosts.any { it.hostId == id && it.connected } },
-        ::later, ::notice,
+        lost = { id -> _ui.first { s -> s.hosts.none { it.hostId == id && it.connected } } },
+        later = ::later, notice = ::notice,
     )
 
     /** What the thread list's rows can do. */

@@ -73,7 +73,9 @@ import dev.trek.mobile.R
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 import java.io.File
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -225,7 +227,10 @@ private class PdfPages(file: File) : AutoCloseable {
             if (closed) return@withLock null
             runCatching {
                 renderer.openPage(i).use { p ->
-                    val b = Bitmap.createBitmap(width, (width / shapes[i]).roundToInt().coerceIn(1, 8192), Bitmap.Config.ARGB_8888)
+                    // No more than Android draws at once, whatever the page's shape.
+                    val tall = width / shapes[i]
+                    val fit = min(1f, sqrt(MOST_PIXELS / (width * tall)))
+                    val b = Bitmap.createBitmap((width * fit).roundToInt().coerceAtLeast(1), (tall * fit).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                     b.eraseColor(android.graphics.Color.WHITE)
                     p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     b.asImageBitmap()
@@ -240,6 +245,8 @@ private class PdfPages(file: File) : AutoCloseable {
     }
 
     companion object {
+        private const val MOST_PIXELS = 16_000_000f
+
         /** A PDF's first page and how many it has; null for one that can't be read. */
         suspend fun first(file: File): Pair<ImageBitmap, Int>? = withContext(Dispatchers.IO) {
             runCatching { PdfPages(file).use { p -> p.page(0, 360)?.let { it to p.count } } }.getOrNull()
@@ -253,7 +260,9 @@ private fun PdfReader(file: File, title: String, onClose: () -> Unit) = Dialog(o
     val c = Trek.colors
     val context = LocalContext.current
     val pages by produceState<Result<PdfPages>?>(null, file) { value = withContext(Dispatchers.IO) { runCatching { PdfPages(file) } } }
-    DisposableEffect(pages) { onDispose { pages?.getOrNull()?.close() } }
+    // By its own name: read at the end, `pages` is already the next one.
+    val held = pages
+    DisposableEffect(held) { onDispose { held?.getOrNull()?.close() } }
     var zoom by remember { mutableFloatStateOf(1f) }
     val sideways = rememberScrollState()
     val pinch = rememberTransformableState { z, _, _ -> zoom = (zoom * z).coerceIn(1f, 4f) }

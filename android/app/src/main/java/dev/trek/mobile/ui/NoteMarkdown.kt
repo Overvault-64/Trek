@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.proto.Feature
 import dev.trek.mobile.proto.MediaChunk
 import dev.trek.mobile.proto.NoteAsset
@@ -245,9 +247,15 @@ object NoteInline {
     }
 }
 
+/** Whatever a link's encoding hid, nothing but what's kept with the notes is asked for. */
+private fun keptOnly(path: String) {
+    if (!NoteFileRef.isKept(path)) throw RequestFailed("That file isn't kept with your notes", "not_found")
+}
+
 /** Where a note's pictures come from: its computer, when it sends them. */
 internal fun notePictures(model: AppModel, hostId: String, noteId: String, features: List<String>) =
     ThreadMedia("$hostId:notes", noteId, Feature.NOTE_IMAGES in features, NoteFileRef::isKept) { m ->
+        keptOnly(m.path)
         val a = model.ask(hostId, NoteAssetRequest(noteId, m.path, m.maxPx, m.long)).read<NoteAsset>()
         MediaChunk(path = a.path, mime = a.mime, bytes_b64 = a.data, width = a.width, height = a.height, cut = a.cut)
     }
@@ -255,6 +263,7 @@ internal fun notePictures(model: AppModel, hostId: String, noteId: String, featu
 /** Where the other files kept with the notes come from, a piece at a time. */
 internal fun noteFiles(model: AppModel, hostId: String, features: List<String>) =
     ThreadMedia("$hostId:notes", "", Feature.NOTE_FILES in features, NoteFileRef::isKept) { m ->
+        keptOnly(m.path)
         val f = model.ask(hostId, NoteFileRequest(m.path, m.offset, m.length ?: ThreadFiles.PIECE)).read<NoteFileChunk>()
         MediaChunk(path = f.path, mime = f.mime, offset = f.offset, total = f.total, bytes_b64 = f.bytes_b64)
     }
@@ -299,7 +308,8 @@ private fun Line(line: NoteLine, s: Float, onToggle: ((Int) -> Unit)?) {
         NoteLine.Kind.Paragraph -> Inline(line.text, s)
         is NoteLine.Kind.Bullet -> Row(Modifier.padding(start = (k.indent * 18 + 4).dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             // Its foot 0.28 of the text over the baseline.
-            Box(Modifier.alignBy { it.measuredHeight + (s * 0.28f).dp.roundToPx() }.size(5.dp).clip(CircleShape).background(c.text.copy(alpha = 0.55f)))
+            val foot = with(LocalDensity.current) { (s * 0.28f).dp.roundToPx() }
+            Box(Modifier.alignBy { it.measuredHeight + foot }.size(5.dp).clip(CircleShape).background(c.text.copy(alpha = 0.55f)))
             Inline(line.text, s, modifier = Modifier.alignBy(FirstBaseline))
         }
         is NoteLine.Kind.Numbered -> Row(Modifier.padding(start = (k.indent * 18).dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {

@@ -34,10 +34,12 @@ class NoteEditingTest {
         assertEquals("# milk", NoteEditing.toggle("milk", 0, 0, Block.Heading(1)).text)
     }
 
-    private fun typeReturn(text: String): Edit? {
-        val new = text + "\n"
-        return NoteEditing.insertedNewline(text, new)?.let { NoteEditing.newline(new, it) }
+    private fun typeReturn(text: String, at: Int = text.length): Edit? {
+        val new = text.substring(0, at) + "\n" + text.substring(at)
+        return NoteEditing.insertedNewline(text, new, at + 1)?.let { NoteEditing.newline(new, it) }
     }
+
+    @Test fun returnInTheMiddleOfAListCarriesItOnToo() = assertEquals(Edit("- a\n- \n- b", 6), typeReturn("- a\n- b", at = 3))
 
     @Test fun returnCarriesAListOn() {
         assertEquals(Edit("- milk\n- ", 9), typeReturn("- milk"))
@@ -50,7 +52,7 @@ class NoteEditingTest {
     @Test fun returnAfterWordsOrAHeadingIsOnlyAReturn() {
         assertNull(typeReturn("milk"))
         assertNull(typeReturn("# Milk"))
-        assertNull(NoteEditing.insertedNewline("ab", "abc"))
+        assertNull(NoteEditing.insertedNewline("ab", "abc", 3))
     }
 
     @Test fun ticksOnlyTheLineAsked() {
@@ -87,6 +89,10 @@ class NoteEditingTest {
         assertNull(NoteFileRef.only("[x](attachments/../secret.txt)"))
         assertNull(NoteFileRef.only("[x](/etc/hosts)"))
         assertNull(NoteFileRef.only("[x](https://example.com/a.pdf)"))
+    }
+
+    @Test fun anUnderscoreInsideAWordStays() {
+        assertEquals("my_file_name and so", NoteInline.styled("my_file_name and _so_", SpanStyle(), SpanStyle()).text)
     }
 
     @Test fun marksAndColoursAreStyledAndTheirTagsGone() {

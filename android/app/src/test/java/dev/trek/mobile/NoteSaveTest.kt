@@ -73,6 +73,26 @@ class NoteSaveTest {
         assertEquals("Mine", notes.save(DemoHost.ID, "n-ideas", "Mine").body)
     }
 
+    @Test fun aSaveWhoseAnswerWasLostIsNotAConflict() = case {
+        open("n-ideas")
+        // The computer took it, and the phone never heard.
+        change("n-ideas", "Mine")
+        assertEquals("Mine", notes.save(DemoHost.ID, "n-ideas", "Mine").body)
+        assertEquals("Mine too", notes.save(DemoHost.ID, "n-ideas", "Mine too").body)
+    }
+
+    @Test fun aPhotoWaitsForItsNote() = case {
+        notes.addPhoto(DemoHost.ID, "n-ideas") { "AAAA" }
+        val key = notes.key(DemoHost.ID, "n-ideas")
+        val line = notes.photos.first { it[key] != null }.getValue(key)!!
+        assertTrue(line.startsWith("![](attachments/"))
+        notes.photoPlaced(DemoHost.ID, "n-ideas")
+        assertTrue(notes.photos.value.isEmpty())
+        // One that can't be read leaves nothing waiting.
+        notes.addPhoto(DemoHost.ID, "n-ideas") { null }
+        notes.photos.first { key !in it }
+    }
+
     @Test fun aNoteLeftWithWordsUnsavedIsSavedByTheApp() = case {
         open("n-groceries")
         notes.leave(DemoHost.ID, "n-groceries", "Groceries\n\n- [ ] Tea")
