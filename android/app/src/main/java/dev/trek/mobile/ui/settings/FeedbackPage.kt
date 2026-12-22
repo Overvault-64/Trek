@@ -22,9 +22,10 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -129,7 +130,9 @@ fun FeedbackPage(model: AppModel, nav: Nav, sender: FeedbackSender = HttpFeedbac
                 val turn by animateFloatAsState(if (open) 90f else 0f, label = "disclosure")
                 Text(
                     shown.summary, style = TrekType.footnote, color = Trek.colors.label,
-                    modifier = Modifier.weight(1f).semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
+                    modifier = Modifier.weight(1f).semantics {
+                        if (open) collapse { open = false; true } else expand { open = true; true }
+                    },
                 )
                 Icon(painterResource(R.drawable.ic_chevron_right), null, tint = Trek.colors.text, modifier = Modifier.padding(start = 10.dp).size(16.8.dp).rotate(turn))
             }

@@ -48,7 +48,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,7 +76,6 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -332,12 +333,16 @@ fun RowsScope.mainButton(title: String, busy: Boolean = false, enabled: Boolean 
         }
     }
 
+/** What a swipe on this row offers, for the part of it a screen reader stops at. */
+internal val LocalRowActions = compositionLocalOf<List<CustomAccessibilityAction>> { emptyList() }
+
 /** What a swipe to the left on a row offers. */
 class SwipeAction(val title: String, val color: Color, val onClick: () -> Unit)
 
 /**
  * A row that shows its actions when swiped to the left, as the iPhone's lists do: let go past
- * halfway they stay, swiped all the way the first one is done. TalkBack has them as actions.
+ * halfway they stay, swiped all the way the first one is done. TalkBack has them as
+ * actions of the row, which takes them from [LocalRowActions]: [RowBody] does.
  */
 @Composable
 fun Swipeable(actions: List<SwipeAction>, content: @Composable () -> Unit) {
@@ -351,8 +356,7 @@ fun Swipeable(actions: List<SwipeAction>, content: @Composable () -> Unit) {
     val view = LocalView.current
     fun close() = scope.launch { x.animateTo(0f, spring(dampingRatio = 0.9f, stiffness = 500f)) }
     Box(
-        Modifier.fillMaxWidth().clipToBounds()
-            .semantics { customActions = actions.map { a -> CustomAccessibilityAction(a.title) { a.onClick(); true } } },
+        Modifier.fillMaxWidth().clipToBounds(),
     ) {
         if (x.value < 0f) Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
             actions.reversed().forEach { a ->
@@ -378,7 +382,7 @@ fun Swipeable(actions: List<SwipeAction>, content: @Composable () -> Unit) {
                 )
                 .onSizeChanged { width = it.width },
         ) {
-            content()
+            CompositionLocalProvider(LocalRowActions provides actions.map { a -> CustomAccessibilityAction(a.title) { a.onClick(); true } }, content)
             // Open, a tap on the row closes it rather than opening the row.
             if (x.value < -1f) Box(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, null) { close() })
         }
