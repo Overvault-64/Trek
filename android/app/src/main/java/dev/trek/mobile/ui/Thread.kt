@@ -20,6 +20,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import dev.trek.mobile.model.ComposerRules
+import dev.trek.mobile.proto.Uploads
+import androidx.compose.runtime.CompositionLocalProvider
 import dev.trek.mobile.proto.RunState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -232,6 +234,14 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     var busy by remember(key) { mutableStateOf(false) }
     // Who to consult with the next message: kept on the phone, cleared once it goes.
     var consult by remember(key) { mutableStateOf(Consult()) }
+    // Photos, videos and files to send with it.
+    val attached = remember(key) { model.attachments(key) }
+    // The draft changed behind this screen (a message with files went, or one came back): shown as it is.
+    LaunchedEffect(key) { model.draftResets.collect { if (it == key) text = model.draft(key) } }
+    // The messages' images, from a computer that sends them.
+    val pictures = remember(key, serves("attachment")) {
+        if (serves("attachment")) MessagePictures { item, index, px, long -> model.attachment(key, item, index, px, long) } else null
+    }
     val mode = ComposerRules.mode(working, picked, host?.followUp)
 
     val c = Trek.colors
@@ -291,7 +301,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                         },
                                     )
                                     b.item.kind == "card" && b.item.card != null -> TranscriptCard(model, key, b.item.card)
-                                    else -> TranscriptItem(b.item)
+                                    else -> CompositionLocalProvider(LocalMessagePictures provides pictures) { TranscriptItem(b.item) }
                                 }
                             }
                         }
@@ -378,22 +388,41 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                     mode = mode ?: "steer",
                     onMode = { picked = it },
                     busy = busy || row == null,
+                    attached = attached,
+                    uploads = serves("uploads"),
+                    onNotice = model::notice,
                     onSend = {
-                        val words = text.trim()
-                        text = ""
-                        model.keepDraft(key, "")
-                        busy = true
-                        following = true
-                        // Sent from the app's own scope: a message that doesn't go comes back in
-                        // the draft, ahead of anything typed since, even if this screen went.
+                        val typed = text.trim()
+                        val photos = attached.photos.toList()
+                        val files = attached.files.toList()
+                        val words = typed.ifEmpty {
+                            Uploads.caption(photos.size, files.count { it.video }, files.count { !it.video })
+                        }
                         val asking = consult.takeIf { it.with.isNotEmpty() && host?.features?.contains("consult") == true }
-                        model.sendLater(key, words, mode, asking) { failed ->
-                            if (failed != null) text = model.draft(key) else if (asking != null && consult == asking) consult = Consult()
-                            scope.launch {
-                                // The button turns to Stop as the turn runs: a quick second tap
-                                // on Send mustn't stop it.
-                                if (failed == null) delay(500)
-                                busy = false
+                        following = true
+                        if (files.isEmpty()) {
+                            text = ""
+                            model.keepDraft(key, "")
+                            attached.photos.clear()
+                            busy = true
+                            // Sent from the app's own scope: a message that doesn't go comes back in
+                            // the draft, ahead of anything typed since, and its photos with it, even
+                            // if this screen went.
+                            model.sendLater(key, words, mode, asking, photos) { failed ->
+                                if (failed != null) text = model.draft(key)
+                                else if (asking != null && consult == asking) consult = Consult()
+                                scope.launch {
+                                    // The button turns to Stop as the turn runs: a quick second tap
+                                    // on Send mustn't stop it.
+                                    if (failed == null) delay(500)
+                                    busy = false
+                                }
+                            }
+                        } else {
+                            // Videos and files go up first, a piece at a time; the message waits as it
+                            // is, and stays in the composer if they, or it, don't go.
+                            model.sendWithFiles(key, words, typed, mode, asking, photos, files) { failed ->
+                                if (failed == null && asking != null && consult == asking) consult = Consult()
                             }
                         }
                     },
@@ -481,13 +510,7 @@ private fun LatestButton(modifier: Modifier, onClick: () -> Unit) {
 fun TranscriptItem(item: Item) {
     val c = Trek.colors
     when (item.kind) {
-        "user" -> Row(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalArrangement = Arrangement.End) {
-            val shape = RoundedCornerShape(18.dp)
-            Text(
-                item.text.orEmpty(), color = c.text, style = TrekType.inter(16f, extraLine = 2f),
-                modifier = Modifier.clip(shape).background(c.surface).border(0.5.dp, c.border, shape).padding(horizontal = 15.dp, vertical = 11.dp),
-            )
-        }
+        "user" -> UserMessage(item)
         "assistant" -> Markdown(item.text.orEmpty())
         "tool" -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             Icon(painterResource(R.drawable.ic_apple_terminal), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
