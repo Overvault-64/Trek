@@ -4,6 +4,12 @@
 (() => {
   const root = document.documentElement;
   root.classList.add("js");
+  // If the page's script never arrives, the page is laid out as one without script.
+  addEventListener("error", (e) => {
+    if (!e.target || e.target.tagName !== "SCRIPT" || !e.target.src.includes("/ask/ask.js")) return;
+    root.classList.remove("js");
+    delete root.dataset.phone;
+  }, true);
   const asked = (new URLSearchParams(location.search).get("os") || "").toLowerCase();
   const plat = `${(navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || ""} ${navigator.userAgent || ""}`;
   root.dataset.os0 = asked.startsWith("win") ? "win" : asked === "linux" ? "linux" : asked.startsWith("mac") ? "mac"
