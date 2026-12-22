@@ -27,6 +27,7 @@ struct ThreadView: View {
         // notification), the screen is made anew, subscribes, and has its own composer: the one
         // the model keeps for the thread, with what was typed there before.
         ThreadScreen(store: model.store(threadID), side: side, bot: seat, composer: model.composer(threadID))
+            .environment(\.isBotChat, seat != nil)
             .id(threadID)
             .task(id: threadID) { if asks { model.learnBots(for: threadID) } }
             // Its header follows the bot (at work, needing you) while it's on screen.
@@ -237,18 +238,21 @@ private struct ThreadScreen: View {
             .safeAreaBar(edge: .top, spacing: 0) {
                 let link = unreachable
                 if t != nil || link != nil || bot != nil {
-                    VStack(spacing: 6) {
+                    VStack(spacing: bot == nil ? 6 : 8) {
+                        // A bot's chat has the bot's name where a thread says how it stands, and
+                        // first: the bot in the bar stands on it.
+                        if let bot { BotNameplate(seat: bot) }
                         // The machine's own banner, as the list has it: what's wrong, and Try now.
                         if let link {
                             ConnectionBanner(state: link.connection, detail: link.connectionText, host: link.name,
                                              retry: { model.retryNow(link) }, pairAgain: { model.pairAgain(link) },
                                              opensSettings: link.detailOpensSettings, notLetIn: link.notLetIn, floats: true)
                         }
-                        // A bot's chat has the bot's name where a thread says how it stands.
-                        if let bot { BotNameplate(seat: bot) } else if let t { ThreadStatusStrip(thread: t) }
+                        if bot == nil, let t { ThreadStatusStrip(thread: t) }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
+                    .padding(.top, bot == nil ? 6 : 0)
+                    .padding(.bottom, 6)
                     .readableWidth(extra: 40)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stripHeight = $0 }
                 }
@@ -491,6 +495,7 @@ private struct TranscriptList: View, nonisolated Equatable {
     @Environment(\.compactRows) private var compact
     @Environment(\.openThread) private var openThread
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isBotChat) private var botChat
     @State private var groupOpen: [String: Bool] = [:]
     /// Each changes card's folded folders, by item.
     @State private var folded: [String: Set<String>] = [:]
@@ -511,7 +516,7 @@ private struct TranscriptList: View, nonisolated Equatable {
             TranscriptCollection(rows: rows, generation: store.generation, store: store,
                                  environment: TranscriptEnvironment(model: model, projectHue: projectHue, liveThreadID: liveThreadID,
                                                                     calm: calm, compact: compact, openThread: openThread,
-                                                                    dynamicTypeSize: dynamicTypeSize),
+                                                                    dynamicTypeSize: dynamicTypeSize, botChat: botChat),
                                  scroller: scroller,
                                  loadEarlier: { [model, store] in model.loadEarlier(store.id) },
                                  edges: { e in if e.awayFromBottom != awayFromBottom { awayFromBottom = e.awayFromBottom } },
@@ -1006,6 +1011,7 @@ struct EarlierMarker: View {
 /// itself, so its ticking activity doesn't redraw the transcript.
 struct WorkingFooter: View {
     let store: ThreadStore
+    @Environment(\.isBotChat) private var botChat
 
     var body: some View {
         if let t = store.summary {
@@ -1017,7 +1023,12 @@ struct WorkingFooter: View {
                     SubAgentsCard(agents: agents)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                if store.showsWorking {
+                if store.showsWorking, botChat {
+                    // The bot is at it, in the bar above: one quiet line says for how long and at what.
+                    BotWorkingLine(since: t.workingSince, activity: t.activity)
+                        .padding(.top, 6)
+                        .transaction { $0.animation = nil }
+                } else if store.showsWorking {
                     WorkingLine(threadID: t.id, agentKey: t.agent.logo ?? t.agent.key, since: t.workingSince, activity: t.activity,
                                 model: t.modelLabel, subAgents: (t.runningSubAgents.count, agents.count))
                         .padding(.top, 2)
@@ -1404,9 +1415,12 @@ private struct ComposerArea: View {
                             .glassPanel()
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    ThreadSettingsBar(thread: thread, pickRequest: composer.pickModelRequest,
-                                      consult: $c.consult, consultRequest: composer.consultRequest)
-                        .transition(.afterPanel)
+                    // A bot's model and what it may do are its own, set where it was made.
+                    if asks == nil {
+                        ThreadSettingsBar(thread: thread, pickRequest: composer.pickModelRequest,
+                                          consult: $c.consult, consultRequest: composer.consultRequest)
+                            .transition(.afterPanel)
+                    }
                 }
                 Composer(text: $c.draft.timed("keystroke"), mode: $c.mode, photos: $c.photos, files: $c.files,
                          placeholder: asks.map { "Ask \($0)" } ?? "Message \(thread?.agent.name ?? "the agent")",

@@ -200,9 +200,11 @@ enum DemoBotChats {
         let now = RemoteCard.nowMs()
         let h: Int64 = 3_600_000
         guard bot.platform == "trek" else {
-            return BotPage(botId: bot.id, did: [BotDid(at: bot.last?.at ?? now - 6 * 60_000, text: "A message came in"),
-                                                 BotDid(at: now - 17 * h, text: "Answered in a chat"),
-                                                 BotDid(at: now - 9 * 24 * h, text: "It took too long to answer", failed: true)])
+            // Newest first, as the computer sends them.
+            let last = bot.last?.at ?? now - 6 * 60_000
+            return BotPage(botId: bot.id, did: [BotDid(at: last, text: "A message came in"),
+                                                 BotDid(at: last - 17 * h, text: "Answered in a chat"),
+                                                 BotDid(at: last - 9 * 24 * h, text: "It took too long to answer", failed: true)])
         }
         var threads = (tasks[bot.id] ?? []).map {
             BotThread(threadId: $0.id, title: $0.title, at: now - $0.hoursAgo * h, words: $0.words, failed: $0.failed ? true : nil)
@@ -215,7 +217,8 @@ enum DemoBotChats {
             botId: bot.id, instructions: bot.detail.map { "\($0)." } ?? "", threads: threads,
             did: [BotDid(at: now - 10 * h, text: "Ran its routine")],
             schedule: bot.schedule, nextRun: bot.nextRun, lastRun: bot.schedule == nil ? nil : now - 10 * h,
-            routine: bot.schedule == nil ? "" : "List what needs me today, most urgent first.",
+            routine: bot.schedule == nil ? "" : bot.id == "bot-fern" ? "Gather the week’s reading and say which two are worth the time."
+                : "List what needs me today, most urgent first.",
             may: BotMay(level: "Supervised", words: "Asks before every edit and command.", uses: bot.id == "bot-fern" ? ["Browser", "Drive"] : ["GitHub"],
                         starts: bot.id == "bot-hazel" ? ["A new report"] : nil),
             memory: [BotNote(text: "Prefers short lists", at: now - 3 * 24 * h, pinned: true),

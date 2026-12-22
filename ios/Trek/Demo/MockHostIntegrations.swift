@@ -187,7 +187,7 @@ enum DemoIntegrations {
         let fern = BotRow(id: "bot-fern", name: "Fern", platform: "trek", detail: "Research", state: .working,
                           words: "Working", on: true, canPause: true,
                           last: BotLast(text: "I’ll read all three and line them up by seats, storage and price.", at: now - 4 * m),
-                          threadId: "t-fern", look: BotLook(character: "frog", mood: .working),
+                          threadId: "t-fern", look: BotLook(character: "frog", dressed: true, wears: "Glasses", mood: .working),
                           schedule: "Mondays at 09:00", nextRun: now + 6 * 24 * h, doing: "Reading the third page", since: now - 4 * m)
         switch botsWord {
         case "none": return []
@@ -203,28 +203,28 @@ enum DemoIntegrations {
             BotRow(id: "bot-moss", name: "Moss", platform: "trek", detail: "Tidies the Downloads folder", state: .paused,
                    words: "Paused", on: false, canPause: true,
                    last: BotLast(text: "Cleared 14 old downloads", at: now - 4 * 24 * h),
-                   look: BotLook(character: "bunny", mood: .resting), schedule: "Fridays at 17:00"),
+                   look: BotLook(character: "bunny", dressed: true, wears: "Bow", mood: .resting), schedule: "Fridays at 17:00"),
             BotRow(id: "bot-routine", name: "Dawn", platform: "grok-bot", detail: "Morning brief", state: .connected,
                    words: "Finished", on: true, answer: "Three things today. **This is plain text**, including <script> and https://example.com.",
                    last: BotLast(text: "Three things today. The printer’s invoice is due on Friday.", at: now - 71 * m), unread: 1,
-                   look: BotLook(character: "axolotl", mood: .idle)),
+                   look: BotLook(character: "axolotl", dressed: true, wears: "Headphones", mood: .idle)),
             BotRow(id: "bot-tg", name: "Trek on Telegram", platform: "telegram", detail: "@trek_home_bot", state: .working,
                    words: "Working", on: true, canPause: true,
                    last: BotLast(text: "Is the invoice out yet?", at: now - m, name: "Ana"), unread: 1,
-                   look: BotLook(character: "yeti", mood: .thinking), since: now - m),
+                   look: BotLook(character: "yeti", dressed: true, wears: "Scarf", mood: .thinking), since: now - m),
             // No character of Trek's: it keeps its own picture.
             BotRow(id: "bot-manus", name: "Market notes", platform: "manus", state: .needsKey,
                    words: "Needs its key again", on: true, canPause: true),
             BotRow(id: "bot-hazel", name: "Hazel", platform: "trek", detail: "Watches the issue tracker", state: .needsYou,
                    words: "Needs you", on: true, canPause: true,
                    last: BotLast(text: DemoBotChats.hazelAsks, at: now - 5 * m), unread: 1, threadId: "t-hazel",
-                   look: BotLook(character: "fox", mood: .alert), schedule: "every day at 09:30", nextRun: now + 23 * h,
+                   look: BotLook(character: "fox", dressed: true, wears: "Beanie", mood: .alert), schedule: "every day at 09:30", nextRun: now + 23 * h,
                    doing: DemoBotChats.hazelAsks, since: now - 5 * m),
             fern,
             BotRow(id: "bot-numbers", name: "The shop’s weekly numbers, with last year’s beside them", platform: "api",
                    detail: "numbers.example", state: .error, words: "Stopped: the address didn’t answer", on: true, canPause: true,
                    last: BotLast(text: "Week 50 is in: 412 orders, 6% over last year.", at: now - 8 * 24 * h),
-                   look: BotLook(character: "dragon", dressed: true, wears: "Scarf", mood: .sad)),
+                   look: BotLook(character: "dragon", dressed: true, wears: "Bow tie", mood: .sad)),
         ]
         guard botsWord == "many" else { return all }
         let names = ["Ivy", "Reed", "Sage", "Wren", "Olive", "Jasper", "Pearl", "Cedar", "Flint", "Maple", "Lark", "Heath",

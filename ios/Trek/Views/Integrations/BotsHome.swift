@@ -109,14 +109,21 @@ struct BotsHome: View {
         .scrollContentBackground(.hidden)
         .background(Trek.background)
         .readableMargins()
+        // The computer went out of reach: the bots stay as they were last read, under its banner.
+        .safeAreaBar(edge: .top, spacing: 0) {
+            if link.away {
+                BotsAway(link: link)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .readableWidth(extra: 40)
+            }
+        }
         .navigationTitle("Bots")
         .navigationSubtitle(link.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { adding = .new } label: {
-                    Label("New bot", systemImage: "plus").labelStyle(.titleAndIcon)
-                }
+                Button { adding = .new } label: { NewBotLabel() }
             }
         }
     }
@@ -130,6 +137,7 @@ struct BotsHome: View {
         .botListRow()
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Remove", role: .destructive) { removing = bot }
+                .tint(Trek.failed)
             if bot.canPause == true {
                 Button(bot.on ? "Pause" : "Resume") { pause(bot) }
                     .tint(Trek.working)
@@ -184,6 +192,18 @@ private extension View {
         listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 18))
+    }
+}
+
+/// "New bot" in a bar, in words: a plus alone says "add" of anything.
+struct NewBotLabel: View {
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+            Text("New bot").font(.ui(.subheadline).weight(.medium))
+        }
+        .padding(.horizontal, 2)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -276,33 +296,56 @@ struct BotLeadLabel: View {
 
     var body: some View {
         let line = BotLine.of(bot)
-        let large = typeSize.isAccessibilitySize
-        VStack(spacing: 2) {
-            BotCharacter(bot, link: link, size: large ? 96 : 124, spoken: false, lively: true)
-                .opacity(bot.state == .paused ? 0.5 : 1)
-                .background(alignment: .bottom) { BotGround(width: large ? 106 : 137) }
-            Text(bot.name)
-                .font(.ui(.title2).weight(.bold))
-                .foregroundStyle(Trek.foreground)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 44)
-                .overlay(alignment: .trailing) {
-                    if let when = line.when { Text(when).font(.ui(.footnote)).foregroundStyle(Trek.muted) }
+        Group {
+            if typeSize.isAccessibilitySize {
+                // One thing a line, from the leading edge, as the rows under it: beside a name
+                // this large there's no room for when.
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .center) {
+                        figure(96)
+                        Spacer(minLength: 8)
+                        if let when = line.when { Text(when).font(.ui(.footnote)).foregroundStyle(Trek.muted) }
+                    }
+                    Text(bot.name)
+                        .font(.ui(.title2).weight(.bold))
+                        .foregroundStyle(Trek.foreground)
+                        .lineLimit(2)
+                    BotLineText(line: line).font(.ui(.subheadline)).lineLimit(3)
                 }
-                .padding(.top, 4)
-            BotLineText(line: line)
-                .font(.ui(.subheadline))
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .padding(.horizontal, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(spacing: 2) {
+                    figure(124)
+                    Text(bot.name)
+                        .font(.ui(.title2).weight(.bold))
+                        .foregroundStyle(Trek.foreground)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 64)
+                        .overlay(alignment: .trailing) {
+                            if let when = line.when { Text(when).font(.ui(.footnote)).foregroundStyle(Trek.muted) }
+                        }
+                        .padding(.top, 4)
+                    BotLineText(line: line)
+                        .font(.ui(.subheadline))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .padding(.horizontal, 28)
+                }
+                .frame(maxWidth: .infinity)
+            }
         }
-        .frame(maxWidth: .infinity)
         .padding(.top, 2)
         .padding(.bottom, 14)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([bot.name, line.spoken, line.when].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
+    }
+
+    private func figure(_ size: CGFloat) -> some View {
+        BotCharacter(bot, link: link, size: size, spoken: false, lively: true)
+            .opacity(bot.state == .paused ? 0.5 : 1)
+            .background(alignment: .bottom) { BotGround(width: size * 1.1) }
     }
 }
 
@@ -333,8 +376,9 @@ struct BotsEmpty: View {
     /// Adds one that lives elsewhere already.
     var elsewhere: () -> Void
 
-    private static let back: [(String, CGFloat)] = [("yeti", 66), ("kitten", 70), ("dragon", 70), ("bunny", 66)]
-    private static let front: [(String, CGFloat)] = [("frog", 84), ("bear", 96), ("fox", 92), ("axolotl", 82)]
+    /// Some dressed, as bots that have been given their own thing are.
+    private static let back: [(String, CGFloat, Bool)] = [("yeti", 66, true), ("kitten", 70, false), ("dragon", 70, false), ("bunny", 66, true)]
+    private static let front: [(String, CGFloat, Bool)] = [("frog", 84, true), ("bear", 96, true), ("fox", 92, true), ("axolotl", 82, true)]
 
     var body: some View {
         ScrollView {
@@ -379,10 +423,10 @@ struct BotsEmpty: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func line(_ cast: [(String, CGFloat)], overlap: CGFloat) -> some View {
+    private func line(_ cast: [(String, CGFloat, Bool)], overlap: CGFloat) -> some View {
         HStack(alignment: .bottom, spacing: -overlap) {
             ForEach(cast.indices, id: \.self) { i in
-                BotFigure(character: cast[i].0, size: cast[i].1, id: "empty-\(cast[i].0)")
+                BotFigure(character: cast[i].0, dressed: cast[i].2, size: cast[i].1, id: "empty-\(cast[i].0)")
             }
         }
     }

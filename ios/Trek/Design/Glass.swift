@@ -350,12 +350,15 @@ struct GlassGround: View {
 struct TitleGround: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isBotChat) private var botChat
     /// How far below the bar it runs out: less than the space over the first row.
     static let under: CGFloat = 10
 
     var body: some View {
+        // Under a bot and its name there's more of it and little on it: rows showing through
+        // there, however faintly, read as clutter round the bot.
         GlassGround(solid: GlassGround.isSolid(opaque: opaque, contrast: contrast, saving: PowerSaving.shared.on),
-                    overArt: true, edge: .top, cover: 0.94, fade: 18)
+                    overArt: true, edge: .top, cover: botChat ? 1 : 0.94, fade: 18)
     }
 }
 

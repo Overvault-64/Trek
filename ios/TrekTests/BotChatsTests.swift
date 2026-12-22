@@ -383,6 +383,10 @@ struct BotChatsTests {
         let later = runs("mondays at 09:00", next: 6 * 24 * 60)
         #expect(later.hasPrefix("Mondays at 09:00 · next ") && later.contains("28") && later.contains("Dec"))
         #expect(runs("weekdays at 08:30", next: 23 * 60) == "Weekdays at 08:30 · next Wed")
+        // Never the day it names already ("Mondays … next Mon"): the date then.
+        let monday = runs("mondays at 09:00", next: 6 * 24 * 60 - 30)
+        #expect(!monday.hasSuffix("Mon") && monday.contains("28") && monday.contains("Dec"))
+        #expect(BotLine.lives(on: "Telegram") == "On Telegram" && BotLine.lives(on: "An API") == "On an API")
         #expect(runs("fridays at 17:00", next: 60, on: false) == "Fridays at 17:00 · not while paused")
     }
 

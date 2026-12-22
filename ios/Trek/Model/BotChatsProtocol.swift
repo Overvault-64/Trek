@@ -328,7 +328,24 @@ nonisolated struct BotLine: Hashable {
         let said = schedule.prefix(1).uppercased() + schedule.dropFirst()
         if !on { return said + " · not while paused" }
         guard let next else { return said }
-        return said + " · next " + when(next, now: now, calendar: calendar)
+        let day = when(next, now: now, calendar: calendar)
+        // "Mondays at 09:00 · next Mon" says Monday twice: the date then.
+        let again = said.lowercased().hasPrefix(day.lowercased())
+        return said + " · next " + (again ? date(next, calendar: calendar) : day)
+    }
+
+    /// "On Telegram", "On an API": where a bot that isn't Trek's own lives.
+    static func lives(on place: String) -> String {
+        let article = ["A ", "An "].contains { place.hasPrefix($0) }
+        return "On " + (article ? place.prefix(1).lowercased() + place.dropFirst() : place)
+    }
+
+    /// The day and month, in the reader's order: "28 Dec", "Dec 28".
+    static func date(_ ms: Int64, calendar: Calendar) -> String {
+        var day = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        (day.timeZone, day.calendar) = (calendar.timeZone, calendar)
+        if let locale = calendar.locale { day.locale = locale }
+        return Date(timeIntervalSince1970: Double(ms) / 1000).formatted(day)
     }
 
     /// When the last thing was said, as a list's row has room for.

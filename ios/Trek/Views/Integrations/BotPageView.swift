@@ -39,7 +39,7 @@ struct BotPageSheet: View {
                         head(bot)
                         needs(bot)
                         if let page {
-                            did(page)
+                            did(page, bot)
                             if bot.isTrekOwn { facts(bot, page) }
                         } else {
                             waiting
@@ -55,6 +55,9 @@ struct BotPageSheet: View {
                 .padding(.bottom, 28)
                 .readableWidth()
             }
+            // The bot stands beside the Close button, not under a bar's worth of nothing: so
+            // nothing of the bar may soften it.
+            .scrollEdgeEffectHidden(true, for: .top)
             .background(Trek.background)
             .navigationTitle(bot?.name ?? "Bot")
             .navigationBarTitleDisplayMode(.inline)
@@ -99,7 +102,7 @@ struct BotPageSheet: View {
         let line = BotLine.standing(bot)
         let platform = feed.list?.platform(bot.platform)
         let detail = bot.detail.flatMap { $0.isEmpty ? nil : $0 }
-        let about = bot.isTrekOwn ? [detail, "one of Trek’s own"] : ["On \(platform?.name ?? bot.platform)", detail]
+        let about = bot.isTrekOwn ? [detail, "one of Trek’s own"] : [BotLine.lives(on: platform?.name ?? bot.platform), detail]
         return VStack(spacing: 4) {
             BotCharacter(bot, link: link, size: large ? 96 : 116, spoken: false, lively: true)
                 .opacity(bot.state == .paused ? 0.5 : 1)
@@ -124,7 +127,7 @@ struct BotPageSheet: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
-        .padding(.top, 2)
+        .padding(.top, large ? 2 : -28)
     }
 
     /// What it needs to go on, done here: its key, its sign-in, or taking it over from another app.
@@ -204,12 +207,14 @@ struct BotPageSheet: View {
     // MARK: What it did
 
     @ViewBuilder
-    private func did(_ page: BotPage) -> some View {
+    private func did(_ page: BotPage, _ bot: BotRow) -> some View {
+        // The thread it's at work in has no last words yet: its row says what it's at.
+        let atWork = bot.state == .working ? bot.aboutThreadId ?? bot.threadId : nil
         VStack(alignment: .leading, spacing: 0) {
             BotPageHeading("What it did")
             if !page.threads.isEmpty {
                 ForEach(page.threads.prefix(Self.shown)) { thread in
-                    BotTaskRow(thread: thread) { path.append(.thread(thread.threadId)) }
+                    BotTaskRow(thread: thread, doing: thread.threadId == atWork ? bot.doing ?? "" : nil) { path.append(.thread(thread.threadId)) }
                     Divider().overlay(Trek.border)
                 }
                 if page.threads.count > Self.shown {
@@ -385,6 +390,8 @@ struct BotCard<Content: View>: View {
 /// One of a bot's tasks: what it was, how it ended, when. A tap opens its thread.
 struct BotTaskRow: View {
     var thread: BotThread
+    /// It's at work in this one, on this (which may be nothing it has said).
+    var doing: String? = nil
     var open: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -405,7 +412,13 @@ struct BotTaskRow: View {
                         .foregroundStyle(Trek.foreground)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    if let ended {
+                    if let doing {
+                        let word = Text("Working").fontWeight(.medium).foregroundStyle(Trek.working)
+                        (doing.isEmpty ? word : Text("\(word)\(Text(verbatim: " · " + doing).foregroundStyle(Trek.muted))"))
+                            .font(.ui(.footnote))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    } else if let ended {
                         let word = Text(ended.word).fontWeight(.medium).foregroundStyle(thread.failed == true ? Trek.failed : Trek.muted)
                         (ended.words.isEmpty ? word : Text("\(word)\(Text(verbatim: " · " + ended.words).foregroundStyle(Trek.muted))"))
                             .font(.ui(.footnote))

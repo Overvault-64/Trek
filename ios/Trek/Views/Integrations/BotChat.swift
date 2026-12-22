@@ -39,11 +39,13 @@ struct BotChatScreen: View {
             // The list isn't on screen under a chat: the chat keeps it asked for.
             .task { await feed.run(model) }
             .onAppear {
+                model.inBotChat = true
                 if Launch.botShows == "page", !Self.shown {
                     Self.shown = true
                     showsPage = true
                 }
             }
+            .onDisappear { model.inBotChat = false }
             .sheet(isPresented: $showsPage) {
                 // Removed there: its chat goes too (where this chat is the whole screen, the
                 // screen turns to what's left by itself).
@@ -113,6 +115,7 @@ struct BotChatBar: ToolbarContent {
                 .buttonStyle(.press)
                 // It stands on its name, which is right under the bar.
                 .frame(width: Self.size, height: 44, alignment: .bottom)
+                .offset(y: Self.drop)
                 .accessibilityLabel([bot.name, bot.words].filter { !$0.isEmpty }.joined(separator: ", "))
                 .accessibilityHint("Opens its page")
             }
@@ -120,14 +123,19 @@ struct BotChatBar: ToolbarContent {
         .sharedBackgroundVisibility(.hidden)
         if let add = seat.add {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(action: add) {
-                    Label("New bot", systemImage: "plus").labelStyle(.titleAndIcon)
-                }
+                Button(action: add) { NewBotLabel() }
             }
         }
     }
 
     static let size: CGFloat = 52
+    /// How far below the bar its feet reach, onto the name.
+    static let drop: CGFloat = 8
+}
+
+extension EnvironmentValues {
+    /// The thread on screen is a bot's chat: its header is the bot, and its foot says less.
+    @Entry var isBotChat = false
 }
 
 /// Under the bar: the bot's name on glass, and what's under it (who a chat is with). A tap opens
@@ -194,36 +202,73 @@ extension View {
 private struct BotChatHeader<Under: View>: ViewModifier {
     var seat: BotSeat
     var under: Under
-    @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    /// The computer, once it can't be reached (not while it's still connecting).
-    private var unreachable: HostLink? {
-        switch seat.link.connection {
-        case .offline, .unauthorized, .identityChanged: seat.link
-        case .idle, .connecting, .connected: nil
-        }
-    }
+    private var unreachable: HostLink? { seat.link.away ? seat.link : nil }
 
     func body(content: Content) -> some View {
         content
             .safeAreaBar(edge: .top, spacing: 0) {
-                VStack(spacing: 6) {
-                    if let link = unreachable {
-                        ConnectionBanner(state: link.connection, detail: link.connectionText, host: link.name,
-                                         retry: { model.retryNow(link) }, pairAgain: { model.pairAgain(link) },
-                                         opensSettings: link.detailOpensSettings, notLetIn: link.notLetIn, floats: true)
-                    }
+                VStack(spacing: 8) {
+                    // The name first: the bot in the bar stands on it.
                     BotNameplate(seat: seat) { under }
+                    if let link = unreachable { BotsAway(link: link) }
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 6)
+                .padding(.bottom, 6)
                 .readableWidth(extra: 40)
             }
             .navigationTitle(seat.bot?.name ?? "Bot")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarVisibility(sizeClass == .regular ? .automatic : .hidden, for: .tabBar)
             .toolbar { BotChatBar(seat: seat) }
+    }
+}
+
+/// Under a bot's chat while it works: for how long, and at what. The bot itself is at it in the
+/// bar above, so this is one quiet line.
+struct BotWorkingLine: View {
+    var since: Int64?
+    var activity: String?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let time = since.map { " " + When.duration(max(0, Int(ctx.date.timeIntervalSince1970 - Double($0) / 1000))) } ?? ""
+            let word = Text(verbatim: "Working" + time).fontWeight(.semibold).foregroundStyle(Trek.working)
+            let what = Text(verbatim: activity.flatMap { $0.isEmpty ? nil : " · " + $0 } ?? "").foregroundStyle(Trek.muted)
+            HStack(spacing: 10) {
+                BeaconDot(color: Trek.working, pulses: true, size: 8)
+                Text("\(word)\(what)")
+                    .font(.ui(.subheadline))
+                    .monospacedDigit()
+                    .lineLimit(2)
+            }
+        }
+        .padding(.leading, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The computer's own banner where its bots are, once it can't be reached: what's wrong, and
+/// Try now. What was read before stays under it.
+struct BotsAway: View {
+    var link: HostLink
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ConnectionBanner(state: link.connection, detail: link.connectionText, host: link.name,
+                         retry: { model.retryNow(link) }, pairAgain: { model.pairAgain(link) },
+                         opensSettings: link.detailOpensSettings, notLetIn: link.notLetIn, floats: true)
+    }
+}
+
+extension HostLink {
+    /// It can't be reached (not while it's still connecting).
+    var away: Bool {
+        switch connection {
+        case .offline, .unauthorized, .identityChanged: true
+        case .idle, .connecting, .connected: false
+        }
     }
 }
 
