@@ -1888,13 +1888,11 @@ mod tests {
             (id.to_string(), item)
         };
         let own = std::env::current_exe().unwrap().display().to_string();
-        let live = crate::workspace::LiveThread {
-            items: trek_core::transcript::Transcript::stored(vec![
-                call("i0", "Read", &own),
-                call("i1", "Edit", "src/a.rs"),
-            ]),
-            ..Default::default()
-        };
+        let mut live = crate::workspace::LiveThread::default();
+        live.items = trek_core::transcript::Transcript::stored(vec![
+            call("i0", "Read", &own),
+            call("i1", "Edit", "src/a.rs"),
+        ]);
         assert_eq!(
             kept_sources("machine:h:t", None, &live)[..],
             [
