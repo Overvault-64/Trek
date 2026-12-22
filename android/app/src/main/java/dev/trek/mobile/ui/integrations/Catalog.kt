@@ -233,7 +233,7 @@ fun CatalogEntryPage(model: AppModel, nav: Nav, hostId: String, entryId: String,
             entry.access.steps.orEmpty().forEachIndexed { i, step ->
                 row("step-$i") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${i + 1}.", style = TrekType.subheadline, color = Trek.colors.muted)
+                        Text("${i + 1}.", style = TrekType.subheadline.copy(fontFeatureSettings = TrekType.tabular), color = Trek.colors.muted)
                         Text(step, style = TrekType.subheadline, color = Trek.colors.text)
                     }
                 }
