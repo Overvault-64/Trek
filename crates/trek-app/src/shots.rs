@@ -6461,14 +6461,20 @@ fn site_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
         let Some((agent, title)) = t.title[5..].split_once(':') else {
             continue;
         };
+        // `site:claude=claude-opus-5-5:<title>` names the model too.
+        let (agent, named) = match agent.split_once('=') {
+            Some((agent, model)) => (agent, Some(model)),
+            None => (agent, None),
+        };
         let (id, model) = match agent {
             "codex" => (AgentId::Codex, "gpt-5.6-luna"),
             "claude" => (AgentId::ClaudeCode, "claude-sonnet-5-5"),
             _ => continue,
         };
+        let model = named.unwrap_or(model).to_owned();
         t.title = title.to_owned();
         t.agent = id;
-        t.model = Some(model.to_owned());
+        t.model = Some(model);
         t.native_id = None;
         let mut items = Transcript::stored(store.items_with_ids(&t.id)?);
         if let Some(Item::User { text, .. }) = items.get_mut(0)

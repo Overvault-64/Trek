@@ -44,10 +44,20 @@ The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated te
   `@1x` copies. Crop `approval` at (0,163) to 1260×212 and `subagents` at (364,84) to
   894×302 points. For `phone-*`, resize Trek to 576×1000 and capture the 359×487 chat at
   (209,35). The review, PR and terminal stills come from `script/site/masters.sh`.
-- The first screen's window (`FIRST` in `tour.py`) is four of those states in order: `w-b-split`,
-  `w-a-split`, `w-a-migrate`, `w-b-migrate`. A phone shows the sidebar first: `side-quiet-*` and
-  `side-waiting-*` are cut lossless from `w-b-split-*` and `w-a-split-*` at (0,35), 272×487 points.
-  The ringed controls (`SPOTS`) are in points from each picture's top left.
+- The home page's pictures (`job-*`, `side-job-*`, `phone-job-*` and `detail-job-*`) come from one
+  scene. `script/site/scene.sh` stages it, plays it through and cuts the pictures (its header lists
+  the commands). What the agents say and do there is written in `script/site/scenes/*.scene`, which
+  the scripted agent plays line by line (`mock:scene <file>`), so new demo work needs no change to
+  the app. A sub-agent's title carries its identity the same way a thread's does:
+  `site:codex:<title>`, or `site:claude=claude-haiku-4-5:<title>` to name the model. The page the
+  agent opens in the Browser is `scenes/sign-in.html`.
+- The first screen's window (`FIRST` in `tour.py`) is four states of that scene in order. A phone
+  shows the sidebar first, then the chat at 576×1000, where it is 359 points wide. The ringed
+  controls (`SPOTS`) are in points from each picture's top left.
+- The middle of the home page (`PARTS` in `tour.py`) is one window with a tab for each part; a
+  phone shows a crop of each. A sentence in `LATER` shows only once the latest release, which
+  `build.py` reads when it builds the site, is the version named there or a newer one. An empty
+  version there keeps the sentence off the page.
 - `worktree-paper.webp`, `worktree-night.webp` (and `@1x`): the "New thread runs in" menu, from the
   isolated app (`trek-dev start`, a demo Git project with three changed files, `control type x`,
   `control key "backspace shift-enter shift-enter shift-enter shift-enter shift-enter"` so the empty

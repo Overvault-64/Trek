@@ -320,7 +320,7 @@ def home():
         phone_ld(),
         faq_ld(tour.FAQ),
     ]
-    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast("#get"), tour.home(capture(lazy=True), DATA["rows"], card("hero", "get"), DATA["sponsorsEnabled"]))
+    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast("#get"), tour.home(DATA["rows"], card("hero", "get"), DATA["sponsorsEnabled"], VERSION))
 
 
 # ---- the compare pages, from content/*.md ----

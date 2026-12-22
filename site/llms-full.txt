@@ -13,7 +13,7 @@ Updated: 2026-12-16
 
 Trek ADE is a free, open-source desktop app for Claude Code, Codex and more. A thread that needs you goes to the top.
 
-Your agents are at work. Nothing needs you yet.One thread needs a yes. It moved to the Inbox, at the top.Claude Code asks before it runs the migration script.You said yes. Claude Code ran the migration.
+Codex has fixed one bug. Three more threads are running.One thread has a question. It moved to the Inbox, at the top.Two versions work. Claude Code asks which one ships.You picked one. Claude Code shipped it, and the rest kept working.
 
 Open it
 
@@ -47,41 +47,19 @@ Keep the same logins and subscriptions you use in the terminal.
 
 Also supports Droid, Antigravity CLI and other agents that speak ACP.
 
-## Look around the window
+## Agents and computers, working together
 
-Five views of the same window. Pick one, or click inside it.
+ComputersAgentsInbox
 
-01
+Pair another computer that runs Trek. Start a thread there and follow it from here.
 
-## Ask another agent
+Give Claude Code the whole job. It hands parts to Codex and to smaller models, hears back in the same thread, then tries the result in Trek’s Browser.
 
-Have a second agent check the plan before you edit a file. Its advice lands in the same thread.
+Questions from every project wait in one list. The rest keep working while you answer.
 
-[Explore delegation →](https://trekdesktop.com/features/delegation/)
+[How agents work together →](https://trekdesktop.com/features/delegation/)[How the Browser works →](https://trekdesktop.com/features/browser/)
 
-02
-
-## Keep changes separate
-
-Start a thread in its own Git worktree. Two agents can edit the same project without overwriting each other’s work.
-
-[Explore worktrees →](https://trekdesktop.com/features/worktrees/)
-
-03
-
-## Point to the problem
-
-Open a page beside the chat. Pick an element and send it to your agent to check.
-
-[Explore the browser →](https://trekdesktop.com/features/browser/)
-
-04
-
-## One inbox for every project
-
-When a thread needs an answer, it moves to the top. Reply there while the rest keep working.
-
-[Explore the inbox →](https://trekdesktop.com/features/inbox/)
+[How the inbox works →](https://trekdesktop.com/features/inbox/)
 
 ## Trek for iPhone and iPad
 
@@ -104,12 +82,6 @@ Bring a paper or your notes. Ask an agent to teach you one idea at a time, then 
 See what finished, what failed and where the tokens went. Open a total to see the threads behind it. API cost uses API rates, separate from your subscription.
 
 [     Enlarge Basecamp screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-basecamp-paper.webp)
-
-### Connected machines
-
-Pair another computer running Trek. Start a thread there and follow it here, alongside your local work. Windows as the remote computer is untested in 0.4.81.
-
-[     Enlarge Connected machines screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-machines-paper.webp)
 
 ### Connections
 
@@ -728,7 +700,7 @@ Features
 
 Trek runs coding agents side by side in one desktop window, with one inbox for the threads waiting on you. It runs Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, plus models on an API key and local models. It is free and [open source under Apache-2.0](https://github.com/dokyit/Trek), made by one developer, for macOS 13 or later and Windows 11 x64, with Linux in preview. Trek has no cloud option or team plan. [An iPhone and iPad app](https://trekdesktop.com/support/#iphone-and-ipad) goes with it.
 
-Updated 12 December 2026, for Trek 0.4.82
+Updated 12 December 2026, for Trek 0.4.83
 
 Each turn’s changes show in the thread, and line comments on them go back to the agent. Any turn can be undone, and in a git repository its files go back too. Trek also has an editor with language servers, a terminal, live cards for pull requests and CI, an iOS Simulator on a Mac, an Android emulator or phone, and your history from Claude Code, Codex and OpenCode. [The full list](https://trekdesktop.com/#every) is on the home page.
 
@@ -1362,7 +1334,7 @@ Runs with your computer off | No. Your own computers only | Yes. Cloud sessions 
 
 - Not stated
 
-Each mark restates a line of that app’s comparison page, where the reason and its source are. Trek’s column is for Trek 0.4.82, made by one developer, Toby Dokyi.
+Each mark restates a line of that app’s comparison page, where the reason and its source are. Trek’s column is for Trek 0.4.83, made by one developer, Toby Dokyi.
 
 ## In numbers
 
@@ -3468,7 +3440,7 @@ Guides
 
 Install each agent’s CLI, run each in its own terminal or app, and give each its own git worktree so their edits stay apart. Most guides below show the manual way first and then Trek, and [one ranks the apps](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) that run several agents at once.
 
-Updated 16 December 2026, for Trek 0.4.82
+Updated 16 December 2026, for Trek 0.4.83
 
 [Features](https://trekdesktop.com/features/) · [Trek compared](https://trekdesktop.com/compare/) · [Blog](https://trekdesktop.com/blog/)
 

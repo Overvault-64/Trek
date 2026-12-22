@@ -1,5 +1,6 @@
 """Interactive views of real captures from the isolated Trek app."""
 import json
+import re
 from pathlib import Path
 
 GLYPHS = Path(__file__).resolve().parents[3] / "ios/Trek/Assets.xcassets/Glyphs"
@@ -28,20 +29,20 @@ def mark(name):
 # The first screen's sequence: one capture a step, with the phone's crop of it and what it shows.
 # The boxes are the capture's own controls, in points from its top left: x, y, width, height.
 FIRST = [
-    ("w-b-split", "side-quiet", 272, "Trek with Claude Code and Codex threads side by side. Nothing is waiting in the sidebar."),
-    ("w-a-split", "side-waiting", 272, "The same window. Migrate the schema has moved into the Inbox at the top of the sidebar and waits for an answer."),
-    ("w-a-migrate", "phone-migrate", 359, "The thread Migrate the schema. Claude Code wants to run ./scripts/migrate.sh --apply, with Deny, Allow for session, Always allow and Allow."),
-    ("w-b-migrate", "phone-applied", 359, "The same thread after Allow. The migrations are applied."),
+    ("job-work", "side-job-work", 272, "Trek with four projects in the sidebar. The open thread is Codex’s finished fix for a checkout timeout. Three other threads are running. Nothing is waiting."),
+    ("job-waiting", "side-job-waiting", 272, "The same window. Cut the dashboard’s load time has moved into the Inbox at the top of the sidebar and waits for an answer."),
+    ("job-question", "phone-job-question", 359, "The thread Cut the dashboard’s load time. Claude Code has two versions that both work and asks which one ships: Charts last or Last numbers first."),
+    ("job-answered", "phone-job-answered", 359, "The same thread after the answer. Claude Code ships Last numbers first and opens the pull request."),
 ]
 SAY = [
-    ("At work", "Your agents are at work. Nothing needs you yet.", "Next"),
-    ("Needs you", "One thread needs a yes. It moved to the Inbox, at the top.", "Open it"),
-    ("Your call", "Claude Code asks before it runs the migration script.", "Allow"),
-    ("Done", "You said yes. Claude Code ran the migration.", "Replay"),
+    ("At work", "Codex has fixed one bug. Three more threads are running.", "Next"),
+    ("Needs you", "One thread has a question. It moved to the Inbox, at the top.", "Open it"),
+    ("Your call", "Two versions work. Claude Code asks which one ships.", "Answer"),
+    ("Done", "You picked one. Claude Code shipped it, and the rest kept working.", "Replay"),
 ]
 SPOTS = [
-    (1, "Open Migrate the schema from the Inbox", (7, 199, 258, 83), (7, 164, 258, 83, 272)),
-    (2, "Allow", (1151, 315, 85, 28), (241, 357, 86, 21, 359)),
+    (1, "Open Cut the dashboard’s load time from the Inbox", (7, 199, 258, 83), (7, 164, 258, 83, 272)),
+    (2, "Answer", (1174, 486, 58, 22), (264, 432, 59, 22, 359)),
 ]
 
 
@@ -144,12 +145,80 @@ def panel(kind):
       </picture>{"".join(shots)}<span class="vh" role="status"></span></div>'''
 
 
-STEPS = [
-    ("delegation", "Ask another agent", "Have a second agent check the plan before you edit a file. Its advice lands in the same thread.", "Explore delegation"),
-    ("worktrees", "Keep changes separate", "Start a thread in its own Git worktree. Two agents can edit the same project without overwriting each other’s work.", "Explore worktrees"),
-    ("browser", "Point to the problem", "Open a page beside the chat. Pick an element and send it to your agent to check.", "Explore the browser"),
-    ("inbox", "One inbox for every project", "When a thread needs an answer, it moves to the top. Reply there while the rest keep working.", "Explore the inbox"),
+# The middle of the home page: what agents and computers do together in Trek, each part with the
+# whole window of one real thread (`wide`) and, on a phone, a crop of it at the app's own size
+# (`crop`: a `detail-*` picture and its size in points).
+PARTS = [
+    dict(slug="machines", tab="Computers", wide="job-machines", crop=("job-machines", 272, 332),
+         title="Your other computers",
+         text="Pair another computer that runs Trek. Start a thread there and follow it from here.",
+         alt="A thread that ran on a paired Mac mini, open on this computer. Codex reports a load test in a table. The sidebar lists the Mac mini and its threads under Devices.",
+         links=[]),
+    dict(slug="agents", tab="Agents", wide="job-browser", crop=("job-handed", 359, 286),
+         title="One agent puts others to work",
+         text="Give Claude Code the whole job. It hands parts to Codex and to smaller models, hears back in the same thread, then tries the result in Trek’s Browser.",
+         alt="Claude Code has handed parts of a job to GPT-5.6 Luna, Haiku 4.5 and GPT-5.6 Sol, and two have answered. Beside the chat, Trek’s Browser shows the sign-in page it opened, tried and fixed.",
+         links=[("How agents work together", "/features/delegation/"), ("How the Browser works", "/features/browser/")]),
+    dict(slug="inbox", tab="Inbox", wide="job-inbox", crop=("job-inbox", 272, 366),
+         title="One inbox for every project",
+         text="Questions from every project wait in one list. The rest keep working while you answer.",
+         alt="Two threads from two projects wait in the Inbox at the top of the sidebar. The open one is Codex asking whether to keep iOS 16.",
+         links=[("How the inbox works", "/features/inbox/")]),
 ]
+# A sentence a part gains with a later version of Trek: (version, sentence). The version stays
+# empty until the release that carries the change is known; nothing shows before it.
+LATER = {
+    "machines": ("", "An agent can start threads there too, once that computer allows it, and is told when they finish."),
+}
+MIDDLE_TITLE = "Agents and computers, working together"
+
+
+def reached(version, since):
+    """True when `version` (the release people can download) is `since` or newer. A beta never counts."""
+    def key(v):
+        if not re.fullmatch(r"\d+(\.\d+)*", v or ""):
+            return None
+        return ([int(n) for n in v.split(".")] + [0, 0, 0])[:3]
+    have, need = key(version), key(since)
+    return have is not None and need is not None and have >= need
+
+
+def words(part, version):
+    """A part's sentences, with the one that waits for a later version once that version is out."""
+    since, more = LATER.get(part["slug"], ("", ""))
+    return part["text"] + (" " + more if since and reached(version, since) else "")
+
+
+def shot(part, extra=""):
+    """The part's window; on a phone, its crop."""
+    src = f"/assets/img/ask/{part['wide']}"
+    name, w, h = part["crop"]
+    return f'''<picture{extra}>
+          <source width="{w}" height="{h}" media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="/assets/img/ask/detail-{name}-night.webp">
+          <source width="{w}" height="{h}" media="(max-width: 640px)" srcset="/assets/img/ask/detail-{name}-paper.webp">
+          <source width="1360" height="850" media="(prefers-color-scheme: dark)" srcset="{src}-night@1x.webp 1x, {src}-night.webp 2x">
+          <img src="{src}-paper.webp" srcset="{src}-paper@1x.webp 1x, {src}-paper.webp 2x" width="1360" height="850" alt="{part["alt"]}" loading="lazy"></picture>'''
+
+
+def links(part):
+    return "".join(f'<a href="{href}">{text} →</a>' for text, href in part["links"])
+
+
+def stage(version):
+    """One window with a tab for each part. The tabs are radio buttons, so they work without script."""
+    tabs, shots, says, more = [], [], [], []
+    for n, part in enumerate(PARTS):
+        tabs.append(f'<label><input type="radio" name="stage" value="{n}"{" checked" if n == 0 else ""}><span>{part["tab"]}</span></label>')
+        says.append(f'<p data-for="{n}">{words(part, version)}</p>')
+        if part["links"]:
+            more.append(f'<p data-for="{n}">{links(part)}</p>')
+        shots.append(shot(part, f' data-for="{n}"'))
+    return f'''<section class="tabstage" id="more" aria-labelledby="stage-title">
+      <h2 id="stage-title">{MIDDLE_TITLE}</h2>
+      <fieldset><legend class="vh">Show</legend>{"".join(tabs)}</fieldset>
+      <div class="tabstage-say">{"".join(says)}</div>
+      <div class="viewport"><div class="screen">{"".join(shots)}</div></div>
+      <div class="tabstage-more">{"".join(more)}</div></section>'''
 
 
 APP_STORE = "https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022"
@@ -207,7 +276,6 @@ def workspace():
     views = [
         ('study', 404, 188, 'Study', 'Bring a paper or your notes. Ask an agent to teach you one idea at a time, then quiz you on it.', 'Study session types and learning goals'),
         ('basecamp', 472, 120, 'Basecamp', 'See what finished, what failed and where the tokens went. Open a total to see the threads behind it. API cost uses API rates, separate from your subscription.', 'Basecamp totals and activity by agent'),
-        ('machines', 272, 184, 'Connected machines', 'Pair another computer running Trek. Start a thread there and follow it here, alongside your local work. Windows as the remote computer is untested in 0.4.81.', 'A paired computer and its threads in the sidebar'),
         ('connections', 649, 310, 'Connections', 'Connect GitHub, Google Workspace, Microsoft 365 and more. The tools you enable are available to every agent in new sessions.', 'Apps and integrations in Connections settings'),
     ]
     return '<section class="workspace" aria-label="More desktop features">' + ''.join(
@@ -227,12 +295,9 @@ HEADLINE = "Run your coding agents side by side."
 LEDE = "Trek ADE is a free, open-source desktop app for Claude Code, Codex and more. A thread that needs you goes to the top."
 
 
-def home(capture, rows, installer, sponsors_enabled):
+def home(rows, installer, sponsors_enabled, version=""):
     catalog = "".join(f'<h3>{row["name"]}</h3><ul>{row["items"]}</ul>' for row in rows if row["name"] != "Away from your desk")
     logos = ''.join(f'<li>{mark(n)}{n}</li>' for n in NAMES)
-    steps = ''.join(f'''<section class="chapter" id="{slug}"><div><span class="number">0{i}</span>
-        <h2>{title}</h2><p>{desc}</p><a href="/features/{slug}/">{link} →</a></div>{panel(slug)}</section>'''
-        for i,(slug,title,desc,link) in enumerate(STEPS,1))
     faq = ''.join(f'<details><summary>{q}</summary><p>{a}</p></details>' for q,a in FAQ)
     return f'''<div class="summit">
     <section class="intro" id="top">
@@ -244,9 +309,7 @@ def home(capture, rows, installer, sponsors_enabled):
       <section id="agents" class="roster"><h2>Bring your agents</h2><p>Keep the same logins and subscriptions you use in the terminal.</p>
         <ul>{logos}</ul><p>Also supports Droid, Antigravity CLI and other agents that speak ACP.</p>
       </section>
-      <section class="look" aria-labelledby="look-title"><h2 id="look-title">Look around the window</h2>
-        <p>Five views of the same window. Pick one, or click inside it.</p>{capture}</section>
-      <div id="features"><div id="more">{steps}</div></div>
+      <div id="features">{stage(version)}</div>
       {companion()}
       {workspace()}
       {pricing()}
