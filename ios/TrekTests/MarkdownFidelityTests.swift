@@ -243,6 +243,13 @@ struct MarkdownRegressionTests {
             == [bullets(loose: true, item(p("in a list:"), .table(header: ["A"], align: [.leading], rows: [["1"]])))])
     }
 
+    @Test func aLineBreakInAFormulaIsASpace() {
+        for (tex, same) in [("a \\\nb", "a \\ b"), ("\\text{a\\\nb}", "\\text{a\\ b}"), ("\\text{a\nb}", "\\text{a b}")] {
+            #expect(MathParse.parse(tex) == MathParse.parse(same))
+            #expect(!MathParse.hasUnknown(MathParse.parse(tex)), "shown as its source")
+        }
+    }
+
     @Test func mathsStillReads() {
         #expect(Markdown.parse("Then:\n\n$$\nx = 1\n$$\n\nSo.") == [p("Then:"), .math(tex: "x = 1", source: "$$x = 1$$"), p("So.")])
         #expect(Markdown.parse("We get $$a+b$$ here.") == [p("We get"), .math(tex: "a+b", source: "$$a+b$$"), p("here.")])

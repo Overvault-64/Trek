@@ -1856,6 +1856,33 @@ mod tests {
         }
     }
 
+    /// Each of these panicked in markdown 1.0.0: a line of a link's title that ends in a space, and
+    /// a mail address on one of a picture's.
+    #[test]
+    fn a_title_on_two_lines_is_read() {
+        use markdown::mdast::Node;
+        for (source, want) in [
+            ("[](s \"a \n\")", "a\n"),
+            ("[x](s \"a \nb\t\nc\") d", "a\nb\nc"),
+            // Two spaces make no line break in a title.
+            ("> [x](s 'a  \n> b')", "a\nb"),
+            ("![x](s \"a \nb\")", "a\nb"),
+            ("![x](s \"to a@b.com now\nb\")", "to a@b.com now\nb"),
+            ("[x](s \"a\nb\")", "a\nb"),
+            ("[x]\n\n[x]: s \"a \nb\"", "a\nb"),
+        ] {
+            fn title(node: &Node) -> Option<String> {
+                match node {
+                    Node::Link(l) => l.title.clone(),
+                    Node::Image(i) => i.title.clone(),
+                    Node::Definition(d) => d.title.clone(),
+                    _ => node.children()?.iter().find_map(title),
+                }
+            }
+            assert_eq!(title(&mdast(source)).as_deref(), Some(want), "{source:?}");
+        }
+    }
+
     /// Each of these panicked in markdown 1.0.0, which ended Trek on Windows (2026-12-22).
     #[test]
     fn text_that_panicked_the_parser_is_read() {
