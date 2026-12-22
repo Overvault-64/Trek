@@ -271,8 +271,6 @@ pub struct BotsView {
     confirm_remove: Option<String>,
     /// Runs of looks opened in its Activity, by when each began.
     looks_open: HashSet<i64>,
-    /// The character in the empty page's lineup under the pointer (it bounces, excited).
-    pal_hover: Option<u8>,
     /// The character of the card under the pointer on the empty page: in the lineup it stands
     /// up straight.
     card_pal: Option<u8>,
@@ -459,7 +457,6 @@ impl BotsView {
             picks: 0,
             confirm_remove: None,
             looks_open: HashSet::new(),
-            pal_hover: None,
             card_pal: None,
             answers: Default::default(),
             fold: Default::default(),
@@ -4320,108 +4317,10 @@ impl BotsView {
     /// No bots yet: the characters, and an invitation to hire one.
     fn empty(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        // All eight stand in a row on one floor, the two in the middle the biggest and the rest
-        // stepping down to the sides, each on a soft shadow of its own. Their places are shares
-        // of the row, so a narrow window makes the whole row smaller instead of cutting it off.
-        let (row, across) = (scene::ROW, scene::across());
-        let floor = black().opacity(if theme.mode.is_dark() { 0.55 } else { 0.16 });
-        let lineup = h_flex()
-            .id("bots-lineup")
-            .test_support()
-            .w_full()
-            .max_w(px(across))
-            .items_end()
-            .justify_between()
-            .pb(px(14.))
-            .children(row.into_iter().enumerate().map(|(i, (n, size))| {
-                let excited = self.pal_hover == Some(n);
-                let dance = Dance::of(i, excited);
-                // The shadow first, so the figure stands on it; it shrinks as the figure leaves
-                // the floor.
-                let shadow = div()
-                    .absolute()
-                    .bottom(relative(0.03))
-                    .h(px(4.))
-                    .rounded_full()
-                    .shadow(vec![BoxShadow {
-                        color: floor,
-                        offset: point(px(0.), px(1.)),
-                        blur_radius: px(7.),
-                        spread_radius: px(1.),
-                        inset: false,
-                    }]);
-                let shadow_at = move |el: Div, pose: Pose| {
-                    let w = 0.58 * (1. - 0.45 * pose.air);
-                    el.left(relative((1. - w) / 2.))
-                        .w(relative(w))
-                        .opacity(1. - 0.5 * pose.air)
-                };
-                // The figure stands on its feet: squashing and stretching keep its bottom edge
-                // on the floor and its middle where it was.
-                let figure = div().absolute().child(portrait::in_box(n, size));
-                let figure_at = move |el: Div, pose: Pose| {
-                    el.left(relative((1. - pose.sx) / 2.))
-                        .bottom(relative(pose.lift))
-                        .w(relative(pose.sx))
-                        .h(relative(pose.sy))
-                };
-                let key = |part: &str| {
-                    SharedString::from(format!(
-                        "pal-{n}-{part}-{}",
-                        if excited { "hop" } else { "idle" }
-                    ))
-                };
-                let (shadow, figure) = if crate::motion::enabled(cx) {
-                    let period = dance.period;
-                    (
-                        shadow
-                            .with_animation(
-                                key("shadow"),
-                                crate::motion::looping(period),
-                                move |el, t| shadow_at(el, dance.pose(t)),
-                            )
-                            .into_any_element(),
-                        figure
-                            .with_animation(
-                                key("figure"),
-                                crate::motion::looping(period),
-                                move |el, t| figure_at(el, dance.pose(t)),
-                            )
-                            .into_any_element(),
-                    )
-                } else {
-                    (
-                        shadow_at(shadow, Pose::REST).into_any_element(),
-                        figure_at(figure, Pose::REST).into_any_element(),
-                    )
-                };
-                div()
-                    .id(SharedString::from(format!("pal-{n}")))
-                    .test_support()
-                    .relative()
-                    .flex_none()
-                    .w(relative(size / across))
-                    .aspect_square()
-                    .child(shadow)
-                    .child(figure)
-                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
-                        // Leaving one clears only its own excitement: the pointer may already
-                        // be over its neighbour.
-                        let now = on.then_some(n);
-                        if (*on || this.pal_hover == Some(n)) && this.pal_hover != now {
-                            this.pal_hover = now;
-                            cx.notify();
-                        }
-                    }))
-            }));
-        // The row as soft puppets, where it is on (`scene`).
-        let lineup = if scene::on() {
-            scene::Lineup {
-                about: self.card_pal,
-            }
-            .into_any_element()
-        } else {
-            lineup.into_any_element()
+        // The eight stand in a row above the invitation, alive (`scene`); the one a card under
+        // the pointer is about stands up straight.
+        let lineup = scene::Lineup {
+            about: self.card_pal,
         };
         v_flex()
             .id("bots-empty")
@@ -5003,119 +4902,6 @@ fn avatar_of(a: &Avatar, size: f32) -> AnyElement {
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
     }
-}
-
-/// Where a character in the empty page's lineup is in its little dance: how high it is off the
-/// floor (a share of its size), how squashed or stretched (its width and height as shares), and
-/// how far through a hop it is (1 at the top, for its shadow).
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Pose {
-    lift: f32,
-    sx: f32,
-    sy: f32,
-    air: f32,
-}
-
-impl Pose {
-    const REST: Pose = Pose {
-        lift: 0.,
-        sx: 1.,
-        sy: 1.,
-        air: 0.,
-    };
-}
-
-/// One character's loop: its length, and the hops in it (where each starts in the loop, how
-/// much of it it takes, and how high it goes as a share of the character's size). By itself a
-/// character only stands and breathes, each at its own pace; the one under the pointer hops.
-#[derive(Clone, Copy, Debug)]
-struct Dance {
-    period: std::time::Duration,
-    hops: [(f32, f32, f32); 2],
-    breaths: f32,
-}
-
-impl Dance {
-    fn of(i: usize, excited: bool) -> Self {
-        use std::time::Duration;
-        if excited {
-            return Dance {
-                period: Duration::from_millis(1100),
-                hops: [(0., 0.5, 0.32), (0.5, 0.5, 0.22)],
-                breaths: 0.,
-            };
-        }
-        // Lengths that share no small beat, so the row never breathes as one.
-        const LOOPS: [u64; 8] = [3700, 4300, 3100, 5300, 3900, 4700, 3400, 4100];
-        Dance {
-            period: Duration::from_millis(LOOPS[i % LOOPS.len()]),
-            hops: [(0., 0., 0.); 2],
-            breaths: 2.,
-        }
-    }
-
-    /// Where it is `t` of the way through its loop. At 0 and 1 it stands at rest, so the loop
-    /// joins up and a held-still loop (Reduce motion) shows it standing.
-    fn pose(&self, t: f32) -> Pose {
-        use std::f32::consts::PI;
-        for (start, len, height) in self.hops {
-            if len > 0. && (start..start + len).contains(&t) {
-                return hop((t - start) / len, height);
-            }
-        }
-        // Breathing: a slow, slight swell, taller as it breathes in.
-        let b = (2. * PI * self.breaths * t).sin().powi(2) * 0.025;
-        Pose {
-            lift: 0.,
-            sx: 1. - b * 0.5,
-            sy: 1. + b,
-            air: 0.,
-        }
-    }
-}
-
-/// One hop, `u` of the way through it: a crouch, a leap that stretches it, and a landing that
-/// squashes it and wobbles out. It starts and ends at rest.
-fn hop(u: f32, height: f32) -> Pose {
-    use std::f32::consts::PI;
-    const CROUCH: f32 = 0.18;
-    const AIR: f32 = 0.5;
-    let squash = |k: f32| Pose {
-        lift: 0.,
-        sx: 1. + 0.7 * k,
-        sy: 1. - k,
-        air: 0.,
-    };
-    if u < CROUCH {
-        // Down into a squash, then springing out of it into the leap's stretch.
-        let c = u / CROUCH;
-        if c < 0.6 {
-            return squash(0.14 * (PI * 0.5 * c / 0.6).sin());
-        }
-        let e = (c - 0.6) / 0.4;
-        let down = squash(0.14);
-        return Pose {
-            lift: 0.,
-            sx: down.sx + (0.94 - down.sx) * e,
-            sy: down.sy + (1.10 - down.sy) * e,
-            air: 0.,
-        };
-    }
-    if u < CROUCH + AIR {
-        let a = (u - CROUCH) / AIR;
-        let up = 4. * a * (1. - a);
-        // Stretched as it leaves the floor and as it comes down, round at the top.
-        let s = 0.10 * (1. - up);
-        return Pose {
-            lift: height * up,
-            sx: 1. - 0.6 * s,
-            sy: 1. + s,
-            air: up,
-        };
-    }
-    // The landing squashes it, and it wobbles out to standing.
-    let b = (u - CROUCH - AIR) / (1. - CROUCH - AIR);
-    squash(0.16 * (1. - b) * (-2. * b).exp() * (3. * PI * b).cos())
 }
 
 fn pal_image(n: u8, size: f32) -> AnyElement {
@@ -5935,39 +5721,5 @@ mod tests {
         assert_eq!(took_words(42), "42s");
         assert_eq!(took_words(74), "1m 14s");
         assert_eq!(took_words(3720), "1h 2m");
-    }
-
-    #[test]
-    fn the_lineup_stands_and_breathes_and_hops_only_under_the_pointer() {
-        for excited in [false, true] {
-            for i in 0..8 {
-                let dance = super::Dance::of(i, excited);
-                for t in [0., 1.] {
-                    let p = dance.pose(t);
-                    assert!(
-                        (p.lift).abs() < 1e-3
-                            && (p.sx - 1.).abs() < 0.01
-                            && (p.sy - 1.).abs() < 0.01,
-                        "{i} at {t}: {p:?}"
-                    );
-                }
-                let high = (0..=1000)
-                    .map(|k| dance.pose(k as f32 / 1000.).lift)
-                    .fold(0f32, f32::max);
-                if excited {
-                    assert!(high > 0.08, "{i} never leaves the floor");
-                } else {
-                    assert_eq!(high, 0., "{i} hops with nobody there");
-                }
-                // Never squashed or stretched out of shape.
-                for k in 0..=1000 {
-                    let p = dance.pose(k as f32 / 1000.);
-                    assert!(
-                        (0.8..1.2).contains(&p.sx) && (0.8..1.2).contains(&p.sy),
-                        "{i}: {p:?}"
-                    );
-                }
-            }
-        }
     }
 }

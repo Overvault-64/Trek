@@ -15,7 +15,7 @@ use trek_puppet::{Actor, Around, Eyes, Order, Place, Pose, Puppet, Rig, Stage, T
 
 /// Who stands where, and how big in points: the two in the middle the biggest and the rest
 /// stepping down to the sides.
-pub(super) const ROW: [(u8, f32); 8] = [
+const ROW: [(u8, f32); 8] = [
     (2, 62.),
     (7, 72.),
     (8, 82.),
@@ -29,65 +29,15 @@ pub(super) const ROW: [(u8, f32); 8] = [
 const GAP: f32 = 8.;
 const UNDER: f32 = 14.;
 
+/// How often a second it looks whether anyone needs drawing, while nothing moves fast.
+const REST: f32 = 30.;
+/// How far, in pixels, a character may be from its picture before it gets a new one: under a
+/// tenth of one nobody can tell them apart.
+const FINE: f32 = 0.1;
+
 /// The row's full width.
-pub(super) fn across() -> f32 {
+fn across() -> f32 {
     ROW.iter().map(|(_, size)| size).sum::<f32>() + GAP * (ROW.len() - 1) as f32
-}
-
-/// How the row is paced.
-struct Pace {
-    /// The puppets stand on the page at all.
-    on: bool,
-    /// How often a second it looks whether anyone needs drawing, while nothing moves fast.
-    rest: f32,
-    /// How much heads and weight wander while standing (`Actor::drift`).
-    drift: f32,
-    /// Counted as in front whatever the window says.
-    front: Option<bool>,
-    /// What happens when, the same each time. None: different each time the page opens.
-    seed: Option<u64>,
-    /// How far, in pixels, a character may be from its picture before it gets a new one. 0: a
-    /// new one by the clock instead, every frame while it acts and at `rest` while it doesn't.
-    fine: f32,
-}
-
-/// In a shots build `TREK_BOTS_SCENE` changes the pace for a measurement, words with commas
-/// between: `off` (the page as it was), `rest=15`, `drift=0`, `seed=4`, `fine=0`, `front=0`
-/// (as if another window were in front).
-fn pace() -> &'static Pace {
-    static PACE: std::sync::LazyLock<Pace> = std::sync::LazyLock::new(|| {
-        let mut pace = Pace {
-            on: true,
-            rest: 30.,
-            drift: 1.,
-            front: None,
-            seed: None,
-            fine: 0.1,
-        };
-        if cfg!(feature = "shots") {
-            let words = std::env::var("TREK_BOTS_SCENE").unwrap_or_default();
-            for word in words.split(',') {
-                let (name, value) = word.split_once('=').unwrap_or((word, ""));
-                let number = value.trim().parse::<f32>().ok();
-                match (name.trim(), number) {
-                    ("off", _) => pace.on = false,
-                    ("rest", Some(n)) => pace.rest = n.clamp(1., 60.),
-                    ("drift", Some(n)) => pace.drift = n.clamp(0., 1.),
-                    ("front", Some(n)) => pace.front = Some(n != 0.),
-                    ("seed", Some(n)) => pace.seed = Some(n as u64),
-                    ("fine", Some(n)) => pace.fine = n.max(0.),
-                    _ => {}
-                }
-            }
-        }
-        pace
-    });
-    &PACE
-}
-
-/// The puppets stand on the page.
-pub(super) fn on() -> bool {
-    pace().on
 }
 
 /// The row, alive.
@@ -144,8 +94,6 @@ struct Body {
     side: u32,
     /// What is on screen: the pose it was drawn in (none: the picture, unmoved).
     image: Option<(Option<Pose>, Arc<RenderImage>)>,
-    /// When all of that was drawn.
-    drawn: Instant,
 }
 
 /// What it takes to show a character as it is now.
@@ -217,7 +165,8 @@ impl Scene {
             let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
             since.map_or(1, |since| since.as_nanos() as u64)
         };
-        let stage = Stage::new(cast.len(), pace().seed.unwrap_or_else(clock));
+        // What happens when is different each time the page opens.
+        let stage = Stage::new(cast.len(), clock());
         let view = cx.weak_entity();
         Scene {
             cast,
@@ -252,11 +201,8 @@ impl Scene {
             self.stepped = None;
             return;
         }
-        let pace = pace();
         let motion = crate::motion::enabled(cx);
-        let front = pace
-            .front
-            .unwrap_or_else(|| window.is_window_active() || crate::mascot::force_active());
+        let front = window.is_window_active() || crate::mascot::force_active();
         let moving = motion && front && window.is_visible();
         let now = Instant::now();
         let dt = match self.stepped {
@@ -309,7 +255,7 @@ impl Scene {
                 if let Some((_, image)) = image {
                     cx.drop_image(image, Some(window));
                 }
-                member.body = Body::new(member, side, pace.drift, actor);
+                member.body = Body::new(member, side, actor);
             }
             if let Some(body) = &mut member.body {
                 body.actor.place = Place {
@@ -351,29 +297,14 @@ impl Scene {
             let redo = match (&body.image, &pose) {
                 // A new picture when this one would look different: a breath moves a hundredth
                 // of a pixel in a frame, and nobody sees it until it has added up.
-                (Some((Some(drawn), _)), Some(pose)) if pace.fine > 0. => {
+                (Some((Some(drawn), _)), Some(pose)) => {
                     // One that only breathes moves so slowly that twice as far is still
                     // nothing to see, and it is half the pictures.
-                    let fine = if body.actor.busy() {
-                        pace.fine
-                    } else {
-                        2. * pace.fine
-                    };
+                    let fine = if body.actor.busy() { FINE } else { 2. * FINE };
                     if body.puppet.apart(drawn, pose) >= fine {
                         Redo::All
                     } else if drawn.eyes() != pose.eyes() {
                         Redo::Eyes
-                    } else {
-                        Redo::Nothing
-                    }
-                }
-                // Or by the clock: every frame while it acts or its eyes change, and a breath
-                // alone at the pace of rest.
-                (Some((Some(drawn), _)), Some(pose)) => {
-                    let rested = now - body.drawn >= Duration::from_secs_f32(0.9 / pace.rest);
-                    let due = rested || body.actor.acting() || drawn.eyes() != pose.eyes();
-                    if drawn != pose && due {
-                        Redo::All
                     } else {
                         Redo::Nothing
                     }
@@ -408,7 +339,6 @@ impl Scene {
                         Some(pose) => body.puppet.draw(pose, &mut bytes),
                         None => body.puppet.still(&mut bytes),
                     }
-                    body.drawn = now;
                     self.tally.pictures += 1;
                     Some((pose, bytes))
                 }
@@ -487,7 +417,7 @@ impl Scene {
             window.request_animation_frame();
         } else if !self.waiting.replace(true) {
             let (view, waiting) = (cx.weak_entity(), self.waiting.clone());
-            let wait = Duration::from_secs_f32(1. / pace.rest);
+            let wait = Duration::from_secs_f32(1. / REST);
             window
                 .spawn(cx, async move |cx| {
                     cx.background_executor().timer(wait).await;
@@ -512,7 +442,7 @@ impl Member {
 impl Body {
     /// `member` at `side` pixels, `actor` going on in it if there was one, or else a new one
     /// with that number. None: there's no such picture.
-    fn new(member: &Member, side: u32, drift: f32, actor: Result<Actor, u32>) -> Option<Self> {
+    fn new(member: &Member, side: u32, actor: Result<Actor, u32>) -> Option<Self> {
         let picture = member.character.picture(cast::Pose::Open)?;
         let puppet = Puppet::new(
             member.rig,
@@ -528,9 +458,7 @@ impl Body {
             }
             Err(number) => {
                 // Each its own number, so no two blink and breathe together.
-                let mut actor = Actor::new(member.temper, &puppet, number);
-                actor.drift = drift;
-                actor
+                Actor::new(member.temper, &puppet, number)
             }
         };
         Some(Body {
@@ -538,7 +466,6 @@ impl Body {
             actor,
             side,
             image: None,
-            drawn: Instant::now(),
         })
     }
 }
@@ -601,7 +528,7 @@ mod tests {
         for member in &members() {
             let key = member.character.who().key;
             for side in [124, 204] {
-                let mut body = Body::new(member, side, 1., Err(1)).expect(key);
+                let mut body = Body::new(member, side, Err(1)).expect(key);
                 let (w, h) = body.puppet.size();
                 let (mut still, mut drawn) =
                     (vec![0; (w * h * 4) as usize], vec![7; (w * h * 4) as usize]);
