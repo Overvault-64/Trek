@@ -41,6 +41,7 @@ trek-languages = { path = "../trek-languages" }
 trek-time = { path = "../trek-time" }
 trek-mentions = { path = "../trek-mentions" }
 trek-perf = { path = "../trek-perf" }
+trek-puppet = { path = "../trek-puppet" }
 trek-winlook = { path = "../trek-winlook" }
 trek-palette = { path = "../trek-palette" }
 trek-integrations = { path = "../trek-integrations" }

@@ -299,7 +299,7 @@ struct HubAgent {
     state: TaskState,
 }
 
-fn model(ws: &Workspace, scope: &Scope) -> Option<Model> {
+fn model(ws: &Workspace, scope: &Scope, cx: &App) -> Option<Model> {
     let Subject { thread, folder } = subject(ws, scope)?;
     let chat = folder.as_deref().is_some_and(trek_core::paths::is_chat_dir);
     // A thread knows its project (a worktree's folder isn't the project's).
@@ -324,7 +324,7 @@ fn model(ws: &Workspace, scope: &Scope) -> Option<Model> {
     // A worktree thread's actions run on its own copy of the code, where its changes are.
     let run_dir = worktree
         .as_ref()
-        .filter(|w| !crate::system::lately::worktree_missing(w))
+        .filter(|w| !crate::system::lately::worktree_missing(w, cx))
         .map(|w| w.path.clone())
         .or_else(|| root.clone())
         .filter(|_| !study);
@@ -1070,7 +1070,7 @@ fn card(
     _window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let Some(m) = model(ws.read(cx), scope) else {
+    let Some(m) = model(ws.read(cx), scope, cx) else {
         return div().into_any_element();
     };
     let theme = cx.theme().clone();

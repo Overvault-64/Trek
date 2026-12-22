@@ -20,6 +20,7 @@ pub mod parts;
 pub mod prefs;
 pub mod sheets;
 pub mod sub_agents;
+pub mod truth;
 pub mod turns;
 
 use crate::workspace::{PendingPermission, Route, Scope, Workspace, WorkspaceEvent};
@@ -31,6 +32,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trek_core::store::{Item, Thread, ToolStatus, now_ms};
 use trek_core::transcript::Transcript;
+use trek_core::unread_file;
 use trek_core::{AgentId, Effort, HandHolding, RunState, ThreadSource};
 use trek_remote as tr;
 use trek_remote::client::{Auth, Client, Event, Paired, State};
@@ -287,36 +289,27 @@ struct MachinesFile {
     machines: Vec<MachineEntry>,
 }
 
+/// Whose file it is, for the user, where it can't be read whole (`unread_file`).
+const YOURS: &str = "your other computers";
+
 pub fn machines_file() -> PathBuf {
     trek_core::paths::data_dir().join("machines.json")
 }
 
 /// The machines paired before, and this Mac's device id (made the first time). An entry that
-/// can't be read is left out, not the rest with it.
+/// can't be read is left out, not the rest with it, and the file as it was is kept beside this one.
 pub fn load() -> (String, Vec<MachineEntry>) {
-    let text = std::fs::read_to_string(machines_file()).unwrap_or_default();
-    let file: MachinesFile = match serde_json::from_str(&text) {
+    let bytes = unread_file::open(&machines_file(), YOURS).unwrap_or_default();
+    let file: MachinesFile = match serde_json::from_slice(&bytes) {
         Ok(file) => file,
-        Err(_) if text.trim().is_empty() => MachinesFile::default(),
+        Err(_) if bytes.trim_ascii().is_empty() => MachinesFile::default(),
         Err(e) => {
             tracing::warn!("machines.json: {e}; keeping the entries that read");
-            let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            unread_file::keep(&machines_file(), &bytes, YOURS);
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
             MachinesFile {
-                device_id: value
-                    .get("device_id")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string),
-                machines: value
-                    .get("machines")
-                    .and_then(|v| v.as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|m| {
-                        serde_json::from_value(m.clone())
-                            .inspect_err(|_| tracing::warn!("machines.json: one left out"))
-                            .ok()
-                    })
-                    .collect(),
+                device_id: value["device_id"].as_str().map(str::to_string),
+                machines: unread_file::readable(&bytes, Some("machines")),
             }
         }
     };
@@ -330,6 +323,7 @@ pub fn load() -> (String, Vec<MachineEntry>) {
 /// Write `machines.json` (only its owner may read it: it holds tokens).
 pub fn save(device_id: &str, machines: &[MachineEntry]) -> std::io::Result<()> {
     let path = machines_file();
+    unread_file::may_save(&path)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -649,6 +643,9 @@ pub(crate) struct AgentCalls {
     pub from_machines: HashMap<String, crate::workspace::MachineStart>,
     /// Machines whose threads came since Trek started here (`machine_agents_back`).
     pub heard_from: std::collections::HashSet<String>,
+    /// Machine threads whose news is of while Trek was closed here: it's told with the user's next
+    /// message to the agent, unless threads go on by themselves at launch.
+    pub away: std::collections::HashSet<String>,
     /// Machine threads sent a message whose machine dropped the connection before it answered:
     /// whether it went is known once the machine is back (`machine_sends_settled`).
     pub unsure: std::collections::HashSet<String>,
@@ -686,6 +683,13 @@ impl Machines {
     pub(crate) fn name_of(&self, id: &str) -> Option<&str> {
         let (host, _) = split_id(id).filter(|_| is_remote(id))?;
         self.get(host).map(|m| m.entry.name.as_str())
+    }
+
+    /// Whether an agent here started machine thread `id`, as `machines.json` keeps it.
+    pub(crate) fn started_here(&self, id: &str) -> bool {
+        split_id(id)
+            .and_then(|(host, tid)| Some(self.get(host)?.entry.started.contains_key(tid)))
+            .unwrap_or(false)
     }
 
     /// Machine thread `id`'s row as last sent, also while its machine can't be reached.
@@ -971,6 +975,8 @@ pub struct Source<'a> {
     /// It sends a message's pictures when asked (feature `attachment`). A Trek from before that
     /// has them counted in words.
     pub pictures: bool,
+    /// It says when a call's output is only its end (feature `tool_output`).
+    pub says_cut: bool,
 }
 
 /// A row the machine worded from one of Trek's own spawning calls (`activity::op` words them
@@ -987,14 +993,14 @@ fn spawn_call(title: &str) -> Option<String> {
 }
 
 /// A tool call that was running when its machine went out of reach: nothing here can say it
-/// still is, so it shows as ended (as a local call left running by a turn that ended does,
-/// `Failed`) until the machine is back and says.
+/// still is, so it shows as cut off (as a local call left running by a turn that ended does)
+/// until the machine is back and says.
 pub fn settle_running_tools(rows: &mut [(String, Item)]) {
     for (_, item) in rows {
         if let Item::Tool { status, .. } = item
             && *status == ToolStatus::Running
         {
-            *status = ToolStatus::Failed;
+            *status = ToolStatus::Interrupted;
         }
     }
 }
@@ -1071,6 +1077,8 @@ pub fn map_items(items: &[tr::Item], from: Source) -> Mapped {
                 added,
                 removed,
                 watch,
+                interrupted,
+                output_len,
             } => {
                 // An id that would make a call read as a card or link of Trek's own isn't kept:
                 // those come as items of their own kinds, which are checked.
@@ -1110,6 +1118,14 @@ pub fn map_items(items: &[tr::Item], from: Source) -> Mapped {
                 if let Some(watch) = watch {
                     out.parts.watched.insert(id.clone(), watch.clone());
                 }
+                // Read by its own id alone: a call that has none, or was given another here, can't
+                // be asked for.
+                if id == *call_id && (output_len.is_some() || truth::likely_cut(output)) {
+                    let cut = output_len.filter(|n| *n > output.len() as u64);
+                    if cut.is_some() || !from.says_cut {
+                        out.parts.cut.insert(id.clone(), cut);
+                    }
+                }
                 Item::Tool {
                     id,
                     title,
@@ -1118,6 +1134,7 @@ pub fn map_items(items: &[tr::Item], from: Source) -> Mapped {
                     status: match status {
                         tr::ToolStatus::Running => ToolStatus::Running,
                         tr::ToolStatus::Done => ToolStatus::Done,
+                        tr::ToolStatus::Failed if *interrupted => ToolStatus::Interrupted,
                         tr::ToolStatus::Failed => ToolStatus::Failed,
                         tr::ToolStatus::Denied => ToolStatus::Denied,
                     },
@@ -2093,7 +2110,7 @@ impl Workspace {
             (before.get_or_insert_with(Vec::new)).extend(handed.into_iter().map(|t| (t, None)));
         }
         if snapshot {
-            self.machine_agents_back(host);
+            self.machine_agents_back(host, cx);
         }
         if let Some(before) = before {
             self.machine_rows_moved(host, before, cx);
@@ -2128,6 +2145,7 @@ impl Workspace {
                 host,
                 sent: &m.entry.sent,
                 pictures: m.entry.paired.serves(tr::feature::ATTACHMENT),
+                says_cut: m.entry.paired.serves(tr::feature::TOOL_OUTPUT),
             },
         );
         if offline {
@@ -2160,6 +2178,7 @@ impl Workspace {
             .unwrap_or_default();
         let live = self.live.entry(local.clone()).or_default();
         live.machine_steers = steers;
+        truth::fill(&mut mapped, &mut live.machine_outputs);
         let reasoning = (working
             && matches!(mapped.rows.last(), Some((_, Item::Reasoning { .. }))))
         .then(|| mapped.rows.len() - 1);
@@ -3093,6 +3112,8 @@ impl Workspace {
             return;
         };
         let m = self.machines.list.remove(ix);
+        // Its token may be in the copy of a file that couldn't be read, too.
+        unread_file::forget(&machines_file());
         if let Some(c) = &m.client {
             c.close();
         }
@@ -3487,7 +3508,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(statuses, [ToolStatus::Failed, ToolStatus::Done]);
+        assert_eq!(statuses, [ToolStatus::Interrupted, ToolStatus::Done]);
     }
 
     #[test]

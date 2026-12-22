@@ -358,3 +358,33 @@ fn a_chat_behind_the_list_isnt_seen() {
         assert_eq!(new(&trek, cx), 0, "and looking at it is seeing it");
     });
 }
+
+/// No bots yet, in the smallest window with the sidebar open: the four to begin with keep a
+/// width to read, and the page scrolls from the characters at its top to the buttons at its
+/// end.
+#[test]
+fn the_page_with_no_bots_scrolls_in_the_smallest_window() {
+    run(async |cx| {
+        let trek = open(cx);
+        cx.simulate_window_resize(trek.window, size(px(760.), px(480.)));
+        trek.update(cx, |ws, cx| ws.open_bots(cx));
+        settle(&trek, cx);
+        let page = trek.bounds(cx, "bots-empty-page").expect("the page");
+        let row = trek.bounds(cx, "bots-lineup").expect("the characters");
+        assert!(row.top() >= page.top(), "{row:?} starts in {page:?}");
+        let card = trek.bounds(cx, "bots-start-brief").expect("a card");
+        assert!(card.size.width > px(250.), "a card is {card:?}");
+        for _ in 0..20 {
+            if (trek.bounds(cx, "bots-empty-connect")).is_some_and(|b| b.bottom() <= page.bottom())
+            {
+                return;
+            }
+            trek.window(cx, |window, cx| {
+                let down = gpui_kit::point(px(0.), px(-160.));
+                window.scroll("bots-empty-page", gpui_kit::ScrollDelta::Pixels(down), cx)
+            });
+            settle(&trek, cx);
+        }
+        panic!("the buttons aren't reached in {page:?}");
+    });
+}

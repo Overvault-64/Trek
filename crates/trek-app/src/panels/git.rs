@@ -706,10 +706,21 @@ struct Target {
 #[derive(Clone, Debug)]
 struct TurnView {
     thread: String,
-    range: TurnRange,
+    from: TurnFrom,
     files: Vec<FileChange>,
     /// Where renamed files were, by where they are now.
     renamed: HashMap<String, String>,
+}
+
+/// Where a turn's diffs are read.
+#[derive(Clone, Debug, PartialEq)]
+enum TurnFrom {
+    /// Between two snapshots in this computer's repository.
+    Here(TurnRange),
+    /// On the machine its thread runs on (`machines::truth`): the turn's end by item id, when
+    /// that was (an id is a place in the transcript: after a rewind, another turn may have it),
+    /// and the machine's name.
+    There { end: String, at: i64, name: String },
 }
 
 /// A turn's files in the shape the file list draws, in the order its card lists them.
@@ -897,7 +908,7 @@ impl GitPanel {
         path: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let Some((range, changes)) = self.workspace.read(cx).turn_range(&thread, &end) else {
+        let Some((from, changes)) = self.turn_from(&thread, &end, cx) else {
             self.close_turn(cx);
             if let Some(p) = path.filter(|p| self.snap.files.iter().any(|f| &f.path == p)) {
                 self.select(p, cx);
@@ -910,7 +921,7 @@ impl GitPanel {
             .or_else(|| files.first().map(|f| f.path.clone()));
         self.turn = Some(TurnView {
             thread,
-            range,
+            from,
             files,
             renamed,
         });
@@ -920,6 +931,31 @@ impl GitPanel {
             self.select(p, cx);
         }
         cx.notify();
+    }
+
+    /// What the turn ending at `end` of `thread` changed, and where its diffs are read.
+    fn turn_from(
+        &self,
+        thread: &str,
+        end: &str,
+        cx: &App,
+    ) -> Option<(TurnFrom, std::sync::Arc<trek_core::changes::TurnChanges>)> {
+        let ws = self.workspace.read(cx);
+        if !crate::machines::is_remote(thread) {
+            let (range, changes) = ws.turn_range(thread, end)?;
+            return Some((TurnFrom::Here(range), changes));
+        }
+        let live = ws.live.get(thread)?;
+        let at = match live.items.get(live.items.position(end)?)? {
+            trek_core::store::Item::TurnEnd { at, .. } => *at,
+            _ => return None,
+        };
+        let from = TurnFrom::There {
+            end: end.to_string(),
+            at,
+            name: ws.on_machine_in(&Scope::Thread(thread.to_string()))?,
+        };
+        Some((from, live.machine.changes.get(end)?.clone()))
     }
 
     /// Back to the working tree's changes.
@@ -1186,28 +1222,51 @@ impl GitPanel {
         self.arrive_at(&path);
         self.diff_scroll.set_offset(point(px(0.), px(0.)));
         let old = turn.renamed.get(&path).cloned();
-        let range = turn.range.clone();
+        let from = turn.from.clone();
         let p = path.clone();
-        self._diff = Some(cx.spawn(async move |this, cx| {
-            let lines = cx
-                .background_executor()
-                .spawn(async move {
-                    let repo = trek_core::checkpoint::Repo::find(&range.repo)
-                        .ok_or_else(|| anyhow::anyhow!("not a git repository any more"));
-                    match repo
-                        .and_then(|r| r.diff_patch(&range.from, &range.to, &p, old.as_deref()))
-                    {
-                        Ok(text) if text.lines().any(|l| l.starts_with("Binary files ")) => {
-                            vec![(LineKind::Ctx, "Binary file".to_string())]
+        let said = |line: String| vec![(LineKind::Ctx, line)];
+        let shown = move |text: &str| match text.lines().any(|l| l.starts_with("Binary files ")) {
+            true => said("Binary file".into()),
+            false => diff_lines(text),
+        };
+        let read = match from {
+            TurnFrom::Here(range) => cx.background_spawn(async move {
+                let repo = trek_core::checkpoint::Repo::find(&range.repo)
+                    .ok_or_else(|| anyhow::anyhow!("not a git repository any more"));
+                match repo.and_then(|r| r.diff_patch(&range.from, &range.to, &p, old.as_deref())) {
+                    Ok(text) => shown(&text),
+                    Err(e) => said(format!("Couldn't read the diff: {e:#}")),
+                }
+            }),
+            TurnFrom::There { end, name, .. } => {
+                // It may take a while to come: the last file's diff isn't this one's.
+                let arrive = self.diff_review.arrive.take();
+                self.set_diff(path.clone(), said(format!("Reading it from {name}…")), cx);
+                self.diff_review.arrive = arrive;
+                let diff = self
+                    .workspace
+                    .update(cx, |ws, cx| ws.machine_turn_diff(&turn.thread, &end, p, cx));
+                cx.background_spawn(async move {
+                    match diff.await {
+                        Ok((text, cut)) => {
+                            let mut lines = shown(&text);
+                            if cut {
+                                let line =
+                                    format!("The rest is too long to show here. It's on {name}.");
+                                lines.extend(said(line));
+                            }
+                            lines
                         }
-                        Ok(text) => diff_lines(&text),
-                        Err(e) => vec![(LineKind::Ctx, format!("Couldn't read the diff: {e:#}"))],
+                        Err(why) => said(why),
                     }
                 })
-                .await;
+            }
+        };
+        self._diff = Some(cx.spawn(async move |this, cx| {
+            let lines = read.await;
             let _ = this.update(cx, |this, cx| {
                 if this.selected.as_deref() == Some(path.as_str())
-                    && this.turn.as_ref().is_some_and(|t| t.range == turn.range)
+                    && this.turn.as_ref().is_some_and(|t| t.from == turn.from)
                 {
                     this.set_diff(path, lines, cx);
                 }
@@ -2090,7 +2149,10 @@ impl GitPanel {
     /// the working tree's, so each turn has its own marks.
     fn viewed_name(&self, path: &str) -> String {
         match &self.turn {
-            Some(t) => format!("turn:{}:{path}", t.range.to),
+            Some(t) => match &t.from {
+                TurnFrom::Here(range) => format!("turn:{}:{path}", range.to),
+                TurnFrom::There { end, at, .. } => format!("turn:{end}@{at}:{path}"),
+            },
             None => path.to_string(),
         }
     }
@@ -2116,7 +2178,11 @@ impl GitPanel {
         path: &str,
     ) -> Option<Box<dyn FnOnce() -> Vec<(LineKind, String)> + Send>> {
         if let Some(turn) = &self.turn {
-            let (range, p) = (turn.range.clone(), path.to_string());
+            // Another machine's isn't read again for a mark: a turn's diff never changes.
+            let TurnFrom::Here(range) = turn.from.clone() else {
+                return None;
+            };
+            let p = path.to_string();
             let old = turn.renamed.get(path).cloned();
             return Some(Box::new(move || {
                 trek_core::checkpoint::Repo::find(&range.repo)
@@ -2272,6 +2338,7 @@ impl GitPanel {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let n = self.files().len();
+        let there = (self.turn.as_ref()).is_some_and(|t| matches!(t.from, TurnFrom::There { .. }));
         let header = h_flex()
             .px_3()
             .h(px(40.))
@@ -2297,7 +2364,10 @@ impl GitPanel {
                     .small()
                     .ghost()
                     .icon(IconName::ArrowLeft)
-                    .label("Working tree")
+                    .label(match there {
+                        true => "Close",
+                        false => "Working tree",
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.close_turn(cx))),
             );
         let summary = if n == 1 {
@@ -2812,7 +2882,7 @@ impl Render for GitPanel {
             let ws = self.workspace.read(cx);
             let hint = match ws.on_machine_in(&ws.harness_scope()) {
                 Some(name) => format!(
-                    "This thread's files are on {name}. Showing {name}'s changes and diffs here isn't built yet."
+                    "This thread's files are on {name}. To see what a turn changed, press Review under its answer."
                 ),
                 None => "Open a project to see its changes.".to_string(),
             };

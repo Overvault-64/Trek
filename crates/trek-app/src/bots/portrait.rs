@@ -567,18 +567,6 @@ pub(super) fn portrait(a: &Avatar, size: f32, mood: Mood, unread: usize) -> AnyE
     }
 }
 
-/// Character `n` in a box that moves by itself.
-pub(super) fn in_box(n: u8, size: f32) -> AnyElement {
-    Portrait {
-        character: Character::of(n),
-        size,
-        fill: true,
-        mood: Mood::Idle,
-        unread: 0,
-    }
-    .into_any_element()
-}
-
 /// A character standing still, for the small ones beside words.
 pub(super) fn still(n: u8, size: f32) -> AnyElement {
     canvas(

@@ -332,6 +332,14 @@ impl Workspace {
             .is_some_and(|s| matches!(s.state, State::Waiting | State::Stale))
     }
 
+    /// Whether the turn ending at item `end` (by id) of `id` has yet to be counted, or is being.
+    pub fn turn_changes_counting(&self, id: &str, end: &str) -> bool {
+        self.changes_cache
+            .slots
+            .get(&(id.to_string(), end.to_string()))
+            .is_some_and(|s| !matches!(s.state, State::Ready { .. }))
+    }
+
     /// Whether the turn ending at `end` of `id` has been worked out and isn't being again.
     #[cfg(any(test, feature = "test-support"))]
     pub fn turn_changes_settled(&self, id: &str, end: usize) -> bool {

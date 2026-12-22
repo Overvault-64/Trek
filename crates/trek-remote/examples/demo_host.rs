@@ -287,6 +287,8 @@ impl Shared {
                     removed,
                     watch: None,
                     sub_agent: None,
+                    interrupted: true,
+                    output_len: None,
                 },
                 ItemBody::Assistant { text, .. } => ItemBody::Assistant {
                     text,
@@ -350,6 +352,8 @@ impl DemoHost {
             removed: if done { diff.map(|d| d.1) } else { None },
             watch: None,
             sub_agent: None,
+            interrupted: false,
+            output_len: None,
         };
         let verb = match tool {
             ToolKind::Command => "Running",
@@ -1491,6 +1495,33 @@ impl RemoteHost for DemoHost {
         })
     }
 
+    async fn turn_diff(&self, req: TurnDiffRequest) -> HostResult<GitDiff> {
+        self.git_diff(GitDiffRequest {
+            target: GitTarget::thread(req.thread_id),
+            path: req.path,
+        })
+        .await
+    }
+
+    async fn tool_output(&self, req: ToolOutputRequest) -> HostResult<ToolOutput> {
+        let st = self.lock();
+        let output = st.logs.get(&req.thread_id).and_then(|log| {
+            log.items.iter().find_map(|i| match &i.body {
+                ItemBody::Tool {
+                    call_id, output, ..
+                } if *call_id == req.call_id => Some(output.clone()),
+                _ => None,
+            })
+        });
+        let output = output.ok_or_else(|| HostError::not_found("No such tool call"))?;
+        Ok(ToolOutput {
+            total: output.len() as u64,
+            output,
+            thread_id: req.thread_id,
+            call_id: req.call_id,
+        })
+    }
+
     async fn git_commit(&self, req: GitCommitRequest) -> HostResult<()> {
         self.git_thread(&req.target)?;
         if req.message.trim().is_empty() {
@@ -1935,6 +1966,8 @@ fn tool(
         removed: diff.map(|d| d.1),
         watch: None,
         sub_agent: None,
+        interrupted: false,
+        output_len: None,
     }
 }
 
@@ -2872,6 +2905,8 @@ async fn main() -> std::io::Result<()> {
         feature::CONTEXT_CARD,
         feature::TURN_PREVIEW,
         feature::BACKGROUND,
+        feature::TURN_DIFF,
+        feature::TOOL_OUTPUT,
     ]
     .map(String::from)
     .to_vec();

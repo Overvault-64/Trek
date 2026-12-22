@@ -223,6 +223,9 @@ impl Workspace {
                 tracing::warn!("the review of {id} can't be read, and is left out");
                 continue;
             };
+            if self.thread(&id).is_none() && !self.store.may_forget(&id) {
+                continue;
+            }
             if self.thread(&id).is_none_or(|t| t.archived_at.is_some()) {
                 let _ = self.store.set_review(&id, None);
                 continue;

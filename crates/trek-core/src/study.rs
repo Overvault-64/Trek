@@ -73,7 +73,12 @@ pub fn ensure(dir: &Path) -> std::io::Result<()> {
     // the lines it's missing.
     let ignore = dir.join(".gitignore");
     let had = std::fs::read_to_string(&ignore).unwrap_or_default();
-    let mut want: Vec<&str> = vec!["sessions.json", "*.tmp", "books/*/progress.json"];
+    let mut want: Vec<&str> = vec![
+        "sessions.json",
+        "*.tmp",
+        "*.unread*",
+        "books/*/progress.json",
+    ];
     want.extend(review::IGNORED);
     if dir == root {
         want.extend(learners::IGNORED);
@@ -490,13 +495,13 @@ fn sessions_file(dir: &Path) -> PathBuf {
     dir.join("sessions.json")
 }
 
-/// Every session recorded in `dir`, the newest first. None when there's no record (or it can't be
-/// read: a session's thread works the same without it).
+/// Whose files these are, for the user, where one can't be read whole (`unread_file`).
+const YOURS: &str = "Study";
+
+/// Every session recorded in `dir` that can be read, the newest first. (A session's thread works the
+/// same without it.)
 pub fn sessions(dir: &Path) -> Vec<Session> {
-    let mut out: Vec<Session> = std::fs::read(sessions_file(dir))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let mut out: Vec<Session> = crate::unread_file::read_list(&sessions_file(dir), None, YOURS);
     out.sort_by(|a, b| b.started_at.cmp(&a.started_at));
     out
 }
@@ -509,6 +514,7 @@ pub fn record(dir: &Path, session: Session) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let json = serde_json::to_vec_pretty(&all).map_err(std::io::Error::other)?;
     let file = sessions_file(dir);
+    crate::unread_file::may_save(&file)?;
     let tmp = file.with_extension("json.tmp");
     std::fs::write(&tmp, json)?;
     std::fs::rename(tmp, file)

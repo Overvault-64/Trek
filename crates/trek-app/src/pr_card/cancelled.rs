@@ -28,7 +28,7 @@ impl CheckJson {
     /// The GitHub Actions run of `repo` it belongs to, by its link. Any app can post a check with a
     /// link of its own, so one that goes to another host or repository counts for nothing: GitHub
     /// is never asked about it, let alone a stranger's server.
-    fn run(&self, repo: &str) -> Option<u64> {
+    pub(super) fn run(&self, repo: &str) -> Option<u64> {
         let link = self.url().filter(|l| repo_of(l).as_deref() == Some(repo))?;
         let (_, rest) = link.split_once("/actions/runs/")?;
         rest.split(['/', '?', '#']).next()?.parse().ok()
@@ -191,6 +191,19 @@ pub(crate) fn checks<'a>(
         .collect()
 }
 
+/// The runs of `read`'s cancelled checks, each once, oldest first: what a "Run again" starts over.
+pub(crate) fn runs(pr: &str, read: &[(Check, &CheckJson)]) -> Vec<u64> {
+    let repo = repo_of(pr).unwrap_or_default();
+    let mut runs: Vec<u64> = read
+        .iter()
+        .filter(|(c, _)| c.cancelled)
+        .filter_map(|(_, j)| j.run(&repo))
+        .collect();
+    runs.sort_unstable();
+    runs.dedup();
+    runs
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{Card, CheckState, Kind, Phase, PrView, failing, pr_from_view};
@@ -283,6 +296,25 @@ mod tests {
         let mut said = all_cancelled();
         said[7] = status("Live", "ERROR", "05:09:56", LIVE_RUN);
         assert!(failing(&read(&said)).is_empty());
+    }
+
+    #[test]
+    fn a_cancelled_pull_request_can_run_again_by_its_runs() {
+        let card = read(&all_cancelled());
+        assert_eq!(card.cancelled_runs, [62571, 62597]);
+        assert_eq!(super::super::rerun_runs(&card), [62571, 62597]);
+        assert_eq!(
+            super::super::rerun_args(&card, 62571),
+            ["run", "rerun", "62571"],
+            "the whole run, as nothing in it failed"
+        );
+        // A real failure is the agent's to fix, not to run again.
+        let mut failed = all_cancelled();
+        failed.push(job(62571, "CI", "Fmt", "FAILURE", "04:00:00", "04:01:00"));
+        assert!(super::super::rerun_runs(&read(&failed)).is_empty());
+        let mut queued = card;
+        super::super::rerun_queued(&mut queued);
+        assert!(queued.cancelled_runs.is_empty() && cancelled(&queued).is_empty());
     }
 
     #[test]

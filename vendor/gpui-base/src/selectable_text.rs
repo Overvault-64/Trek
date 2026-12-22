@@ -8,9 +8,11 @@ use gpui::{
 };
 
 use crate::{
-    TextSelection, TextSelectionEvent, TextSelectionHandle, TextSelectionRegistration,
+    GlobalState, TextSelection, TextSelectionEvent, TextSelectionHandle, TextSelectionRegistration,
     TextSelectionRun,
 };
+
+type Placed = Box<dyn FnOnce(Pixels, &mut App)>;
 
 /// Plain text that participates in the window-scoped [`TextSelection`].
 ///
@@ -25,7 +27,13 @@ pub struct SelectableText {
     handle: Option<TextSelectionHandle>,
     text: SharedString,
     styled_text: StyledText,
-    document_order: u64,
+    // Trek: `None` is the order the runs and documents of a frame are painted in, as a
+    // `TextView`'s is.
+    document_order: Option<u64>,
+    // Trek: see `continues`.
+    continues: bool,
+    // Trek: see `on_placed`.
+    on_placed: Option<(usize, Placed)>,
     text_style: Option<TextStyleRefinement>,
     selection_color: Option<Hsla>,
 }
@@ -51,7 +59,9 @@ impl SelectableText {
             handle,
             styled_text: StyledText::new(text.clone()),
             text,
-            document_order: 0,
+            document_order: None,
+            continues: false,
+            on_placed: None,
             text_style: None,
             selection_color: None,
         }
@@ -59,7 +69,25 @@ impl SelectableText {
 
     /// Places this run in reading order among the others sharing its handle.
     pub fn document_order(mut self, order: u64) -> Self {
-        self.document_order = order;
+        self.document_order = Some(order);
+        self
+    }
+
+    /// Trek: the text goes straight on in the run after this one (one long line drawn as several
+    /// runs), so a copy of both has no line break between them.
+    pub fn continues(mut self, continues: bool) -> Self {
+        self.continues = continues;
+        self
+    }
+
+    /// Trek: calls `placed` with how far down the text the line with byte `index` in it is, once
+    /// the text is laid out.
+    pub fn on_placed(
+        mut self,
+        index: usize,
+        placed: impl FnOnce(Pixels, &mut App) + 'static,
+    ) -> Self {
+        self.on_placed = Some((index, Box::new(placed)));
         self
     }
 
@@ -229,13 +257,13 @@ impl Element for SelectableText {
         }
         self.styled_text
             .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
-        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
-            .with_document_order(self.document_order)
-            .with_text_bounds(vec![bounds])
-            .with_rendered_element(handle, window, cx);
-        handle.register(registration, window, cx);
-        hitbox
+        handle.set_continues(self.continues, cx);
+        if let Some((index, placed)) = self.on_placed.take()
+            && let Some(at) = self.styled_text.layout().position_for_index(index)
+        {
+            placed(at.y - bounds.top(), cx);
+        }
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
     fn paint(
@@ -249,12 +277,22 @@ impl Element for SelectableText {
         cx: &mut App,
     ) {
         window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        // Trek: registered as it's painted, where a `TextView` is: a frame counts its runs and
+        // documents in one order there.
+        let document_order = self
+            .document_order
+            .unwrap_or_else(|| GlobalState::global_mut(cx).next_selection_document_order());
+        let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
+            .with_document_order(document_order)
+            .with_text_bounds(vec![bounds])
+            .with_rendered_element(handle, window, cx);
+        handle.register(registration, window, cx);
         let layout = self.styled_text.layout().clone();
         let selected_text_before = TextSelection::selected_text(window, cx);
         let projection = handle.update_runs(
             &[
                 TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)
-                    .with_document_order(self.document_order),
+                    .with_document_order(document_order),
             ],
             cx,
         );

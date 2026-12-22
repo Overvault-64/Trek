@@ -174,7 +174,11 @@ impl Price {
 
     /// The rates one request is billed at: by its prompt's size, and its speed.
     pub fn rates_for(&self, tokens: &TokenUsage, fast: bool) -> Rates {
-        let prompt = tokens.input + tokens.cache_read + tokens.cache_write;
+        let prompt = TokenUsage {
+            output: 0,
+            ..*tokens
+        }
+        .total();
         let rates = match self.long {
             Some((from, long)) if prompt >= from => long,
             _ => self.rates,

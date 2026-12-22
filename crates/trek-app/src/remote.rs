@@ -40,6 +40,7 @@ mod background;
 mod bars;
 mod basecamp;
 pub mod bonjour;
+mod bot_chats;
 mod cards;
 mod commands;
 pub mod firewall;
@@ -64,6 +65,7 @@ mod sub_agent_view;
 mod sub_agents;
 mod thread_actions;
 mod thread_parity;
+mod thread_truth;
 pub mod uploads;
 mod usage;
 
@@ -112,6 +114,8 @@ pub struct Remote {
     /// each tick, and a phone opening one again carries on where they left off (seq, and what
     /// changed since).
     pub dormant: HashMap<String, Watched>,
+    /// The requests of each thread answered from a device, for one that reads it afresh.
+    pub told: HashMap<String, Vec<thread_truth::Told>>,
     /// What the thread rows were last built from (`push_remote_changes`).
     rows_key: Option<(u64, u64, i64)>,
     /// The projects, agents (with their models) and Full access phones were last sent, hashed:
@@ -166,6 +170,7 @@ impl Remote {
             answered: HashMap::new(),
             watched: HashMap::new(),
             dormant: HashMap::new(),
+            told: HashMap::new(),
             rows_key: None,
             snapshot_key: None,
             advert,
@@ -1428,6 +1433,8 @@ impl Workspace {
                 self.remote_git_status(target, reply, cx)
             }
             tr::HostRequest::GitDiff { req, reply } => self.remote_git_diff(req, reply, cx),
+            tr::HostRequest::TurnDiff { req, reply } => self.remote_turn_diff(req, reply, cx),
+            tr::HostRequest::ToolOutput { req, reply } => self.remote_tool_output(req, reply, cx),
             tr::HostRequest::GitCommit { req, reply } => self.remote_git_commit(req, reply, cx),
             tr::HostRequest::GitPush { target, reply } => self.remote_git_push(target, reply, cx),
             tr::HostRequest::GitBranches { target, reply } => {
@@ -1553,6 +1560,19 @@ impl Workspace {
             }
             tr::HostRequest::BotHire { req, reply } => {
                 let _ = reply.send(self.remote_bot_hire(req, cx));
+            }
+            // Bots as chats (`bot_chats.rs`).
+            tr::HostRequest::BotChat { req, reply } => {
+                let _ = reply.send(self.remote_bot_chat(req, cx));
+            }
+            tr::HostRequest::BotSend { req, reply } => {
+                let _ = reply.send(self.remote_bot_send(req, cx));
+            }
+            tr::HostRequest::BotSeen { req, reply } => {
+                let _ = reply.send(self.remote_bot_seen(req, cx));
+            }
+            tr::HostRequest::BotPage { bot_id, reply } => {
+                let _ = reply.send(self.remote_bot_page(&bot_id, cx));
             }
             // Bots › Staff (`staff.rs`).
             tr::HostRequest::Staff { reply } => {
@@ -2508,10 +2528,13 @@ impl Workspace {
             cut_short: self.remote_cut_short(t),
             // Stopped, and nothing since: told from a turn that finished (`Item::Notice`
             // "Interrupted" is what a stopped turn ends with).
+            // One left as a quit cut it off reads so to a Trek that doesn't know `cut_left`.
             interrupted: t.run_state != RunState::Working
-                && live.is_some_and(|l| {
-                    matches!(l.items.last(), Some(Item::Notice { text }) if text == "Interrupted")
-                }),
+                && (self.left_cut_off(&t.id)
+                    || live.is_some_and(|l| {
+                        matches!(l.items.last(), Some(Item::Notice { text }) if text == "Interrupted")
+                    })),
+            cut_left: t.run_state != RunState::Working && self.left_cut_off(&t.id),
             // The bars over the Mac's composer (`bars.rs`).
             checks: self.remote_checks(t),
             compact_offer: self.remote_compact_offer(t),
@@ -2855,7 +2878,8 @@ impl Workspace {
                     .remote
                     .as_mut()
                     .and_then(|r| r.answered.remove(&(id.to_string(), rid.clone())));
-                let body = resolved(last.clone(), answer);
+                let body =
+                    (self.closes_as(id, rid)).unwrap_or_else(|| resolved(last.clone(), answer));
                 w.closed.retain(|(r, ..)| r != rid);
                 w.closed.push((rid.clone(), body.clone(), w.seq));
                 out.push(item_event(id, format!("r{rid}"), w.seq, None, body));
@@ -3067,16 +3091,49 @@ impl Workspace {
                 });
             }
         }
-        // Requests closed since the phone last heard (answered on the Mac, or the turn ended), as
-        // resolved cards: they aren't among the open ones above, and their pushes (while the phone
-        // was away, or just now while it subscribed, numbered at or before this reply's seq) never
-        // reached it, so it went on showing them as waiting. A phone reading the thread whole
-        // (no delta) holds no card from before to close.
+        // Requests answered from a device, where they were asked. One reading the thread whole
+        // gets those of the items it gets; one catching up, those it hasn't heard of.
+        let told = self.told_in(id, first..len);
+        if let Some(remote) = self.remote.as_mut() {
+            for t in remote.told.get_mut(id).into_iter().flatten() {
+                // Asked and answered while no phone followed the thread: news to all of them that
+                // hold what's around it.
+                if !std::mem::replace(&mut t.noted, true)
+                    && !w.closed.iter().any(|(r, ..)| *r == t.rid)
+                    && told.iter().any(|(_, r, _)| *r == t.rid)
+                {
+                    w.seq += 1;
+                    w.closed.push((t.rid.clone(), t.card.clone(), w.seq));
+                }
+            }
+        }
+        let open = |rid: &str| w.requests.iter().any(|(r, ..)| r == rid);
+        let closed_at = |rid: &str| w.closed.iter().find(|(r, ..)| r == rid).map(|c| c.2);
+        let told: Vec<(usize, tr::Item)> = told
+            .into_iter()
+            .filter(|(_, rid, _)| !open(rid))
+            .filter(|(_, rid, _)| delta.is_none() || closed_at(rid).is_some_and(newer))
+            .map(|(after, rid, body)| {
+                let item = tr::Item {
+                    id: format!("r{rid}"),
+                    seq: closed_at(&rid).unwrap_or(w.base),
+                    at: None,
+                    body,
+                };
+                (after, item)
+            })
+            .collect();
+        // Requests closed otherwise since the phone last heard (answered on the Mac, or the turn
+        // ended), as resolved cards: they aren't among the open ones above, and their pushes
+        // (while the phone was away, or just now while it subscribed, numbered at or before this
+        // reply's seq) never reached it, so it went on showing them as waiting. A phone reading
+        // the thread whole (no delta) holds no card from before to close.
         if delta.is_some() {
             for (rid, body, seq) in &w.closed {
-                if newer(*seq) {
+                let id = format!("r{rid}");
+                if newer(*seq) && !told.iter().any(|(_, i)| i.id == id) {
                     items.push(tr::Item {
-                        id: format!("r{rid}"),
+                        id,
                         seq: *seq,
                         at: None,
                         body: body.clone(),
@@ -3084,6 +3141,7 @@ impl Workspace {
                 }
             }
         }
+        thread_truth::place(&mut items, told);
         let out = tr::Transcript {
             seq: w.seq,
             items,
@@ -3172,6 +3230,26 @@ impl Workspace {
                 }
             }
         }
+        // And how the requests asked among them were answered from a device.
+        let told = self
+            .told_in(id, start..end)
+            .into_iter()
+            .filter(|(_, rid, _)| {
+                !w.as_ref()
+                    .is_some_and(|w| w.requests.iter().any(|(r, ..)| r == rid))
+            })
+            .map(|(after, rid, body)| {
+                let seq = w.as_ref().and_then(|w| w.items.get(after));
+                let item = tr::Item {
+                    id: format!("r{rid}"),
+                    seq: seq.map_or(0, |s| s.seq),
+                    at: None,
+                    body,
+                };
+                (after, item)
+            })
+            .collect();
+        thread_truth::place(&mut items, told);
         if let (Some(w), Some(remote)) = (w, self.remote.as_mut()) {
             remote.watched.insert(id.to_string(), w);
         }
@@ -3271,6 +3349,7 @@ impl Workspace {
                 {
                     remote.watched.remove(&id);
                     remote.dormant.remove(&id);
+                    remote.told.remove(&id);
                 }
                 remote.handle.push(tr::HostEvent::ThreadRemoved(id));
             }
@@ -3578,6 +3657,13 @@ fn item_body(
         } => {
             let op = crate::activity::op(title, detail, cwd);
             let lines = live.lines.get(call).copied();
+            // What a finished `watch_video` call saw, as the Mac shows it under the row.
+            let watch = (trek_core::media::is_watch_call(title) && *status == ToolStatus::Done)
+                .then(|| media::watch_of(output))
+                .flatten()
+                .map(|w| media::remote_watch(&w));
+            let (status, interrupted) = thread_truth::status(*status);
+            let (output, output_len) = thread_truth::output(output);
             tr::ItemBody::Tool {
                 call_id: call.clone(),
                 tool: tr::ToolKind::from_title(title),
@@ -3592,22 +3678,14 @@ fn item_body(
                     },
                     256 << 10,
                 ),
-                status: match status {
-                    ToolStatus::Running => tr::ToolStatus::Running,
-                    ToolStatus::Done => tr::ToolStatus::Done,
-                    // The iPhone app knows no "interrupted": it shows as failed there.
-                    ToolStatus::Failed | ToolStatus::Interrupted => tr::ToolStatus::Failed,
-                    ToolStatus::Denied => tr::ToolStatus::Denied,
-                },
-                output: tr::truncate_output(output).to_string(),
+                status,
+                output,
                 added: lines.map(|l| l.0),
                 removed: lines.map(|l| l.1),
-                // What a finished `watch_video` call saw, as the Mac shows it under the row.
-                watch: (trek_core::media::is_watch_call(title) && *status == ToolStatus::Done)
-                    .then(|| media::watch_of(output))
-                    .flatten()
-                    .map(|w| media::remote_watch(&w)),
+                watch,
                 sub_agent: sub_agent_view::link(ws, thread, live, &live.items[ix]),
+                interrupted,
+                output_len,
             }
         }
         Item::TurnEnd { took_secs, .. } => tr::ItemBody::TurnEnd {
@@ -3958,8 +4036,11 @@ fn instant_ms(at: std::time::Instant) -> i64 {
     (ms + 500).div_euclid(1000) * 1000
 }
 
-/// A request answered: its card as last sent, saying how a phone answered it, or just closed
-/// when it was answered on the Mac (or the turn ended).
+/// What a device is shown of an answer typed as a secret.
+const MASKED: &str = "••••••";
+
+/// A request answered: its card as last sent, saying how it was answered, or just closed when
+/// nobody did (the agent moved on, or the turn ended).
 fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::ItemBody {
     match (&mut body, answer) {
         (
@@ -3973,11 +4054,26 @@ fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::I
             }
         }
         (
-            tr::ItemBody::Question { state, answers, .. },
+            tr::ItemBody::Question {
+                state,
+                answers,
+                questions,
+                ..
+            },
             Some(tr::AnswerResponse::Questions { answers: given }),
         ) => {
             *state = tr::QuestionState::Answered;
-            *answers = Some(phone_answers(given));
+            let mut given = phone_answers(given);
+            // What was typed as a secret goes to no other device.
+            for qa in given.iter_mut().filter(|qa| !qa.answer.is_empty()) {
+                if questions
+                    .iter()
+                    .any(|q| q.secret && q.question == qa.question)
+                {
+                    qa.answer = MASKED.into();
+                }
+            }
+            *answers = Some(given);
         }
         (tr::ItemBody::Plan { state, .. }, Some(tr::AnswerResponse::Plan { approve, .. })) => {
             *state = if approve {

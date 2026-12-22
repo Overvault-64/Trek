@@ -123,7 +123,7 @@ Picked, a kind's form takes the cards' place; **Pick another kind** (`hire-roles
 
 **Connect** (`hire-connect`, or `bots-empty-connect`; `bot-add-flow`) adds a bot from another platform: pick the platform, paste its credential, check it, pick what to add. MausBot takes no credential: **Connect to MausBot** (`add-check`), then the code MausBot shows beside Allow (`add-mausbot-allow`, `add-mausbot-code`) until the person presses Allow there, then its bots.
 
-**No bots yet** (`bots-empty`): all eight characters in a row that shrinks with the window, "Give a bot a job, and it keeps doing it.", four to begin with (`bots-start-<brief|researcher|docs|reviewer>`, which open New bot with that kind picked), All kinds of bots (`bots-empty-add`) and Connect a bot.
+**No bots yet** (`bots-empty`): all eight characters in a row that shrinks with the window, "Give a bot a job, and it keeps doing it.", four to begin with (`bots-start-<brief|researcher|docs|reviewer>`, which open New bot with that kind picked), All kinds of bots (`bots-empty-add`) and Connect a bot. In the middle of its room; taller than it (a short window, the four in one column), it scrolls (`bots-empty-page`).
 
 ### Platforms
 

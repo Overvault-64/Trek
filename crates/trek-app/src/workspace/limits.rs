@@ -207,7 +207,14 @@ impl Workspace {
         fresh.tries = tries;
         fresh.wrapped = hit.wrapped;
         let mut pause = match thread.paused.clone() {
-            Some(old) => old.renewed(fresh),
+            Some(mut old) => {
+                // The agent went on by itself while it waited for the connection. It still has
+                // what waits with it.
+                if let Some(l) = self.live.get_mut(id) {
+                    l.waits_there.splice(0..0, old.take_unsent());
+                }
+                old.renewed(fresh)
+            }
             None => fresh,
         };
         // What the resume sent of the user's met the limit too: it goes again, first.
@@ -817,7 +824,7 @@ impl Workspace {
     /// The pause is over now (the user switched agents, or tries again by hand): what was queued
     /// goes back to the composer, unless `send` sends it now.
     pub fn end_pause(&mut self, id: &str, send: bool, cx: &mut Context<Self>) {
-        let Some(pause) = self.pause(id).cloned() else {
+        let Some(mut pause) = self.pause(id).cloned() else {
             return;
         };
         self.mutate_thread(id, cx, |t| t.paused = None);
@@ -831,8 +838,11 @@ impl Workspace {
         if send {
             self.send_resume(id, &pause, cx);
         } else {
-            // What the agent never got goes back too.
-            let mut back = pause.unheard.map_or_else(Vec::new, |u| self.lost(u.said));
+            // What the agent never got goes back too, and what the last run left.
+            let mut unsent = pause.take_unsent();
+            unsent.extend(self.live.get_mut(id).and_then(|l| l.carry.take()));
+            unsent.sort_by_key(|u| u.order);
+            let mut back = self.lost(unsent.into_iter().flat_map(|u| u.said).collect());
             back.extend(pause.queued);
             self.hand_back(id, back, cx);
         }
@@ -848,7 +858,7 @@ impl Workspace {
         message: Queued,
         cx: &mut Context<Self>,
     ) -> Option<Queued> {
-        let Some(pause) = self.pause(id).cloned() else {
+        let Some(mut pause) = self.pause(id).cloned() else {
             return Some(message);
         };
         // One no schedule may run tries again now, by hand, rather than wait for the reset. One
@@ -866,16 +876,11 @@ impl Workspace {
         if pause.offline {
             self.recovery_over(id);
         }
-        // What the agent may never have had goes along with it, unless it was only "continue".
-        if let Some(u) = &pause.unheard
-            && !self.lost(u.said.clone()).is_empty()
-        {
-            self.live.entry(id.to_string()).or_default().carry = Some(u.clone());
-        }
+        // What the agent may never have had goes along with it.
+        self.carry_along(id, pause.take_unsent());
         if pause.queued.is_empty() {
             return Some(message);
         }
-        let mut pause = pause;
         pause.queued.push(message);
         pause.tries = 0;
         self.send_resume(id, &pause, cx);
@@ -907,7 +912,7 @@ impl Workspace {
     }
 
     /// End the pauses whose time has come: resume the ones that asked for it, and simply lift the
-    /// rest (the limit has reset; the bar goes).
+    /// rest (the limit has reset; the bar goes, or offers Resume in a thread an agent started).
     fn limits_due(&mut self, cx: &mut Context<Self>) {
         let now = self.now();
         let due: Vec<(String, bool, bool)> = if now < self.resumes_from {
@@ -931,7 +936,23 @@ impl Workspace {
             } else if resume {
                 self.resume_when_clear(&id, cx);
             } else {
-                self.mutate_thread(&id, cx, |t| t.paused = None);
+                // One an agent started stopped there all the same: it says so, and offers
+                // Resume, until it goes on. Nobody reads a bot's working thread to press that.
+                let stays = self.thread(&id).is_some_and(super::lineage::agent_started)
+                    && self.staff().of_thread(&id).is_none()
+                    && !self.event_thread(&id);
+                self.mutate_thread(&id, cx, |t| {
+                    if !stays {
+                        t.paused = None;
+                    } else if let Some(p) = &mut t.paused {
+                        p.cleared = true;
+                        p.resets_at = None;
+                        p.lifts_at = None;
+                    }
+                });
+                if let Some(l) = self.live.get_mut(&id) {
+                    l.revision += 1;
+                }
                 // Sub-agents that reported while it was paused wake it now.
                 self.deliver_wakes(&id, cx);
             }

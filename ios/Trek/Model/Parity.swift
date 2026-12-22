@@ -146,7 +146,7 @@ nonisolated enum LinkedThreadState: String, LenientEnum {
             case .working: self = .working
             case .needsYou: self = .needsApproval
             case .failed: self = .failed
-            case .idle: self = t.cutShort == nil ? .finished : .interrupted
+            case .idle: self = t.cutShort == nil && t.cutLeft != true ? .finished : .interrupted
             }
         }
     }

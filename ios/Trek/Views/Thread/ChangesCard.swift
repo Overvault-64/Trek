@@ -6,6 +6,8 @@ import SwiftUI
 struct ChangesCard: View {
     var changes: TurnChanges
     var threadID: String
+    /// The turn's `changes` item: whose diffs its files open.
+    var itemID: String
     /// What the top folder is called (the project's name).
     var rootName: String
     /// The folders folded, by path ("" for the top folder).
@@ -38,7 +40,7 @@ struct ChangesCard: View {
         .onAppear { if Launch.sheet == "diff", diff == nil { diff = DiffRequest(path: nil) } }
         .sheet(item: $diff) { request in
             // In the card's order: going from file to file follows what was just read down.
-            DiffSheet(target: .thread(threadID), files: groups.flatMap(\.files), opening: request.path)
+            DiffSheet(target: .thread(threadID), files: groups.flatMap(\.files), opening: request.path, turn: itemID)
                 .asksBeforeSharing()
         }
     }

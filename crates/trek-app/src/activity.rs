@@ -5,7 +5,8 @@
 //! finished groups into summary rows.
 
 use crate::workspace::Workspace;
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
+use gpui_kit::{App, Hsla};
 use std::path::Path;
 use trek_core::RunState;
 use trek_core::orchestrate as orch;
@@ -138,6 +139,15 @@ pub fn trouble(statuses: impl IntoIterator<Item = ToolStatus>) -> Option<String>
         (f, 0) => Some(format!("{f} failed")),
         (0, d) => Some(format!("{d} denied")),
         (f, d) => Some(format!("{f} failed, {d} denied")),
+    }
+}
+
+/// The colour of the cross beside a call that didn't finish as asked: red when it failed or was
+/// declined, quiet when it was stopped, which is nothing gone wrong.
+pub fn cross_color(status: ToolStatus, cx: &App) -> Hsla {
+    match status {
+        ToolStatus::Interrupted => cx.theme().muted_foreground,
+        _ => crate::palette::red(cx),
     }
 }
 
@@ -1310,6 +1320,7 @@ mod tests {
         use super::trouble;
         use ToolStatus::*;
         assert_eq!(trouble([Done, Running]), None);
+        assert_eq!(trouble([Interrupted, Done]), None, "stopped, not failed");
         assert_eq!(trouble([Done, Failed]), Some("1 failed".into()));
         assert_eq!(trouble([Denied, Denied]), Some("2 denied".into()));
         assert_eq!(

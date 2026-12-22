@@ -284,7 +284,10 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `bots`, `connections` | the Mac's Bots and Connections (see "Bots and Connections" below) |
 | `phone_sign_in` | `phone_sign_in`: a connection's sign-in finished on the phone (see "Signing in to a connection on the phone"). Announced only over TLS, and not to the web remote |
 | `agent_threads` | `agent_thread` and `agent_send`: threads another Trek's agents start and message here (0.4.84; see "Threads another computer's agents start") |
+| `turn_diff` | `turn_diff`: what a turn did to one of its files (0.4.84; see "The rest of a turn") |
+| `tool_output` | `tool_output`: a call's output whole, when its row has only the end of it (0.4.84; see "The rest of a turn") |
 | `agent_sign_in` | `agent_sign_in`: an agent's own sign-in opened on this computer, asked for from a phone (see "Signing in to an agent from the phone") |
+| `bot_chats` | `bot_chat`, `bot_send`, `bot_seen`, `bot_page`, and what each bot of `bots` says beside its state: Bots as chats (0.4.84; see "Bots as chats") |
 | `study` | `new_thread.study` (`learn`, `practice`, `quiz`, `solve`…): a study session started as the Mac's Study screen starts one, in the learner's study folder (`project_id`, `worktree`, `access` and `plan` don't apply). Its question cards arrive in answers as `trek-html` pages (`<meta name="trek-bare">`) whose `trek.send` posts the answer as the user's next message; the phone hands each the replies sent after it (`trek.replies`) so an answered card shows its answer again |
 
 `use_reset` to `icon`, and `card_actions` to `consult`, `uploads`, `side_chat` and `sub_agent_view`, are described under "Keeping up with the
@@ -396,6 +399,9 @@ Thread details, each optional and left out when there's nothing to say (older Ma
 - `interrupted`: its last turn was stopped before it finished (the person pressed Stop) and it
   hasn't taken another; left out otherwise. Another Trek whose agent started the thread tells
   that agent it was interrupted, not that it finished.
+- `cut_left`: its last turn was cut off when Trek closed, the person dismissed the offer to resume it
+  (`cut_short` is gone), and it hasn't gone on since; left out otherwise. A row that leads to it
+  says "Interrupted", not "Finished". `interrupted` comes with it, for a Trek that doesn't know it.
 - `busy_in_background`: its turn is over but it still waits on what it started (its sub-agents,
   its agent's own in the background, their reports on the way), so the Mac's sidebar keeps it at
   work, "Waiting". The Mac always sends it, `false` too; a row without it is from an older Mac,
@@ -564,10 +570,15 @@ higher seq), `at` (ms or null) and `kind`:
 
 - `tool`: `command` · `read` · `edit` · `search` · `web` · `agent` · `other` (from the row title,
   like the desktop's `tool_kind`). `status`: `running` · `done` · `failed` · `denied`. `output` is
-  truncated by the Mac to its last 4 KiB. `added`/`removed`: line counts for file changes.
+  truncated by the Mac to its last 4 KiB; `output_len` is then the whole's length in bytes (0.4.84;
+  left out when `output` is all of it). `added`/`removed`: line counts for file changes.
+  `interrupted: true` goes with `failed` for a call that was cut off (0.4.84).
 - `approval.state`: `pending` · `allowed` · `allowed_for_session` · `denied` · `resolved` (the agent
   moved on by itself). `question.state`: `pending` · `answered` · `resolved`, with `answers` once
-  answered. `plan.state`: `pending` · `approved` · `rejected` · `resolved`.
+  answered. `plan.state`: `pending` · `approved` · `rejected` · `resolved`. One answered, on the
+  Mac or from a device, says how and stays where it was asked, in a transcript read again too
+  (0.4.84), until Trek quits on the Mac (32 a thread at most); an answer to a secret question goes as
+  dots. The phone keeps what it answered itself when a page comes without it.
 - `user.images`: the number of attached images (phase 2 sends thumbnails).
 - `user.videos`: the videos the message attaches (`@clip.mov`, as the Mac's composer sends a
   file), absolute paths on the Mac that exist; the Mac plays them under the message. Fetched with
@@ -1487,6 +1498,26 @@ file with no change there.
   → {"type":"git_status","re":"13","is_repo":true,"branch":"main","ahead":0,"behind":0,"has_upstream":false,"files":[{"path":"README.md","status":"modified","added":1,"removed":0},{"path":"new.txt","status":"untracked","added":2,"removed":0}],"can_switch":true,"viewed":["README.md"]}
 ```
 
+#### The rest of a turn
+
+What an item leaves out, asked for when someone looks at it (0.4.84). Both only read, and answer
+from what the Mac recorded.
+
+**`turn_diff`**: what one turn did to one file, whatever happened to it since: the diff between the
+turn's two checkpoints, cut as `git_diff`'s is. `item_id` is the turn's `changes` item, and `path`
+one of the files it lists; any other is `not_found`. The answer is a `git_diff`. Without the
+feature the phone shows the folder's `git_diff` as it is now.
+
+**`tool_output`**: the output of the call `call_id` in the thread (or in one of the agent's own
+sub-agents), its last 256 KiB at most. `total` is the whole's length in bytes.
+
+```json
+{"type":"turn_diff","id":"8","thread_id":"t","item_id":"c12","path":"src/a.rs"}
+  → {"type":"git_diff","re":"8","path":"src/a.rs","diff":"diff --git …","truncated":false}
+{"type":"tool_output","id":"9","thread_id":"t","call_id":"call_7"}
+  → {"type":"tool_output","re":"9","thread_id":"t","call_id":"call_7","output":"…","total":7812}
+```
+
 **`bots`**: the Mac's sidebar › Bots. `bots` lists each bot with how it stands (`state`
 `connected` · `working` · `needs_you` · `paused` · `needs_key` · `signed_out` · `error`, and the
 Mac's `words`), where it lives (`platform`), its picture (`avatar`, an `icon` hash), and what can be
@@ -1512,6 +1543,38 @@ other action on Muse is refused with `bad_request`. Its page opens Muse itself a
 ```json
 {"type":"bot_action","id":"14","action":"turn_off","bot_id":"m1"}
   → {"type":"bots","re":"14","bots":[],"platforms":[…],"muse":{"id":"m1","name":"Muse","state":"off","words":"Off","activity":[{"at":1765600000000,"text":"List threads: allowed"}]}}
+```
+
+#### Bots as chats
+
+With `bot_chats` each bot of `bots` also says, where it's known: `last` (`text` on one line, `at`,
+`mine`, or the `name` of someone else in the chat), `unread`, `thread_id` (Trek's own bots: the thread its chat opens on; never one that
+answers someone in a chat app), `about_thread_id` (another thread of its that needs the user or is
+at work), `look` (`character`, `dressed`, `wears`, and a `mood`: `idle` · `thinking` · `working` ·
+`alert` · `happy` · `sad` · `resting`; missing when it has a picture of its own), `lead`,
+`schedule` in words, `next_run`, `doing` (the step it's at, or what it needs) and `since`. An app
+that doesn't know them reads the row as before; from an older Trek they're missing.
+
+One of Trek's own bots talks in threads: `send` to its `thread_id`. `bot_send` writes its first
+message (the `ack` has the new `thread_id`), and to every bot on another platform. `bot_chat` is a
+page of a conversation with one of those: `before` a message's `id`, `limit` 50 and at most 100,
+each text at most 16 KB (`cut` when there was more). `conversation` is a key the computer made for
+the chat, good until Trek quits, since a platform's own id can be a person's: `not_found` means ask
+again without one. A chat app's bot is written to only with a `conversation`, as it lands on
+someone's phone.
+
+An `error` to `bot_send` means nothing was sent and nothing was kept: the words stay in the box.
+After an `ack`, a message that didn't go is in `unsent` of `bot_chat`, with why, until `bot_seen`
+names it in `taken`; with eight of them in a chat, no more are sent there. `bot_seen` also marks the chat as
+seen. `bot_page` is a bot's page to read: `threads`, what it `did`, its schedule and `routine`,
+what it `may` do, and its `memory`. Nothing is pushed: an open screen asks again.
+
+```json
+{"type":"bot_chat","id":"2","bot_id":"b7"}
+  → {"type":"bot_chat","re":"2","bot_id":"b7","conversation":"5f1c…","messages":[{"id":"1766400000000-0","from":"person","name":"Ana","text":"Thanks","at":1766400000000}]}
+{"type":"bot_send","id":"3","bot_id":"b7","conversation":"5f1c…","text":"And yesterday?"}   → ack
+{"type":"bot_seen","id":"4","bot_id":"b7","conversation":"5f1c…","taken":["u1"]}   → ack
+{"type":"bot_page","id":"5","bot_id":"b1"}   → bot_page
 ```
 
 **`connections`**: Settings › Connections, the MCP servers Trek's agents can use. `connections`
@@ -1642,7 +1705,7 @@ pub trait RemoteHost: Send + Sync + 'static {
     fn set_prefs, thread_action, usage, basecamp, notes, note, create_note, save_note, delete_note,
        git_status, git_diff, git_commit, git_push, git_branches, git_switch, worktree_merge,
        worktree_remove, commands, settings, set_settings, turn_action, …, media, context_card,
-       turn_preview, upload_part, side_chat
+       turn_preview, turn_diff, tool_output, upload_part, side_chat
     // Defaults built on `transcript`:
     fn transcript_for(&self, thread_id, after_seq, limit)   // what `subscribe` calls
     fn transcript_before(&self, thread_id, before, limit)   // a page, cut from the whole transcript
@@ -1914,7 +1977,7 @@ its own layout; *reduced*: it shows less; *missing*: it shows nothing, or raw te
 | File and path chips in answers (`md::link_path`) | reduced | `InlineMarkdown.swift` | Drawn, but a tap doesn't open the file. |
 | Reasoning, "Thought" (Row::Reasoning) | same | Transcript ToolRow | Markdown, in the group. |
 | Tool group summary (Row::ToolGroup) | same | Transcript ToolGroupView | |
-| Tool row: chips, status, output (Row::Tool) | reduced | Transcript ToolRow | File chips with lines, and the Mac's status mark at the end (spinner, tick, red cross); output is the last 4 KiB. |
+| Tool row: chips, status, output (Row::Tool) | reduced | Transcript ToolRow | File chips with lines, and the Mac's status mark at the end (spinner, tick, red cross; grey when it was cut off). Output is the last 4 KiB, with a line that says so, and "Show all" fetches up to 256 KiB. |
 | `watch_video` row with player and frames (`video::WatchedVideo`) | same | `Thread/MediaViews.swift` WatchedVideoView | `tool.watch`: the video card and the frames the model saw, each opening full screen. |
 | Sub-agent row: live state, answer as markdown (Row::SubAgent) | reduced | ToolRow, `Thread/SubAgentsCard.swift` | In the transcript an "Agent" step with 4 KiB of raw output; live state in the footer card. |
 | Notice row (Row::Notice) | same | ThreadView `.notice` | Its inline Markdown is drawn (bold, `code`), where the Mac drops the marks. |

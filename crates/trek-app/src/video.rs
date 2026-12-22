@@ -363,7 +363,9 @@ fn strip(
             });
             let all = all.clone();
             let width = match &path {
-                Some(p) => crate::image_preview::tile_width(p, px(THUMB_HEIGHT), px(36.), px(160.)),
+                Some(p) => {
+                    crate::image_preview::tile_width(p, px(THUMB_HEIGHT), px(36.), px(160.), cx)
+                }
                 None => px(THUMB_HEIGHT * 16. / 9.),
             };
             v_flex()

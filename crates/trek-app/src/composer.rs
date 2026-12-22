@@ -220,6 +220,16 @@ pub fn default_model(models: &[ModelInfo]) -> Option<&ModelInfo> {
         .or_else(|| models.first())
 }
 
+/// What turns fast mode on for the model a thread runs on (`picked`, else the agent's default), if
+/// that model has one.
+pub fn fast_tier(models: &[ModelInfo], picked: Option<&str>) -> Option<String> {
+    let model = match picked {
+        Some(id) => models.iter().find(|m| same_model(id, &m.id)),
+        None => default_model(models),
+    };
+    model.and_then(|m| m.fast.clone())
+}
+
 /// `/consult`'s models and message, split at the first colon followed by a space (or ending
 /// it): model ids may have colons of their own (`qwen2.5-coder:7b`).
 pub fn consult_split(rest: &str) -> Option<(&str, &str)> {
@@ -2257,6 +2267,12 @@ impl Composer {
         self.input.read(cx).value().to_string()
     }
 
+    /// Where the caret is in the prompt's text, in bytes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn caret(&self, cx: &App) -> usize {
+        self.input.read(cx).cursor()
+    }
+
     /// Whether the prompt has the keys (the capture build's `plugin-keys`).
     #[cfg(feature = "shots")]
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
@@ -2700,7 +2716,9 @@ impl Composer {
             let s = self.input.read(cx);
             (s.value().to_string(), s.cursor())
         };
-        self.voice.sends = self.editing.is_none() && self.queue_edit.is_none();
+        self.voice.sends = self.editing.is_none()
+            && self.queue_edit.is_none()
+            && self.workspace.read(cx).settings.general.voice_send;
         self.voice_step(
             voice::Event::Started {
                 live,
@@ -5409,7 +5427,7 @@ impl Render for Composer {
             Some((
                 t.worktree
                     .clone()
-                    .filter(|w| !preparing && crate::system::lately::worktree_missing(w))?,
+                    .filter(|w| !preparing && crate::system::lately::worktree_missing(w, cx))?,
                 t.id.clone(),
             ))
         });
@@ -5422,7 +5440,7 @@ impl Render for Composer {
         let crowded_repo = crowded
             .clone()
             .flatten()
-            .filter(|p| crate::system::lately::exists(&p.join(".git")));
+            .filter(|p| crate::system::lately::exists(&p.join(".git"), cx));
 
         // Model pill + menu, access pill + menu (`pickers`). Short labels (Consult, Plan) stay
         // until the card is side-bar narrow; the access level's long one goes first.
@@ -6665,6 +6683,7 @@ mod tests {
         );
         // A list still loading.
         assert_eq!(model_name(&[], "claude-opus-5-5-20261001"), "Opus 5.5");
+        assert_eq!(model_name(&[], "claude-haiku-5-5"), "Haiku 5.5");
         // Not Claude's: as it is.
         assert_eq!(model_name(&[], "big-pickle"), "big-pickle");
     }

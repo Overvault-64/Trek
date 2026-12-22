@@ -67,6 +67,11 @@ pub fn split_words(line: &str) -> Result<Vec<String>, String> {
     split_words_with(line, !cfg!(windows))
 }
 
+/// `split_words` as a POSIX shell reads the line, on any platform.
+pub fn split_posix_words(line: &str) -> Result<Vec<String>, String> {
+    split_words_with(line, true)
+}
+
 /// `split_words`, with backslashes as escapes (`posix`) or as ordinary characters.
 fn split_words_with(line: &str, posix: bool) -> Result<Vec<String>, String> {
     let mut words = vec![];

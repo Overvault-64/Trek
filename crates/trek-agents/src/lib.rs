@@ -963,6 +963,15 @@ pub enum AgentEvent {
     /// (Trek's may be inside: a recap or notes can go around it). Claude Code and Codex say so,
     /// and Trek's own loop knows; an ACP agent only answers it.
     Read(String),
+    /// A message, in the words Trek sent, waits in the turn that runs, said once of each: `Read`
+    /// says when it's read. One Trek had sent to begin a turn can, when the agent began one by
+    /// itself at that moment. Trek keeps it until it's `Kept`. Claude Code says so.
+    Waits(String),
+    /// A message that waited is in the agent's session for good. It comes a while after `Read`, in
+    /// the same order, and from then on Trek doesn't send the message again after a failure. Said
+    /// too of the message a turn had begun with that failed before the agent did anything, once it
+    /// has gone on to one behind it. Claude Code says so.
+    Kept(String),
     /// The agent has begun a turn, for a message or by itself: a sub-agent of its own wrote or
     /// reported back, a background command ended, a prompt it had scheduled came due. Its first
     /// output may be a while; what's sent to it from now on goes into this turn. Claude Code says
@@ -992,6 +1001,22 @@ pub enum AgentEvent {
     /// change): a turn that fails says so as it completes, or its session ends.
     Error(String),
     Exited,
+}
+
+impl AgentEvent {
+    /// The agent at work: it has what its turn was sent to begin it.
+    pub fn at_work(&self) -> bool {
+        matches!(
+            self,
+            AgentEvent::TextDelta(_)
+                | AgentEvent::TextDone(_)
+                | AgentEvent::ReasoningDelta(_)
+                | AgentEvent::ToolStarted { .. }
+                | AgentEvent::ToolFinished { .. }
+                | AgentEvent::PermissionRequest { .. }
+                | AgentEvent::Task { .. }
+        )
+    }
 }
 
 pub struct SessionHandle {
@@ -1055,6 +1080,17 @@ pub fn takes_messages_mid_turn(agent: &AgentId) -> bool {
     match agent {
         AgentId::ClaudeCode | AgentId::Codex | AgentId::Direct(_) => true,
         AgentId::Acp(_) | AgentId::OpenCode | AgentId::Droid => false,
+    }
+}
+
+/// Whether `agent` says of each message it was sent into a turn that it waits there
+/// (`AgentEvent::Waits`): of one it has said nothing of, that it never had it. (The mock stands in
+/// for it.)
+pub fn says_what_waits(agent: &AgentId) -> bool {
+    match agent {
+        AgentId::ClaudeCode => true,
+        AgentId::Direct(p) => trek_core::catalog::is_mock(p),
+        _ => false,
     }
 }
 

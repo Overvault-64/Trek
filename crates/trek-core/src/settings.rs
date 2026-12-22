@@ -1433,6 +1433,9 @@ pub struct General {
     pub follow_up: FollowUp,
     /// Send with ⌘↩ instead of ↩.
     pub send_with_cmd_enter: bool,
+    /// Ending a dictated message with "send it" sends it (`trek_dictate::written`). Off, those
+    /// words are written into the message like any others.
+    pub voice_send: bool,
     /// Give new threads a short title with a small, fast model after the first message.
     pub auto_title: bool,
     /// The composer predicts the next message: grey text after the caret that Tab takes. Unset
@@ -1521,6 +1524,7 @@ impl Default for General {
             hand_holding: HandHolding::AutoAcceptEdits,
             follow_up: FollowUp::Steer,
             send_with_cmd_enter: false,
+            voice_send: true,
             auto_title: true,
             predict_next: None,
             predict_model: None,
@@ -1823,7 +1827,9 @@ pub struct Updates {
 impl Default for Updates {
     fn default() -> Self {
         Self {
-            channel: Channel::Stable,
+            // The build's own: a nightly installed on a computer new to Trek stays on Nightly,
+            // rather than moving to the next stable release at its first check.
+            channel: crate::changelog::channel_of(&crate::update::current_version()),
             auto_check: true,
             auto_download: true,
             feed_url: crate::update::OFFICIAL_FEED.into(),
@@ -2541,6 +2547,16 @@ pub mod secrets {
 
 #[cfg(test)]
 mod tests {
+    /// A new install updates on the channel its build came from; a file that names a channel
+    /// keeps it.
+    #[test]
+    fn a_new_install_stays_on_its_builds_channel() {
+        let own = crate::changelog::channel_of(&crate::update::current_version());
+        assert_eq!(super::Updates::default().channel, own);
+        let chosen: Settings = toml::from_str("[updates]\nchannel = \"beta\"\n").unwrap();
+        assert_eq!(chosen.updates.channel, super::Channel::Beta);
+    }
+
     /// Every settings file saved before the tray was the default says `stay_in_tray = false`,
     /// chosen or not: Trek is kept in the tray all the same, until it's turned off under its new name.
     #[test]
@@ -3355,6 +3371,15 @@ keep_in_tray = false
         assert!(!s.tools.computer_use);
         let s: Settings = toml::from_str("[tools]\ncomputer_use = true\n").unwrap();
         assert!(s.tools.computer_use);
+    }
+
+    #[test]
+    fn spoken_sending_is_on_unless_turned_off() {
+        assert!(Settings::default().general.voice_send);
+        let s: Settings = toml::from_str("[general]\nsend_with_cmd_enter = true\n").unwrap();
+        assert!(s.general.voice_send, "a settings file from before it");
+        let s: Settings = toml::from_str("[general]\nvoice_send = false\n").unwrap();
+        assert!(!s.general.voice_send);
     }
 
     #[test]

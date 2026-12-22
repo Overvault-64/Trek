@@ -19,6 +19,7 @@
 *.otf binary
 *.woff binary
 *.woff2 binary
+*.eyes binary
 *.sqlite binary
 *.db binary
 

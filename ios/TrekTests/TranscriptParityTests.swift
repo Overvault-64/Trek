@@ -82,6 +82,8 @@ struct WakeNoteTests {
         #expect(WakeNote.summary(two) == "2 sub-agents reported back")
         let thread = "[Trek] Thread “Speed up the tests” (Sonnet 5.5, thread t-9) finished:\n\nDone.\n\nCall read_thread for its full answer."
         #expect(WakeNote.summary(thread) == "Thread “Speed up the tests” finished")
+        let cut = "[Trek] Thread “Speed up the tests” (Sonnet 5.5, thread t-9) was interrupted before it finished: Halfway there."
+        #expect(WakeNote.summary(cut) == "Thread “Speed up the tests” was interrupted")
         #expect(!WakeNote.isWake("A message about [Trek] "))
     }
 

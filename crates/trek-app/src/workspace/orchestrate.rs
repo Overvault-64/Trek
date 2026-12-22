@@ -1342,14 +1342,8 @@ impl Workspace {
             .model
             .clone()
             .or_else(|| crate::composer::default_model(&models).map(|m| m.id.clone()));
-        id.map(|m| {
-            models
-                .iter()
-                .find(|i| crate::composer::same_model(&m, &i.id))
-                .map(|i| i.name.clone())
-                .unwrap_or(m)
-        })
-        .unwrap_or_else(|| t.agent.display_name())
+        id.map(|m| crate::composer::model_name(&models, &m))
+            .unwrap_or_else(|| t.agent.display_name())
     }
 
     /// `child`'s answer as it stands: how it ended, else its last message so far.
@@ -1567,6 +1561,7 @@ impl Workspace {
             live._events = None;
             live.held.clear();
             live.queued.clear();
+            live.forget_sent();
             live.permissions.clear();
             if live.turn_started.take().is_some() {
                 live.close_turn(false);
@@ -1878,23 +1873,32 @@ impl Workspace {
             {
                 parent = above;
             }
+            if self.thread(&parent).is_none() && !self.store.may_forget(&parent) {
+                continue;
+            }
             let alive = self
                 .thread(&parent)
                 .is_some_and(|t| t.archived_at.is_none() && t.parent_id.is_none());
+            // Who it's of, for one that doesn't say.
+            let named = || {
+                let kid = (self.thread(&child).cloned())
+                    .or_else(|| self.store.thread(&child).ok().flatten());
+                kid.map(|t| (t.title.clone(), self.model_label(&t)))
+                    .unwrap_or_default()
+            };
             let report = match report {
-                Some(r) if alive => r,
+                Some(mut r) if alive => {
+                    if r.title.is_empty() && r.model.is_empty() {
+                        (r.title, r.model) = named();
+                    }
+                    r
+                }
                 None if alive => {
-                    let kid = self
-                        .thread(&child)
-                        .cloned()
-                        .or_else(|| self.store.thread(&child).ok().flatten());
+                    let (title, model) = named();
                     let r = Report {
                         id: child.clone(),
-                        title: kid.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
-                        model: kid
-                            .as_ref()
-                            .map(|t| self.model_label(t))
-                            .unwrap_or_default(),
+                        title,
+                        model,
                         outcome: Outcome::Failed(format!(
                             "{} Its thread keeps what it did; start it again if you still need it.",
                             orch::CUT_OFF

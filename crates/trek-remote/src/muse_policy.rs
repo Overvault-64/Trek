@@ -224,6 +224,21 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
             } = req;
             thread(Tap, thread_id)
         }
+        HostRequest::TurnDiff { req, reply: _ } => {
+            let TurnDiffRequest {
+                thread_id,
+                item_id: _,
+                path: _,
+            } = req;
+            thread(Tap, thread_id)
+        }
+        HostRequest::ToolOutput { req, reply: _ } => {
+            let ToolOutputRequest {
+                thread_id,
+                call_id: _,
+            } = req;
+            thread(Tap, thread_id)
+        }
         HostRequest::SetViewed { req, reply: _ } => {
             let SetViewedRequest {
                 target,
@@ -517,6 +532,14 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
         HostRequest::BotCheck { req: _, reply: _ }
         | HostRequest::BotAdd { req: _, reply: _ }
         | HostRequest::BotHire { req: _, reply: _ } => trek(Tap),
+        // What a bot was told and remembers, and what the person has seen of it, is theirs.
+        HostRequest::BotChat { req: _, reply: _ }
+        | HostRequest::BotPage {
+            bot_id: _,
+            reply: _,
+        }
+        | HostRequest::BotSeen { req: _, reply: _ } => trek(Tap.max(when(facts.muse, Never))),
+        HostRequest::BotSend { req: _, reply: _ } => trek(message_to_bot(facts)),
         HostRequest::StaffAction { req, reply: _ } => {
             let class = match req {
                 // What was under way waits, and goes on when the person resumes it.

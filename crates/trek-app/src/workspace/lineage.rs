@@ -706,9 +706,8 @@ impl Workspace {
         if t.run_state == RunState::Failed {
             return ThreadState::Failed;
         }
-        // Left as it is by the user, it still didn't finish: its starter was told so.
-        let told = self.awaited.get(id).and_then(|t| t.as_deref());
-        if told == Some(INTERRUPTED) || self.interrupted_offer(id).is_some_and(|o| o.open()) {
+        // Left as it is by the user, it still didn't finish.
+        if self.left_cut_off(id) || self.interrupted_offer(id).is_some_and(|o| o.open()) {
             return ThreadState::Interrupted;
         }
         ThreadState::Finished
@@ -753,7 +752,17 @@ impl Workspace {
             vec![]
         });
         for (id, told) in awaited {
-            if self.thread(&id).is_none() {
+            // One on another computer has no row until that computer is heard from.
+            let remote = crate::machines::is_remote(&id);
+            let known = match remote {
+                true => self.machines.started_here(&id),
+                false => self.thread(&id).is_some(),
+            };
+            // What's kept for one that's saved here and can't be read stays.
+            if !known && !remote && !self.store.may_forget(&id) {
+                continue;
+            }
+            if !known {
                 let _ = self.store.stop_awaiting(&id);
             } else {
                 self.awaited.insert(id, told);
@@ -779,7 +788,9 @@ impl Workspace {
     pub(super) fn awaited_goes_on(&mut self, id: &str, cx: &mut Context<Self>) {
         match self.told(id) {
             // Only a command (`/compact`): it's as cut off as it was.
-            Some(INTERRUPTED) if self.interrupted_offer(id).is_some_and(|o| o.open()) => {}
+            Some(INTERRUPTED)
+                if self.left_cut_off(id)
+                    || self.interrupted_offer(id).is_some_and(|o| o.open()) => {}
             Some(INTERRUPTED) => {
                 self.set_told(id, None);
                 self.drop_news(id, INTERRUPTED);
@@ -792,7 +803,8 @@ impl Workspace {
                 });
                 self.keep(check);
             }
-            _ => {}
+            Some(_) => self.set_told(id, None),
+            None => {}
         }
     }
 
@@ -902,6 +914,11 @@ impl Workspace {
             ));
         }
         self.add_waits(t, state, &mut v);
+        if state == ThreadState::Paused && self.limit_has_reset(id) && v.get("note").is_none() {
+            v["note"] = json!(
+                "Its usage limit has reset. It stays stopped until the user resumes it or you message it (send_to_thread)."
+            );
+        }
         if crate::machines::is_remote(id) {
             self.machine_json(id, &mut v);
         }
@@ -1269,6 +1286,8 @@ impl Workspace {
                 self.stop_awaiting(id);
             } else if self.at_usage_limit(id) {
                 self.set_told(id, Some(PAUSED));
+            } else if crate::machines::is_remote(id) && state != ThreadState::Paused {
+                self.set_told(id, Some(state.key()));
             }
             return;
         }
@@ -1290,12 +1309,16 @@ impl Workspace {
                 // send_to_thread. Its report is held first, so a crash here loses nothing.
                 if finished {
                     self.stop_awaiting(id);
+                } else if crate::machines::is_remote(id) {
+                    // Heard of again after a restart, it's news only if it has moved since.
+                    self.set_told(id, Some(state.key()));
                 }
             }
             // One here was told of at launch (`restore_awaited`). It's still awaited: taken up
             // again, how that goes is news too.
             ThreadState::Interrupted if crate::machines::is_remote(id) => {
                 self.wake_starter(id, INTERRUPTED, cx);
+                self.set_told(id, Some(INTERRUPTED));
             }
             ThreadState::Working | ThreadState::Interrupted => {}
         }
@@ -1382,6 +1405,14 @@ impl Workspace {
         }
     }
 
+    /// Whether the limit `id` is paused at has reset, with nobody resuming it.
+    fn limit_has_reset(&self, id: &str) -> bool {
+        match self.machines.row_any(id) {
+            Some(r) => r.pause.as_ref().is_some_and(|p| p.cleared),
+            None => self.pause(id).is_some_and(|p| p.cleared),
+        }
+    }
+
     /// Whether `id` is paused at a usage limit, rather than waiting for the connection.
     fn at_usage_limit(&self, id: &str) -> bool {
         if self.thread_state(id) != ThreadState::Paused {
@@ -1396,7 +1427,8 @@ impl Workspace {
     /// Wake the agent that started `id` with how it stands (`news_of`): in line with its
     /// sub-agents' reports (`gather_wakes`), kept in the store until it hears it. Past
     /// `MAX_PER_REQUEST` such wake-ups since the user's last message there, or while that thread
-    /// waits for the user itself (a quit cut it off), the news is kept for after their next one,
+    /// waits for the user itself (a quit cut it off), or for what happened on another computer
+    /// while Trek was closed here, the news is kept for after their next one,
     /// and the transcript says so.
     fn wake_starter(&mut self, id: &str, state: &str, cx: &mut Context<Self>) {
         self.wake_starter_with(id, state, None, cx);
@@ -1410,6 +1442,7 @@ impl Workspace {
         said: Option<Outcome>,
         cx: &mut Context<Self>,
     ) {
+        let away = self.machines.agents.away.remove(id);
         let Some((parent, mut report)) = self.news_of(id, state) else {
             return;
         };
@@ -1428,7 +1461,10 @@ impl Workspace {
         let capped = self.capped(&parent);
         // Its offer dismissed, its transcript still promises the news for later.
         let left = self.interrupted_offer(&parent).is_some_and(|o| o.open())
-            || self.promised_later(&parent);
+            || self.promised_later(&parent)
+            // It happened while Trek was closed: nothing runs by itself for that, as with what a
+            // restart finds here (`restore_wakes`).
+            || (away && !self.settings.general.resume_interrupted && !self.turn_running(&parent));
         if capped || left {
             self.parked.entry(parent.clone()).or_default().push(report);
             self.say_news_kept(&parent, capped, cx);

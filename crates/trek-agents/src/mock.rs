@@ -8,7 +8,9 @@
 //! | `agents` / `subagents` [dur] | two background sub-agents that report back `dur` later        |
 //! | `mock:task` [dur]            | a sub-agent the turn waits on (in the foreground) for `dur`   |
 //! | `permission`                 | a command that needs approval (`mock:run <command>` at the   |
-//! |                              | prompt's end names it)                                        |
+//! |                              | prompt's end names it; `mock:about <words>` after that is     |
+//! |                              | what the agent says it's for; `mock:described <words>` asks   |
+//! |                              | with those words alone, and no command)                       |
 //! | `question`                   | multiple-choice questions (`mock:ask <question>` at the       |
 //! |                              | prompt's end words the first one)                             |
 //! | `plan` (or plan mode)        | a plan to approve before any change                          |
@@ -160,6 +162,9 @@ pub use trek_core::catalog::MOCK_PROVIDER as PROVIDER;
 
 /// The mock's model that can't resume a session partway (see `crate::resumes_partway`).
 pub const RECAP_MODEL: &str = "mock-recap";
+
+/// A session the mock has lost: resumed, it's a new one, with a recap if it's given one.
+pub const LOST_SESSION: &str = "mock-lost";
 
 /// The mock's model that says `START_NOTICE` as every session of it starts, as real agents note
 /// what they left out (an MCP server they can't start).
@@ -1485,7 +1490,7 @@ fn open_session(config: &SessionConfig) -> (String, Option<String>, Option<Strin
         return (id, None, None);
     };
     let mut history = sessions.get(from).cloned().unwrap_or_default();
-    let mut recap = None;
+    let mut recap = config.recap.clone().filter(|_| from == LOST_SESSION);
     if let Some(at) = &config.resume_at {
         match history.iter().rposition(|(mark, _)| mark == at) {
             Some(ix) => history.truncate(ix + 1),
@@ -4445,15 +4450,25 @@ impl Session {
             .await
     }
 
-    /// Asks to run a command: its own, or the one the prompt ends with after `mock:run`.
+    /// Asks to run a command: its own, or the one the prompt ends with after `mock:run`, with what
+    /// it says of it after `mock:about`; or, after `mock:described`, only says what it would do.
     async fn permission(&mut self, text: &str) -> Step {
         self.say("The schema change needs the migration script to run.")
             .await?;
         let tool = self.id("tool");
-        let command = after_keyword(text, &["mock:run"]).unwrap_or("./scripts/migrate.sh --apply");
+        let about = after_keyword(text, &["mock:about"]);
+        let described = after_keyword(text, &["mock:described"]);
+        let line = text.split("mock:about").next().unwrap_or_default();
+        let command = described
+            .or(after_keyword(line, &["mock:run"]))
+            .unwrap_or("./scripts/migrate.sh --apply");
         self.tool_start(&tool, "Run command", command).await?;
         // The user's rules apply here too, so the rules can be tried out on the mock.
-        let call = Call::command("mock", command);
+        let call = Call {
+            about: about.map(str::to_string),
+            described: described.is_some(),
+            ..Call::command("mock", command)
+        };
         let ruling = crate::rules::ruling(
             &crate::rules_for(self.bot.as_ref()),
             std::slice::from_ref(&call),

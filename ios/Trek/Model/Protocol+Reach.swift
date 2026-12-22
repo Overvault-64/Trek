@@ -95,6 +95,10 @@ nonisolated enum MacFeature: String, CaseIterable {
     /// `new_thread.study`: a study session started from the composer, as the Mac's Study screen
     /// starts one; its question cards answer in the thread.
     case study
+    /// `turn_diff`: a turn's files open what that turn did to them, not the folder as it is now.
+    case turnDiff = "turn_diff"
+    /// `tool_output`: a call's output whole, when its row has only the end of it.
+    case toolOutput = "tool_output"
 }
 
 /// The Mac's snooze menu.

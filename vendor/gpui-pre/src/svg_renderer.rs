@@ -11,7 +11,7 @@ use std::{
 };
 
 mod guard;
-pub use guard::read_svg;
+pub use guard::{check_dashes, read_svg};
 
 #[cfg(target_os = "macos")]
 const EMOJI_FONT_FAMILIES: &[&str] = &["Apple Color Emoji", ".AppleColorEmojiUI"];
@@ -248,7 +248,8 @@ impl SvgRenderer {
 
     fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, usvg::Error> {
         read_svg(bytes, |svg| {
-            rasterize_tree(&usvg::Tree::from_str(svg, &self.usvg_options)?, size)
+            let tree = usvg::Tree::from_str(svg, &self.usvg_options)?;
+            rasterize_tree(&tree, size)
         })
     }
 }
@@ -257,6 +258,9 @@ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Erro
     // Cap the size of the rendered pixmap to avoid texture allocation panics
     // Related issue: #56466
     const MAX_SIZE: f32 = 8192.0;
+
+    // Trek: a dash pattern far finer than a pixel takes seconds.
+    guard::check_dashes(tree)?;
 
     let svg_size = tree.size();
     let (mut width, mut height) = match size {

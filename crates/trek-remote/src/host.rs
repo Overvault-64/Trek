@@ -24,8 +24,9 @@ use crate::protocol::{
     Transcript, TranscriptPage, TurnActionDone, TurnActionRequest, Usage, WorktreeRemoveRequest,
 };
 use crate::protocol::{
-    BotActionRequest, BotAddRequest, BotCheck, BotCheckRequest, BotHireRequest, BotsList,
-    ConnectionActionRequest, ConnectionCatalog, ConnectionsList, PhoneSignIn, PhoneSignInRequest,
+    BotActionRequest, BotAddRequest, BotChat, BotChatRequest, BotCheck, BotCheckRequest,
+    BotHireRequest, BotPage, BotSeenRequest, BotSendRequest, BotsList, ConnectionActionRequest,
+    ConnectionCatalog, ConnectionsList, PhoneSignIn, PhoneSignInRequest,
 };
 use crate::protocol::{
     CardActionRequest, CloneProjectRequest, FileUpload, MachineInfo, PhoneUpdate, ServerMessage,
@@ -34,6 +35,7 @@ use crate::protocol::{
 use crate::protocol::{ContextCard, Media, MediaRequest, TurnPreview, TurnPreviewRequest};
 use crate::protocol::{SideChat, SideChatRequest, UploadPart, UploadProgress};
 use crate::protocol::{SubAgentActionRequest, SubAgentRequest, SubAgentView};
+use crate::protocol::{ToolOutput, ToolOutputRequest, TurnDiffRequest};
 use crate::staff::{StaffActionRequest, StaffInfo};
 
 pub type HostResult<T> = Result<T, HostError>;
@@ -202,6 +204,17 @@ pub trait RemoteHost: Send + Sync + 'static {
     fn git_diff(&self, req: GitDiffRequest) -> impl Future<Output = HostResult<GitDiff>> + Send {
         let _ = req;
         unsupported("show git")
+    }
+    fn turn_diff(&self, req: TurnDiffRequest) -> impl Future<Output = HostResult<GitDiff>> + Send {
+        let _ = req;
+        unsupported("show a turn's diff")
+    }
+    fn tool_output(
+        &self,
+        req: ToolOutputRequest,
+    ) -> impl Future<Output = HostResult<ToolOutput>> + Send {
+        let _ = req;
+        unsupported("send a tool's whole output")
     }
     fn git_commit(&self, req: GitCommitRequest) -> impl Future<Output = HostResult<()>> + Send {
         let _ = req;
@@ -552,6 +565,34 @@ pub trait RemoteHost: Send + Sync + 'static {
         unsupported("make a bot")
     }
 
+    /// A page of a conversation with another platform's bot (feature `bot_chats`).
+    fn bot_chat(&self, req: BotChatRequest) -> impl Future<Output = HostResult<BotChat>> + Send {
+        let _ = req;
+        unsupported("read a bot's chat")
+    }
+
+    /// A message to a bot (feature `bot_chats`): the thread it went to, for one of Trek's own, and
+    /// what `send` answers.
+    fn bot_send(
+        &self,
+        req: BotSendRequest,
+    ) -> impl Future<Output = HostResult<(Option<String>, Option<Open>)>> + Send {
+        let _ = req;
+        unsupported("write to a bot")
+    }
+
+    /// The user is looking at a bot's chat (feature `bot_chats`).
+    fn bot_seen(&self, req: BotSeenRequest) -> impl Future<Output = HostResult<()>> + Send {
+        let _ = req;
+        unsupported("mark a bot's chat as seen")
+    }
+
+    /// A bot's page, to read (feature `bot_chats`).
+    fn bot_page(&self, bot_id: String) -> impl Future<Output = HostResult<BotPage>> + Send {
+        let _ = bot_id;
+        unsupported("show a bot's page")
+    }
+
     /// The user's MCP servers (feature `connections`).
     fn connections(&self) -> impl Future<Output = HostResult<ConnectionsList>> + Send {
         unsupported("show your connections")
@@ -740,6 +781,14 @@ pub enum HostRequest {
         req: GitDiffRequest,
         reply: Reply<GitDiff>,
     },
+    TurnDiff {
+        req: TurnDiffRequest,
+        reply: Reply<GitDiff>,
+    },
+    ToolOutput {
+        req: ToolOutputRequest,
+        reply: Reply<ToolOutput>,
+    },
     GitCommit {
         req: GitCommitRequest,
         reply: Reply<()>,
@@ -920,6 +969,22 @@ pub enum HostRequest {
     BotHire {
         req: BotHireRequest,
         reply: Reply<BotsList>,
+    },
+    BotChat {
+        req: BotChatRequest,
+        reply: Reply<BotChat>,
+    },
+    BotSend {
+        req: BotSendRequest,
+        reply: Reply<(Option<String>, Option<Open>)>,
+    },
+    BotSeen {
+        req: BotSeenRequest,
+        reply: Reply<()>,
+    },
+    BotPage {
+        bot_id: String,
+        reply: Reply<BotPage>,
     },
     Connections {
         reply: Reply<ConnectionsList>,
@@ -1122,6 +1187,16 @@ impl RemoteHost for ChannelHost {
 
     async fn git_diff(&self, req: GitDiffRequest) -> HostResult<GitDiff> {
         self.call(|reply| HostRequest::GitDiff { req, reply }).await
+    }
+
+    async fn turn_diff(&self, req: TurnDiffRequest) -> HostResult<GitDiff> {
+        self.call(|reply| HostRequest::TurnDiff { req, reply })
+            .await
+    }
+
+    async fn tool_output(&self, req: ToolOutputRequest) -> HostResult<ToolOutput> {
+        self.call(|reply| HostRequest::ToolOutput { req, reply })
+            .await
     }
 
     async fn git_commit(&self, req: GitCommitRequest) -> HostResult<()> {
@@ -1355,6 +1430,23 @@ impl RemoteHost for ChannelHost {
 
     async fn bot_hire(&self, req: BotHireRequest) -> HostResult<BotsList> {
         self.call(|reply| HostRequest::BotHire { req, reply }).await
+    }
+
+    async fn bot_chat(&self, req: BotChatRequest) -> HostResult<BotChat> {
+        self.call(|reply| HostRequest::BotChat { req, reply }).await
+    }
+
+    async fn bot_send(&self, req: BotSendRequest) -> HostResult<(Option<String>, Option<Open>)> {
+        self.call(|reply| HostRequest::BotSend { req, reply }).await
+    }
+
+    async fn bot_seen(&self, req: BotSeenRequest) -> HostResult<()> {
+        self.call(|reply| HostRequest::BotSeen { req, reply }).await
+    }
+
+    async fn bot_page(&self, bot_id: String) -> HostResult<BotPage> {
+        self.call(|reply| HostRequest::BotPage { bot_id, reply })
+            .await
     }
 
     async fn connections(&self) -> HostResult<ConnectionsList> {

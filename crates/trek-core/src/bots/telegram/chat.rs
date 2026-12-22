@@ -152,7 +152,7 @@ pub(super) fn event(u: &Value, bot: &Bot) -> Option<Event> {
         private,
         addressed: private || mentioned || replied || command,
         files: files(m),
-        at: m["date"].as_i64().unwrap_or_default() * 1000,
+        at: crate::types::ms_of_secs(m["date"].as_i64().unwrap_or_default()),
     }))
 }
 

@@ -48,7 +48,8 @@ use trek_remote as tr;
 /// Nothing is there: the line only fails to open.
 const WORKER: &str = "http://127.0.0.1:1";
 
-/// The rules in force are the process's, and one test changes them.
+/// The rules in force are the process's, and two tests change them. One lets a command through, in
+/// the tests beside it too: it must be one that no other test runs.
 fn rules() -> MutexGuard<'static, ()> {
     static RULES: Mutex<()> = Mutex::new(());
     RULES.lock().unwrap_or_else(|e| e.into_inner())
@@ -1065,12 +1066,16 @@ fn running_trek_it_starts_and_messages_its_own_unasked_and_they_still_ask() {
             ws.muse_set_mode(Mode::Run, cx);
             ws.settings.permissions.rules = vec![PermissionRule::new(
                 RuleKind::Command,
-                "./scripts/migrate.sh",
+                "./scripts/let-through.sh",
                 RuleAction::Allow,
             )];
             ws.save_settings(cx);
         });
-        let args = start(&trek.project, "mock:permission", "request-1");
+        let args = start(
+            &trek.project,
+            "permission mock:run ./scripts/let-through.sh",
+            "request-1",
+        );
         let said = ask(&trek, cx, "start_thread", args).await.unwrap();
         let thread = id_in(&said);
         assert!(said_by_muse(&user_said(&trek, cx, &thread)[0]).is_some());

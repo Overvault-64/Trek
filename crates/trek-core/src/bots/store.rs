@@ -3,7 +3,9 @@
 //! (`super::set_secret`).
 
 use super::{Config, Message, Platform, Schedule};
+use crate::unread_file::{self, keep, readable};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::PathBuf;
 
 /// The most messages kept for one bot; older ones go first.
@@ -570,38 +572,42 @@ struct File {
 /// it, or the file is damaged), the others are here all the same, and the file as it was is kept
 /// beside this one, as the next save writes over it.
 pub fn load() -> Vec<Bot> {
+    load_whole().0
+}
+
+/// [`load`], and whether that's all of them.
+pub fn load_whole() -> (Vec<Bot>, bool) {
     let path = list_path();
-    let Ok(bytes) = std::fs::read(&path) else {
-        return vec![];
+    let Some(bytes) = unread_file::open(&path, YOURS) else {
+        return (vec![], may_save().is_ok());
     };
     let (bots, whole) = read(&bytes);
     if !whole {
-        keep_unread(&path);
+        keep(&path, &bytes, YOURS);
     }
-    bots
+    (bots, whole)
 }
 
-/// Keep the file at `path` as it is beside it, since not all of it could be read and the next save
-/// writes over it.
-pub(super) fn keep_unread(path: &std::path::Path) {
-    let kept = path.with_extension("unread.json");
-    let copied = std::fs::copy(path, &kept);
-    tracing::warn!(
-        "bots: not all could be read, and the file is kept as {} ({})",
-        kept.display(),
-        copied.map_or_else(|e| e.to_string(), |n| format!("{n} bytes"))
-    );
+/// The bots in the file, for someone who won't save them: whether it may be written over stays as it
+/// is (`unread_file`).
+pub fn peek() -> Vec<Bot> {
+    std::fs::read(list_path()).map_or(vec![], |bytes| read(&bytes).0)
 }
+
+/// Whether the list may be saved: an error where what's in its file would be lost.
+pub fn may_save() -> std::io::Result<()> {
+    unread_file::may_save(&list_path())
+}
+
+/// Whose files these are, for the user.
+pub(super) const YOURS: &str = "your bots";
 
 /// The bots in `bytes`, and whether that's all of them.
 fn read(bytes: &[u8]) -> (Vec<Bot>, bool) {
-    if let Ok(file) = serde_json::from_slice::<File>(bytes) {
-        return (file.bots, true);
+    match serde_json::from_slice::<File>(bytes) {
+        Ok(file) => (file.bots, true),
+        Err(_) => (readable(bytes, Some("bots")), false),
     }
-    let file: serde_json::Value = serde_json::from_slice(bytes).unwrap_or_default();
-    let each = file["bots"].as_array().into_iter().flatten();
-    let bots = each.filter_map(|b| Bot::deserialize(b).ok()).collect();
-    (bots, false)
 }
 
 pub fn save(bots: &[Bot]) -> std::io::Result<()> {
@@ -625,14 +631,41 @@ pub fn avatar_path(id: &str, ext: &str) -> PathBuf {
     dir().join("avatars").join(format!("{safe}.{ext}"))
 }
 
+/// What bot `id` said and did. Where some of it can't be read, the rest is here, and the file as it
+/// was is kept beside this one, as the next save writes over it.
 pub fn load_log(id: &str) -> Log {
-    let Ok(bytes) = std::fs::read(log_path(id)) else {
+    load_log_from(&log_path(id))
+}
+
+fn load_log_from(path: &std::path::Path) -> Log {
+    let Some(bytes) = unread_file::open(path, YOURS) else {
         return Log::default();
     };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        tracing::warn!("bots: the log of {id} can't be read, and starts again");
-        Log::default()
-    })
+    let (log, whole) = read_log(&bytes);
+    if !whole {
+        keep(path, &bytes, YOURS);
+    }
+    log
+}
+
+/// The log in `bytes`, and whether that's all of it.
+fn read_log(bytes: &[u8]) -> (Log, bool) {
+    if let Ok(log) = serde_json::from_slice(bytes) {
+        return (log, true);
+    }
+    let file: Value = serde_json::from_slice(bytes).unwrap_or_default();
+    let map = |key: &str| file[key].as_object().cloned().unwrap_or_default();
+    let log = Log {
+        messages: readable(bytes, Some("messages")),
+        activity: readable(bytes, Some("activity")),
+        seen: (map("seen").into_iter())
+            .filter_map(|(id, at)| Some((id, at.as_i64()?)))
+            .collect(),
+        cursors: (map("cursors").into_iter())
+            .filter_map(|(id, at)| Some((id, at.as_str()?.to_string())))
+            .collect(),
+    };
+    (log, false)
 }
 
 pub fn save_log(id: &str, log: &Log) -> std::io::Result<()> {
@@ -644,12 +677,14 @@ pub fn save_log(id: &str, log: &Log) -> std::io::Result<()> {
 pub fn remove(bots: &mut Vec<Bot>, id: &str) {
     bots.retain(|b| b.id != id);
     let _ = std::fs::remove_file(log_path(id));
+    unread_file::forget(&log_path(id));
     super::memory::remove(id);
     super::forget_keys(id);
     crate::desk::store::remove(id);
 }
 
 fn write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    unread_file::may_save(path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -713,6 +748,103 @@ mod tests {
         let new = bot("c", "made-up-later");
         assert_eq!(ids(read(&file(&[a, new, b]))), ("a b".into(), false));
         assert_eq!(ids(read(b"{\"bots\": [")), (String::new(), false));
+    }
+
+    /// However a bots' file or a log is damaged, reading it ends, and what stands before the
+    /// damage is there: a disk cuts a file off or fills in a piece of it, and a newer Trek or
+    /// another program writes values nobody expects.
+    #[test]
+    fn a_damaged_file_gives_what_stands_before_the_damage() {
+        use trek_test_fixtures::odd::{ANSWER, Odd};
+        let bots: Vec<Bot> = ["a", "b", "c"]
+            .map(|id| {
+                let mut b = Bot::new(Platform::Trek, "Wren");
+                b.id = id.into();
+                b.trek = Some(TrekBot::default());
+                b
+            })
+            .to_vec();
+        let mut log = Log::default();
+        log.add_messages((1..6).map(|n| msg(&format!("m{n}"), "x", Author::You, n)));
+        log.note("started", false);
+        log.note("stopped", true);
+        log.seen.insert("x".into(), 3);
+        log.cursors.insert("x".into(), "r1".into());
+        let files = [
+            serde_json::to_vec_pretty(&File { bots: bots.clone() }).unwrap(),
+            serde_json::to_vec(&log).unwrap(),
+        ];
+        let dir = std::env::temp_dir().join(format!("trek-bots-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut some, mut kept) = (0, 0);
+        for seed in 1..=4000 {
+            let mut o = Odd::new(seed);
+            let is_log = o.below(2) == 1;
+            let whole = &files[is_log as usize];
+            let mut bytes = whole.clone();
+            let at = o.below(bytes.len());
+            let upto = (at + 1 + o.below(40)).min(bytes.len());
+            // Where the damage is, for the entries before it.
+            let mut from = Some(at);
+            match o.below(6) {
+                0 => bytes.truncate(at),
+                1 => bytes[at..upto].fill(0),
+                2 => bytes[at] ^= 1 << o.below(8),
+                3 => drop(bytes.splice(at..upto, [0xff_u8, 0xfe])),
+                4 => drop(bytes.splice(at..at, o.text(&[ANSWER], &["{", "}", "\""]).into_bytes())),
+                _ => {
+                    let file: Value = serde_json::from_slice(whole).unwrap();
+                    bytes = serde_json::to_vec(&o.json(&file)).unwrap();
+                    from = None;
+                }
+            }
+            // How many entries end before it, by the text of each.
+            let before = |all: Vec<Vec<u8>>, whole: &[u8]| {
+                let mut end = 0;
+                let ends = all.iter().map(|one| {
+                    let len = one.len();
+                    end += (whole[end..].windows(len).position(|w| w == one.as_slice())).unwrap()
+                        + len;
+                    end
+                });
+                ends.filter(|end| from.is_some_and(|at| *end <= at)).count()
+            };
+            let (got, all, least) = if is_log {
+                let (got, all) = read_log(&bytes);
+                let texts = log.messages.iter();
+                let texts = texts.map(|m| serde_json::to_vec(m).unwrap()).collect();
+                let least = before(texts, whole);
+                assert!(
+                    got.messages.starts_with(&log.messages[..least]),
+                    "seed {seed}"
+                );
+                (got.messages.len(), all, least)
+            } else {
+                let (got, all) = read(&bytes);
+                // Written with room around it: each ends where the next one's id begins.
+                let ids = bots
+                    .iter()
+                    .map(|b| format!("\"id\": \"{}\"", b.id).into_bytes());
+                let least = before(ids.collect(), whole).saturating_sub(1);
+                assert!(got.starts_with(&bots[..least]), "seed {seed}");
+                (got.len(), all, least)
+            };
+            some += (!all && least > 0) as usize;
+            assert!(got >= least, "seed {seed}");
+            // As the app reads it: the file is kept as it was if not all of it could be.
+            if is_log {
+                let path = dir.join(format!("{seed}.json"));
+                std::fs::write(&path, &bytes).unwrap();
+                load_log_from(&path);
+                let copy = std::fs::read(unread_file::kept_path(&path, 0)).ok();
+                // One with nothing in it has nothing to keep.
+                let keeps = !all && !bytes.is_empty();
+                assert_eq!(copy, keeps.then_some(bytes), "seed {seed}");
+                kept += !all as usize;
+            }
+        }
+        assert!(some > 500 && kept > 500, "{some} {kept}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

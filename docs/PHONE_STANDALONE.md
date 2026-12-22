@@ -365,9 +365,14 @@ phone host, a thread store, a provider path and the first screen not requiring a
   `send`, `new_thread`, `interrupt`, `set_prefs`, `thread_action` (rename, pin, settle, archive,
   delete), `turn_action` (undo, retry with another model, rewind/edit, fork), `mark_seen`, notes
   (`notes`, `note`, `create_note`, `save_note`, `delete_note`), `machine_info`, `ping`. Anything
-  else is refused as `not_found`; its `welcome` lists only `delete` among the optional features,
-  so nothing else is drawn. A message sent while an answer streams stops that answer and is
-  answered with it in view (the phone's "steer": there are no tools to steer between yet).
+  else is refused as `not_found`; its `welcome` lists only the optional features it serves
+  (`PhoneHost.features`), so nothing else is drawn. A message sent while an answer streams stops
+  that answer and is answered with it in view (the phone's "steer": there are no tools to steer
+  between yet). One queued for after it waits in the row's `queued`, on the card over the composer
+  (`queue_action`, `queue_send`; Send now steers with it). It's saved with the thread
+  (`waiting` in `thread.json`), its pictures in the thread's folder. After Stop, or when Trek was
+  closed or ended meanwhile, it never goes by itself: it's in the composer, ahead of what's typed
+  there, once the thread is open (`unsent` until then).
 - `ios/Trek/Phone/PhoneStore.swift`: a folder per thread under Application Support/PhoneThreads
   (`thread.json` plus the pictures sent), notes in `PhoneNotes.json`. Anthropic's content blocks
   (thinking and signatures included) are kept per answer and sent back unchanged.

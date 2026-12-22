@@ -81,7 +81,7 @@ pub(super) enum Picture {
 }
 
 /// What a bot without its key says on the phone.
-fn missing_key_words(platform: Platform) -> &'static str {
+pub(super) fn missing_key_words(platform: Platform) -> &'static str {
     match platform {
         Platform::Telegram => "Needs its bot token from @BotFather",
         Platform::Openai => "Needs its OpenAI API key",
@@ -152,7 +152,7 @@ fn wire_check(id: &str, c: &Check, ws: &Workspace) -> tr::BotCheck {
     }
 }
 
-fn bad(e: impl std::fmt::Display) -> tr::HostError {
+pub(super) fn bad(e: impl std::fmt::Display) -> tr::HostError {
     tr::HostError::bad_request(e.to_string())
 }
 
@@ -231,6 +231,7 @@ impl Workspace {
                             })
                         })
                         .flatten(),
+                    glance: self.bot_glance(b, status, &needing),
                 }
             })
             .collect();

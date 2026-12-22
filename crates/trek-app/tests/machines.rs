@@ -749,6 +749,8 @@ fn a_machines_items_become_the_thread_views_and_requests_its_cards() {
                 removed: None,
                 watch: None,
                 sub_agent: None,
+                interrupted: false,
+                output_len: None,
             },
         ),
         item(
@@ -1150,14 +1152,18 @@ fn scripted_with(
     features: &[&str],
     answer: impl FnMut(tr::HostRequest, &tr::RemoteHandle) + Send + 'static,
 ) -> (PairLink, tr::RemoteHandle) {
-    scripted_having(name, features, vec![], answer)
+    scripted_having(name, features, vec![], Rows::default(), answer)
 }
 
-/// `scripted_with`, with `projects` in its list.
+/// The threads a scripted machine lists, as its snapshots have them from then on.
+type Rows = Arc<Mutex<Vec<tr::ThreadSummary>>>;
+
+/// `scripted_with`, with `projects` and `rows` in its list.
 fn scripted_having(
     name: &'static str,
     features: &[&str],
     projects: Vec<tr::ProjectSummary>,
+    rows: Rows,
     mut answer: impl FnMut(tr::HostRequest, &tr::RemoteHandle) + Send + 'static,
 ) -> (PairLink, tr::RemoteHandle) {
     let rt = trek_core::runtime();
@@ -1195,6 +1201,7 @@ fn scripted_having(
                     let _ = reply.send(Ok(tr::Snapshot {
                         agents: vec![agent.clone()],
                         projects: projects.clone(),
+                        threads: rows.lock().unwrap().clone(),
                         ..Default::default()
                     }));
                 }
@@ -4476,40 +4483,57 @@ fn agent_machine(
     asked: Arc<Mutex<AgentAsks>>,
     answer: &'static str,
 ) -> PairLink {
-    let (link, _) = scripted_having(name, tr::feature::ALL, projects, move |req, _| match req {
-        tr::HostRequest::AgentThread { req, reply } => {
-            let mut asked = asked.lock().unwrap();
-            asked.starts.push(req);
-            let _ = reply.send(Ok(format!("t-{}", asked.starts.len())));
-        }
-        tr::HostRequest::AgentSend { req, reply } => {
-            let thread_id = req.thread_id.clone();
-            asked.lock().unwrap().sends.push(req);
-            let _ = reply.send(Ok(tr::AgentSent {
-                thread_id,
-                delivery: "started_turn".into(),
-                note: String::new(),
-            }));
-        }
-        tr::HostRequest::Transcript { reply, .. } => {
-            let mut said = transcript_of(&["go"]);
-            said.items.push(tr::Item {
-                id: "i1".into(),
-                seq: 2,
-                at: None,
-                body: tr::ItemBody::Assistant {
-                    text: answer.into(),
-                    streaming: false,
-                },
-            });
-            said.seq = 2;
-            let _ = reply.send(Ok(said));
-        }
-        tr::HostRequest::MarkSeen { reply, .. } => {
-            let _ = reply.send(Ok(()));
-        }
-        _ => {}
-    });
+    agent_machine_listing(name, projects, Rows::default(), asked, answer)
+}
+
+/// `agent_machine`, with `rows` in its list.
+fn agent_machine_listing(
+    name: &'static str,
+    projects: Vec<tr::ProjectSummary>,
+    rows: Rows,
+    asked: Arc<Mutex<AgentAsks>>,
+    answer: &'static str,
+) -> PairLink {
+    let (link, _) = scripted_having(
+        name,
+        tr::feature::ALL,
+        projects,
+        rows,
+        move |req, _| match req {
+            tr::HostRequest::AgentThread { req, reply } => {
+                let mut asked = asked.lock().unwrap();
+                asked.starts.push(req);
+                let _ = reply.send(Ok(format!("t-{}", asked.starts.len())));
+            }
+            tr::HostRequest::AgentSend { req, reply } => {
+                let thread_id = req.thread_id.clone();
+                asked.lock().unwrap().sends.push(req);
+                let _ = reply.send(Ok(tr::AgentSent {
+                    thread_id,
+                    delivery: "started_turn".into(),
+                    note: String::new(),
+                }));
+            }
+            tr::HostRequest::Transcript { reply, .. } => {
+                let mut said = transcript_of(&["go"]);
+                said.items.push(tr::Item {
+                    id: "i1".into(),
+                    seq: 2,
+                    at: None,
+                    body: tr::ItemBody::Assistant {
+                        text: answer.into(),
+                        streaming: false,
+                    },
+                });
+                said.seq = 2;
+                let _ = reply.send(Ok(said));
+            }
+            tr::HostRequest::MarkSeen { reply, .. } => {
+                let _ = reply.send(Ok(()));
+            }
+            _ => {}
+        },
+    );
     link
 }
 
@@ -4944,5 +4968,356 @@ fn a_thread_on_another_computer_tells_the_agent_that_started_it_how_it_really_en
             wake.contains(") can't be followed any more: Machine E was unpaired from Trek."),
             "{wake}"
         );
+    });
+}
+
+/// A thread an agent here started on another computer, over while Trek was closed here: the agent
+/// hears of it once, with the user's next message, and nothing runs by itself before that. The
+/// other computer's rows are as a Trek from before this sends them.
+#[test]
+fn a_thread_that_ended_on_another_computer_while_trek_was_closed_is_told_once() {
+    run(async |cx| {
+        let db = new_project("away-db").join("trek.sqlite");
+        let project = new_project("away");
+        let relaunch = |cx: &mut TestAppContext| {
+            let mut s = common::settings();
+            s.user_projects.push(project.display().to_string());
+            let store = trek_core::store::Store::open(&db).unwrap();
+            let (ws, root, window) = common::launch(cx, store, s);
+            let trek = Trek {
+                ws,
+                root,
+                window,
+                project: project.clone(),
+            };
+            trek.render(cx);
+            trek
+        };
+        // The Trek that was open goes: it hears nothing more of the machine.
+        let quit = |trek: Trek, cx: &mut TestAppContext| {
+            trek.update(cx, |ws, _| ws.machines.list.clear());
+            drop(trek);
+        };
+        let back = async |trek: &Trek, cx: &mut TestAppContext| {
+            trek.wait(cx, "the machine's threads", |ws| {
+                ws.machine_home("machine-g").is_some()
+            })
+            .await;
+            cx.background_executor
+                .timer(Duration::from_millis(1500))
+                .await;
+            cx.run_until_parked();
+        };
+        let kept = |trek: &Trek, cx: &TestAppContext, id: &str| {
+            trek.read(cx, |ws, _| ws.store.items(id).unwrap())
+                .iter()
+                .filter(
+                    |i| matches!(i, Item::Notice { text } if text.contains("kept for this thread")),
+                )
+                .count()
+        };
+        let told = |trek: &Trek, cx: &TestAppContext, id: &str| -> Vec<String> {
+            trek.read(cx, |ws, _| ws.store.items(id).unwrap())
+                .into_iter()
+                .filter_map(|i| match i {
+                    Item::User { text, .. } if trek_core::orchestrate::is_thread_wake(&text) => {
+                        Some(text)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let trek = relaunch(cx);
+        let name = project.file_name().unwrap().to_string_lossy().to_string();
+        let rows = Rows::default();
+        let link = agent_machine_listing(
+            "Machine G",
+            vec![project_there("p-1", &name)],
+            rows.clone(),
+            Arc::default(),
+            "All of it is done.",
+        );
+        pair_scripted(&trek, cx, "machine-g", link).await;
+        let path = project.display().to_string();
+        trek.update(cx, |ws, _| {
+            let m = (ws.machines.list.iter_mut())
+                .find(|m| m.id() == "machine-g")
+                .unwrap();
+            m.entry.projects.insert(path, "p-1".into());
+        });
+        let caller = trek.quiet_thread(cx);
+        let started = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "start_thread",
+            serde_json::json!({ "prompt": "Build it.", "title": "Windows build", "machine": "Machine G" }),
+        )
+        .await
+        .unwrap();
+        let id = started["id"].as_str().unwrap().to_string();
+        let at = trek_core::store::now_ms() + 1_000;
+        let working = agent_row("t-1", "Windows build", tr::RunState::Working, at);
+        *rows.lock().unwrap() = vec![working.clone()];
+        row_now(&trek, cx, "machine-g", working);
+        quit(trek, cx);
+
+        // Still at work at the next start: nothing to tell.
+        let trek = relaunch(cx);
+        back(&trek, cx).await;
+        assert_eq!(kept(&trek, cx, &caller), 0);
+        quit(trek, cx);
+
+        // It ends while Trek is closed here.
+        *rows.lock().unwrap() = vec![agent_row(
+            "t-1",
+            "Windows build",
+            tr::RunState::Idle,
+            at + 60_000,
+        )];
+        let trek = relaunch(cx);
+        back(&trek, cx).await;
+        let who = caller.clone();
+        trek.wait(cx, "the news kept", move |ws| {
+            (ws.store.items(&who).unwrap().iter()).any(
+                |i| matches!(i, Item::Notice { text } if text.contains("kept for this thread")),
+            )
+        })
+        .await;
+        assert!(
+            told(&trek, cx, &caller).is_empty(),
+            "nothing runs by itself"
+        );
+        quit(trek, cx);
+
+        // Started again before anyone looked: still kept, and said to be so once.
+        let trek = relaunch(cx);
+        back(&trek, cx).await;
+        assert_eq!(kept(&trek, cx, &caller), 1);
+        assert!(told(&trek, cx, &caller).is_empty());
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&caller, "how is it going?".into(), vec![], cx)
+        });
+        let who = caller.clone();
+        trek.wait(cx, "the news", move |ws| !wakes_in(ws, &who).is_empty())
+            .await;
+        trek.wait_done(cx, &caller, RunState::Idle).await;
+        let heard = told(&trek, cx, &caller);
+        assert!(
+            heard.len() == 1
+                && heard[0].contains("“Windows build”")
+                && heard[0].contains(&id)
+                && heard[0].contains(") finished:")
+                && heard[0].contains("All of it is done."),
+            "{heard:?}"
+        );
+        quit(trek, cx);
+
+        // Not again at the next start.
+        let trek = relaunch(cx);
+        back(&trek, cx).await;
+        assert_eq!(told(&trek, cx, &caller).len(), 1);
+        assert_eq!(kept(&trek, cx, &caller), 1);
+        assert!(trek.read(cx, |ws, _| ws.store.held_reports().unwrap().is_empty()));
+    });
+}
+
+/// Put a finished call in machine B's own thread `theirs`, and wait for its row in `id` here.
+/// Returns where it is (the same place on both sides).
+async fn call_on_b(
+    trek: &Trek,
+    cx: &mut TestAppContext,
+    (id, theirs): (&str, &str),
+    call: &str,
+    output: &str,
+    status: trek_core::store::ToolStatus,
+) -> usize {
+    trek.update(cx, |ws, _| {
+        let live = ws.live.get_mut(theirs).unwrap();
+        live.items.push(Item::Tool {
+            id: call.into(),
+            title: "Run command".into(),
+            detail: "cargo test".into(),
+            output: output.into(),
+            status,
+        });
+        live.revision += 1;
+    });
+    let is = |i: &Item| matches!(i, Item::Tool { id, .. } if id == call);
+    trek.wait(cx, "the call's row here", |ws| {
+        ws.live.get(id).is_some_and(|l| l.items.iter().any(is))
+    })
+    .await;
+    trek.render(cx);
+    trek.item_ix(cx, id, is)
+}
+
+/// The output of the call at `ix` of `id`, as this computer holds it.
+fn output_at(trek: &Trek, cx: &TestAppContext, id: &str, ix: usize) -> String {
+    match &trek.items(cx, id)[ix] {
+        Item::Tool { output, .. } => output.clone(),
+        other => panic!("not a call: {other:?}"),
+    }
+}
+
+/// A thread on B, answered and at rest, open here.
+async fn quiet_on_b(trek: &Trek, cx: &mut TestAppContext, text: &str) -> (String, String) {
+    let (id, theirs) = start_on_b(trek, cx, text).await;
+    trek.wait(cx, "B's turn to end here", |ws| {
+        ws.thread(&id)
+            .is_some_and(|t| t.run_state == RunState::Idle)
+            && ws
+                .live
+                .get(&id)
+                .is_some_and(|l| l.items.iter().any(|i| matches!(i, Item::TurnEnd { .. })))
+    })
+    .await;
+    (id, theirs)
+}
+
+/// Opens the call at `ix` (and the group it's folded in).
+fn open_call(trek: &Trek, cx: &mut TestAppContext, ix: usize) {
+    if !trek.visible(cx, ("tool", ix)) {
+        trek.click(cx, ("tool-group", ix));
+        trek.render(cx);
+    }
+    trek.click(cx, ("tool", ix));
+    trek.render(cx);
+}
+
+#[test]
+fn a_call_cut_off_on_machine_b_reads_as_cut_off_here_not_as_failed() {
+    use trek_core::store::ToolStatus;
+    run(async |cx| {
+        let trek = open(cx);
+        let link = serve_as_machine_b(&trek, cx);
+        pair(&trek, cx, link).await;
+        let (id, theirs) = quiet_on_b(&trek, cx, "hello from A").await;
+        for (call, status) in [
+            ("cut-off", ToolStatus::Interrupted),
+            ("went-wrong", ToolStatus::Failed),
+        ] {
+            let ix = call_on_b(&trek, cx, (&id, &theirs), call, "", status).await;
+            assert!(
+                matches!(&trek.items(cx, &id)[ix], Item::Tool { status: here, .. } if *here == status),
+                "{call}: {:?}",
+                trek.items(cx, &id)[ix]
+            );
+        }
+    });
+}
+
+#[test]
+fn a_calls_long_output_on_machine_b_comes_whole_when_its_row_is_opened() {
+    run(async |cx| {
+        let trek = open(cx);
+        let link = serve_as_machine_b(&trek, cx);
+        pair(&trek, cx, link).await;
+        let (id, theirs) = quiet_on_b(&trek, cx, "hello from A").await;
+        let whole = format!("the first line\n{}the last line", "test ok\n".repeat(900));
+        let done = trek_core::store::ToolStatus::Done;
+        let ix = call_on_b(&trek, cx, (&id, &theirs), "long", &whole, done).await;
+        assert!(
+            output_at(&trek, cx, &id, ix).len() <= tr::MAX_TOOL_OUTPUT,
+            "until it's opened, only its end comes"
+        );
+        open_call(&trek, cx, ix);
+        trek.wait_until(cx, "all of the output here", |trek, cx| {
+            trek.render(cx);
+            output_at(trek, cx, &id, ix) == whole
+        })
+        .await;
+        trek.render(cx);
+        assert!(!trek.visible(cx, ("tool-cut", ix)), "that's all of it");
+    });
+}
+
+/// Take `features` away from machine B: a Trek from before them.
+fn older_b(trek: &Trek, cx: &mut TestAppContext, host: &str, features: &[&str]) {
+    trek.update(cx, |ws, _| {
+        let m = ws
+            .machines
+            .list
+            .iter_mut()
+            .find(|m| m.id() == host)
+            .unwrap();
+        m.entry
+            .paired
+            .features
+            .retain(|f| !features.contains(&f.as_str()));
+    });
+}
+
+#[test]
+fn an_older_machine_b_says_it_needs_an_update_for_the_rest_and_the_diffs() {
+    run(async |cx| {
+        let trek = open(cx);
+        common::make_repo(&trek, cx);
+        let link = serve_as_machine_b(&trek, cx);
+        pair(&trek, cx, link).await;
+        let (id, theirs) = quiet_on_b(&trek, cx, "mock:write").await;
+        let host = machines::split_id(&id).unwrap().0.to_string();
+        older_b(
+            &trek,
+            cx,
+            &host,
+            &[tr::feature::TURN_DIFF, tr::feature::TOOL_OUTPUT],
+        );
+        trek.wait(cx, "the turn's files here", |ws| {
+            !ws.live[&id].machine.changes.is_empty()
+        })
+        .await;
+        let end = trek.item_ix(cx, &id, |i| matches!(i, Item::TurnEnd { .. }));
+        let path = "NOTES.md".to_string();
+        let said = trek.update(cx, |ws, cx| {
+            ws.machine_turn_diff(&id, &format!("i{end}"), path, cx)
+        });
+        let why = said.await.unwrap_err();
+        assert!(why.contains("needs Trek 0.4.84 or later"), "{why}");
+        // One that doesn't say it cut an output: as long as one gets, it likely was.
+        let done = trek_core::store::ToolStatus::Done;
+        let end_of_it = "x".repeat(tr::MAX_TOOL_OUTPUT);
+        let ix = call_on_b(&trek, cx, (&id, &theirs), "long", &end_of_it, done).await;
+        let note = trek.update(cx, |ws, cx| ws.machine_output_note(&id, ix, cx));
+        let note = note.expect("a line over it");
+        assert!(
+            note.starts_with("The last 4 KB. ") && note.contains("needs Trek 0.4.84 or later"),
+            "{note}"
+        );
+    });
+}
+
+#[test]
+fn a_turns_changed_files_on_machine_b_open_their_diff_here() {
+    run(async |cx| {
+        let trek = open(cx);
+        common::make_repo(&trek, cx);
+        let link = serve_as_machine_b(&trek, cx);
+        pair(&trek, cx, link).await;
+        let (id, _) = quiet_on_b(&trek, cx, "mock:write").await;
+        trek.wait(cx, "the turn's files here", |ws| {
+            ws.live
+                .get(&id)
+                .is_some_and(|l| !l.machine.changes.is_empty())
+        })
+        .await;
+        let end = trek.item_ix(cx, &id, |i| matches!(i, Item::TurnEnd { .. }));
+        trek.render(cx);
+        assert!(trek.visible(cx, ("turn-changes", end)));
+        trek.click(cx, ("changes-review", end));
+        trek.render(cx);
+        let panel = cx.read(|cx| trek.root.read(cx).right_panel.clone());
+        assert_eq!(
+            cx.read(|cx| panel.read(cx).git_turn(cx)),
+            Some((vec!["NOTES.md".to_string()], Some("NOTES.md".to_string())))
+        );
+        trek.wait_until(cx, "its lines", |trek, cx| {
+            trek.render(cx);
+            let git = cx.read(|cx| panel.read(cx).git_panel()).unwrap();
+            let shown = git.read_with(cx, |g, _| g.describe_diff());
+            shown.iter().any(|l| l.starts_with('+'))
+        })
+        .await;
     });
 }
