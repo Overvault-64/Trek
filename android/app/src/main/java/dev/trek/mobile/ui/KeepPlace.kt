@@ -75,13 +75,13 @@ private fun KeepPlace(list: LazyListState, content: LazyListScope.() -> Unit) {
     SideEffect {
         val had = before[0]
         before[0] = keys
-        // A finger on the list has it.
-        if (list.isScrollInProgress) {
-            left[0] = emptyList()
-            return@SideEffect
-        }
+        val scrolling = list.isScrollInProgress
+        if (scrolling) left[0] = emptyList()
         val rows = left[0].ifEmpty { if (had != null && had != keys) inView() else emptyList() }
         val (index, offset) = findPlace(rows, keys) ?: return@SideEffect
+        // Under a finger the list follows its first row by itself, and scrolls on. Only when that
+        // row is the one that moved is it set right, though it stops a fling.
+        if (scrolling && keys[index] == had?.getOrNull(list.firstVisibleItemIndex)) return@SideEffect
         left[0] = emptyList()
         list.requestScrollToItem(index, -offset)
     }
