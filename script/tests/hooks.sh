@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for what keeps agents out of each other's way on a shared machine: the build lock
-# (script/cargo-locked), the pre-push hook's use of it and its early return for a push that only
-# deletes, Claude Code's Stop hook (script/hooks/claude-stop.py), and the check's reading of every
+# (script/cargo-locked), the pre-push hook's quick checks, its use of the lock when asked for in
+# full and its early return for a push that only deletes, Claude Code's Stop hook (script/hooks/claude-stop.py), and the check's reading of every
 # failed test file (trek-dev). A stand-in cargo answers, so nothing compiles and it takes seconds,
 # on the Mac's bash 3.2, on Linux, and in Git Bash on Windows (where there is no lock to take):
 #
@@ -33,7 +33,7 @@ EOF
 chmod +x "$WORK/bin/cargo"
 export CALLS="$WORK/calls" TREK_CARGO_LOCK="$WORK/build.lock"
 export PATH="$WORK/bin:$PATH"
-unset CI CARGO_BUILD_JOBS CARGO_INCREMENTAL TREK_CARGO_MIN_FREE_GB TREK_CARGO_LOCK_WAIT CARGO_TARGET_DIR
+unset CI CARGO_BUILD_JOBS CARGO_INCREMENTAL TREK_CARGO_MIN_FREE_GB TREK_CARGO_LOCK_WAIT CARGO_TARGET_DIR TREK_PRE_PUSH_FULL
 locked="$ROOT/script/cargo-locked"
 if command -v lockf >/dev/null 2>&1 || command -v flock >/dev/null 2>&1; then locks=yes; else locks=no; fi
 echo "      (a lock to take here: $locks)"
@@ -111,8 +111,14 @@ same "with nothing run" "$(wc -l < "$CALLS" | tr -d ' ')" 0
 : > "$CALLS"
 printf 'refs/heads/new %s refs/heads/new %s\n' "$sha" "$zeros" | hook >/dev/null 2>&1
 same "a push of commits runs the checks" "$?" 0
-wanted="cargo fmt --all -- --check,python3 script/site/stamp.py site --check,cargo test -q -p trek-words,cargo test -q -p trek-app --lib -- prompt_budget,cargo test -q -p trek-mcp --bin trek-mcp -- prompt_budget,"
-same "rustfmt, the site's stamps, the word table and the prompt budgets" "$(tr '\n' ',' < "$CALLS")" "$wanted"
+wanted="cargo fmt --all -- --check,python3 script/site/stamp.py site --check,"
+same "rustfmt and the site's stamps, which compile nothing" "$(tr '\n' ',' < "$CALLS")" "$wanted"
+: > "$CALLS"
+printf 'refs/heads/new %s refs/heads/new %s\n' "$sha" "$zeros" | TREK_PRE_PUSH_FULL=1 hook >/dev/null 2>&1
+same "asked for in full, it runs what compiles too" "$?" 0
+bugs="-- -A clippy::all -D clippy::correctness -D clippy::suspicious"
+full="${wanted}cargo test -q -p trek-words,cargo test -q -p trek-app --lib -- prompt_budget,cargo test -q -p trek-mcp --bin trek-mcp -- prompt_budget,cargo clippy -q -p trek-app --all-targets --locked $bugs,cargo clippy -q --workspace --lib --bins --locked $bugs,cargo check -q --workspace --all-targets --locked,"
+same "the word table, the prompt budgets, the bug lints and warnings as errors" "$(tr '\n' ',' < "$CALLS")" "$full"
 : > "$CALLS"
 printf '(delete) %s refs/heads/gone %s\nrefs/heads/new %s refs/heads/new %s\n' "$zeros" "$sha" "$sha" "$zeros" | hook >/dev/null 2>&1
 same "a deletion beside commits runs them too" "$(tr '\n' ',' < "$CALLS")" "$wanted"
@@ -124,11 +130,13 @@ same "a failed check refuses the push" "$(printf 'refs/heads/new %s refs/heads/n
 if [ "$locks" = yes ]; then
   : > "$CALLS"
   building elsewhere
-  out=$(printf 'refs/heads/new %s refs/heads/new %s\n' "$sha" "$zeros" | hook 2>&1)
-  same "another build in the way: the push stops with 75" "$?" 75
+  printf 'refs/heads/new %s refs/heads/new %s\n' "$sha" "$zeros" | hook >/dev/null 2>&1
+  same "another build in the way: the push goes through, having nothing to build" "$?" 0
+  out=$(printf 'refs/heads/new %s refs/heads/new %s\n' "$sha" "$zeros" | TREK_PRE_PUSH_FULL=1 hook 2>&1)
+  same "in full, it stops with 75" "$?" 75
   built
   has "and says to go again" "$out" "cargo build -p elsewhere); run this again"
-  same "after rustfmt and the site's stamps, which need no lock" "$(tr '\n' ',' < "$CALLS")" "cargo build -p elsewhere,cargo fmt --all -- --check,python3 script/site/stamp.py site --check,"
+  same "after rustfmt and the site's stamps, which need no lock" "$(tr '\n' ',' < "$CALLS")" "cargo build -p elsewhere,$wanted$wanted"
 fi
 
 # core.hooksPath can point every worktree at one checkout's hooks: a branch from before the lock
@@ -142,8 +150,8 @@ same "with the same checks" "$(tr '\n' ',' < "$CALLS")" "$wanted"
 if [ "$locks" = yes ]; then
   : > "$CALLS"
   building ahead
-  printf 'refs/heads/new %s refs/heads/new %s\n' "$sha" "$zeros" | hook >/dev/null 2>&1
-  same "and waits its turn like any other" "$?" 75
+  printf 'refs/heads/new %s refs/heads/new %s\n' "$sha" "$zeros" | TREK_PRE_PUSH_FULL=1 hook >/dev/null 2>&1
+  same "and in full waits its turn like any other" "$?" 75
   built
 fi
 cd "$ROOT"

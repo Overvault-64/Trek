@@ -16,6 +16,7 @@ What the code can't tell you. `./bin/agent-cli --help` lists commands for the qu
 ## Pull requests
 
 - Review your diff before opening the pull request, one round: `/code-review medium`, or a fresh sub-agent given the diff and the task, not your conclusions. Fix what holds up. A finding after the pull request costs another push and another macOS CI queue.
+- A push runs only what compiles nothing (rustfmt, the site's stamps): CI runs the tests on the pull request, so a push never waits for a build. `TREK_PRE_PUSH_FULL=1 git push` adds the builds, under the build lock.
 - The description has a `## Release notes` section, never last (a footer would read as a note): `New:` / `Improved:` / `Fixed:` lines for users, nothing internal or about pricing, or `None`.
 - Label a pull request that touches app code once: `gh pr edit <n> --add-label live`. The live checks then run on it and each later push (docs/CROSS_PLATFORM.md, "The live checks").
 - One wait has one owner. If you opened the pull request, wait for its checks in the foreground, in the same turn: `timeout 80 gh pr checks <n> --watch --interval 20`, again until it exits. A turn that ended on "waiting for CI" is not woken when CI finishes. If a sub-agent or thread you started holds the wait, don't wait as well: say which one and end the turn, and its finish notice starts your next one. A queue that nothing has picked up for a long while is a blocker to report, not a wait.
