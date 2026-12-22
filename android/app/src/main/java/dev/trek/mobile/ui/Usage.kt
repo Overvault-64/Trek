@@ -65,11 +65,17 @@ fun UsageButton(model: AppModel) {
     var asked by remember(hostId) { mutableIntStateOf(0) }
     var open by remember { mutableStateOf(false) }
     // Read when the list comes up (quietly) and again each time the sheet opens.
-    LaunchedEffect(hostId, asked) {
+    var again by remember(hostId) { mutableIntStateOf(0) }
+    LaunchedEffect(hostId, asked, again) {
         state = try {
             UsageState.Read(model.ask(hostId, ClientMessage.Usage, timeoutMs = 25_000).read())
         } catch (e: RequestFailed) {
             UsageState.Failed(e.message ?: "No answer")
+        }
+        // The computer is still asking some agents: ask again shortly, as the iPhone does.
+        if ((state as? UsageState.Read)?.reply?.loading == true && again < 10) {
+            kotlinx.coroutines.delay(3_000)
+            again++
         }
     }
     val peak = (state as? UsageState.Read)?.reply?.let(::peakUsed)

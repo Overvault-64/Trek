@@ -48,7 +48,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +86,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
     var query by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val toasts = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) { model.notices.collect { toasts.showSnackbar(it) } }
     LaunchedEffect(hostId, asked) {
         if (hostId == null) return@LaunchedEffect
         try {
@@ -148,7 +151,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
                     notes = notes?.filterNot { it.id == n.id }
                     scope.launch {
                         try {
-                            model.ask(h, ClientMessage.DeleteNote(n.id))
+                            model.tell(h, ClientMessage.DeleteNote(n.id))
                         } catch (e: RequestFailed) {
                             toasts.showSnackbar(e.message ?: "Couldn't delete the note.")
                             asked++
@@ -191,6 +194,7 @@ private fun NoteRow(n: NoteSummary, onClick: () -> Unit, onDelete: () -> Unit) {
     ) {
         Column(
             Modifier.fillMaxWidth().background(c.window).clickable(role = Role.Button, onClick = onClick)
+                .semantics { customActions = listOf(CustomAccessibilityAction("Delete") { gone(); true }) }
                 .padding(horizontal = 20.dp, vertical = 11.dp).testTag("note-${n.id}"),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -215,50 +219,73 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
     val c = Trek.colors
     val name = model.ui.value.hosts.firstOrNull { it.hostId == hostId }?.name ?: "your computer"
     var note by remember(noteId) { mutableStateOf<Note?>(null) }
+    // What's on screen, and what the computer has: both kept through a rotation.
     var body by rememberSaveable(noteId) { mutableStateOf<String?>(null) }
+    var saved by rememberSaveable(noteId) { mutableStateOf<String?>(null) }
+    var base by rememberSaveable(noteId) { mutableStateOf<Long?>(null) }
     var failed by remember(noteId) { mutableStateOf<String?>(null) }
+    var unsaved by remember(noteId) { mutableStateOf(false) }
     var conflict by remember(noteId) { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var asked by remember { mutableIntStateOf(0) }
+    // Saves run here, so typing while one is out doesn't cancel it.
     val scope = rememberCoroutineScope()
     LaunchedEffect(noteId, asked) {
         try {
             val n = model.ask(hostId, ClientMessage.GetNote(noteId)).read<NoteReply>().note
             note = n
-            if (body == null || conflict != null) body = n.body
+            val fresh = body == null || conflict != null
+            if (fresh) {
+                body = n.body
+                saved = n.body
+                base = n.modified
+                model.noteOpened(hostId, n, fresh = true)
+            } else {
+                // Back after a rotation: saves still go from the version the words were made on.
+                model.noteOpened(hostId, n.copy(modified = base ?: n.modified), fresh = false)
+            }
             conflict = null
             failed = null
         } catch (e: RequestFailed) {
             failed = e.message
         }
     }
-    suspend fun save(force: Boolean) {
-        val n = note ?: return
+    fun save(force: Boolean = false) {
         val text = body ?: return
-        if (text == n.body && !force) return
+        if (note == null || saving || (text == saved && !force)) return
         saving = true
-        try {
-            note = model.ask(hostId, ClientMessage.SaveNote(n.id, text, if (force) null else n.modified)).read<NoteReply>().note
-            conflict = null
-        } catch (e: RequestFailed) {
-            if (e.code == "conflict") conflict = e.message else failed = e.message
-        } finally {
-            saving = false
+        scope.launch {
+            try {
+                val n = model.saveNote(hostId, noteId, text, force)
+                note = n
+                saved = text
+                base = n.modified
+                conflict = null
+                unsaved = false
+            } catch (e: RequestFailed) {
+                if (e.code == "conflict") conflict = e.message else unsaved = true
+            } finally {
+                saving = false
+            }
+            // Typed on while it was out: that goes next.
+            if (conflict == null && !unsaved && body != saved) save()
         }
     }
-    // A moment after typing stops.
+    // A moment after typing stops. Only the wait is cancelled by more typing, never a save.
     LaunchedEffect(body) {
-        if (note == null || conflict != null) return@LaunchedEffect
+        if (note == null || conflict != null || body == saved) return@LaunchedEffect
         delay(900)
-        save(force = false)
+        save()
     }
-    // Left with words unsaved: they go anyway, from the app's own scope.
+    // Left with words unsaved: they go anyway, from the app's own scope, after any save still out.
+    // While the card asks which version to keep, nothing goes (as on the iPhone), and a toast says so.
     val latest by rememberUpdatedState(body)
     DisposableEffect(noteId) {
         onDispose {
-            val n = note
             val text = latest
-            if (n != null && text != null && text != n.body && conflict == null) model.saveNoteLater(hostId, n.id, text, n.modified)
+            if (note == null || text == null || text == saved) return@onDispose
+            if (conflict == null) model.saveNoteLater(hostId, noteId, text)
+            else model.notice("That note changed on $name, so your last changes to it weren't saved.")
         }
     }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -275,7 +302,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
                 ) {
                     Text(words, style = TrekType.subheadline, color = c.text)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        InkButton("Keep mine", { scope.launch { save(force = true) } })
+                        InkButton("Keep mine", { save(force = true) })
                         QuietButton("Use the computer’s version", { asked++ })
                     }
                 }
@@ -301,7 +328,10 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
         TopGround(under = true, title = note?.title?.ifBlank { null } ?: "Note", showTitle = true, leading = {
             GlassCircle(R.drawable.lucide_chevron_left, "Back", onBack, Modifier.testTag("back"))
         }, trailing = {
-            if (saving) Text("Saving…", style = TrekType.footnote, color = c.muted)
+            when {
+                saving -> Text("Saving…", style = TrekType.footnote, color = c.muted)
+                unsaved -> Text("Not saved", style = TrekType.footnote, color = c.failed, modifier = Modifier.clickable(role = Role.Button) { save() })
+            }
         })
     }
 }

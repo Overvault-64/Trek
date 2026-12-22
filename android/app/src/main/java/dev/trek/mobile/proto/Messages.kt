@@ -254,7 +254,14 @@ sealed interface ServerMessage {
     data class Unknown(val type: String, override val re: String?) : ServerMessage
     /** A reply read by the screen that asked: usage, search results, Basecamp, notes. */
     data class Reply(val type: String, override val re: String?, val raw: JsonObject) : ServerMessage {
-        inline fun <reified T> read(): T = wireJson.decodeFromJsonElement(raw)
+        /** The reply as [T]; one the phone can't read is a [RequestFailed], never a crash. */
+        inline fun <reified T> read(): T = try {
+            wireJson.decodeFromJsonElement(raw)
+        } catch (e: kotlinx.serialization.SerializationException) {
+            throw dev.trek.mobile.net.RequestFailed("The computer answered in a way this app can't read. Update Trek on both.")
+        } catch (e: IllegalArgumentException) {
+            throw dev.trek.mobile.net.RequestFailed("The computer answered in a way this app can't read. Update Trek on both.")
+        }
     }
 
     companion object {
