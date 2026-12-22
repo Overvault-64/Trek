@@ -145,4 +145,24 @@ class MathParseTest {
             assertEquals(cmd, null, failed)
         }
     }
+
+    @Test
+    fun aLineBreakInAFormulaIsASpace() {
+        // `\` then a line break is TeX's control space `\ `, not a command Trek doesn't know.
+        for ((tex, same) in listOf(
+            "a \\\nb" to "a \\ b",
+            "\\text{a\\\nb}" to "\\text{a\\ b}",
+            "a \\\r\nb" to "a \\ b",
+            "\\text{a\\\r\nb}" to "\\text{a\\ b}",
+            "\\text{a\nb}" to "\\text{a b}",
+            "\\text{a\r\nb}" to "\\text{a b}",
+        )) {
+            val nodes = parse(tex)
+            assertTrue("$tex is shown as its source", !MathParse.hasUnknown(nodes))
+            assertEquals(tex, parse(same), nodes)
+        }
+        assertTrue(parse("a \\\nb").any { it is MathNode.Space })
+        assertEquals("{a b}", syms(parse("\\text{a\\\nb}")))
+        assertEquals("{a b}", syms(parse("\\text{a\\\r\nb}")))
+    }
 }
