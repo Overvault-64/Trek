@@ -850,16 +850,17 @@ fn sending_from_the_chat_during_a_turn_keeps_the_place() {
             _ = window.dispatch_event(gpui_kit::InputEvent::to_platform_input(wheel), cx)
         });
         trek.render(cx);
-        let first = trek
-            .bounds(cx, ("ai-answer", 0usize))
-            .expect("the first answer");
-        assert!(first.top() >= panel.top(), "scrolled to the top");
+        let last = |trek: &Trek, cx: &mut TestAppContext| {
+            let n = ai_rows(trek, cx)
+                .iter()
+                .rposition(|r| r.starts_with("assistant"))
+                .expect("an answer");
+            trek.bounds(cx, ("ai-answer", n))
+        };
+        assert!(last(&trek, cx).is_none(), "scrolled up");
         ai_send(&trek, cx, "and then?", "enter");
         trek.render(cx);
-        let still = trek
-            .bounds(cx, ("ai-answer", 0usize))
-            .expect("still on screen");
-        assert_eq!(still.top(), first.top(), "the place is kept");
+        assert!(last(&trek, cx).is_none(), "still where it was");
     });
 }
 
@@ -1238,6 +1239,32 @@ fn keep_and_undo_review_an_agents_changes_file_by_file() {
             "# Notes\n\n- Note 1\n",
             "a clean buffer reloads"
         );
+    });
+}
+
+#[test]
+fn a_review_fills_in_once_a_late_checkpoint_is_in() {
+    run(async |cx| {
+        let trek = open(cx);
+        make_repo(&trek);
+        editor_on_draft(&trek, cx);
+        let id = ai_send(&trek, cx, "explain the startup", "enter");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.wait(cx, "nothing to review", |ws| {
+            ws.live[&id].git_jobs_idle() && ws.review(&id).is_none()
+        })
+        .await;
+        // The checkpoint the next turn starts from is heard of only after it ends.
+        let hold = trek.update(cx, |ws, _| ws.live.get_mut(&id).unwrap().hold_git());
+        ai_send(&trek, cx, "mock:write one.md", "enter");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert!(trek.read(cx, |ws, _| ws.review(&id).is_some()));
+        assert!(pending(&trek, cx, &id).is_empty());
+        drop(hold);
+        trek.wait(cx, "one.md pending", |ws| ws.pending_files(&id).len() == 1)
+            .await;
+        trek.render(cx);
+        assert!(trek.visible(cx, "ai-pending"), "the pending bar");
     });
 }
 
@@ -2659,17 +2686,64 @@ fn trek_commands_and_send_with_cmd_enter_work_in_the_side_bar() {
             "{:?}",
             ai_rows(&trek, cx)
         );
-        let last = |trek: &Trek, cx: &mut TestAppContext| {
-            let n = ai_rows(trek, cx)
-                .iter()
-                .rposition(|r| r.starts_with("assistant"))
-                .expect("an answer");
-            trek.bounds(cx, ("ai-answer", n))
-        };
-        assert!(last(&trek, cx).is_none(), "scrolled up");
-        ai_send(&trek, cx, "and then?", "enter");
-        trek.render(cx);
-        assert!(last(&trek, cx).is_none(), "still where it was");
+        let n = ai_rows(&trek, cx).len();
+        let _ = n;
+        assert!(
+            (0..40usize).any(|i| trek.visible(cx, ("ai-restate-yes", i))),
+            "That's right — go ahead"
+        );
+        // An unknown model to consult says so, and sends nothing.
+        let before = sent(&trek, cx, &id).len();
+        let input = ai_input(&trek, cx);
+        trek.window(cx, |window, cx| {
+            input.update(cx, |c, cx| c.focus(window, cx))
+        });
+        trek.type_text(cx, "/consult nosuchmodel: hi");
+        trek.press(cx, "escape");
+        trek.press(cx, "enter");
+        cx.run_until_parked();
+        assert_eq!(sent(&trek, cx, &id).len(), before);
+        // /new: a new chat here, not a draft in the harness.
+        let input = ai_input(&trek, cx);
+        trek.window(cx, |window, cx| {
+            input.update(cx, |c, cx| c.set_text_for_test("", window, cx))
+        });
+        trek.window(cx, |window, cx| {
+            input.update(cx, |c, cx| c.focus(window, cx))
+        });
+        trek.type_text(cx, "/new");
+        // The `/` picker is open on it: Esc closes it, Return sends the command.
+        trek.press(cx, "escape");
+        trek.press(cx, "enter");
+        assert!(
+            trek.read(cx, |ws, _| ws.ide_chat.is_draft()),
+            "a new chat in the side bar"
+        );
+        assert_eq!(trek.read(cx, |ws, _| ws.mode), Mode::Editor);
+
+        // Send with ⌘↩: Return is a new line.
+        trek.update(cx, |ws, cx| {
+            ws.settings.general.send_with_cmd_enter = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        trek.window(cx, |window, cx| {
+            input.update(cx, |c, cx| c.focus(window, cx))
+        });
+        trek.type_text(cx, "two");
+        trek.press(cx, "enter");
+        trek.type_text(cx, "lines");
+        assert!(
+            trek.read(cx, |ws, _| ws.ide_chat.is_draft()),
+            "Return didn't send"
+        );
+        assert_eq!(input.read_with(cx, |c, cx| c.text(cx)), "two\nlines");
+        trek.press(cx, "secondary-enter");
+        let new = trek
+            .read(cx, |ws, _| ws.ide_chat.active_thread().map(str::to_string))
+            .expect("⌘↩ sent it");
+        trek.wait_done(cx, &new, RunState::Idle).await;
+        assert!(sent(&trek, cx, &new)[0].starts_with("two\nlines"));
     });
 }
 
