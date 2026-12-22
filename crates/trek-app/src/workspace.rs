@@ -2738,6 +2738,9 @@ pub struct Workspace {
     pub quitting: bool,
     /// Chats a quit or a crash cut off, by thread, until they're dealt with (`resume`).
     pub interrupted: HashMap<String, resume::Offer>,
+    /// Threads whose offer the user dismissed, and that haven't gone on since: their last turn
+    /// still didn't finish.
+    left_cut_off: HashSet<String>,
     /// Messages in progress, kept for the next launch (`unsent`).
     unsent: unsent::UnsentBook,
     /// The editors open: their unsaved edits hold a restart back (`unsaved_files`).
@@ -3288,6 +3291,7 @@ impl Workspace {
             save_warned: None,
             quitting: false,
             interrupted: HashMap::new(),
+            left_cut_off: HashSet::new(),
             unsent: Default::default(),
             editors: vec![],
             moving: relocate::Moving::default(),

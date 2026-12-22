@@ -396,6 +396,9 @@ Thread details, each optional and left out when there's nothing to say (older Ma
 - `interrupted`: its last turn was stopped before it finished (the person pressed Stop) and it
   hasn't taken another; left out otherwise. Another Trek whose agent started the thread tells
   that agent it was interrupted, not that it finished.
+- `cut_left`: its last turn was cut off when Trek closed, the person dismissed the offer to resume it
+  (`cut_short` is gone), and it hasn't gone on since; left out otherwise. A row that leads to it
+  says "Interrupted", not "Finished". `interrupted` comes with it, for a Trek that doesn't know it.
 - `busy_in_background`: its turn is over but it still waits on what it started (its sub-agents,
   its agent's own in the background, their reports on the way), so the Mac's sidebar keeps it at
   work, "Waiting". The Mac always sends it, `false` too; a row without it is from an older Mac,

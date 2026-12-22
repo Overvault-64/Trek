@@ -2078,9 +2078,11 @@ fn a_thread_s_files_the_limit_bar_the_context_card_and_the_confirm_card() {
 fn a_row_s_ask_and_cut_off_turn_are_left_out_until_there_is_one() {
     let plain = serde_json::to_value(ThreadSummary::default()).unwrap();
     assert!(plain.get("ask").is_none() && plain.get("cut_short").is_none());
+    assert!(plain.get("cut_left").is_none());
     // An older Mac's row has neither.
     let row: ThreadSummary = serde_json::from_value(plain).unwrap();
     assert!(row.ask.is_none() && row.cut_short.is_none() && !row.interrupted);
+    assert!(!row.cut_left);
 
     let row = ThreadSummary {
         ask: Some(RowAsk {

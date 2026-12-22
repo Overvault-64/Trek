@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS unsent_messages (
   key TEXT PRIMARY KEY, text TEXT NOT NULL, images TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS done_once (key TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS awaited_threads (thread_id TEXT PRIMARY KEY, told TEXT);";
+CREATE TABLE IF NOT EXISTS awaited_threads (thread_id TEXT PRIMARY KEY, told TEXT);
+CREATE TABLE IF NOT EXISTS left_cut_off (thread_id TEXT PRIMARY KEY);";
 
 /// A message in progress, kept across a restart. `key` says whose: a thread's, or a new thread's
 /// in a project (the composer's own key for it).
@@ -83,6 +84,40 @@ impl Store {
                 params![thread],
             )?;
             Ok(())
+        })
+    }
+
+    /// The user leaves `thread`'s cut-off turn as it is: nothing offers it any more, and it still
+    /// didn't finish.
+    pub fn leave_cut_off(&self, thread: &str) -> Result<()> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM interrupted_turns WHERE thread_id = ?1",
+                [thread],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO left_cut_off (thread_id) VALUES (?1)",
+                [thread],
+            )?;
+            tx.commit()
+        })
+    }
+
+    /// `thread` has gone on since, or the turn cut off is gone.
+    pub fn cut_off_over(&self, thread: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM left_cut_off WHERE thread_id = ?1", [thread])?;
+            Ok(())
+        })
+    }
+
+    /// The threads whose last turn was cut off and left so.
+    pub fn left_cut_off(&self) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT thread_id FROM left_cut_off ORDER BY rowid")?;
+            let rows = st.query_map([], |r| r.get(0))?;
+            rows.collect()
         })
     }
 
@@ -266,6 +301,18 @@ mod tests {
         assert_eq!((a.thread.as_str(), a.at, a.tries), ("a", 30, 1));
         s.drop_interrupted("a").unwrap();
         assert_eq!(s.interrupted_turns().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_turn_left_cut_off_is_offered_no_more_and_known_until_its_over() {
+        let s = Store::in_memory().unwrap();
+        s.note_interrupted("a", false, None, 10).unwrap();
+        s.leave_cut_off("a").unwrap();
+        s.leave_cut_off("a").unwrap();
+        assert!(s.interrupted_turns().unwrap().is_empty());
+        assert_eq!(s.left_cut_off().unwrap(), ["a"]);
+        s.cut_off_over("a").unwrap();
+        assert!(s.left_cut_off().unwrap().is_empty());
     }
 
     #[test]

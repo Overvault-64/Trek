@@ -192,7 +192,8 @@ nonisolated enum WakeNote {
             let first = body.dropFirst("Thread ".count)
             let how = first.contains(") failed: ") ? "failed"
                 : first.contains(") is waiting for the user's approval") ? "needs your approval"
-                : first.contains(") was cut off when Trek closed") ? "was interrupted"
+                : first.contains(") was interrupted before it finished") ? "was interrupted"
+                : first.contains(") can't be followed any more") ? "can't be followed any more"
                 : first.contains(") is paused at its usage limit") ? "paused at its usage limit"
                 : first.contains(") carries on after its usage limit") ? "carries on" : "finished"
             return n <= 1 ? "Thread “\(title(first, fallback: "a thread"))” \(how)" : "\(n) threads and sub-agents reported back"

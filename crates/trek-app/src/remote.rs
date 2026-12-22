@@ -2508,10 +2508,13 @@ impl Workspace {
             cut_short: self.remote_cut_short(t),
             // Stopped, and nothing since: told from a turn that finished (`Item::Notice`
             // "Interrupted" is what a stopped turn ends with).
+            // One left as a quit cut it off reads so to a Trek that doesn't know `cut_left`.
             interrupted: t.run_state != RunState::Working
-                && live.is_some_and(|l| {
-                    matches!(l.items.last(), Some(Item::Notice { text }) if text == "Interrupted")
-                }),
+                && (self.left_cut_off(&t.id)
+                    || live.is_some_and(|l| {
+                        matches!(l.items.last(), Some(Item::Notice { text }) if text == "Interrupted")
+                    })),
+            cut_left: t.run_state != RunState::Working && self.left_cut_off(&t.id),
             // The bars over the Mac's composer (`bars.rs`).
             checks: self.remote_checks(t),
             compact_offer: self.remote_compact_offer(t),

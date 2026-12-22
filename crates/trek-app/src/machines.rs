@@ -649,6 +649,9 @@ pub(crate) struct AgentCalls {
     pub from_machines: HashMap<String, crate::workspace::MachineStart>,
     /// Machines whose threads came since Trek started here (`machine_agents_back`).
     pub heard_from: std::collections::HashSet<String>,
+    /// Machine threads whose news is of while Trek was closed here: it's told with the user's next
+    /// message to the agent, unless threads go on by themselves at launch.
+    pub away: std::collections::HashSet<String>,
     /// Machine threads sent a message whose machine dropped the connection before it answered:
     /// whether it went is known once the machine is back (`machine_sends_settled`).
     pub unsure: std::collections::HashSet<String>,
@@ -686,6 +689,13 @@ impl Machines {
     pub(crate) fn name_of(&self, id: &str) -> Option<&str> {
         let (host, _) = split_id(id).filter(|_| is_remote(id))?;
         self.get(host).map(|m| m.entry.name.as_str())
+    }
+
+    /// Whether an agent here started machine thread `id`, as `machines.json` keeps it.
+    pub(crate) fn started_here(&self, id: &str) -> bool {
+        split_id(id)
+            .and_then(|(host, tid)| Some(self.get(host)?.entry.started.contains_key(tid)))
+            .unwrap_or(false)
     }
 
     /// Machine thread `id`'s row as last sent, also while its machine can't be reached.
@@ -2093,7 +2103,7 @@ impl Workspace {
             (before.get_or_insert_with(Vec::new)).extend(handed.into_iter().map(|t| (t, None)));
         }
         if snapshot {
-            self.machine_agents_back(host);
+            self.machine_agents_back(host, cx);
         }
         if let Some(before) = before {
             self.machine_rows_moved(host, before, cx);
