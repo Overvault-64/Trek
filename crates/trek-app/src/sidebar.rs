@@ -2507,7 +2507,7 @@ impl Sidebar {
         let labels: Vec<Option<String>> = rows.iter().map(|r| ws.usage_row_label(r)).collect();
         // The card keeps to the window, with every account's windows to show.
         let many = rows.iter().any(|r| r.account.is_some());
-        let bar = |pct: f32, pace: Option<f32>, cx: &App| {
+        let bar = |id: String, pct: f32, pace: Option<f32>, cx: &App| {
             let color = if pct >= 90. {
                 palette::red(cx)
             } else if pct >= 70. {
@@ -2528,7 +2528,8 @@ impl Sidebar {
                         .w(relative((pct / 100.).clamp(0.0, 1.0))),
                 )
                 .when_some(pace, |el, pace| {
-                    el.relative().child(crate::limit_bar::pace_mark(pace, cx))
+                    el.relative()
+                        .child(crate::limit_bar::pace_mark(id, pace, cx))
                 })
         };
         let muted = |text: String| {
@@ -2570,7 +2571,7 @@ impl Sidebar {
                     None => format!("usage-row-{}", agent.key()),
                 };
                 v_flex()
-                    .id(SharedString::from(row_id))
+                    .id(SharedString::from(row_id.clone()))
                     .test_support()
                     .gap(px(if many { 6. } else { 10. }))
                     .child(crate::limit_bar::provider_header(&agent, label, u.plan.clone(), cx))
@@ -2591,7 +2592,7 @@ impl Sidebar {
                                 .gap(px(8.))
                                 .text_size(to_rems(text::META))
                                 .child(div().flex_none().w(px(78.)).truncate().child(l.label.clone()))
-                                .child(div().flex_1().min_w_0().child(bar(l.percent, pace, cx)))
+                                .child(div().flex_1().min_w_0().child(bar(format!("pace-{row_id}-{}", l.label), l.percent, pace, cx)))
                                 .child(
                                     div()
                                         .flex_none()
@@ -2611,7 +2612,7 @@ impl Sidebar {
                                     .child(div().flex_1().child(l.label.clone()))
                                     .child(div().text_color(theme.muted_foreground).child(format!("{:.0}% left", (100. - l.percent).clamp(0., 100.)))),
                             )
-                            .child(bar(l.percent, pace, cx))
+                            .child(bar(format!("pace-{row_id}-{}", l.label), l.percent, pace, cx))
                             .when(!resets.is_empty(), |el| el.child(muted(format!("Resets {resets}"))))
                             .into_any_element()
                     }))

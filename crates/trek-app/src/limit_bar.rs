@@ -69,11 +69,12 @@ pub fn pace_mark_colors(cx: &App) -> (Hsla, Hsla) {
 
 /// Where an even pace would have a limit's window by now (`trek_agents::limits::pace`), as a
 /// share of its bar: a fill past it is running ahead. For a bar positioned `relative`. A wider
-/// place than the line to hover, with a tip.
-pub fn pace_mark(pace: f32, cx: &App) -> impl IntoElement {
+/// place than the line to hover, with a tip. `id` is the bar's own (its row and window), as bars
+/// under one parent would otherwise share one tip.
+pub fn pace_mark(id: impl Into<SharedString>, pace: f32, cx: &App) -> impl IntoElement {
     let (line, halo) = pace_mark_colors(cx);
     div()
-        .id("pace-mark")
+        .id(id.into())
         .test_support()
         .absolute()
         .top(px(-3.))

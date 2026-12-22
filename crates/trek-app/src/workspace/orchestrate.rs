@@ -1343,7 +1343,7 @@ impl Workspace {
             .clone()
             .or_else(|| crate::composer::default_model(&models).map(|m| m.id.clone()));
         id.map(|m| crate::composer::model_name(&models, &m))
-        .unwrap_or_else(|| t.agent.display_name())
+            .unwrap_or_else(|| t.agent.display_name())
     }
 
     /// `child`'s answer as it stands: how it ended, else its last message so far.
