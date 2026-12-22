@@ -534,6 +534,9 @@ pub struct LiveThread {
     /// For a thread on another machine: what its cards, turns and messages need beside their
     /// items, as that machine says it.
     pub machine: crate::machines::parts::Parts,
+    /// For a thread on another machine: the outputs asked of it because their rows came with only
+    /// the end, by call id.
+    pub machine_outputs: HashMap<String, crate::machines::truth::Output>,
     /// For a thread on another machine: how often its transcript was rewritten there (a rewind,
     /// an edit) since it was opened here. Its item ids are positions, so what a view keeps by id
     /// (a long message opened, a confirmation waiting) is let go of when this moves.

@@ -800,7 +800,7 @@ final class AppModel {
              .gitDiff(let re, _), .gitBranches(let re, _), .commands(let re, _, _), .settings(let re, _),
              .searchResults(let re, _), .attachment(let re, _), .backgroundOutput(let re, _), .icon(let re, _),
              .noteAsset(let re, _), .noteImage(let re, _), .noteFileChunk(let re, _), .media(let re, _), .contextCard(let re, _),
-             .turnPreview(let re, _), .uploadProgress(let re, _), .sideChat(let re, _), .subAgent(let re, _),
+             .turnPreview(let re, _), .toolOutput(let re, _), .uploadProgress(let re, _), .sideChat(let re, _), .subAgent(let re, _),
              .switchPreview(let re, _), .rules(let re, _), .ruleTest(let re, _), .bots(let re, _), .botCheck(let re, _),
              .connections(let re, _), .connectionCatalog(let re, _), .phoneSignIn(let re, _):
             link.reply(re, message)
@@ -869,7 +869,7 @@ final class AppModel {
              .attachment(let tid, _, _, _, _), .backgroundOutput(let tid, _), .stopBackground(let tid, _),
              .cardAction(let tid, _, _), .media(let tid, _, _, _, _, _), .contextCard(let tid), .turnPreview(let tid, _, _),
              .sendConsult(let tid, _, _, _, _, _), .sideChat(let tid, _, _), .subAgent(let tid, _),
-             .subAgentAction(let tid, _, _, _):
+             .subAgentAction(let tid, _, _, _), .toolOutput(let tid, _), .turnDiff(let tid, _, _):
             return t(tid)
         case .setPrefs(let tid, _, _, _, _, _), .holdSwitch(let tid, _, _), .switchPreview(let tid), .alwaysAllow(let tid, _, _):
             return t(tid)
@@ -936,6 +936,8 @@ final class AppModel {
             return .media(threadId: b(tid), path: path, maxPx: px, offset: offset, length: length, long: long)
         case .contextCard(let tid): return .contextCard(threadId: b(tid))
         case .turnPreview(let tid, let iid, let a): return .turnPreview(threadId: b(tid), itemId: iid, action: a)
+        case .toolOutput(let tid, let call): return .toolOutput(threadId: b(tid), callId: call)
+        case .turnDiff(let tid, let iid, let path): return .turnDiff(threadId: b(tid), itemId: iid, path: path)
         case .sendConsult(let tid, let text, let mode, let images, let consult, let files):
             return .sendConsult(threadId: b(tid), text: text, mode: mode, images: images, consult: consult, files: files)
         case .turnAction(let tid, let iid, let a, let mo, let rf):

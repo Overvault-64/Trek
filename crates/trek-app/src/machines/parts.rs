@@ -33,6 +33,9 @@ pub struct Parts {
     pub watched: HashMap<String, tr::WatchedVideo>,
     /// Lines each edit added and removed, by call id.
     pub lines: HashMap<String, (u32, u32)>,
+    /// Calls whose row came with only the end of their output, by call id: how long the whole is
+    /// (`None`: likely cut, by a machine that doesn't say).
+    pub cut: HashMap<String, Option<u64>>,
 }
 
 /// A file of a message: here, or still on the machine.
