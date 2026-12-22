@@ -12,7 +12,8 @@
 mod common;
 
 use common::{Trek, open, run};
-use gpui_kit::{SvgRenderer, TestAppContext};
+use gpui_kit::{SvgRenderer, TestAppContext, px, size};
+use serde_json::{Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -300,6 +301,252 @@ fn threads_with_anything_in_them_draw() {
         }
     }
     println!("{n} threads drawn");
+}
+
+/// A value of a chart, at the edges of what one may be more often than not.
+fn number(o: &mut Odd) -> Value {
+    const EDGES: &[f64] = &[
+        0.,
+        -0.,
+        1.,
+        -1.,
+        0.1,
+        100.,
+        1e-300,
+        5e-324,
+        1e15,
+        -1e15,
+        999_999_999_999_999.,
+        1e16,
+        f64::MAX,
+        0.30000000000000004,
+    ];
+    match o.below(4) {
+        0 => json!(EDGES[o.below(EDGES.len())]),
+        1 => json!(-(o.below(1000) as f64)),
+        2 => json!(o.below(100_000) as f64 / 7.),
+        _ => json!(o.below(200)),
+    }
+}
+
+/// A chart, diagram or mockup of every kind, as an agent might write it: the right fields most of
+/// the time, with odd words, odd numbers and none, one or very many of each.
+fn chart(o: &mut Odd) -> Value {
+    fn words(o: &mut Odd) -> Value {
+        match o.below(8) {
+            0 => json!(o.marks(&[])),
+            1 => json!(""),
+            2 => json!("wide ".repeat(1 + o.below(60))),
+            3 => Value::Null,
+            _ => json!(["Mac", "Linux", "日本", "a b c", "v1.2.3", "12%"][o.below(6)]),
+        }
+    }
+    fn many(o: &mut Odd, mut one: impl FnMut(&mut Odd, usize) -> Value) -> Value {
+        let n = [0, 1, 1, 2, 2, 3, 4, 7, 12, 40, 130][o.below(11)];
+        (0..n).map(|i| one(o, i)).collect()
+    }
+    fn tone(o: &mut Odd) -> Value {
+        let tones = [
+            "neutral", "accent", "positive", "warning", "negative", "info", "loud",
+        ];
+        match o.below(3) {
+            0 => json!(tones[o.below(7)]),
+            _ => Value::Null,
+        }
+    }
+    fn node(o: &mut Odd, deep: usize) -> Value {
+        const KINDS: &[&str] = &[
+            "row", "column", "card", "list", "nav", "tabs", "frame", "text", "button", "badge",
+            "metric", "input", "toggle", "avatar", "image", "progress", "divider",
+        ];
+        // Leaves only, once it is deep enough.
+        let kind = KINDS[if deep > 9 {
+            7 + o.below(10)
+        } else {
+            o.below(17)
+        }];
+        let value = match o.below(3) {
+            0 => json!(
+                [
+                    "on", "off", "wide", "square", "tall", "64%", "-5", "1e999", "NaN"
+                ][o.below(9)]
+            ),
+            1 => words(o),
+            _ => Value::Null,
+        };
+        let device = match kind {
+            "frame" => json!(["phone", "browser", "window", "tablet", "watch"][o.below(5)]),
+            _ => Value::Null,
+        };
+        let n = if deep > 9 { 0 } else { o.below(4) };
+        let children: Vec<Value> = (0..n).map(|_| node(o, deep + 1)).collect();
+        json!({ "kind": kind, "text": words(o), "value": value, "tone": tone(o), "device": device, "children": children })
+    }
+    let kinds = [
+        "bar", "line", "donut", "stats", "table", "heatmap", "treemap", "timeline", "flow",
+        "layers", "mockup",
+    ];
+    let kind = kinds[o.below(kinds.len())];
+    let mut it = match kind {
+        "bar" => {
+            json!({ "bars": many(o, |o, _| json!({ "label": words(o), "value": number(o), "tone": tone(o) })) })
+        }
+        "donut" => {
+            json!({ "parts": many(o, |o, _| json!({ "label": words(o), "value": number(o) })) })
+        }
+        "treemap" => {
+            json!({ "items": many(o, |o, _| json!({ "label": words(o), "weight": number(o) })) })
+        }
+        "line" => {
+            let labels = many(o, |o, _| words(o));
+            let n = labels.as_array().unwrap().len();
+            let series = many(o, |o, _| {
+                let n = if o.below(6) == 0 { o.below(9) } else { n };
+                let values: Vec<Value> = (0..n)
+                    .map(|_| match o.below(5) {
+                        0 => Value::Null,
+                        _ => number(o),
+                    })
+                    .collect();
+                json!({ "label": words(o), "values": values })
+            });
+            json!({ "x_labels": labels, "series": series, "area": o.below(2) == 0 })
+        }
+        "stats" => {
+            let tiles = many(o, |o, _| {
+                let trend = many(o, |o, _| number(o));
+                json!({ "label": words(o), "value": words(o), "delta": words(o), "trend": trend })
+            });
+            json!({ "tiles": tiles })
+        }
+        "table" => {
+            let columns = many(o, |o, _| words(o));
+            let n = columns.as_array().unwrap().len();
+            let rows = many(o, |o, _| {
+                let n = if o.below(6) == 0 { o.below(9) } else { n };
+                (0..n)
+                    .map(|_| if o.below(2) == 0 { words(o) } else { number(o) })
+                    .collect()
+            });
+            json!({ "columns": columns, "rows": rows })
+        }
+        "heatmap" => {
+            let (across, down) = (many(o, |o, _| words(o)), many(o, |o, _| words(o)));
+            let n = across.as_array().unwrap().len();
+            let values: Vec<Vec<Value>> = (0..down.as_array().unwrap().len())
+                .map(|_| (0..n).map(|_| number(o)).collect())
+                .collect();
+            json!({ "x_labels": across, "y_labels": down, "values": values })
+        }
+        "timeline" => {
+            let ticks = ["Mon", "Tue", "Wed", "Thu"];
+            let named = o.below(2) == 0;
+            let mut at = |o: &mut Odd| {
+                if named {
+                    json!(ticks[o.below(4)])
+                } else {
+                    number(o)
+                }
+            };
+            let events = many(o, |o, _| {
+                let end = if o.below(3) == 0 { Value::Null } else { at(o) };
+                json!({ "label": words(o), "start": at(o), "end": end, "lane": words(o) })
+            });
+            json!({ "events": events, "ticks": if named { json!(ticks) } else { Value::Null } })
+        }
+        "flow" => {
+            let nodes = many(
+                o,
+                |o, i| json!({ "id": format!("n{i}"), "label": words(o), "detail": words(o), "group": words(o) }),
+            );
+            let n = nodes.as_array().unwrap().len() + 1;
+            // To itself, back again, twice, and to one that isn't there.
+            let edges = many(
+                o,
+                |o, _| json!({ "from": format!("n{}", o.below(n)), "to": format!("n{}", o.below(n)), "label": words(o) }),
+            );
+            json!({ "nodes": nodes, "edges": edges })
+        }
+        "layers" => {
+            json!({ "layers": many(o, |o, _| json!({ "label": words(o), "detail": words(o), "items": many(o, |o, _| words(o)) })) })
+        }
+        _ => json!({ "nodes": (0..1 + o.below(4)).map(|_| node(o, 1)).collect::<Vec<_>>() }),
+    };
+    let all = it.as_object_mut().unwrap();
+    for (name, value) in [
+        ("version", json!(1)),
+        ("type", json!(kind)),
+        ("title", words(o)),
+        ("summary", words(o)),
+        ("unit", words(o)),
+        ("x_label", words(o)),
+        ("y_label", words(o)),
+    ] {
+        if o.below(12) > 0 {
+            all.insert(name.into(), value);
+        }
+    }
+    it
+}
+
+/// Charts, diagrams and mockups in an answer, whole and as they stream in, in a narrow window and
+/// a wide one.
+#[test]
+fn a_chart_of_anything_is_drawn() {
+    let mut seeds = Seeds::new(40).peekable();
+    let mut n = 0;
+    while seeds.peek().is_some() {
+        let some: Vec<u64> = seeds.by_ref().take(20).collect();
+        n += some.len();
+        let window = std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(move || {
+                let said = Said::new("charts");
+                let at = said.clone();
+                said.watch(|| {
+                    run(async move |cx| {
+                        let trek = open(cx);
+                        for seed in some {
+                            at.start(seed);
+                            let mut o = Odd::new(seed);
+                            let width = [620., 900., 1440.][o.below(3)];
+                            cx.simulate_window_resize(trek.window, size(px(width), px(3000.)));
+                            let mut text = String::new();
+                            for _ in 0..1 + o.below(3) {
+                                let mut chart = chart(&mut o).to_string();
+                                if o.below(5) == 0 {
+                                    chart = o.bent(&chart, &[]);
+                                }
+                                text += &format!("```trek-viz\n{chart}\n```\n\n");
+                            }
+                            at.add("answer", &text);
+                            let id = trek.quiet_thread(cx);
+                            let mut a = 0;
+                            let step = 1 + text.len() / (1 + o.below(5));
+                            while a < text.len() {
+                                let to = text.ceil_char_boundary(a + step);
+                                let more = AgentEvent::TextDelta(text[a..to].into());
+                                trek.update(cx, |ws, cx| ws.apply_events(&id, vec![more], cx));
+                                trek.render(cx);
+                                a = to;
+                            }
+                            let end = vec![
+                                AgentEvent::TextDone(text),
+                                AgentEvent::TurnComplete { error: None },
+                            ];
+                            trek.update(cx, |ws, cx| ws.apply_events(&id, end, cx));
+                            trek.render(cx);
+                            trek.render(cx);
+                        }
+                    })
+                })
+            })
+            .unwrap();
+        if let Err(e) = window.join() {
+            std::panic::resume_unwind(e);
+        }
+    }
+    println!("{n} answers with charts drawn");
 }
 
 /// The parser itself, as `md` asks it: gpui-base shows a text it panics on as plain words, so the
