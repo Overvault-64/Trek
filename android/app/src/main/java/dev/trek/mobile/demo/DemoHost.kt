@@ -245,12 +245,14 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private fun ack(threadId: String?) = ServerMessage.Ack(null, threadId, null, JsonObject(emptyMap()))
 
     private fun newThread(m: ClientMessage.NewThread): ServerMessage {
+        val text = uploads.mentioning(m.text, m.files)
+        fun said(at: Long) = data.user(text, at, images = m.images.size).also { uploads.keep(it.id, m.images) }
         if (m.study != null) {
             val t = study.start("t-study-${++made}", m, System.currentTimeMillis())
             data.threads.add(0, t)
             deliver(ServerMessage.Thread(t))
-            append(t.id, data.user(m.text, t.updated_at))
-            respond(t.id, m.text)
+            append(t.id, said(t.updated_at))
+            respond(t.id, text)
             return ack(t.id)
         }
         val id = "t-new-${++made}"
@@ -267,8 +269,8 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         )
         data.threads.add(0, t)
         deliver(ServerMessage.Thread(t))
-        append(id, data.user(m.text, now))
-        respond(id, m.text)
+        append(id, said(now))
+        respond(id, text)
         return ack(id)
     }
 

@@ -225,6 +225,10 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         list.scrollBy((now - at).toFloat())
     }
 
+    // Deleted from here: back to the list, unless the reader has left already.
+    val here = remember(key) { booleanArrayOf(true) }
+    DisposableEffect(key) { onDispose { here[0] = false } }
+
     // The composer.
     val working = row?.thread?.runState == RunState.WORKING
     var text by remember(key) { mutableStateOf(model.draft(key)) }
@@ -432,6 +436,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         TopGround(
             under = under, title = null, showTitle = false, art = ArtSurface.THREAD, below = if (strip) 40.dp else 0.dp,
             leading = { GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back")) },
+            trailing = { row?.let { ThreadMenuButton(it, model.actions, onGone = { if (here[0]) onBack() }) } },
             middle = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
                     Text(

@@ -162,6 +162,9 @@ sealed interface ClientMessage {
         /** How freely it acts (`Access.wire`); null is the computer's own default. */
         val access: String? = null,
         val plan: Boolean = false,
+        val images: List<ImageUpload> = emptyList(),
+        /** Videos and files the computer already has, by upload id. */
+        val files: List<String> = emptyList(),
     ) : ClientMessage {
         override fun encode(id: String?) = obj("new_thread", id) {
             put("project_id", projectId)
@@ -173,6 +176,8 @@ sealed interface ClientMessage {
             if (access != null) put("access", access)
             if (plan) put("plan", true)
             if (study != null) put("study", study)
+            if (images.isNotEmpty()) put("images", buildJsonArray { images.forEach { add(it.json()) } })
+            if (files.isNotEmpty()) put("files", buildJsonArray { files.forEach { add(JsonPrimitive(it)) } })
         }
     }
 

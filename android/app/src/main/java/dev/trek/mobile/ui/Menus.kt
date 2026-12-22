@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -55,6 +56,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -68,6 +70,7 @@ import androidx.compose.ui.window.PopupProperties
 import dev.trek.mobile.R
 import dev.trek.mobile.ui.form.destructive
 import dev.trek.mobile.ui.form.label
+import dev.trek.mobile.ui.form.sectionName
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 import kotlin.math.max
@@ -127,13 +130,17 @@ private class FromButton(private val margin: Int) : PopupPositionProvider {
 
 /** Trek's menus: a glass card with round corners that grows out of the button that opened it. */
 @Composable
-internal fun TrekMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun TrekMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) = AnchoredMenu(open, onDismiss) { MenuCard(content = content) }
+
+/** What [TrekMenu] stands in, for a menu that brings its own cards ([NestedMenu]). */
+@Composable
+internal fun AnchoredMenu(open: Boolean, onDismiss: () -> Unit, menu: @Composable () -> Unit) {
     val shown = rememberShown(open)
     if (!open && shown.value == 0f) return
     val margin = with(LocalDensity.current) { 4.dp.roundToPx() }
     val place = remember { FromButton(margin) }
     Popup(place, onDismiss, PopupProperties(focusable = open)) {
-        MenuCard(
+        Box(
             Modifier.graphicsLayer {
                 val s = 0.4f + 0.6f * shown.value
                 scaleX = s
@@ -141,7 +148,7 @@ internal fun TrekMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable
                 alpha = shown.value.coerceIn(0f, 1f)
                 transformOrigin = place.origin
             },
-        ) { CompositionLocalProvider(LocalOpen provides open) { content() } }
+        ) { CompositionLocalProvider(LocalOpen provides open, menu) }
     }
 }
 
@@ -221,7 +228,7 @@ private const val LIFTED = 0.92f
  * the first shows behind it, stepped back. [subTop]: where in the first the row that opened it is.
  */
 @Composable
-internal fun NestedMenu(nested: Boolean, subTop: () -> Int, onBack: () -> Unit, sub: @Composable ColumnScope.() -> Unit, menu: @Composable ColumnScope.() -> Unit) {
+internal fun NestedMenu(nested: Boolean, subTop: () -> Int, onBack: () -> Unit, card: Modifier = Modifier, sub: @Composable ColumnScope.() -> Unit, menu: @Composable ColumnScope.() -> Unit) {
     val shown = rememberShown(nested)
     val top = with(LocalDensity.current) { 10.dp.roundToPx() }
     Box {
@@ -233,11 +240,11 @@ internal fun NestedMenu(nested: Boolean, subTop: () -> Int, onBack: () -> Unit, 
                 transformOrigin = TransformOrigin(0.5f, 0f)
             },
         ) {
-            MenuCard { Column(Modifier.graphicsLayer { alpha = 1f - 0.5f * shown.value.coerceIn(0f, 1f) }) { menu() } }
+            MenuCard(card) { Column(Modifier.graphicsLayer { alpha = 1f - 0.5f * shown.value.coerceIn(0f, 1f) }) { menu() } }
             if (nested) Box(Modifier.matchParentSize().clip(MenuShape).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Back", onClick = onBack))
         }
         if (nested || shown.value > 0f) MenuCard(
-            Modifier.layoutAt { subTop() - top }.graphicsLayer {
+            card.layoutAt { subTop() - top }.graphicsLayer {
                 val v = shown.value.coerceIn(0f, 1f)
                 alpha = v
                 scaleY = 0.6f + 0.4f * shown.value
@@ -304,6 +311,36 @@ private fun Line(modifier: Modifier, onClick: () -> Unit, content: @Composable a
 @Composable
 private fun Glyph(icon: Int, start: androidx.compose.ui.unit.Dp) = Box(Modifier.padding(start = start).width(24.dp), contentAlignment = Alignment.Center) {
     Symbol(icon, 17f, Trek.colors.label, Modifier.wrapContentSize(unbounded = true))
+}
+
+/** The top of a menu: what it's about, with a mark of its own, its words on as many lines as they need. */
+@Composable
+internal fun MenuTitle(title: String, subtitle: String?, onClick: (() -> Unit)?, mark: @Composable () -> Unit) {
+    val c = Trek.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 42.dp).then(if (onClick != null) Modifier.clickable(enabled = LocalOpen.current, role = Role.Button, onClick = onClick) else Modifier)
+            .semantics(mergeDescendants = true) {}.padding(start = 27.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp),
+    ) {
+        Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { mark() }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = TrekType.body, color = c.label)
+            if (subtitle != null) Text(subtitle, style = TrekType.footnote, color = c.sectionName)
+        }
+    }
+}
+
+/** A menu's everyday few, side by side: a symbol over its words. */
+@Composable
+internal fun MenuGroup(vararg items: Triple<String, Int, () -> Unit>) = Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+    for ((words, icon, run) in items) Column(
+        Modifier.weight(1f).heightIn(min = 57.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = LocalOpen.current, role = Role.Button, onClick = run)
+            .semantics(mergeDescendants = true) {}.padding(horizontal = 2.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+    ) {
+        Box(Modifier.height(24.dp), contentAlignment = Alignment.Center) { Symbol(icon, 17f, Trek.colors.label) }
+        Text(words, style = TrekType.inter(12f, FontWeight.Medium), color = Trek.colors.label, textAlign = TextAlign.Center)
+    }
 }
 
 /** Between a menu's groups. */

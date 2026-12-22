@@ -129,8 +129,10 @@ data class UiState(
     val unlisted: Map<String, HostThread> = emptyMap(),
 )
 
-/** A thread asked for: null until the computer answers, then its key or why not. */
-data class Starting(val id: Long, val result: Result<String>? = null)
+/** A thread asked for, in the words typed: null until the computer answers, then its key or why not. */
+data class Starting(val id: Long, val typed: String, val result: Result<String>? = null) {
+    val pending: Boolean get() = result == null
+}
 
 /**
  * Every paired computer, each with a connection of its own, and their threads merged in one list.
@@ -366,6 +368,12 @@ class AppModel(
     /** Sends each of `files` that isn't on `key`'s computer yet, one after another. Their upload ids, in order. */
     private suspend fun upload(key: String, files: List<PickedFile>, change: suspend (String, (PickedFile) -> PickedFile) -> Unit): List<String> {
         val (hostId, _) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return uploadTo(hostId, files, change)
+    }
+
+    /** As [upload], to a computer. */
+    private suspend fun uploadTo(hostId: String, files: List<PickedFile>, change: suspend (String, (PickedFile) -> PickedFile) -> Unit): List<String> {
+        if (files.isEmpty()) return emptyList()
         val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
         val ids = mutableListOf<String>()
         for (file in files) {
@@ -603,38 +611,61 @@ class AppModel(
     }
 
     /**
-     * Starts a thread in the app's own scope: once the computer has it, the new-thread draft goes,
-     * even if its screen went meanwhile (so it can't be started twice). How it goes is in [starting], under the id this gives back.
+     * Starts a thread in the app's own scope, with what the new-thread sheet holds besides its
+     * words ([attachments] of [NEW_THREAD_DRAFT]): videos and files go up first. Once the computer
+     * has it, what was typed and attached goes, even if the sheet went meanwhile (so it can't be
+     * started twice). How it goes is in [starting], under the id this gives back.
      */
     fun startThread(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
+        hostId: String, projectId: String, agent: String, model: String?, typed: String, worktree: Boolean, study: StudyKind? = null,
         effort: String? = null, access: Access? = null, plan: Boolean = false,
     ): Long {
         val id = java.util.UUID.randomUUID().mostSignificantBits
-        _starting.value = Starting(id)
+        val held = attachments(NEW_THREAD_DRAFT)
+        val photos = held.photos.toList()
+        val files = held.files.toList()
+        val words = typed.ifEmpty { Uploads.caption(photos.size, files.count { it.video }, files.count { !it.video }) }
+        if (files.isNotEmpty()) held.uploading = true
+        _starting.value = Starting(id, typed)
         scope.launch {
-            val result = newThread(hostId, projectId, agent, model, text, worktree, study, effort, access, plan)
-            withContext(Dispatchers.Main) {
-                result.onSuccess { keepDraft(NEW_THREAD_DRAFT, "") }
-                    .onFailure { notice(it.message ?: "Couldn't start the thread.") }
-                _starting.update { if (it?.id == id) it.copy(result = result) else it }
+            var result = Result.failure<String>(RequestFailed("Couldn't start the thread."))
+            try {
+                result = try {
+                    val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
+                    val ids = uploadTo(hostId, files) { file, f -> withContext(Dispatchers.Main) { held.change(file, f) } }
+                    newThread(hostId, ClientMessage.NewThread(projectId, agent, model, words, worktree, study?.key, effort, access?.wire, plan, images, ids))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // A file that didn't go, or no memory for a photo: said, and the sheet is the user's again.
+                    Result.failure(e)
+                }
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                    held.uploading = false
+                    result.onSuccess {
+                        if (draft(NEW_THREAD_DRAFT).trim() == typed) {
+                            keepDraft(NEW_THREAD_DRAFT, "")
+                            _draftResets.tryEmit(NEW_THREAD_DRAFT)
+                        }
+                        held.sent(photos, files)
+                    }.onFailure { e ->
+                        // It didn't take the message: a file it names may be gone from it, so they go again.
+                        if ((e as? RequestFailed)?.code == "bad_request") files.forEach { f -> held.change(f.id) { it.copy(sent = null) } }
+                        notice(e.message ?: "Couldn't start the thread.")
+                    }
+                    _starting.update { if (it?.id == id) it.copy(result = result) else it }
+                }
             }
         }
         return id
     }
 
-    /**
-     * Starts a thread on a computer. `projectId` "" is no project; `model` null is the agent's
-     * default. The new thread's key, or the computer's words.
-     */
-    suspend fun newThread(
-        hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
-        effort: String? = null, access: Access? = null, plan: Boolean = false,
-    ): Result<String> {
+    /** Asks a computer to start a thread: its key, or the computer's words. */
+    private suspend fun newThread(hostId: String, ask: ClientMessage.NewThread): Result<String> {
         val conn = connections[hostId] ?: return Result.failure(RequestFailed("That computer isn't paired any more."))
         return try {
-            val reply = conn.request(ClientMessage.NewThread(projectId, agent, model, text, worktree, study?.key, effort, access?.wire, plan), timeoutMs = 180_000)
-            val id = (reply as? ServerMessage.Ack)?.threadId
+            val id = (conn.request(ask, timeoutMs = 180_000) as? ServerMessage.Ack)?.threadId
                 ?: return Result.failure(RequestFailed("The computer started it but didn't say where. Look for it in the list."))
             Result.success("$hostId:$id")
         } catch (e: RequestFailed) {
