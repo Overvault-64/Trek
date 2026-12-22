@@ -1,5 +1,6 @@
 package dev.trek.mobile.phone
 
+import dev.trek.mobile.proto.ModelOption
 import dev.trek.mobile.model.Prefs
 import dev.trek.mobile.proto.AgentOption
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +50,9 @@ class PhoneModels(prefs: Prefs, box: SealedBox, http: OkHttpClient, scope: Corou
      */
     fun available(): List<AgentOption> =
         listOfNotNull(accounts.agent()) + PhoneCatalog.providers.filter { keys.has(it.id) }.mapNotNull(::agent) + servers.all().mapNotNull(::agent)
+
+    /** What a server listed just now, kept: the model menu changes. */
+    fun listed(s: CustomServer, models: List<ModelOption>) { lists.store(models, s.keyName); changed() }
 
     fun provider(agent: String): PhoneProvider? {
         if (agent == PhoneAgents.CHATGPT) {

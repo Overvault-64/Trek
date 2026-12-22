@@ -23,6 +23,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.trek.mobile.ui.phone.ChatGPTPage
+import dev.trek.mobile.ui.phone.ServerPage
+import dev.trek.mobile.ui.phone.ProviderPage
+import dev.trek.mobile.ui.phone.ProvidersPage
+import dev.trek.mobile.ui.phone.PhoneModelsPage
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.ui.integrations.AccountPage
@@ -86,6 +91,12 @@ object Places {
     const val RULES = "rules"
     /** Send feedback. */
     const val FEEDBACK = "feedback"
+    /** This phone's own models: what's set up, the providers, one of them, a server (none: adding one), the ChatGPT plan. */
+    const val PHONE_MODELS = "phone-models"
+    const val PROVIDERS = "providers"
+    const val PROVIDER = "provider"
+    const val SERVER = "server"
+    const val CHATGPT = "chatgpt"
 }
 
 /** Draws a [Screen.Place]. A name nobody draws yet shows its bare screen, so nothing crashes. */
@@ -113,6 +124,11 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
         Places.HAND_HOLDING -> HandHoldingPage(model, nav, host.orEmpty())
         Places.RULES -> RulesPage(model, nav, host.orEmpty())
         Places.FEEDBACK -> FeedbackPage(model, nav)
+        Places.PHONE_MODELS -> PhoneModelsPage(model, nav)
+        Places.PROVIDERS -> ProvidersPage(model, nav)
+        Places.PROVIDER -> ProviderPage(model, nav, place.arg(0).orEmpty())
+        Places.SERVER -> ServerPage(model, nav, place.arg(0))
+        Places.CHATGPT -> ChatGPTPage(model, nav)
         else -> PushedScreen(place.route, onBack = nav::pop) {}
     }
 }

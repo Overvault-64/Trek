@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.LaunchedEffect
+import dev.trek.mobile.phone.PhoneHost
 import dev.trek.mobile.model.ArtStyle
 import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.ui.theme.Trek
@@ -133,7 +134,8 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         }
     }
     // Back from Settings goes to Threads, then leaves the app, as Android's tabbed apps do.
-    val welcome = ui.loaded && ui.hosts.isEmpty()
+    // Nothing to show yet: no computer, no demo, and nothing set up on the phone itself.
+    val welcome = ui.loaded && ui.computers.isEmpty() && ui.threads.isEmpty() && ui.agents[PhoneHost.HOST_ID].isNullOrEmpty()
     BackHandler(enabled = stack.size == 1 && tab != Tab.Threads && !welcome && pages.getValue(tab).stack.isEmpty()) { tab = Tab.Threads }
 
     @Composable
@@ -142,7 +144,8 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         is Screen.Note -> NoteScreen(model, screen.hostId, screen.noteId, onBack = ::popScreen)
         is Screen.Place -> PlaceBody(model, screen, nav)
         Screen.Home -> if (welcome) {
-            WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads })
+            WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads },
+                onPhone = if (model.phone == null) null else { { pushScreen(place(Places.PHONE_MODELS)) } })
         } else {
             val waiting = remember(ui.threads) { ThreadSections.of(ui.threads).needsYou }
             val needsYou = waiting.size
@@ -191,7 +194,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             model, onBack = ::popScreen, onStarted = { if (stack.last() == screen) go(stack.dropLast(1) + Screen.Thread(it)) },
             startStudy = StudyKind.of(screen.kind), startOn = screen.hostId,
         )
-        Screen.NewThread -> NewThreadScreen(model, onBack = ::popScreen, onStarted = { if (stack.last() == Screen.NewThread) go(stack.dropLast(1) + Screen.Thread(it)) })
+        Screen.NewThread -> NewThreadScreen(model, onBack = ::popScreen, onSetUp = { pushScreen(place(Places.PHONE_MODELS)) }, onStarted = { if (stack.last() == Screen.NewThread) go(stack.dropLast(1) + Screen.Thread(it)) })
     }
 
     val still = reduceMotion()
@@ -222,6 +225,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
     }
     ShownToasts(model)
     }
+    SharingSheet(model)
     PairingDialogs(model, ui.pairing, onPaired = { home(); tab = Tab.Threads })
 }
 

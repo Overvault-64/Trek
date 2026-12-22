@@ -19,6 +19,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import dev.trek.mobile.ui.phone.ChatGPTPlanRow
+import dev.trek.mobile.phone.PhoneAgents
 import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.ComposerRules
 import dev.trek.mobile.proto.RunState
@@ -314,11 +316,15 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 val agents = ui.agents[row?.hostId].orEmpty()
                 val canConsult = host?.features?.contains("consult") == true
                 if (canConsult) ConsultLine(agents, consult) { consult = consult.copy(with = emptyList()) }
+                model.phone?.takeIf { host?.isPhone == true && row?.thread?.agent?.key == PhoneAgents.CHATGPT }?.let { p ->
+                    val plan by p.accounts.state.collectAsStateWithLifecycle()
+                    ChatGPTPlanRow(plan.limited, Modifier.padding(horizontal = 6.dp), compact = true)
+                }
                 row?.let { r ->
                     ThreadChips(
                         r.thread, agents, fullAccessAllowed = r.hostId in ui.fullAccess, canConsult = canConsult,
                         consult = consult, onConsult = { consult = it },
-                        onPrefs = { model.setPrefs(key, it) }, onNotice = model::notice,
+                        onPrefs = { model.setPrefs(key, it) }, onNotice = model::notice, onPhone = host?.isPhone == true,
                     )
                 }
                 Composer(
@@ -329,7 +335,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                     mode = mode ?: "steer",
                     onMode = { picked = it },
                     busy = busy || row == null,
-                    onSend = {
+                    onSend = { row?.let { r -> model.beforeSharing(r.hostId, r.thread.agent) {
                         val words = text.trim()
                         text = ""
                         model.keepDraft(key, "")
@@ -347,7 +353,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                 busy = false
                             }
                         }
-                    },
+                    } } },
                     onStop = {
                         busy = true
                         scope.launch {
