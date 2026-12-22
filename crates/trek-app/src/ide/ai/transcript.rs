@@ -1833,9 +1833,14 @@ impl Render for AiTranscript {
                     muse,
                     open,
                 } => {
-                    let long = text.lines().count() > 8 || text.len() > 600;
+                    let long = text.len() > 600 || text.lines().nth(8).is_some();
                     let group = SharedString::from(format!("ai-user-{n}"));
                     let copy = text.clone();
+                    // Folded, only what shows is laid out, however long the rest is.
+                    let shown = match long && !open {
+                        true => crate::thread_view::first_part(&text).to_string(),
+                        false => text,
+                    };
                     let (k_restore, k_edit, k_more) = (key.clone(), key.clone(), key.clone());
                     let action = |id: &'static str, icon: Icon, label: &'static str| {
                         h_flex()
@@ -1877,7 +1882,7 @@ impl Render for AiTranscript {
                         )
                         // Cut by height, as the thread view cuts a long message (a line clamp left the
                         // paragraphs past its lines on show, unwrapped).
-                        .child(div().text_size(ui).line_height(relative(1.45)).text_color(theme.foreground).when(long && !open, |el| el.max_h(user_line * 8.).overflow_hidden()).child(text))
+                        .child(div().text_size(ui).line_height(relative(1.45)).text_color(theme.foreground).when(long && !open, |el| el.max_h(user_line * 8.).overflow_hidden()).child(shown))
                         .when(long, |el| {
                             el.child(
                                 div()
@@ -1885,7 +1890,7 @@ impl Render for AiTranscript {
                                     .text_size(px(text::META))
                                     .text_color(muted)
                                     .cursor_pointer()
-                                    .child(if open { "Show less" } else { "Show more" })
+                                    .child(if open { "Show less" } else { "Show all" })
                                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&k_more, cx))),
                             )
                         })

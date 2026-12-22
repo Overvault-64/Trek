@@ -616,22 +616,31 @@ pub enum TextSelectionEvent {
 
 struct CopyItem {
     document_order: u64,
+    // Trek: its text goes straight on in the item after it (`SelectableText::continues`).
+    continues: bool,
     callback: Option<CopyCallback>,
     fallback: String,
 }
 
 fn resolve_copy_items(mut items: Vec<CopyItem>, cx: &mut App) -> String {
     items.sort_by_key(|item| item.document_order);
-    items
-        .into_iter()
-        .map(|item| {
-            item.callback
-                .map(|callback| callback(cx))
-                .unwrap_or(item.fallback)
-        })
-        .filter(|text| !text.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut copied = String::new();
+    let mut continues = true;
+    for item in items {
+        let text = item
+            .callback
+            .map(|callback| callback(cx))
+            .unwrap_or(item.fallback);
+        if text.trim().is_empty() {
+            continue;
+        }
+        if !continues {
+            copied.push('\n');
+        }
+        copied.push_str(&text);
+        continues = item.continues;
+    }
+    copied
 }
 
 fn dispatch_clear_handlers(handlers: Vec<ClearHandler>, cx: &mut App) {
@@ -645,6 +654,7 @@ struct SelectableTextState {
     projected_copy_text: Option<String>,
     runs: Vec<TextSelectionRun>,
     local_selection: bool,
+    continues: bool,
     snapshot: Option<TextSelectionSnapshot>,
     on_focus: Option<FocusCallback>,
     clear: Option<ClearHandler>,
@@ -661,6 +671,7 @@ impl SelectableTextState {
             projected_copy_text: None,
             runs: Vec::new(),
             local_selection: false,
+            continues: false,
             snapshot: None,
             on_focus: None,
             clear: None,
@@ -769,6 +780,7 @@ impl SelectableTextState {
     fn copy_item(&self, document_order: u64) -> Option<CopyItem> {
         (self.snapshot.is_some() || self.local_selection).then(|| CopyItem {
             document_order,
+            continues: self.continues,
             callback: self.copy.clone(),
             fallback: self
                 .projected_copy_text
@@ -808,6 +820,12 @@ impl TextSelectionHandle {
     pub fn set_fallback_copy_text(&self, text: impl Into<String>, cx: &mut App) {
         self.0
             .update(cx, |state, _| state.set_fallback_copy_text(text));
+    }
+
+    /// Trek: whether this participant's text goes straight on in the one after it, so a copy of
+    /// both has no line break between them.
+    pub(crate) fn set_continues(&self, continues: bool, cx: &mut App) {
+        self.0.update(cx, |state, _| state.continues = continues);
     }
 
     /// Marks participant-local selection, such as select-all, as active.

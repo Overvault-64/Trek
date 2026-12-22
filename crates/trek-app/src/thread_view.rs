@@ -33,8 +33,10 @@ use trek_core::orchestrate as orch;
 use trek_core::store::{Item, ToolStatus};
 
 mod permission_cards;
+mod said;
 use permission_cards::{AlwaysAllow, CardKeys, key_cap};
 pub use permission_cards::{CardKey, CardReach, CardRead, CardShown, KEY_GUARD};
+pub(crate) use said::first_part;
 
 /// How long a message a search result led to stays tinted (it holds, then fades).
 const FLASH: std::time::Duration = std::time::Duration::from_millis(2200);
@@ -46,10 +48,13 @@ const FLASH: std::time::Duration = std::time::Duration::from_millis(2200);
 /// thoughts are dropped at the end of a turn.
 #[derive(Clone)]
 enum Row {
+    /// A message of the user's, or one part of a long one that's open (`said`).
     User {
         ix: usize,
         key: SharedString,
         open: bool,
+        part: usize,
+        last: bool,
     },
     /// End of a response: copy the whole answer, when it finished, how long it took.
     TurnEnd {
@@ -258,7 +263,11 @@ enum Raw {
 /// parts when it's one of a long answer's.
 fn flashes(rows: &[Row], at: usize, ix: usize) -> bool {
     at == ix
-        || matches!((rows.get(at), rows.get(ix)), (Some(Row::Assistant { ix: a, .. }), Some(Row::Assistant { ix: b, .. })) if a == b)
+        || matches!(
+            (rows.get(at), rows.get(ix)),
+            (Some(Row::Assistant { ix: a, .. }), Some(Row::Assistant { ix: b, .. }))
+                | (Some(Row::User { ix: a, .. }), Some(Row::User { ix: b, .. })) if a == b
+        )
 }
 
 /// A link reference definition: `[label]: destination`, not a footnote's.
@@ -306,9 +315,15 @@ fn html_block_end(line: &str) -> Option<&'static str> {
     (!lower[from..].contains(end)).then_some(end)
 }
 
-/// `rows` (one per answer) with each long answer drawn as its parts, one row each, and
-/// `item_row` (rows by item, as built) following them: an item maps to its first part.
-fn split_long_answers(rows: Vec<Row>, item_row: Vec<usize>, items: &[Item]) -> Rows {
+/// `rows` (one per message) with each long answer drawn as its parts, one row each, and
+/// `item_row` (rows by item, as built) following them: an item maps to its first part. An open
+/// message of the user's is drawn in as many as `message_rows` says, by its item and key.
+fn split_long_messages(
+    rows: Vec<Row>,
+    item_row: Vec<usize>,
+    items: &[Item],
+    message_rows: impl Fn(usize, &str) -> usize,
+) -> Rows {
     let mut out = Vec::with_capacity(rows.len());
     // Where each row as built went: rows after a split answer move down by its extra parts.
     let mut moved = Vec::with_capacity(rows.len() + 1);
@@ -326,6 +341,24 @@ fn split_long_answers(rows: Vec<Row>, item_row: Vec<usize>, items: &[Item]) -> R
                 out.extend((0..parts).map(|part| Row::Assistant {
                     ix: *ix,
                     key: key.clone(),
+                    part,
+                    last: part + 1 == parts,
+                }));
+            }
+            (
+                Row::User {
+                    ix,
+                    key,
+                    open: true,
+                    ..
+                },
+                _,
+            ) => {
+                let parts = message_rows(*ix, key);
+                out.extend((0..parts).map(|part| Row::User {
+                    ix: *ix,
+                    key: key.clone(),
+                    open: true,
                     part,
                     last: part + 1 == parts,
                 }));
@@ -355,7 +388,7 @@ pub fn part_of<'a>(text: &'a str, cuts: &[usize], n: usize) -> Option<&'a str> {
 /// A message's line height, in its font's sizes.
 const MESSAGE_LINE: f32 = 1.5;
 
-/// The lines of a long message of the user's on show until "Show more".
+/// The lines of a long message of the user's on show until "Show all".
 const CLAMPED_LINES: f32 = 10.;
 
 /// The key of part `n` of item `key`'s document: the item's own for the first, so an answer that
@@ -518,10 +551,15 @@ pub struct ThreadView {
     /// the transcript: a taller card shrinks the transcript, so that measure would chase itself.
     room: std::rc::Rc<std::cell::Cell<Pixels>>,
     expanded_gen: u64,
+    /// What the thread's long messages say, by item id (`said`).
+    said: std::cell::RefCell<HashMap<String, Rc<said::Said>>>,
     /// The last `Workspace::reveal` request handled.
     revealed: u64,
     /// The row a reveal scrolled to, tinted for a moment: (row, request).
     flash: Option<(usize, u64)>,
+    /// Where in a long message the match a search led to is, until that's drawn and scrolled to:
+    /// (row, byte of its text).
+    found: Option<(usize, usize)>,
     /// Clears `flash` once its fade is over (a row scrolled back into view would replay it).
     _flash_timer: Option<Task<()>>,
     /// (transcript, UI) font sizes the rows were measured at; a change remeasures every row.
@@ -882,8 +920,10 @@ impl ThreadView {
             card_tail: Default::default(),
             room: Default::default(),
             expanded_gen: 0,
+            said: Default::default(),
             revealed: 0,
             flash: None,
+            found: None,
             heard_turn: None,
             study_trail: None,
             _flash_timer: None,
@@ -916,6 +956,8 @@ impl ThreadView {
     /// Park the thread leaving the screen: its parsed documents, expansion, measured rows and
     /// scroll position go into `stashed` (the few most recent), so cycling back doesn't rebuild.
     fn park(&mut self, cx: &mut Context<Self>) {
+        self.said.borrow_mut().clear();
+        self.found = None;
         let Some(old) = self.current.clone() else {
             return;
         };
@@ -1176,9 +1218,11 @@ impl ThreadView {
         // A thread on another machine was rewritten there (a rewind, an edit) since this last
         // looked: its item ids are positions, so the ones kept here may name other items now.
         // Nothing stays open on their strength, and no confirmation waits to act on one.
+        let mut folded = false;
         if replaced != self.replaced {
             self.replaced = replaced;
             if !switched {
+                folded = self.expanded.iter().next().is_some();
                 self.confirm = None;
                 self.expanded.clear();
                 self.expanded_gen += 1;
@@ -1318,6 +1362,8 @@ impl ThreadView {
             // more where rows went: what's left at the end may have regrouped).
             if new_count > 0 {
                 let from = new_count.saturating_sub(if new_count < old { 6 } else { 2 });
+                // What was open anywhere folded: a message's parts went from the middle.
+                let from = if folded { 0 } else { from };
                 let _ = s.remeasure_items(from..new_count, cx);
             }
             if follow {
@@ -1621,12 +1667,18 @@ impl ThreadView {
             .filter(|ix| matches!(live.items.get(*ix), Some(Item::User { .. })))
             .and_then(|ix| live.item_ids().get(ix).cloned());
         self.revealed = r.seq;
-        if let Some(key) = open {
-            if self.expanded.insert(key) {
-                self.expanded_gen += 1;
+        self.found = None;
+        if let Some((ix, key)) = item.zip(open) {
+            if !self.expanded.contains(&key) {
+                self.open_message(ix, &key, true, cx);
             }
+            self.found = r
+                .hit
+                .as_ref()
+                .and_then(|hit| self.found_at(ix, &key, hit, cx));
         }
-        let Some(row) = item.and_then(|ix| self.rows(cx).row_of(ix)) else {
+        let found = self.found.map(|(row, _)| row);
+        let Some(row) = found.or_else(|| self.rows(cx).row_of(item?)) else {
             return;
         };
         self.flash = Some((row, r.seq));
@@ -1636,6 +1688,7 @@ impl ThreadView {
             let _ = this.update(cx, |this, cx| {
                 if this.flash.is_some_and(|(_, s)| s == seq) {
                     this.flash = None;
+                    this.found = None;
                     cx.notify();
                 }
             });
@@ -1786,6 +1839,8 @@ impl ThreadView {
                             ix,
                             key: key.clone().into(),
                             open: self.expanded.contains(key),
+                            part: 0,
+                            last: true,
                         },
                         Item::Tool { id, .. } if trek_core::lineage::of_row(id).is_some() => {
                             Row::Lineage { ix }
@@ -1826,7 +1881,9 @@ impl ThreadView {
                 }
             })
             .collect();
-        split_long_answers(rows, item_row, &live.items)
+        split_long_messages(rows, item_row, &live.items, |ix, key| {
+            self.message_rows(ix, key, cx)
+        })
     }
 
     /// Everything the agent said between the user's message before `ix` and `ix`.
@@ -2170,6 +2227,19 @@ impl ThreadView {
                 (_, Item::Reasoning { .. }) | (Row::ToolGroup { .. }, _) => Item::Reasoning {
                     text: String::new(),
                 },
+                // A message of the user's reads its words where they are, and draws a part.
+                (
+                    Row::User { .. },
+                    Item::User {
+                        images, at, aside, ..
+                    },
+                ) => Item::User {
+                    text: String::new(),
+                    images: images.clone(),
+                    at: *at,
+                    resume: None,
+                    aside: *aside,
+                },
                 (_, i) => i.clone(),
             })
         else {
@@ -2180,10 +2250,10 @@ impl ThreadView {
         let tint = theme.foreground.opacity(0.07);
         let animate = at.animate;
         let width = at.column;
-        // The parts of a long answer flash together, one band down them: it reaches past a part's
-        // edge only where the answer starts or ends.
+        // The parts of a long message flash together, one band down them: it reaches past a part's
+        // edge only where the message starts or ends.
         let (reaches_up, reaches_down) = match &row {
-            Row::Assistant { part, last, .. } => (*part == 0, *last),
+            Row::Assistant { part, last, .. } | Row::User { part, last, .. } => (*part == 0, *last),
             _ => (true, true),
         };
         let column = |el: Div| {
@@ -2430,33 +2500,30 @@ impl ThreadView {
         };
         match (row, item) {
             (
-                Row::User { ix, key, open },
+                Row::User {
+                    ix,
+                    key,
+                    open,
+                    part,
+                    last,
+                },
                 Item::User {
-                    text: full,
                     images,
                     at: sent,
                     aside,
                     ..
                 },
             ) => {
-                // Muse's message is only its words, said to be Muse's: nothing in it is read as
-                // what the composer adds to the user's.
-                let muse = trek_core::bots::muse_control::said_by_muse(&full);
-                let own = muse.is_none();
-                // A message sent with consultants shows as written, with who it consults under it.
-                let (said, consult) = match &muse {
-                    Some(said) => (said.as_str(), None),
-                    None => orch::split_consult(&full),
+                let full = match live.and_then(|l| l.items.get(ix)) {
+                    Some(Item::User { text, .. }) => text.as_str(),
+                    _ => "",
                 };
-                let (said, restated) = match own {
-                    true => trek_core::restate::split_restate(said),
-                    false => (said, false),
+                let Some(message) = view.upgrade().map(|v| v.read(cx).said(ix, &key, cx)) else {
+                    return div().into_any_element();
                 };
-                // What the editor's AI side bar added to it (its context chips, Ask mode) stays off.
-                let said = match own {
-                    true => crate::ide::ai::context::split(said).said,
-                    false => said,
-                };
+                let said = message.words(full);
+                let own = message.muse.is_none();
+                let (consult, restated) = (message.consult.as_ref(), message.restated);
                 let consulting = consult.map(|c| {
                     let ws = at.workspace.read(cx);
                     let name = |k: &orch::Consultant| {
@@ -2513,7 +2580,7 @@ impl ThreadView {
                 let sent_there = at.sent_there(ix, if own { said } else { "" }, cx);
                 let (videos, (words, sent_files)) = match own && sent_there.is_none() {
                     true => (
-                        trek_core::media::mentioned_videos(said, at.cwd.as_deref()),
+                        message.videos.clone(),
                         trek_core::media::split_attached(said, std::path::Path::exists),
                     ),
                     false => (vec![], (said, vec![])),
@@ -2526,14 +2593,6 @@ impl ThreadView {
                     .into_iter()
                     .filter(|f| !videos.contains(f))
                     .collect();
-                // Line ends as Windows writes them (a paste on a PC, a thread that runs on one)
-                // are one break each: GPUI splits lines at `\n` alone, so a `\r` left in would be
-                // shaped as part of its line.
-                let text = if words.contains('\r') {
-                    SharedString::from(words.replace("\r\n", "\n").replace('\r', "\n"))
-                } else {
-                    SharedString::from(words.to_string())
-                };
                 // A Trek theme may set the user's words as a line, flush with the answers, after
                 // a mark of its own, rather than in a bubble.
                 let look = crate::themes::look(cx);
@@ -2541,22 +2600,79 @@ impl ThreadView {
                 let user_mark = look.user_mark.clone();
                 // A study session's first message shows what the learner asked for and what came
                 // with it, not the instructions Trek wrote the tutor.
-                let intro = own.then(|| trek_core::study::intro(said)).flatten();
+                let intro = (own && !message.plain)
+                    .then(|| trek_core::study::intro(said))
+                    .flatten();
                 // What a question card sent reads as the card's answer, typeset (its options
                 // carry the tutor's maths).
-                let card_sent = (own && intro.is_none())
-                    .then(|| trek_core::study::submission(&words))
+                let card_sent = (own && !message.plain && intro.is_none())
+                    .then(|| trek_core::study::submission(&said::one_break_each(words)))
                     .flatten();
                 let long = intro.is_none()
                     && card_sent.is_none()
-                    && (text.len() > 700 || text.lines().count() > 10);
-                let has_text = !text.trim().is_empty() || intro.is_some();
+                    && (words.len() > 700 || words.lines().nth(10).is_some());
+                let has_text = !words.trim().is_empty() || intro.is_some();
+                // Folded, only its first lines are laid out; open and very long, only the parts
+                // in view, each in a row of its own.
+                let whole = part == 0 && last;
+                let (text, goes_on) = match (long, open, whole) {
+                    (true, false, _) => (said::one_break_each(said::first_part(words)), false),
+                    (_, _, true) => (said::one_break_each(words), false),
+                    _ => said::message_part(words, message.cuts(full), part),
+                };
+                // The ids of a part's own elements; the first's are the message's.
+                let nth = |id: &'static str| match part {
+                    0 => ElementId::from((id, ix)),
+                    _ => ElementId::NamedInteger(
+                        format!("{id}-part").into(),
+                        ((ix as u64) << 20) | part as u64,
+                    ),
+                };
                 // Selectable as the answers are, in one selection with them.
-                let user_text =
-                    gpui_kit::base::SelectableText::new(("user-text-run", ix), text.clone())
-                        .selection_color(cx.theme().selection);
-                // Copy takes the message as sent, files and all.
-                let copy_text = SharedString::from(said.to_string());
+                let user_text = gpui_kit::base::SelectableText::new(nth("user-text-run"), text)
+                    .continues(goes_on)
+                    .selection_color(cx.theme().selection);
+                let found = view.upgrade().and_then(|v| v.read(cx).found);
+                let user_text = match found.filter(|(row, _)| *row == row_ix) {
+                    Some((row, at)) => {
+                        let view = view.clone();
+                        user_text.on_placed(at, move |down, cx| {
+                            cx.defer(move |cx| {
+                                _ = view.update(cx, |this, cx| this.show_found(row, down, cx));
+                            });
+                        })
+                    }
+                    None => user_text,
+                };
+                let fold = |id: &'static str| {
+                    let (view, key) = (view.clone(), key.clone());
+                    let label = if open { "Show less" } else { "Show all" };
+                    div()
+                        .id((id, ix))
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .test_support()
+                        .text_size(to_rems(text::META))
+                        .text_color(theme.muted_foreground)
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(theme.foreground))
+                        .child(label)
+                        .on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| this.toggle_message(ix, &key, cx));
+                        })
+                };
+                // The message as it was sent, read when it's copied or edited: a long one isn't
+                // copied for every frame that draws its buttons.
+                let as_sent = {
+                    let (ws, thread, item) = (at.workspace.clone(), at.thread.clone(), key.clone());
+                    move |cx: &App| {
+                        let items = &ws.read(cx).live.get(&thread)?.items;
+                        match items.get(items.position(&item)?)? {
+                            Item::User { text, .. } => Some(text.clone()),
+                            _ => None,
+                        }
+                    }
+                };
                 let rewinding = asking
                     .as_ref()
                     .is_some_and(|(a, ask)| *a == *key && *ask == Ask::Rewind);
@@ -2568,15 +2684,12 @@ impl ThreadView {
                     key.to_string(),
                 );
                 let edit = {
-                    let (ws, thread, scope, item, text) = (
+                    let (ws, thread, scope, item, as_sent) = (
                         ws.clone(),
                         thread.clone(),
                         scope.clone(),
                         item.clone(),
-                        match muse.is_some() {
-                            true => trek_core::bots::muse_control::to_compose(&full).into(),
-                            false => full.clone(),
-                        },
+                        as_sent.clone(),
                     );
                     let images: Vec<std::path::PathBuf> =
                         images.iter().map(std::path::PathBuf::from).collect();
@@ -2594,13 +2707,13 @@ impl ThreadView {
                     )
                     .disabled(busy)
                     .on_click(move |_, window, cx| {
-                        let (thread, scope, item, text, mut images) = (
-                            thread.clone(),
-                            scope.clone(),
-                            item.clone(),
-                            text.clone(),
-                            images.clone(),
-                        );
+                        let Some(sent) = as_sent(cx) else {
+                            return;
+                        };
+                        // Muse's own goes back as words for the user to send.
+                        let text = trek_core::bots::muse_control::to_compose(&sent);
+                        let (thread, scope, item, mut images) =
+                            (thread.clone(), scope.clone(), item.clone(), images.clone());
                         // On another machine, its pictures come along from their copies here.
                         if let Some((there, pictures)) = &there {
                             let missing;
@@ -2673,17 +2786,24 @@ impl ThreadView {
                                     .icon(Icon::new(IconName::Copy).text_color(muted))
                                     .tooltip("Copy message")
                                     .on_click(move |_, window, cx| {
+                                        // All of it, files and all, however much is on show.
+                                        let Some(sent) = as_sent(cx) else {
+                                            return;
+                                        };
                                         cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy_text.to_string(),
+                                            said::copied(&sent),
                                         ));
                                         crate::toast::push(window, "Copied", cx);
                                     }),
                             ),
                     );
+                // What stands over the words is on the first part's row, what stands under them
+                // on the last's.
+                let first = part == 0;
                 column(
                     div().w_full().child(
                         v_flex()
-                            .id(("user-msg", ix))
+                            .id(nth("user-msg"))
                             // A screen reader reads each message as a group named for who sent it.
                             .role(Role::Group)
                             .aria_label(if own { "You" } else { "Muse" })
@@ -2697,20 +2817,20 @@ impl ThreadView {
                                     el.items_end()
                                 }
                             })
-                            .pt_4()
+                            .when(first, |el| el.pt_4())
                             .gap(px(4.))
-                            .when(!own, |el| {
+                            .when(first && !own, |el| {
                                 el.child(crate::bots::from_muse(at.workspace.read(cx), ix, cx))
                             })
                             .map(|el| match &sent_there {
-                                Some(s) => el.when(!s.message.pictures.is_empty(), |el| {
+                                Some(s) => el.when(first && !s.message.pictures.is_empty(), |el| {
                                     el.child(crate::there::Pictures {
                                         there: s.there.clone(),
                                         ix,
                                         pictures: s.message.pictures.clone(),
                                     })
                                 }),
-                                None => el.when(!images.is_empty(), |el| {
+                                None => el.when(first && !images.is_empty(), |el| {
                                     // A click previews them here, from that one.
                                     let all: Vec<std::path::PathBuf> =
                                         images.iter().map(std::path::PathBuf::from).collect();
@@ -2732,18 +2852,30 @@ impl ThreadView {
                                     v_flex()
                                         .map(|el| {
                                             if line {
-                                                el.max_w_full().py(px(2.))
+                                                el.max_w_full()
+                                                    .when(first, |el| el.pt(px(2.)))
+                                                    .when(last, |el| el.pb(px(2.)))
                                             } else {
+                                                let corner = px(fluent::surface(radius::CARD));
                                                 el.max_w(relative(0.78))
+                                                    // Its parts are one bubble: as wide as each
+                                                    // other, whatever their lines are.
+                                                    .when(!whole, |el| el.w_full())
                                                     .px(px(16.))
-                                                    .py(px(10.))
-                                                    .rounded(px(fluent::surface(radius::CARD)))
+                                                    .when(first, |el| {
+                                                        el.pt(px(10.)).rounded_t(corner)
+                                                    })
+                                                    .when(last, |el| {
+                                                        el.pb(px(10.)).rounded_b(corner)
+                                                    })
                                                     .bg(theme.secondary)
                                             }
                                         })
                                         .gap_1()
                                         .when(fluent::WINDOWS && !line, |el| {
-                                            el.border_1()
+                                            el.border_x_1()
+                                                .when(first, |el| el.border_t_1())
+                                                .when(last, |el| el.border_b_1())
                                                 .border_color(fluent::stroke(theme.border, cx))
                                         })
                                         .text_size(text_size)
@@ -2752,6 +2884,8 @@ impl ThreadView {
                                         .when_some(crate::themes::conversation_font(cx), |el, f| {
                                             el.font_family(f)
                                         })
+                                        // Far from its end, a very long one folds from its top too.
+                                        .when(first && !last, |el| el.child(fold("user-less")))
                                         .map(|el| match (&intro, &card_sent) {
                                             (Some(intro), _) => {
                                                 el.child(crate::study::intro_bubble(intro, cx))
@@ -2771,12 +2905,13 @@ impl ThreadView {
                                                                 .flex_none()
                                                                 .text_color(palette::accent(cx))
                                                                 .font_weight(FontWeight::SEMIBOLD)
+                                                                .when(!first, |el| el.invisible())
                                                                 .child(mark),
                                                         )
                                                     })
                                                     .child(
                                                         div()
-                                                            .id(("user-text", ix))
+                                                            .id(nth("user-text"))
                                                             .test_support()
                                                             .flex_1()
                                                             .min_w_0()
@@ -2793,26 +2928,10 @@ impl ThreadView {
                                                     ),
                                             ),
                                         })
-                                        .when(long, |el| {
-                                            el.child(
-                                                div()
-                                                    .id(("user-more", ix))
-                                                    .test_support()
-                                                    .text_size(to_rems(text::META))
-                                                    .text_color(theme.muted_foreground)
-                                                    .cursor_pointer()
-                                                    .hover(|s| s.text_color(theme.foreground))
-                                                    .child(if open {
-                                                        "Show less"
-                                                    } else {
-                                                        "Show more"
-                                                    })
-                                                    .on_click(toggle(key.clone())),
-                                            )
-                                        }),
+                                        .when(long && last, |el| el.child(fold("user-more"))),
                                 )
                             })
-                            .when(!sent_files.is_empty(), |el| {
+                            .when(last && !sent_files.is_empty(), |el| {
                                 el.child(
                                     h_flex()
                                         .max_w(relative(0.78))
@@ -2830,11 +2949,13 @@ impl ThreadView {
                                         )),
                                 )
                             })
-                            .when(!videos.is_empty(), |el| {
+                            .when(last && !videos.is_empty(), |el| {
                                 el.child(crate::video::AttachedVideos { paths: videos, ix })
                             })
-                            .when_some(sent_there, |el, sent| el.children(sent.element(ix, cx)))
-                            .when_some(consulting, |el, (agents, line)| {
+                            .when_some(sent_there.filter(|_| last), |el, sent| {
+                                el.children(sent.element(ix, cx))
+                            })
+                            .when_some(consulting.filter(|_| last), |el, (agents, line)| {
                                 el.child(
                                     h_flex()
                                         .id(("consulting", ix))
@@ -2853,7 +2974,7 @@ impl ThreadView {
                                         .child(div().min_w_0().truncate().child(line)),
                                 )
                             })
-                            .when(restated, |el| {
+                            .when(last && restated, |el| {
                                 el.child(
                                     h_flex()
                                         .id(("restating", ix))
@@ -2868,7 +2989,7 @@ impl ThreadView {
                                         .child("Asked to restate it first"),
                                 )
                             })
-                            .child(meta),
+                            .when(last, |el| el.child(meta)),
                     ),
                 )
                 .into_any_element()
@@ -6583,7 +6704,7 @@ impl ThreadView {
 mod tests {
     use super::{
         PART_MIN, Row, SPLIT_FROM, Slot, answer_parts, handoff_name, layout, notice_fix, part_of,
-        row_of, split_long_answers,
+        row_of, split_long_messages,
     };
 
     /// Codex's notice that its Windows sandbox needs setting up carries the way to do it: run
@@ -6932,12 +7053,14 @@ mod tests {
                         ix: *ix,
                         key: key("u"),
                         open: false,
+                        part: 0,
+                        last: true,
                     },
                     _ => unreachable!(),
                 }
             })
             .collect();
-        let rows = split_long_answers(rows, item_row, &items);
+        let rows = split_long_messages(rows, item_row, &items, |_, _| 1);
         let parts = answer_parts(&long).len() + 1;
         assert!(parts > 1);
         assert_eq!(rows.split, [(1, parts)]);

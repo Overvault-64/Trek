@@ -835,14 +835,20 @@ impl Inline {
         let mut y = origin.y;
         for line in &lines {
             let layout = &line.unwrapped_layout;
-            let mut row_start = 0;
+            // Trek: where each row starts is looked for from where the last one did:
+            // `x_for_index` goes through the line from its start, for each row again, which took
+            // 200 ms a frame in one paragraph of 300,000 characters.
+            let mut glyphs = layout.runs.iter().flat_map(|run| &run.glyphs).peekable();
+            let mut row_left = px(0.);
             let row_ends = line
                 .wrap_boundaries
                 .iter()
                 .map(|boundary| layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
                 .chain([line.len()]);
             for row_end in row_ends {
-                let mut width = layout.x_for_index(row_end) - layout.x_for_index(row_start);
+                while glyphs.next_if(|glyph| glyph.index < row_end).is_some() {}
+                let row_right = glyphs.peek().map_or(layout.width, |glyph| glyph.position.x);
+                let mut width = row_right - row_left;
                 row_ix += 1;
                 if row_ix < row_count {
                     width += line_height.half();
@@ -853,7 +859,7 @@ impl Inline {
                     line_bounds.push(bounds);
                 }
                 y += line_height;
-                row_start = row_end;
+                row_left = row_right;
             }
         }
         line_bounds

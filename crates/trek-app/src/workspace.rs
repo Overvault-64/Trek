@@ -1824,6 +1824,8 @@ fn typed_answers(
 pub struct Reveal {
     pub thread: String,
     pub item: ItemRef,
+    /// The search that found it, for where in a long message the match is.
+    pub hit: Option<SearchHit>,
     /// The view asked to, by what it's bound to; `None`: the main window's.
     pub scope: Option<Scope>,
     /// Increases with every request, so the view can tell a new one from one it has handled.
@@ -4472,23 +4474,38 @@ impl Workspace {
 
     /// Open a thread scrolled to one of its messages (a search result).
     pub fn open_thread_at(&mut self, id: &str, item: ItemRef, cx: &mut Context<Self>) {
-        self.ask_reveal(id, item, None);
+        self.ask_reveal(id, item, None, None);
         self.navigate(Route::Thread(id.to_string()), cx);
+    }
+
+    /// Open the thread a search found, at the match when one of its messages has it.
+    pub fn open_hit(&mut self, hit: &SearchHit, cx: &mut Context<Self>) {
+        if let Some(item) = ItemRef::of_hit(hit) {
+            self.ask_reveal(&hit.thread_id, item, Some(hit.clone()), None);
+        }
+        self.navigate(Route::Thread(hit.thread_id.clone()), cx);
     }
 
     /// Scroll the transcript `scope` shows, wherever it is, to an item of its thread.
     pub fn reveal_in(&mut self, scope: &Scope, item: ItemRef, cx: &mut Context<Self>) {
         if let Some(id) = self.thread_id_in(scope).map(str::to_string) {
-            self.ask_reveal(&id, item, Some(scope.clone()));
+            self.ask_reveal(&id, item, None, Some(scope.clone()));
             cx.notify();
         }
     }
 
-    fn ask_reveal(&mut self, id: &str, item: ItemRef, scope: Option<Scope>) {
+    fn ask_reveal(
+        &mut self,
+        id: &str,
+        item: ItemRef,
+        hit: Option<SearchHit>,
+        scope: Option<Scope>,
+    ) {
         let seq = self.reveal.as_ref().map_or(1, |r| r.seq + 1);
         self.reveal = Some(Reveal {
             thread: id.to_string(),
             item,
+            hit,
             scope,
             seq,
         });

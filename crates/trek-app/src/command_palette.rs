@@ -37,7 +37,7 @@ const TITLE_LEAD: usize = 32;
 #[derive(Debug, Clone, PartialEq)]
 enum Action {
     OpenThread(String),
-    OpenMessage(String, ItemRef),
+    OpenMessage(SearchHit),
     NewThreadIn(PathBuf),
     ProjectSettings(String),
     NewThread,
@@ -755,12 +755,12 @@ impl CommandPalette {
                 };
                 let mut e = match ItemRef::of_hit(h) {
                     // A message: the thread's title, and the excerpt under it.
-                    Some(at) => {
+                    Some(_) => {
                         let mut e = Entry::new(
                             Group::Threads,
                             Glyph::Agent(t.agent.clone()),
                             one_line(&t.title),
-                            Action::OpenMessage(t.id.clone(), at),
+                            Action::OpenMessage((*h).clone()),
                         );
                         let (snippet, ranges) = ui::lead_to_match(&h.snippet, &h.ranges, 32);
                         e.snippet = Some((snippet.into(), ranges));
@@ -1663,7 +1663,7 @@ impl CommandPalette {
         match entry.action {
             Action::OpenThread(id) if beside => ws.update(cx, |ws, cx| ws.open_beside(&id, cx)),
             Action::OpenThread(id) => ws.update(cx, |ws, cx| ws.open_thread_here(&id, cx)),
-            Action::OpenMessage(id, at) => ws.update(cx, |ws, cx| ws.open_thread_at(&id, at, cx)),
+            Action::OpenMessage(hit) => ws.update(cx, |ws, cx| ws.open_hit(&hit, cx)),
             Action::NewThreadIn(path) => ws.update(cx, |ws, cx| {
                 ws.navigate(
                     Route::Draft {

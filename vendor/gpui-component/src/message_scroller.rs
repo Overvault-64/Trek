@@ -105,6 +105,22 @@ impl MessageScrollerState {
         true
     }
 
+    /// Trek: `splice`, with a height for the rows not drawn yet to stand for until they are, so
+    /// the scrollbar reaches over all of them at once.
+    pub fn splice_with_height(
+        &mut self,
+        old_range: Range<usize>,
+        count: usize,
+        height: gpui::Pixels,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.splice(old_range, count, cx) {
+            return false;
+        }
+        let _ = self.list_state.clone().with_uniform_item_height(height);
+        true
+    }
+
     /// Append `count` rows to the end of the list.
     pub fn append(&mut self, count: usize, cx: &mut Context<Self>) -> bool {
         let item_count = self.list_state.item_count();
@@ -137,13 +153,23 @@ impl MessageScrollerState {
 
     /// Scroll to the row at `index`, if it exists.
     pub fn scroll_to_item(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        self.scroll_into_item(index, px(0.), cx)
+    }
+
+    /// Trek: scroll to `offset` below the top of the row at `index`, if it exists.
+    pub fn scroll_into_item(
+        &mut self,
+        index: usize,
+        offset: gpui::Pixels,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if index >= self.list_state.item_count() {
             return false;
         }
 
         self.list_state.scroll_to(ListOffset {
             item_ix: index,
-            offset_in_item: px(0.),
+            offset_in_item: offset,
         });
         cx.notify();
         true
