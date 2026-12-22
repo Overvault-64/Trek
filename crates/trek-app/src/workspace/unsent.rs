@@ -55,6 +55,9 @@ pub struct UnsentBook {
     typed: Option<Instant>,
     /// Another Trek has the data folder: what's kept there is its own.
     borrowed: bool,
+    /// What the last run kept couldn't be read, none of it: it's still there, so nothing is saved
+    /// over it in this run.
+    unread: bool,
     /// The values agents were given in secret this run, taken out of whatever's kept. Its own
     /// copy: as Trek quits the secrets' files go (and `known` with them) before the last save.
     secrets: Arc<Vec<(String, String)>>,
@@ -236,7 +239,8 @@ impl Workspace {
             return;
         }
         let kept = self.store.unsent_messages().unwrap_or_else(|e| {
-            tracing::warn!("read unsent messages: {e:#}");
+            tracing::warn!("read unsent messages, so none are saved in this run: {e:#}");
+            self.unsent.unread = true;
             vec![]
         });
         for m in kept {
@@ -262,8 +266,15 @@ impl Workspace {
                             .thread(id)
                             .is_some_and(|t| t.agent != p.agent || t.account != p.account)
                 };
-                if let Some(p) = switch_from(&m.text).filter(moves) {
-                    self.live.entry(id.to_string()).or_default().pending_switch = Some(p);
+                match switch_from(&m.text) {
+                    Some(p) if moves(&p) => {
+                        self.live.entry(id.to_string()).or_default().pending_switch = Some(p);
+                    }
+                    Some(_) => {}
+                    None => {
+                        tracing::warn!("the move waiting in {id} can't be read, and is left out");
+                        self.unsent.aside.push(m);
+                    }
                 }
                 continue;
             }
@@ -405,7 +416,7 @@ impl Workspace {
     /// message and what was queued behind it become one, as a turn that fails hands them back.
     /// Whether it's saved: what wasn't is tried again with the next change.
     pub fn save_unsent(&mut self) -> bool {
-        if self.unsent.borrowed {
+        if self.unsent.borrowed || self.unsent.unread {
             return false;
         }
         let secrets = self.secrets_to_scrub();

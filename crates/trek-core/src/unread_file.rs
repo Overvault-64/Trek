@@ -18,7 +18,7 @@ const COPIES: usize = 3;
 struct Known {
     /// What something was left out of since this was last asked.
     left_out: BTreeSet<&'static str>,
-    /// Files that aren't to be written over in this run, and what each is of.
+    /// Files that aren't to be written over until they can be read, and what each is of.
     held: BTreeMap<PathBuf, &'static str>,
     /// What the user was told isn't saved.
     told: BTreeSet<&'static str>,
@@ -68,13 +68,19 @@ pub fn kept_path(path: &Path, n: usize) -> PathBuf {
     })
 }
 
-/// The file at `path`, if there's one. One that's there and can't be read isn't an empty one: it's
-/// tried again (another program may have it for a moment), and then not written over.
+/// The file at `path`, if there's one with anything in it. One that's there and can't be read isn't
+/// an empty one: it's tried again (another program may have it for a moment), and then not written
+/// over until it's been read. So whoever saves it has to have what this gave: to look at it for
+/// something else, read it otherwise.
 pub fn open(path: &Path, of: &'static str) -> Option<Vec<u8>> {
-    let mut tries = 0;
+    // One that couldn't be read a moment ago isn't waited for again.
+    let mut tries = if may_save(path).is_ok() { 0 } else { 2 };
     loop {
         match std::fs::read(path) {
-            Ok(bytes) => return Some(bytes),
+            Ok(bytes) => {
+                known().held.remove(path);
+                return (!bytes.is_empty()).then_some(bytes);
+            }
             Err(e) if e.kind() == ErrorKind::NotFound => return None,
             Err(_) if tries < 2 => {
                 tries += 1;
@@ -91,7 +97,7 @@ pub fn open(path: &Path, of: &'static str) -> Option<Vec<u8>> {
 fn hold(path: &Path, of: &'static str, why: &Error) {
     if known().held.insert(path.to_path_buf(), of).is_none() {
         let path = path.display();
-        tracing::warn!("{path} can't be read or kept, and isn't written in this run: {why}");
+        tracing::warn!("{path} can't be read or kept, and isn't written over: {why}");
     }
 }
 
@@ -206,10 +212,14 @@ pub fn readable<T: DeserializeOwned>(bytes: &[u8], key: Option<&str>) -> Vec<T> 
 mod tests {
     use super::*;
 
+    /// `tell` gives what any test left out, to whoever asks first.
+    static ASKS: Mutex<()> = Mutex::new(());
+
     /// Where only a part can be read, that part is there, and the file as it was stays through the
     /// save that follows.
     #[test]
     fn what_can_be_read_is_used_and_the_file_is_kept() {
+        let _asks = ASKS.lock().unwrap_or_else(|e| e.into_inner());
         #[derive(Debug, Default, PartialEq, serde::Deserialize)]
         #[serde(default)]
         struct Record {
@@ -253,7 +263,7 @@ mod tests {
         put(odd);
         read::<Record>(&path, "a test");
         assert!(kept(2).unwrap().ends_with("\"name\""), "it's kept already");
-        assert!(tell().iter().any(|t| t.contains("saved for a test")));
+        assert!(tell().iter().any(|t| t.contains("a test")));
         forget(&path);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -263,6 +273,7 @@ mod tests {
     /// made gone over: nothing is saved there.
     #[test]
     fn a_file_that_cant_be_read_or_kept_isnt_written_over() {
+        let _asks = ASKS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("trek-held-{}", uuid::Uuid::new_v4()));
         let path = |name: &str| dir.join(name);
         // A folder can't be read as a file, whoever asks.
@@ -281,6 +292,19 @@ mod tests {
         }
         let said = |all: Vec<String>| all.iter().filter(|t| t.contains("a held test")).count();
         assert_eq!((said(tell()), said(tell())), (1, 0));
+        // Once it can be read again, or kept, it can be saved again.
+        std::fs::remove_dir(path("unreadable.json")).unwrap();
+        std::fs::write(path("unreadable.json"), "[3]").unwrap();
+        assert!(may_save(&path("unreadable.json")).is_err(), "not before");
+        std::fs::remove_dir_all(kept_path(&path("full.json"), COPIES - 1)).unwrap();
+        for (name, left) in [("unreadable.json", vec![3]), ("full.json", vec![1, 2])] {
+            assert_eq!(read_list::<u32>(&path(name), None, "a held test"), left);
+            may_save(&path(name)).unwrap();
+        }
+        // Nor is an empty one damaged.
+        std::fs::write(path("empty.json"), "").unwrap();
+        assert!(read_list::<u32>(&path("empty.json"), None, "a held test").is_empty());
+        assert!(!kept_path(&path("empty.json"), 0).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1149,3 +1149,43 @@ fn the_owner_is_told_in_one_line_and_answers_in_one_place() {
         });
     });
 }
+
+/// While the bots' files can't be read there are the bots Trek's own list has, and no groups, and
+/// none can be made. That costs nothing: once the files can be read again, everything is there, and
+/// nothing waits for the owner as if something else had changed it.
+#[test]
+fn files_that_cant_be_read_for_one_run_cost_nothing() {
+    run(async |cx| {
+        let db = Store::in_memory().unwrap();
+        let id = set_up(cx, &db);
+        let ws = start(cx, &db);
+        let group = group::Group::new("Desk", vec![id.clone(), "nobody".into()], None).unwrap();
+        ws.update(cx, |ws, cx| {
+            ws.bots.groups = vec![group];
+            ws.select_group("", cx);
+        });
+        quit(ws, cx);
+        let all = [file("bots/bots.json"), file("bots/groups.json")];
+        for f in &all {
+            std::fs::rename(f, f.with_extension("away")).unwrap();
+            std::fs::create_dir(f).unwrap();
+        }
+        let ws = start(cx, &db);
+        ws.update(cx, |ws, cx| {
+            assert_eq!((ws.bots.bots.len(), ws.bots.groups.len()), (1, 0));
+            assert!(ws.bot_add_trek(NewTrekBot::default(), cx).is_err());
+            ws.select_group("", cx);
+        });
+        quit(ws, cx);
+        for f in &all {
+            std::fs::remove_dir(f).unwrap();
+            std::fs::rename(f.with_extension("away"), f).unwrap();
+        }
+        let ws = start(cx, &db);
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.bots.bots.len(), 1);
+            assert_eq!(ws.bots.groups.len(), 1);
+        });
+        assert!(waits(&ws, cx).is_empty());
+    });
+}

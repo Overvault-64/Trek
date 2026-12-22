@@ -655,6 +655,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("trek-groups-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let (path, kept) = (dir.join("groups.json"), dir.join("groups.unread.json"));
+        let kept_too = dir.join("groups.unread-2.json");
         let groups = vec![group(), group(), group()];
         let mut file = serde_json::to_value(File {
             groups: groups.clone(),
@@ -676,7 +677,11 @@ mod tests {
         // Nothing of it reads: no groups, and it is kept too.
         std::fs::write(&path, "{\"groups\": [").unwrap();
         assert!(load_from(&path).is_empty());
-        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{\"groups\": [");
+        assert_eq!(
+            std::fs::read_to_string(&kept_too).unwrap(),
+            "{\"groups\": ["
+        );
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), file.to_string());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

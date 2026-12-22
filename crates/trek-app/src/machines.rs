@@ -299,14 +299,13 @@ pub fn machines_file() -> PathBuf {
 /// can't be read is left out, not the rest with it, and the file as it was is kept beside this one.
 pub fn load() -> (String, Vec<MachineEntry>) {
     let bytes = unread_file::open(&machines_file(), YOURS).unwrap_or_default();
-    let text = String::from_utf8_lossy(&bytes);
-    let file: MachinesFile = match serde_json::from_str(&text) {
+    let file: MachinesFile = match serde_json::from_slice(&bytes) {
         Ok(file) => file,
-        Err(_) if text.trim().is_empty() => MachinesFile::default(),
+        Err(_) if bytes.trim_ascii().is_empty() => MachinesFile::default(),
         Err(e) => {
             tracing::warn!("machines.json: {e}; keeping the entries that read");
             unread_file::keep(&machines_file(), &bytes, YOURS);
-            let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
             MachinesFile {
                 device_id: value["device_id"].as_str().map(str::to_string),
                 machines: unread_file::readable(&bytes, Some("machines")),

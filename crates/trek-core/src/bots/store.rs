@@ -572,15 +572,31 @@ struct File {
 /// it, or the file is damaged), the others are here all the same, and the file as it was is kept
 /// beside this one, as the next save writes over it.
 pub fn load() -> Vec<Bot> {
+    load_whole().0
+}
+
+/// [`load`], and whether that's all of them.
+pub fn load_whole() -> (Vec<Bot>, bool) {
     let path = list_path();
     let Some(bytes) = unread_file::open(&path, YOURS) else {
-        return vec![];
+        return (vec![], may_save().is_ok());
     };
     let (bots, whole) = read(&bytes);
     if !whole {
         keep(&path, &bytes, YOURS);
     }
-    bots
+    (bots, whole)
+}
+
+/// The bots in the file, for someone who won't save them: whether it may be written over stays as it
+/// is (`unread_file`).
+pub fn peek() -> Vec<Bot> {
+    std::fs::read(list_path()).map_or(vec![], |bytes| read(&bytes).0)
+}
+
+/// Whether the list may be saved: an error where what's in its file would be lost.
+pub fn may_save() -> std::io::Result<()> {
+    unread_file::may_save(&list_path())
 }
 
 /// Whose files these are, for the user.
@@ -821,7 +837,9 @@ mod tests {
                 std::fs::write(&path, &bytes).unwrap();
                 load_log_from(&path);
                 let copy = std::fs::read(unread_file::kept_path(&path, 0)).ok();
-                assert_eq!(copy, (!all).then_some(bytes), "seed {seed}");
+                // One with nothing in it has nothing to keep.
+                let keeps = !all && !bytes.is_empty();
+                assert_eq!(copy, keeps.then_some(bytes), "seed {seed}");
                 kept += !all as usize;
             }
         }

@@ -44,7 +44,7 @@ pub fn remember(id: &str, gist: Option<Gist>) {
         .map_err(std::io::Error::other)
         .and_then(|json| {
             trek_core::unread_file::may_save(&path)?;
-            std::fs::write(&path, json)
+            trek_private::write(&path, json.as_bytes())
         });
     if let Err(e) = saved {
         tracing::warn!("save {}: {e}", path.display());

@@ -1408,9 +1408,13 @@ pub fn log_tail(id: &str, n: usize) -> Vec<String> {
     lines[lines.len().saturating_sub(n)..].to_vec()
 }
 
-/// Plugin `id`'s own storage, a JSON object.
-pub fn storage(id: &str) -> serde_json::Map<String, Value> {
-    crate::unread_file::read(&data_dir(id).join("storage.json"), YOURS)
+/// Plugin `id`'s own storage, a JSON object. An error where it's there and can't be read: an empty
+/// one would tell the plugin that it's new.
+pub fn storage(id: &str) -> Result<serde_json::Map<String, Value>, String> {
+    let path = data_dir(id).join("storage.json");
+    let kept = crate::unread_file::read(&path, YOURS);
+    crate::unread_file::may_save(&path).map_err(|e| e.to_string())?;
+    Ok(kept)
 }
 
 /// Keep `value` as plugin `id`'s storage; refused past `STORAGE_LIMIT`.
@@ -1427,7 +1431,7 @@ pub fn set_storage(id: &str, value: &serde_json::Map<String, Value>) -> Result<(
     let path = dir.join("storage.json");
     crate::unread_file::may_save(&path).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    trek_private::write(&path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

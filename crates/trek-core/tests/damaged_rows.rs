@@ -3,6 +3,7 @@
 
 use rusqlite::{Connection, params};
 use std::path::PathBuf;
+use trek_core::orchestrate::Outcome;
 use trek_core::store::{Item, Store, Thread, ToolStatus, Unsent};
 use trek_core::types::{AgentId, Effort, HandHolding, ThreadSource, TokenUsage};
 
@@ -279,11 +280,13 @@ fn a_damaged_report_isnt_one_that_never_came() {
             "done",
         );
         let held = s.held_reports().unwrap();
-        assert_eq!(
-            held,
-            [("parent".into(), "working".into(), None)],
-            "{damage}"
-        );
+        assert_eq!(held[0], ("parent".into(), "working".into(), None));
+        let (parent, child, report) = &held[1];
+        assert_eq!((parent.as_str(), child.as_str()), ("parent", "done"));
+        let Some(Outcome::Failed(why)) = report.as_ref().map(|r| &r.outcome) else {
+            panic!("{damage}: {report:?}");
+        };
+        assert!(why.starts_with("It came back"), "{damage}: {why}");
     }
     assert_eq!(
         disk.count("SELECT COUNT(*) FROM wakes WHERE report IS NOT NULL"),

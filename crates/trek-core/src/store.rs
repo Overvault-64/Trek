@@ -405,6 +405,10 @@ pub enum ToolStatus {
 /// done part of its work, and can be run again.
 pub const STOPPED_TO_READ: &str = "Stopped before it ended: the user sent a message and wanted it read now. It may have done part of its work. Read the message, then run it again if it's still needed.";
 
+/// What a parent hears where its sub-agent's report came and can't be read.
+const REPORT_UNREAD: &str =
+    "It came back, but its report can't be read. Its thread has the answer.";
+
 /// How what the user said no to reads, as the agents Trek runs answer it: Claude Code (Trek's
 /// own deny, and the CLI's), the direct and ACP agents, and Codex.
 const DECLINED: &[&str] = &[
@@ -1388,7 +1392,7 @@ impl Store {
 
     /// Every report a parent hasn't heard yet, oldest first: `(parent, child, report)`, the
     /// report `None` for a sub-agent that hadn't finished (when Trek quit, it was cut off). One
-    /// that came and can't be read is left out: it isn't to pass for that.
+    /// that came and can't be read isn't to pass for that: it says so, without its title and model.
     pub fn held_reports(
         &self,
     ) -> Result<Vec<(String, String, Option<crate::orchestrate::Report>)>> {
@@ -1399,9 +1403,18 @@ impl Store {
             let rows = st.query_map([], |r| {
                 let report = match r.get_ref(2)? {
                     rusqlite::types::ValueRef::Null => None,
-                    _ => Some(unread::json(r, 2)?),
+                    _ => Some(unread::json(r, 2)),
                 };
-                Ok((r.get(0)?, r.get(1)?, report))
+                let (parent, child): (_, String) = (r.get(0)?, r.get(1)?);
+                let unread = |_| crate::orchestrate::Report {
+                    id: child.clone(),
+                    title: String::new(),
+                    model: String::new(),
+                    outcome: crate::orchestrate::Outcome::Failed(REPORT_UNREAD.into()),
+                    thread: None,
+                };
+                let report = report.map(|report| report.unwrap_or_else(unread));
+                Ok((parent, child, report))
             })?;
             whole(rows, "a sub-agent's report")
         })

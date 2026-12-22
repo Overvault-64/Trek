@@ -10943,7 +10943,7 @@ impl Workspace {
             self.store.remove_imported(id) // It stays, put away for good.
         };
         if let Err(e) = result {
-            // Everything of it stays, then.
+            // All that's saved of it stays, then. Its turn and its sub-agents were stopped.
             cx.emit(WorkspaceEvent::Failure {
                 message: format!("Couldn't delete: {e}"),
             });

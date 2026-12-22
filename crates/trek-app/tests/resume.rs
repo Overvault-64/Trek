@@ -1495,3 +1495,33 @@ fn what_cant_be_read_makes_room_for_what_comes_next() {
         }
     });
 }
+
+/// Where none of what the last run kept can be read, nothing is saved over it, for as long as this
+/// run goes on.
+#[test]
+fn unsent_messages_that_cant_be_read_at_all_arent_saved_over() {
+    run(async |cx| {
+        let run_ = Run::new("unsent-unread");
+        let store = run_.store();
+        let kept = trek_core::store::Unsent {
+            key: "draft:/p".into(),
+            text: "badger".into(),
+            images: vec![],
+        };
+        store.save_unsent_messages([&kept]).unwrap();
+        drop(store);
+        let disk = rusqlite::Connection::open(&run_.db).unwrap();
+        let rename = |from: &str, to: &str| {
+            let sql = format!("ALTER TABLE unsent_messages RENAME COLUMN {from} TO {to}");
+            disk.execute_batch(&sql).unwrap();
+        };
+        rename("images", "pictures");
+        let trek = run_.launch(cx, |_| {});
+        rename("pictures", "images");
+        trek.type_text(cx, "otter");
+        cx.run_until_parked();
+        assert!(!trek.update(cx, |ws, _| ws.save_unsent()));
+        let left = trek.read(cx, |ws, _| ws.store.unsent_messages().unwrap());
+        assert_eq!(left, [kept]);
+    });
+}

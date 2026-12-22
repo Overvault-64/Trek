@@ -96,12 +96,21 @@ fn ensure(ws: &Entity<Workspace>, cx: &mut App) {
                         );
                         return PluginRun::default();
                     }
+                    let storage = match trek_core::plugins::storage(&plugin) {
+                        Ok(storage) => Value::Object(storage),
+                        Err(e) => {
+                            return PluginRun {
+                                error: Some(format!("its storage: {e}")),
+                                ..Default::default()
+                            };
+                        }
+                    };
                     let call = PluginCall {
                         source,
                         handler: job.handler,
                         arg: job.arg,
                         state: call_state,
-                        storage: Value::Object(trek_core::plugins::storage(&plugin)),
+                        storage,
                         data,
                     };
                     let run = trek_script::plugin::run_plugin(&call, PluginLimits::default());

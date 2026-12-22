@@ -1576,6 +1576,7 @@ mod tests {
     #[test]
     fn a_damaged_record_is_kept_through_the_next_save() {
         let dir = temp();
+        std::fs::create_dir_all(&dir).unwrap();
         let kept = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
         let odd = r#"{"new_per_day": 7, "states": 5}"#;
         std::fs::write(store_file(&dir), odd).unwrap();
