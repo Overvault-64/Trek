@@ -41,6 +41,7 @@ pub use trek_ipc_ui as ipc;
 pub use trek_job as job;
 pub mod keys;
 pub use trek_languages as languages;
+pub mod limit_bar;
 pub use trek_line_breakdown as line_breakdown;
 pub use trek_logging as logging;
 mod long_picture;
