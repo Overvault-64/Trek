@@ -2,6 +2,7 @@ package dev.trek.mobile.shots
 
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
@@ -141,7 +142,11 @@ class ScreenShots(private val name: String, private val mode: String) {
             "bots-muse-end" to { end() },
             "bots-hire" to { onNodeWithTag("role-lead").performClick() },
             "bots-hire-end" to { onNodeWithTag("role-lead").performClick(); end() },
-            "bots-connect-code" to { onNodeWithTag("check").performClick() },
+            "bots-connect-code" to {
+                onNodeWithTag("check").performClick()
+                // The computer answers with the code in its own time.
+                waitUntil(5_000) { onAllNodesWithTag("allow-code").fetchSemanticsNodes().isNotEmpty() }
+            },
         )
 
         /** What Settings › Appearance has, for the screens that show it. */
