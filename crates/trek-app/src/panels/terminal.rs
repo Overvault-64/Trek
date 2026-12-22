@@ -2216,6 +2216,7 @@ mod tests {
             master,
             hangup,
             thread,
+            stopped: _,
         } = session;
         // What the panel keeps and what it hands the thread; dropping them is closing the tab.
         let (done_tx, done_rx) = std::sync::mpsc::channel();
