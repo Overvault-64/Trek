@@ -726,13 +726,11 @@ test('a ```json fence inside the block takes nothing after it with it', () => {
   assert.ok(performance.now() - t < 500);
 });
 
-test('the iPhone reads blocks with this same reader', () => {
+test('the phones read blocks with this same reader', () => {
   const file = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
-  assert.equal(
-    file('ios/Trek/Resources/viz-read.js'),
-    file('site/remote/js/features/viz-read.js'),
-    'copy site/remote/js/features/viz-read.js over ios/Trek/Resources/viz-read.js',
-  );
+  for (const copy of ['ios/Trek/Resources/viz-read.js', 'android/app/src/main/resources/viz-read.js']) {
+    assert.equal(file(copy), file('site/remote/js/features/viz-read.js'), `copy site/remote/js/features/viz-read.js over ${copy}`);
+  }
 });
 
 test('a tutor’s question that can’t be asked still says its words, and never its answer', () => {
