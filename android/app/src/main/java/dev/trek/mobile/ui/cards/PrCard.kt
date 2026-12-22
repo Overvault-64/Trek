@@ -57,13 +57,14 @@ import dev.trek.mobile.ui.theme.TrekType
  * (Merge), merging, merged.
  */
 @Composable
-fun PrCard(card: RemoteCard, act: ((CardAction) -> Unit)?) {
+fun PrCard(card: RemoteCard, act: CardAct?) {
     // A button pressed here: busy until the computer's next update of the card says how it went.
     var pressed by remember(card) { mutableStateOf<CardAction?>(null) }
     var confirming by remember { mutableStateOf(false) }
     fun press(a: CardAction) {
         pressed = a
-        act?.invoke(a)
+        // Refused: the button comes back (the notice says why).
+        act?.invoke(a) { refused -> if (refused != null && pressed == a) pressed = null }
     }
     CardFrame(card, prHeader(card), content = { PrMiddle(card) }, footer = {
         PrOutcome(card, act, pressed, onResolve = { press(CardAction.RESOLVE) }, onMerge = { confirming = true })
@@ -160,7 +161,7 @@ private fun CommitRow(c: CardCommit, merged: Boolean, now: Long) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PrOutcome(card: RemoteCard, act: ((CardAction) -> Unit)?, pressed: CardAction?, onResolve: () -> Unit, onMerge: () -> Unit) {
+private fun PrOutcome(card: RemoteCard, act: CardAct?, pressed: CardAction?, onResolve: () -> Unit, onMerge: () -> Unit) {
     val base = card.baseOrMain
     val uri = LocalUriHandler.current
     val failure = card.openFailure

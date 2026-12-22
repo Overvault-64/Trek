@@ -32,7 +32,7 @@ import dev.trek.mobile.proto.RemoteCard
  * passed (Open run), or what failed (Re-run, View log).
  */
 @Composable
-fun RunCard(card: RemoteCard, act: ((CardAction) -> Unit)?) {
+fun RunCard(card: RemoteCard, act: CardAct?) {
     val now = cardNow(!card.phase.terminal)
     CardFrame(card, runHeader(card, now), content = { JobsSection(card, now) }, footer = { PipelineOutcome(card, act, now) })
 }
@@ -74,7 +74,7 @@ internal fun JobsSection(card: RemoteCard, now: Long) {
  * computer takes it from here, and View log). Nothing while it's still going: the jobs say that.
  */
 @Composable
-internal fun PipelineOutcome(card: RemoteCard, act: ((CardAction) -> Unit)?, now: Long) {
+internal fun PipelineOutcome(card: RemoteCard, act: CardAct?, now: Long) {
     val uri = LocalUriHandler.current
     var rerunPressed by remember(card.phase) { mutableStateOf(false) }
     when (card.phase) {
@@ -101,7 +101,11 @@ internal fun PipelineOutcome(card: RemoteCard, act: ((CardAction) -> Unit)?, now
                         if (rerunPressed) {
                             CardButton(CardButtonSpec("Re-running", ButtonLook.Busy))
                         } else if (CardAction.RERUN in card.actions && act != null) {
-                            CardButton(CardButtonSpec("Re-run", ButtonLook.Light) { rerunPressed = true; act(CardAction.RERUN) })
+                            CardButton(CardButtonSpec("Re-run", ButtonLook.Light) {
+                                rerunPressed = true
+                                // Refused: Re-run comes back (the notice says why).
+                                act(CardAction.RERUN) { refused -> if (refused != null) rerunPressed = false }
+                            })
                         }
                         card.url?.let { url -> CardButton(CardButtonSpec("View log", ButtonLook.Dark) { runCatching { uri.openUri(url) } }) }
                     }

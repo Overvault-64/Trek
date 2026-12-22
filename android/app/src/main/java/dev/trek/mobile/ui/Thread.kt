@@ -328,7 +328,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                     }
                 }
                 // The newest card's chip, as the computer's composer has it; it waits while a request is pinned here.
-                if (pending.isEmpty()) CardChipRow(model, key, state.store.items)
+                if (pending.isEmpty()) CardChipRow(model, key, state.store.items, row?.thread)
                 QueuedStrip(row?.thread?.queued.orEmpty())
                 val agents = ui.agents[row?.hostId].orEmpty()
                 val canConsult = host?.features?.contains("consult") == true

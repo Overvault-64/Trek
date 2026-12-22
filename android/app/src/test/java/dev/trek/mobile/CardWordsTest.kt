@@ -35,7 +35,12 @@ import dev.trek.mobile.proto.CardPhase
 import dev.trek.mobile.proto.CardStage
 import dev.trek.mobile.proto.CheckState
 import dev.trek.mobile.proto.Item
+import dev.trek.mobile.proto.GitSummary
 import dev.trek.mobile.proto.RemoteCard
+import dev.trek.mobile.proto.ThreadSummary
+import dev.trek.mobile.ui.cards.Badge
+import dev.trek.mobile.ui.cards.HeaderSpec
+import dev.trek.mobile.ui.cards.Meta
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -327,5 +332,45 @@ class CardWordsTest {
         // A note Trek wrote, or an aside, isn't a message from the user.
         assertEquals("i1", CardWords.chipCard(listOf(failed, Item("u", kind = "user", text = "[Trek] Thread done")), 0)?.id)
         assertEquals("i1", CardWords.chipCard(listOf(failed, Item("u", kind = "user", text = "/cost", aside = true)), 0)?.id)
+    }
+
+    private fun branchy(git: GitSummary?, branch: String? = "feat/x", state: String = "idle") =
+        ThreadSummary("t", branch = branch, run_state = state, git = git)
+
+    @Test fun createPrIsOfferedForABranchWithWork() {
+        assertTrue(CardWords.createPrOffered(branchy(GitSummary(changed = 2)), emptyList()))
+        assertTrue(CardWords.createPrOffered(branchy(GitSummary(ahead = 1)), emptyList()))
+    }
+
+    @Test fun createPrWaitsForWorkAndAnIdleAgent() {
+        assertFalse(CardWords.createPrOffered(branchy(GitSummary()), emptyList()))
+        assertFalse(CardWords.createPrOffered(branchy(null), emptyList()))
+        assertFalse(CardWords.createPrOffered(branchy(GitSummary(changed = 2), branch = null), emptyList()))
+        assertFalse(CardWords.createPrOffered(branchy(GitSummary(changed = 2), state = "working"), emptyList()))
+    }
+
+    @Test fun createPrIsntOfferedOnTheDefaultBranch() {
+        assertFalse(CardWords.createPrOffered(branchy(GitSummary(changed = 2), branch = "main"), emptyList()))
+        assertFalse(CardWords.createPrOffered(branchy(GitSummary(changed = 2, default_branch = "trunk"), branch = "trunk"), emptyList()))
+        assertTrue(CardWords.createPrOffered(branchy(GitSummary(changed = 2, default_branch = "trunk"), branch = "main"), emptyList()))
+    }
+
+    @Test fun createPrIsntOfferedOnceAPullRequestCardIsOut() {
+        val git = branchy(GitSummary(changed = 2))
+        assertFalse(CardWords.createPrOffered(git, listOf(Item("i", kind = "card", card = pr(CardPhase.MERGED)))))
+        assertTrue(CardWords.createPrOffered(git, listOf(Item("i", kind = "card", card = run(CardPhase.PASSED)))))
+    }
+
+    @Test fun aPullRequestWithNoNumberYetIsCreating() {
+        assertTrue(CardWords.creatingPr(RemoteCard()))
+        assertFalse(CardWords.creatingPr(pr(CardPhase.CREATING).copy(number = 128)))
+    }
+
+    @Test fun theHeaderReadsAsOneLine() {
+        val h = HeaderSpec(
+            0, null, "Refresh sessions", "#128", badge = Badge("Open"),
+            meta = listOf(Meta.Pill("feat/x"), Meta.Arrow, Meta.Pill("main"), Meta.Words("3 commits"), Meta.Lines(128, 36)),
+        )
+        assertEquals("Refresh sessions #128, Open, feat/x into main 3 commits 128 added, 36 removed", h.spoken)
     }
 }

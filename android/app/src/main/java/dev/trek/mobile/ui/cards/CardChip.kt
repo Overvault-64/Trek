@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -41,6 +42,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,6 +58,8 @@ import dev.trek.mobile.proto.CardKind
 import dev.trek.mobile.proto.CardPhase
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.RemoteCard
+import dev.trek.mobile.proto.ThreadSummary
+import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.ui.pressable
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
@@ -68,7 +73,7 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun CardChip(card: RemoteCard) {
-    if (card.kind == CardKind.PR && card.number == null && card.phase == CardPhase.CREATING) {
+    if (CardWords.creatingPr(card)) {
         // A pull request on its way: the computer's dark "Creating PR" chip.
         val ink = CardInk.onButton
         Row(
@@ -116,11 +121,12 @@ internal fun chipHue(card: RemoteCard): CardHue? {
 /**
  * Over the composer, on the right: the chip of the thread's newest card, while it's news. A good
  * finish lingers a few seconds and goes; a failure stays until the next message. Tap it for the
- * card itself, live, with its buttons.
+ * card itself, live, with its buttons. With no card out, the computer's "Create PR" chip while the
+ * thread's branch has work to open one for.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CardChipRow(model: AppModel, key: String, items: List<Item>) {
+fun CardChipRow(model: AppModel, key: String, items: List<Item>, thread: ThreadSummary?) {
     // Ticks the chip away once a finished card has lingered.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(items.size) { now = System.currentTimeMillis() }
@@ -132,23 +138,65 @@ fun CardChipRow(model: AppModel, key: String, items: List<Item>) {
         now = System.currentTimeMillis()
     }
     var showing by remember(key) { mutableStateOf(false) }
+    // Create PR was pressed and the turn it started hasn't made the PR (or ended) yet.
+    var creating by remember(key) { mutableStateOf(false) }
+    val opens = CardWords.createPrOffered(thread, items)
+    // "Creating PR" holds until the PR's card comes in, or the turn ends without one.
+    val running = thread?.run_state == "working"
+    var wasRunning by remember(key) { mutableStateOf(running) }
+    LaunchedEffect(running) {
+        if (creating && wasRunning && !running) creating = false
+        wasRunning = running
+    }
+    LaunchedEffect(found?.id) { if (found != null) creating = false }
+
+    val ui by model.ui.collectAsStateWithLifecycle()
+    val host = ui.hosts.firstOrNull { it.hostId == key.substringBefore(':') }
     // The last chip stays drawn while it fades out.
     val shown = remember(key) { arrayOfNulls<RemoteCard>(1) }
     found?.card?.let { shown[0] = it }
-    AnimatedVisibility(
-        found != null,
-        enter = fadeIn() + scaleIn(initialScale = 0.96f, transformOrigin = TransformOrigin(1f, 0.5f)),
-        exit = fadeOut() + scaleOut(targetScale = 0.96f, transformOrigin = TransformOrigin(1f, 0.5f)),
-    ) {
+    val enter = fadeIn() + scaleIn(initialScale = 0.96f, transformOrigin = TransformOrigin(1f, 0.5f))
+    val exit = fadeOut() + scaleOut(targetScale = 0.96f, transformOrigin = TransformOrigin(1f, 0.5f))
+    AnimatedVisibility(creating && found == null, enter = fadeIn(), exit = fadeOut()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Box(Modifier.semantics(mergeDescendants = true) {}) { CardChip(RemoteCard()) }
+        }
+    }
+    AnimatedVisibility(!creating && found == null && opens, enter = enter, exit = exit) {
+        val source = remember { MutableInteractionSource() }
+        val agent = thread?.agent?.name?.takeIf { it.isNotEmpty() } ?: "the agent"
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Box(
+                Modifier.minimumInteractiveComponentSize().pressable(source)
+                    .clickable(source, indication = null, role = Role.Button, onClickLabel = "Asks $agent to open a pull request") {
+                        if (host?.state !is ConnectionState.Connected) {
+                            model.notice("${host?.name ?: "That computer"} isn't connected.")
+                            return@clickable
+                        }
+                        creating = true
+                        model.sendLater(key, CardWords.CREATE_PR, null) { failed -> if (failed != null) creating = false }
+                    }
+                    .heightIn(min = 32.dp).clip(CircleShape).background(CardInk.button).padding(horizontal = 14.dp)
+                    .testTag("create-pr"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(CardWords.CREATE_PR, style = TrekType.inter(13f, FontWeight.Medium), color = CardInk.onButton, maxLines = 1)
+            }
+        }
+    }
+    AnimatedVisibility(found != null, enter = enter, exit = exit) {
         val card = found?.card ?: shown[0] ?: return@AnimatedVisibility
         val (what, state) = card.chipParts
+        val spoken = if (CardWords.creatingPr(card)) "Creating PR" else "$what $state"
         val source = remember { MutableInteractionSource() }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Box(
-                Modifier.pressable(source)
+                // 32dp to see, 48dp to touch.
+                Modifier.minimumInteractiveComponentSize().pressable(source)
                     .clickable(source, indication = null, role = Role.Button) { showing = true }
                     .clearAndSetSemantics {
-                        contentDescription = "$what $state"
+                        role = Role.Button
+                        contentDescription = spoken
                         onClick("Shows the card") { showing = true; true }
                     }
                     .testTag("card-chip"),
@@ -176,9 +224,9 @@ fun TranscriptCard(model: AppModel, key: String, card: RemoteCard) {
 
 /** Presses a card's button on the computer, or null when it doesn't take them from the phone (feature `card_actions`). */
 @Composable
-private fun cardAct(model: AppModel, key: String, card: RemoteCard): ((CardAction) -> Unit)? {
+private fun cardAct(model: AppModel, key: String, card: RemoteCard): CardAct? {
     val ui by model.ui.collectAsStateWithLifecycle()
     val hostId = key.substringBefore(':')
     val serves = ui.hosts.firstOrNull { it.hostId == hostId }?.features?.contains("card_actions") == true
-    return if (serves) { a -> model.cardAction(key, card.key, a) } else null
+    return if (serves) { a, done -> model.cardAction(key, card.key, a, done) } else null
 }

@@ -48,7 +48,11 @@ internal object DemoCards {
         add(data.assistant("Pushing the branch and opening the pull request."))
         val first = held ?: "pr-creating"
         lead(family(first))?.let { add(data.assistant(it)) }
-        add(item(first, now))
+        val shown = item(first, now)
+        // A held card that's finished finished a while ago: its chip has gone, as in the iPhone's
+        // pictures, whatever the picture's timing.
+        val card = shown.card
+        add(if (held != null && card != null && card.phase.terminal) shown.copy(card = card.copy(phaseAtMs = now - 10_000)) else shown)
     }
 
     /** What the agent says as a family's card first comes in. */

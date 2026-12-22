@@ -37,6 +37,15 @@ data class SubAgent(
     val call_id: String? = null,
 )
 
+/** A folder's git state in a row: files not committed, commits not pushed and not pulled, its default branch. */
+@Serializable
+data class GitSummary(
+    val changed: Int = 0,
+    val ahead: Int = 0,
+    val behind: Int = 0,
+    val default_branch: String? = null,
+)
+
 @Serializable
 data class ThreadSummary(
     val id: String,
@@ -63,6 +72,8 @@ data class ThreadSummary(
     val sub_agents: List<SubAgent>? = null,
     val busy_in_background: Boolean? = null,
     val background: List<String>? = null,
+    /** Its folder's git state, as last read. */
+    val git: GitSummary? = null,
     val parent_id: String? = null,
     val effort: String? = null,
     val effort_label: String? = null,

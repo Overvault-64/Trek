@@ -17,7 +17,7 @@ import dev.trek.mobile.proto.RemoteCard
  * downloads are up; its notes), or what failed (Re-run, View log).
  */
 @Composable
-fun ReleaseCard(card: RemoteCard, act: ((CardAction) -> Unit)?) {
+fun ReleaseCard(card: RemoteCard, act: CardAct?) {
     val now = cardNow(!card.phase.terminal)
     CardFrame(card, releaseHeader(card, now), content = { JobsSection(card, now) }, footer = { PipelineOutcome(card, act, now) })
 }

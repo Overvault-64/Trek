@@ -16,8 +16,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,12 +51,15 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -76,6 +80,7 @@ import dev.trek.mobile.proto.RemoteCard
 import dev.trek.mobile.model.summary
 import dev.trek.mobile.ui.pressable
 import dev.trek.mobile.ui.reduceMotion
+import dev.trek.mobile.ui.sym
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 import kotlinx.coroutines.delay
@@ -87,6 +92,12 @@ import kotlinx.coroutines.delay
 //
 // Glyphs are the iPhone's card set (card_* drawables: lucide's, at a heavier stroke), and its
 // SF Symbols (ic_* drawables) in the menu and the plain card, sized as icons.md says (points x 1.2).
+
+/**
+ * Presses a card's button on the computer. `done` gets the computer's refusal, or null once it
+ * took it: a refused press lets its button go back from busy.
+ */
+typealias CardAct = (CardAction, done: (String?) -> Unit) -> Unit
 
 // MARK: Colour
 
@@ -323,7 +334,8 @@ fun CardButton(spec: CardButtonSpec) {
     }
     val source = remember { MutableInteractionSource() }
     Row(
-        Modifier.heightIn(min = 34.dp).cardPress(source).clip(CircleShape).background(fill)
+        // 34dp to see, 48dp to touch.
+        Modifier.minimumInteractiveComponentSize().heightIn(min = 34.dp).cardPress(source).clip(CircleShape).background(fill)
             .clickable(source, indication = null, enabled = !busy, role = Role.Button, onClick = spec.onClick)
             .padding(horizontal = if (link != null) 12.dp else 16.dp)
             .testTag("card-button-${spec.label}"),
@@ -344,36 +356,55 @@ private fun Modifier.cardPress(source: MutableInteractionSource): Modifier = pre
 
 // MARK: Layout
 
+/**
+ * The card's frame: the header, what's under it, the outcome, on the soft fill with a hairline. A
+ * tap on the header opens it on GitHub; a long press on it offers the links (TalkBack: its actions).
+ */
 @OptIn(ExperimentalFoundationApi::class)
-/** The card's frame: the header, what's under it, the outcome, on the soft fill with a hairline. A tap on the header opens it on GitHub; a long press offers the link. */
 @Composable
 fun CardFrame(card: RemoteCard, header: HeaderSpec, content: @Composable ColumnScope.() -> Unit, footer: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     val uri = LocalUriHandler.current
+    val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
-    val hasMenu = card.url != null || card.notesUrl != null
-    Box {
-        Column(
-            Modifier.fillMaxWidth().clip(shape).background(CardInk.fill).border(0.75.dp, CardInk.hairline, shape)
-                .then(if (hasMenu) Modifier.pointerInput(card.url, card.notesUrl) { detectTapGestures(onLongPress = { menu = true }) } else Modifier)
-                .testTag("card-${card.kind.wire}"),
-        ) {
-            val url = card.url
-            if (url != null) {
-                Box(
-                    Modifier.fillMaxWidth().combinedClickable(
-                        role = Role.Button, onClickLabel = "Open it on GitHub", onLongClickLabel = "More",
-                        onLongClick = { menu = true },
-                    ) { runCatching { uri.openUri(url) } },
-                ) { CardHeader(header) }
-            } else {
-                CardHeader(header)
-            }
-            content()
-            footer()
+    val url = card.url
+    val notes = card.notesUrl
+    val hasMenu = url != null || notes != null
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(CardInk.fill).border(0.75.dp, CardInk.hairline, shape)
+            .testTag("card-${card.kind.wire}"),
+    ) {
+        Box {
+            val open = { u: String -> runCatching { uri.openUri(u) }; Unit }
+            Box(
+                Modifier.fillMaxWidth()
+                    .then(
+                        if (hasMenu) Modifier.combinedClickable(onLongClick = { menu = true }) {
+                            if (url != null) open(url) else menu = true
+                        } else Modifier,
+                    )
+                    // One element for TalkBack: what the header says, opening it, and the menu's links as actions.
+                    .clearAndSetSemantics {
+                        contentDescription = header.spoken
+                        if (url != null) {
+                            role = Role.Button
+                            onClick("Open it on GitHub") { open(url); true }
+                        }
+                        customActions = buildList {
+                            if (url != null) add(CustomAccessibilityAction("Copy link") { copyLink(context, url); true })
+                            if (notes != null) add(CustomAccessibilityAction("Release notes") { open(notes); true })
+                        }
+                    },
+            ) { CardHeader(header) }
+            if (hasMenu) CardMenu(card, menu) { menu = false }
         }
-        if (hasMenu) CardMenu(card, menu) { menu = false }
+        content()
+        footer()
     }
+}
+
+private fun copyLink(context: Context, url: String) {
+    (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(ClipData.newPlainText("Link", url))
 }
 
 /** Open and copy, for the card's long press. */
@@ -385,10 +416,7 @@ private fun CardMenu(card: RemoteCard, open: Boolean, onDismiss: () -> Unit) {
     DropdownMenu(open, onDismiss, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
         card.url?.let { url ->
             MenuRow("Open on GitHub", R.drawable.ic_safari) { onDismiss(); runCatching { uri.openUri(url) } }
-            MenuRow("Copy link", R.drawable.ic_link) {
-                onDismiss()
-                (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(ClipData.newPlainText("Link", url))
-            }
+            MenuRow("Copy link", R.drawable.ic_link) { onDismiss(); copyLink(context, url) }
         }
         card.notesUrl?.let { notes ->
             MenuRow("Release notes", R.drawable.ic_doc_text) { onDismiss(); runCatching { uri.openUri(notes) } }
@@ -402,7 +430,7 @@ private fun MenuRow(label: String, icon: Int, onClick: () -> Unit) {
     DropdownMenuItem(
         text = { Text(label, style = TrekType.body, color = c.text) },
         // SF Symbols at the size of the row's text (17 points x 1.2).
-        leadingIcon = { Icon(painterResource(icon), null, tint = c.text, modifier = Modifier.size((17 * 1.2f).dp)) },
+        leadingIcon = { Icon(painterResource(icon), null, tint = c.text, modifier = Modifier.size(sym(17f))) },
         onClick = onClick,
     )
 }
@@ -425,7 +453,22 @@ data class HeaderSpec(
     val restMuted: Boolean = false,
     val badge: Badge? = null,
     val meta: List<Meta> = emptyList(),
-)
+) {
+    /** What TalkBack reads for the header: its title, badge and meta line, in words. */
+    val spoken: String get() = buildList {
+        add(listOfNotNull(name, rest?.takeIf { it.isNotEmpty() }).joinToString(" "))
+        badge?.let { add(it.label) }
+        val line = meta.joinToString(" ") { m ->
+            when (m) {
+                is Meta.Pill -> m.text
+                Meta.Arrow -> "into"
+                is Meta.Words -> m.text
+                is Meta.Lines -> "${m.added} added, ${m.removed} removed"
+            }
+        }
+        if (line.isNotEmpty()) add(line)
+    }.joinToString(", ")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -446,7 +489,9 @@ fun CardHeader(h: HeaderSpec) {
                 }
                 // 20dp lines, as the design sets Inter 15.
                 Text(
-                    title, style = TrekType.inter(15f).copy(lineHeight = 20.sp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    // Up to six lines at the largest text sizes, as the iPhone's accessibility sizes.
+                    title, style = TrekType.inter(15f).copy(lineHeight = 20.sp), overflow = TextOverflow.Ellipsis,
+                    maxLines = if (LocalDensity.current.fontScale >= 1.5f) 6 else 2,
                     modifier = Modifier.weight(1f).padding(vertical = 1.dp),
                 )
                 h.badge?.let { CardBadge(it) }
@@ -459,10 +504,7 @@ fun CardHeader(h: HeaderSpec) {
                     is Meta.Pill -> MonoPill(m.text)
                     Meta.Arrow -> Text("→", style = TrekType.inter(11f), color = c.muted.copy(alpha = 0.85f))
                     is Meta.Words -> Text(m.text, style = TrekType.inter(13f).copy(fontFeatureSettings = TrekType.tabular), color = c.muted, maxLines = 1)
-                    is Meta.Lines -> Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "${m.added} added, ${m.removed} removed" },
-                    ) {
+                    is Meta.Lines -> Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text("+${m.added}", style = TrekType.inter(13f), color = CardHue.GREEN.text())
                         Text("−${m.removed}", style = TrekType.inter(13f), color = CardHue.RED.text())
                     }
@@ -531,13 +573,13 @@ fun CardStep(text: String) {
  * of its buttons on the computer (null: this computer doesn't take them from the phone).
  */
 @Composable
-fun LiveCard(card: RemoteCard, act: ((CardAction) -> Unit)?) {
+fun LiveCard(card: RemoteCard, act: CardAct?) {
     when (card.kind) {
         CardKind.PR -> PrCard(card, act)
         CardKind.RUN -> RunCard(card, act)
         CardKind.RELEASE -> ReleaseCard(card, act)
         CardKind.OTHER -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(painterResource(R.drawable.ic_info_circle), null, tint = Trek.colors.muted, modifier = Modifier.padding(top = 1.dp).size((15 * 1.2f).dp))
+            Icon(painterResource(R.drawable.ic_info_circle), null, tint = Trek.colors.muted, modifier = Modifier.padding(top = 1.dp).size(sym(15f)))
             Text(card.summary, style = TrekType.subheadline, color = Trek.colors.muted)
         }
     }

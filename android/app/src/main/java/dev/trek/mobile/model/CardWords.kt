@@ -6,6 +6,7 @@ import dev.trek.mobile.proto.CardStage
 import dev.trek.mobile.proto.CheckState
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.RemoteCard
+import dev.trek.mobile.proto.ThreadSummary
 
 // The words a card says, worked out as the computer and the iPhone work them out (`pr_card.rs`,
 // ios/Trek/Model/Cards.swift). Plain Kotlin, so each rule has a test.
@@ -345,6 +346,25 @@ object CardWords {
 
     /** The thread's newest card, for the sheet the chip opens. */
     fun newest(items: List<Item>): RemoteCard? = items.lastOrNull { it.kind == "card" && it.card != null }?.card
+
+    /** What the Create PR chip sends the agent, as the computer's does. */
+    const val CREATE_PR = "Create PR"
+
+    /**
+     * The computer's "Create PR" chip is offered: the thread's branch has work on it that isn't the
+     * default branch's (files changed or commits ahead), no pull request card is out, and the agent
+     * isn't working.
+     */
+    fun createPrOffered(t: ThreadSummary?, items: List<Item>): Boolean {
+        if (t == null || t.run_state == "working") return false
+        val branch = t.branch ?: return false
+        val git = t.git ?: return false
+        if (branch == (git.default_branch ?: "main") || (git.changed <= 0 && git.ahead <= 0)) return false
+        return items.none { it.kind == "card" && it.card?.kind == CardKind.PR }
+    }
+
+    /** A pull request on its way, no number yet: the chip reads "Creating PR". */
+    fun creatingPr(card: RemoteCard): Boolean = card.kind == CardKind.PR && card.number == null && card.phase == CardPhase.CREATING
 
     /** What a refused card action says: the computer's words. */
     fun refusal(message: String?): String = message?.takeIf { it.isNotBlank() } ?: "Couldn't do that. Try again."
