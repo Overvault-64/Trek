@@ -44,7 +44,10 @@ fun StudyScreen(model: AppModel, nav: Nav) {
             },
         ) {
             StudyKind.entries.forEach { k ->
-                row(k.key, AfterTile, { nav.push(Screen.NewStudy(k.key)) }, enabled = machine != null, tag = "study-${k.key}", closesAtText = true) {
+                row(
+                    k.key, AfterTile, { machine?.let { nav.push(Screen.NewStudy(k.key, it.hostId)) } }, enabled = machine != null,
+                    tag = "study-${k.key}", closesAtText = true, clickLabel = "Start a ${k.label} session",
+                ) {
                     SettingsLabel(k.label, k.blurb, kind.icon, enabled = machine != null)
                 }
             }
@@ -80,7 +83,7 @@ fun namedAgo(ms: Long, now: Long = System.currentTimeMillis()): String {
         s < 86_400 -> some(s / 3_600, "hour")
         days < 7 -> named(days, "day", "yesterday")
         days < 30 -> named(days / 7, "week", "last week")
-        days < 365 -> named(days / 30, "month", "last month")
-        else -> named(days / 365, "year", "last year")
+        days < 360 -> named(days / 30, "month", "last month")
+        else -> named(maxOf(1, days / 365), "year", "last year")
     }
 }

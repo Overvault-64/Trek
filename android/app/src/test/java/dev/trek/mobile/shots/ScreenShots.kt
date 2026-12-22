@@ -87,7 +87,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             bots("bots-connect-code", addBot, place(Places.CONNECT_BOT, DemoHost.ID, "mausbot")),
             Triple("study-start", Tab.Basecamp, listOf(place(Places.STUDY))),
             Triple("study-start-end", Tab.Basecamp, listOf(place(Places.STUDY))),
-            Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn"))),
+            Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn", DemoHost.ID))),
             Triple("study-session", Tab.Basecamp, listOf(place(Places.STUDY)) + thread("t-study-ratios")),
         )
 
