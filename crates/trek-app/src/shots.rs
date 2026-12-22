@@ -3617,7 +3617,8 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
         // The terminal on screen without a shell (an isolated Trek starts none): `terminal feed
         // <text>` writes text into its screen as if the shell printed it (`\n` a new line, `\e`
         // an escape, `\a` the bell, `\\` a backslash), and `terminal link <n>` opens the n-th
-        // link on it (from 1, top to bottom) as ⌘-clicking it does.
+        // link on it (from 1, top to bottom) as ⌘-clicking it does. `terminal stop` is what's
+        // left when reading its output failed.
         let (sub, rest) = arg.split_once(' ').unwrap_or((arg, ""));
         let main = ws
             .read(cx)
@@ -3637,6 +3638,7 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             })?;
             match sub {
                 "feed" => term.update(cx, |t, cx| t.print(unescape(rest).as_bytes(), cx)),
+                "stop" => term.update(cx, |t, cx| t.stop(cx)),
                 "link" => {
                     let n: usize = rest
                         .trim()
@@ -3644,7 +3646,7 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                         .map_err(|_| anyhow::anyhow!("terminal link <n>: n counts from 1"))?;
                     term.update(cx, |t, cx| t.open_nth_link(n, window, cx))?;
                 }
-                _ => anyhow::bail!("terminal feed <text>|link <n>"),
+                _ => anyhow::bail!("terminal feed <text>|link <n>|stop"),
             }
             Ok(())
         })??;

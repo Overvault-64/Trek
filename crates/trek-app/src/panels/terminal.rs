@@ -1056,7 +1056,7 @@ impl TerminalPanel {
     }
 
     /// The thread that reads its output panicked.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", feature = "shots"))]
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.ended(true, cx);
     }
