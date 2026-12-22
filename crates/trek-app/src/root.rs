@@ -595,7 +595,8 @@ impl TrekWindow {
                     WorkspaceEvent::Transcript { .. }
                     | WorkspaceEvent::Background { .. }
                     | WorkspaceEvent::TurnChanges { .. }
-                    | WorkspaceEvent::CardChanged { .. } => {}
+                    | WorkspaceEvent::CardChanged { .. }
+                    | WorkspaceEvent::PromptSent(_) => {}
                 },
             ),
             // What had the keys is still there but off the screen (a tool panel hidden, the dock

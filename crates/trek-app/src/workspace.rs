@@ -81,6 +81,7 @@ pub use added_agents::{AddedAgents, Install as AgentInstall, is_added};
 pub use agent_updates::Hold;
 pub use limits::Clock;
 pub use lineage::{LineageRow, ThreadState};
+pub(crate) use lineage::{MachineStart, sent_from_another_computer};
 pub(crate) use mcp::open_sign_in_page;
 pub use mcp::{McpCheck, McpSignIn, mcp_server_of};
 pub use mcp_accounts::AccountAsk;
@@ -525,6 +526,9 @@ pub struct LiveThread {
     /// For a thread on another machine (`machines`): its sub-agents' rows as that machine reads
     /// them, by the row each stands for (`SubAgentRow::read` takes them from here).
     pub machine_subs: HashMap<String, trek_remote::SubAgentLink>,
+    /// For a thread on another machine: what its cards, turns and messages need beside their
+    /// items, as that machine says it.
+    pub machine: crate::machines::parts::Parts,
     /// For a thread on another machine: how often its transcript was rewritten there (a rewind,
     /// an edit) since it was opened here. Its item ids are positions, so what a view keeps by id
     /// (a long message opened, a confirmation waiting) is let go of when this moves.
@@ -571,6 +575,10 @@ pub struct LiveThread {
     pub checkpointed: HashSet<String>,
     /// Messages whose checkpoint couldn't be taken, and why.
     pub checkpoint_failed: HashMap<String, String>,
+    /// Files the agent had edited by the time the checkpoint its turn started from was in, by
+    /// the turn's message: it went to the agent ahead of a slow checkpoint (`CHECKPOINT_WAIT`),
+    /// which may hold those edits already, so git can't be relied on to show them.
+    edited_first: HashMap<String, Vec<String>>,
     /// Git work for this thread (checkpoints, restoring files), done in order off the main thread.
     git_jobs: VecDeque<GitJob>,
     git_busy: bool,
@@ -578,6 +586,9 @@ pub struct LiveThread {
     git_running: Option<GitJob>,
     /// Shared with the git work under way, so deleting the thread can wait for it.
     git_guard: std::sync::Arc<GitGuard>,
+    /// What git work done is only heard of once this closes (`LiveThread::hold_git`).
+    #[cfg(any(test, feature = "test-support"))]
+    git_held: Option<async_channel::Receiver<()>>,
     /// Messages for the agent held until the git work before them is done: a turn mustn't start
     /// before files a rewind restores are back, nor, for up to `CHECKPOINT_WAIT`, before its
     /// checkpoint is taken.
@@ -625,6 +636,14 @@ pub struct LiveThread {
 }
 
 impl LiveThread {
+    /// The checkpoint of `item` is under way or queued.
+    fn taking_checkpoint(&self, item: &str) -> bool {
+        self.git_running
+            .iter()
+            .chain(&self.git_jobs)
+            .any(|j| matches!(j, GitJob::Checkpoint { item: i, .. } if i == item))
+    }
+
     /// All the git work under way and queued is checkpoints.
     fn only_checkpoints(&self) -> bool {
         self.git_running
@@ -680,6 +699,14 @@ impl LiveThread {
                 items: vec![],
             }
         });
+    }
+
+    /// Git work is done as it comes, but Trek hears of it only once what this returns is
+    /// dropped: a checkpoint of the files as they were that's in late.
+    pub fn hold_git(&mut self) -> async_channel::Sender<()> {
+        let (hold, held) = async_channel::bounded(1);
+        self.git_held = Some(held);
+        hold
     }
 }
 
@@ -1764,6 +1791,8 @@ fn typed_answers(
 pub struct Reveal {
     pub thread: String,
     pub item: ItemRef,
+    /// The view asked to, by what it's bound to; `None`: the main window's.
+    pub scope: Option<Scope>,
     /// Increases with every request, so the view can tell a new one from one it has handled.
     pub seq: u64,
 }
@@ -2062,6 +2091,8 @@ pub enum WorkspaceEvent {
         id: String,
         item: String,
     },
+    /// The user sent a prompt from this scope's composer: its transcript goes to its end.
+    PromptSent(Scope),
     /// Show the changes of the turn ending at `end` (by item id) of `thread` in the Git tool,
     /// with `path`'s diff open (relative to the repository's top folder).
     ShowTurnDiff {
@@ -2692,6 +2723,8 @@ pub struct Workspace {
     resumes_from: i64,
     /// Threads whose agent is being asked whether its limit really reset.
     limit_checks: HashSet<String>,
+    /// When each login's usage last read was asked for (unix ms; `limits::login_key`).
+    limits_read_at: HashMap<String, i64>,
     /// Looks for the connection coming back while a thread waits for it (`watch_network`).
     network_watch: Option<Task<()>>,
     /// The waiting threads whose last look found no connection.
@@ -3215,6 +3248,7 @@ impl Workspace {
             limit_timer: None,
             resumes_from: 0,
             limit_checks: HashSet::new(),
+            limits_read_at: HashMap::new(),
             network_watch: None,
             network_down: HashSet::new(),
             usage_probe: None,
@@ -3246,6 +3280,9 @@ impl Workspace {
             let _ = this.store.keep_levels(Default::default(), |_| {});
         }
         this.reload(cx);
+        // What came with threads other computers' agents started here (their rules and depth),
+        // before any of them, or a thread they started, can take a turn.
+        this.load_machine_starts();
         // The machines paired before connect again.
         this.start_machines(cx);
         // Agents the user added are known before any thread of theirs is shown or resumed.
@@ -3321,6 +3358,10 @@ impl Workspace {
     /// the user's grants and Link's limits are sealed with, and whether Trek is signed in to Link.
     /// Only what's in use is asked for.
     fn read_ahead(&mut self, cx: &mut Context<Self>) {
+        // What an older build kept apart moves into Trek's own store now, rather than in the way
+        // of the first secret something asks for.
+        cx.background_spawn(async { trek_core::keychain::move_in() })
+            .detach();
         let granted = !self.settings.secrets.grants.is_empty();
         let (link, limits) = (
             self.settings.payments.link,
@@ -3666,6 +3707,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if forget_window(&mut self.thread_windows, id, handle) {
+            self.window_left_unsent(id);
             cx.notify();
         }
     }
@@ -4371,13 +4413,26 @@ impl Workspace {
 
     /// Open a thread scrolled to one of its messages (a search result).
     pub fn open_thread_at(&mut self, id: &str, item: ItemRef, cx: &mut Context<Self>) {
+        self.ask_reveal(id, item, None);
+        self.navigate(Route::Thread(id.to_string()), cx);
+    }
+
+    /// Scroll the transcript `scope` shows, wherever it is, to an item of its thread.
+    pub fn reveal_in(&mut self, scope: &Scope, item: ItemRef, cx: &mut Context<Self>) {
+        if let Some(id) = self.thread_id_in(scope).map(str::to_string) {
+            self.ask_reveal(&id, item, Some(scope.clone()));
+            cx.notify();
+        }
+    }
+
+    fn ask_reveal(&mut self, id: &str, item: ItemRef, scope: Option<Scope>) {
         let seq = self.reveal.as_ref().map_or(1, |r| r.seq + 1);
         self.reveal = Some(Reveal {
             thread: id.to_string(),
             item,
+            scope,
             seq,
         });
-        self.navigate(Route::Thread(id.to_string()), cx);
     }
 
     // ---------- search ----------
@@ -6940,13 +6995,25 @@ impl Workspace {
             compact_claude_at: self.settings.general.compact_claude_at(),
             script: false,
             transcript: log.map(|(path, _)| path),
-            bot: bot.map(|b| trek_agents::BotSession {
-                rules: b.rules(),
-                asks_all: b.asks_all,
-                offline: b.offline,
-                searches: b.searches,
-                outside: self.held_for_muse(id),
-            }),
+            bot: match bot {
+                Some(b) => Some(trek_agents::BotSession {
+                    rules: b.rules(),
+                    asks_all: b.asks_all,
+                    offline: b.offline,
+                    searches: b.searches,
+                    outside: self.held_for_muse(id),
+                    from_machine: false,
+                }),
+                // Started by another computer's agent (or from one that was): that computer's
+                // rules that ask or refuse hold here too, besides this one's.
+                None => Some(self.rules_from_machines(id))
+                    .filter(|rules| !rules.is_empty())
+                    .map(|rules| trek_agents::BotSession {
+                        rules,
+                        from_machine: true,
+                        ..Default::default()
+                    }),
+            },
         });
         self.attach(id, handle, cx);
         self.adopt_ipc_session(id, ipc);
@@ -8589,6 +8656,10 @@ impl Workspace {
     /// said where it stands (`pr_card::looked_enough`), or the thread is gone. A thread follows
     /// [`PR_WATCHERS`] cards at most: one more and the longest followed stops.
     fn watch_pr(&mut self, id: &str, row: &str, cx: &mut Context<Self>) {
+        // A machine's cards are watched there: no `gh` runs here for them.
+        if crate::machines::is_remote(id) {
+            return;
+        }
         if trek_core::detect::which("gh").is_none() && self.pr_checks.gh_path().is_none() {
             return;
         }
@@ -8762,6 +8833,10 @@ impl Workspace {
         commit: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if crate::machines::is_remote(id) {
+            let merge = trek_remote::CardActionKind::Merge;
+            return self.machine_card_action(id, row, merge, cx);
+        }
         let Some(live) = self.live.get_mut(id) else {
             return;
         };
@@ -8866,6 +8941,10 @@ impl Workspace {
     /// thread. Once GitHub has taken it, the card's failed jobs queue again and it's followed
     /// until the run ends; if it refuses, the card stays failed and says why.
     pub fn pr_rerun(&mut self, id: &str, row: &str, cx: &mut Context<Self>) {
+        if crate::machines::is_remote(id) {
+            let rerun = trek_remote::CardActionKind::Rerun;
+            return self.machine_card_action(id, row, rerun, cx);
+        }
         let Some(card) = self.live.get(id).and_then(|live| {
             live.items.iter().find_map(|i| match i {
                 Item::Tool { id, detail, .. } if *id == row => crate::pr_card::read(id, detail),
@@ -8943,6 +9022,10 @@ impl Workspace {
     /// The card's Resolve conflicts: the thread's agent is asked to merge the base into the
     /// head and push; the card counts down as the files clear.
     pub fn pr_resolve(&mut self, id: &str, row: &str, cx: &mut Context<Self>) {
+        if crate::machines::is_remote(id) {
+            let resolve = trek_remote::CardActionKind::Resolve;
+            return self.machine_card_action(id, row, resolve, cx);
+        }
         let Some(live) = self.live.get_mut(id) else {
             return;
         };
@@ -9688,6 +9771,8 @@ impl Workspace {
             job.clone(),
             live.git_guard.clone(),
         );
+        #[cfg(any(test, feature = "test-support"))]
+        let held = live.git_held.clone();
         live._git = Some(cx.spawn(async move |this, cx| {
             let t = thread.clone();
             let result = cx
@@ -9700,6 +9785,10 @@ impl Workspace {
                     git_job(&store, &t, run)
                 })
                 .await;
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(held) = held {
+                let _ = held.recv().await;
+            }
             let _ = this.update(cx, |this, cx| this.git_done(&thread, job, result, cx));
         }));
         self.send_past_checkpoints(id);
@@ -9748,6 +9837,8 @@ impl Workspace {
                             items: vec![item],
                         });
                     }
+                } else if let Some(edited) = turn_changes::edited_since(&live.items, &item) {
+                    live.edited_first.insert(item, edited);
                 }
             }
             (GitJob::Checkpoint { item, .. }, Err(e)) => {
@@ -11712,6 +11803,11 @@ impl Workspace {
             Ok(st) => {
                 self.keep_snapshot(&key, usage::Snapshot::of(&st, self.now()), cx);
                 self.agent_status.insert(key, st);
+                let asked = match self.devin_loading {
+                    true => self.devin_status_at,
+                    false => self.now(),
+                };
+                self.limits_read(&devin_agent(), None, asked, cx);
             }
             // Without a status of its own, Settings keeps what Devin's ACP probe said of its login.
             Err(e) => {
@@ -11758,6 +11854,7 @@ impl Workspace {
         let key = grok_agent().key();
         match res {
             Ok(mut st) => {
+                let read = !st.limits.is_empty();
                 if let Some(old) = self.agent_status.get(&key) {
                     if st.commands.is_empty() {
                         st.commands = old.commands.clone();
@@ -11785,6 +11882,13 @@ impl Workspace {
                 self.usage_unread.remove(&key);
                 self.keep_snapshot(&key, usage::Snapshot::of(&st, self.now()), cx);
                 self.agent_status.insert(key, st);
+                if read {
+                    let asked = match self.grok_loading {
+                        true => self.grok_status_at,
+                        false => self.now(),
+                    };
+                    self.limits_read(&grok_agent(), None, asked, cx);
+                }
             }
             Err(e) => {
                 if let Some(st) = self.agent_status.get_mut(&key) {

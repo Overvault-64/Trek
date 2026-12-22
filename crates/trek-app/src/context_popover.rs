@@ -563,6 +563,8 @@ struct Limits {
     weekly: Option<LimitRow>,
     /// The thread is paused at a limit right now.
     paused: Option<String>,
+    /// And the limit hasn't reset since.
+    held: bool,
 }
 
 /// The card's numbers and segments, as [`Card::shown`] hands them to a phone.
@@ -1163,7 +1165,7 @@ impl Card {
                     "{agent} can't compact on request. It does so by itself when it needs to."
                 } else if self.running {
                     "Stop the running turn to compact."
-                } else if self.limits.paused.is_some() {
+                } else if self.limits.held {
                     "The thread is paused at a usage limit."
                 } else {
                     "Has {agent} summarize the conversation so far and go on from that."
@@ -1177,10 +1179,7 @@ impl Card {
                 );
                 (
                     "Compact now",
-                    !(self.no_thread
-                        || self.cant_compact
-                        || self.running
-                        || self.limits.paused.is_some()),
+                    !(self.no_thread || self.cant_compact || self.running || self.limits.held),
                     Some(SharedString::from(why)),
                 )
             }
@@ -1520,6 +1519,7 @@ impl Limits {
                 session: None,
                 weekly: None,
                 paused: None,
+                held: false,
             };
         };
         let now = ws.now();
@@ -1541,6 +1541,7 @@ impl Limits {
                 "Paused at a limit · resets {}",
                 crate::time::reset_clock(at, now)
             ),
+            None if p.cleared => "Paused · its limit has reset".to_string(),
             None => "Paused at a limit".to_string(),
         });
         let session = limits
@@ -1584,6 +1585,7 @@ impl Limits {
             session,
             weekly,
             paused,
+            held: ws.held_back(&thread.id),
         }
     }
 
@@ -1668,7 +1670,8 @@ fn row(limit: &UsageLimit, now: i64, weekly: bool) -> LimitRow {
 fn resets_in(ms: i64) -> String {
     let s = (ms / 1000).max(0);
     match s {
-        0..=59 => "under a minute".into(),
+        // Short, so it fits beside "Session limit 100%".
+        0..=59 => "<1 min".into(),
         60..=3_599 => format!("{} min", (s + 30) / 60),
         3_600..=86_399 => format!("{} hr {} min", s / 3_600, (s % 3_600) / 60),
         _ => format!("{} days", (s + 86_399) / 86_400),

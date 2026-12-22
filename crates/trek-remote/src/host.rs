@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 use crate::protocol::{
     AddNoteImageRequest, NoteAsset, NoteAssetRequest, NoteFileChunk, NoteFileRequest, NoteImage,
 };
+use crate::protocol::{AgentSendRequest, AgentSent, AgentThreadRequest};
 use crate::protocol::{
     AlwaysAllowRequest, RuleActionRequest, RuleTest, RuleTestRequest, RulesList, SetViewedRequest,
     SwitchPreview,
@@ -579,6 +580,27 @@ pub trait RemoteHost: Send + Sync + 'static {
         unsupported("sign in from a phone")
     }
 
+    /// A thread started for an agent on the computer that asks (feature `agent_threads`): its id
+    /// here. `not_found` for an agent or project that isn't here, `bad_request` for what the
+    /// agent may not start (see [`AgentThreadRequest`]).
+    fn agent_thread(
+        &self,
+        req: AgentThreadRequest,
+    ) -> impl Future<Output = HostResult<String>> + Send {
+        let _ = req;
+        unsupported("start threads for another computer's agents")
+    }
+
+    /// A message from an agent on the computer that asks (feature `agent_threads`). `conflict`
+    /// while the thread waits on the person.
+    fn agent_send(
+        &self,
+        req: AgentSendRequest,
+    ) -> impl Future<Output = HostResult<AgentSent>> + Send {
+        let _ = req;
+        unsupported("take messages from another computer's agents")
+    }
+
     /// No phone has `thread_id` open any more (its last subscriber unsubscribed or went away):
     /// the host can stop following its transcript. A `transcript` call for it after this starts
     /// following it again. Called as it happens, in order with the calls that follow.
@@ -905,6 +927,16 @@ pub enum HostRequest {
     PhoneSignIn {
         req: PhoneSignInRequest,
         reply: Reply<PhoneSignIn>,
+    },
+    /// See [`RemoteHost::agent_thread`].
+    AgentThread {
+        req: AgentThreadRequest,
+        reply: Reply<String>,
+    },
+    /// See [`RemoteHost::agent_send`].
+    AgentSend {
+        req: AgentSendRequest,
+        reply: Reply<AgentSent>,
     },
     /// No phone's: see [`crate::staff`].
     Staff {
@@ -1330,6 +1362,16 @@ impl RemoteHost for ChannelHost {
 
     async fn phone_sign_in(&self, req: PhoneSignInRequest) -> HostResult<PhoneSignIn> {
         self.call(|reply| HostRequest::PhoneSignIn { req, reply })
+            .await
+    }
+
+    async fn agent_thread(&self, req: AgentThreadRequest) -> HostResult<String> {
+        self.call(|reply| HostRequest::AgentThread { req, reply })
+            .await
+    }
+
+    async fn agent_send(&self, req: AgentSendRequest) -> HostResult<AgentSent> {
+        self.call(|reply| HostRequest::AgentSend { req, reply })
             .await
     }
 }

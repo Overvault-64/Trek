@@ -6,12 +6,14 @@
 
 use serde::{Deserialize, Serialize};
 
+mod agent_threads;
 mod cards;
 mod composer_bars;
 mod from_here;
 mod integrations;
 mod look;
 mod machines;
+mod paper;
 mod parity;
 mod phone_sign_in;
 mod phone_update;
@@ -21,12 +23,14 @@ mod sub_agent_view;
 mod thread_parity;
 mod uploads;
 mod viewed;
+pub use agent_threads::*;
 pub use cards::*;
 pub use composer_bars::*;
 pub use from_here::*;
 pub use integrations::*;
 pub use look::*;
 pub use machines::*;
+pub use paper::*;
 pub use parity::*;
 pub use phone_sign_in::*;
 pub use phone_update::*;
@@ -316,6 +320,11 @@ pub enum ClientMessage {
     /// Sign in to a connection on this phone (answered with `phone_sign_in`; feature
     /// `phone_sign_in`).
     PhoneSignIn(PhoneSignInRequest),
+    // Another Trek's agents (`agent_threads.rs`; feature `agent_threads`).
+    /// Start a thread for an agent on the computer that asks (answered with `ack {thread_id}`).
+    AgentThread(AgentThreadRequest),
+    /// A message from an agent on the computer that asks (answered with `agent_sent`).
+    AgentSend(AgentSendRequest),
 }
 
 /// `web_push`. Neither field: only what's set now.
@@ -415,6 +424,8 @@ impl ClientMessage {
             Self::ConnectionCatalog => "connection_catalog",
             Self::ConnectionAction(_) => "connection_action",
             Self::PhoneSignIn(_) => "phone_sign_in",
+            Self::AgentThread(_) => "agent_thread",
+            Self::AgentSend(_) => "agent_send",
         }
     }
 }
@@ -820,6 +831,11 @@ pub mod feature {
     /// `attachment`, `note_asset` and `media` take `long`: the part of a long picture to send
     /// ([`super::LongPicture`]).
     pub const LONG_PICTURES: &str = "long_pictures";
+    /// `agent_thread` and `agent_send` (answered with `agent_sent`): another Trek's agents start
+    /// threads here and message them, as its `start_thread` and `send_to_thread` do at home
+    /// (Trek 0.4.83, `agent_threads.rs`). A machine without it starts none: the other computer
+    /// says which Trek it needs ([`super::AGENT_THREADS_SINCE`]).
+    pub const AGENT_THREADS: &str = "agent_threads";
 
     /// Every feature above, for a Mac that serves them all.
     pub const ALL: &[&str] = &[
@@ -864,6 +880,7 @@ pub mod feature {
         SERVER_ANSWER,
         QUEUE_SEND,
         LONG_PICTURES,
+        AGENT_THREADS,
     ];
 }
 
@@ -1291,6 +1308,8 @@ pub enum ServerMessage {
     ConnectionCatalog(ConnectionCatalog),
     /// The reply to `phone_sign_in`.
     PhoneSignIn(PhoneSignIn),
+    /// The reply to `agent_send`.
+    AgentSent(AgentSent),
 }
 
 /// The reply to `search`: title matches first (best first), then message matches.
@@ -1525,6 +1544,10 @@ pub struct ThreadSummary {
     /// offer the Mac's sidebar and composer make (feature `resume_interrupted`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut_short: Option<CutShort>,
+    /// Its last turn was stopped (Stop, on the Mac or from a phone) and it hasn't taken another:
+    /// another computer whose agent started it tells that from a turn that finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
     /// A pull request it opened is failing, and that isn't dealt with yet: the Mac's
     /// failing-checks bar (feature `failed_checks`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1963,6 +1986,9 @@ pub enum ItemBody {
     },
     Notice {
         text: String,
+        /// The line stands for a card of what the turn made in Paper: what's on it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paper: Option<PaperShown>,
     },
     Error {
         text: String,

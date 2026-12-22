@@ -162,6 +162,10 @@ pub struct Mobile {
     /// browser, over UDP at the same port (an iPhone or iPad is pointed to the iPhone app: see
     /// docs/MOBILE.md, "Who it's for"). On with the phone server.
     pub web: bool,
+    /// Agents on other computers paired with this one may start threads here and send them
+    /// messages (`start_thread` with `machine`). Off until the user turns it on, on this
+    /// computer: pairing a computer doesn't let its agents in.
+    pub agent_threads: bool,
 }
 
 impl Default for Mobile {
@@ -178,6 +182,7 @@ impl Default for Mobile {
             session_approvals: false,
             phone_rules: false,
             web: true,
+            agent_threads: false,
         }
     }
 }
@@ -2280,9 +2285,9 @@ pub mod secrets {
     use crate::keychain::{self, Lookup};
 
     pub fn set_api_key(provider: &str, key: &str) -> anyhow::Result<()> {
-        // An API key stays with the build that saved it, never in the store every build reads.
+        // A provider's name never takes a connection's.
         anyhow::ensure!(
-            !keychain::follows_builds(provider),
+            !keychain::is_mcp(provider),
             "{provider} isn't a provider's name"
         );
         keychain::write(provider, key)?;
@@ -2412,8 +2417,8 @@ pub mod secrets {
         let _ = keychain::delete(&oauth_client_account(vendor));
     }
 
-    /// Whether the last read of `server`'s sign-in found a part of it locked: an earlier build of
-    /// Trek saved it, before sign-ins were kept for every build (see `keychain`).
+    /// Whether the last read of `server`'s sign-in found a part of it locked: a build of Trek
+    /// signed some other way saved it (see `keychain`).
     pub fn mcp_sign_in_locked(server: &str) -> bool {
         keychain::locked().iter().any(|a| {
             a == &mcp_sign_in_account(server, 0)
@@ -2422,7 +2427,7 @@ pub mod secrets {
     }
 
     /// Unlock `server`'s sign-in, part by part (macOS asks for each locked one): only for the
-    /// user's Allow access, off the main thread. Each part is kept for every build from then on.
+    /// user's Allow access, off the main thread. Each part is Trek's own to read from then on.
     /// Whether it reads whole now.
     pub fn unlock_mcp_sign_in(server: &str) -> bool {
         let Some(head) = keychain::unlock(&mcp_sign_in_account(server, 0)).found() else {
@@ -3026,29 +3031,47 @@ keep_in_tray = false
         );
     }
 
-    /// The bug of 0.4.78: updated from the nightly to stable, Trek had lost every MCP sign-in.
-    /// One saved by a build reads whole in the next (an update, a switch of channel, back again).
+    /// A sign-in 0.4.79 to 0.4.82 kept, in parts, reads whole after the update, and from then on
+    /// from Trek's own store, part by part.
     #[test]
-    fn a_sign_in_survives_an_update_and_a_switch_of_channel() {
+    fn a_sign_in_an_older_build_kept_reads_whole_after_the_update() {
         let long = format!(
             "{{\"access\":\"{}\",\"refresh\":\"r-1\"}}",
             "a".repeat(3000)
         );
+        // Saved as those builds saved it: in parts, the same as now.
         secrets::set_mcp_sign_in("survives", &long).unwrap();
-        for _ in 0..3 {
-            crate::keychain::simulate_new_build("mcp-oauth:survives");
+        let head = crate::keychain::read(&secrets::mcp_sign_in_account("survives", 0)).found();
+        let parts: usize = head.unwrap().split_once('\n').unwrap().0.parse().unwrap();
+        assert!(parts > 1);
+        // Every part read, then gone from Trek's own store, then all in the older one at once.
+        let saved: Vec<(String, String)> = (0..parts)
+            .map(|n| secrets::mcp_sign_in_account("survives", n))
+            .map(|a| (a.clone(), crate::keychain::read(&a).found().unwrap()))
+            .collect();
+        for (account, _) in &saved {
+            crate::keychain::delete(account).unwrap();
+        }
+        for (account, part) in &saved {
+            crate::keychain::plant_shared(account, part);
+        }
+        for _ in 0..2 {
             assert_eq!(
                 secrets::mcp_sign_in("survives").as_deref(),
                 Some(long.as_str())
             );
             assert!(!secrets::mcp_sign_in_locked("survives"));
         }
+        for n in 0..parts {
+            let account = secrets::mcp_sign_in_account("survives", n);
+            assert!(!crate::keychain::in_older_store(&account), "part {n} moved");
+        }
         secrets::delete_mcp_sign_in("survives");
         assert_eq!(secrets::mcp_sign_in("survives"), None);
     }
 
-    /// One an older build saved for itself (0.4.78 and before) is locked: Connections says so
-    /// and Allow access moves it over, part by part, never to be asked for again.
+    /// One a build signed some other way saved for itself (0.4.78 and before) is locked:
+    /// Connections says so, and Allow access makes it Trek's own, part by part.
     #[test]
     fn a_sign_in_an_older_build_saved_is_offered_to_allow_and_then_kept() {
         let mut server = McpServerConfig::http("older", "https://mcp.example.com/mcp", vec![]);
@@ -3062,8 +3085,9 @@ keep_in_tray = false
         let whole = r#"{"access":"a-1","refresh":"r-1"}"#;
         assert_eq!(secrets::mcp_sign_in("older").as_deref(), Some(whole));
         assert!(server.locked_secrets().is_empty());
-        crate::keychain::simulate_new_build("mcp-oauth:older");
+        // Read quietly from then on.
         assert_eq!(secrets::mcp_sign_in("older").as_deref(), Some(whole));
+        assert!(server.locked_secrets().is_empty());
     }
 
     /// A sign-in is kept in parts small enough for Windows' Credential Manager, follows a

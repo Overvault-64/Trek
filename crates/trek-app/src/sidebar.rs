@@ -135,6 +135,23 @@ const ROW_INSET: f32 = look::ROW_INSET;
 /// button lies over the count, `HOVER_BUTTON_RIGHT` in from the header's edge).
 const HOVER_BUTTON: f32 = 18.;
 const HOVER_BUTTON_RIGHT: f32 = 4.;
+/// An open project's + at rest: there, faint, till the pointer comes to its header.
+const QUIET_NEW: f32 = 0.45;
+
+/// A row's title in the room it has. With `pencil` (`look::unsent`), the title is as wide as its
+/// words and the pencil right after them: a long title gives way and ends in an ellipsis, the
+/// pencil stays.
+fn titled(title: Div, pencil: Option<AnyElement>) -> Div {
+    match pencil {
+        Some(pencil) => h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.))
+            .child(title)
+            .child(pencil),
+        None => title.flex_1(),
+    }
+}
 
 /// The most a branch takes on a row: long ones (other apps' `someone/what-it-is`) leave the title
 /// room to read. The tooltip has it whole.
@@ -1162,13 +1179,14 @@ impl Sidebar {
         } else {
             t.title.clone()
         };
+        let pencil = (self.workspace.read(cx).left_unsent(&t.id))
+            .then(|| look::unsent(format!("inbox-unsent-{}", t.id), cx));
         let title = h_flex()
             .h(px(20.))
             .gap(px(look::MARK_GAP))
             .child(look::mark(None, mark, cx))
-            .child(
+            .child(titled(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .when(unread, |el| el.font_weight(FontWeight::MEDIUM))
                     .child(ui::title_text(
@@ -1178,7 +1196,8 @@ impl Sidebar {
                         theme.foreground,
                         cx,
                     )),
-            )
+                pencil,
+            ))
             .child(look::trailing(
                 Some(format!("inbox-time-{}", t.id)),
                 time::relative(t.updated_at),
@@ -1242,7 +1261,8 @@ impl Sidebar {
     /// Codex-style compact row for settled history, dimmer than live work's, its age in the
     /// right-hand column. One whose sub-agents or background work are still going (settled, it
     /// stays here, as a working thread would) has a quiet dot in its state column that names them
-    /// on hover; a Study session has its cap.
+    /// on hover; a Study session has its cap. A message left unsent there: a pencil after the
+    /// title.
     fn line(&self, t: &Thread, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let id = t.id.clone();
@@ -1266,21 +1286,26 @@ impl Sidebar {
         } else {
             t.title.clone()
         };
+        let pencil = (self.workspace.read(cx).left_unsent(&t.id))
+            .then(|| look::unsent(format!("line-unsent-{}", t.id), cx));
         let title = h_flex()
             .h(px(look::LINE_H))
             .gap(px(look::MARK_GAP))
             .child(look::mark(mark_id.map(SharedString::from), mark, cx))
-            .child(div().flex_1().min_w_0().child(ui::title_text(
-                SharedString::from(format!("line-title-{}", t.id)),
-                &shown_title,
-                self.workspace.read(cx).title_reveal(&t.id),
-                if selected {
-                    theme.foreground
-                } else {
-                    theme.foreground.opacity(look::SETTLED)
-                },
-                cx,
-            )))
+            .child(titled(
+                div().min_w_0().child(ui::title_text(
+                    SharedString::from(format!("line-title-{}", t.id)),
+                    &shown_title,
+                    self.workspace.read(cx).title_reveal(&t.id),
+                    if selected {
+                        theme.foreground
+                    } else {
+                        theme.foreground.opacity(look::SETTLED)
+                    },
+                    cx,
+                )),
+                pencil,
+            ))
             .child(look::trailing(
                 Some(format!("line-time-{}", t.id)),
                 time::relative(t.updated_at),
@@ -1324,7 +1349,8 @@ impl Sidebar {
     /// blue loader while it's at work (its turn, its sub-agents, a resume), ember or red for a
     /// turn a quit cut off, a sky dot while only its background work runs, emerald while unread,
     /// its pin or clock, Study's cap. Its title (full strength while at work, open or unread;
-    /// medium while unread), its worktree and its sub-agents' pill. Then the right-hand column:
+    /// medium while unread), a pencil after it for a message left there unsent (whatever the
+    /// state column says), its worktree and its sub-agents' pill. Then the right-hand column:
     /// how long it's been at work in the ink, the way back after a quit, "Paused" at a usage limit,
     /// a session's kind, or how long ago it last changed.
     fn live_line(&self, t: &Thread, selected: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1481,13 +1507,15 @@ impl Sidebar {
             ),
         };
         let strong = selected || unseen || busy;
+        let pencil = ws
+            .left_unsent(&t.id)
+            .then(|| look::unsent(format!("live-line-unsent-{}", t.id), cx));
         let title = h_flex()
             .h(px(look::LINE_H))
             .gap(px(look::MARK_GAP))
             .child(look::mark(mark_id.map(SharedString::from), mark, cx))
-            .child(
+            .child(titled(
                 div()
-                    .flex_1()
                     .min_w_0()
                     .when(unseen && !selected, |el| el.font_medium())
                     .child(ui::title_text(
@@ -1501,7 +1529,8 @@ impl Sidebar {
                         },
                         cx,
                     )),
-            )
+                pencil,
+            ))
             .when_some(t.worktree.as_ref(), |el, wt| {
                 el.child(crate::worktree_ui::branch_chip_up_to(
                     SharedString::from(format!("live-line-branch-{}", t.id)),
@@ -1584,10 +1613,12 @@ impl Sidebar {
     /// A project group's header (live threads and settled history): the project's badge in the
     /// state column, its name in the primary colour (the one row with a badge, so a project never
     /// reads as a section) and how many threads it holds in the right-hand column. The fold
-    /// chevron follows the name (folded, always; open, to the pointer), and on hover "New thread
-    /// here" lies over the count rather than keeping room for itself, so the count ends where
-    /// every other row's right-hand column does. Wrapped in the project menu. Settled history's
-    /// are muted. "No project" has a plain glyph for a badge.
+    /// chevron follows the name (folded, always; open, to the pointer). An open project of the
+    /// live list has "New thread here", a plain +, where its count would be, faint till the
+    /// pointer comes; folded (and in settled history), on hover it lies over the count rather than
+    /// keeping room for itself, so the count ends where every other row's right-hand column does.
+    /// Wrapped in the project menu. Settled history's are muted. "No project" has a plain glyph
+    /// for a badge.
     #[allow(clippy::too_many_arguments)]
     fn group_header(
         &self,
@@ -1619,6 +1650,9 @@ impl Sidebar {
         let group = SharedString::from(format!("{prefix}-proj-group-{pid}"));
         // What "New thread here" takes from the name while it's on show (it lies over the count).
         let hover_room = if here.is_some() { HOVER_BUTTON } else { 0. };
+        // An open project of the live list shows its + all the time, faint, where its count
+        // would be; folded, its count, with the + over it on hover. Settled history's, as folded.
+        let always = !settled && fold == Some(false) && here.is_some();
         let header = h_flex()
             .id(SharedString::from(format!("{prefix}-proj-head-{pid}")))
             .test_support()
@@ -1640,7 +1674,10 @@ impl Sidebar {
                     .h_full()
                     .gap(px(look::MARK_GAP))
                     .cursor_pointer()
-                    .group_hover(group.clone(), |s| s.pr(px(hover_room)))
+                    .when(always, |el| el.pr(px(hover_room)))
+                    .when(!always, |el| {
+                        el.group_hover(group.clone(), |s| s.pr(px(hover_room)))
+                    })
                     .child(
                         h_flex()
                             .flex_none()
@@ -1688,7 +1725,7 @@ impl Sidebar {
                     )
                     // How many it holds, in the right-hand column; "New thread here" lies over it
                     // on hover.
-                    .when_some(count.filter(|n| *n > 0), |el, n| {
+                    .when_some(count.filter(|n| *n > 0 && !always), |el, n| {
                         el.child(
                             div()
                                 .id(SharedString::from(format!("{prefix}-proj-count-{pid}")))
@@ -1730,12 +1767,23 @@ impl Sidebar {
                         .bottom_0()
                         .right(px(HOVER_BUTTON_RIGHT))
                         .items_center()
-                        .invisible()
-                        .group_hover(group.clone(), |s| s.visible())
+                        .when(always, |el| {
+                            el.opacity(QUIET_NEW)
+                                .group_hover(group.clone(), |s| s.opacity(1.))
+                        })
+                        .when(!always, |el| {
+                            el.invisible().group_hover(group.clone(), |s| s.visible())
+                        })
                         .child(
                             ui::icon_button(
                                 SharedString::from(format!("{prefix}-proj-new-{pid}")),
-                                crate::icons::Mark::NewThread,
+                                // A plain +, in the live list: the square pen would read as the
+                                // unsent pencil on the rows under it.
+                                if settled {
+                                    Icon::from(crate::icons::Mark::NewThread)
+                                } else {
+                                    Icon::new(IconName::Plus)
+                                },
                                 tip,
                             )
                             .xsmall()

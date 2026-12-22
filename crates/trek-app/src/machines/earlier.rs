@@ -163,7 +163,10 @@ mod tests {
             id: id.into(),
             seq: 0,
             at: None,
-            body: tr::ItemBody::Notice { text: id.into() },
+            body: tr::ItemBody::Notice {
+                text: id.into(),
+                paper: None,
+            },
         }
     }
 

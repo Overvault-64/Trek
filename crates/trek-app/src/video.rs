@@ -10,8 +10,10 @@
 use crate::artifact::Doc;
 use crate::fluent;
 use crate::scale::{radius, text, to_rems};
+use crate::there::{Missing, Place, There};
+use crate::ui::Tip as _;
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -20,6 +22,8 @@ use std::sync::Arc;
 use trek_core::media::{self, Watch};
 
 const PLUGIN: &str = "trek-answer-video";
+/// The most frames of a call on another machine shown (one asks for far fewer).
+const MOST_FRAMES: usize = 200;
 /// The strip's frames are this tall.
 const THUMB_HEIGHT: f32 = 64.;
 
@@ -64,12 +68,18 @@ pub fn linked_video(url: &str, name: &str, cwd: Option<&Path>) -> Option<Doc> {
 
 /// Plays the videos an answer links on lines of their own.
 pub struct AnswerVideos {
-    /// The answer's folder: relative links are resolved against it.
-    pub cwd: Option<PathBuf>,
+    /// Where the answer's files are: relative links are resolved against its folder.
+    pub place: Place,
 }
 
 struct Parsed {
     doc: Arc<Doc>,
+    name: String,
+}
+
+/// A video an answer links on the machine its thread runs on.
+struct ParsedThere {
+    link: String,
     name: String,
 }
 
@@ -94,7 +104,25 @@ impl MarkdownPlugin for AnswerVideos {
             return None;
         };
         let name = markdown_ast::Node::Link(link.clone()).to_string();
-        let doc = linked_video(&link.url, &name, self.cwd.as_deref())?;
+        let cwd = match &self.place {
+            Place::Here(cwd) => cwd.as_deref(),
+            Place::There(_) if crate::there::is_path(&link.url) => {
+                if !crate::machines::media::is_video(&link.url) {
+                    return None;
+                }
+                let name = match name.trim() {
+                    "" => crate::machines::media::file_name(&link.url),
+                    name => name.to_string(),
+                };
+                let data = ParsedThere {
+                    link: link.url.clone(),
+                    name: name.clone(),
+                };
+                return Some(MarkdownNode::new(PLUGIN, data).text(name));
+            }
+            Place::There(_) => None,
+        };
+        let doc = linked_video(&link.url, &name, cwd)?;
         let name = doc.title.clone().unwrap_or_default();
         Some(
             MarkdownNode::new(
@@ -109,17 +137,34 @@ impl MarkdownPlugin for AnswerVideos {
     }
 
     fn render(&self, node: &MarkdownNode, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let at = node.source_range().map(|r| r.start).unwrap_or(0);
+        if let (Some(v), Place::There(there)) = (node.data::<ParsedThere>(), &self.place) {
+            let shown = crate::there::video(there, &v.link, &v.name, at, window, cx);
+            return div().py_2().child(shown).into_any_element();
+        }
         let Some(video) = node.data::<Parsed>() else {
             return div().into_any_element();
         };
-        let key = key_of(
-            &video.doc,
-            node.source_range().map(|r| r.start).unwrap_or(0),
-        );
+        let key = key_of(&video.doc, at);
         let shown = crate::artifact::video_card(&video.doc, key, window, cx)
             .unwrap_or_else(|| link_line(&video.doc, &video.name, key, cx));
         div().py_2().child(shown).into_any_element()
     }
+}
+
+/// The player of the video in `file` (the copy of one that is `source` elsewhere), at `at`.
+pub(crate) fn player(
+    file: &Path,
+    title: &str,
+    source: &str,
+    at: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let doc = Arc::new(Doc::video(file.to_path_buf(), title.to_string(), source));
+    let key = key_of(&doc, at);
+    crate::artifact::video_card(&doc, key, window, cx)
+        .unwrap_or_else(|| link_line(&doc, title, key, cx))
 }
 
 /// With interactive artifacts off: the video as a line that opens it (in its app, or the browser).
@@ -200,10 +245,16 @@ pub struct WatchedVideo {
     pub output: String,
     /// The row's item, for the card's key.
     pub ix: usize,
+    /// In a thread on another machine, what it said the call saw: its files are there, and the
+    /// answer's manifest isn't looked for here.
+    pub there: Option<(There, trek_remote::WatchedVideo)>,
 }
 
 impl RenderOnce for WatchedVideo {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some((there, watch)) = &self.there {
+            return watched_there(there, watch, self.ix, window, cx);
+        }
         let Some(w) = watched(&self.output, cx) else {
             // The call named its files but they're gone (the cache was cleared): say so, rather
             // than leave a row that ends with nothing under it.
@@ -232,55 +283,144 @@ impl RenderOnce for WatchedVideo {
             .pb_2()
             .pl_8()
             .children(player)
-            .child(strip(&w, self.ix, cx))
+            .child({
+                let frames = w
+                    .watch
+                    .frames
+                    .iter()
+                    .map(|f| (f.t, Some(f.path.clone()), None));
+                strip(
+                    frames.collect(),
+                    w.doc.as_ref().map(|d| d.hash),
+                    self.ix,
+                    cx,
+                )
+            })
             .into_any_element()
     }
 }
 
-/// The frames in a row, each with its time; clicked, the player goes there (or the frame opens).
-fn strip(w: &Arc<Watched>, ix: usize, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let all: Vec<PathBuf> = w.watch.frames.iter().map(|f| f.path.clone()).collect();
-    let hash = w.doc.as_ref().map(|d| d.hash);
-    let frames = w.watch.frames.iter().enumerate().map(|(i, frame)| {
-        let (all, t, path) = (all.clone(), frame.t, frame.path.clone());
-        let width = crate::image_preview::tile_width(&path, px(THUMB_HEIGHT), px(36.), px(160.));
-        v_flex()
-            .id(("watched-frame", ix * 1000 + i))
-            .test_support()
-            .aria_label(format!("Frame at {}", media::clock(t)))
-            .flex_none()
-            .gap(px(3.))
-            .cursor_pointer()
-            .child(
-                div()
-                    .w(width)
-                    .h(px(THUMB_HEIGHT))
-                    .rounded(px(fluent::control(radius::CONTROL)))
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(theme.border)
-                    .hover(|s| s.border_color(theme.foreground.opacity(0.35)))
-                    .child(
-                        crate::pictures::picture(&path, crate::pictures::Fit::Tile)
-                            .size_full()
-                            .object_fit(ObjectFit::Cover),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(text::META))
-                    .text_color(theme.muted_foreground)
-                    .font_family(theme.mono_font_family.clone())
-                    .child(media::clock(t)),
-            )
-            .on_click(move |_, window, cx| {
-                if !hash.is_some_and(|h| crate::artifact::seek(h, t, window, cx)) {
-                    crate::image_preview::open(all.clone(), i, window, cx);
-                }
-            })
+/// What a call on another machine saw: its video and frames, fetched as they're drawn.
+fn watched_there(
+    there: &There,
+    watch: &trek_remote::WatchedVideo,
+    ix: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    use crate::machines::media::{self as remote, Shown, What};
+    let title = title_of(&watch.source);
+    let mut hash = None;
+    let video = watch.video.as_ref().filter(|path| remote::is_video(path));
+    let player = video.map(|path| {
+        let key = there.key(What::File(path.clone()));
+        if let Shown::Ready(file) = remote::shown(&key, cx) {
+            hash = Some(Doc::video(file, title.clone(), &watch.source).hash);
+        }
+        crate::there::video(there, path, &title, ix, window, cx)
     });
-    let count = w.watch.frames.len();
+    let frames = watch
+        .frames
+        .iter()
+        .take(MOST_FRAMES)
+        .map(|f| {
+            let (here, missing) = crate::there::small_picture(there, f.path.clone(), cx);
+            (f.t, here, missing)
+        })
+        .collect();
+    v_flex()
+        .w_full()
+        .gap_2()
+        .pt_1()
+        .pb_2()
+        .pl_8()
+        .children(player)
+        .child(strip(frames, hash, ix, cx))
+        .into_any_element()
+}
+
+/// The frames in a row, each with its time; clicked, the player goes there (or the frame opens).
+/// `frames`: the seconds each is at, its picture (`None` while it isn't here), and why it isn't
+/// coming. `hash`: the player's page.
+fn strip(
+    frames: Vec<(f64, Option<PathBuf>, Option<Missing>)>,
+    hash: Option<u64>,
+    ix: usize,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let count = frames.len();
+    let all: Vec<PathBuf> = frames.iter().filter_map(|(_, p, _)| p.clone()).collect();
+    let mut here = 0;
+    let frames = frames
+        .into_iter()
+        .enumerate()
+        .map(|(i, (t, path, missing))| {
+            // Its place among the frames that can be opened.
+            let at = path.as_ref().map(|_| {
+                here += 1;
+                here - 1
+            });
+            let all = all.clone();
+            let width = match &path {
+                Some(p) => crate::image_preview::tile_width(p, px(THUMB_HEIGHT), px(36.), px(160.)),
+                None => px(THUMB_HEIGHT * 16. / 9.),
+            };
+            v_flex()
+                .id(("watched-frame", ix * 1000 + i))
+                .test_support()
+                .aria_label(format!("Frame at {}", media::clock(t)))
+                .flex_none()
+                .gap(px(3.))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .w(width)
+                        .h(px(THUMB_HEIGHT))
+                        .rounded(px(fluent::control(radius::CONTROL)))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(theme.border)
+                        .hover(|s| s.border_color(theme.foreground.opacity(0.35)))
+                        .map(|el| match &path {
+                            Some(path) => el.child(
+                                crate::pictures::picture(path, crate::pictures::Fit::Tile)
+                                    .size_full()
+                                    .object_fit(ObjectFit::Cover),
+                            ),
+                            None => el
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(theme.foreground.opacity(0.035))
+                                .when(missing.is_some(), |el| {
+                                    el.child(
+                                        Icon::new(crate::assets::Lucide::ImageOff)
+                                            .small()
+                                            .text_color(theme.muted_foreground),
+                                    )
+                                }),
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(text::META))
+                        .text_color(theme.muted_foreground)
+                        .font_family(theme.mono_font_family.clone())
+                        .child(media::clock(t)),
+                )
+                .when_some(missing.as_ref().map(Missing::says), |el, says| el.tip(says))
+                .on_click(move |_, window, cx| {
+                    if let Some(missing) = &missing {
+                        missing.try_again(cx);
+                    }
+                    if !hash.is_some_and(|h| crate::artifact::seek(h, t, window, cx))
+                        && let Some(at) = at
+                    {
+                        crate::image_preview::open(all.clone(), at, window, cx);
+                    }
+                })
+        });
     v_flex()
         .w_full()
         .gap_1()

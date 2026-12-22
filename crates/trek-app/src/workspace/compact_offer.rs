@@ -95,7 +95,7 @@ impl Workspace {
             return None;
         }
         if self.turn_running(id)
-            || self.pause(id).is_some()
+            || self.held_back(id)
             || live.pending_switch.is_some()
             || !live.permissions.is_empty()
             || !self.can_compact(scope, &thread.agent)

@@ -61,6 +61,9 @@ pub struct Composer {
     pickers: Pickers,
     /// Images going out with the next message.
     outbox: Outbox,
+    /// The outbox's images and files as last noted unsent: they change in many places, and a
+    /// change shows here, at the next render.
+    attached_noted: Vec<PathBuf>,
     snapshotting: bool,
     /// Windows: the wait for what Snipping Tool puts on the clipboard (`snapshot_by_screenclip`).
     /// It ends with the composer, and with `window` (a composer can outlive its window).
@@ -468,6 +471,7 @@ impl Composer {
             input,
             pickers,
             outbox: Outbox::default(),
+            attached_noted: vec![],
             snapshotting: false,
             screenclip: None,
             window: window.window_handle(),
@@ -782,7 +786,7 @@ impl Composer {
         self.note_unsent(cx);
         if sent {
             self.workspace
-                .update(cx, |ws, _| ws.note_prompt_sent(&scope));
+                .update(cx, |ws, cx| ws.note_prompt_sent(&scope, cx));
         }
         if consulting && sent && !self.consult_pinned {
             self.consult.consultants.clear();
@@ -961,8 +965,8 @@ impl Composer {
         if !text.is_empty() || !images.is_empty() {
             let (scope, kept, attached) = (self.scope.clone(), text.clone(), images.clone());
             let now = cx.background_executor().now();
-            self.workspace.update(cx, |ws, _| {
-                ws.note_unsent(&scope, &old, &kept, attached, now)
+            self.workspace.update(cx, |ws, cx| {
+                ws.note_unsent(&scope, &old, &kept, attached, now, cx)
             });
         }
         if !text.is_empty() || !images.is_empty() || restate {
@@ -1063,8 +1067,9 @@ impl Composer {
         }
         let (scope, key) = (self.scope.clone(), self.draft_key.clone());
         let now = cx.background_executor().now();
-        self.workspace
-            .update(cx, |ws, _| ws.note_unsent(&scope, &key, &text, images, now));
+        self.workspace.update(cx, |ws, cx| {
+            ws.note_unsent(&scope, &key, &text, images, now, cx)
+        });
     }
 
     /// What the last run kept for `key`, once.
@@ -1631,6 +1636,7 @@ impl Composer {
                 .fold((0u32, 0u32), |(a, r), (fa, fr)| (a + fa, r + fr));
             // Its caret opens that turn's diff, as the card's Review does.
             let ws = self.workspace.clone();
+            let scope = self.scope.clone();
             let (thread, end) = (id.clone(), turn_end.clone().unwrap_or_default());
             changes_chip(
                 files.len(),
@@ -1638,7 +1644,12 @@ impl Composer {
                 removed,
                 move |_, _, cx| {
                     let (thread, end) = (thread.clone(), end.clone());
-                    ws.update(cx, |_, cx| {
+                    ws.update(cx, |ws, cx| {
+                        // Another machine's git isn't here to ask: its card lists the files.
+                        if crate::machines::is_remote(&thread) {
+                            let end = crate::workspace::ItemRef::Id(end);
+                            return ws.reveal_in(&scope, end, cx);
+                        }
                         cx.emit(crate::workspace::WorkspaceEvent::ShowTurnDiff {
                             thread,
                             end,
@@ -1713,7 +1724,7 @@ impl Composer {
             let Some(id) = ws.thread_id_in(&self.scope).map(str::to_string) else {
                 return;
             };
-            if ws.turn_running(&id) || ws.pause(&id).is_some() {
+            if ws.turn_running(&id) || ws.held_back(&id) {
                 return;
             }
             let Some(before) = ws.live.get(&id).and_then(|l| l.context).map(|c| c.0) else {
@@ -1856,7 +1867,9 @@ impl Composer {
             }
         };
         // Stopped ahead of the limit, as Trek asked, rather than by it.
-        let title = if pause.wrapped {
+        let title = if pause.cleared {
+            "Usage limit reset"
+        } else if pause.wrapped {
             "Wrapped up before the limit"
         } else {
             "Usage limit reached"
@@ -1868,6 +1881,7 @@ impl Composer {
                 when(at + trek_core::limit::RESUME_GRACE_MS)
             ),
             (Some(at), false) => format!("Resets {}", when(at)),
+            (None, _) if pause.cleared => "Ready to go on".to_string(),
             (None, _) => "Reset time unknown".to_string(),
         };
         let action = |key: &'static str, label: SharedString, strong: bool| {
@@ -1930,9 +1944,13 @@ impl Composer {
                     .into_any_element(),
             ),
             (false, _) => actions.push(
-                action("limit-retry", "Try again".into(), true)
-                    .on_click(on(|ws, id, cx| ws.end_pause(id, true, cx)))
-                    .into_any_element(),
+                action(
+                    "limit-retry",
+                    if pause.cleared { "Resume" } else { "Try again" }.into(),
+                    true,
+                )
+                .on_click(on(|ws, id, cx| ws.end_pause(id, true, cx)))
+                .into_any_element(),
             ),
         }
         if pause.resets_at.is_some() && !snoozed && !offered {
@@ -5012,6 +5030,15 @@ impl Render for Composer {
         #[cfg(any(test, feature = "test-support", feature = "shots"))]
         crate::test_support::rendered("Composer");
         self.redraw_when_chip_goes(cx);
+        // An attachment alone is a message not sent yet, as typing is.
+        let attached = (self.outbox.paths.iter())
+            .chain(&self.outbox.files)
+            .cloned()
+            .collect::<Vec<_>>();
+        if attached != self.attached_noted {
+            self.attached_noted = attached;
+            cx.defer_in(window, |this, _, cx| this.note_unsent(cx));
+        }
         self.redraw_when_cache_lapses(cx);
         let ws = self.workspace.read(cx);
         let prefs = ws.prefs_in(&self.scope);
@@ -5048,6 +5075,9 @@ impl Render for Composer {
         // Stop also ends sub-agents still at work after their parent's turn, unless there's a
         // message to send: the parent is free to take it.
         let running = own_turn || (children_working && empty);
+        // With a message to send the button does what Enter does, steering or queueing it (its
+        // tip says which), and ⌘. still stops. An edited message goes only once the turn is over.
+        let stops = running && (empty || self.editing.is_some());
         // The turn waits on the user (its own card above, or a sub-agent's): the button says so,
         // in the colour of what needs them, rather than offer Stop as if it were at work.
         let awaiting = thread.as_ref().filter(|_| own_turn).and_then(|t| {
@@ -5214,7 +5244,7 @@ impl Render for Composer {
                 .child(Icon::new(glyph).size(px(look::ICON)).text_color(ember))
                 .when(fit.awaiting_words, |el| el.child(label))
                 .into_any_element()
-        } else if running {
+        } else if stops {
             // Neutral: ember is for what needs the user and the main action, red for what failed.
             square("stop")
                 .test_support()

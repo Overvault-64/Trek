@@ -271,6 +271,20 @@ class MergePr(unittest.TestCase):
         jobs = [dict(j, conclusion='failure') for j in LIVE_OK]
         self.assertTrue(self.verdict(FakeGh(['crates/trek-app/src/lib.rs'], live=[jobs, LIVE_OK])))
 
+    def test_a_cancelled_ci_or_live_run_is_refused(self):
+        app = ['crates/trek-app/src/lib.rs']
+        # The run ends "failure" when its summary job still ran, "cancelled" when nothing did.
+        for ended in ('cancelled', 'failure'):
+            ok, why = merge.verdict(7, FakeGh(app, ci=(('completed', ended),), live=[LIVE_OK]), ROOT, delay=0)
+            self.assertFalse(ok, ended)
+            self.assertTrue(any(f'ended {ended}' in line for line in why), why)
+        # Live, all three platforms cancelled or only one: its status ("Cancelled") isn't asked.
+        for stopped in (merge.LIVE_JOBS, merge.LIVE_JOBS[:1]):
+            jobs = [dict(j, conclusion='cancelled') if j['name'] in stopped else j for j in LIVE_OK]
+            ok, why = merge.verdict(7, FakeGh(app, live=[jobs + [{'name': 'Live result', 'conclusion': 'failure'}]]), ROOT, delay=0)
+            self.assertFalse(ok, stopped)
+            self.assertTrue(any('no Live run passed' in line for line in why), why)
+
     def test_a_docs_change_needs_no_live_run(self):
         self.assertTrue(self.verdict(FakeGh(['docs/CI.md'])))
         self.assertTrue(self.verdict(FakeGh(['docs/CI.md'], ci=())))

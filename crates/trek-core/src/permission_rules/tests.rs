@@ -3393,3 +3393,37 @@ fn lines_a_sixth_security_review_ran_stay_refused() {
         passes("gh pr merge", line);
     }
 }
+
+/// A line cut off inside its quotes, as an agent writing one could leave it. It can't be read, so
+/// no allow covers it, one for the shell tool or for every command included, and a deny holds.
+#[test]
+fn a_line_cut_off_after_a_backslash_or_in_a_bracket_is_not_allowed() {
+    for line in [
+        "gh \"\\",
+        "gh \"a\\",
+        "gh \"${x:-\\",
+        "gh ${x:-\\",
+        "gh \"${'",
+        "gh ${'",
+        "gh ${x:-\"\\",
+        "gh $(echo \"\\",
+        "gh `echo \"\\",
+        "cat <<\"\\",
+        "gh pr view > \"\\",
+        "x=\"\\",
+        "gh $'\\",
+    ] {
+        assert_eq!(action_for(&[allow("gh")], line), None, "{line}");
+        assert_eq!(action_for(&[allow("*")], line), None, "{line}");
+        let tool = rule(RuleKind::Tool, "bash", RuleAction::Allow);
+        assert_eq!(action_for(&[tool], line), None, "{line}");
+        let denied = Some(RuleAction::Deny);
+        assert_eq!(action_for(&[deny("rm")], line), denied, "{line}");
+        // cmd.exe runs it: a backslash is a letter there, and a quote needn't close.
+        let program = line.split([' ', '=']).next().unwrap();
+        let in_cmd = Call::command_in_cmd("cmd", line);
+        let in_cmd = |rule| decide(&[rule], &in_cmd, None).map(|v| v.action);
+        assert_eq!(in_cmd(deny(program)), denied, "{line}");
+        assert_eq!(in_cmd(allow("git")), None, "{line}");
+    }
+}

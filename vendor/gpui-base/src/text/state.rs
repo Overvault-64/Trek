@@ -1025,6 +1025,7 @@ impl Render for TextViewState {
         // Built every frame, so everything in it is shared, not copied.
         let node_cx = NodeContext {
             offset: self.parsed_content.node_cx.offset,
+            mark_depth: 0,
             link_refs: self.parsed_content.node_cx.link_refs.clone(),
             style: self.text_view_style.clone(),
             code_block_actions: self.code_block_actions.clone(),

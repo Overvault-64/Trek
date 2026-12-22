@@ -6895,7 +6895,7 @@ fn accounts_demo(ws: &Entity<Workspace>, cx: &mut App) {
 /// `pr-demo <state>`: a PR/release card with made-up contents appended to the thread on
 /// screen (`pr_card::demo`), so its states can be shot without a real `gh`. States: open,
 /// creating, pushing, opening, fetching, checking, conflicted, resolving, resolved, ready,
-/// merging, merged, closed, failed, release, release-published, release-failed, run,
+/// cancelled (its checks were), merging, merged, closed, failed, release, release-published, release-failed, run,
 /// run-running, run-passed, run-failed.
 fn pr_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) {
     ws.update(cx, |ws, cx| {
@@ -7085,8 +7085,9 @@ fn import_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
 /// `checks-demo <state>`: the thread on screen has a pull request whose checks say `state`, from a
 /// made-up `gh` in the disposable data folder, so the real look, the row, the bar, the card and
 /// Send to agent can be seen with nothing going to GitHub. States: failed, failed-more (another
-/// check fails on the commit), again (a new commit fails, each time), pending, passing, auto (the project
-/// sends by itself), off (it doesn't), offline.
+/// check fails on the commit), again (a new commit fails, each time), cancelled (the run was, its
+/// summary failing), cancelled-failed (after a check had failed), pending, passing, auto (the
+/// project sends by itself), off (it doesn't), offline.
 fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Result<()> {
     let dir = trek_core::paths::data_dir().join("checks-demo");
     std::fs::create_dir_all(&dir)?;
@@ -7111,7 +7112,32 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
         "__typename": "CheckRun", "name": "test (macos)", "status": "IN_PROGRESS", "conclusion": "",
         "detailsUrl": "https://github.com/acme/web/actions/runs/1002/job/3",
     });
+    // A check of a run that was cancelled, with when it began and ended.
+    let stopped = |name: &str, conclusion: &str, job: u32, from: &str, to: &str| {
+        serde_json::json!({
+            "__typename": "CheckRun", "name": name, "workflowName": "CI", "status": "COMPLETED",
+            "conclusion": conclusion,
+            "startedAt": format!("2026-11-05T{from}Z"), "completedAt": format!("2026-11-05T{to}Z"),
+            "detailsUrl": format!("https://github.com/acme/web/actions/runs/1003/job/{job}"),
+        })
+    };
     let (oid, checks) = match arg {
+        "cancelled" | "cancelled-failed" => {
+            let lint = if arg == "cancelled" {
+                "SUCCESS"
+            } else {
+                "FAILURE"
+            };
+            (
+                oid_after,
+                vec![
+                    stopped("clippy", lint, 1, "10:00:00", "10:04:00"),
+                    stopped("test (macos)", "CANCELLED", 2, "10:00:00", "10:09:30"),
+                    stopped("test (windows)", "CANCELLED", 3, "10:00:00", "10:09:35"),
+                    stopped("CI result", "FAILURE", 4, "10:09:47", "10:09:51"),
+                ],
+            )
+        }
         "failed-more" => (
             "abc1234",
             vec![
@@ -7165,12 +7191,12 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
     )?;
     let script = if cfg!(windows) {
         format!(
-            "@echo off\r\nset \"dir={}\"\r\nif exist \"%dir%\\offline\" (\r\n  echo error connecting to api.github.com 1>&2\r\n  exit /b 1\r\n)\r\nif \"%~1 %~2\"==\"pr view\" type \"%dir%\\view.json\"\r\nif \"%~1 %~2\"==\"run view\" type \"%dir%\\log.txt\"\r\nif \"%~1 %~2\"==\"api rate_limit\" type \"%dir%\\rate_limit.json\"\r\nif \"%~1 %~2\"==\"pr merge\" copy /y \"%dir%\\merged.json\" \"%dir%\\view.json\" >nul\r\n",
+            "@echo off\r\nset \"dir={}\"\r\nif exist \"%dir%\\offline\" (\r\n  echo error connecting to api.github.com 1>&2\r\n  exit /b 1\r\n)\r\nif \"%~1 %~2\"==\"pr view\" type \"%dir%\\view.json\"\r\nif \"%~1 %~2\"==\"run view\" type \"%dir%\\log.txt\"\r\nif \"%~1 %~3\"==\"api --hostname\" echo The run was canceled by @someone.\r\nif \"%~1 %~2\"==\"api rate_limit\" type \"%dir%\\rate_limit.json\"\r\nif \"%~1 %~2\"==\"pr merge\" copy /y \"%dir%\\merged.json\" \"%dir%\\view.json\" >nul\r\n",
             dir.display()
         )
     } else {
         format!(
-            "#!/bin/sh\ndir='{}'\nif [ -e \"$dir/offline\" ]; then echo 'error connecting to api.github.com' >&2; exit 1; fi\ncase \"$1 $2\" in\n  'pr view') cat \"$dir/view.json\" ;;\n  'run view') cat \"$dir/log.txt\" ;;\n  'api rate_limit') cat \"$dir/rate_limit.json\" ;;\n  'pr merge') cp \"$dir/merged.json\" \"$dir/view.json\" ;;\nesac\n",
+            "#!/bin/sh\ndir='{}'\nif [ -e \"$dir/offline\" ]; then echo 'error connecting to api.github.com' >&2; exit 1; fi\ncase \"$1 $2\" in\n  'pr view') cat \"$dir/view.json\" ;;\n  'run view') cat \"$dir/log.txt\" ;;\n  api\\ *annotations) echo 'The run was canceled by @someone.' ;;\n  'api rate_limit') cat \"$dir/rate_limit.json\" ;;\n  'pr merge') cp \"$dir/merged.json\" \"$dir/view.json\" ;;\nesac\n",
             dir.display()
         )
     };

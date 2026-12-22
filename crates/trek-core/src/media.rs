@@ -262,6 +262,24 @@ pub fn mentioned_dirs(text: &str, cwd: Option<&Path>) -> Vec<PathBuf> {
 /// words (typed with the `@` picker, a relative path, one that's gone) stays in them, and so does
 /// every mention before it.
 pub fn split_attached(text: &str, exists: impl Fn(&Path) -> bool) -> (&str, Vec<PathBuf>) {
+    split_attached_by(text, |raw| {
+        let path = if let Some(home_relative) = raw.strip_prefix("~/") {
+            crate::paths::home().join(home_relative)
+        } else if Path::new(raw).is_absolute() {
+            PathBuf::from(raw)
+        } else {
+            return None;
+        };
+        exists(&path).then_some(path)
+    })
+}
+
+/// `split_attached`, where `file` says which file a mention (as written, without its `@` and
+/// quotes) names, if one: a message of another computer's has paths as that one writes them.
+pub fn split_attached_by(
+    text: &str,
+    file: impl Fn(&str) -> Option<PathBuf>,
+) -> (&str, Vec<PathBuf>) {
     let mut rest = text.trim_end();
     let mut found = Vec::new();
     loop {
@@ -292,16 +310,9 @@ pub fn split_attached(text: &str, exists: impl Fn(&Path) -> bool) -> (&str, Vec<
             .chars()
             .next_back()
             .is_none_or(char::is_whitespace);
-        let path = if let Some(home_relative) = raw.strip_prefix("~/") {
-            crate::paths::home().join(home_relative)
-        } else if Path::new(raw).is_absolute() {
-            PathBuf::from(raw)
-        } else {
+        let Some(path) = file(raw).filter(|_| word_start) else {
             break;
         };
-        if !word_start || !exists(&path) {
-            break;
-        }
         found.push(path);
         rest = rest[..start].trim_end();
     }
@@ -403,6 +414,13 @@ mod tests {
         assert_eq!(
             split_attached(&format!("{}\n", at(&a)), here),
             ("", vec![a.clone()])
+        );
+        // Another computer's, as it writes them.
+        let theirs = r"C:\Users\me\log.txt";
+        let known = |raw: &str| (raw == theirs).then(|| PathBuf::from(raw));
+        assert_eq!(
+            split_attached_by(&format!("why? @{theirs}"), known),
+            ("why?", vec![PathBuf::from(theirs)])
         );
         // A mention among the words is part of them, and so is all before it.
         let inline = format!("see {} first, then", at(&a));

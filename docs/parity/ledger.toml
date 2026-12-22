@@ -1068,7 +1068,7 @@ macos = "yes"
 windows = "no"
 linux = "no"
 live_macos = ["route settings:passwords", "wait 800", "reveal browser-passwords", "count browser-passwords 1"]
-how = { macos = "A vault sealed with AES-256-GCM under a key in the login Keychain; Trek's script in a content world of its own sees sign-in fields in the top frame, offers to save after the user's own sign-in, and fills only on the password's origin (or its https site), after the user picks it on Trek's bar and Touch ID. Settings › Passwords & Keys shows, edits, deletes and exports what is kept.", windows = "Not there: see the note." }
+how = { macos = "A vault sealed with AES-256-GCM under a key in the login Keychain; Trek's script in a content world of its own sees sign-in fields in the page, in its frames (each for the frame's own origin) and in open shadow roots, offers to save after the user's own sign-in, and fills only on the password's origin (or its https site), after the user picks it on Trek's bar and Touch ID. Settings › Passwords & Keys shows, edits, deletes and exports what is kept.", windows = "Not there: see the note." }
 note = "Windows and Linux: the vault is cross-platform (`trek-passkeys`, tested in CI on all three; the key goes in Credential Manager or the Secret Service), but nothing in the Browser saves or fills there yet: WebView2 and WebKitGTK each need their own isolated script world and message channel for Trek's sign-in script, and Settings' page is built on the macOS Touch ID prompt. Bringing them means that script channel per backend and Windows Hello or a password prompt in Touch ID's place."
 code = ["crates/trek-app/src/panels/browser/passwords.rs", "crates/trek-app/src/settings_view/passwords.rs", "crates/trek-app/src/settings_view.rs", "crates/trek-app/src/panels/browser.rs", "crates/trek-passkeys/src/vault.rs", "crates/trek-passkeys/src/text.rs"]
 tests = ["crates/trek-passkeys/src/vault.rs", "crates/trek-passkeys/src/text.rs", "crates/trek-app/src/panels/browser/fixtures/passwords_check.py"]
@@ -1734,9 +1734,22 @@ windows = "yes"
 linux = "yes"
 live = ["route no-project", "pair-self", "wait 4000", "machine-draft", "type hello there", "key enter", "wait 5000", "count user-msg* 1", "hover user-msg#0", "click rewind-user#0", "wait 1500", "count confirm-card 1", "click confirm-go", "wait 4000", "count user-msg* 0", "pair-self leave", "wait 800", "count machine-head* 0"]
 how = { macos = "`turn_action`, `turn_preview` and `thread_action` over the machine's own connection; the machine rewinds, forks and deletes its own thread and this computer shows what it answers.", windows = "The same code: a PC asks a Mac, and a Mac a PC (the owner's case), with the requests a phone has always made." }
-note = "Until 0.4.67 each said \"Do that in Trek on <machine>\". Shared code, tested on both CIs against a loopback machine (tests/machines.rs). Works with a machine on 0.4.67 (it has served these to phones since 0.4.8). Not yet seen between two real computers. Still the machine's alone: its git panel and diffs, terminal, explorer and editor, side chat, queue, limit bar and PR cards' buttons (docs/MULTI-MACHINE.md)."
+note = "Until 0.4.67 each said \"Do that in Trek on <machine>\". Shared code, tested on both CIs against a loopback machine (tests/machines.rs). Works with a machine on 0.4.67 (it has served these to phones since 0.4.8). Not yet seen between two real computers. Still the machine's alone: its git panel and diffs, terminal, explorer and editor, side chat, queue and limit bar (docs/MULTI-MACHINE.md)."
 code = ["crates/trek-app/src/machines/turns.rs", "crates/trek-app/src/machines.rs", "crates/trek-app/src/workspace.rs", "crates/trek-app/src/thread_view.rs", "crates/trek-app/src/composer.rs", "crates/trek-app/src/thread_menu.rs"]
 tests = ["crates/trek-app/tests/machines.rs", "crates/trek-app/src/machines/turns.rs"]
+
+[[feature]]
+id = "machine-components"
+area = "Machines"
+what = "A thread on another machine draws its cards (pull request, run, release, Paper), changed files, pictures, videos and links as at home, their files fetched from the machine"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live_skip = "The isolated app paired with itself has the thread as its own too, so an element count can't tell the copy that was fetched from the file at home; tests/machines/components.rs reads both and says which each picture came from."
+how = { macos = "The machine's items become the rows the same things have here (`map_items`), and their files are asked of it (`attachment`, `media`) into a folder of this launch's in the cache.", windows = "The same code: a path of a Mac's is never looked for on a PC, or a PC's on a Mac, and a fetched file's name leaves out what Windows can't have in one (its devices' names, `:`)." }
+note = "New in 0.4.83 on the side that shows the thread; the machine may be older, and what it doesn't send is left out or said in words (docs/MULTI-MACHINE.md). Shared code, tested on both CIs against loopback and scripted machines. Not yet seen between two real computers."
+code = ["crates/trek-app/src/machines.rs", "crates/trek-app/src/machines/parts.rs", "crates/trek-app/src/machines/media.rs", "crates/trek-app/src/there.rs", "crates/trek-app/src/remote/media.rs"]
+tests = ["crates/trek-app/tests/machines.rs", "crates/trek-app/tests/machines/components.rs", "crates/trek-app/src/machines/media.rs", "crates/trek-app/src/there.rs"]
 
 [[feature]]
 id = "machine-secret"
@@ -2018,16 +2031,16 @@ macos = "yes"
 windows = "yes"
 linux = "partial"
 live = ["route settings:api-keys", "wait 300", "count save-anthropic 1", "count save-openai 1"]
-how = { macos = "The Keychain; Node from Homebrew or Trek's own. An MCP connection's credentials (its sign-in, tokens and OAuth client secret) are saved through /usr/bin/security under dev.trek.Trek.shared, because an item a self-signed build saves is locked to that build; API keys and everything else stay with the build (one Allow access after an update). Any program the user runs can read the shared items through that tool, so Trek's own permission rule refuses agents' commands that would (permission-rules). The hand-run tests that prove it use the real login keychain, so they are Mac only.", windows = "Credential Manager; Trek's own Node. Any build of Trek reads what an earlier one saved there, so there is no shared store to move to.", linux = "The desktop's keyring through the Secret Service (GNOME Keyring, KWallet); Node found on the PATH (nvm, fnm, Volta) or Trek's own." }
+how = { macos = "The Keychain; Node from Homebrew or Trek's own. Every secret, an MCP connection's credentials (its sign-in, tokens and OAuth client secret) included, is kept under Trek's own service (dev.trek.Trek); releases share Trek's Developer ID, so they read it after an update without a prompt. What builds 0.4.79 to 0.4.82 kept under dev.trek.Trek.shared moves in as a release starts (keychain::move_in), item by item, each deleted there only once it reads back; one that can't move yet stays and still reads, and the next start tries again. A build signed some other way reads those items where they are and moves nothing. Trek's own permission rule keeps agents' commands away from Trek's items (permission-rules). The move, the release check and the hand-run test that uses the real login keychain are Mac only.", windows = "Credential Manager; Trek's own Node. Any build of Trek reads what an earlier one saved there, so there is no shared store to move to.", linux = "The desktop's keyring through the Secret Service (GNOME Keyring, KWallet); Node found on the PATH (nvm, fnm, Volta) or Trek's own." }
 note = "npm's warnings and notices are quiet for Trek's own Node on both platforms now (they were on Windows only). An installed Node is found first on Windows too (Program Files, nvm-windows, Volta, fnm, Scoop, Chocolatey), as on the Mac. Linux: a session with no Secret Service running (a bare window manager, a server) can't save keys: Settings says so rather than write them to a file. The check that a call to the store from the window's thread fails a test tries itself out on the Mac and Linux only: in CI's Windows builds, which have no line info, a trace names the wrong functions."
 code = ["crates/trek-core/src/keychain.rs", "crates/trek-core/src/keychain/watch.rs", "crates/trek-app/src/workspace/secret_queue.rs", "crates/trek-app/src/workspace/node_setup.rs", "crates/trek-core/src/node.rs"]
 tests = ["crates/trek-app/tests/settings_pages.rs"]
 
 [[feature.promise]]
-what = "Secrets agents name by reference (ref:), secret and payment providers' tokens (provider-token:) and the audit chain (audit:) never go where every build reads: the shared store refuses them as it refuses an AI provider's key, because an agent's shell can read that store"
-macos = "crates/trek-core/src/keychain.rs::secrets_and_provider_tokens_never_land_in_the_shared_store"
-windows = "crates/trek-core/src/keychain.rs::secrets_and_provider_tokens_never_land_in_the_shared_store"
-linux = "crates/trek-core/src/keychain.rs::secrets_and_provider_tokens_never_land_in_the_shared_store"
+what = "Nothing new is saved where builds 0.4.79 to 0.4.82 kept a connection's credentials: a connection's token, an AI provider's key and a secret named by reference all land in Trek's own store"
+macos = "crates/trek-core/src/keychain.rs::nothing_new_goes_in_the_older_store"
+windows = "crates/trek-core/src/keychain.rs::nothing_new_goes_in_the_older_store"
+linux = "crates/trek-core/src/keychain.rs::nothing_new_goes_in_the_older_store"
 
 [[feature]]
 id = "devices-sidebar"
@@ -2661,7 +2674,7 @@ what = "Keep or Undo what a thread's agent changed, file by file and hunk by hun
 macos = "yes"
 windows = "yes"
 linux = "yes"
-live = ["route project:{project}", "pace 10", "send mock:write", "wait idle 60000", "wait 3000", "pace 0", "count changes-review* 1", "count changes-undo* 1"]
+live = ["route project:{project}", "pace 10", "send mock:write", "wait idle 60000", "wait shown changes-review* 20000", "pace 0", "count changes-review* 1", "count changes-undo* 1"]
 how = { macos = "The thread's folder and git's top folder are matched as the file system names them.", windows = "They're matched regardless of case and of `/` or `\\`, with the `\\\\?\\` that resolving a path adds taken off, so git's `C:/…` meets the thread's `C:\\…`." }
 code = ["crates/trek-app/src/workspace/review.rs"]
 tests = ["crates/trek-app/src/workspace/review.rs", "crates/trek-app/tests/ide.rs"]
