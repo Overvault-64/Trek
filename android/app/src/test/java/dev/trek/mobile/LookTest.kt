@@ -1,5 +1,6 @@
 package dev.trek.mobile
 
+import dev.trek.mobile.ui.theme.LookPace
 import dev.trek.mobile.model.AppearanceKey
 import dev.trek.mobile.model.ArtChoice
 import dev.trek.mobile.model.ArtCollection
@@ -245,9 +246,27 @@ class LookTest {
     }
 }
 
+/** A theme's pace, on top of the phone's own setting. */
+class LookPaceTest {
+    @Test fun aThemesPaceIsOnTopOfThePhones() {
+        var motion = Look.Motion.CALM
+        var phone = 1f
+        val pace = LookPace({ phone }) { motion }
+        assertEquals(1.35f, pace.scaleFactor, 0.001f)
+        phone = 0.5f
+        motion = Look.Motion.BRISK
+        assertEquals(0.375f, pace.scaleFactor, 0.001f)
+        // Still leaves the moves out elsewhere: it doesn't stop what shows that work goes on.
+        motion = Look.Motion.STILL
+        assertEquals(0.5f, pace.scaleFactor, 0.001f)
+        phone = 0f
+        assertEquals(0f, pace.scaleFactor, 0f)
+    }
+}
+
 /**
- * "Match your Mac" with two computers paired: a MacBook (Console, with a painting), paired first,
- * and T-Book (Trek's own look). It follows one of them, whichever answers first
+ * "Match your Mac" with two computers paired: a laptop (Console, with a painting), paired first,
+ * and a studio computer (Trek's own look). It follows one of them, whichever answers first
  * (FollowedLookTests on the iPhone).
  */
 class FollowedLookTest {
@@ -258,7 +277,7 @@ class FollowedLookTest {
 
     private val settings = MapSettings()
     private var store = newStore()
-    private var computers = listOf(LookComputer("macbook", "MacBook Air"), LookComputer("tbook", "T-Book"))
+    private var computers = listOf(LookComputer("laptop", "Laptop"), LookComputer("studio", "Studio"))
     private var picked: String? = null
 
     private fun newStore() = LookStore(settings) { it == "demo" }
@@ -280,58 +299,58 @@ class FollowedLookTest {
     private fun shows(id: String, opens: String = id) = assertEquals(id to opens, store.look.id to opensIn)
 
     @Test fun `the second computer answering first changes nothing`() {
-        answers("macbook", console)
+        answers("laptop", console)
         relaunch()
         shows("console")
-        answers("tbook", plain)
+        answers("studio", plain)
         shows("console")
         assertEquals("builtin:paintings/notch", store.art?.piece?.spec)
-        answers("macbook", console)
+        answers("laptop", console)
         shows("console")
     }
 
     @Test fun `only the followed one's changes come through`() {
-        answers("macbook", console)
-        answers("tbook", alpenglow)
+        answers("laptop", console)
+        answers("studio", alpenglow)
         shows("console")
-        answers("macbook", journal)
+        answers("laptop", journal)
         shows("journal")
         assertNull(store.art)
     }
 
     @Test fun `the followed one never answering keeps its look`() {
-        answers("macbook", console)
+        answers("laptop", console)
         repeat(2) {
             relaunch()
-            answers("tbook", plain)
+            answers("studio", plain)
             shows("console")
         }
     }
 
     @Test fun `with nothing kept another stands in and isn't kept`() {
-        answers("tbook", journal)
+        answers("studio", journal)
         shows("journal", opens = "trek")
-        assertEquals("tbook", store.macHost)
+        assertEquals("studio", store.macHost)
         computers = listOf(computers[0], LookComputer("third", "Studio"), computers[1])
         answers("third", alpenglow)
         shows("journal", opens = "trek")
-        answers("macbook", console)
+        answers("laptop", console)
         shows("console")
-        assertEquals("macbook", store.macHost)
+        assertEquals("laptop", store.macHost)
     }
 
     @Test fun `an old Trek that answered isn't stood in for`() {
-        answers("macbook", null)
-        answers("tbook", journal)
+        answers("laptop", null)
+        answers("studio", journal)
         shows("trek")
         relaunch()
-        answers("tbook", journal)
+        answers("studio", journal)
         shows("trek")
     }
 
     @Test fun `unpairing the followed one follows the next, and the last one's look stays`() {
-        answers("macbook", console)
-        answers("tbook", journal)
+        answers("laptop", console)
+        answers("studio", journal)
         computers = computers.drop(1)
         draw()
         shows("journal")
@@ -341,22 +360,22 @@ class FollowedLookTest {
     }
 
     @Test fun `the chooser picks which is followed`() {
-        answers("macbook", console)
-        answers("tbook", journal)
-        picked = "tbook"
+        answers("laptop", console)
+        answers("studio", journal)
+        picked = "studio"
         draw()
         shows("journal")
         relaunch()
-        answers("macbook", console)
+        answers("laptop", console)
         shows("journal")
         // One that isn't connected: the look on screen stays until it answers.
         relaunch()
-        picked = "macbook"
+        picked = "laptop"
         draw()
-        assertEquals("journal" to "tbook", store.look.id to store.macHost)
-        answers("macbook", console)
+        assertEquals("journal" to "studio", store.look.id to store.macHost)
+        answers("laptop", console)
         shows("console")
-        assertEquals("not paired any more: the first again", "macbook", computers.followed("gone")?.id)
+        assertEquals("not paired any more: the first again", "laptop", computers.followed("gone")?.id)
     }
 
     @Test fun `the demo's look never replaces a computer's`() {
@@ -365,7 +384,7 @@ class FollowedLookTest {
         shows("alpenglow")
         draw()
         shows("trek")
-        answers("macbook", console)
+        answers("laptop", console)
         store.follow(demo)
         shows("alpenglow", opens = "console")
         relaunch()
