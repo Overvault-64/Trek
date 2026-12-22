@@ -323,6 +323,11 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
 
     val c = Trek.colors
     val under by remember { derivedStateOf { list.canScrollBackward } }
+    // An answer's pictures come from the thread's computer.
+    val media = remember(row?.hostId, row?.thread?.id, host?.features) {
+        row?.let { r -> ThreadMedia.of(model, r.hostId, r.thread.id, host?.features.orEmpty()) }
+    }
+    ProvideThreadMedia(media) {
     BoxWithConstraints(Modifier.fillMaxSize().background(c.window).imePadding()) {
         ArtBackdrop(ArtSurface.THREAD)
         // The requests may take all the room under the bar but a strip of transcript, as on the
@@ -697,6 +702,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
             )
         }
     }
+    }
 }
 
 /** The composer's height and the space over it, which the requests leave room for. */
@@ -735,7 +741,9 @@ fun TranscriptItem(item: Item) {
             )
         }
         "approval", "question", "plan" -> Line(requestIcon(item), requestLine(item), c.muted)
-        "notice", "handoff" -> Line(R.drawable.ic_info_circle, item.text ?: "${item.from} → ${item.to}", c.muted)
+        // A notice's marks read as on the Mac: "**Compacted**" comes with its asterisks.
+        "notice" -> Line(R.drawable.ic_info_circle, item.text.orEmpty(), c.muted, marked = true)
+        "handoff" -> Line(R.drawable.ic_info_circle, item.text ?: "${item.from} → ${item.to}", c.muted)
         "limit" -> Line(R.drawable.ic_clock_fill, item.text.orEmpty(), c.caution)
         "error" -> Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.failed.copy(alpha = 0.08f)).padding(12.dp),
@@ -751,10 +759,10 @@ fun TranscriptItem(item: Item) {
 
 /** A quiet line in the transcript: a mark and words. */
 @Composable
-private fun Line(icon: Int, text: String, color: androidx.compose.ui.graphics.Color) {
+private fun Line(icon: Int, text: String, color: androidx.compose.ui.graphics.Color, marked: Boolean = false) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(painterResource(icon), null, tint = color, modifier = Modifier.padding(top = 1.dp).size(sym(15f)))
-        Text(text, style = TrekType.subheadline, color = color)
+        if (marked) InlineMarkdown(text, TrekType.subheadline, color) else Text(text, style = TrekType.subheadline, color = color)
     }
 }
 

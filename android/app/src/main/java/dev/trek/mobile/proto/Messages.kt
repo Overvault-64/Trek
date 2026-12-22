@@ -467,7 +467,7 @@ sealed interface ServerMessage {
                     "usage", "search_results", "basecamp", "notes", "note", "sub_agent",
                     "bots", "bot_check", "connections", "connection_catalog", "phone_sign_in", "icon",
                     "rules", "rule_test", "git_status", "git_diff", "git_branches",
-                    "commands", "side_chat", "switch_preview", "turn_preview", "background_output" -> Reply(type, re, o)
+                    "commands", "side_chat", "switch_preview", "turn_preview", "background_output", "media" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }

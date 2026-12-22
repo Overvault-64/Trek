@@ -1,0 +1,37 @@
+<!-- Catppuccin Icons (Mocha), MIT: android/LICENSE-Catppuccin.txt. Made by script/file-icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path
+        android:strokeColor="#FFCDD6F4"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M1.875 8L2.561 5.257C2.672 4.812 3.072 4.5 3.531 4.5H14.469c0.553 0 1 0.448 1 1 0 0.082-0.01 0.163-0.03 0.243L15.124 7.003M6 13.5H2.004C1.172 13.5 0.5 12.828 0.5 12V3.5c0-0.552 0.448-1 1-1h5c0.552 0 1 0.448 1 1v1"/>
+    <path
+        android:strokeColor="#FFF5E0DC"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M11.75 15.498C9.679 15.498 8 13.819 8 11.747 8 9.676 9.679 7.997 11.75 7.997 13.821 7.997 15.5 9.49 15.5 11.331 15.5 11.772 15.303 12.197 14.951 12.509 14.599 12.822 14.122 12.998 13.625 12.998L12.583 12.998C12.201 12.991 11.863 13.246 11.765 13.616 11.666 13.986 11.832 14.375 12.167 14.56 12.337 14.717 12.389 14.966 12.294 15.178 12.2 15.39 11.981 15.519 11.75 15.498"/>
+    <path
+        android:strokeColor="#FFF38BA8"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M9.875 11.122C9.875 11.678 10.708 11.678 10.708 11.122 10.708 10.567 9.875 10.567 9.875 11.122"/>
+    <path
+        android:strokeColor="#FFA6E3A1"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M11.542 9.872C11.542 10.428 12.375 10.428 12.375 9.872 12.375 9.317 11.542 9.317 11.542 9.872"/>
+    <path
+        android:strokeColor="#FF89B4FA"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M13.208 11.122C13.208 11.678 14.042 11.678 14.042 11.122 14.042 10.567 13.208 10.567 13.208 11.122"/>
+</vector>
