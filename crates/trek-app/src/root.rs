@@ -1209,7 +1209,7 @@ impl Render for WindowTitle {
                     "New thread".into(),
                     project.clone(),
                 ),
-                Route::Settings(_) => (None, "Settings".into(), None),
+                Route::Settings(_) => (None, trek_i18n::t!("settings-title").into(), None),
                 Route::Basecamp => (None, "Basecamp".into(), None),
                 Route::Notes => (None, "Notes".into(), None),
                 Route::Study => (None, "Study".into(), None),
