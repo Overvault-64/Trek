@@ -171,6 +171,18 @@ final class MockHost: Backend {
         if UserDefaults.standard.bool(forKey: "TrekDemoStream"), let tid = Launch.open {
             later(4) { [weak self] in self?.startAnswer(in: tid) }
         }
+        // `-TrekDemoAskAfter <seconds>`: the opened thread asks for something while it's being read
+        // (the request's card comes up over the composer).
+        let askAfter = UserDefaults.standard.double(forKey: "TrekDemoAskAfter")
+        if askAfter > 0, let tid = Launch.open {
+            later(askAfter) { [weak self] in
+                self?.append(tid, .approval(ApprovalRequest(requestId: "r-late", title: "Run command", detail: "cargo test -p trek-core", state: .pending)))
+                self?.update(tid) {
+                    $0.runState = .needsYou
+                    $0.needs = Needs(kind: .approval, text: "Run cargo test -p trek-core")
+                }
+            }
+        }
         // `-TrekDemoChat <seconds>`: a message into the opened thread that often, each answered, so
         // new answers keep arriving under the reader (the transcript's layout as a long thread grows).
         if Launch.demoChat > 0, let tid = Launch.open {

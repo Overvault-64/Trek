@@ -128,4 +128,7 @@ Rejected:
 - **One spring.** `Animation.glass(motion)` moves every change of shape, so a change can be caught
   half way. Chips and buttons that open a sheet are what the sheet grows out of
   (`growsSheet` / `grows(from:)`).
+- **One text at a time.** A panel's words are gone in 0.09 s (`GlassLook.leave`), and the
+  conversation and the chips come back only after that, so two texts are never read through each
+  other. With Reduce Motion the conversation waits as long, then is back in one step.
 - **Colour means something.** Glass is clear unless it says a state: a failure's rim, plan mode on.

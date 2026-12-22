@@ -1352,6 +1352,7 @@ private struct ComposerArea: View {
                     }
                     ThreadSettingsBar(thread: thread, pickRequest: composer.pickModelRequest,
                                       consult: $c.consult, consultRequest: composer.consultRequest)
+                        .transition(.afterPanel)
                 }
                 Composer(text: $c.draft.timed("keystroke"), mode: $c.mode, photos: $c.photos, files: $c.files,
                          placeholder: "Message \(thread?.agent.name ?? "the agent")",

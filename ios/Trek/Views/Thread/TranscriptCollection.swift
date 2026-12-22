@@ -111,7 +111,7 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
     private var collectionView: TranscriptCollectionView!
     private var layout: TranscriptLayout!
     /// At the latest: what's added or grows keeps the bottom at the latest.
-    private var pinned = true
+    var pinned = true
     /// The reader has scrolled since the thread opened (before that it settles at the bottom).
     private var userScrolled = false
     private var edges = TranscriptEdges()
@@ -139,6 +139,7 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
         cv.insetsChanged = { [weak self] in self?.afterInsetsChange() }
         view.addSubview(cv)
         foot?.scroll = cv
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         if ScrollProbe.on { CADisplayLink(target: self, selector: #selector(probeTick)).add(to: .main, forMode: .common) }
         #if DEBUG
         if ScrollProbe.autoScroll > 0 {
@@ -156,11 +157,18 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
         let anchor = pinned ? nil : captureAnchor()
         // A panel over the composer (or another line in it) moves the conversation up with it: the
         // new height comes in one step, so the list goes there on the panel's spring. What comes
-        // a little at a time, as a keyboard pulled down does, is followed as it is.
-        if pinned, !touching, abs(bottom - collectionView.contentInset.bottom) >= 12, collectionView.contentInset.top == top,
-           view.window != nil, measuredWidth > 0, !still {
-            let latest = max(-top, collectionView.contentSize.height + bottom - collectionView.bounds.height)
-            startGlide(latest - collectionView.contentOffset.y, on: Self.panel)
+        // a little at a time, as a keyboard pulled down does, is followed as it is. Back down it
+        // waits until the panel's words are gone, also where it goes in one step (Reduce Motion);
+        // a keyboard going down has no words, and isn't waited for.
+        let grows = bottom - collectionView.contentInset.bottom
+        if pinned, !moving, abs(grows) >= 12, collectionView.contentInset.top == top, view.window != nil, measuredWidth > 0 {
+            let wait = grows < 0 && CACurrentMediaTime() - keyboardMoved > 0.1 ? GlassLook.leave : 0
+            if !still || wait > 0 {
+                let latest = max(-top, collectionView.contentSize.height + bottom - collectionView.bounds.height)
+                startGlide(latest - collectionView.contentOffset.y, on: still ? nil : Self.panel, after: wait)
+            } else {
+                stopGlide()
+            }
         }
         collectionView.contentInset = insets
         collectionView.verticalScrollIndicatorInsets = insets
@@ -172,22 +180,49 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
     /// On its way to the latest: how far it still has to go, and how fast it's going (points, and
     /// points a second). The offset itself is moved, a frame at a time: with a view animation the
     /// list is at its end at once as far as it knows, and drops the rows still leaving at the top.
-    private var glide: (link: CADisplayLink, spring: Spring, start: CFTimeInterval, from: CGFloat, speed: CGFloat)?
+    private var glide: Glide?
     private var toGo: CGFloat = 0
+    /// Dragged while it was on its way there: where the drag took it from. Until the reader has
+    /// really moved up from here they're still at the latest, and let go, it goes the rest.
+    private var caught: CGFloat?
+    /// When the keyboard last set off.
+    private var keyboardMoved: CFTimeInterval = 0
+
+    private struct Glide {
+        var link: CADisplayLink
+        /// None: in one step, once it has waited.
+        var spring: Spring?
+        var wait: Double
+        var from: CGFloat
+        var speed: CGFloat
+        /// Its first frame, as SwiftUI counts too: a slow frame before it takes nothing off the wait.
+        var start: CFTimeInterval?
+
+        /// How far there is to go `t` seconds in, and how fast that changes. While it waits it only
+        /// loses the speed it had.
+        func at(_ t: Double) -> (toGo: CGFloat, speed: CGFloat) {
+            if t < wait { return (from + speed * t * (1 - t / (2 * wait)), speed * (1 - t / wait)) }
+            guard let spring else { return (0, 0) }
+            let rest = wait > 0 ? from + speed * wait / 2 : from
+            let push = wait > 0 ? 0 : speed
+            return (rest + spring.value(target: -rest, initialVelocity: push, time: t - wait),
+                    spring.velocity(target: -rest, initialVelocity: push, time: t - wait))
+        }
+    }
 
     /// With the panel over the composer; and back to the latest, a longer way, without the bounce.
     private static let panel = Spring(duration: GlassLook.spring, bounce: GlassLook.bounce)
     private static let jump = Spring(duration: 0.45)
 
-    private func startGlide(_ distance: CGFloat, on spring: Spring) {
+    private func startGlide(_ distance: CGFloat, on spring: Spring?, after wait: Double = 0) {
         // Caught half way, it turns from where it is at the speed it has.
-        let speed = glide.map { $0.spring.velocity(target: -$0.from, initialVelocity: $0.speed, time: CACurrentMediaTime() - $0.start) } ?? 0
+        let speed = glide.map { g in g.at(max(0, CACurrentMediaTime() - (g.start ?? .infinity))).speed } ?? 0
         stopGlide()
         guard abs(distance) > 0.5 else { return }
         let link = CADisplayLink(target: self, selector: #selector(glideTick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
-        glide = (link, spring, CACurrentMediaTime(), distance, speed)
+        glide = Glide(link: link, spring: spring, wait: wait, from: distance, speed: speed)
         toGo = distance
     }
 
@@ -198,14 +233,29 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
     }
 
     @objc private func glideTick() {
-        guard let g = glide else { return }
+        guard var g = glide else { return }
         // A finger takes it from where it is.
         guard pinned, !collectionView.isDragging, view.window != nil else { return stopGlide() }
-        let t = max(0, g.link.targetTimestamp - g.start)
-        toGo = g.from + g.spring.value(target: -g.from, initialVelocity: g.speed, time: t)
-        if t > 2 * g.spring.duration, abs(toGo) < 0.5 { stopGlide() }
+        if g.start == nil {
+            g.start = g.link.targetTimestamp
+            glide = g
+        }
+        let t = g.link.targetTimestamp - (g.start ?? 0)
+        toGo = g.at(t).toGo
+        if t >= g.wait + 2 * (g.spring?.duration ?? 0), abs(toGo) < 0.5 { stopGlide() }
         scrollToBottom()
     }
+
+    private func letGo() {
+        guard caught != nil else { return }
+        caught = nil
+        toGo = 0
+        guard pinned else { return }
+        if !still { startGlide(max(minOffset, maxOffset) - collectionView.contentOffset.y, on: Self.panel) }
+        scrollToBottom()
+    }
+
+    @objc private func keyboardMoves() { keyboardMoved = CACurrentMediaTime() }
 
     /// Reduce Motion, or Trek's own calm setting.
     private var still: Bool { (environment?.calm ?? false) || UIAccessibility.isReduceMotionEnabled }
@@ -259,6 +309,7 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
             estimates.removeAll()
             heights = new.map { measured[$0.id] ?? estimate($0) }
             pinned = true
+            caught = nil
             stopGlide()
             if !first { userScrolled = false }
             collectionView.reloadData()
@@ -494,12 +545,16 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
     func scrollToLatest(animated: Bool) {
         guard let cv = collectionView else { return }
         pinned = true
+        caught = nil
         stopGlide()
         // A flick still running ends here: it would count as the reader's own scrolling.
         cv.setContentOffset(cv.contentOffset, animated: false)
         // From far up, most of the way in one step (rows on the way needn't be drawn), then glide.
-        if cv.contentOffset.y < maxOffset - 3 * cv.bounds.height {
-            cv.contentOffset.y = maxOffset - cv.bounds.height
+        // `toGo` says it isn't there yet: the layout, which measures the rows it lands on, puts a
+        // list that's at the latest at its end.
+        if animated, !still, cv.contentOffset.y < maxOffset - 3 * cv.bounds.height {
+            toGo = cv.bounds.height
+            scrollToBottom()
             cv.layoutIfNeeded()
         }
         // (`setContentOffset(animated:)` lost to the next layout, which puts a list that's at the
@@ -508,9 +563,9 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
         scrollToBottom()
     }
 
-    private var touching: Bool {
-        collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating || driving
-    }
+    /// The reader is moving it, or it's still going from that. A finger resting on it isn't.
+    private var moving: Bool { collectionView.isDragging || collectionView.isDecelerating || driving }
+    private var touching: Bool { collectionView.isTracking || moving }
 
     /// `-TrekAutoScroll <n>` (debug builds): scrolls up by itself, as a reader would, where no
     /// touches can be scripted (a real iPhone).
@@ -571,6 +626,7 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
                 settle(anchor)
             }
         }
+        if !touching { letGo() }
         if pinned, !touching { scrollToBottom() }
         updateEdges()
     }
@@ -621,18 +677,35 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if pinned, glide != nil {
+            let rest = toGo
+            stopGlide()
+            toGo = rest
+            caught = scrollView.contentOffset.y
+        }
         if !userScrolled {
             userScrolled = true
             checkEarlier()
         }
     }
 
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { letGo() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { letGo() }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         let cv = collectionView!
         let y = cv.contentOffset.y
-        if touching {
-            // The reader moved it: at the latest (or within a few points of it), it stays there.
-            pinned = maxOffset - y < 32
+        if moving {
+            // The reader moved it: at the latest (or within a few points of it, or of where they
+            // caught it on its way there), it stays there.
+            if let from = caught {
+                caught = from - y < 32 ? from : nil
+                toGo = caught == nil ? 0 : max(minOffset, maxOffset) - y
+            }
+            pinned = maxOffset - y < 32 || caught != nil
         } else if abs(y - lastOffset) > 700 {
             scrollLog.info("transcript moved \(Int(y - self.lastOffset)) pt by itself, content \(Int(cv.contentSize.height)), pinned \(self.pinned), \(self.rows.count) rows")
         }

@@ -18,6 +18,9 @@ enum GlassLook {
     /// The spring all of it moves with (`Animation.glass`, and the list behind it).
     static let spring = 0.36
     static let bounce = 0.18
+    /// How long a panel's words take to go. What takes their place (the conversation, the chips)
+    /// waits for that, so two texts are never read through each other.
+    static let leave = 0.09
 
     static var panel: RoundedRectangle { RoundedRectangle(cornerRadius: Trek.corner(corner), style: .continuous) }
 }
@@ -33,11 +36,16 @@ extension Animation {
 
 extension AnyTransition {
     /// A panel over the composer: it comes up a little way out of it and settles, and goes back the
-    /// same way, its words gone first so they never lie over the conversation's.
+    /// same way, gone before the conversation is back where it was (`GlassLook.leave`).
     static func panel(_ motion: Bool) -> AnyTransition {
-        guard motion else { return .opacity }
-        let move = AnyTransition.scale(scale: 0.94, anchor: .bottom).combined(with: .offset(y: 12))
-        return move.combined(with: .asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.12))))
+        let fade = AnyTransition.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: GlassLook.leave)))
+        guard motion else { return fade }
+        return .scale(scale: 0.94, anchor: .bottom).combined(with: .offset(y: 12)).combined(with: fade)
+    }
+
+    /// What a panel stood in for: back once the panel's words are gone.
+    static var afterPanel: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(GlassLook.leave)), removal: .opacity)
     }
 }
 

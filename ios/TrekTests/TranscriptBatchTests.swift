@@ -104,6 +104,36 @@ struct TranscriptBatchTests {
         let atOnce = cv.contentOffset.y - before
         #expect(calm || UIAccessibility.isReduceMotionEnabled ? abs(atOnce - 120) < 1 : abs(atOnce) < 1)
         #expect(try await arrives(910))
+        // Back down, it stays until the panel's words are gone; with Reduce Motion too.
+        let up = cv.contentOffset.y
+        c.setInsets(top: 0, bottom: 790)
+        #expect(abs(cv.contentOffset.y - up) < 1)
+        #expect(try await arrives(790))
+        _ = window
+    }
+
+    /// From many screens up, the way back to the latest is seen: it lands a screen short and goes
+    /// the rest a frame at a time. Where motion isn't wanted it's there at once.
+    @Test(arguments: [true, false]) func theLatestIsReachedFromFarUp(calm: Bool) async throws {
+        let (c, window, cv) = host(calm: calm)
+        let notes = (0..<200).map { n in
+            TranscriptRow.block(BlockRow(block: Block(id: "n\(n)", itemID: "n\(n)", kind: .notice("Note \(n)"), version: 0, count: 1),
+                                         threadID: "h:t1", projectName: "", expanded: false, folded: [], endsTurn: false, latest: false,
+                                         busy: false, retryModels: [], toggle: {}, fold: { _ in }, act: { _ in }))
+        }
+        c.update(rows: [.header(store)] + notes + [.footer(store)], generation: 1)
+        cv.layoutIfNeeded()
+        func left() -> CGFloat { cv.contentSize.height + cv.adjustedContentInset.bottom - cv.bounds.height - cv.contentOffset.y }
+        try #require(cv.contentSize.height > 4 * cv.bounds.height)
+        c.pinned = false
+        cv.contentOffset.y = 0
+        cv.layoutIfNeeded()
+        c.scrollToLatest(animated: true)
+        cv.layoutIfNeeded()
+        #expect(calm || UIAccessibility.isReduceMotionEnabled ? abs(left()) < 1 : abs(left() - cv.bounds.height) < 1)
+        for _ in 0..<200 where abs(left()) >= 1 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(abs(left()) < 1)
+        #expect(c.pinned)
         _ = window
     }
 }
