@@ -428,8 +428,8 @@ fn rate_floor(text: &str) -> Option<i64> {
         .filter_map(|kind| {
             let r = &v["resources"][kind];
             let (limit, left) = (r["limit"].as_u64()?, r["remaining"].as_u64()?);
-            (limit > 0 && left * 100 < limit * RATE_FLOOR_PERCENT)
-                .then(|| r["reset"].as_i64().unwrap_or(0) * 1000)
+            (limit > 0 && left.saturating_mul(100) < limit.saturating_mul(RATE_FLOOR_PERCENT))
+                .then(|| trek_core::types::ms_of_secs(r["reset"].as_i64().unwrap_or(0)))
         })
         .max()
 }

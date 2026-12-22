@@ -753,10 +753,15 @@ impl Workspace {
         });
         for (id, told) in awaited {
             // One on another computer has no row until that computer is heard from.
-            let known = match crate::machines::is_remote(&id) {
+            let remote = crate::machines::is_remote(&id);
+            let known = match remote {
                 true => self.machines.started_here(&id),
                 false => self.thread(&id).is_some(),
             };
+            // What's kept for one that's saved here and can't be read stays.
+            if !known && !remote && !self.store.may_forget(&id) {
+                continue;
+            }
             if !known {
                 let _ = self.store.stop_awaiting(&id);
             } else {

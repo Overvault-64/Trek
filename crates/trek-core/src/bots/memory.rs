@@ -7,8 +7,9 @@
 //! it's Trek's record, not the agent's, it survives restarts and switching agents or models.
 //! The user reviews, pins, edits and forgets notes in the bot's settings.
 
+use crate::unread_file;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The most notes a bot keeps; the oldest unpinned go first.
 pub const MOST_NOTES: usize = 200;
@@ -184,15 +185,21 @@ fn path(id: &str) -> PathBuf {
     dir().join(format!("{safe}.json"))
 }
 
+/// What bot `id` remembers. Where some of it can't be read, the rest is here, and the file as it was
+/// is kept beside this one, as the next save writes over it.
 pub fn load(id: &str) -> Memory {
-    std::fs::read(path(id))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    load_from(&path(id))
+}
+
+fn load_from(path: &Path) -> Memory {
+    Memory {
+        notes: unread_file::read_list(path, Some("notes"), super::store::YOURS),
+    }
 }
 
 pub fn save(id: &str, memory: &Memory) -> std::io::Result<()> {
     let p = path(id);
+    unread_file::may_save(&p)?;
     if let Some(parent) = p.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -203,6 +210,7 @@ pub fn save(id: &str, memory: &Memory) -> std::io::Result<()> {
 
 pub fn remove(id: &str) {
     let _ = std::fs::remove_file(path(id));
+    unread_file::forget(&path(id));
 }
 
 #[cfg(test)]
@@ -270,6 +278,37 @@ mod tests {
         assert!(!m.edit(&id, "   "));
         m.forget(&id);
         assert!(m.notes.is_empty());
+    }
+
+    /// A note that can't be read costs that note, and the file as it was is still there once the
+    /// bot has learned something more.
+    #[test]
+    fn a_damaged_memory_keeps_the_other_notes_and_the_file() {
+        let dir = std::env::temp_dir().join(format!("trek-memory-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("b.json");
+        let mut m = Memory::default();
+        for text in ["one", "two", "three"] {
+            m.add(text, None);
+        }
+        let whole = serde_json::to_string_pretty(&m).unwrap();
+        let odd = whole.replace("\"two\"", "2");
+        let cut = &whole[..whole.find("three").unwrap()];
+        for (n, damaged, left) in [
+            (0, odd.as_str(), vec!["one", "three"]),
+            (1, cut, vec!["one", "two"]),
+        ] {
+            std::fs::write(&path, damaged).unwrap();
+            let mut read = load_from(&path);
+            let texts: Vec<&str> = read.notes.iter().map(|n| n.text.as_str()).collect();
+            assert_eq!(texts, left);
+            read.add("four", None);
+            std::fs::write(&path, serde_json::to_vec(&read).unwrap()).unwrap();
+            assert_eq!(load_from(&path), read);
+            let kept = std::fs::read_to_string(unread_file::kept_path(&path, n)).unwrap();
+            assert_eq!(kept, damaged);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

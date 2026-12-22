@@ -508,15 +508,32 @@ fn drafts_come_back_with_the_app() {
         store
             .set_review_notes(&t.id, Some(&serde_json::to_string(&notes).unwrap()))
             .unwrap();
-        store
-            .set_review_notes("gone-thread", Some(&serde_json::to_string(&notes).unwrap()))
+        // One deleted, and one nothing is known of: its row may be damaged.
+        let gone = store
+            .create_thread(
+                None,
+                common::mock(),
+                None,
+                trek_core::Effort::Low,
+                trek_core::HandHolding::Auto,
+            )
             .unwrap();
+        store.delete_thread(&gone.id).unwrap();
+        for id in [gone.id.as_str(), "nowhere"] {
+            store
+                .set_review_notes(id, Some(&serde_json::to_string(&notes).unwrap()))
+                .unwrap();
+        }
         let (ws, _root, _window) = common::launch(cx, store, common::settings());
         cx.run_until_parked();
         ws.read_with(cx, |ws, _| {
             assert_eq!(ws.review_notes.get(&t.id).map(|n| n.drafts.len()), Some(1));
-            assert!(!ws.review_notes.contains_key("gone-thread"));
-            assert_eq!(ws.store.review_notes().unwrap().len(), 1);
+            assert_eq!(ws.review_notes.len(), 1);
+            let mut kept: Vec<String> = (ws.store.review_notes().unwrap().into_iter())
+                .map(|(id, _)| id)
+                .collect();
+            kept.sort();
+            assert_eq!(kept, [t.id.as_str(), "nowhere"]);
         });
     });
 }

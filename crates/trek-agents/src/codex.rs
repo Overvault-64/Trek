@@ -195,12 +195,12 @@ fn user_input(text: &str, images: &[PathBuf]) -> Value {
 /// reasoning tokens are dropped from context between turns.
 fn context_event(p: &Value) -> Option<AgentEvent> {
     let usage = &p["tokenUsage"];
-    let window = usage["modelContextWindow"].as_u64()?;
-    let last = &usage["last"];
-    let total = last["totalTokens"].as_u64().unwrap_or_else(|| {
-        last["inputTokens"].as_u64().unwrap_or(0) + last["outputTokens"].as_u64().unwrap_or(0)
-    });
-    let used = total.saturating_sub(last["reasoningOutputTokens"].as_u64().unwrap_or(0));
+    let count = trek_core::TokenUsage::count;
+    let window = count(&usage["modelContextWindow"])?;
+    let last = |k: &str| count(&usage["last"][k]);
+    let total = last("totalTokens")
+        .unwrap_or_else(|| last("inputTokens").unwrap_or(0) + last("outputTokens").unwrap_or(0));
+    let used = total.saturating_sub(last("reasoningOutputTokens").unwrap_or(0));
     Some(AgentEvent::Context { used, window })
 }
 
@@ -303,7 +303,7 @@ fn snapshot_reset(snapshot: &Value, id: Option<&str>) -> Option<(i64, crate::Lim
         .filter(|w| w["usedPercent"].as_f64().is_some_and(|p| p >= 100.))
         .filter_map(|w| {
             Some((
-                w["resetsAt"].as_i64()? * 1000,
+                trek_core::types::ms_of_secs(w["resetsAt"].as_i64()?),
                 w["windowDurationMins"].as_i64(),
             ))
         })
@@ -343,7 +343,7 @@ fn windows_used(snapshot: &Value, id: &str, model: Option<&str>) -> Vec<AgentEve
             Some(AgentEvent::LimitUsed {
                 scope,
                 percent,
-                resets_at: w["resetsAt"].as_i64().map(|s| s * 1000),
+                resets_at: w["resetsAt"].as_i64().map(trek_core::types::ms_of_secs),
             })
         })
         .collect()

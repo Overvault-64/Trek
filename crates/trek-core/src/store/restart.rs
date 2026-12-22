@@ -1,7 +1,8 @@
 //! What a restart leaves for the next launch: the turns it cut off (`crate::interrupted`), and
 //! messages not sent yet, which otherwise live only in the composer and go with the process.
 
-use super::{Item, Store};
+use super::unread::json;
+use super::{Item, Lost, Store, spare_key, whole};
 use crate::interrupted::Interrupted;
 use anyhow::Result;
 use rusqlite::params;
@@ -24,6 +25,17 @@ pub struct Unsent {
     pub key: String,
     pub text: String,
     pub images: Vec<PathBuf>,
+}
+
+impl Unsent {
+    /// From `key, text, images`: all of it, or an error.
+    fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
+        Ok(Unsent {
+            key: r.get(0)?,
+            text: r.get(1)?,
+            images: json(r, 2)?,
+        })
+    }
 }
 
 impl Store {
@@ -61,7 +73,7 @@ impl Store {
                     tries: r.get(4)?,
                 })
             })?;
-            rows.collect()
+            whole(rows, "a turn cut off")
         })
     }
 
@@ -156,23 +168,18 @@ impl Store {
         self.with(|c| {
             let mut st = c.prepare("SELECT thread_id, told FROM awaited_threads ORDER BY rowid")?;
             let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            rows.collect()
+            whole(rows, "a thread waited for")
         })
     }
 
     /// The messages in progress when Trek last saved them.
     pub fn unsent_messages(&self) -> Result<Vec<Unsent>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT key, text, images FROM unsent_messages ORDER BY key")?;
-            let rows = st.query_map([], |r| {
-                let images: String = r.get(2)?;
-                Ok(Unsent {
-                    key: r.get(0)?,
-                    text: r.get(1)?,
-                    images: serde_json::from_str(&images).unwrap_or_default(),
-                })
-            })?;
-            rows.collect()
+            let mut st = c.prepare(
+                "SELECT key, text, images, rowid AS row FROM unsent_messages ORDER BY key",
+            )?;
+            let rows = st.query([])?;
+            self.readable(rows, "unsent_messages", Lost::Message, Unsent::from_row)
         })
     }
 
@@ -200,7 +207,7 @@ impl Store {
                 "SELECT data FROM items WHERE thread_id = ?1 AND instr(data, ?2) AND instr(data, ?3) ORDER BY seq",
             )?;
             let rows = st.query_map(params![thread, tool, word], |r| r.get(0))?;
-            rows.collect()
+            whole(rows, "a message")
         })?;
         Ok(rows
             .iter()
@@ -214,7 +221,8 @@ impl Store {
             .collect())
     }
 
-    /// Keep exactly these messages in progress.
+    /// Keep exactly these messages in progress, and any here that can't be read: one of those makes
+    /// room for a new message of its thread's by taking a key of its own (`spare_key`).
     pub fn save_unsent_messages<'a>(
         &self,
         messages: impl IntoIterator<Item = &'a Unsent>,
@@ -231,10 +239,23 @@ impl Store {
             .collect();
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
-            tx.execute("DELETE FROM unsent_messages", [])?;
+            let read: Vec<i64> = {
+                let mut st = tx.prepare("SELECT key, text, images, rowid FROM unsent_messages")?;
+                let rows = st.query_map([], |r| Unsent::from_row(r).and_then(|_| r.get(3)))?;
+                whole(rows, "an unsent message")?
+            };
+            for row in read {
+                tx.execute("DELETE FROM unsent_messages WHERE rowid = ?1", [row])?;
+            }
+            for (key, ..) in &rows {
+                tx.execute(
+                    "UPDATE unsent_messages SET key = ?2 WHERE key = ?1",
+                    [*key, &spare_key(key)],
+                )?;
+            }
             for (key, text, images) in &rows {
                 tx.execute(
-                    "INSERT INTO unsent_messages (key, text, images) VALUES (?1, ?2, ?3)",
+                    "INSERT OR REPLACE INTO unsent_messages (key, text, images) VALUES (?1, ?2, ?3)",
                     params![key, text, images],
                 )?;
             }

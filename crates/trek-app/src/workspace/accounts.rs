@@ -658,7 +658,20 @@ impl Workspace {
             account,
             ..self.prefs_in(&scope)
         };
+        // What waits in the old account's process goes on too: the move would stop it.
+        let says = (self.thread(id)).is_some_and(|t| trek_agents::says_what_waits(&t.agent));
+        let waited = self.live.get_mut(id).map(|l| {
+            l.process_gone(says);
+            std::mem::take(&mut l.waits_there)
+        });
+        let waited = waited.unwrap_or_default();
         self.set_prefs_in(&scope, prefs, cx);
+        match self.live.get_mut(id).filter(|l| l.commands.is_some()) {
+            // It was on that account already: they wait there still.
+            Some(l) => l.waits_there = waited,
+            None => self.carry_along(id, waited),
+        }
+        self.keep_waiting(id);
         if let Some(mut pause) = pause {
             pause.tries = 0;
             self.send_resume(id, &pause, cx);

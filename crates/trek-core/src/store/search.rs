@@ -12,7 +12,9 @@
 //! - Background work runs in transactions of about `CHUNK_BYTES` of text, so it never holds the
 //!   store for long.
 
-use super::{Item, Store};
+use super::deleted::DELETED;
+use super::unread::{DATA, is_of_a_value};
+use super::{Item, Store, whole};
 use crate::types::ThreadSource;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -126,15 +128,15 @@ fn ensure_item_triggers(conn: &Connection) -> rusqlite::Result<()> {
         return Ok(());
     }
     conn.execute_batch(&ITEM_TRIGGERS.replace("{new_body}", &body("new.data")))?;
-    let added = "instr(data, '<trek-') > 0 AND json_extract(data, '$.kind') = 'user'";
+    let added = format!("instr(i.data, '<trek-') > 0 AND json_extract({DATA}, '$.kind') = 'user'");
     conn.execute(
-        &format!("DELETE FROM item_search WHERE rowid IN (SELECT pk FROM items WHERE {added})"),
+        &format!("DELETE FROM item_search WHERE rowid IN (SELECT pk FROM items i WHERE {added})"),
         [],
     )?;
     conn.execute(
         &format!(
-            "INSERT INTO item_search (rowid, body) SELECT pk, {} FROM items WHERE {added}",
-            body("data")
+            "INSERT INTO item_search (rowid, body) SELECT pk, {} FROM items i WHERE {added}",
+            body(DATA)
         ),
         [],
     )?;
@@ -160,7 +162,7 @@ pub(super) fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(&ITEM_TRIGGERS.replace("{new_body}", &body("new.data")))?;
     set_state(conn, "item_triggers", ITEM_TRIGGERS_VERSION)?;
     // Keys for today's threads (cheap); their titles are indexed with the rest.
-    conn.execute_batch("INSERT INTO title_docs (thread_id) SELECT id FROM threads ORDER BY rowid")?;
+    conn.execute_batch("INSERT INTO title_docs (thread_id) SELECT id FROM threads WHERE id IS NOT NULL ORDER BY rowid")?;
     // Everything up to today's last row is backfilled; the triggers cover what comes after.
     conn.execute(
         "INSERT OR REPLACE INTO search_state (key, value) VALUES
@@ -216,7 +218,12 @@ fn backfill(
     let mut rows = select.query(params![from, upto, chunk as i64])?;
     let (mut n, mut bytes, mut last) = (0, 0, from);
     while let Some(row) = rows.next()? {
-        let (rowid, text): (i64, Option<String>) = (row.get(0)?, row.get(1)?);
+        let rowid: i64 = row.get(0)?;
+        // One that can't be read isn't found by its words; the rest is.
+        let text: Option<String> = row.get(1).or_else(|e| match is_of_a_value(&e) {
+            true => Ok(None),
+            false => Err(e),
+        })?;
         delete.execute([rowid])?;
         insert.execute(params![rowid, text])?;
         (n, bytes, last) = (n + 1, bytes + text.map_or(0, |t| t.len()), rowid);
@@ -438,7 +445,7 @@ fn best_per_thread(
     let rows = st.query_map(params![query, limit, RANKED_MATCHES.max(limit * 4)], |r| {
         Ok((r.get(2)?, r.get(3)?, r.get(0)?, r.get(1)?))
     })?;
-    rows.collect()
+    whole(rows, "a search result")
 }
 
 /// bm25 scores from one index relative to its best match there, best = 1. Scores from two FTS
@@ -488,9 +495,9 @@ impl Store {
             &tx,
             "items",
             &format!(
-                "SELECT pk, {} FROM items
-                 WHERE pk > ?1 AND pk <= ?2 AND json_extract(data, '$.kind') IN ('user', 'assistant') ORDER BY pk LIMIT ?3",
-                body("data")
+                "SELECT pk, {} FROM items i
+                 WHERE pk > ?1 AND pk <= ?2 AND json_extract({DATA}, '$.kind') IN ('user', 'assistant') ORDER BY pk LIMIT ?3",
+                body(DATA)
             ),
             "item_search",
             "body",
@@ -500,26 +507,27 @@ impl Store {
         Ok(titles || items)
     }
 
-    /// Clear out rows and index entries nobody can reach: transcripts of threads that are gone
-    /// (older Trek builds left side chats' behind), threads deleted without their delete trigger
+    /// Clear out rows and index entries nobody can reach: transcripts of threads that were deleted
+    /// (saved late, say), imported ones among them, threads deleted without their delete trigger
     /// firing (an older Trek's INSERT OR REPLACE taking another thread's agent session), and
     /// imported history of threads since continued here (their stored rows are what's searched).
+    /// A message whose thread only can't be found stays: the thread's row may be damaged.
     pub fn prune_search(&self) -> Result<()> {
         self.with(|c| {
-            c.execute_batch(
-                "DELETE FROM items WHERE thread_id NOT IN (SELECT id FROM threads);
+            c.execute_batch(&format!(
+                "DELETE FROM items WHERE thread_id IN {DELETED} AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = items.thread_id);
                  DELETE FROM title_search WHERE rowid IN (SELECT pk FROM title_docs WHERE thread_id NOT IN (SELECT id FROM threads));
                  DELETE FROM title_docs WHERE thread_id NOT IN (SELECT id FROM threads);
-                 DELETE FROM import_indexed WHERE thread_id NOT IN (SELECT id FROM threads);",
-            )
+                 DELETE FROM import_indexed WHERE thread_id NOT IN (SELECT id FROM threads);"
+            ))
         })?;
         let stale: Vec<String> = self.with(|c| {
             let mut st = c.prepare(
                 "SELECT thread_id FROM (SELECT DISTINCT thread_id FROM import_docs) d
-                 WHERE d.thread_id NOT IN (SELECT id FROM threads) OR EXISTS (SELECT 1 FROM items WHERE items.thread_id = d.thread_id)",
+                 WHERE d.thread_id NOT IN (SELECT id FROM threads WHERE import_hidden IS NOT 'removed') OR EXISTS (SELECT 1 FROM items WHERE items.thread_id = d.thread_id)",
             )?;
             let rows = st.query_map([], |r| r.get(0))?;
-            rows.collect()
+            whole(rows, "a thread's id")
         })?;
         let _one = super::lock(&self.indexer);
         for thread_id in stale {
@@ -547,8 +555,7 @@ impl Store {
                  ORDER BY bm25(title_search), t.updated_at DESC LIMIT ?4",
             )?;
             let rows = st.query_map(params![q, OPEN, CLOSE, limit], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
-            for row in rows {
-                let (thread_id, title, marked) = row?;
+            for (thread_id, title, marked) in whole::<_, _, Vec<_>>(rows, "a search result")? {
                 let (snippet, ranges) = parse_marked(&marked, false);
                 out.push(SearchHit { thread_id, title, position: None, item_id: None, snippet, ranges });
             }
@@ -603,10 +610,7 @@ impl Store {
                 let hit = SearchHit { thread_id: r.get(1)?, title: r.get(2)?, item_id: Some(r.get(3)?), position: Some(r.get::<_, i64>(4)? as usize), snippet, ranges };
                 Ok(((true, r.get::<_, i64>(0)?), hit))
             })?;
-            for row in rows {
-                let (key, hit) = row?;
-                hits.insert(key, hit);
-            }
+            hits.extend(whole::<_, _, Vec<_>>(rows, "a search result")?);
             let mut st = c.prepare_cached(
                 "SELECT import_search.rowid, d.thread_id, t.title, d.pos, snippet(import_search, 0, ?3, ?4, '…', 14)
                  FROM import_search JOIN import_docs d ON d.pk = import_search.rowid JOIN threads t ON t.id = d.thread_id
@@ -617,10 +621,7 @@ impl Store {
                 let hit = SearchHit { thread_id: r.get(1)?, title: r.get(2)?, item_id: None, position: Some(r.get::<_, i64>(3)? as usize), snippet, ranges };
                 Ok(((false, r.get::<_, i64>(0)?), hit))
             })?;
-            for row in rows {
-                let (key, hit) = row?;
-                hits.insert(key, hit);
-            }
+            hits.extend(whole::<_, _, Vec<_>>(rows, "a search result")?);
             out.extend(winners.iter().filter_map(|w| hits.remove(w)));
             Ok(out)
         })
@@ -670,7 +671,7 @@ impl Store {
                     updated_at: r.get(3)?,
                 })
             })?;
-            rows.collect()
+            whole(rows, "an imported thread")
         })
     }
 
@@ -1280,18 +1281,21 @@ mod tests {
         s.save_thread(&b).unwrap();
         assert_eq!(count(&s, "SELECT COUNT(*) FROM items"), 0);
 
-        // Rows older builds left behind go at the next prune.
-        s.with(|c| {
-            c.execute(
-                "INSERT INTO items (thread_id, seq, data, created_at) VALUES ('gone', 0, ?1, 1)",
-                [serde_json::to_string(&user("stray words")).unwrap()],
-            )
-        })
-        .unwrap();
-        assert_eq!(count(&s, "SELECT COUNT(*) FROM item_search"), 1);
+        // What's saved for one after it was deleted, or after another took its session, goes at
+        // the next prune. What says nothing of its thread stays.
+        for (n, id) in [t.id.as_str(), &side.id, &a.id, "nowhere"]
+            .iter()
+            .enumerate()
+        {
+            let row = format!("late-{n}");
+            s.append_items(id, [(row.as_str(), &user("stray words"))])
+                .unwrap();
+        }
+        assert_eq!(count(&s, "SELECT COUNT(*) FROM item_search"), 4);
         s.prune_search().unwrap();
-        assert_eq!(count(&s, "SELECT COUNT(*) FROM items"), 0);
-        assert_eq!(count(&s, "SELECT COUNT(*) FROM item_search"), 0);
+        assert_eq!(count(&s, "SELECT COUNT(*) FROM items"), 1);
+        assert_eq!(count(&s, "SELECT COUNT(*) FROM item_search"), 1);
+        assert_eq!(s.items("nowhere").unwrap().len(), 1);
     }
 
     #[test]

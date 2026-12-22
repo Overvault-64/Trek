@@ -1111,7 +1111,7 @@ impl Transcript {
         {
             self.items.push(Item::TurnEnd {
                 at: end,
-                took_secs: ((end - start).max(0) / 1000) as u32,
+                took_secs: (end.saturating_sub(start).max(0) / 1000) as u32,
             });
         }
         self.start = None;
