@@ -4,7 +4,7 @@
     python3 script/live-plan.py [FILE...]      (no files: git diff --name-only --no-renames HEAD^1 HEAD)
 
 Prints `true` or `false`. App code is anything but what no build of Trek reads: the docs (but
-docs/parity/, the ledger the live checks run), the site, the iPhone app, media, the brand files,
+docs/parity/, the ledger the live checks run), the site, the iPhone and Android apps, media, the brand files,
 the workflows other than live.yml, CI's own scripts and test-runner config, the scripts' tests,
 Markdown and the
 licence files. And even those count when a
@@ -28,7 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALWAYS = ('crates/', 'vendor/', 'docs/parity/', '.github/workflows/live.yml', '.agents/skills/verify-trek/')
 # Never built into Trek, whatever a crate's example strings say (file_kind's tests name ci.yml).
 NEVER = ('.github/', 'script/ci-', 'script/tests/', '.config/nextest.toml')
-NOT_APP = re.compile(r'^(docs/|site/|ios/|media/|evidence/|assets/brand/|\.github/|script/(ci-|tests/|site/)|\.config/nextest\.toml$)|\.md$|'
+NOT_APP = re.compile(r'^(docs/|site/|ios/|android/|media/|evidence/|assets/brand/|\.github/|script/(ci-|tests/|site/)|\.config/nextest\.toml$)|\.md$|'
                      r'^(LICENSE|NOTICE|\.gitignore|\.gitattributes)$')
 
 

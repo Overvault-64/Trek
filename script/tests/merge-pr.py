@@ -45,8 +45,9 @@ class AppCode(unittest.TestCase):
     def app(self, *files):
         return plan.app_code(list(files), self.root)
 
-    def test_docs_the_site_and_the_iphone_app_are_not_app_code(self):
+    def test_docs_the_site_and_the_phone_apps_are_not_app_code(self):
         self.assertFalse(self.app('docs/CI.md', 'README.md', 'site/index.html', 'ios/Trek/App.swift',
+                                  'android/app/src/main/java/dev/trek/mobile/MainActivity.kt', 'android/build.gradle.kts',
                                   '.github/workflows/ci.yml', 'media/x.mp4', 'LICENSE',
                                   'script/ci-gate.py', 'script/tests/ci-gate.py', 'script/site/stamp.py',
                                   '.config/nextest.toml', '.github/actions/rust-setup/action.yml'))
