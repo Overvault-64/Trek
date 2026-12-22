@@ -97,7 +97,7 @@ internal fun FormScope.connectionGroup(
     group.adding.forEach { a -> row("adding-${a.key}") { AddingRow(a, host, here, doing == null, act) } }
     val add = ConnectionAction.AddAccount(group.id)
     action(
-        "Add account", enabled = doing == null, busy = doing == add, key = "add", icon = R.drawable.lucide_plus,
+        "Add account", enabled = doing == null, busy = doing == add, key = "add", icon = R.drawable.ic_plus,
         label = "Add a ${group.name} account", tag = "add-account-${group.id}",
     ) { if (group.can_add) act(add) else nav.push(place(Places.GROUP_SET_UP, host.hostId, group.id)) }
 }
@@ -247,13 +247,13 @@ internal fun FormScope.signInStep(name: String, step: SignInStep?, cancel: () ->
                 val clipboard = LocalClipboardManager.current
                 val context = LocalContext.current
                 RowBody({ clipboard.setText(AnnotatedString(code)); openUrl(context, step.url) }, true, "open-sign-in", RowInsets) {
-                    Icon(painterResource(R.drawable.lucide_compass), null, tint = Trek.colors.text, modifier = Modifier.padding(horizontal = 5.dp).size(20.dp))
+                    Icon(painterResource(R.drawable.ic_safari), null, tint = Trek.colors.text, modifier = Modifier.padding(horizontal = 5.dp).size(20.dp))
                     Spacer(Modifier.width(12.dp))
                     Text("Open ${step.url.toHttpUrlOrNull()?.host ?: step.url}", style = TrekType.body, color = Trek.colors.text)
                 }
             }
         } else if (step != null) row("where") {
-            Icon(painterResource(R.drawable.lucide_laptop), null, tint = Trek.colors.text, modifier = Modifier.size(22.dp))
+            Icon(painterResource(R.drawable.ic_macbook), null, tint = Trek.colors.text, modifier = Modifier.size(24.6.dp))
             Text("Finish signing in on $name: its browser has the page open.", style = TrekType.body, color = Trek.colors.text, modifier = Modifier.padding(start = 10.dp))
         }
         row("waiting") {

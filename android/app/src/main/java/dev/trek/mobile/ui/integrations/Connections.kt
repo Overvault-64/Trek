@@ -138,7 +138,7 @@ fun ConnectionsPage(model: AppModel, nav: Nav, hostId: String) {
             }
         }
         if (list != null) section(key = "add") {
-            link("Add from the catalog…", "Google Workspace, Microsoft 365, GitHub, Notion and more", R.drawable.lucide_plus, tag = "add-connection") {
+            link("Add from the catalog…", "Google Workspace, Microsoft 365, GitHub, Notion and more", R.drawable.ic_plus, tag = "add-connection") {
                 nav.push(place(Places.CATALOG, hostId))
             }
         }

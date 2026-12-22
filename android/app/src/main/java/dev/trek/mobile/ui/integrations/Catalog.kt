@@ -130,7 +130,7 @@ private fun CatalogSearch(query: String, onQuery: (String) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(painterResource(R.drawable.lucide_search), null, tint = c.muted, modifier = Modifier.size(20.dp))
+        Icon(painterResource(R.drawable.ic_magnifyingglass), null, tint = c.muted, modifier = Modifier.size(20.dp))
         Box(Modifier.weight(1f)) {
             if (query.isEmpty()) Text("Search the catalog", style = TrekType.body, color = c.muted, maxLines = 1)
             BasicTextField(
@@ -139,8 +139,8 @@ private fun CatalogSearch(query: String, onQuery: (String) -> Unit) {
             )
         }
         if (query.isNotEmpty()) Icon(
-            painterResource(R.drawable.lucide_x), "Clear", tint = c.muted,
-            modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { onQuery("") }.padding(6.dp),
+            painterResource(R.drawable.ic_xmark_circle_fill), "Clear", tint = c.muted,
+            modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) { onQuery("") }.padding(4.dp),
         )
     }
 }
@@ -338,8 +338,8 @@ fun CatalogGroupPage(model: AppModel, nav: Nav, hostId: String, entryId: String)
                         IntegrationLogo(model, hostId, app.logo, app.id, app.name, 28.dp)
                         Text(app.name, style = TrekType.body, color = Trek.colors.text, modifier = Modifier.weight(1f))
                         Icon(
-                            painterResource(if (on) R.drawable.lucide_circle_check else R.drawable.lucide_circle), null,
-                            tint = if (on) Trek.colors.accent else Trek.colors.muted, modifier = Modifier.size(22.dp),
+                            painterResource(if (on) R.drawable.ic_checkmark_circle_fill else R.drawable.ic_circle), null,
+                            tint = if (on) Trek.colors.accent else Trek.colors.muted, modifier = Modifier.size(20.4.dp),
                         )
                     }
                 }
