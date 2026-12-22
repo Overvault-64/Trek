@@ -228,7 +228,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val lastTurn = blocks.lastOrNull { it.id in ends }?.id
     val lastUser = blocks.lastOrNull { TurnRows.isPrompt(it) }?.id
     val retryModels = row?.thread?.let { t ->
-        TurnRows.retryModels(ui.agents[row.hostId].orEmpty().firstOrNull { it.key == t.agent.key }?.models.orEmpty(), t.model)
+        ui.agents[row.hostId].orEmpty().firstOrNull { it.key == t.agent.key }
+            .let { a -> TurnRows.retryModels(a?.models.orEmpty(), t.model, a?.default_model) }
     }.orEmpty()
     fun perform(action: RowAction) {
         when (action) {
@@ -303,7 +304,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                     // A message, with when it was sent and what can be done with it under it.
                                     b.item.kind == "user" -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         TranscriptItem(b.item)
-                                        MessageActions(
+                                        // Trek waking the agent with what came back has nothing to act on.
+                                        if (!TurnRows.isWake(b.item.text)) MessageActions(
                                             b.item.id, b.item.text.orEmpty(), b.item.at, latest = b.id == lastUser, busy = working,
                                             aside = b.item.aside == true, act = ::perform,
                                         )
@@ -382,7 +384,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                     BackgroundStrip(
                         t.backgroundWork, served = serves("background") && !t.background_tasks.isNullOrEmpty(), agentName = agent,
                         onStop = { model.stopBackground(key, it.id) },
-                        readOutput = { model.backgroundOutput(key, it.id)?.output },
+                        readOutput = { model.backgroundOutput(key, it.id) },
                     )
                 }
                 if (serves("queue_action")) QueuedStrip(

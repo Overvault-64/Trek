@@ -555,4 +555,5 @@ val ClientMessage.carriesSecret: Boolean
 
 /** Only asks: when no answer comes, there's nothing that may have gone through. */
 val ClientMessage.onlyReads: Boolean
-    get() = this is GetBots || this is GetConnections || this is GetConnectionCatalog || (this is CheckBot && platform == null)
+    get() = this is GetBots || this is GetConnections || this is GetConnectionCatalog || (this is CheckBot && platform == null) ||
+        this is ClientMessage.TurnPreview || this is ClientMessage.BackgroundOutput

@@ -121,7 +121,19 @@ class RowActionsTest {
         assertEquals(listOf("e1", "x2", "l4"), TurnRows.ends(blocks, open = true))
         assertEquals(listOf("e1", "x2", "l4", "x5"), TurnRows.ends(blocks, open = false))
         assertTrue(TurnRows.isPrompt(blocks[0]))
-        assertFalse(TurnRows.isPrompt(blocks[10]))
+        assertTrue(TurnRows.isPrompt(blocks[10]))
+        assertFalse(TurnRows.isPrompt(Block.One(Item("w", kind = "user", text = "[Trek] Sub-agent “x” (y, task z) finished:\n\nok"))))
+    }
+
+    @Test fun retryOffersTheOtherModels() {
+        val models = listOf(ModelOption("claude-opus-5-5"), ModelOption("claude-sonnet-5-5"), ModelOption("claude-haiku-4-5"))
+        assertEquals(listOf("claude-opus-5-5", "claude-haiku-4-5"), TurnRows.retryModels(models, "claude-sonnet-5-5").map { it.id })
+        // A dated snapshot is the same model.
+        assertEquals(listOf("claude-opus-5-5", "claude-sonnet-5-5"), TurnRows.retryModels(models, "claude-haiku-4-5-20251001").map { it.id })
+        // No model picked: the agent's default runs, so it isn't offered.
+        assertEquals(listOf("claude-sonnet-5-5", "claude-haiku-4-5"), TurnRows.retryModels(models, null).map { it.id })
+        val other = listOf(ModelOption("gpt-5.6"), ModelOption("gpt-5.6-sol"))
+        assertEquals(listOf("gpt-5.6"), TurnRows.retryModels(other, null, "gpt-5.6-sol").map { it.id })
     }
 
     @Test fun copyResponseTakesTheTurnsAnswerOnly() {

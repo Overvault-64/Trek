@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.BackgroundWords
 import dev.trek.mobile.model.QueueRows
+import dev.trek.mobile.proto.BackgroundOutput
 import dev.trek.mobile.proto.BackgroundTask
 import dev.trek.mobile.proto.Queued
 import dev.trek.mobile.ui.theme.Trek
@@ -171,9 +172,10 @@ private fun EditQueued(q: Queued, onDismiss: () -> Unit, save: (String) -> Unit)
                 Modifier.fillMaxWidth().heightIn(min = 160.dp).padding(horizontal = 20.dp, vertical = 12.dp).focusRequester(focus).testTag("edit-queued-field"),
                 textStyle = TrekType.body.copy(color = c.text), cursorBrush = SolidColor(c.text),
             )
+            // Inside the sheet, so the field is there when the keyboard is asked for.
+            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         }
     }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
 
 /** The cards' chip: the page's own colour, a touch lifted at night, with a faint rim. */
@@ -193,7 +195,7 @@ fun BackgroundStrip(
     served: Boolean,
     agentName: String,
     onStop: (BackgroundTask) -> Unit,
-    readOutput: suspend (BackgroundTask) -> String?,
+    readOutput: suspend (BackgroundTask) -> BackgroundOutput?,
 ) {
     if (tasks.isEmpty()) return
     val c = Trek.colors
@@ -308,15 +310,15 @@ private fun BackgroundRow(
 /** One background task: the end of its output, read every couple of seconds while it's open, and Stop. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BackgroundOutputSheet(task: BackgroundTask?, agentName: String, onDismiss: () -> Unit, onStop: () -> Unit, read: suspend () -> String?) {
+private fun BackgroundOutputSheet(task: BackgroundTask?, agentName: String, onDismiss: () -> Unit, onStop: () -> Unit, read: suspend () -> BackgroundOutput?) {
     val c = Trek.colors
     var output by remember { mutableStateOf<String?>(null) }
     var wasRead by remember { mutableStateOf(false) }
     val alive = task != null
     LaunchedEffect(alive) {
         while (alive) {
-            read()?.let { output = it }
-            wasRead = true
+            // Only an answer counts as read: a read that failed keeps what was there.
+            read()?.let { output = it.output; wasRead = true }
             delay(2_000)
         }
     }

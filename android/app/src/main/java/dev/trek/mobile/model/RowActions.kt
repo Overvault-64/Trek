@@ -42,8 +42,13 @@ data class Confirmation(val action: String, val item: String, val model: ModelOp
 }
 
 object TurnRows {
-    /** A message the user sent that starts a turn (not an aside Trek answered). */
-    fun isPrompt(b: Block): Boolean = b is Block.One && b.item.kind == "user" && b.item.aside != true
+    /** What Trek tells the agent when its sub-agents or the threads it started report back. */
+    const val WAKE_PREFIX = "[Trek] "
+
+    fun isWake(text: String?): Boolean = text?.startsWith(WAKE_PREFIX) == true
+
+    /** A message the user wrote (not Trek waking the agent): the latest one has its actions out. */
+    fun isPrompt(b: Block): Boolean = b is Block.One && b.item.kind == "user" && !isWake(b.item.text)
 
     /**
      * The blocks that end a turn, as the computer sees them: its `turn_end`, else (a turn that
@@ -91,8 +96,19 @@ object TurnRows {
     }
 
     /** The models a turn can be retried with: the thread's agent's others. */
-    fun retryModels(models: List<ModelOption>, current: String?): List<ModelOption> =
-        models.filter { it.id != current }
+    fun retryModels(models: List<ModelOption>, current: String?, default: String? = null): List<ModelOption> {
+        val now = if (current != null) models.firstOrNull { same(current, it.id) }?.id ?: current
+            else models.firstOrNull { it.id == "claude-opus-5-5" }?.id ?: models.firstOrNull { it.id == default }?.id ?: models.firstOrNull()?.id
+        return models.filter { m -> now == null || !same(now, m.id) }
+    }
+
+    /** True when `id` is `candidate` or a dated snapshot of it (`claude-haiku-4-5-20251001`). */
+    fun same(id: String, candidate: String): Boolean {
+        if (id == candidate) return true
+        if (!id.startsWith("$candidate-")) return false
+        val date = id.substring(candidate.length + 1)
+        return date.length == 8 && date.all { it.isDigit() }
+    }
 
     /** When it was sent or finished, as a message's footer says it: "10:42 AM" today, "Mon 10:42 AM" this week, else "Oct 3, 10:42 AM". */
     fun clock(ms: Long, now: Long = System.currentTimeMillis(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault(), locale: java.util.Locale = java.util.Locale.getDefault()): String {
