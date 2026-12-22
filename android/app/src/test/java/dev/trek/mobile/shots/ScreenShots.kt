@@ -2,6 +2,7 @@ package dev.trek.mobile.shots
 
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -71,6 +72,11 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("markdown", Tab.Threads, thread("t-markdown")),
             Triple("changes", Tab.Threads, thread("t-wrap")),
             Triple("failed", Tab.Threads, thread("t-vite")),
+            // The rows around messages: confirming an undo, a queued message's menu, what runs in the background.
+            Triple("turn-confirm", Tab.Threads, thread("t-vite")),
+            Triple("queued-menu", Tab.Threads, thread("t-inbox")),
+            Triple("background", Tab.Threads, thread("t-background")),
+            Triple("background-output", Tab.Threads, thread("t-background")),
             bots("bots-list"),
             bots("bots-list-end"),
             bots("bots-detail", bot("bot-lead")),
@@ -105,6 +111,9 @@ class ScreenShots(private val name: String, private val mode: String) {
             "bots-hire" to { onNodeWithTag("role-lead").performClick() },
             "bots-hire-end" to { onNodeWithTag("role-lead").performClick(); end() },
             "bots-connect-code" to { onNodeWithTag("check").performClick() },
+            "turn-confirm" to { onNodeWithTag("undo").performClick() },
+            "queued-menu" to { onAllNodesWithTag("queued-menu")[0].performClick() },
+            "background-output" to { onNodeWithTag("background-task").performClick() },
         )
 
         private fun ComposeContentTestRule.end() {

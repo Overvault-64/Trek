@@ -22,6 +22,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -43,7 +46,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.ComposerRules
-import dev.trek.mobile.proto.Queued
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 
@@ -64,6 +66,8 @@ fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Raised to bring the keyboard up (a message taken back to edit). */
+    focusRequest: Int = 0,
 ) {
     val c = Trek.colors
     val view = LocalView.current
@@ -72,6 +76,8 @@ fun Composer(
     // caret at their end, so what's typed next follows them.
     var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     val shown = if (field.text == text) field else TextFieldValue(text, TextRange(text.length)).also { field = it }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focusRequest) { if (focusRequest > 0) runCatching { focus.requestFocus() } }
     Row(
         modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)),
         verticalAlignment = Alignment.Bottom,
@@ -83,7 +89,7 @@ fun Composer(
                 BasicTextField(
                     shown, { field = it; if (it.text != text) onText(it.text) },
                     // Named by the placeholder while empty; once typed, TalkBack reads the words.
-                    Modifier.fillMaxWidth().testTag("composer").semantics { if (text.isEmpty()) contentDescription = placeholder },
+                    Modifier.fillMaxWidth().focusRequester(focus).testTag("composer").semantics { if (text.isEmpty()) contentDescription = placeholder },
                     textStyle = TrekType.body.copy(color = c.text),
                     cursorBrush = SolidColor(c.text),
                     maxLines = 6,
@@ -160,23 +166,3 @@ private fun ModeChip(mode: String, onMode: (String) -> Unit) {
 private fun modeIcon(mode: String) = if (mode == "queue") R.drawable.ic_text_line_last_and_arrowtriangle_forward else R.drawable.ic_arrow_turn_down_right
 
 private fun modeFactor(mode: String) = if (mode == "queue") 1.45f else 1.2f
-
-/** Follow-ups the computer holds for after the running turn, above the composer. */
-@Composable
-fun QueuedStrip(queued: List<Queued>) {
-    if (queued.isEmpty()) return
-    val c = Trek.colors
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (q in queued) {
-            val words = q.text.ifBlank { if (q.images > 0) "A picture" else "A message" }
-            Row(
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.semantics(mergeDescendants = true) {}.testTag("queued"),
-            ) {
-                Icon(painterResource(R.drawable.ic_clock), null, tint = c.muted, modifier = Modifier.size(sym(12f)))
-                Text("Queued", color = c.muted, style = TrekType.inter(12f, FontWeight.SemiBold))
-                Text(words, color = c.text, style = TrekType.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}

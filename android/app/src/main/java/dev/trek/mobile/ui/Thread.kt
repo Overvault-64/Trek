@@ -77,6 +77,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.Block
 import dev.trek.mobile.model.ThreadUi
+import dev.trek.mobile.model.Confirmation
+import dev.trek.mobile.model.RowAction
+import dev.trek.mobile.model.TurnRows
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import dev.trek.mobile.proto.Consult
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.SubAgentLink
@@ -213,6 +218,37 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     // Who to consult with the next message: kept on the phone, cleared once it goes.
     var consult by remember(key) { mutableStateOf(Consult()) }
     val mode = ComposerRules.mode(working, picked, host?.followUp)
+    // A message taken back to edit brings the keyboard up.
+    var focusRequest by remember(key) { mutableStateOf(0) }
+    // An undo, retry or rewind waiting to be confirmed.
+    var confirming by remember(key) { mutableStateOf<Confirmation?>(null) }
+    val clipboard = LocalClipboardManager.current
+    // The latest turn and message have their actions out; a turn running holds back those that need the computer idle.
+    val ends = remember(blocks, working) { TurnRows.ends(blocks, open = working).toSet() }
+    val lastTurn = blocks.lastOrNull { it.id in ends }?.id
+    val lastUser = blocks.lastOrNull { TurnRows.isPrompt(it) }?.id
+    val retryModels = row?.thread?.let { t ->
+        TurnRows.retryModels(ui.agents[row.hostId].orEmpty().firstOrNull { it.key == t.agent.key }?.models.orEmpty(), t.model)
+    }.orEmpty()
+    fun perform(action: RowAction) {
+        when (action) {
+            is RowAction.Copy -> {
+                clipboard.setText(AnnotatedString(action.text))
+                model.notice("Copied")
+            }
+            is RowAction.CopyResponse -> {
+                val words = TurnRows.responseText(state.store.items, action.end)
+                if (words.isEmpty()) model.notice("Nothing to copy in this turn") else {
+                    clipboard.setText(AnnotatedString(words))
+                    model.notice("Copied the response")
+                }
+            }
+            is RowAction.Undo -> confirming = Confirmation("undo", action.end)
+            is RowAction.Retry -> confirming = Confirmation("retry", action.end, action.model)
+            is RowAction.Rewind -> confirming = Confirmation("rewind", action.user, edit = action.edit)
+            is RowAction.Fork -> model.turnAction(key, action.item, "fork") { _, forked -> forked?.let(onOpen) }
+        }
+    }
 
     val c = Trek.colors
     val under by remember { derivedStateOf { list.canScrollBackward } }
@@ -264,6 +300,23 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                 is Block.One -> when {
                                     b.item.sub_agent != null -> SubAgentRow(b.item, onOpen = opener(b.item.sub_agent, null, b.item.call_id))
                                     b.item.kind == "changes" -> ChangesCard(b.item.files.orEmpty(), row?.thread?.project?.takeIf { !it.isNone }?.name)
+                                    // A message, with when it was sent and what can be done with it under it.
+                                    b.item.kind == "user" -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        TranscriptItem(b.item)
+                                        MessageActions(
+                                            b.item.id, b.item.text.orEmpty(), b.item.at, latest = b.id == lastUser, busy = working,
+                                            aside = b.item.aside == true, act = ::perform,
+                                        )
+                                    }
+                                    // The turn's footer: copy, when and how long, then undo, retry and fork.
+                                    b.item.kind == "turn_end" -> TurnActions(
+                                        b.id, b.item.took_secs, b.item.at, latest = b.id == lastTurn, busy = working, models = retryModels, act = ::perform,
+                                    )
+                                    // A turn that stopped with an error, a limit or a notice: its actions go under it.
+                                    b.id in ends -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        TranscriptItem(b.item)
+                                        TurnActions(b.id, null, null, latest = b.id == lastTurn, busy = working, models = retryModels, act = ::perform)
+                                    }
                                     else -> TranscriptItem(b.item)
                                 }
                             }
@@ -324,7 +377,26 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         }
                     }
                 }
-                QueuedStrip(row?.thread?.queued.orEmpty())
+                // What the agent left running in the background, turn or no turn.
+                row?.thread?.let { t ->
+                    BackgroundStrip(
+                        t.backgroundWork, served = serves("background") && !t.background_tasks.isNullOrEmpty(), agentName = agent,
+                        onStop = { model.stopBackground(key, it.id) },
+                        readOutput = { model.backgroundOutput(key, it.id)?.output },
+                    )
+                }
+                if (serves("queue_action")) QueuedStrip(
+                    row?.thread?.queued.orEmpty(), canSendNow = serves("queue_send"),
+                    onSendNow = { i, q -> model.queueSend(key, i, q) },
+                    onEdit = { i, q, words -> model.queueAction(key, i, q, edit = words) },
+                    onDontSend = { i, q ->
+                        model.queueAction(key, i, q) { taken ->
+                            text = if (text.isEmpty()) taken else text + "\n\n" + taken
+                            model.keepDraft(key, text)
+                            focusRequest++
+                        }
+                    },
+                )
                 val agents = ui.agents[row?.hostId].orEmpty()
                 val canConsult = host?.features?.contains("consult") == true
                 if (canConsult) ConsultLine(agents, consult) { consult = consult.copy(with = emptyList()) }
@@ -369,6 +441,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                             busy = false
                         }
                     },
+                    focusRequest = focusRequest,
                 )
             }
         }
@@ -397,6 +470,23 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         if (costOpen) ContextSheet(t?.context, t?.cost, onDismiss = { costOpen = false })
         Toasts(snack)
         sheet?.let { t -> SubAgentSheet(model, t, onDismiss = { sheet = null }) }
+        confirming?.let { c ->
+            ConfirmTurn(
+                c, previews = serves("turn_preview"), agentName = agent,
+                preview = { model.turnPreview(key, c.item, c.action) },
+                run = { restore ->
+                    model.turnAction(key, c.item, c.action, c.model?.id, restore) { taken, _ ->
+                        if (taken != null) {
+                            text = taken
+                            model.keepDraft(key, taken)
+                            following = true
+                        }
+                        if (c.edit) focusRequest++
+                    }
+                },
+                onDismiss = { confirming = null },
+            )
+        }
     }
 }
 
