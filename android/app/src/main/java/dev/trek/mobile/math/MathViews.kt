@@ -36,10 +36,10 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import dev.trek.mobile.R
@@ -100,8 +100,8 @@ private class MathInline(
     val text: AnnotatedString,
     /** The formulas, for `Text(inlineContent = …)`. */
     val formulas: Map<String, InlineTextContent>,
-    /** The tallest formula's line, in pixels: taller than the text's line height, the line must grow. */
-    val tallest: Float,
+    /** The style to set [text] in. */
+    val style: TextStyle,
 )
 
 /** What stands in for the nth formula while Markdown reads the text: supplementary private use. */
@@ -122,14 +122,17 @@ private fun rememberMathInline(markdown: String, style: TextStyle, inline: (Stri
     val textPx = with(density) { style.fontSize.toPx() }
     val em = textPx * MathRender.SCALE
 
-    // How far the middle of the text's letters sits above its baseline: a placeholder centres on it.
-    val middle = remember(textPx) {
+    // The text's own reach above and below its baseline, and how wide its space is (in ems).
+    val (ascent, descent, space) = remember(textPx) {
         val paint = Paint().apply {
             typeface = ResourcesCompat.getFont(context, R.font.inter_regular)
             textSize = textPx
         }
-        -(paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2
+        Triple(-paint.fontMetrics.ascent, paint.fontMetrics.descent, paint.measureText(" ") / textPx)
     }
+    val line = if (style.lineHeight.isSp) with(density) { style.lineHeight.toPx() } else 0f
+    // How much larger than the text a space has to be to hold a line at the style's height.
+    val stretch = max(1f, line / (ascent + descent))
 
     val b = remember(markdown) { markdown.encodeToByteArray() }
     val regions = remember(markdown) { MathDetect.regions(b) }
@@ -145,13 +148,14 @@ private fun rememberMathInline(markdown: String, style: TextStyle, inline: (Stri
         masked.append(b.decodeToString(at, b.size))
         inline(masked.toString())
     }
-    if (regions.isEmpty()) return MathInline(read, emptyMap(), 0f)
+    if (regions.isEmpty()) return MathInline(read, emptyMap(), style)
 
     val plain = Trek.colors.text
     // A placeholder's size converts back to pixels in a straight line, whatever the font scale.
     fun asSp(px: Float) = (px / (density.density * density.fontScale)).sp
     val formulas = HashMap<String, InlineTextContent>()
-    var tallest = 0f
+    // Where the formulas stand in the text: their own source, which no other style may split.
+    val stands = mutableListOf<IntRange>()
     val text = buildAnnotatedString {
         var start = 0
         var i = 0
@@ -171,17 +175,30 @@ private fun rememberMathInline(markdown: String, style: TextStyle, inline: (Stri
                     if (drawn == null) {
                         sourceChip(source, style.fontSize, plain)
                     } else {
+                        // As iOS sets a formula in a line: the line reaches the formula's whole
+                        // height above the baseline, and its depth further below than text does.
+                        // One placeholder can only grow one side, so a second, empty one grows
+                        // the other; a word joiner keeps it on the formula's line.
                         val id = "math$n"
+                        val from = length
                         appendInlineContent(id, source)
-                        val below = drawn.height - drawn.baseline
-                        val height = 2 * max(drawn.baseline - middle, below + middle)
-                        tallest = max(tallest, height)
-                        val top = height / 2 + middle - drawn.baseline
+                        appendInlineContent("$id-depth", "\u2060")
+                        stands += from until length
+                        val depth = drawn.height - drawn.baseline
+                        val height = max(ascent, drawn.height)
+                        val top = height - drawn.baseline
+                        formulas["$id-depth"] = InlineTextContent(
+                            Placeholder(
+                                width = 0.sp,
+                                height = asSp(ascent + descent * stretch + depth),
+                                placeholderVerticalAlign = PlaceholderVerticalAlign.TextTop,
+                            ),
+                        ) {}
                         formulas[id] = InlineTextContent(
                             Placeholder(
                                 width = asSp(drawn.width),
                                 height = asSp(height),
-                                placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                                placeholderVerticalAlign = PlaceholderVerticalAlign.AboveBaseline,
                             ),
                         ) {
                             val tex = region.tex(b).trim()
@@ -204,7 +221,26 @@ private fun rememberMathInline(markdown: String, style: TextStyle, inline: (Stri
         }
         if (start < s.length) append(read.subSequence(start, s.length))
     }
-    return MathInline(text, formulas, tallest)
+    if (formulas.isEmpty()) return MathInline(text, formulas, style)
+
+    // Compose takes a fixed line height's measure from the first line and gives it to every
+    // other, so a tall formula further down would overlap the line above it. So no line height
+    // here: each line is as tall as what's on it, and its spaces, set larger but no wider,
+    // hold it to at least the style's.
+    val tall = style.fontSize * stretch
+    val held = SpanStyle(fontSize = tall, letterSpacing = (space * (style.fontSize.value / tall.value - 1)).em)
+    val chips = text.getStringAnnotations(CODE_TAG, 0, text.length)
+    val spaced = buildAnnotatedString {
+        append(text)
+        // A last line of one word has no space: an unbreakable one of no width stands in.
+        append('\u2060')
+        for (i in 0..text.length) {
+            if (i == text.length || (text[i] == ' ' && stands.none { i in it } && chips.none { i >= it.start && i < it.end })) {
+                addStyle(held, i, i + 1)
+            }
+        }
+    }
+    return MathInline(spaced, formulas, style.copy(lineHeight = TextUnit.Unspecified))
 }
 
 /**
@@ -238,19 +274,5 @@ fun MathText(markdown: String, style: TextStyle, modifier: Modifier = Modifier, 
         return
     }
     val maths = rememberMathInline(markdown, style, inline)
-    val density = LocalDensity.current
-    val line = if (style.lineHeight.isSp) with(density) { style.lineHeight.toPx() } else 0f
-    // A formula taller than the line needs the line to grow around it.
-    val fitted = if (maths.tallest > line) {
-        style.copy(
-            lineHeightStyle = LineHeightStyle(
-                alignment = LineHeightStyle.Alignment.Center,
-                trim = LineHeightStyle.Trim.None,
-                mode = LineHeightStyle.Mode.Minimum,
-            ),
-        )
-    } else {
-        style
-    }
-    CodeChipText(maths.text, style = fitted, modifier = modifier, inlineContent = maths.formulas)
+    CodeChipText(maths.text, style = maths.style, modifier = modifier, inlineContent = maths.formulas)
 }
