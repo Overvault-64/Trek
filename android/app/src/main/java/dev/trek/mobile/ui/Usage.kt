@@ -229,8 +229,8 @@ internal fun Unavailable(icon: Int, title: String, why: String?, action: (@Compo
     val c = Trek.colors
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Symbol(icon, 48f, c.sectionName, Modifier.padding(bottom = 12.dp))
-        Text(title, style = TrekType.inter(22f, FontWeight.Bold), color = c.label, textAlign = TextAlign.Center)
-        if (!why.isNullOrEmpty()) Text(why, style = TrekType.subheadline, color = c.sectionName, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+        Text(title, style = TrekType.inter(19f, FontWeight.SemiBold), color = c.label, textAlign = TextAlign.Center)
+        if (!why.isNullOrEmpty()) Text(why, style = TrekType.inter(18f), color = c.sectionName, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
         if (action != null) Box(Modifier.padding(top = 18.dp)) { action() }
     }
 }

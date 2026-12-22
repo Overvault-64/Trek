@@ -58,9 +58,18 @@ private fun KeepPlace(list: LazyListState, content: LazyListScope.() -> Unit) {
         ),
     ) { arrayOf(emptyList<PlacedRow>()) }
     val before = remember(list) { arrayOfNulls<List<String>>(1) }
-    // Once the reader scrolls, where the list was left is over.
+    // Once the reader scrolls, where the list was left is over. An instant jump (TalkBack, a
+    // keyboard) can start and end unseen: a move while the rows and the room stay is one.
     LaunchedEffect(list) {
-        snapshotFlow { list.isScrollInProgress }.first { it }
+        fun place() = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+        fun holds() = Triple(before[0], list.layoutInfo.totalItemsCount, list.layoutInfo.viewportSize)
+        var was = place() to holds()
+        snapshotFlow { Triple(list.isScrollInProgress, place(), list.layoutInfo.viewportSize) }.first { (scrolling) ->
+            val now = place() to holds()
+            val jumped = now.first != was.first && now.second == was.second
+            was = now
+            scrolling || jumped
+        }
         left[0] = emptyList()
     }
     SideEffect {
