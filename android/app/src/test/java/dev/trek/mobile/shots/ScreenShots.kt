@@ -3,6 +3,7 @@ package dev.trek.mobile.shots
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -96,7 +97,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             bots("bots-connect-code", addBot, place(Places.CONNECT_BOT, DemoHost.ID, "mausbot")),
             Triple("study-start", Tab.Basecamp, listOf(place(Places.STUDY))),
             Triple("study-start-end", Tab.Basecamp, listOf(place(Places.STUDY))),
-            Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn"))),
+            Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn", DemoHost.ID))),
             Triple("study-session", Tab.Basecamp, listOf(place(Places.STUDY)) + thread("t-study-ratios")),
             appearance("appearance-top"), appearance("appearance-2"), appearance("appearance-3"), appearance("appearance-end"),
             appearance("appearance-own"),
@@ -128,7 +129,11 @@ class ScreenShots(private val name: String, private val mode: String) {
             "bots-muse-end" to { end() },
             "bots-hire" to { onNodeWithTag("role-lead").performClick() },
             "bots-hire-end" to { onNodeWithTag("role-lead").performClick(); end() },
-            "bots-connect-code" to { onNodeWithTag("check").performClick() },
+            "bots-connect-code" to {
+                onNodeWithTag("check").performClick()
+                // The computer answers with the code in its own time.
+                waitUntil(5_000) { onAllNodesWithTag("allow-code").fetchSemanticsNodes().isNotEmpty() }
+            },
         )
 
         /** What Settings › Appearance has, for the screens that show it. */

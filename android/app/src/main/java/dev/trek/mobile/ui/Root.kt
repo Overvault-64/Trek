@@ -42,8 +42,8 @@ import dev.trek.mobile.model.ThreadSections
 sealed interface Screen {
     data object Home : Screen
     data object Scan : Screen
-    /** The new-thread screen, starting a study session of a kind (`StudyKind.key`). */
-    data class NewStudy(val kind: String) : Screen
+    /** The new-thread screen, starting a study session of a kind (`StudyKind.key`) on a computer. */
+    data class NewStudy(val kind: String, val hostId: String) : Screen
     /** The scanner for a computer that's paired already, by its name. */
     data class ScanAgain(val name: String) : Screen
     data object EnterCode : Screen
@@ -217,6 +217,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             model, onClosed = { if (stack.last() == sheet) popScreen() },
             onStarted = { if (stack.last() == sheet) go(stack.dropLast(1) + Screen.Thread(it)) },
             startStudy = (sheet as? Screen.NewStudy)?.let { StudyKind.of(it.kind) },
+            startOn = (sheet as? Screen.NewStudy)?.hostId,
         )
     }
     }
@@ -233,14 +234,14 @@ private val Screen.isSheet get() = this is Screen.NewThread || this is Screen.Ne
 private fun screenKey(s: Screen) = when (s) {
     is Screen.Thread -> "Thread:" + s.key
     is Screen.ScanAgain -> "ScanAgain:" + s.name
-    is Screen.NewStudy -> "NewStudy:" + s.kind
+    is Screen.NewStudy -> "NewStudy:" + s.kind + "/" + s.hostId
     is Screen.Note -> "Note:" + s.hostId + "/" + s.noteId
     is Screen.Place -> "Place:" + s.route + (s.arg?.let { "/$it" } ?: "")
     else -> s.javaClass.simpleName
 }
 
 /** How deep a screen sits: the tabs at the bottom, everything else one step in. */
-private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Screen>, List<String>>(
+internal val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Screen>, List<String>>(
     save = { list -> list.map(::screenKey) },
     restore = { names ->
         names.mapNotNull {
@@ -252,7 +253,7 @@ private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scre
                 else -> when {
                     it.startsWith("Thread:") -> Screen.Thread(it.removePrefix("Thread:"))
                     it.startsWith("ScanAgain:") -> Screen.ScanAgain(it.removePrefix("ScanAgain:"))
-                    it.startsWith("NewStudy:") -> Screen.NewStudy(it.removePrefix("NewStudy:"))
+                    it.startsWith("NewStudy:") -> it.removePrefix("NewStudy:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (k, h) -> Screen.NewStudy(k, h) }
                     it.startsWith("Place:") -> it.removePrefix("Place:").split('/', limit = 2).let { p -> Screen.Place(p[0], p.getOrNull(1)) }
                     it.startsWith("Note:") -> it.removePrefix("Note:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (h, n) -> Screen.Note(h, n) }
                     else -> null

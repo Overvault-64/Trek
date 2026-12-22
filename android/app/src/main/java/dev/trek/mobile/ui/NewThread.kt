@@ -111,7 +111,7 @@ private const val LARGE_TEXT = 1.6f
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) -> Unit, startStudy: StudyKind? = null) {
+fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) -> Unit, startStudy: StudyKind? = null, startOn: String? = null) {
     val c = Trek.colors
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -125,7 +125,7 @@ fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) ->
     }
     FullSheet(sheet, onClosed, c.window, Modifier.testTag("new-thread-sheet")) {
         NewThreadBody(
-            model, focus, activity, startStudy,
+            model, focus, activity, startStudy, startOn,
             onClose = { scope.launch { sheet.hide(); onClosed() } },
             onStarted = { scope.launch { sheet.hide(); onStarted(it) } },
         )
@@ -134,7 +134,7 @@ fun NewThreadSheet(model: AppModel, onClosed: () -> Unit, onStarted: (String) ->
 
 @Composable
 private fun NewThreadBody(
-    model: AppModel, focus: FocusRequester, activity: FragmentActivity?, startStudy: StudyKind?, onClose: () -> Unit, onStarted: (String) -> Unit,
+    model: AppModel, focus: FocusRequester, activity: FragmentActivity?, startStudy: StudyKind?, startOn: String?, onClose: () -> Unit, onStarted: (String) -> Unit,
 ) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val c = Trek.colors
@@ -144,7 +144,7 @@ private fun NewThreadBody(
     CollectToasts(model.notices, snack)
 
     val hosts = ui.hosts
-    var hostId by rememberSaveable { mutableStateOf<String?>(null) }
+    var hostId by rememberSaveable { mutableStateOf(startOn) }
     val host = hosts.firstOrNull { it.hostId == hostId }
         ?: hosts.firstOrNull { it.state is ConnectionState.Connected } ?: hosts.firstOrNull()
     // The computer it opened on stays its computer: one dropping off mustn't move it.

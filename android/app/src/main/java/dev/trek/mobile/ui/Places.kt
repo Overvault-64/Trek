@@ -84,7 +84,7 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
 enum class PlaceKind(val route: String, val title: String, val icon: Int, val summary: String) {
     Bots(Places.BOTS, "Bots", R.drawable.trek_bots, "Telegram, MausBot, Manus and Trek's own"),
     Study(Places.STUDY, "Study", R.drawable.lucide_graduation_cap, "Learn, practise, take a quiz or solve a problem, with a tutor"),
-    Connections(Places.CONNECTIONS, "Connections", R.drawable.lucide_waypoints, "Google Workspace, Microsoft 365, GitHub and more"),
+    Connections(Places.CONNECTIONS, "Connections", R.drawable.ic_point_3_connected_trianglepath_dotted, "Google Workspace, Microsoft 365, GitHub and more"),
 }
 
 /**

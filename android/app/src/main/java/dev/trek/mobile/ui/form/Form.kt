@@ -103,9 +103,12 @@ class RowsScope internal constructor() {
     fun row(
         key: Any? = null, textStart: Dp = 16.dp, onClick: (() -> Unit)? = null, enabled: Boolean = true, tag: String? = null,
         padding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 15.dp), closesAtText: Boolean = false,
-        pick: Pick? = null, content: @Composable RowScope.() -> Unit,
+        pick: Pick? = null,
+        /** What a tap does, for a screen reader, where the row's words don't say it. */
+        clickLabel: String? = null,
+        content: @Composable RowScope.() -> Unit,
     ) {
-        rows += FormRow(key, textStart, false, closesAtText) { RowBody(onClick, enabled, tag, padding, pick, content) }
+        rows += FormRow(key, textStart, false, closesAtText) { RowBody(onClick, enabled, tag, padding, pick, clickLabel, content) }
     }
 
     /** A row drawn by itself: no insets, no press, no fill (`listRowBackground(.clear)`) when `bare`. */
@@ -119,7 +122,8 @@ enum class Pick { One, NotThisOne, On, Off }
 
 @Composable
 internal fun RowBody(
-    onClick: (() -> Unit)?, enabled: Boolean, tag: String?, padding: PaddingValues, pick: Pick? = null, content: @Composable RowScope.() -> Unit,
+    onClick: (() -> Unit)?, enabled: Boolean, tag: String?, padding: PaddingValues, pick: Pick? = null, clickLabel: String? = null,
+    content: @Composable RowScope.() -> Unit,
 ) {
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
@@ -133,7 +137,7 @@ internal fun RowBody(
                     onClick == null -> Modifier
                     pick == Pick.One || pick == Pick.NotThisOne -> Modifier.selectable(pick == Pick.One, source, null, enabled, Role.RadioButton, onClick)
                     pick != null -> Modifier.toggleable(pick == Pick.On, source, null, enabled, Role.Checkbox) { onClick() }
-                    else -> Modifier.clickable(source, null, enabled, role = Role.Button, onClick = onClick)
+                    else -> Modifier.clickable(source, null, enabled, clickLabel, Role.Button, onClick = onClick)
                 },
             )
             .then(if (tag != null) Modifier.testTag(tag) else Modifier)
@@ -270,7 +274,7 @@ fun FormPage(
         }
         TopGround(
             under = under, title = null, showTitle = false, below = belowHeight, ground = c.formGround, bar = true,
-            leading = { onBack?.let { GlassCircle(R.drawable.lucide_chevron_left, "Back", it, Modifier.testTag("back")) } },
+            leading = { onBack?.let { GlassCircle(R.drawable.ic_chevron_left, "Back", it, Modifier.testTag("back")) } },
             trailing = trailing,
         )
         if (!large || past) Column(

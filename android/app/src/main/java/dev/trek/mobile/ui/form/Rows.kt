@@ -6,10 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.WindowManager
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -55,14 +55,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -103,7 +99,7 @@ val AfterTile = 16.dp + 30.dp + 12.dp
 fun SettingsTile(icon: Int, tint: Color? = null) {
     val c = Trek.colors
     Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), null, tint = tint ?: c.text, modifier = Modifier.size(17.dp))
+        Icon(painterResource(icon), null, tint = tint ?: c.text, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -123,36 +119,20 @@ fun RowScope.SettingsLabel(title: String, subtitle: String? = null, icon: Int? =
 
 /** The mark of a row that opens a page. */
 @Composable
-fun Chevron() {
-    val ink = Trek.colors.disclosure
-    Canvas(Modifier.padding(start = 12.dp, end = 2.dp).size(width = 7.dp, height = 12.dp)) {
-        val w = 2.2.dp.toPx()
-        val tip = Offset(size.width - w / 2, size.height / 2)
-        drawPath(
-            Path().apply { moveTo(w / 2, w / 2); lineTo(tip.x, tip.y); lineTo(w / 2, size.height - w / 2) },
-            ink, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-    }
-}
+fun Chevron() = Icon(
+    painterResource(R.drawable.ic_chevron_right), null, tint = Trek.colors.disclosure,
+    // Its drawing has room at both sides: this puts the mark itself 2dp from the row's end.
+    modifier = Modifier.padding(start = 4.2.dp).size(16.8.dp).offset(x = 2.dp),
+)
 
-/** The mark of what's chosen among rows, as heavy as the iPhone's. */
+/** The mark of what's chosen among rows. */
 @Composable
-fun Checkmark(label: String?, tint: Color) = Canvas(Modifier.size(16.dp).semantics { if (label != null) contentDescription = label }) {
-    val w = 2.3.dp.toPx()
-    drawPath(
-        Path().apply {
-            moveTo(size.width * 0.08f, size.height * 0.56f)
-            lineTo(size.width * 0.36f, size.height * 0.9f)
-            lineTo(size.width * 0.92f, size.height * 0.1f)
-        },
-        tint, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-}
+fun Checkmark(label: String?, tint: Color, size: Dp = 18.dp) = Icon(painterResource(R.drawable.ic_checkmark), label, tint = tint, modifier = Modifier.size(size))
 
-/** A row that opens a page. */
+/** A row that opens a page; with a `value` ("" too), as SwiftUI's LabeledContent, in the system's own words. */
 fun RowsScope.link(title: String, subtitle: String? = null, icon: Int? = null, key: Any? = null, tag: String? = null, value: String? = null, onClick: () -> Unit) =
     row(key, if (icon != null) AfterTile else 16.dp, onClick, tag = tag, closesAtText = true) {
-        SettingsLabel(title, subtitle, icon)
+        SettingsLabel(title, subtitle, icon, ink = if (value != null) Trek.colors.label else null)
         value?.let { Text(it, style = TrekType.body, color = Trek.colors.muted, maxLines = 1, modifier = Modifier.padding(start = 10.dp)) }
         Chevron()
     }
@@ -194,6 +174,7 @@ fun RowsScope.toggle(
     title: String, on: Boolean, subtitle: String? = null, icon: Int? = null, enabled: Boolean = true,
     tint: (@Composable () -> Color)? = null, key: Any? = null, tag: String? = null, onChange: (Boolean) -> Unit,
 ) = raw(key, if (icon != null) AfterTile else 16.dp, closesAtText = icon != null) {
+    val c = Trek.colors
     val view = LocalView.current
     val source = remember { MutableInteractionSource() }
     val tall = icon != null || subtitle != null
@@ -205,7 +186,7 @@ fun RowsScope.toggle(
             .padding(start = 16.dp, end = 14.dp, top = if (tall) 15.dp else 12.dp, bottom = if (tall) 15.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        SettingsLabel(title, subtitle, icon, enabled = enabled)
+        SettingsLabel(title, subtitle, icon, enabled = enabled, ink = if (icon == null) c.label else null)
         Spacer(Modifier.width(12.dp))
         TrekSwitch(on, enabled, tint?.invoke())
     }
@@ -217,9 +198,9 @@ fun TrekSwitch(on: Boolean, enabled: Boolean = true, tint: Color? = null) {
     val c = Trek.colors
     val off = if (c.dark) Color(0xFF5A5A5E) else Color(0xFFC5C5C7)
     val track by animateColorAsState(if (on) tint ?: c.text else off, tween(220), label = "track")
-    val x by animateDpAsState(if (on) 23.dp else 2.dp, spring(dampingRatio = 0.8f, stiffness = 700f), label = "knob")
-    Box(Modifier.size(width = 64.dp, height = 28.dp).alpha(if (enabled) 1f else 0.5f).clip(CircleShape).background(track), contentAlignment = Alignment.CenterStart) {
-        Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.shadow(2.dp, CircleShape).size(width = 39.dp, height = 24.dp).background(Color.White, CircleShape))
+    val x by animateDpAsState(if (on) 24.dp else 2.dp, spring(dampingRatio = 0.8f, stiffness = 700f), label = "knob")
+    Box(Modifier.size(width = 63.dp, height = 28.dp).alpha(if (enabled) 1f else 0.5f).clip(CircleShape).background(track), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.size(width = 37.dp, height = 24.dp).background(Color.White, CircleShape))
     }
 }
 
@@ -294,14 +275,14 @@ fun <T> RowsScope.picker(
                     options.firstOrNull { it.first == selected }?.second.orEmpty(), style = TrekType.body, color = c.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Icon(painterResource(R.drawable.lucide_chevrons_up_down), null, tint = c.text, modifier = Modifier.size(17.dp))
+                Icon(painterResource(R.drawable.ic_chevron_up_chevron_down), null, tint = c.text, modifier = Modifier.size(15.dp))
             }
             DropdownMenu(open, { open = false }, containerColor = c.raised, shape = RoundedCornerShape(20.dp)) {
                 options.forEach { (value, words) ->
                     DropdownMenuItem(
                         text = { Text(words, style = TrekType.body, color = c.text) },
                         leadingIcon = {
-                            if (value == selected) Icon(painterResource(R.drawable.lucide_check), "Chosen", tint = c.text, modifier = Modifier.size(18.dp))
+                            if (value == selected) Icon(painterResource(R.drawable.ic_checkmark), "Chosen", tint = c.text, modifier = Modifier.size(18.dp))
                             else Spacer(Modifier.size(18.dp))
                         },
                         onClick = { open = false; onPick(value) },
