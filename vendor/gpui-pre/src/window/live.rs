@@ -135,7 +135,10 @@ impl Window {
         let order = self.next_frame.scene.hold_layer(live.covers, order);
         let opacity = mem::replace(&mut self.element_opacity, live.opacity);
         self.content_mask_stack.push(live.mask);
+        // Painted the same with its frame, inside its elements, as over it later.
+        let clips = mem::take(&mut self.rounded_clips);
         (live.paint)(live.bounds, self, cx);
+        self.rounded_clips = clips;
         self.content_mask_stack.pop();
         self.element_opacity = opacity;
         self.next_frame.scene.release_layer();

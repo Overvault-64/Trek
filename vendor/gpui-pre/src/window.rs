@@ -25,6 +25,7 @@ use crate::{
     WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
 };
 
+use crate::corner_scale::RoundedClip;
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
 use anyhow::{Context as _, Result, anyhow};
@@ -1391,6 +1392,8 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    /// Trek: the rounded boxes being painted that hide what overflows them (`with_rounded_clip`).
+    rounded_clips: Vec<RoundedClip>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// A window-level text selection is live. Virtual lists use this to keep
     /// every selected row mounted until the selection is cleared, so copying
@@ -2322,6 +2325,7 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            rounded_clips: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
             text_selection_active: false,
@@ -3042,6 +3046,13 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_monochrome_sprites(&self) -> Vec<MonochromeSprite> {
         self.shown_scene().monochrome_sprites.clone()
+    }
+
+    /// Trek: the images in the most recently rendered frame's scene, each with the corners it's
+    /// drawn with, so tests can tell that one keeps inside a rounded box.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_polychrome_sprites(&self) -> Vec<PolychromeSprite> {
+        self.shown_scene().polychrome_sprites.clone()
     }
 
     /// Set the content size of the window.
@@ -4482,6 +4493,23 @@ impl Window {
         }
     }
 
+    /// Trek: paint `f` inside `clip`, a rounded box that hides what overflows it. A content mask
+    /// is a plain rectangle, so an image that fills such a box would show its square corners past
+    /// the box's round ones: `paint_image` rounds the ones that sit in a corner of the box.
+    pub(crate) fn with_rounded_clip<R>(
+        &mut self,
+        clip: Option<RoundedClip>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let Some(clip) = clip else {
+            return f(self);
+        };
+        self.rounded_clips.push(clip);
+        let result = f(self);
+        self.rounded_clips.pop();
+        result
+    }
+
     /// Updates the global element offset relative to the current offset. This is used to implement
     /// scrolling. This method should only be called during the prepaint phase of element drawing.
     pub fn with_element_offset<R>(
@@ -5465,8 +5493,16 @@ impl Window {
         let corner_radii = crate::corner_scale::scaled_corners(
             corner_radii.clamp_radii_for_quad_size(visible_bounds.size),
             visible_bounds.size,
-        )
-        .scale(self.scale_factor());
+        );
+        // Trek: and no squarer than the rounded boxes it fills a corner of (`with_rounded_clip`).
+        let corner_radii = self
+            .rounded_clips
+            .iter()
+            .fold(corner_radii, |radii, clip| {
+                clip.round(radii, visible_bounds)
+            })
+            .clamp_radii_for_quad_size(visible_bounds.size)
+            .scale(self.scale_factor());
         let opacity = self.element_opacity();
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
