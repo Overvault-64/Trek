@@ -102,17 +102,19 @@ fun BoxScope.TopGround(
     leading: @Composable RowScope.() -> Unit = {},
     trailing: @Composable RowScope.() -> Unit = {},
     below: Dp = 0.dp,
+    /** The page's own ground, where it isn't the window's. */
+    ground: Color = Trek.colors.window,
 ) {
     val c = Trek.colors
-    val ground by animateFloatAsState(if (under) 1f else 0f, tween(180), label = "ground")
+    val shown by animateFloatAsState(if (under) 1f else 0f, tween(180), label = "ground")
     Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
         // [below] keeps the ground going under whatever rides just beneath the bar (the context pill).
-        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = ground }.background(c.window)) {
+        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = shown }.background(ground)) {
             Spacer(Modifier.statusBarsPadding().height(BarHeight + below))
         }
         Box(
-            Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = ground }
-                .background(Brush.verticalGradient(listOf(c.window, c.window.copy(alpha = 0f)))),
+            Modifier.fillMaxWidth().height(18.dp).graphicsLayer { alpha = shown }
+                .background(Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f)))),
         )
     }
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().height(BarHeight)) {
@@ -159,7 +161,8 @@ fun PushedScreen(
     Box(Modifier.fillMaxSize().background(c.window)) {
         LazyColumn(
             Modifier.fillMaxSize(), state = state,
-            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + 32.dp),
+            // The tab bar and New thread stay up under a page in a tab.
+            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 32.dp),
         ) {
             if (largeTitle) item(key = "title") { LargeTitle(title) }
             content()

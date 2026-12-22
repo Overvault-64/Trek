@@ -39,6 +39,8 @@ import dev.trek.mobile.proto.RunState
 sealed interface Screen {
     data object Home : Screen
     data object Scan : Screen
+    /** The scanner for a computer that's paired already, by its name. */
+    data class ScanAgain(val name: String) : Screen
     data object EnterCode : Screen
     data object NewThread : Screen
     data class Thread(val key: String) : Screen
@@ -54,6 +56,11 @@ interface Nav {
     fun openThread(key: String) = push(Screen.Thread(key))
     fun newThread() = push(Screen.NewThread)
     fun place(route: String, arg: String? = null) = push(Screen.Place(route, arg))
+    /**
+     * Closes `page`, wherever it is by now, and the page it was opened from too when that's a
+     * `through`: what it was for is done. Nothing when it has gone already.
+     */
+    fun close(page: Screen.Place, through: String? = null)
     /** Switches tab and goes back to it (as from a result that belongs to another tab). */
     fun tab(to: Tab)
 }
@@ -62,7 +69,7 @@ interface Nav {
 @Composable
 fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> = emptyList()) {
     val ui by model.ui.collectAsStateWithLifecycle()
-    var stack by rememberSaveable(stateSaver = ScreenStackSaver) { mutableStateOf(listOf<Screen>(Screen.Home) + start) }
+    var stack by rememberSaveable(stateSaver = ScreenStackSaver) { mutableStateOf(listOf<Screen>(Screen.Home) + start.drop(start.places().size)) }
     // Each screen and tab keeps its own state (folded sections, scroll) while another is up.
     val screenStates = rememberSaveableStateHolder()
     val tabStates = rememberSaveableStateHolder()
@@ -74,15 +81,26 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         leave(before)
     }
     // A second tap on the way out mustn't open the same screen twice.
-    fun push(s: Screen) { if (stack.last() != s) stack = stack + s }
-    fun pop() { if (stack.size > 1) go(stack.dropLast(1)) }
+    fun pushScreen(s: Screen) { if (stack.last() != s) stack = stack + s }
+    fun popScreen() { if (stack.size > 1) go(stack.dropLast(1)) }
     fun home() { go(listOf(Screen.Home)) }
 
     var tab by rememberSaveable { mutableStateOf(startTab) }
+    // Each tab keeps the pages opened in it, under the tab bar, as the iPhone's do. A place opened
+    // from a screen over the tabs (a thread) goes over them too.
+    val pages = Tab.entries.associateWith {
+        rememberSaveable(saver = TabPages.Saver, key = "pages-${it.name}") { TabPages(if (it == startTab) start.places() else emptyList()) }
+    }
     val nav = remember {
         object : Nav {
-            override fun push(screen: Screen) = push(screen)
-            override fun pop() = pop()
+            override fun push(screen: Screen) {
+                if (screen is Screen.Place && stack.size == 1) pages.getValue(tab).push(screen) else pushScreen(screen)
+            }
+            override fun pop() { if (stack.size > 1) popScreen() else pages.getValue(tab).pop() }
+            override fun close(page: Screen.Place, through: String?) {
+                val left = stack.closing(page, through)
+                if (left.size < stack.size) go(left) else pages.values.forEach { it.close(page, through) }
+            }
             override fun tab(to: Tab) { home(); tab = to }
         }
     }
@@ -96,7 +114,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         val under = stack.getOrNull(stack.size - 2) ?: return@PredictiveBackHandler events.collect {}
         try {
             events.collect { screens.seekTo(it.progress, targetState = under) }
-            pop()
+            popScreen()
         } catch (e: CancellationException) {
             // The gesture was backed out of: this coroutine is cancelled, so settle back unbound.
             withContext(NonCancellable) { screens.animateTo(stack.last()) }
@@ -105,50 +123,59 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
     }
     // Back from Settings goes to Threads, then leaves the app, as Android's tabbed apps do.
     val welcome = ui.loaded && ui.hosts.isEmpty()
-    BackHandler(enabled = stack.size == 1 && tab != Tab.Threads && !welcome) { tab = Tab.Threads }
+    BackHandler(enabled = stack.size == 1 && tab != Tab.Threads && !welcome && pages.getValue(tab).stack.isEmpty()) { tab = Tab.Threads }
 
     @Composable
     fun ScreenBody(screen: Screen) = when (screen) {
-        is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::pop)
-        is Screen.Note -> NoteScreen(model, screen.hostId, screen.noteId, onBack = ::pop)
+        is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::popScreen)
+        is Screen.Note -> NoteScreen(model, screen.hostId, screen.noteId, onBack = ::popScreen)
         is Screen.Place -> PlaceBody(model, screen, nav)
         Screen.Home -> if (welcome) {
-            WelcomeScreen(onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads })
+            WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads })
         } else {
             val waiting = remember(ui.threads) { ThreadSections.of(ui.threads).needsYou }
             val needsYou = waiting.size
             val working = remember(ui.threads) { ui.threads.count { it.thread.runState == RunState.WORKING } }
             Box(Modifier.fillMaxSize()) {
                 tabStates.SaveableStateProvider(tab.name) {
-                    when (tab) {
-                        Tab.Threads -> HomeScreen(
-                            ui, model.notices, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake,
-                            usage = { UsageButton(model) },
-                        )
-                        Tab.Basecamp -> BasecampScreen(model, onOpen = { push(Screen.Thread(it)) }, onNewThread = { push(Screen.NewThread) }, nav = nav)
-                        Tab.Notes -> NotesScreen(model, onOpen = { h, n -> push(Screen.Note(h, n)) })
-                        Tab.Search -> SearchScreen(model, onOpen = { push(Screen.Thread(it)) })
-                        Tab.Settings -> SettingsScreen(ui, model, onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) }, nav = nav)
+                    PlaceStack(model, pages.getValue(tab), nav, inFront = stack.size == 1) {
+                        when (tab) {
+                            Tab.Threads -> HomeScreen(
+                                ui, model.notices, onOpen = { pushScreen(Screen.Thread(it)) }, onRefresh = model::wake,
+                                usage = { UsageButton(model) },
+                            )
+                            Tab.Basecamp -> BasecampScreen(model, onOpen = { pushScreen(Screen.Thread(it)) }, onNewThread = { pushScreen(Screen.NewThread) }, nav = nav)
+                            Tab.Notes -> NotesScreen(model, onOpen = { h, n -> pushScreen(Screen.Note(h, n)) })
+                            Tab.Search -> SearchScreen(model, onOpen = { pushScreen(Screen.Thread(it)) })
+                            Tab.Settings -> SettingsScreen(ui, model, onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, nav = nav)
+                        }
                     }
                 }
                 BottomFade(TabBarRoom + NewThreadRoom)
-                TabBar(tab, needsYou, onTab = { tab = it })
-                NewThreadPill(working, waiting, onClick = { push(Screen.NewThread) }, onOpen = { push(Screen.Thread(it)) })
+                TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
+                NewThreadPill(working, waiting, onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
             }
         }
         Screen.Scan -> ScanScreen(
-            onLink = { model.offer(it); pop() },
-            onBack = ::pop,
-            onType = { pop(); push(Screen.EnterCode) },
+            onLink = { model.offer(it); popScreen() },
+            onBack = ::popScreen,
+            onType = { popScreen(); pushScreen(Screen.EnterCode) },
         )
-        Screen.EnterCode -> EnterCodeScreen(model, onBack = ::pop)
+        is Screen.ScanAgain -> ScanScreen(
+            onLink = { model.offer(it); popScreen() },
+            onBack = ::popScreen,
+            onType = { popScreen(); pushScreen(Screen.EnterCode) },
+            title = "Pair ${screen.name} again",
+        )
+        Screen.EnterCode -> EnterCodeScreen(model, onBack = ::popScreen)
         // Started: the thread takes the new-thread screen's place, if that's still on top (closed
         // meanwhile, the thread is just in the list).
-        Screen.NewThread -> NewThreadScreen(model, onBack = ::pop, onStarted = { if (stack.last() == Screen.NewThread) go(stack.dropLast(1) + Screen.Thread(it)) })
+        Screen.NewThread -> NewThreadScreen(model, onBack = ::popScreen, onStarted = { if (stack.last() == Screen.NewThread) go(stack.dropLast(1) + Screen.Thread(it)) })
     }
 
     val still = reduceMotion()
     val screenTransition = rememberTransition(screens, label = "screen")
+    Box(Modifier.fillMaxSize()) {
     screenTransition.AnimatedContent(
         transitionSpec = {
             // Deeper in the stack slides in from the right; a screen that left the stack slides back.
@@ -172,12 +199,18 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             screenStates.SaveableStateProvider(screenKey(screen)) { ScreenBody(screen) }
         }
     }
+    ShownToasts(model)
+    }
     PairingDialogs(model, ui.pairing, onPaired = { home(); tab = Tab.Threads })
 }
+
+/** The places at the front of what the app opens on: pages of the tab, under its bar. */
+private fun List<Screen>.places() = takeWhile { it is Screen.Place }.filterIsInstance<Screen.Place>()
 
 /** A screen's name for its saved state. */
 private fun screenKey(s: Screen) = when (s) {
     is Screen.Thread -> "Thread:" + s.key
+    is Screen.ScanAgain -> "ScanAgain:" + s.name
     is Screen.Note -> "Note:" + s.hostId + "/" + s.noteId
     is Screen.Place -> "Place:" + s.route + (s.arg?.let { "/$it" } ?: "")
     else -> s.javaClass.simpleName
@@ -195,6 +228,7 @@ private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scre
                 "NewThread" -> Screen.NewThread
                 else -> when {
                     it.startsWith("Thread:") -> Screen.Thread(it.removePrefix("Thread:"))
+                    it.startsWith("ScanAgain:") -> Screen.ScanAgain(it.removePrefix("ScanAgain:"))
                     it.startsWith("Place:") -> it.removePrefix("Place:").split('/', limit = 2).let { p -> Screen.Place(p[0], p.getOrNull(1)) }
                     it.startsWith("Note:") -> it.removePrefix("Note:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (h, n) -> Screen.Note(h, n) }
                     else -> null

@@ -127,8 +127,8 @@ private fun Capsule(
 
 /** Ember: the action on what needs you, and Send. Dark text on it in both modes. */
 @Composable
-fun EmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
-    Capsule(text, onClick, modifier, enabled, Trek.colors.ember, Trek.colors.onEmber, FontWeight.SemiBold)
+fun EmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: Int? = null) =
+    Capsule(text, onClick, modifier, enabled, Trek.colors.ember, Trek.colors.onEmber, FontWeight.SemiBold, icon)
 
 /** The screen's main button when nothing needs the user: the ink, filled. */
 @Composable
