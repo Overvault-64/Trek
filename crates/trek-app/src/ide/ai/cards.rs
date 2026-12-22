@@ -58,6 +58,7 @@ pub fn approval(
     agent: &str,
     title: &str,
     detail: &str,
+    about: Option<String>,
     asked_by: Option<EveryTime>,
     seen: crate::thread_view::CardShown,
     cx: &App,
@@ -107,6 +108,15 @@ pub fn approval(
                     .text_size(px(text::LABEL))
                     .text_color(theme.muted_foreground)
                     .child("There's more: scroll to read it all"),
+            )
+        })
+        .when_some(about, |el, about| {
+            el.child(
+                div()
+                    .id("ai-approval-about")
+                    .text_size(px(text::LABEL))
+                    .text_color(theme.muted_foreground)
+                    .child(about),
             )
         })
         .when_some(asked_by.clone(), |el, why| {

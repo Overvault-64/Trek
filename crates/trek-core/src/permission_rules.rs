@@ -200,10 +200,13 @@ pub struct Call {
     /// cmd.exe runs the command line (Trek's own agent on a PC without Git Bash), so it's read as
     /// cmd.exe reads it: `d^el x` runs `del` there.
     pub in_cmd: bool,
-    /// A command the agent didn't send whole as one: `target` is what it said about it (a
-    /// description, a path), or leaves its arguments out. Rules read it all the same; nobody
-    /// is told it's the command.
+    /// A command the agent didn't send: `target` is only what it said about it (a description, a
+    /// path). No allow covers it, a deny or an ask may be about it, and nobody is told it's the
+    /// command.
     pub described: bool,
+    /// What the agent says a command it did send is for. The card shows it beside the command; no
+    /// rule reads it.
+    pub about: Option<String>,
 }
 
 impl Call {
@@ -214,6 +217,7 @@ impl Call {
             tool: tool.to_string(),
             in_cmd: false,
             described: false,
+            about: None,
         }
     }
 
@@ -232,6 +236,7 @@ impl Call {
             tool: tool.to_string(),
             in_cmd: false,
             described: false,
+            about: None,
         }
     }
 
@@ -242,6 +247,7 @@ impl Call {
             tool: tool.to_string(),
             in_cmd: false,
             described: false,
+            about: None,
         }
     }
 
@@ -252,6 +258,7 @@ impl Call {
             tool: name.to_string(),
             in_cmd: false,
             described: false,
+            about: None,
         }
     }
 }
@@ -312,6 +319,20 @@ pub fn decide(rules: &[PermissionRule], call: &Call, cwd: Option<&Path>) -> Opti
     }
     if let Some(verdict) = caught(RuleAction::Ask).next() {
         return Some(verdict);
+    }
+    // The command itself isn't known, so a deny or an ask may be about it: a person looks.
+    if call.described && call.kind == RuleKind::Command {
+        let may_be_about = |r: &PermissionRule| {
+            r.kind == RuleKind::Command
+                && r.action != RuleAction::Allow
+                && *r != own_secrets::rule()
+        };
+        return rules.iter().position(may_be_about).map(|rule| Verdict {
+            action: RuleAction::Ask,
+            rule,
+            part: None,
+            unreadable: Some(ONLY_DESCRIBED),
+        });
     }
     covered_by_allow(rules, call, line, cwd).map(|rule| Verdict {
         action: RuleAction::Allow,
@@ -453,6 +474,9 @@ fn covered_by_allow(
 fn command_pattern(pattern: &str) -> Vec<String> {
     pattern.split_whitespace().map(str::to_string).collect()
 }
+
+/// Why a person is asked about a command the agent didn't send.
+const ONLY_DESCRIBED: &str = "The agent only described what it would run.";
 
 /// Why a command counts for a deny when a word of it isn't known until it runs.
 const UNKNOWN_WORDS: &str = "Some of its words are only known when it runs.";
@@ -1358,6 +1382,7 @@ pub fn stopped_note(rule: &PermissionRule, call: &Call) -> String {
 /// with subcommands by its subcommand, anything else as it was written.
 pub fn allow_draft(call: &Call, cwd: Option<&Path>) -> Option<PermissionRule> {
     let pattern = match call.kind {
+        RuleKind::Command if call.described => return None,
         RuleKind::Command => command_draft(&call.target)?,
         RuleKind::Edit => {
             if call.target.trim().is_empty() {

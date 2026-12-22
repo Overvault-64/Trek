@@ -7958,6 +7958,18 @@ impl Workspace {
                         prompt,
                         call,
                     } => {
+                        // Only the agent's words for a command: wherever they're shown, they're its.
+                        let detail = match &call {
+                            Some(c) if c.described => {
+                                let thread = self.threads.iter().find(|t| t.id == id);
+                                let agent = thread.map(|t| t.agent.display_name());
+                                permission_requests::agent_says(
+                                    agent.as_deref().unwrap_or("The agent"),
+                                    &detail,
+                                )
+                            }
+                            _ => detail,
+                        };
                         notify_why = Some(attention::Why::asking(&title, &detail, prompt.as_ref()));
                         let after_turn = live.turn_started.is_none();
                         live.ask(PendingPermission {
