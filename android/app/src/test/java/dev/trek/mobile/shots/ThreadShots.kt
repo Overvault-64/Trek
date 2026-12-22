@@ -68,7 +68,7 @@ class ThreadShots(private val name: String, private val mode: String) {
 
         private val shots: List<Shot> = buildList {
             fun shot(name: String, thread: String, act: (ComposeContentTestRule.() -> Unit)? = null) = add(Shot(name, thread, act))
-            fun shot(name: String, thread: String, switches: DemoSwitches.() -> Unit, act: (ComposeContentTestRule.() -> Unit)? = null) =
+            fun switched(name: String, thread: String, switches: DemoSwitches.() -> Unit, act: (ComposeContentTestRule.() -> Unit)? = null) =
                 add(Shot(name, thread, act, switches))
 
             // The transcript.
@@ -78,8 +78,8 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("subagents-collapsed", "t-inbox")
             shot("parity-transcript", "t-parity")
             shot("chat-no-project", "t-chat")
-            shot("streaming-answer", "t-chat", { stream = "t-chat"; still = true })
-            shot("could-not-load", "t-chat", { noAnswer = "t-chat" })
+            switched("streaming-answer", "t-chat", { stream = "t-chat"; still = true })
+            switched("could-not-load", "t-chat", { noAnswer = "t-chat" })
             shot("crash-failed", "t-crash")
             shot("docs-working", "t-docs")
             shot("failed", "t-vite")
@@ -110,7 +110,7 @@ class ThreadShots(private val name: String, private val mode: String) {
 
             // Sub-agents.
             shot("sub-agents-profile", "t-profile")
-            shot("subagent-needs-you", "t-profile", { subAsk = "secret" })
+            switched("subagent-needs-you", "t-profile", { subAsk = "secret" })
             shot("subagent-thread-profile-bench", "t-profile") { row("Benchmark the scroll") }
             shot("subagent-opens-thread", "t-inbox") { row("Review the inbox section rules") }
             shot("subagent-waiting", "t-waiting")
@@ -137,8 +137,8 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("plan", "t-settings")
             shot("secret-request", "t-weather")
             shot("server-ask-choices", "t-huts")
-            shot("server-ask-always", "t-huts", { serverAsk = "always" })
-            shot("server-ask-form", "t-huts", { serverAsk = "form" })
+            switched("server-ask-always", "t-huts", { serverAsk = "always" })
+            switched("server-ask-form", "t-huts", { serverAsk = "form" })
 
             // Answers.
             shot("markdown", "t-markdown")

@@ -140,9 +140,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val kidState by kidFlow.collectAsStateWithLifecycle()
     val kidAgent = kidKey?.let { model.row(it)?.thread?.agent?.name?.ifEmpty { null } } ?: "A sub-agent"
     // The thread's own requests; only when it has none, its sub-agent's, under the line saying
-    // whose they are (the iPhone's `SubAgentAsk.of`).
-    // A secret or a server's question comes on the row, not in the transcript; either is the
-    // thread's own request too.
+    // whose they are (the iPhone's `SubAgentAsk.of`). A secret or a server's question comes on the
+    // row, not in the transcript: either counts as the thread's own request too.
     val ownSecret = row?.thread?.secret
     val ownServer = ServerAskWords.of(row?.thread)
     val own = state.store.pending.map { Triple(it, key, agent) }
@@ -363,7 +362,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         upServer?.let { ask ->
                             key(askOwner, "server", ask.request_id) {
                                 ServerAskCard(ask, machine, connected) { given, done ->
-                                    model.answerServer(askOwner, ask, given) { why -> why?.let(model::notice); done(why) }
+                                    model.answerServer(askOwner, ask, given, done)
                                 }
                             }
                         }
