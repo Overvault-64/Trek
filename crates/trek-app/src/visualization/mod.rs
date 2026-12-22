@@ -742,6 +742,7 @@ pub fn shell(id: SharedString, look: &Look, cx: &App) -> Stateful<Div> {
                     .left_0()
                     .right_0()
                     .h(px(64.))
+                    // scale: ok, inside the card's edge
                     .rounded_t(px(round - 1.))
                     .bg(linear_gradient(
                         180.,

@@ -906,7 +906,7 @@ impl Mock<'_> {
                 let bar = h_flex()
                     .w_full()
                     .h(px(if browser { 38. } else { 32. }))
-                    // Clipping is square, so the bar rounds its own corners.
+                    // scale: ok, inside the frame's edge: clipping is square
                     .rounded_t(px(fluent::surface(radius::CARD) - 1.))
                     .px(px(12.))
                     .gap(px(12.))
