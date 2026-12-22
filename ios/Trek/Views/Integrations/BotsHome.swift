@@ -8,6 +8,8 @@ struct BotsHome: View {
     @Environment(AppModel.self) private var model
     @State private var feed: BotsFeed
     @State private var open: Opened?
+    /// The bot whose page is up, from a row's menu.
+    @State private var paging: Opened?
     @State private var adding = false
     @State private var museOpen = false
     @State private var removing: BotRow?
@@ -26,6 +28,7 @@ struct BotsHome: View {
             .task { await feed.run(model) }
             .asksAgainOnConnect(link) { feed.ask(model) }
             .navigationDestination(item: $open) { BotChatScreen(link: link, feed: feed, botId: $0.id) }
+            .sheet(item: $paging) { BotPageSheet(link: link, feed: feed, botId: $0.id) }
             .navigationDestination(isPresented: $adding) {
                 if let list = feed.list { AddBotView(link: link, list: list) { feed.take($0) } }
             }
@@ -119,6 +122,7 @@ struct BotsHome: View {
         }
         .contextMenu {
             Button("Open chat", systemImage: "bubble.left") { open = Opened(id: bot.id) }
+            Button("Its page", systemImage: "person.crop.square") { paging = Opened(id: bot.id) }
             if bot.canPause == true {
                 Button(bot.on ? "Pause" : "Resume", systemImage: bot.on ? "pause" : "play") { pause(bot) }
             }
@@ -159,7 +163,7 @@ private extension View {
 // MARK: Rows
 
 /// A bot's state and what it's at or said last, as one run of text.
-private struct BotLineText: View {
+struct BotLineText: View {
     var line: BotLine
     /// A paused bot's line is quiet all through.
     var quiet = false

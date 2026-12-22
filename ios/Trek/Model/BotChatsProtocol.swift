@@ -290,8 +290,14 @@ nonisolated struct BotLine: Hashable {
             return last.text
         }
         // The computer's words where they say more than the word above ("Next run: weekdays 08:30").
-        let repeats = line.state.map { bot.words.lowercased().hasPrefix($0.lowercased()) } ?? false
-        let more = bot.words.isEmpty || repeats || bot.words == "Connected" ? nil : bot.words
+        let words = bot.words.trimmingCharacters(in: .whitespaces)
+        var more = words.isEmpty || words == "Connected" ? nil : words
+        if let state = line.state, words.lowercased().hasPrefix(state.lowercased()) {
+            // "Stopped: the address didn't answer" says why; "Needs its key again" says it twice.
+            let rest = words.dropFirst(state.count)
+            let why = rest.dropFirst().trimmingCharacters(in: .whitespaces)
+            more = rest.hasPrefix(":") && !why.isEmpty ? why : nil
+        }
         let about = bot.detail.flatMap { $0.isEmpty ? nil : $0 }
         switch bot.state {
         case .working: line.detail = bot.doing.flatMap { $0.isEmpty ? nil : $0 } ?? said ?? about
@@ -303,10 +309,33 @@ nonisolated struct BotLine: Hashable {
         return line
     }
 
+    /// How it stands, as its page says it under its name: always a word, then what it's at or
+    /// why it stopped. What it said last is in its chat.
+    static func standing(_ bot: BotRow, now: Date = .now, calendar: Calendar = .current) -> BotLine {
+        let line = of(bot, now: now, calendar: calendar)
+        var out = BotLine(state: line.state ?? "Ready", tone: line.tone)
+        switch bot.state {
+        case .working, .needsYou: out.detail = bot.doing.flatMap { $0.isEmpty ? nil : $0 }
+        case .error, .needsKey, .signedOut: out.detail = line.detail
+        case .connected, .paused, .unknown: break
+        }
+        return out
+    }
+
+    /// When a bot runs, for its page: "Mondays at 09:00 · next 28 Dec", "When you ask".
+    static func runs(schedule: String?, next: Int64?, on: Bool, now: Date = .now, calendar: Calendar = .current) -> String {
+        guard let schedule = schedule?.trimmingCharacters(in: .whitespaces), !schedule.isEmpty else { return "When you ask" }
+        let said = schedule.prefix(1).uppercased() + schedule.dropFirst()
+        if !on { return said + " · not while paused" }
+        guard let next else { return said }
+        return said + " · next " + when(next, now: now, calendar: calendar)
+    }
+
     /// When the last thing was said, as a list's row has room for.
     static func when(_ ms: Int64, now: Date, calendar: Calendar) -> String {
         let date = Date(timeIntervalSince1970: Double(ms) / 1000)
-        if now.timeIntervalSince(date) < 60 { return "now" }
+        let ago = now.timeIntervalSince(date)
+        if ago >= 0, ago < 60 { return "now" }
         var time = Date.FormatStyle(date: .omitted, time: .shortened)
         var weekday = Date.FormatStyle.dateTime.weekday(.abbreviated)
         var day = Date.FormatStyle.dateTime.day().month(.abbreviated)
@@ -314,7 +343,8 @@ nonisolated struct BotLine: Hashable {
         (time.calendar, weekday.calendar, day.calendar) = (calendar, calendar, calendar)
         if let locale = calendar.locale { (time.locale, weekday.locale, day.locale) = (locale, locale, locale) }
         if calendar.isDate(date, inSameDayAs: now) { return date.formatted(time) }
-        if now.timeIntervalSince(date) < 6 * 86_400 { return date.formatted(weekday) }
+        // A time to come reads the same way: later today, this week, or the day.
+        if abs(ago) < 6 * 86_400 { return date.formatted(weekday) }
         return date.formatted(day)
     }
 }

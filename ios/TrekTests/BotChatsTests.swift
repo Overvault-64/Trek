@@ -317,7 +317,34 @@ struct BotChatsTests {
         #expect(stopped.state == "Stopped" && stopped.tone == .stopped && stopped.detail == "Another app reads its messages")
         // Words that only say the state again aren't said twice.
         #expect(line(row(.needsKey, words: "Needs its key again")).detail == nil)
+        // Why it stopped is said after the word, once.
+        let why = line(row(.error, words: "Stopped: the address didn't answer"))
+        #expect(why.state == "Stopped" && why.detail == "the address didn't answer")
         #expect(line(row(.needsYou)).spoken == "Needs you")
+    }
+
+    @Test func aBotsPageSaysHowItStandsAndWhenItRuns() {
+        func standing(_ bot: BotRow) -> BotLine { BotLine.standing(bot, now: tuesday, calendar: utc) }
+        func row(_ state: BotState, words: String = "", last: BotLast? = nil, doing: String? = nil) -> BotRow {
+            BotRow(id: "b", name: "B", platform: "trek", state: state, words: words, on: state != .paused, last: last, doing: doing)
+        }
+        // Always a word, and what it's at; what it said last is in its chat.
+        #expect(standing(row(.connected, words: "Connected", last: BotLast(text: "Hello", at: ago(3)))) == BotLine(state: "Ready"))
+        #expect(standing(row(.working, last: BotLast(text: "On it.", at: ago(3)), doing: "Reading the third page")).detail == "Reading the third page")
+        #expect(standing(row(.working, last: BotLast(text: "On it.", at: ago(3)))).detail == nil)
+        #expect(standing(row(.error, words: "Stopped: the address didn't answer")).detail == "the address didn't answer")
+        #expect(standing(row(.paused, words: "Paused", last: BotLast(text: "Done", at: ago(3)))) == BotLine(state: "Paused", tone: .quiet))
+
+        func runs(_ schedule: String?, next: Double? = nil, on: Bool = true) -> String {
+            BotLine.runs(schedule: schedule, next: next.map { ago(-$0) }, on: on, now: tuesday, calendar: utc)
+        }
+        #expect(runs(nil) == "When you ask" && runs(" ") == "When you ask")
+        #expect(runs("mondays at 09:00") == "Mondays at 09:00")
+        // The day's own order is the reader's ("28 Dec", "Dec 28").
+        let later = runs("mondays at 09:00", next: 6 * 24 * 60)
+        #expect(later.hasPrefix("Mondays at 09:00 · next ") && later.contains("28") && later.contains("Dec"))
+        #expect(runs("weekdays at 08:30", next: 23 * 60) == "Weekdays at 08:30 · next Wed")
+        #expect(runs("fridays at 17:00", next: 60, on: false) == "Fridays at 17:00 · not while paused")
     }
 
     @Test func aRowSaysWhenInAsLittleRoomAsItHas() {

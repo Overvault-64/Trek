@@ -24,6 +24,7 @@ struct BotChatScreen: View {
     /// Makes another bot: this chat is the whole Bots screen.
     var add: (() -> Void)? = nil
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     @State private var showsPage = false
     /// The thread the first words here started, until the list names it too.
     @State private var started: String?
@@ -36,10 +37,9 @@ struct BotChatScreen: View {
             // The list isn't on screen under a chat: the chat keeps it asked for.
             .task { await feed.run(model) }
             .sheet(isPresented: $showsPage) {
-                NavigationStack {
-                    BotDetailView(link: link, botId: botId,
-                                  list: Binding(get: { feed.list }, set: { if let list = $0 { feed.take(list) } }))
-                }
+                // Removed there: its chat goes too (where this chat is the whole screen, the
+                // screen turns to what's left by itself).
+                BotPageSheet(link: link, feed: feed, botId: botId, add: add) { dismiss() }
             }
     }
 
