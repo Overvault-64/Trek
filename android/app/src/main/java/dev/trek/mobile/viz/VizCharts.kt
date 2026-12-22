@@ -1,5 +1,6 @@
 package dev.trek.mobile.viz
 
+import androidx.compose.ui.unit.em
 import kotlin.math.asin
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.nativeCanvas
@@ -281,10 +282,10 @@ fun VizLine(content: VizContent.Line, ctx: VizContext) {
                 val ticks = scale.ticks
                 val yWidth = ticks.maxOf { measurer.measure(VizFormat.tick(it, scale.step), tick).size.width }
                 val left = with(density) { yWidth.toDp() } + 6.dp
-                Box(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                Box(Modifier.fillMaxWidth()) {
                     Column {
                         Canvas(
-                            Modifier.fillMaxWidth().height(160.dp)
+                            Modifier.fillMaxWidth().height(161.5f.dp)
                                 .pointerInput(ctx, n) {
                                     detectTapGestures(onLongPress = { menu() }) { p ->
                                         val from = left.toPx()
@@ -299,7 +300,7 @@ fun VizLine(content: VizContent.Line, ctx: VizContext) {
                                 },
                         ) {
                             val x0 = left.toPx()
-                            val top = 6.dp.toPx()
+                            val top = 1.5f.dp.toPx()
                             val plotW = size.width - x0
                             val plotH = size.height - top - 2.dp.toPx()
                             fun x(i: Int): Float = x0 + plotW * i / max(n - 1, 1)
@@ -569,11 +570,11 @@ fun VizStats(tiles: List<VizTile>, ctx: VizContext) {
                                         // Words, or a long figure: smaller, and on as many lines as it takes.
                                         VizText(tile.value, vizStyle(17f, look.fg, FontWeight.SemiBold), maxLines = Int.MAX_VALUE)
                                     } else {
-                                        val style = vizStyle(24f, look.fg, FontWeight.SemiBold)
+                                        val style = vizStyle(24f, look.fg, FontWeight.SemiBold).copy(letterSpacing = (-0.02f).em)
                                         val natural = measurer.measure(tile.value, style, maxLines = 1, softWrap = false).size.width
                                         Text(
                                             tile.value, maxLines = 1,
-                                            style = if (natural > room) vizStyle(24f * max(room / natural, 0.7f), look.fg, FontWeight.SemiBold) else style,
+                                            style = if (natural > room) style.copy(fontSize = style.fontSize * max(room / natural, 0.7f)) else style,
                                         )
                                     }
                                     tile.delta?.let { delta ->
@@ -696,7 +697,7 @@ fun VizTable(columns: List<String>, rows: List<VizRow>, look: VizLook) {
             // Wider than the column: it scrolls sideways, and a fade at the edge says so.
             if (total > width + 1) {
                 Box(
-                    Modifier.matchParentSize().drawBehind {
+                    Modifier.matchParentSize().clip(RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp)).drawBehind {
                         val w = 28.dp.toPx()
                         drawRect(
                             Brush.horizontalGradient(listOf(look.gap.copy(alpha = 0f), look.gap.copy(alpha = 0.9f)), size.width - w, size.width),
@@ -716,7 +717,7 @@ private fun TableRow(rows: List<VizRow>, r: Int, columns: Int, spans: List<Float
     Row(
         Modifier.width(across).drawBehind {
             if (tint != null) {
-                drawRect(tint.copy(alpha = 0.07f))
+                drawRoundRect(tint.copy(alpha = 0.07f), cornerRadius = CornerRadius(6.dp.toPx()))
                 drawRoundRect(tint, Offset(0f, 5.dp.toPx()), Size(2.dp.toPx(), size.height - 10.dp.toPx()), CornerRadius(1.dp.toPx()))
             }
             if (r + 1 < rows.size) drawRect(look.grid, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))

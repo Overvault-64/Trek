@@ -171,7 +171,7 @@ fun VizCard(drawn: VizDrawn, drawing: Boolean, showData: Boolean = false, picked
                 summary = if (viz.summary.isEmpty() || viz.summary == viz.title) {
                     null
                 } else {
-                    { VizText(viz.summary, TrekType.inter(13f, extraLine = 2f).copy(color = look.muted), maxLines = Int.MAX_VALUE) }
+                    { VizText(viz.summary, TrekType.inter(13f, extraLine = 2f).copy(color = look.muted), Modifier.betweenLines(2.dp), maxLines = Int.MAX_VALUE) }
                 },
                 actions = {
                     if (drawing) {
@@ -221,8 +221,8 @@ fun VizCard(drawn: VizDrawn, drawing: Boolean, showData: Boolean = false, picked
                     VizTable(data.columns, remember(data) { data.rows.map { VizRow(it) } }, look)
                     if (!drawing) {
                         Row(
-                            Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button) { copy(data.csv, "CSV copied") }.padding(4.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button) { copy(data.csv, "CSV copied") },
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             VizIcon(VizIcons.COPY, look.muted, 12f)
                             Text("CSV", style = vizStyle(12f, look.muted))

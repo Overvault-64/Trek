@@ -1,5 +1,7 @@
 package dev.trek.mobile.viz
 
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.layout.layout
 import kotlin.math.max
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.nativeCanvas
@@ -153,7 +155,7 @@ fun vizStyle(size: Float, color: Color, weight: FontWeight = FontWeight.Normal, 
             fontWeight = weight,
             color = color,
             fontSize = size.dp.toSp(),
-            lineHeight = (size * 1.26f).dp.toSp(),
+            lineHeight = (size * 1.2f).dp.toSp(),
             lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
             platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
@@ -199,7 +201,8 @@ fun VizText(
     }
     Box(modifier.then(press), propagateMinConstraints = true) {
         Text(
-            text, style = style, maxLines = maxLines, overflow = overflow, textAlign = align,
+            text, style = if (maxLines > 1) style.copy(lineBreak = LineBreak.Paragraph) else style,
+            maxLines = maxLines, overflow = overflow, textAlign = align,
             softWrap = maxLines > 1,
         )
         if (all != null) WholeText(all, open) { open = false }
@@ -245,6 +248,13 @@ fun Modifier.vizShadow(alpha: Float, radius: Dp, y: Dp, corner: Dp, color: Color
     drawIntoCanvas {
         it.nativeCanvas.drawRoundRect(0f, y.toPx(), size.width, size.height + y.toPx(), corner.toPx(), corner.toPx(), paint)
     }
+}
+
+/** [extra] room per line goes between lines, as on the iPhone, not also under the last. */
+fun Modifier.betweenLines(extra: Dp): Modifier = layout { measurable, constraints ->
+    val placed = measurable.measure(constraints)
+    val room = extra.roundToPx()
+    layout(placed.width, max(placed.height - room, 0)) { placed.place(0, -room / 2) }
 }
 
 /** A floating readout: the top layer, over the marks. */
