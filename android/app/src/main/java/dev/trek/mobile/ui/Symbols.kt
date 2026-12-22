@@ -22,6 +22,11 @@ fun Symbol(icon: Int, points: Float, tint: Color, modifier: Modifier = Modifier,
     Icon(painterResource(icon), label, modifier.size(symbolSize(icon, points)), tint)
 
 private val WIDE = mapOf(
+    // Trek's own Lucide symbols (the iPhone's `TrekSymbol`): 1.08 times their points.
+    R.drawable.lucide_list_checks to 1.08f, R.drawable.lucide_message_square to 1.08f,
+    R.drawable.lucide_git_branch_plus to 1.08f, R.drawable.lucide_laptop to 1.08f,
+    R.drawable.lucide_lock to 1.08f, R.drawable.lucide_file_pen to 1.08f, R.drawable.lucide_route to 1.08f,
+    R.drawable.lucide_lock_open to 1.08f, R.drawable.lucide_messages_square to 1.08f,
     R.drawable.ic_arrow_down_and_line_horizontal_and_arrow_up to 1.24f,
     R.drawable.ic_arrow_up_and_line_horizontal_and_arrow_down to 1.24f,
     R.drawable.ic_battery_100percent to 1.49f,

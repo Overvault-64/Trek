@@ -782,7 +782,7 @@ private fun Line(icon: Int, text: String, color: androidx.compose.ui.graphics.Co
 internal fun requestIcon(item: Item): Int = when (item.kind) {
     "approval" -> if (item.state == "denied") R.drawable.ic_xmark_circle else R.drawable.ic_checkmark_circle
     "question" -> R.drawable.ic_questionmark_bubble
-    "plan" -> if (item.state == "rejected") R.drawable.ic_arrow_uturn_left_circle else R.drawable.ic_checklist
+    "plan" -> if (item.state == "rejected") R.drawable.ic_arrow_uturn_left_circle else R.drawable.lucide_list_checks
     else -> R.drawable.ic_circle
 }
 

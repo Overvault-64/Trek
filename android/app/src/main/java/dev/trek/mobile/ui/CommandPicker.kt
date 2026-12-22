@@ -88,10 +88,9 @@ private fun CommandRow(c: CommandInfo, onClick: () -> Unit) {
     }
 }
 
-/** A command's mark: Trek's mountains for its own, a slash for the agent's, the skills and agents marks. */
-private fun commandIcon(c: CommandInfo): Pair<Int, Float> = when {
-    c.kind == "skill" -> R.drawable.lucide_scroll_text to 1.2f
-    c.kind == "agent" -> R.drawable.lucide_circle_user_round to 1.2f
-    c.trek -> R.drawable.ic_mountain_2 to 1.77f
-    else -> R.drawable.ic_slash_circle to 1.2f
+/** A command's mark, as the iPhone's `TrekSymbol`: the skills and agents marks, a terminal for the rest. */
+private fun commandIcon(c: CommandInfo): Pair<Int, Float> = when (c.kind) {
+    "skill" -> R.drawable.lucide_scroll_text to 1.2f
+    "agent" -> R.drawable.lucide_circle_user_round to 1.2f
+    else -> R.drawable.lucide_square_terminal to 1.2f
 }

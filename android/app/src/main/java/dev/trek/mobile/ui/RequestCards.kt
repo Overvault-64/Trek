@@ -412,7 +412,7 @@ private fun PlanCard(item: Item, agentName: String, busy: Boolean, send: (Answer
     var all by rememberSaveable(item.id) { mutableStateOf(false) }
     var revising by rememberSaveable(item.id) { mutableStateOf(false) }
     var feedback by rememberSaveable(item.id) { mutableStateOf("") }
-    CardChrome(R.drawable.ic_checklist, "$agentName's plan", "plan-card") {
+    CardChrome(R.drawable.lucide_list_checks, "$agentName's plan", "plan-card") {
         val scroll = rememberScrollState()
         val folds = all || scroll.maxValue > 0
         Box(

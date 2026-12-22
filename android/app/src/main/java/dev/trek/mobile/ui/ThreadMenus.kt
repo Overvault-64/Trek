@@ -303,7 +303,7 @@ fun ThreadMenuButton(row: HostThread, actions: ThreadActions, plan: Provider?, o
                     AgentLogos.glyph(key)?.let { Icon(painterResource(it), null, tint = Trek.colors.label, modifier = Modifier.size(21.dp)) } ?: AgentLogo(key, 21.dp)
                 }
                 MenuDivider()
-                if (onSide != null) MenuRow("Side chat", R.drawable.ic_bubble_left_and_bubble_right, modifier = Modifier.testTag("side-chat")) { pick(onSide) }
+                if (onSide != null) MenuRow("Side chat", R.drawable.lucide_message_square, modifier = Modifier.testTag("side-chat")) { pick(onSide) }
                 if (sub) MenuRow("Copy title", R.drawable.ic_doc_on_doc, onClick = copy)
                 else {
                     MenuGroup(
