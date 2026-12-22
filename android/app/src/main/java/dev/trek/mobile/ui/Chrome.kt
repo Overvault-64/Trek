@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -88,6 +89,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarVisuals
 import dev.trek.mobile.R
@@ -99,6 +101,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withTimeoutOrNull
 import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.theme.TrekType
 
 /** The height of a bar's row of buttons, under the status bar. */
@@ -285,7 +288,7 @@ enum class Tab(val label: String, val icon: Int, val factor: Float = 1.2f) {
 }
 
 /**
- * The floating glass tab bar of Trek on iPhone: every tab in the ink, the chosen one on a soft
+ * The floating glass tab bar of Trek on iPhone: every tab in the system's label colour, the chosen one on a soft
  * pill, and a red count on Threads for what waits on the user.
  */
 @Composable
@@ -302,8 +305,8 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
             // short of the bar's ends. The bar draws it, behind every tab: it reaches under its neighbours.
             .drawBehind {
                 val each = size.width / Tab.entries.size
-                val left = (if (tab == Tab.entries.first()) 8.dp else 14.dp).toPx()
-                val right = (if (tab == Tab.entries.last()) 8.dp else 14.dp).toPx()
+                val left = (if (tab == Tab.entries.first()) 8.dp else 7.dp).toPx()
+                val right = (if (tab == Tab.entries.last()) 8.dp else 7.dp).toPx()
                 val at = if (layoutDirection == LayoutDirection.Rtl) Tab.entries.lastIndex - tab.ordinal else tab.ordinal
                 drawRoundRect(
                     if (c.dark) c.window.copy(alpha = 0.85f) else c.text.copy(alpha = 0.08f), Offset(each * at - left, 0f),
@@ -332,20 +335,20 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     // One height for every tab, so the labels line up: the wide drawings spill sideways.
                     Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
-                        Icon(painterResource(t.icon), null, tint = c.text, modifier = Modifier.requiredSize(sym(TabSymbol, t.factor)))
+                        Icon(painterResource(t.icon), null, tint = c.label, modifier = Modifier.requiredSize(sym(TabSymbol, t.factor)))
                         if (t == Tab.Threads && needsYou > 0) {
                             Text(
                                 if (needsYou > 99) "99+" else "$needsYou",
-                                style = TrekType.inter(12f, FontWeight.SemiBold), color = Color.White,
+                                style = TrekType.inter(12f, FontWeight.Medium), color = Color.White,
                                 textAlign = TextAlign.Center,
                                 // The tab's own description says the count: the badge isn't read twice.
                                 modifier = Modifier.clearAndSetSemantics {}.align(Alignment.TopStart).offset(x = sym(TabSymbol, t.factor) - 3.dp, y = (-5).dp)
-                                    .clip(CircleShape).background(Badge).widthIn(min = 17.dp).padding(horizontal = 4.dp, vertical = 1.dp),
+                                    .clip(CircleShape).background(Badge).height(18.dp).widthIn(min = 18.dp).padding(horizontal = 4.dp).wrapContentHeight(),
                             )
                         }
                     }
                     Spacer(Modifier.height(2.dp))
-                    Text(t.label, style = TrekType.inter(10f, FontWeight.SemiBold), color = c.text, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+                    Text(t.label, style = TrekType.inter(10f, if (chosen) FontWeight.SemiBold else FontWeight.Medium).copy(letterSpacing = 0.2.sp), color = c.label, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
                 }
             }
         }
@@ -353,7 +356,7 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
 }
 
 /** The room the "New thread" pill takes above the tab bar. */
-val NewThreadRoom = 50.dp + 10.dp
+val NewThreadRoom = 50.dp + 7.dp
 
 /**
  * The glass pill over the tab bar on every tab, as on the iPhone: start a new thread, a hand
@@ -369,7 +372,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
     Row(
         Modifier.align(Alignment.BottomCenter)
             .padding(WindowInsets.navigationBars.asPaddingValues())
-            .padding(start = 20.dp, end = 20.dp, bottom = TabBarRoom + 10.dp)
+            .padding(start = 20.dp, end = 20.dp, bottom = TabBarRoom + 7.dp)
             .fillMaxWidth().height(50.dp)
             .glass(CircleShape)
             .testTag("new-thread-pill"),

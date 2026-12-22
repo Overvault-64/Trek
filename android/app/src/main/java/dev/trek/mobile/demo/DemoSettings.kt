@@ -29,7 +29,7 @@ class DemoSettings {
         default_agent = "claude-code", default_effort = "high", default_access = Access.AcceptEdits.wire,
         notifications = NotifyMode.banner_and_sound,
         push = PushSettings(enabled = true, server = "https://ntfy.sh", topic = "trek-demo-topic").linked(),
-        auto_settle_days = 3, full_access = true, session_approvals = true,
+        auto_settle_days = 3, full_access = true, session_approvals = false,
         resume_interrupted = false, continue_on_other_account = true,
         // This demo computer lets the phone write rules (a real one starts with it off).
         phone_rules = true, send_failed_checks = emptyList(),

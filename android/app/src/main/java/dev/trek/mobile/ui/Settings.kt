@@ -232,7 +232,7 @@ private fun Header(ui: UiState, icon: AppIconChoice, activity: String, onPair: (
         if (ui.demo) {
             val source = remember { MutableInteractionSource() }
             Box(
-                Modifier.fillMaxWidth().height(50.dp).pressable(source).clip(CircleShape).background(c.text.copy(alpha = 0.055f))
+                Modifier.fillMaxWidth().height(50.dp).pressable(source).clip(CircleShape).background(if (c.dark) Color.White.copy(alpha = 0.125f) else c.text.copy(alpha = 0.055f))
                     .border(0.5.dp, c.glassRim, CircleShape).clickable(source, null, role = Role.Button, onClick = onPair).testTag("leave-demo"),
                 contentAlignment = Alignment.Center,
             ) { Text("Pair with a Mac", style = TrekType.body, color = c.text) }
