@@ -712,11 +712,6 @@ impl Machines {
         self.reachable_row(id).is_some_and(waits)
     }
 
-    /// What the machine of thread `id` is called.
-    pub fn name_of(&self, id: &str) -> Option<String> {
-        self.get(split_id(id)?.0).map(|m| m.entry.name.clone())
-    }
-
     /// Whether machine `host` (of thread `id`, or the machine's id) serves `feature`.
     pub fn serves(&self, id: &str, feature: &str) -> bool {
         let host = split_id(id).map_or(id, |(h, _)| h);

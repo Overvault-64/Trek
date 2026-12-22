@@ -54,7 +54,8 @@ impl There {
     pub fn machine(&self, cx: &App) -> String {
         cx.try_global::<crate::workspace::GlobalWorkspace>()
             .and_then(|ws| ws.0.read(cx).machines.name_of(&self.thread))
-            .unwrap_or_else(|| "the other computer".into())
+            .unwrap_or("the other computer")
+            .to_string()
     }
 }
 

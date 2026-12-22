@@ -127,6 +127,8 @@ pub fn card(sent: &tr::RemoteCard) -> Option<(String, String)> {
             .map(|c| Check {
                 name: c.name.clone(),
                 state: state(c.state),
+                // Sent as skipped; the card's step says they were cancelled.
+                cancelled: false,
             })
             .collect(),
         conflicts: sent.conflicts.clone(),
