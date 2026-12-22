@@ -1,6 +1,7 @@
 package dev.trek.mobile.viz
 
-import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.layout.layout
 import kotlin.math.max
 import androidx.compose.ui.graphics.toArgb
@@ -199,10 +200,17 @@ fun VizText(
         onTap != null -> Modifier.combinedClickable(interactionSource = null, indication = null) { onTap() }
         else -> Modifier
     }
+    // A last line of one word takes the word before it along, as the iPhone sets it.
+    var held by remember(text) { mutableStateOf(false) }
+    val shown = if (held) text.lastIndexOf(' ').let { text.replaceRange(it, it + 1, "\u00A0") } else text
     Box(modifier.then(press), propagateMinConstraints = true) {
         Text(
-            text, style = if (maxLines > 1) style.copy(lineBreak = LineBreak.Paragraph) else style,
-            maxLines = maxLines, overflow = overflow, textAlign = align,
+            shown, style = style, maxLines = maxLines, overflow = overflow, textAlign = align,
+            onTextLayout = { l ->
+                if (!held && l.lineCount > 1 && text.count { it == ' ' } >= 2) {
+                    held = ' ' !in text.substring(l.getLineStart(l.lineCount - 1)).trim()
+                }
+            },
             softWrap = maxLines > 1,
         )
         if (all != null) WholeText(all, open) { open = false }
@@ -256,6 +264,12 @@ fun Modifier.betweenLines(extra: Dp): Modifier = layout { measurable, constraint
     val room = extra.roundToPx()
     layout(placed.width, max(placed.height - room, 0)) { placed.place(0, -room / 2) }
 }
+
+/**
+ * One line of monospaced digits, only as tall as the iPhone's: the bundled face's own line is
+ * taller, and a line height smaller than it doesn't bring it down.
+ */
+fun Modifier.monoLine(size: Float): Modifier = height((size * 1.2f).dp).wrapContentHeight(unbounded = true)
 
 /** A floating readout: the top layer, over the marks. */
 @Composable

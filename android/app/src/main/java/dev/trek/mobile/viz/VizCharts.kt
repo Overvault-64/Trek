@@ -387,7 +387,7 @@ fun VizLine(content: VizContent.Line, ctx: VizContext) {
                             VizReadout(
                                 look,
                                 Modifier.align(if (leftHalf) Alignment.TopStart else Alignment.TopEnd)
-                                    .padding(start = if (leftHalf) x + 12.dp else 0.dp, end = if (leftHalf) 0.dp else maxWidth - x + 12.dp, top = 8.dp)
+                                    .padding(start = if (leftHalf) x + 12.dp else 0.dp, end = if (leftHalf) 0.dp else maxWidth - x + 12.dp, top = 4.dp)
                                     .widthIn(min = 120.dp, max = 220.dp),
                             ) {
                                 Text(xLabels[cursor], style = vizStyle(11f, look.muted), maxLines = 1)
@@ -397,6 +397,7 @@ fun VizLine(content: VizContent.Line, ctx: VizContext) {
                                         Text(
                                             series[s].values.getOrNull(cursor)?.let { VizFormat.withUnit(VizFormat.number(it), content.unit) } ?: VizDataTable.NONE,
                                             style = vizStyle(12f, look.fg, FontWeight.SemiBold, mono = true), maxLines = 1,
+                                            modifier = Modifier.monoLine(12f),
                                         )
                                         Text(series[s].label, style = vizStyle(12f, look.muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
@@ -729,7 +730,7 @@ private fun TableRow(rows: List<VizRow>, r: Int, columns: Int, spans: List<Float
             val align = if (numeric[c]) TextAlign.End else TextAlign.Start
             when (val value = row.cells.getOrNull(c)) {
                 // A table is where the exact figure lives: grouped, never abbreviated.
-                is VizCell.Number -> Text(VizFormat.exact(value.value), style = vizStyle(12.5f, ink, mono = true), maxLines = 1, textAlign = align, modifier = cell)
+                is VizCell.Number -> Text(VizFormat.exact(value.value), style = vizStyle(12.5f, ink, mono = true), maxLines = 1, textAlign = align, modifier = cell.monoLine(12.5f))
                 is VizCell.Text -> VizText(value.value, vizStyle(13f, ink), cell, maxLines = Int.MAX_VALUE, align = align)
                 null -> Spacer(cell)
             }
