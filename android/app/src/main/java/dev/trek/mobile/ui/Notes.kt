@@ -86,7 +86,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
     var query by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val toasts = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) { model.notices.collect { toasts.showSnackbar(it) } }
+    CollectToasts(model.notices, toasts)
     LaunchedEffect(hostId, asked) {
         if (hostId == null) return@LaunchedEffect
         try {
