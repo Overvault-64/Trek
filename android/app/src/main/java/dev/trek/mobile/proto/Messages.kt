@@ -395,7 +395,7 @@ sealed interface ServerMessage {
                     "attachment" -> AttachmentImage(re, o.str("thread_id").orEmpty(), o.str("item_id").orEmpty(), o.long("index")?.toInt() ?: 0, o.str("data").orEmpty(), o.bool("cut") ?: false)
                     "usage", "search_results", "basecamp", "notes", "note", "sub_agent",
                     "bots", "bot_check", "connections", "connection_catalog", "phone_sign_in", "icon",
-                    "rules", "rule_test", "git_status", "git_diff", "git_branches" -> Reply(type, re, o)
+                    "rules", "rule_test", "git_status", "git_diff", "git_branches", "media" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }

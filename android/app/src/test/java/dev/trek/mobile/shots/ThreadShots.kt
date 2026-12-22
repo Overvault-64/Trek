@@ -146,8 +146,8 @@ class ThreadShots(private val name: String, private val mode: String) {
             // Answers.
             shot("markdown", "t-markdown")
             shot("markdown-end", "t-markdown") { back(2) }
-            shot("images", "t-markdown") { scrollTo("message-image") }
-            shot("image-viewer", "t-markdown") { scrollTo("message-image"); first("message-image") }
+            shot("images", "t-markdown") { scrollTo("answer-image") }
+            shot("image-viewer", "t-markdown") { scrollTo("answer-image"); first("answer-image") }
             shot("wrap-lists", "t-wrap")
             shot("math", "t-math")
             shot("viz", "t-viz")

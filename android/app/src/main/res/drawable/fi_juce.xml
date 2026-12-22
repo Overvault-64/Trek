@@ -1,0 +1,64 @@
+<!-- Catppuccin Icons (Latte), MIT: android/LICENSE-Catppuccin.txt. Made by script/file-icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path
+        android:strokeColor="#FF8839EF"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M9 3c-0.5-0.5-1.5-0.5-2 0s0.5 1.5 1 2.5c0.5-1 1.5-2 1-2.5Z"/>
+    <path
+        android:strokeColor="#FFDF8E1D"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M9 13c-0.5 0.5-1.5 0.5-2 0s0.5-1.5 1-2.5c0.5 1 1.5 2 1 2.5Z"/>
+    <path
+        android:strokeColor="#FF179299"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M3 7c-0.5 0.5-0.5 1.5 0 2s1.5-0.5 2.5-1c-1-0.5-2-1.5-2.5-1Z"/>
+    <path
+        android:strokeColor="#FFFE640B"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M13 7c0.5 0.5 0.5 1.5 0 2s-1.5-0.5-2.5-1c1-0.5 2-1.5 2.5-1Z"/>
+    <path
+        android:strokeColor="#FF1E66F5"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M5.2 3.8c-0.7 0-1.4 0.7-1.4 1.4s1.4 0.7 2.4 1c-0.3-1-0.3-2.4-1-2.4Z"/>
+    <path
+        android:strokeColor="#FFFE640B"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12.2 10.8c0 0.7-0.7 1.4-1.4 1.4s-0.7-1.4-1-2.4c1 0.3 2.4 0.3 2.4 1Z"/>
+    <path
+        android:strokeColor="#FFD20F39"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12.2 5.2c0-0.7-0.7-1.4-1.4-1.4s-0.7 1.4-1 2.4c1-0.3 2.4-0.3 2.4-1Z"/>
+    <path
+        android:strokeColor="#FF40A02B"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M5.2 12.2c-0.7 0-1.4-0.7-1.4-1.4s1.4-0.7 2.4-1c-0.3 1-0.3 2.4-1 2.4Z"/>
+    <path
+        android:strokeColor="#FF40A02B"
+        android:strokeWidth="1"
+        android:pathData="M1 8a7 7 0 1 0 14 0 7 7 0 1 0-14 0z"/>
+    <path
+        android:strokeColor="#FF4C4F69"
+        android:strokeWidth="1"
+        android:strokeLineJoin="round"
+        android:pathData="M7.9 7.9h0.2v0.2h-0.2z"/>
+</vector>

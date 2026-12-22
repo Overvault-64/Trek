@@ -271,6 +271,9 @@ val ClientMessage.sharedWith: SharedWith?
             is AnswerResponse.Approval -> null
             is AnswerResponse.Questions -> SharedWith.Thread(threadId)
             is AnswerResponse.Plan -> if (r.feedback.isNullOrBlank()) null else SharedWith.Thread(threadId)
+            is AnswerResponse.Secret -> if (r.value == null) null else SharedWith.Thread(threadId)
+            // It goes to the connection that asked, not to the agent's provider.
+            is AnswerResponse.Server -> null
         }
         is ClientMessage.SubAgentAction -> if (text.isNullOrEmpty()) null else SharedWith.Thread(threadId)
         else -> null
