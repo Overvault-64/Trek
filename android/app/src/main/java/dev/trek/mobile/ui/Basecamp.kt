@@ -173,7 +173,7 @@ fun BasecampScreen(model: AppModel, onOpen: (String) -> Unit, onNewThread: () ->
         ) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(scroll)
-                    .padding(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 32.dp).testTag("basecamp"),
+                    .padding(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + BottomFadeLift + BottomFadeHeight).testTag("basecamp"),
             ) {
                 LargeTitle("Basecamp")
                 if (host?.features?.contains(Feature.BASECAMP_V2) == false) recap?.greeting?.ifEmpty { null }?.let {
