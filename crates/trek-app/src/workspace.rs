@@ -2392,8 +2392,8 @@ pub struct Workspace {
     /// When each command Trek ran in a terminal for setup (an agent's install or sign-in) last
     /// ended, by the command's line: Settings stops saying "Installing…" at once.
     pub setup_ended: HashMap<String, std::time::Instant>,
-    /// Agents and accounts whose sign-in was handed to a terminal, and when (`sign_in`).
-    logins_opened: HashMap<String, std::time::Instant>,
+    /// Agents and accounts whose sign-in was handed to a terminal (`sign_in`).
+    logins_opened: HashMap<String, sign_in::LoginOpened>,
     /// Agents (`install_hint` keys) whose install ended in a terminal, to say how it went once
     /// they've been looked for again.
     installs_awaited: Vec<&'static str>,
@@ -3318,6 +3318,7 @@ impl Workspace {
         this.restore_reviews(cx);
         this.restore_review_notes();
         this.start_ipc(cx);
+        this.forget_logins_that_worked(cx);
         // Sub-agents' reports that hadn't reached their parents: they're delivered now. Not while
         // another Trek has the data folder: they may well be on their way there.
         if alone {

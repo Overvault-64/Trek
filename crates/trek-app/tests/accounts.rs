@@ -661,6 +661,20 @@ fn settings_add_an_account_and_sign_it_in_with_the_agents_own_login() {
         assert!(command.contains("CLAUDE_CONFIG_DIR"), "{command}");
         assert!(command.contains(&dir.display().to_string()), "{command}");
         assert!(dir.is_dir());
+        // Signed in, then signed out again some time later: Sign in is there to use.
+        // (The command left Settings for the terminal.)
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Settings(SettingsPage::Agents), cx)
+        });
+        reports(&trek, cx, &id, signed_in(10., None));
+        trek.render(cx);
+        assert!(trek.visible(cx, format!("account-{id}")));
+        assert!(!trek.visible(cx, format!("account-login-{id}")));
+        reports(&trek, cx, &id, AgentStatus::default());
+        trek.render(cx);
+        let before = ran.borrow().len();
+        trek.click(cx, format!("account-login-{id}"));
+        assert_eq!(ran.borrow().len(), before + 1);
         // Saved for the next launch.
         assert_eq!(
             trek_core::settings::Settings::load().accounts[0].label,
