@@ -9,7 +9,13 @@ import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.proto.AnswerResponse
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.HostInfo
+import dev.trek.mobile.proto.AskSwitchPreview
+import dev.trek.mobile.proto.CommandsReply
 import dev.trek.mobile.proto.Item
+import dev.trek.mobile.proto.ListCommands
+import dev.trek.mobile.proto.OpenSideChat
+import dev.trek.mobile.proto.SideChatReply
+import dev.trek.mobile.proto.StayOnAgent
 import dev.trek.mobile.proto.Queued
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.ThreadSummary
@@ -54,7 +60,8 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             listener.onWelcome(HostInfo(ID, data.host, "0.4.82"), ADDRESS, emptyList(), FEATURES)
             synchronized(lock) {
                 // Sub-agents' threads aren't listed: they come as unlisted rows, as a computer sends them.
-                val (unlisted, listed) = data.threads.partition { it.parent_id != null }
+                // Side chats are in neither: their thread's sheet finds them.
+                val (unlisted, listed) = data.threads.filter { it.id !in data.sideOf }.partition { it.parent_id != null }
                 deliver(ServerMessage.Snapshot(listed, data.projects, data.agents, unlisted, look = MacLook.of(Look.Trek, null)))
                 cards.start()
                 // The answer being written goes on, unless a picture holds it still.
@@ -119,6 +126,10 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
             // Files that went up first: mentioned after the words, as a computer does.
             val text = uploads.mentioning(m.text, m.files)
+            // A move held for this message is made now.
+            t.pending_switch?.let { p ->
+                update(t.id) { it.copy(agent = p.agent, model = p.model ?: it.model, model_label = p.model_label ?: it.model_label, pending_switch = null) }
+            }
             if (t.runState == dev.trek.mobile.proto.RunState.WORKING && m.mode == "queue") {
                 update(t.id) { it.copy(queued = it.queued + Queued(text, images = m.images.size)) }
             } else {
@@ -127,9 +138,22 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
                 append(t.id, sent)
                 if (t.runState != dev.trek.mobile.proto.RunState.WORKING) {
                     working(t.id, "Thinking")
-                    respond(t.id, text)
+                    if (t.id in data.sideOf) answerAside(t.id) else respond(t.id, text)
                 }
             }
+            ack(t.id)
+        }
+        is ListCommands -> reads.reply("commands", CommandsReply(m.threadId, DemoComposer.commands()))
+        is OpenSideChat -> sideChat(m)
+        is AskSwitchPreview -> {
+            val t = thread(m.threadId) ?: throw RequestFailed("No such thread", "not_found")
+            val p = t.pending_switch ?: throw RequestFailed("No switch waits for its next message", "not_found")
+            reads.reply("switch_preview", DemoComposer.preview(t, p))
+        }
+        is StayOnAgent -> {
+            val t = thread(m.threadId) ?: throw RequestFailed("No such thread", "not_found")
+            if (t.pending_switch == null) throw RequestFailed("No switch waits for its next message", "conflict")
+            update(t.id) { it.copy(pending_switch = null) }
             ack(t.id)
         }
         is ClientMessage.Interrupt -> {
@@ -191,6 +215,40 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             ack(t.id)
         }
         else -> git.answer(m) ?: settings.answer(m) ?: integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+    }
+
+    /**
+     * `side_chat`: the newest side chat beside the thread, or a new one started with `text`, as the
+     * computer starts one: on the thread's agent and model, asking first, in no list.
+     */
+    private fun sideChat(m: OpenSideChat): ServerMessage {
+        val parent = thread(m.threadId) ?: throw RequestFailed("No such thread", "not_found")
+        if (parent.id in data.sideOf) throw RequestFailed("A side chat has no side chat of its own", "bad_request")
+        val text = m.text ?: return reads.reply(
+            "side_chat", SideChatReply(parent.id, data.threads.lastOrNull { data.sideOf[it.id] == parent.id }),
+        )
+        val words = text.split(' ').take(7).joinToString(" ")
+        val now = System.currentTimeMillis()
+        val side = parent.copy(
+            id = "t-side-${data.sideOf.size + 1}", title = words.ifEmpty { "Side chat" }, run_state = "working", needs = null,
+            needs_thread = null, section = "settled", unseen = false, pinned = false, activity = "Thinking", working_since = now,
+            updated_at = now, additions = 0, deletions = 0, context = null, cost = null, sub_agents = null, queued = emptyList(),
+            access = "supervised", pending_switch = null,
+        )
+        data.threads.add(side)
+        data.sideOf[side.id] = parent.id
+        append(side.id, data.user(text, now))
+        answerAside(side.id)
+        return reads.reply("side_chat", SideChatReply(parent.id, side))
+    }
+
+    /** A side chat's answer: short, as a quick question's is. */
+    private fun answerAside(tid: String) {
+        later(tid, 1_200) {
+            append(tid, data.tool("search", "Search", "\"prune\" in src/"))
+            update(tid) { it.copy(activity = "Reading src/worktrees.rs") }
+        }
+        later(tid, 2_600) { finish(tid, DemoComposer.ASIDE, 3) }
     }
 
     /** One of an agent's own sub-agents was stopped: its row and its parent's at-work card say so. */
@@ -448,7 +506,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         data.threads[i] = change(data.threads[i])
         // A sub-agent's row is no list's: it goes as an unlisted row.
         val t = data.threads[i]
-        deliver(if (t.parent_id == null) ServerMessage.Thread(t) else ServerMessage.Unlisted(t))
+        deliver(if (t.parent_id == null && t.id !in data.sideOf) ServerMessage.Thread(t) else ServerMessage.Unlisted(t))
     }
 
     private fun deliver(m: ServerMessage) = listener.onMessage(m)
@@ -459,7 +517,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ADDRESS = "demo"
         val FEATURES = listOf(
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "card_actions", "uploads", "attachment",
-            "diff_viewed", "secret_answer", "server_answer", "connections", "rules",
+            "diff_viewed", "secret_answer", "server_answer", "connections", "rules", "side_chat", "switch_preview",
         )
     }
 }

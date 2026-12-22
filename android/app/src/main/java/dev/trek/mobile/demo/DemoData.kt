@@ -156,11 +156,15 @@ internal class DemoData(val now: Long) {
         Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).plusDays(1).withHour(9).withMinute(0).withSecond(0).withNano(0)
             .toInstant().toEpochMilli()
 
+    /** Side chats, each to the thread it's beside: rows no list holds, found from their thread. */
+    val sideOf = mutableMapOf<String, String>()
+
     init {
         seed()
         seedReach()
         seedLinks()
         seedCards()
+        seedSide()
         // The iPhone demo's order, which breaks ties between rows of the same age.
         threads.sortBy { ORDER.indexOf(it.id).let { i -> if (i < 0) ORDER.size else i } }
     }
@@ -645,6 +649,29 @@ internal class DemoData(val now: Long) {
         add("t-split-tests", link("started_by", lead), timed = false)
         add("t-split-tests", user("Add tests that load every v1 settings file in fixtures/ and check the v2 result.", now - 30 * m), timed = false)
         add("t-split-tests", Item("rr-split", kind = "approval", request_id = "r-split", title = "Run command", detail = "pnpm test settings", state = "pending"), timed = false)
+    }
+
+    /**
+     * A side chat from earlier, beside `t-tailscale`: its sheet finds it again. And, while
+     * [DemoComposer.held], a move to Claude Code waiting for `t-release`'s next message.
+     */
+    private fun seedSide() {
+        val p = threads.first { it.id == DemoComposer.SIDE_PARENT }
+        val id = DemoComposer.SIDE_THREAD
+        threads += p.copy(
+            id = id, title = "Where does the QR code get drawn?", needs = null, section = "settled", unseen = false,
+            updated_at = now - 18 * m, additions = 0, deletions = 0, context = null, cost = null, sub_agents = null,
+            access = "supervised", git = null,
+        )
+        sideOf[id] = p.id
+        add(id, user("Where does the QR code get drawn? Just point me at the file.", now - 19 * m))
+        add(id, tool("search", "Search", "\"qr\" in crates/trek-app/src"))
+        add(id, assistant("In `crates/trek-app/src/settings/phone.rs`: `pairing_qr()` builds the `trek://pair…` link and `qr_image()` draws it. The address in the link comes from `remote_endpoint()` in `remote.rs`."))
+        add(id, turnEnd(6, now - 18 * m))
+        if (DemoComposer.held) {
+            val i = threads.indexOfFirst { it.id == DemoComposer.SWITCH_THREAD }
+            threads[i] = threads[i].copy(pending_switch = DemoComposer.switch(threads[i]))
+        }
     }
 
     /**

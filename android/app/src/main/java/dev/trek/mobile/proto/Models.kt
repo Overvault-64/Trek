@@ -92,6 +92,8 @@ data class ThreadSummary(
     val secret: SecretAsk? = null,
     /** A server its agent called asks the person something first (feature `server_answer`). */
     val server: ServerAsk? = null,
+    /** A move to another agent waits for its next message (feature `switch_preview`). */
+    val pending_switch: PendingSwitch? = null,
 ) {
     val runState: RunState get() = RunState.of(run_state)
     val sectionKind: Section get() = Section.of(section)

@@ -706,6 +706,73 @@ class AppModel(
             ?: throw RequestFailed("The computer answered something else. Update Trek on it.", RequestFailed.UNREADABLE)).read()
     }
 
+    // The composer's commands, side chats and a switch waiting for the next message.
+
+    private val _commands = MutableStateFlow<Map<String, List<dev.trek.mobile.proto.CommandInfo>>>(emptyMap())
+    /** Each thread's slash commands, by key, as its computer last listed them. */
+    val commands: StateFlow<Map<String, List<dev.trek.mobile.proto.CommandInfo>>> = _commands.asStateFlow()
+
+    /** Asks for a thread's slash commands again: the agent's may have changed. A refusal leaves the list as it was. */
+    fun loadCommands(key: String) {
+        val (hostId, threadId) = split(key) ?: return
+        scope.launch {
+            try {
+                val list = ask(hostId, dev.trek.mobile.proto.ListCommands(threadId)).read<dev.trek.mobile.proto.CommandsReply>().commands
+                _commands.update { it + (key to list) }
+            } catch (_: RequestFailed) {
+            }
+        }
+    }
+
+    /** Whether the computer that has thread [key] serves [feature]. */
+    fun serves(key: String, feature: String): Boolean {
+        val hostId = split(key)?.first ?: return false
+        return _ui.value.hosts.firstOrNull { it.hostId == hostId }?.features?.contains(feature) == true
+    }
+
+    /** The side chat each thread was last found with (qualified keys): its sheet opens on it at once. */
+    val sideChats = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** The newest side chat beside [parent]: its key, or null for none yet. Throws [RequestFailed] with the computer's words. */
+    suspend fun findSideChat(parent: String): String? = sideChat(parent, null)
+
+    /** Starts a side chat beside [parent] with its first message: its key. */
+    suspend fun startSideChat(parent: String, text: String): String? = sideChat(parent, text)
+
+    private suspend fun sideChat(parent: String, text: String?): String? {
+        val (hostId, threadId) = split(parent) ?: throw RequestFailed("That thread isn't here any more.")
+        val side = ask(hostId, dev.trek.mobile.proto.OpenSideChat(threadId, text)).read<dev.trek.mobile.proto.SideChatReply>().side
+        if (side == null) {
+            sideChats.remove(parent)
+            return null
+        }
+        // Its row joins the ones no list holds: the sheet's thread reads it from there, and the
+        // computer sends it again as it changes.
+        val row = HostThread(hostId, side)
+        _ui.update { it.copy(unlisted = it.unlisted + (row.key to row)) }
+        sideChats[parent] = row.key
+        return row.key
+    }
+
+    /** "Stay on …": the move waiting for the next message goes, at once here and then on the computer. */
+    fun stayOnAgent(key: String) {
+        val (hostId, threadId) = split(key) ?: return
+        patchRow(key) { it.copy(pending_switch = null) }
+        scope.launch {
+            try {
+                tell(hostId, dev.trek.mobile.proto.StayOnAgent(threadId))
+            } catch (e: RequestFailed) {
+                notice(e.message ?: "The computer didn't take that.")
+            }
+        }
+    }
+
+    /** What the next message carries to the agent it moves to. */
+    suspend fun switchPreview(key: String): dev.trek.mobile.proto.SwitchPreview {
+        val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return ask(hostId, dev.trek.mobile.proto.AskSwitchPreview(threadId)).read()
+    }
+
     /** Stops the thread's running turn. Null when the computer took it, else its words. */
     suspend fun interrupt(key: String): String? {
         val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
