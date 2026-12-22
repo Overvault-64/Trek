@@ -175,6 +175,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             }
             ack(t.id)
         }
+        is dev.trek.mobile.proto.MediaRequest -> DemoMedia.answer(m)
         else -> integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
     }
 
@@ -374,6 +375,6 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "card_actions", "uploads", "attachment")
+        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "card_actions", "uploads", "attachment", "media")
     }
 }
