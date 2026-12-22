@@ -7,9 +7,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
@@ -123,7 +124,8 @@ fun SubAgentSheet(model: AppModel, target: SubAgentTarget, onDismiss: () -> Unit
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Trek.colors.window, dragHandle = null,
+        // A sheet's ground, as iOS's: the page in light, a step up from it in dark.
+        containerColor = with(Trek.colors) { if (dark) raised else window }, dragHandle = null,
     ) {
         SubAgentPage(
             target.link, log, failure, sending, onDone = onDismiss,
@@ -151,19 +153,20 @@ fun SubAgentPage(
     LaunchedEffect(log?.items?.size) { scroll.animateScrollTo(scroll.maxValue) }
     Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f).imePadding().testTag("subagent-sheet")) {
         // The bar: Done, its title, and Stop where its agent can stop it.
-        Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp)) {
-            TextButton(onClick = onDone, modifier = Modifier.align(Alignment.CenterStart).testTag("sub-agent-done")) {
-                Text("Done", style = TrekType.body.copy(fontWeight = FontWeight.SemiBold), color = c.text)
-            }
+        Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            // iOS's bar buttons on a sheet: Done in a glass capsule, Stop a glass circle in the ink.
+            val source = remember { MutableInteractionSource() }
+            Box(
+                Modifier.align(Alignment.CenterStart).height(44.dp).pressable(source, small = true).glass(RoundedCornerShape(50))
+                    .clickable(source, indication = null, role = Role.Button, onClick = onDone)
+                    .padding(horizontal = 16.dp).testTag("sub-agent-done"),
+                contentAlignment = Alignment.Center,
+            ) { Text("Done", style = TrekType.body, color = c.text) }
             Text("Sub-agent", style = TrekType.headline, color = c.text, modifier = Modifier.align(Alignment.Center).semantics { heading() })
-            if (log?.can_stop == true) TextButton(
-                onClick = { confirming = true }, enabled = !sending,
-                modifier = Modifier.align(Alignment.CenterEnd).testTag("sub-agent-stop"),
-            ) {
-                Icon(painterResource(R.drawable.ic_stop_fill), null, tint = c.failed, modifier = Modifier.size(sym(15f)))
-                Spacer(Modifier.size(5.dp))
-                Text("Stop", style = TrekType.body, color = c.failed)
-            }
+            if (log?.can_stop == true) GlassCircle(
+                R.drawable.ic_stop_fill, "Stop", { confirming = true },
+                Modifier.align(Alignment.CenterEnd).testTag("sub-agent-stop"), enabled = !sending,
+            )
         }
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(16.dp),
