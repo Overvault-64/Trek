@@ -2,6 +2,7 @@ package dev.trek.mobile.model
 
 import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.RequestFailed
+import dev.trek.mobile.net.SignInBrowser
 import dev.trek.mobile.proto.AddBots
 import dev.trek.mobile.proto.BotAction
 import dev.trek.mobile.proto.BotCheckReply
@@ -18,6 +19,7 @@ import dev.trek.mobile.proto.GetBots
 import dev.trek.mobile.proto.GetConnectionCatalog
 import dev.trek.mobile.proto.GetConnections
 import dev.trek.mobile.proto.HireBot
+import dev.trek.mobile.proto.PhoneSignInReply
 import dev.trek.mobile.proto.ServerMessage
 import dev.trek.mobile.proto.carriesSecret
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +51,9 @@ class Integrations(
     private val takesSecrets: () -> Boolean,
     /** The app's own: what a page started goes on, and is heard, when the page has gone. */
     private val scope: CoroutineScope,
+    private val name: () -> String = { "Your computer" },
+    private val state: () -> ConnectionState? = { null },
+    private val serves: (String) -> Boolean = { false },
 ) {
     private val _bots = MutableStateFlow(Asked<BotsList>())
     val bots: StateFlow<Asked<BotsList>> = _bots.asStateFlow()
@@ -137,6 +142,31 @@ class Integrations(
             did.incrementAndGet()
         }
     }
+
+    /** A connection's sign-in on this computer can be finished here. */
+    val signsInHere: Boolean get() = serves("phone_sign_in") && takesSecrets()
+
+    /**
+     * Does `action`, with the sign-in it leads to, if any, in a browser here where the computer can
+     * do that; in the computer's own browser where it can't.
+     */
+    suspend fun connect(action: ConnectionAction, browser: SignInBrowser): ConnectionOutcome =
+        if (action.signsIn(signsInHere)) signInHere(action, browser)
+        else try { ConnectionOutcome(act(action)) } catch (e: RequestFailed) { ConnectionOutcome(why = e.message.orEmpty()) }
+
+    suspend fun signInHere(action: ConnectionAction, browser: SignInBrowser, limitMs: Long = SIGN_IN_LIMIT_MS): ConnectionOutcome =
+        ConnectionSignIn(
+            name(), state,
+            send = { message, timeout ->
+                did.incrementAndGet()
+                try {
+                    read<PhoneSignInReply>(ask(message, timeout)).also { _connections.value = Asked(it.connections) }
+                } finally {
+                    did.incrementAndGet()
+                }
+            },
+            connections = { loadConnections(); connections.value.takeIf { it.failure == null }?.value },
+        ).run(action, browser, limitMs)
 
     private suspend fun ask(message: ClientMessage, timeoutMs: Long = ACTION_MS): ServerMessage.Reply {
         // The pages don't offer it; nothing gets past here either.

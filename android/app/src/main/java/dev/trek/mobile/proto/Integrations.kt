@@ -549,6 +549,7 @@ val ClientMessage.carriesSecret: Boolean
     get() = when (this) {
         is CheckBot -> secret != null
         is DoBotAction -> action is BotAction.SetKey
+        is DoPhoneSignIn -> step !is PhoneSignInStep.Cancel
         is DoConnectionAction -> action is ConnectionAction.Add || action is ConnectionAction.SetClient || action is ConnectionAction.SetValues
         else -> false
     }

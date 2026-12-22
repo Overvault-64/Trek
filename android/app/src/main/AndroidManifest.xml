@@ -6,7 +6,18 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Window.setHideOverlayWindows: no other app draws over Pair or Allow. -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- While a sign-in's page is open over Trek (SignInService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
+    <!-- To open a sign-in in the user's browser, and not in an app that took its address. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
 
     <!-- Pairings and tokens never leave this device: no backup, no device transfer. -->
     <application
@@ -34,7 +45,16 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="trek" android:host="pair" />
             </intent-filter>
+            <!-- A finished sign-in's page comes back to Trek, which closes it. It carries nothing. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="trek-signed-in" android:host="done" />
+            </intent-filter>
         </activity>
+
+        <service android:name=".ui.integrations.SignInService" android:exported="false" android:foregroundServiceType="shortService" />
 
         <!-- The app's icon on the Home screen: one of these is on (Settings › Appearance, AppIcon.kt). -->
         <activity-alias android:name=".IconNight" android:targetActivity=".MainActivity" android:exported="true"

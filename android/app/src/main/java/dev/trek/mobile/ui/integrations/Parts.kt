@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -113,10 +114,12 @@ private fun storedIcon(model: AppModel, hostId: String, hash: String?, ask: Inte
     return loaded
 }
 
+private val Grey = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+
 @Composable
-private fun Picture(icon: IconStore.Icon, modifier: Modifier) = Image(
+private fun Picture(icon: IconStore.Icon, modifier: Modifier, grey: Boolean = false) = Image(
     icon.image.asImageBitmap(), null, modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-    colorFilter = if (icon.template) ColorFilter.tint(Trek.colors.text) else null,
+    colorFilter = if (icon.template) ColorFilter.tint(Trek.colors.text) else if (grey) Grey else null,
 )
 
 @Composable
@@ -127,7 +130,7 @@ private fun Initial(name: String, size: Dp, share: Float) = Text(
 
 /** A listed server's logo on its tile; its first letter on a quiet tile when Trek has none. */
 @Composable
-fun IntegrationLogo(model: AppModel, hostId: String, hash: String?, entry: String?, name: String, size: Dp = 30.dp, modifier: Modifier = Modifier) {
+fun IntegrationLogo(model: AppModel, hostId: String, hash: String?, entry: String?, name: String, size: Dp = 30.dp, modifier: Modifier = Modifier, grey: Boolean = false) {
     val c = Trek.colors
     val shape = RoundedCornerShape(size * 0.24f)
     val icon = storedIcon(model, hostId, if (entry != null) hash else null, IntegrationIcon(integration = entry))
@@ -135,7 +138,7 @@ fun IntegrationLogo(model: AppModel, hostId: String, hash: String?, entry: Strin
         modifier.size(size).clip(shape).background(if (icon == null) c.text.copy(alpha = 0.06f) else Color.Transparent)
             .border(1.dp, c.text.copy(alpha = 0.08f), shape),
         contentAlignment = Alignment.Center,
-    ) { if (icon != null) Picture(icon, Modifier) else Initial(name, size, 0.45f) }
+    ) { if (icon != null) Picture(icon, Modifier, grey) else Initial(name, size, 0.45f) }
 }
 
 /** A bot's picture, round: one of Trek's characters or the picture it was given; its first letter while there's none. */

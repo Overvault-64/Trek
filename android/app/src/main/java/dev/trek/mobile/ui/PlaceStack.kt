@@ -163,6 +163,7 @@ fun BoxScope.ShownToasts(model: AppModel) {
     val view = LocalView.current
     LaunchedEffect(Unit) {
         model.shown.collectLatest {
+            if (it.spoken) return@collectLatest view.announceForAccessibility(it.text)
             toast = it
             drag = 0f
             up = true

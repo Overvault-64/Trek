@@ -315,6 +315,6 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "bots", "study")
+        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "bots", "study", "connections")
     }
 }

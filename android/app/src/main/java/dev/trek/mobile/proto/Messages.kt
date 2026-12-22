@@ -292,7 +292,7 @@ sealed interface ServerMessage {
                     "pong" -> Pong(re)
                     "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
                     "usage", "search_results", "basecamp", "notes", "note",
-                    "bots", "bot_check", "connections", "connection_catalog", "icon" -> Reply(type, re, o)
+                    "bots", "bot_check", "connections", "connection_catalog", "phone_sign_in", "icon" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }

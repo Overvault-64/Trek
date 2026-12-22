@@ -25,10 +25,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.ui.integrations.AccountPage
 import dev.trek.mobile.ui.integrations.AddBotPage
 import dev.trek.mobile.ui.integrations.BotPage
 import dev.trek.mobile.ui.integrations.BotsPage
+import dev.trek.mobile.ui.integrations.CatalogEntryPage
+import dev.trek.mobile.ui.integrations.CatalogGroupPage
+import dev.trek.mobile.ui.integrations.CatalogPage
 import dev.trek.mobile.ui.integrations.ConnectBotPage
+import dev.trek.mobile.ui.integrations.ConnectionPage
+import dev.trek.mobile.ui.integrations.ConnectionsPage
+import dev.trek.mobile.ui.integrations.GroupSetUpPage
 import dev.trek.mobile.ui.integrations.HireBotPage
 import dev.trek.mobile.ui.integrations.IntegrationKind
 import dev.trek.mobile.ui.integrations.IntegrationPlace
@@ -57,6 +64,16 @@ object Places {
     const val STUDY = "study"
     /** The computer's connections (`IntegrationPlace` from Settings). */
     const val CONNECTIONS = "connections"
+    /** One server's page, about a computer and the server. */
+    const val CONNECTION = "connection"
+    /** One account's page, about a computer and the account. */
+    const val ACCOUNT = "connection-account"
+    /** What can be connected, and one of them: a server, or an app of a group signed in to together. */
+    const val CATALOG = "catalog"
+    const val CATALOG_ENTRY = "catalog-entry"
+    const val CATALOG_GROUP = "catalog-group"
+    /** Another account where the computer has nothing to sign in as yet. */
+    const val GROUP_SET_UP = "group-set-up"
     /** Settings › Appearance. */
     const val APPEARANCE = "appearance"
 }
@@ -74,7 +91,13 @@ fun PlaceBody(model: AppModel, place: Screen.Place, nav: Nav) {
         Places.HIRE_BOT -> HireBotPage(model, nav, host.orEmpty())
         Places.CONNECT_BOT -> ConnectBotPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
         Places.STUDY -> StudyScreen(model, nav)
-        Places.CONNECTIONS -> ConnectionsScreen(model, nav)
+        Places.CONNECTIONS -> if (host == null) IntegrationPlace(model, nav, IntegrationKind.Connections) else ConnectionsPage(model, nav, host)
+        Places.CONNECTION -> ConnectionPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
+        Places.ACCOUNT -> AccountPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
+        Places.CATALOG -> CatalogPage(model, nav, host.orEmpty())
+        Places.CATALOG_ENTRY -> CatalogEntryPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
+        Places.CATALOG_GROUP -> CatalogGroupPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
+        Places.GROUP_SET_UP -> GroupSetUpPage(model, nav, host.orEmpty(), place.arg(1).orEmpty())
         Places.APPEARANCE -> AppearancePage(model, nav)
         else -> PushedScreen(place.route, onBack = nav::pop) {}
     }

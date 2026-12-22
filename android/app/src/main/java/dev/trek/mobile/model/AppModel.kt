@@ -11,6 +11,7 @@ import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.net.Transport
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
+import dev.trek.mobile.proto.ConnectionsList
 import dev.trek.mobile.proto.Consult
 import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.proto.HostInfo
@@ -96,7 +97,11 @@ data class ThreadUi(
 )
 
 /** A short message over the screen in front. */
-data class Shown(val text: String, val error: Boolean)
+data class Shown(
+    val text: String, val error: Boolean,
+    /** Only spoken, by a screen reader: the page shows it already. */
+    val spoken: Boolean = false,
+)
 
 data class UiState(
     val hosts: List<HostUi> = emptyList(),
@@ -172,7 +177,10 @@ class AppModel(
 
     private val seen = SeenPolicy()
     @Volatile private var showing: String? = null
-    @Volatile private var active = true
+    private val _front = MutableStateFlow(true)
+    /** The app is in front of the user. */
+    val front: StateFlow<Boolean> = _front.asStateFlow()
+    private val active get() = _front.value
 
     /** The thread whose screen is in view (null: none), for telling the computer it's being read. */
     fun showing(key: String?) {
@@ -189,7 +197,7 @@ class AppModel(
 
     /** The app came to the front or went away. */
     fun active(front: Boolean) {
-        active = front
+        _front.value = front
         if (front) showing?.let(::noteSeen)
     }
 
@@ -384,8 +392,13 @@ class AppModel(
 
     /** A computer's Bots and Connections, shared by the pages about them. */
     fun integrations(hostId: String): Integrations = integrations.getOrPut(hostId) {
-        Integrations(hostId, { message, timeout -> ask(hostId, message, timeout) }, { takesSecrets(hostId) }, scope)
+        Integrations(
+            hostId, { message, timeout -> ask(hostId, message, timeout) }, { takesSecrets(hostId) }, scope,
+            name = { hostNow(hostId)?.name ?: "Your computer" }, state = { hostNow(hostId)?.state }, serves = { it in hostNow(hostId)?.features.orEmpty() },
+        )
     }
+
+    private fun hostNow(hostId: String): HostUi? = _ui.value.hosts.firstOrNull { it.hostId == hostId }
 
     /** A key typed here may go to this computer: over an encrypted link, or to the demo, on this phone. */
     fun takesSecrets(hostId: String): Boolean =
@@ -397,6 +410,18 @@ class AppModel(
 
     fun show(text: String, error: Boolean = false) {
         _shown.trySend(Shown(text, error))
+    }
+
+    /** Says how an action on a connection went: to a screen reader always, on screen where the page doesn't already. */
+    fun say(outcome: ConnectionOutcome, before: ConnectionsList?, said: String? = null) =
+        outcome.said(said, before)?.let { say(it, wait = outcome.signIn != ConnectionOutcome.SignIn.None || outcome.why != null) }
+
+    /** `wait`: a page over the app has just closed, and what's said meanwhile is lost. */
+    fun say(it: ConnectionSaid, wait: Boolean) {
+        scope.launch {
+            if (wait) delay(1_000)
+            _shown.trySend(Shown(it.text, it.error, spoken = !it.shown))
+        }
     }
 
     /** A note's words left unsaved as its screen went: saved from the app's own scope. */
