@@ -196,7 +196,7 @@ impl Workspace {
         let mut fresh = Pause::new(hit.message, resets_at, hit.scope, now, auto);
         fresh.tries = tries;
         fresh.wrapped = hit.wrapped;
-        let mut pause = match thread.paused {
+        let mut pause = match thread.paused.clone() {
             Some(old) => old.renewed(fresh),
             None => fresh,
         };

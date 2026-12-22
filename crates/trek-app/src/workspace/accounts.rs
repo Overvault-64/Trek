@@ -14,6 +14,7 @@ use std::rc::Rc;
 use trek_agents::{AgentStatus, LimitScope, UsageLimit};
 use trek_core::AgentId;
 use trek_core::accounts::Account;
+use trek_core::store::Thread;
 
 /// What the picker and the limit bar call the user's normal login once there are others.
 pub const DEFAULT_LABEL: &str = "Default";

@@ -1802,7 +1802,7 @@ fn read_usage(trek: &Trek, cx: &mut TestAppContext, windows: &[(&str, &str, f32,
 
 /// What `start_thread` from `id` answers when it refuses.
 fn refusal(trek: &Trek, cx: &mut TestAppContext, id: &str) -> Option<String> {
-    let params = serde_json::json!({ "title": "x", "prompt": "hello" });
+    let params = serde_json::json!({ "title": "x", "prompt": "hello", "notify": false });
     trek.update(cx, |ws, cx| ws.start_agent_thread(id, &params, cx))
         .err()
 }
