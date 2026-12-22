@@ -7043,6 +7043,75 @@ fn a_phone_opens_an_agents_own_sign_in_on_this_computer() {
     });
 }
 
+/// An agent found signed in, however Trek finds it, ends the sign-in a phone opened: if its login
+/// goes later, the phone can open it again. Asking the agent again meanwhile ends nothing.
+#[test]
+fn a_sign_in_from_the_phone_can_be_opened_again_once_the_login_goes() {
+    use trek_core::AgentId;
+    use trek_core::detect::{Availability, DetectedAgent};
+    run(async |cx| {
+        let trek = open(cx);
+        let opened = common::runs(&trek, cx);
+        let sign_in = |agent: &AgentId| {
+            let agent = agent.key();
+            move |reply| tr::HostRequest::AgentSignIn { agent, reply }
+        };
+        let found = |agent: &AgentId, availability| DetectedAgent {
+            agent: agent.clone(),
+            name: agent.display_name(),
+            path: None,
+            version: None,
+            availability,
+            models: vec![],
+            install_hint: None,
+        };
+
+        // Read by asking it to start a session.
+        let opencode = AgentId::OpenCode;
+        let says = |cx: &mut gpui_kit::TestAppContext, needs_auth: Option<bool>| {
+            trek.update(cx, |ws, cx| {
+                ws.agents = vec![found(&opencode, Availability::Ready)];
+                ws.acp_info.clear();
+                if let Some(needs_auth) = needs_auth {
+                    let info = trek_agents::AcpInfo {
+                        needs_auth,
+                        ..Default::default()
+                    };
+                    ws.acp_info.insert(opencode.key(), Ok(info));
+                }
+                cx.notify();
+            })
+        };
+        says(cx, Some(true));
+        ask(&trek, cx, sign_in(&opencode)).unwrap();
+        assert_eq!(opened.borrow().len(), 1);
+        says(cx, None);
+        assert!(ask(&trek, cx, sign_in(&opencode)).is_err(), "still open");
+        says(cx, Some(false));
+        ask(&trek, cx, sign_in(&opencode)).unwrap();
+        assert_eq!(opened.borrow().len(), 1, "signed in: nothing to open");
+        says(cx, Some(true));
+        ask(&trek, cx, sign_in(&opencode)).unwrap();
+        assert_eq!(opened.borrow().len(), 2);
+
+        // Read by looking for it.
+        let claude = AgentId::ClaudeCode;
+        let is = |cx: &mut gpui_kit::TestAppContext, availability| {
+            trek.update(cx, |ws, cx| {
+                ws.agents = vec![found(&claude, availability)];
+                cx.notify();
+            })
+        };
+        is(cx, Availability::NeedsLogin);
+        ask(&trek, cx, sign_in(&claude)).unwrap();
+        assert_eq!(opened.borrow().len(), 3);
+        is(cx, Availability::Ready);
+        is(cx, Availability::NeedsLogin);
+        ask(&trek, cx, sign_in(&claude)).unwrap();
+        assert_eq!(opened.borrow().len(), 4);
+    });
+}
+
 /// The terminal is the main window's: with that closed, the window opens first, and the phone
 /// hears that the sign-in is open only then.
 #[test]
