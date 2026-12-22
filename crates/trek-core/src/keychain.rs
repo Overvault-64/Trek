@@ -39,7 +39,7 @@
 //! services of its own: `test_stores`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 pub mod copy;
 pub mod later;
@@ -299,6 +299,12 @@ impl Moved {
         is_mcp(account) && self.left.contains(account)
     }
 
+    /// Whether `account`, a connection's, may be in the older store unseen: it couldn't say what
+    /// it holds.
+    pub fn unseen(&self, account: &str) -> bool {
+        is_mcp(account) && !self.listed
+    }
+
     /// `account` isn't to be looked for in the older store again this run.
     pub fn settle(&mut self, account: &str) {
         self.left.remove(account);
@@ -400,10 +406,16 @@ pub fn remove_from(own: &dyn Store, old: &dyn Store, account: &str) -> bool {
         return true;
     }
     tracing::warn!("keychain: an item couldn't be taken out of the older store yet");
+    mark_removed(own, account);
+    false
+}
+
+/// Mark `account` removed in `own` ([`removed_in`]): it reads as removed and isn't moved back in
+/// from the older store, and the move that takes the older copy out takes the mark too.
+pub fn mark_removed(own: &dyn Store, account: &str) {
     if write_in(own, account, "").is_err() {
         tracing::warn!("keychain: an item couldn't be marked removed");
     }
-    false
 }
 
 /// What `own` holds of `account` once its value in `old` is settled ([`settle`]), and whether
@@ -652,11 +664,18 @@ fn with_store<T>(account: &str, f: impl FnOnce(&dyn Store) -> T) -> T {
             Err(NoGuard::NotNow) => f(&NotNow),
         };
     }
-    if is_mcp(account) {
-        move_in();
+    if !is_mcp(account) {
+        return f(own_store());
     }
+    move_in();
+    let _moving = MOVING.read().unwrap_or_else(PoisonError::into_inner);
     f(own_store())
 }
+
+/// Held to read while a connection's credential is saved, read quietly or removed, and to write
+/// while what an older build kept apart moves in ([`move_in`]): a move never finds one missing,
+/// then saves the older value over one saved in between. A read that may prompt takes none.
+static MOVING: RwLock<()> = RwLock::new(());
 
 /// Whether this build moves what's in the older store into its own: a release, beta or stable,
 /// signed with Trek's Developer ID (what one saves, the next reads without asking), or an
@@ -761,6 +780,11 @@ fn old_for(account: &str) -> Option<&'static dyn Store> {
     older_store().filter(|_| maybe_left(account))
 }
 
+/// Whether the older store may hold `account` unseen ([`Moved::unseen`]).
+fn unseen(account: &str) -> bool {
+    older_store().is_some() && left().as_ref().is_some_and(|m| m.unseen(account))
+}
+
 /// Move into the build's own store what an older build kept apart, before a run first uses a
 /// connection's credentials: once a run, and every time in an isolated process (tests plant as
 /// they go, and memory is cheap). Whoever comes for one meanwhile waits for it, rather than read
@@ -783,6 +807,7 @@ pub fn move_in() {
     if !again {
         return;
     }
+    let _moving = MOVING.write().unwrap_or_else(PoisonError::into_inner);
     let moves = moves();
     let moved = match moves {
         true => move_in_from(old, own_store()),
@@ -895,6 +920,12 @@ pub fn out_of_reach() -> Option<bool> {
 }
 
 fn read_with(account: &str, access: Access) -> Lookup {
+    if access == Access::Ask && is_mcp(account) {
+        // A prompt may be up a long while: it reads Trek's own store alone, and holds up no move
+        // ([`MOVING`]).
+        move_in();
+        return read_in(own_store(), account, access);
+    }
     with_store(account, |own| {
         // Asking comes after a quiet read (`unlock`), which looked in the older store already;
         // what it couldn't take is no prompt's to settle, and nothing else's meanwhile.
@@ -1012,6 +1043,9 @@ fn delete_now(account: &str) -> anyhow::Result<()> {
                 settled(account);
             }
         }
+        // Whether it's there can't be told yet, and asking it now might prompt: marked removed,
+        // it isn't moved back in, and the move takes it out once the older store can say.
+        None if unseen(account) => mark_removed(own, account),
         None => delete_in(own, account),
     });
     let left = noted(account, read_with(account, Access::Quiet));
@@ -2212,6 +2246,54 @@ mod tests {
         );
     }
 
+    /// A connection removed while the older store can't say what it holds is marked removed in
+    /// Trek's own: it isn't moved back in once that store can say, and the mark goes with the copy.
+    #[test]
+    fn a_removal_while_the_older_store_cant_list_isnt_moved_back_in() {
+        let a = "mcp-header:gone:authorization";
+        let unlisted = Fake {
+            cannot_list: true,
+            ..Fake::default()
+        }
+        .ours(a, &made_up("v"));
+        let own = Fake::default();
+        let moved = move_in_from(&unlisted, &own);
+        assert!(!moved.listed && !moved.holds(a));
+        assert!(moved.unseen(a) && !moved.unseen("openai"));
+        mark_removed(&own, a);
+        assert_eq!(read_in(&own, a, Access::Quiet), Lookup::Missing);
+        let old = Fake {
+            cannot_list: false,
+            ..unlisted
+        };
+        let moved = move_in_from(&old, &own);
+        assert!(moved.listed && !moved.unseen(a) && !moved.holds(a));
+        assert_eq!(read_in(&own, a, Access::Quiet), Lookup::Missing);
+        assert!(old.names().is_empty() && own.names().is_empty());
+    }
+
+    /// A move waits for a save of a connection's credential that's under way, then keeps the
+    /// newer value rather than save the older one over it.
+    #[test]
+    fn a_move_waits_for_a_save_under_way() {
+        let a = format!("mcp-header:during-{}:authorization", uuid::Uuid::new_v4());
+        // A save holds what this test holds below.
+        with_store(&a, |_| assert!(MOVING.try_write().is_err()));
+        plant_shared(&a, &made_up("older"));
+        let newer = made_up("newer");
+        // Halfway through a save: what was there is gone, the newer value not in yet.
+        let saving = MOVING.read().unwrap_or_else(PoisonError::into_inner);
+        let mover = std::thread::spawn(move_in);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let waited = !mover.is_finished();
+        write_in(&memory::Memory::OWN, &a, &newer).unwrap();
+        drop(saving);
+        mover.join().unwrap();
+        assert!(waited, "the move ran during the save");
+        assert_eq!(read(&a), Lookup::Found(newer));
+        assert!(!in_older_store(&a));
+    }
+
     /// Nothing there, or a store that can't say what it holds: nothing moves, Trek's own store is
     /// as it was, and nothing is looked for there until it can say.
     #[test]
@@ -2331,7 +2413,8 @@ mod tests {
     }
 
     /// Nothing new is saved where older builds kept a connection's credentials, whatever its
-    /// name: through the process's store a connection's token lands in Trek's own.
+    /// name: through the process's store a connection's token, a provider's key and a secret
+    /// named by reference land in Trek's own.
     #[test]
     fn nothing_new_goes_in_the_older_store() {
         for account in connection_names()
@@ -2370,6 +2453,27 @@ mod tests {
         assert_eq!(read(&account), Lookup::Found(v));
         delete(&account).unwrap();
         assert_eq!(read(&account), Lookup::Missing);
+        for account in [
+            format!("provider-{}", uuid::Uuid::new_v4().simple()),
+            format!("ref:NEW_{}", uuid::Uuid::new_v4().simple()),
+        ] {
+            let v = made_up("v");
+            write(&account, &v).unwrap();
+            assert!(
+                !memory::Memory::SHARED
+                    .accounts()
+                    .unwrap()
+                    .contains(&account),
+                "{account}"
+            );
+            assert_eq!(
+                memory::Memory::OWN.read(&account, Access::Quiet),
+                Read::Value(v.clone()),
+                "{account}"
+            );
+            assert_eq!(read(&account), Lookup::Found(v));
+            delete(&account).unwrap();
+        }
     }
 
     /// Through the process's store: a sign-in an older build kept apart reads as it was, and is
