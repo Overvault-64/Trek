@@ -523,14 +523,15 @@ final class PhoneHost: Backend {
             if refused != nil {
                 for c in calls { finishTool(tid, c.item, c.call, output: "Not run: the answer was stopped.", status: .failed) }
                 // An earlier stopped turn can be what had this one stopped: leave it out, and ask
-                // once more. There's none left the next time.
+                // once more. There's none left the next time. Work done in it stays.
                 if stopped, leaveOutDeclined(tid, round: round), let t = threads[tid] {
                     refused = nil
                     stopped = false
-                    appendItem(tid, .notice("This answer was stopped by the safety check too, so Trek is asking again without the earlier message it stopped."))
+                    appendItem(tid, .notice("This answer was stopped by the safety check too, so Trek is asking again without the earlier message it stopped. That message is out of the conversation from here on."))
                     conversation = self.conversation(t)
                     continue rounds
                 }
+                if stopped, let t = threads[tid], !Self.stoppedSinceAnswer(t).isEmpty { refused? += AnthropicStream.declinedAgain }
                 break rounds
             }
             guard !calls.isEmpty else { break rounds }
@@ -599,10 +600,10 @@ final class PhoneHost: Backend {
     static let maxRounds = 12
 
     /// Leaves the turns stopped before this one, and what this one's stopped `round` wrote, out of
-    /// what the model gets. False when no turn was stopped before.
+    /// what the model gets. False when there's none that got nowhere: work done stays.
     private func leaveOutDeclined(_ tid: String, round: String) -> Bool {
         guard let t = threads[tid] else { return false }
-        var gone = Self.stoppedSinceAnswer(t).flatMap { $0 }
+        var gone = Self.stoppedSinceAnswer(t).filter { turn in !turn.contains { Self.answered($0, t) } }.flatMap { $0 }
         guard !gone.isEmpty else { return false }
         gone += t.items.map(\.id).filter { t.rounds[$0] == round }
         edit(tid, push: false) { t in
@@ -612,8 +613,14 @@ final class PhoneHost: Backend {
         return true
     }
 
+    /// Whether `item` is part of a round the model finished: it kept its blocks, or its calls (a
+    /// stopped answer has neither).
+    private static func answered(_ item: String, _ t: PhoneThread) -> Bool {
+        t.calls[item] != nil || t.rounds[item].map { t.raw[$0] != nil } == true
+    }
+
     /// The turns stopped by the safety check with no answer since, each its items' ids up to the
-    /// notice saying so. One answered since didn't stop what came after it.
+    /// notice saying so. One answered since, if only a round, didn't stop what came after it.
     private static func stoppedSinceAnswer(_ t: PhoneThread) -> [[String]] {
         var turns: [[String]] = []
         var turn: [String] = []
@@ -621,6 +628,7 @@ final class PhoneHost: Backend {
         for item in t.items {
             if case .user = item.body { (turn, stopped) = ([], false) }
             turn.append(item.id)
+            if answered(item.id, t) { turns = [] }
             if t.declined.contains(item.id) {
                 turns.append(turn)
                 stopped = true

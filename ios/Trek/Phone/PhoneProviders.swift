@@ -452,6 +452,9 @@ nonisolated struct AnthropicStream {
     /// (`DECLINED_NOTE` in direct/failure.rs).
     static let declinedNote = "Your response above was stopped by a safety classifier \u{2014} this is not a tool or API error. The rest of it was withheld, and tool calls in it that had not finished did not run. Do not produce that content again, even reworded. Assume the stop was right. Tell the person that an automated safety check stopped the response and don't guess why it happened."
 
+    /// Added when the answer before was stopped too, after work that's kept (`DECLINED_AGAIN`).
+    static let declinedAgain = " It stopped the answer before this one too. The work done for that one is still in the conversation, so the next answer may be stopped as well. Another model can carry on from it."
+
     private static func tokens(_ usage: [String: Any]?) -> Int {
         guard let usage else { return 0 }
         return ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].reduce(0) { $0 + ((usage[$1] as? Int) ?? 0) }

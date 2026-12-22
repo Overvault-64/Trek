@@ -372,6 +372,51 @@ struct PhoneHostTests {
         #expect(try await Harness(root: h.root).snapshot().count == 1, "it reads back")
     }
 
+    /// The work done before a stop isn't thrown away for a second one: only a message that got
+    /// nowhere is left out.
+    @Test func workDoneBeforeAStopStaysWhenTheNextIsStoppedToo() async throws {
+        let stop: [PhoneEvent] = [.text("Well"), .declined("Stopped."), .done(raw: nil, input: 1, output: 1, refused: true)]
+        let fine: [PhoneEvent] = [.text("Sure."), .done(raw: #"[{"type":"text","text":"Sure."}]"#, input: 1, output: 1, refused: false)]
+        func call(_ id: String) -> [PhoneEvent] {
+            [.toolCall(PhoneToolCall(id: id, name: "web_fetch", arguments: #"{"url":"https://swift.org"}"#)),
+             .done(raw: #"[{"type":"tool_use","id":"\#(id)","name":"web_fetch","input":{"url":"https://swift.org"}}]"#, input: 1, output: 1, refused: false)]
+        }
+        let provider = ScriptedProvider([])
+        provider.rounds = [call("c1"), stop, stop, stop, fine, stop, call("c2"), stop, stop, fine]
+        let h = Harness(provider: provider)
+        h.host.toolRunner = { c, _ in ("found by \(c.id)", false) }
+        func outputs(_ n: Int) -> String { provider.asked[n].map { "\($0)" }.joined(separator: "\n") }
+        func told(_ words: String, _ tid: String) async throws -> Bool {
+            try await h.transcript(tid).contains { if case .notice(words) = $0.body { true } else { false } }
+        }
+        let again = "Stopped." + AnthropicStream.declinedAgain
+
+        let tid = try await h.start("one")
+        #expect(try await !told(again, tid))
+        try await say("two", to: tid, h)
+        #expect(provider.asked.count == 3, "not asked again")
+        #expect(try await told(again, tid), "it says the work is still there")
+        // The one after leaves out "two", which got nowhere, and still has the work.
+        try await say("three", to: tid, h)
+        #expect(provider.asked.count == 5)
+        #expect(outputs(3).contains("two") && !outputs(4).contains("two"))
+        #expect(outputs(4).contains("found by c1") && outputs(4).contains("one"))
+
+        // A round answered since the last stop: that one isn't why this one was stopped.
+        try await say("four", to: tid, h)
+        try await say("five", to: tid, h)
+        #expect(provider.asked.count == 8)
+        try await say("six", to: tid, h)
+        #expect(provider.asked.count == 9)
+        #expect(outputs(8).contains("four") && outputs(8).contains("found by c2"))
+
+        // Another model has the work, and isn't told of either stop.
+        h.host.send(.setPrefs(threadId: tid, agent: nil, model: "claude-sonnet-5-6", effort: nil, access: nil, plan: nil), id: "p")
+        try await say("seven", to: tid, h)
+        #expect(outputs(9).contains("found by c2") && outputs(9).contains("six"))
+        #expect(provider.asked[9].last.map { !$0.text.contains(AnthropicStream.declinedNote) } == true)
+    }
+
     /// Claude refuses its own thinking once anything before it changed, so the date can't.
     @Test func aLaterDayIsSaidInItsMessageNotInTheInstructions() throws {
         let day: Int64 = 86_400_000, start: Int64 = 1_760_000_000_000

@@ -1056,9 +1056,9 @@ async fn session(
     let mut used: Option<(u64, usize)> = None;
     // Where the model compacts, as last reported (`AgentEvent::CompactsAt`).
     let mut told_compacts_at: Option<Option<u64>> = None;
-    // Where the last message begins that a safety check stopped with no answer since: while it's
-    // in the conversation, later requests may be stopped for it too.
-    let mut declined_at: Option<usize> = None;
+    // The messages a safety check stopped with no answer since, and what was done for each, as
+    // places in `history`: while they're in it, later requests may be stopped for them too.
+    let mut declined: Vec<std::ops::Range<usize>> = Vec::new();
     // The model that was asked then: another one isn't told of it, so it can answer.
     let mut declined_model = String::new();
     let mut trail = Trail::default();
@@ -1097,9 +1097,11 @@ async fn session(
                     }
                     // Where this message starts in `history`: a request refused outright takes it
                     // back out, so the next message doesn't carry one that can never be sent.
-                    if declined_at.is_some() && declined_model != model {
-                        forget_declined(&mut history, declined_at.unwrap_or(0));
-                        declined_at = None;
+                    if !declined.is_empty() && declined_model != model {
+                        // The last one first: the places of those before it stay as they are.
+                        for turn in declined.drain(..).rev() {
+                            forget_declined(&mut history, turn.start);
+                        }
                         used = None;
                     }
                     let mut turn_start = history.len();
@@ -1354,7 +1356,7 @@ async fn session(
                                 .then(|| history.pop())
                                 .flatten();
                             history.clear();
-                            declined_at = None;
+                            declined.clear();
                             // No thinking from before is left to drop.
                             thread.drop_unbound = false;
                             if !compacting {
@@ -1369,6 +1371,7 @@ async fn session(
                             }
                             used = None;
                             force_fresh = false;
+                            notes_bare = false;
                             if compacting {
                                 events
                                     .send(AgentEvent::Context {
@@ -1628,7 +1631,7 @@ async fn session(
                                 ladder = EmptyLadder::default();
                                 lowered = None;
                                 empty_nudge = None;
-                                declined_at = None;
+                                declined.clear();
                                 if !resp.text.trim().is_empty() {
                                     trail.said = resp.text.clone();
                                 }
@@ -2083,27 +2086,31 @@ async fn session(
                                     if failed.kind == FailureKind::Declined {
                                         // The message before this one was stopped too, and may be
                                         // why this one was: it comes out, and this one is sent
-                                        // once more without it.
-                                        if let Some(at) = declined_at.filter(|at| *at < turn_start)
-                                        {
-                                            history.drain(at..turn_start);
-                                            empty_nudge =
-                                                empty_nudge.map(|n| n - (turn_start - at));
-                                            turn_start = at;
-                                            declined_at = None;
+                                        // once more without it. Work done for it stays.
+                                        let worked = declined
+                                            .last()
+                                            .is_some_and(|t| answered(&history[t.clone()]));
+                                        if let Some(turn) = declined.pop_if(|_| !worked) {
+                                            turn_start -= turn.len();
+                                            empty_nudge = empty_nudge.map(|n| n - turn.len());
+                                            history.drain(turn);
                                             used = None;
                                             events
                                                 .send(AgentEvent::Notice(
-                                                    "Claude's safety check stopped this answer too, so it's asked again without the message it stopped before.".to_string(),
+                                                    "Claude's safety check stopped this answer too, so it's asked again without the message it stopped before. That message is out of the conversation from here on.".to_string(),
                                                 ))
                                                 .await?;
                                             turn_count -= 1;
                                             continue;
                                         }
                                         note_declined(&mut history, &partial);
-                                        declined_at = Some(turn_start);
+                                        declined.push(turn_start..history.len());
                                         declined_model.clone_from(&model);
-                                        turn_error.get_or_insert_with(|| failed.message.clone());
+                                        turn_error.get_or_insert_with(|| {
+                                            let more =
+                                                if worked { failure::DECLINED_AGAIN } else { "" };
+                                            format!("{}{more}", failed.message)
+                                        });
                                         break;
                                     }
                                 }
@@ -2564,6 +2571,13 @@ fn note_declined(history: &mut Vec<Value>, partial: &str) {
         }
         None => history.push(json!({ "role": "user", "content": [note] })),
     }
+}
+
+/// Whether the model answered in `turn`: a whole answer is blocks (the calls it made, whose
+/// results follow it), where one that was stopped is words alone.
+fn answered(turn: &[Value]) -> bool {
+    turn.iter()
+        .any(|m| m["role"] == "assistant" && m["content"].is_array())
 }
 
 /// Takes back what `note_declined` left in `history` for the message at `from`: the question stays,
@@ -5467,14 +5481,18 @@ fn paid_unanswered(category: &Value) -> bool {
 }
 
 /// Whether the API has another model answer what `model` was stopped from under `category`: it has
-/// none for Haiku, and never for the other categories ("Fallback models").
+/// none for Haiku, for Sonnet 5.5 only under two of them, and never for the other categories
+/// ("Fallback models").
 fn another_may_answer(model: &str, category: &Value) -> bool {
-    let haiku = trek_core::catalog::claude_version(model).is_some_and(|(f, _)| f == "haiku");
-    !haiku
-        && matches!(
-            category.as_str(),
-            Some("cyber" | "cryptanalysis" | "bio" | "frontier_llm")
-        )
+    let version = trek_core::catalog::claude_version(model);
+    match (version, category.as_str()) {
+        (Some((family, _)), _) if family == "haiku" => false,
+        (_, Some("cyber" | "frontier_llm")) => true,
+        (version, Some("cryptanalysis" | "bio")) => {
+            !version.is_some_and(|(family, v)| family == "sonnet" && v < (5, 6))
+        }
+        _ => false,
+    }
 }
 
 /// Of a request's `attempts` (`usage.iterations`), those stopped and paid for: the model, what it
@@ -9622,7 +9640,7 @@ mod tests {
         let (notes, error) = s.notes_until_complete().await;
         assert_eq!(error, None);
         assert!(
-            notes.iter().any(|n| n.contains("without the message")),
+            notes.iter().any(|n| n.contains("out of the conversation")),
             "{notes:?}"
         );
         // With nothing of the answer to keep, the note ends the message it answered.
@@ -9638,6 +9656,77 @@ mod tests {
         s.prompt("three").await;
         assert!(s.turn_complete().await.is_some());
         assert_eq!(s.bodies.lock().unwrap().len(), 5);
+        s.finish().await;
+    }
+
+    /// The work done before a stop isn't thrown away for a second one: only a message that got
+    /// nowhere comes out.
+    #[tokio::test]
+    async fn work_done_before_a_stop_stays_when_the_next_is_stopped_too() {
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                (200, ANTHROPIC_TOOL_USE.into()),
+                refusal("", Value::Null),
+                refusal("", Value::Null),
+                refusal("", Value::Null),
+                (200, ANTHROPIC_TEXT.into()),
+            ],
+        )
+        .await;
+        std::fs::write(s.cwd.join("notes.txt"), "hello from notes").unwrap();
+        s.prompt("read it").await;
+        s.tool_finished().await;
+        let first = s.turn_complete().await.unwrap();
+        assert!(!first.contains(failure::DECLINED_AGAIN), "{first}");
+        s.prompt("go on").await;
+        let second = s.turn_complete().await.unwrap();
+        assert!(second.ends_with(failure::DECLINED_AGAIN), "{second}");
+        assert_eq!(s.bodies.lock().unwrap().len(), 3, "not asked again");
+        // The one after leaves out "go on", which got nowhere, and still has the work.
+        s.prompt("carry on").await;
+        assert_eq!(s.turn_complete().await, None);
+        let sent = |n: usize| without_breakpoints(&s.body(n)["messages"]);
+        let (before, after) = (sent(3), sent(4));
+        assert!(before.to_string().contains("go on"));
+        assert!(!after.to_string().contains("go on"), "{after:#}");
+        assert!(after.to_string().contains("hello from notes"), "{after:#}");
+        let start = |v: &Value| v.as_array().unwrap()[..3].to_vec();
+        assert_eq!(start(&after), start(&before), "nothing before it changed");
+        s.finish().await;
+    }
+
+    /// Two stops in a row, then another model: it's told of neither, and has the work.
+    #[tokio::test]
+    async fn another_model_carries_on_from_the_work_after_two_stops() {
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                (200, ANTHROPIC_TOOL_USE.into()),
+                refusal("So far, ", Value::Null),
+                refusal("", Value::Null),
+                (200, ANTHROPIC_TEXT.into()),
+            ],
+        )
+        .await;
+        std::fs::write(s.cwd.join("notes.txt"), "hello from notes").unwrap();
+        s.prompt("read it").await;
+        s.tool_finished().await;
+        assert!(s.turn_complete().await.is_some());
+        s.prompt("go on").await;
+        assert!(s.turn_complete().await.is_some());
+        s.send(Command::SetModel {
+            model: "claude-opus-5-5".into(),
+            effort: Effort::Medium,
+        })
+        .await;
+        s.prompt("try again").await;
+        assert_eq!(s.turn_complete().await, None);
+        let sent = s.body(3)["messages"].to_string();
+        assert!(!sent.contains("safety classifier") && !sent.contains("So far, "));
+        assert!(sent.contains("hello from notes") && sent.contains("go on"));
         s.finish().await;
     }
 
@@ -9731,6 +9820,9 @@ mod tests {
     fn only_some_stopped_answers_have_another_model_to_go_to() {
         let may = |model, category| another_may_answer(model, &json!(category));
         assert!(may("claude-opus-5-6", "cyber") && may("claude-sonnet-5-6", "bio"));
+        assert!(may("claude-sonnet-5-6", "cryptanalysis") && may("claude-sonnet-5-5", "cyber"));
+        assert!(may("claude-sonnet-5-5", "frontier_llm") && may("claude-opus-5-5", "bio"));
+        assert!(!may("claude-sonnet-5-5", "bio") && !may("claude-sonnet-5-5", "cryptanalysis"));
         assert!(!may("claude-haiku-5-5", "cyber"));
         assert!(!may("claude-opus-5-6", "reasoning_extraction"));
         assert!(!another_may_answer("claude-opus-5-6", &Value::Null));

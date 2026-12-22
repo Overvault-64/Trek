@@ -102,6 +102,9 @@ pub fn declined(details: &serde_json::Value) -> RequestFailure {
 /// for it (Prompting Claude Opus 5.6, "Tell the model about a refusal").
 pub const DECLINED_NOTE: &str = "Your response above was stopped by a safety classifier \u{2014} this is not a tool or API error. The rest of it was withheld, and tool calls in it that had not finished did not run. Do not produce that content again, even reworded. Assume the stop was right. Tell the person that an automated safety check stopped the response and don't guess why it happened.";
 
+/// Added to `declined`'s words when the answer before was stopped too, after work that's kept.
+pub const DECLINED_AGAIN: &str = " It stopped the answer before this one too. The work done for that one is still in the conversation, so the next answer may be stopped as well. Another model can carry on from it.";
+
 /// How many times a request is sent before giving up on it.
 pub const MAX_ATTEMPTS: u32 = 8;
 /// The longest a provider's own `Retry-After` is waited out for. Past this it's a usage limit: Trek
