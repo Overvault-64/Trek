@@ -68,7 +68,7 @@ fn the_card_opens_once_the_pointer_rests_and_closes_after_it_leaves() {
         wait(&trek, cx, 5_000);
         assert_eq!(card_of(&trek, cx), Some(id));
 
-        hover(&trek, cx, "send");
+        hover(&trek, cx, "section-projects");
         wait(&trek, cx, 600);
         assert_eq!(card_of(&trek, cx), None);
         assert!(!trek.visible(cx, "workers-card"));
@@ -107,7 +107,7 @@ fn an_entry_goes_to_its_sub_agent() {
         );
 
         // One Trek runs has a thread of its own.
-        hover(&trek, cx, "send");
+        hover(&trek, cx, "section-projects");
         hover(&trek, cx, row);
         wait(&trek, cx, 600);
         trek.click(cx, ("workers-card-entry", 1usize));
@@ -161,12 +161,12 @@ fn the_keys_reach_it_move_in_it_and_come_back() {
 fn it_stays_in_the_window_beside_a_row_near_the_bottom() {
     run(async |cx| {
         let trek = open(cx);
-        // At work, each is a row on show, the first made the lowest.
-        let first = thread_with(&trek, cx, "busy");
+        // At work, each is a row on show, the newest the lowest.
         for _ in 0..11 {
             thread_with(&trek, cx, "one");
         }
-        let row = row(&trek, cx, &first);
+        let id = thread_with(&trek, cx, "busy");
+        let row = row(&trek, cx, &id);
         let at = trek.bounds(cx, row.clone()).expect("the row");
         hover(&trek, cx, row);
         wait(&trek, cx, 600);
