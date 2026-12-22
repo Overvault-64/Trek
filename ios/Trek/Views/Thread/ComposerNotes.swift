@@ -58,8 +58,7 @@ struct CutShortBar: View {
             }
         }
         .padding(12)
-        .background(Trek.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(tint.opacity(0.35), lineWidth: 0.75))
+        .glassPanel(rim: cut.state == .resuming ? nil : tint.opacity(0.4))
     }
 
     private func action(_ title: String, strong: Bool, action: @escaping () -> Void) -> some View {
@@ -122,8 +121,7 @@ struct LimitBar: View {
             }
         }
         .padding(12)
-        .background(Trek.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Trek.foreground.opacity(0.2), lineWidth: 0.75))
+        .glassPanel()
         .accessibilityElement(children: .contain)
     }
 
@@ -261,8 +259,7 @@ struct OfflineBar: View {
             }
         }
         .padding(12)
-        .background(Trek.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Trek.foreground.opacity(0.2), lineWidth: 0.75))
+        .glassPanel()
         .accessibilityElement(children: .contain)
     }
 
@@ -298,11 +295,13 @@ struct FolderSharedLine: View {
             Text("Another thread is also editing this folder")
                 .lineLimit(1)
                 .truncationMode(.tail)
-            Spacer(minLength: 0)
         }
         .font(.ui(.caption))
         .foregroundStyle(Trek.muted)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .glassPill(pressed: false)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }

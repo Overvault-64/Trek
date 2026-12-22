@@ -48,6 +48,16 @@ nonisolated struct Block: Identifiable, Equatable {
 
     static func == (a: Block, b: Block) -> Bool { a.id == b.id && a.version == b.version && a.count == b.count }
 
+    /// A group's first call: the group's own, wherever the group is.
+    var firstCall: String? {
+        guard case .group(let items) = kind else { return nil }
+        for case .tool(let call) in items.lazy.map(\.body) where !call.callId.isEmpty { return call.callId }
+        return nil
+    }
+
+    /// What a group is remembered open or closed by: its id can come to stand for another group.
+    var openKey: String { firstCall ?? id }
+
     var isGroup: Bool { if case .group = kind { true } else { false } }
     var isTurnEnd: Bool { if case .turnEnd = kind { true } else { false } }
     var isUser: Bool { if case .user = kind { true } else { false } }
@@ -184,6 +194,17 @@ nonisolated struct Block: Identifiable, Equatable {
     }
 }
 
+/// The row a reader who isn't at the latest has at the top of the screen.
+struct ReaderPlace: Equatable {
+    var row: String
+    /// What it says (`TranscriptRow.says`): ids can come to stand for other rows.
+    var says: String
+    /// Its top's distance from where the bars end.
+    var y: CGFloat
+    /// How wide the list is.
+    var width: CGFloat
+}
+
 /// One thread as the phone has it: its row, its transcript (items, and the blocks drawn from
 /// them), and its paging state. Each thread has its own, so an update to one redraws only the
 /// views that show it, and a row update doesn't touch the transcript.
@@ -213,9 +234,33 @@ final class ThreadStore {
     /// for would hold (the transcript rewritten, the list trimmed): a page that arrives after
     /// that is dropped (`prepend`).
     @ObservationIgnored private(set) var paging = 0
-    /// Bumped when the transcript is replaced whole (the host rewrote it): the view draws it
-    /// afresh, at the latest, rather than keep places that no longer fit it.
+    /// Bumped when the transcript is replaced and its ids may stand for other items than before
+    /// (the host rewrote it, or took rows out): the list tells its rows by what they say then.
     private(set) var generation = 0
+    /// Where the reader is, while they're away from the latest (nil: at the latest). The list says.
+    @ObservationIgnored var place: ReaderPlace? {
+        didSet { if place == nil, gap != nil { closeGap() } }
+    }
+    /// The list showing it, while there is one: what's loaded, and `place`, are kept for it.
+    @ObservationIgnored weak var list: AnyObject?
+    /// The transcript's last page, when it begins after everything here and someone is reading
+    /// further up: what they read stays, until the pages between the two are in (`bridge`).
+    @ObservationIgnored private(set) var gap: Gap?
+    /// Asks for the page before `gap`'s first item.
+    @ObservationIgnored var onGap: (() -> Void)?
+
+    struct Gap {
+        var items: [TItem]
+        var seq: Int64
+        var more: Bool
+        /// Which one it is: a page asked for another is dropped.
+        let number: Int
+        /// What came since. It goes in after the pages, each where the computer orders it.
+        var live: [TItem] = []
+        /// The item to ask for the page before.
+        var before: String? { items.first { !$0.isPendingRequest }?.id }
+    }
+    @ObservationIgnored private var gaps = 0
     /// The working line is out under the transcript: its turn runs, or has only just ended. A Mac
     /// says a turn is over and sends its last rows a moment apart: the line stays for those, so the
     /// two land together (`turnEndHold` at most: there may be none).
@@ -305,12 +350,24 @@ final class ThreadStore {
     /// A page sent whole (`reset`) doesn't say why: the Mac sends one after a rewind, and also
     /// whenever it can't serve what's newer (this phone fell behind on events, a reconnect, a
     /// restart). The page itself tells the two apart (`Fit`): one that lines up with what's here
-    /// continues it, and the earlier pages stay, with the reader's place; only a transcript that
-    /// was rewritten replaces everything and is drawn afresh.
+    /// continues it, and the earlier pages stay, with the reader's place. One that begins further
+    /// on than what's here replaces it, unless someone is reading: then the pages between the two
+    /// are fetched first (`gap`).
     func applyReply(reset: Bool, seq: Int64, items new: [TItem], more: Bool) {
         Self.parseAhead(new)
         flushQueued()
         if failure != nil { failure = nil }
+        // A page still waiting for what comes before it is out of date: this one is the whole of
+        // it again, or everything since what's here (`seq` never went past that).
+        gap = nil
+        if reset, loaded, more, place != nil, onGap != nil, !items.isEmpty, case .rewritten = Self.fit(new, onto: items) {
+            gaps += 1
+            gap = Gap(items: new, seq: seq, more: more, number: gaps)
+            refreshPending()
+            onArrived?()
+            onGap?()
+            return
+        }
         if !reset {
             upsert(new)
         } else {
@@ -323,6 +380,11 @@ final class ThreadStore {
                 replaceAll(kept + new, more: self.more)
             case .covers:
                 replaceAll(new, more: more)
+            case .meets(let kept):
+                replaceAll(Self.closingMissed(kept, open: new) + new, more: kept.isEmpty ? more : self.more)
+                paging += 1
+                if loadingEarlier { loadingEarlier = false }
+                generation += 1
             case .rewritten:
                 replaceAll(new, more: more)
                 // A page of earlier items asked for before this isn't this transcript's.
@@ -337,6 +399,51 @@ final class ThreadStore {
         onArrived?()
     }
 
+    /// The page before `gap`'s first item is in: true when another one is wanted before the two
+    /// meet. `number`: the gap it was asked for.
+    func bridge(_ page: [TItem], more: Bool, number: Int) -> Bool {
+        guard var g = gap, g.number == number else { return false }
+        Self.parseAhead(page)
+        let have = Set(g.items.map(\.id))
+        g.items = page.filter { !have.contains($0.id) } + g.items
+        g.more = more
+        gap = g
+        if more, !page.isEmpty, g.items.count < Self.bridgeAtMost, case .rewritten = Self.fit(g.items, onto: items) { return true }
+        closeGap()
+        return false
+    }
+
+    /// How much is fetched to meet what's being read: past it the transcript is replaced.
+    nonisolated static let bridgeAtMost = 12_000
+
+    /// What's in `gap` goes in, however far back it reaches.
+    func closeGap() {
+        guard gap != nil else { return }
+        // What came since follows it.
+        flushQueued()
+        guard let g = gap else { return }
+        gap = nil
+        // Not among what's shown so far: a reply like any other now.
+        let read = place
+        let ask = onGap
+        onGap = nil
+        applyReply(reset: true, seq: g.seq, items: g.items, more: g.more)
+        upsert(g.live)
+        seq = g.live.reduce(seq) { max($0, $1.seq) }
+        onGap = ask
+        if place != read { place = read }
+    }
+
+    /// The connection went before the pages were in: what's here, and how far it goes, stands, and
+    /// the next connection asks from there.
+    func dropGap(number: Int) {
+        guard gap?.number == number else { return }
+        // What came since follows the pages that didn't: it goes with them, and is asked for again.
+        flushQueued()
+        gap = nil
+        refreshPending()
+    }
+
     /// `kept` with each request still waiting there but not open in `open` (a page sent whole,
     /// which carries every open request) closed.
     nonisolated static func closingMissed(_ kept: [TItem], open: [TItem]) -> [TItem] {
@@ -346,6 +453,10 @@ final class ThreadStore {
 
     /// How a page sent whole sits on what's here.
     nonisolated enum Fit: Equatable {
+        /// The two have an item in common, but not all of what follows it, or not under the same
+        /// ids: a rewind, or rows the host took out (the empty thoughts of a model that hides its
+        /// reasoning, as its turn ends). What was before the page stays, under the ids it has now.
+        case meets(kept: [TItem])
         /// It carries on from the item at this index here: the items before it stay.
         case continues(keep: Int)
         /// It starts before everything here and holds all of it: it replaces what's here, in place.
@@ -364,6 +475,69 @@ final class ThreadStore {
     /// And the page must reach at least as far as what's here: the Mac's transcript shorter than
     /// this one was rewound.
     nonisolated static func fit(_ page: [TItem], onto here: [TItem]) -> Fit {
+        let inPlace = fitInPlace(page, onto: here)
+        guard inPlace == .rewritten else { return inPlace }
+        return meeting(page, here) ?? .rewritten
+    }
+
+    /// `meets`, found by what the items say, whatever their ids; nil when the two
+    /// have nothing in common that's sure to be the same.
+    nonisolated private static func meeting(_ page: [TItem], _ here: [TItem]) -> Fit? {
+        /// What only one item of a transcript says: a call's id, a message or a turn's end with its time.
+        func mark(_ item: TItem) -> String? {
+            switch item.body {
+            case .tool(let c): c.callId.isEmpty ? nil : "t\(c.callId)"
+            case .user(let text, _, _): item.at.map { "u\($0) \(text)" }
+            case .turnEnd: item.at.map { "e\($0)" }
+            default: nil
+            }
+        }
+        func blank(_ item: TItem) -> Bool {
+            if case .reasoning(let text) = item.body { text.allSatisfy(\.isWhitespace) } else { false }
+        }
+        func counts(_ item: TItem) -> Bool {
+            if item.isPendingRequest || blank(item) { return false }
+            if case .changes = item.body { return false }
+            return true
+        }
+        let mine = here.indices.filter { counts(here[$0]) }
+        let theirs = page.indices.filter { counts(page[$0]) }
+        var places: [String: Int] = [:]
+        for (k, i) in mine.enumerated() { if let m = mark(here[i]) { places[m] = k } }
+        guard let k = theirs.firstIndex(where: { mark(page[$0]).map { places[$0] != nil } ?? false }),
+              let m = mark(page[theirs[k]]), let j = places[m] else { return nil }
+        // The page goes back further than what's here: all of it is in the page, under other ids.
+        guard j >= k else { return .meets(kept: []) }
+        // What the page has before that item is what's here before it.
+        for back in 0..<k {
+            var a = here[mine[j - 1 - back]]
+            let b = page[theirs[k - 1 - back]]
+            a.id = b.id
+            guard same(a, b) else { return nil }
+        }
+        var kept = Array(here[..<mine[j - k]])
+        if here[mine[j - k]].id == page[theirs[0]].id { return .meets(kept: kept) }
+        guard let first = page.first(where: { $0.id.hasPrefix("i") }), var n = Int(first.id.dropFirst()) else { return nil }
+        // Rows went from before the page as well: the ones left count back from its first.
+        kept.removeAll(where: blank)
+        var settled = false
+        for i in kept.indices.reversed() {
+            let id = kept[i].id
+            guard let head = id.first, head == "i" || head == "c", let was = Int(id.dropFirst()) else { continue }
+            if head == "i" { n -= 1 }
+            // A turn's changed files are numbered as its end, the item before them.
+            let now = head == "i" ? n : n - 1
+            guard now >= 0, now <= was else { return nil }
+            // Nothing is taken out of a turn that's over: from its end back the ids are as they were.
+            if case .turnEnd = kept[i].body { settled = true }
+            if settled, now != was { return nil }
+            kept[i].id = "\(head)\(now)"
+        }
+        return .meets(kept: kept)
+    }
+
+    /// How it sits by the items' ids.
+    nonisolated private static func fitInPlace(_ page: [TItem], onto here: [TItem]) -> Fit {
         func stands(_ item: TItem) -> Bool {
             switch item.body {
             case .approval, .question, .plan, .changes: false
@@ -430,6 +604,14 @@ final class ThreadStore {
         guard !queued.isEmpty else { return }
         let batch = queued
         queued = []
+        if gap != nil {
+            // They're of the transcript as it is now, not of what's here.
+            gap?.live += batch
+            refreshPending()
+            if hold != nil { endHold() }
+            onArrived?()
+            return
+        }
         upsert(batch)
         seq = batch.reduce(seq) { max($0, $1.seq) }
         if hold != nil { endHold() }
@@ -464,8 +646,10 @@ final class ThreadStore {
 
     /// Keeps the last `count` items (and requests still pending): a thread left after scrolling
     /// far back opens again as fast as the first time. The rest come back a page at a time.
+    /// Not under a list that's still there (another screen is over it), nor before the one that
+    /// takes over from it is.
     func trim(to count: Int) {
-        guard items.count > count else { return }
+        guard list == nil, place == nil, items.count > count else { return }
         let cut = items.count - count
         replaceAll(items.prefix(cut).filter(\.isPendingRequest) + items.suffix(count), more: true)
         // A page on its way was for before the old earliest item: it would leave a hole now.
@@ -571,7 +755,12 @@ final class ThreadStore {
     }
 
     private func refreshPending() {
-        let list = items.filter(\.isPendingRequest)
+        // A request that waits is asked at once, whatever else is still on its way.
+        var list = (gap?.items ?? items).filter(\.isPendingRequest)
+        for item in gap?.live ?? [] {
+            list.removeAll { $0.id == item.id }
+            if item.isPendingRequest { list.append(item) }
+        }
         if list != pending { pending = list }
     }
 

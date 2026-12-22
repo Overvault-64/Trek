@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Without it an iPhone with a 120 Hz screen holds the app's own animations to 60. -->
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<!-- The Mac serves wss:// with a self-signed certificate the app pins (TrekClient's
 	     PinningDelegate checks SHA-256 of its DER against the paired fingerprint).
 	     NSAllowsLocalNetworking: LAN IP addresses, `.local` and bare host names. Not tailnet IP

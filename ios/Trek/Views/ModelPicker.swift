@@ -144,6 +144,9 @@ struct ModelPickerSheet: View {
                 effortSection
             }
         }
+        // Its glass at the edge, the theme's ground under the list: a request's orange button
+        // behind the sheet shone through as the loudest thing on it.
+        .background(Trek.background.opacity(0.82).ignoresSafeArea())
         .presentationDetents([.height(fitHeight), .large])
         .presentationDragIndicator(.visible)
         .sensoryFeedback(.selection, trigger: modelID)

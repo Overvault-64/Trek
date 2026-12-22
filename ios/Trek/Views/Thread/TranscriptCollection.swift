@@ -59,8 +59,12 @@ final class TranscriptScroller {
 
 struct TranscriptCollection: UIViewControllerRepresentable {
     var rows: [TranscriptRow]
-    /// Bumped when the transcript was replaced whole: drawn afresh, at the latest.
+    /// Bumped when the transcript was replaced and the rows' ids may stand for others: told apart
+    /// by what they say then (`TranscriptRow.says`).
     var generation: Int
+    /// Keeps the reader's place, for the list that takes over from this one (an iPad window made
+    /// narrow or wide), and what's loaded around it.
+    var store: ThreadStore
     var environment: TranscriptEnvironment
     var scroller: TranscriptScroller
     var loadEarlier: () -> Void
@@ -73,8 +77,13 @@ struct TranscriptCollection: UIViewControllerRepresentable {
         TranscriptController()
     }
 
+    static func dismantleUIViewController(_ c: TranscriptController, coordinator: ()) { c.gone() }
+
     func updateUIViewController(_ c: TranscriptController, context: Context) {
         scroller.controller = c
+        c.show(store)
+        c.listGone = { [model = environment.model] in model.listGone($0) }
+        c.foot = context.environment.footList
         c.loadEarlier = loadEarlier
         c.edgesChanged = edges
         c.setEnvironment(environment)
@@ -90,6 +99,10 @@ struct TranscriptCollection: UIViewControllerRepresentable {
 final class TranscriptController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
     var loadEarlier: () -> Void = {}
     var edgesChanged: (TranscriptEdges) -> Void = { _ in }
+    /// The bar the rows scroll under, told which list they're in.
+    var foot: FootList? {
+        didSet { if foot !== oldValue, isViewLoaded { foot?.scroll = collectionView } }
+    }
 
     private(set) var rows: [TranscriptRow] = []
     /// Each row's height as laid out (measured, or a guess until it is), by position.
@@ -105,8 +118,13 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
 
     private var collectionView: TranscriptCollectionView!
     private var layout: TranscriptLayout!
-    /// At the latest: what's added or grows keeps the bottom at the latest.
-    private var pinned = true
+    /// At the latest: what's added or grows keeps the bottom at the latest. Anywhere else, the
+    /// row at the top of the screen stays where it is, whatever comes in.
+    var pinned = true {
+        didSet { if pinned != oldValue { notePlace() } }
+    }
+    private weak var store: ThreadStore?
+    var listGone: (ThreadStore) -> Void = { _ in }
     /// The reader has scrolled since the thread opened (before that it settles at the bottom).
     private var userScrolled = false
     private var edges = TranscriptEdges()
@@ -132,7 +150,11 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
         cv.isPrefetchingEnabled = false
         cv.didLayout = { [weak self] in self?.afterLayout() }
         cv.insetsChanged = { [weak self] in self?.afterInsetsChange() }
+        cv.willResize = { [weak self] in self?.beforeResize() }
+        cv.willScroll = { [weak self] in self?.goesElsewhere() }
         view.addSubview(cv)
+        foot?.scroll = cv
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         if ScrollProbe.on { CADisplayLink(target: self, selector: #selector(probeTick)).add(to: .main, forMode: .common) }
         #if DEBUG
         if ScrollProbe.autoScroll > 0 {
@@ -148,10 +170,112 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
         guard collectionView.contentInset != insets else { return }
         // Scrolled up, the row at the top stays put as the bars or the keyboard change.
         let anchor = pinned ? nil : captureAnchor()
+        ours += 1
+        defer { ours -= 1 }
+        // A panel over the composer (or another line in it) moves the conversation up with it: the
+        // new height comes in one step, so the list goes there on the panel's spring. What comes
+        // a little at a time, as a keyboard pulled down does, is followed as it is. Back down it
+        // waits until the panel's words are gone, also where it goes in one step (Reduce Motion);
+        // a keyboard going down has no words, and isn't waited for.
+        let grows = bottom - collectionView.contentInset.bottom
+        if pinned, !moving, abs(grows) >= 12, collectionView.contentInset.top == top, view.window != nil, measuredWidth > 0 {
+            let wait = grows < 0 && CACurrentMediaTime() - keyboardMoved > 0.1 ? GlassLook.leave : 0
+            if !still || wait > 0 {
+                let latest = max(-top, collectionView.contentSize.height + bottom - collectionView.bounds.height)
+                startGlide(latest - collectionView.contentOffset.y, on: still ? nil : Self.panel, after: wait)
+            } else {
+                stopGlide()
+            }
+        }
         collectionView.contentInset = insets
         collectionView.verticalScrollIndicatorInsets = insets
         settle(anchor)
     }
+
+    // MARK: Glide
+
+    /// On its way to the latest: how far it still has to go, and how fast it's going (points, and
+    /// points a second). The offset itself is moved, a frame at a time: with a view animation the
+    /// list is at its end at once as far as it knows, and drops the rows still leaving at the top.
+    private var glide: Glide?
+    private var toGo: CGFloat = 0
+    /// Dragged while it was on its way there: where the drag took it from. Until the reader has
+    /// really moved up from here they're still at the latest, and let go, it goes the rest.
+    private var caught: CGFloat?
+    /// When the keyboard last set off.
+    private var keyboardMoved: CFTimeInterval = 0
+
+    private struct Glide {
+        var link: CADisplayLink
+        /// None: in one step, once it has waited.
+        var spring: Spring?
+        var wait: Double
+        var from: CGFloat
+        var speed: CGFloat
+        /// Its first frame, as SwiftUI counts too: a slow frame before it takes nothing off the wait.
+        var start: CFTimeInterval?
+
+        /// How far there is to go `t` seconds in, and how fast that changes. While it waits it only
+        /// loses the speed it had.
+        func at(_ t: Double) -> (toGo: CGFloat, speed: CGFloat) {
+            if t < wait { return (from + speed * t * (1 - t / (2 * wait)), speed * (1 - t / wait)) }
+            guard let spring else { return (0, 0) }
+            let rest = wait > 0 ? from + speed * wait / 2 : from
+            let push = wait > 0 ? 0 : speed
+            return (rest + spring.value(target: -rest, initialVelocity: push, time: t - wait),
+                    spring.velocity(target: -rest, initialVelocity: push, time: t - wait))
+        }
+    }
+
+    /// With the panel over the composer; and back to the latest, a longer way, without the bounce.
+    private static let panel = Spring(duration: GlassLook.spring, bounce: GlassLook.bounce)
+    private static let jump = Spring(duration: 0.45)
+
+    private func startGlide(_ distance: CGFloat, on spring: Spring?, after wait: Double = 0) {
+        // Caught half way, it turns from where it is at the speed it has.
+        let speed = glide.map { g in g.at(max(0, CACurrentMediaTime() - (g.start ?? .infinity))).speed } ?? 0
+        stopGlide()
+        guard abs(distance) > 0.5 else { return }
+        let link = CADisplayLink(target: self, selector: #selector(glideTick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        glide = Glide(link: link, spring: spring, wait: wait, from: distance, speed: speed)
+        toGo = distance
+    }
+
+    private func stopGlide() {
+        glide?.link.invalidate()
+        glide = nil
+        toGo = 0
+    }
+
+    @objc private func glideTick() {
+        guard var g = glide else { return }
+        // A finger takes it from where it is.
+        guard pinned, !collectionView.isDragging, view.window != nil else { return stopGlide() }
+        if g.start == nil {
+            g.start = g.link.targetTimestamp
+            glide = g
+        }
+        let t = g.link.targetTimestamp - (g.start ?? 0)
+        toGo = g.at(t).toGo
+        if t >= g.wait + 2 * (g.spring?.duration ?? 0), abs(toGo) < 0.5 { stopGlide() }
+        scrollToBottom()
+    }
+
+    private func letGo() {
+        guard caught != nil else { return }
+        caught = nil
+        toGo = 0
+        guard pinned else { return }
+        if !still { startGlide(max(minOffset, maxOffset) - collectionView.contentOffset.y, on: Self.panel) }
+        scrollToBottom()
+    }
+
+    @objc private func keyboardMoves() { keyboardMoved = CACurrentMediaTime() }
+
+    /// Reduce Motion, or Trek's own calm setting.
+    private var still: Bool { (environment?.calm ?? false) || UIAccessibility.isReduceMotionEnabled }
 
     func setEnvironment(_ env: TranscriptEnvironment) {
         let resize = environment.map { $0.sizing != env.sizing } ?? false
@@ -159,6 +283,8 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
         guard resize, isViewLoaded else { return }
         // Every row's height changes with the text size: measure again, keeping the reader's row.
         let anchor = pinned ? nil : captureAnchor()
+        ours += 1
+        defer { ours -= 1 }
         measured.removeAll()
         estimates.removeAll()
         heights = rows.map { estimate($0) }
@@ -182,39 +308,61 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
             return
         }
         updating = true
+        ours += 1
         apply(rows: new, generation: g, animated: animated)
+        ours -= 1
         updating = false
+        notePlace()
         if let next = pendingRows.take() {
             update(rows: next.rows, generation: next.generation, animated: next.animated)
         }
     }
 
     private func apply(rows new: [TranscriptRow], generation g: Int, animated: Bool) {
-        if g != generation {
-            // A new thread, or one the host rewrote: drawn afresh at the latest.
-            let first = generation == nil
+        if generation == nil {
+            // Just opened, at the latest; or in place of a list that was being read (the layout
+            // may take over by itself).
             generation = g
+            let place = takesOver
             rows = new
             reindex()
-            // Heights are kept by row id, and the Mac's ids are positions (`i<n>`): after a
-            // rewrite the same ids are other items, so what was measured for them isn't theirs.
-            measured.removeAll()
-            estimates.removeAll()
-            heights = new.map { measured[$0.id] ?? estimate($0) }
-            pinned = true
-            if !first { userScrolled = false }
+            heights = new.map { estimate($0) }
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
-            scrollToBottom()
-            ScrollProbe.note("reset: \(new.count) rows")
+            ScrollProbe.note("opened: \(new.count) rows\(place == nil ? "" : ", in place of another list")")
+            if place == nil { scrollToBottom() } else { takeOver() }
             return
         }
         let old = rows
-        if old.count == new.count, zip(old, new).allSatisfy({ $0.id == $1.id }) {
+        // The transcript was replaced, and its ids are positions (`i<n>`): the same id may be
+        // another item now, and the same item have another id. What each row says tells them apart,
+        // and what was measured goes with it.
+        let replaced = g != generation
+        generation = g
+        let moves = replaced ? Self.moves(from: old, to: new) : nil
+        if let moves {
+            var kept: [String: CGFloat] = [:], guesses: [String: CGFloat] = [:]
+            for (i, j) in moves.enumerated() {
+                guard let j else { continue }
+                kept[new[j].id] = measured[old[i].id]
+                guesses[new[j].id] = estimates[old[i].id]
+            }
+            measured = kept
+            estimates = guesses
+            ScrollProbe.note("replaced: \(old.count) rows, \(new.count) now, \(moves.lazy.filter { $0 != nil }.count) of them the same")
+        }
+        if !replaced, old.count == new.count, zip(old, new).allSatisfy({ $0.id == $1.id }) {
             // The same rows: redraw the ones that changed (an answer being written, a group opened).
             let changed = (0..<new.count).filter { old[$0] != new[$0] }
+            let anchor = pinned || changed.isEmpty ? nil : captureAnchor()
             rows = new
             reconfigure(changed)
+            // A row taken out and one put in elsewhere: the ones between have each other's ids.
+            if let anchor, let at = place(of: anchor, from: old, moves: nil), at.row != anchor.row {
+                collectionView.layoutIfNeeded()
+                settle(at)
+                collectionView.layoutIfNeeded()
+            }
             if animated, !changed.isEmpty { animateResize() }
             return
         }
@@ -222,9 +370,10 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
         // them is replaced. A page of earlier rows is all "between" at the start, new rows at the
         // end; a turn's rows rebuilt at the end likewise.
         var p = 0
-        while p < old.count, p < new.count, old[p].id == new[p].id { p += 1 }
+        func stays(_ i: Int, _ j: Int) -> Bool { old[i].id == new[j].id && (moves.map { $0[i] == j } ?? true) }
+        while p < old.count, p < new.count, stays(p, p) { p += 1 }
         var s = 0
-        while s < old.count - p, s < new.count - p, old[old.count - 1 - s].id == new[new.count - 1 - s].id { s += 1 }
+        while s < old.count - p, s < new.count - p, stays(old.count - 1 - s, new.count - 1 - s) { s += 1 }
         let anchor = pinned ? nil : captureAnchor()
         carryWhole(from: old[p..<(old.count - s)], to: new[p..<(new.count - s)])
         var newHeights = new.map { measured[$0.id] ?? estimate($0) }
@@ -263,12 +412,20 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
         }
         if let emptied { (collectionView.cellForItem(at: IndexPath(item: emptied, section: 0)) as? TranscriptCell)?.measureAgain() }
         collectionView.layoutIfNeeded()
-        settle(anchor)
+        let at = anchor.flatMap { place(of: $0, from: old, moves: moves) }
+        // Nothing of what was here is left: at the latest, as a thread just opened.
+        if replaced, anchor != nil, at == nil {
+            pinned = true
+            userScrolled = false
+        }
+        settle(at)
         // The rows at the new offset drawn now, not at the next pass.
         collectionView.layoutIfNeeded()
-        if inserted.count > 0, p <= 2 { ScrollProbe.note("\(inserted.count) rows in above, kept \(anchor?.id ?? "the bottom")") }
+        // The rows being read went, and everything after them: what's left ends here.
+        if replaced, !pinned, let at, at.gone, maxOffset - collectionView.contentOffset.y < 32 { pinned = true }
+        if inserted.count > 0, p <= 2 { ScrollProbe.note("\(inserted.count) rows in above, kept \(at.map { rows[$0.row].id } ?? "the bottom")") }
         // New at the end (only the footer after them), with the reader there to see them.
-        if batched, pinned, s <= 1 { reveal(inserted, after: old) }
+        if batched, !replaced, pinned, s <= 1 { reveal(inserted, after: old) }
         checkEarlier()
     }
 
@@ -281,7 +438,6 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
         guard !paths.isEmpty, paths.count <= 12 else { return }
         var shown = Set<String>()
         for row in old { if case .block(let r) = row { shown.insert(r.block.id) } }
-        let still = (environment?.calm ?? false) || UIAccessibility.isReduceMotionEnabled
         for path in paths where path.item < rows.count {
             guard case .block(let r) = rows[path.item], !shown.contains(r.block.id),
                   let cell = collectionView.cellForItem(at: path) as? TranscriptCell else { continue }
@@ -398,9 +554,13 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
     // MARK: Keeping the reader's place
 
     private struct Anchor {
-        var id: String
+        var row: Int
         /// Its top's distance from the content offset.
-        var offset: CGFloat
+        var y: CGFloat
+        /// Where every row was then, for the nearest one still there when this one goes.
+        var tops: [CGFloat] = []
+        /// It stands in for the row that was being read.
+        var gone = false
     }
 
     /// The first row of the transcript proper on screen (not the marker above it).
@@ -410,15 +570,179 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
         var i = layout.firstIndex(endingBelow: top)
         while i < rows.count, rows[i].isMarker || heights[i] == 0 { i += 1 }
         guard i < rows.count else { return nil }
-        return Anchor(id: rows[i].id, offset: layout.origin(of: i) - cv.contentOffset.y)
+        return Anchor(row: i, y: layout.origin(of: i) - cv.contentOffset.y, tops: layout.tops)
+    }
+
+    /// Where each of the rows `old` is among `new` (nil: gone), by what they say, in order.
+    static func moves(from old: [TranscriptRow], to new: [TranscriptRow]) -> [Int?] {
+        let a = old.map(\.says), b = new.map(\.says)
+        var p = 0
+        while p < a.count, p < b.count, a[p] == b[p] { p += 1 }
+        var s = 0
+        while s < a.count - p, s < b.count - p, a[a.count - 1 - s] == b[b.count - 1 - s] { s += 1 }
+        var out: [Int?] = Array(0..<p)
+        if a.count + b.count - 2 * (p + s) > diffAtMost {
+            out += movesOfTheOnly(Array(a[p..<(a.count - s)]), Array(b[p..<(b.count - s)])).map { $0.map { $0 + p } }
+            for k in 0..<s { out.append(b.count - s + k) }
+            return out
+        }
+        var went = Set<Int>(), came = Set<Int>()
+        for change in Array(b[p..<(b.count - s)]).difference(from: Array(a[p..<(a.count - s)])) {
+            switch change {
+            case .remove(let i, _, _): went.insert(p + i)
+            case .insert(let j, _, _): came.insert(p + j)
+            }
+        }
+        var j = p
+        for i in p..<(a.count - s) {
+            if went.contains(i) { out.append(nil); continue }
+            while came.contains(j) { j += 1 }
+            out.append(j)
+            j += 1
+        }
+        for k in 0..<s { out.append(b.count - s + k) }
+        return out
+    }
+
+    /// The most rows, of both lists together, told apart one by one: the time that takes grows
+    /// with the square of how much differs, and it's taken from the frame.
+    static let diffAtMost = 2000
+
+    /// `moves` for lists too long for that: by what only one row of each says, as many of those as
+    /// are in the same order in both, and the rows that say the same on either side of them.
+    private static func movesOfTheOnly(_ a: [String], _ b: [String]) -> [Int?] {
+        var places: [String: (a: Int?, b: Int?)] = [:]
+        places.reserveCapacity(a.count + b.count)
+        // (-1: said more than once.)
+        for (i, w) in a.enumerated() { places[w, default: (nil, nil)].a = places[w]?.a == nil ? i : -1 }
+        for (j, w) in b.enumerated() where places[w] != nil { places[w]!.b = places[w]!.b == nil ? j : -1 }
+        // The longest run of them that goes up in both: `ends[n]` ends the best one of `n + 1`.
+        var pairs: [(i: Int, j: Int, before: Int?)] = [], ends: [Int] = []
+        for (i, w) in a.enumerated() {
+            guard let at = places[w], at.a == i, let j = at.b, j >= 0 else { continue }
+            var lo = 0, hi = ends.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if pairs[ends[mid]].j < j { lo = mid + 1 } else { hi = mid }
+            }
+            pairs.append((i, j, lo > 0 ? ends[lo - 1] : nil))
+            if lo == ends.count { ends.append(pairs.count - 1) } else { ends[lo] = pairs.count - 1 }
+        }
+        var out = [Int?](repeating: nil, count: a.count)
+        var next = ends.last
+        while let n = next {
+            out[pairs[n].i] = pairs[n].j
+            next = pairs[n].before
+        }
+        // Down from each, then up, never past the next one that's found.
+        var limit = [Int](repeating: b.count, count: a.count + 1)
+        for i in a.indices.reversed() { limit[i] = out[i] ?? limit[i + 1] }
+        for i in a.indices.dropFirst() where out[i] == nil {
+            if let j = out[i - 1], j + 1 < limit[i], a[i] == b[j + 1] { out[i] = j + 1 }
+        }
+        var floor = -1
+        var floors = [Int](repeating: -1, count: a.count)
+        for i in a.indices {
+            floors[i] = floor
+            if let j = out[i] { floor = j }
+        }
+        for i in a.indices.dropLast().reversed() where out[i] == nil {
+            if let j = out[i + 1], j - 1 > floors[i], a[i] == b[j - 1] { out[i] = j - 1 }
+        }
+        return out
+    }
+
+    /// Where the row at `anchor` is now that the rows aren't `old` any more: by its id where that
+    /// still says the same, else by what it said; gone, the nearest one still there, kept where
+    /// that one was.
+    private func place(of anchor: Anchor, from old: [TranscriptRow], moves known: [Int?]?) -> Anchor? {
+        let row = old[anchor.row]
+        if known == nil {
+            // (The row may have just become parts: the first starts where it did.)
+            if let i = index[row.id] ?? index["\(row.id)#0"] {
+                let was = row.says, now = rows[i].says
+                // An answer being written says more as it goes, and a group gets its first call.
+                if was == now || was.hasPrefix("thought") || now.hasPrefix(was) { return Anchor(row: i, y: anchor.y) }
+            }
+        }
+        let moves = known ?? Self.moves(from: old, to: rows)
+        func at(_ i: Int) -> Anchor? {
+            guard moves.indices.contains(i), let j = moves[i], !rows[j].isChrome, !rows[j].isMarker, anchor.tops.indices.contains(i) else { return nil }
+            return Anchor(row: j, y: anchor.y + anchor.tops[i] - anchor.tops[anchor.row], gone: i != anchor.row)
+        }
+        for d in 0..<max(1, old.count) {
+            if let a = at(anchor.row + d) ?? at(anchor.row - d) { return a }
+        }
+        return nil
+    }
+
+    /// Which thread this is the list of.
+    func show(_ s: ThreadStore) {
+        guard s !== store else { return }
+        store = s
+        // The list it takes over from is still there, or has only just gone (`AppModel.listGone`).
+        takesOver = s.place
+        s.list = self
+    }
+
+    /// The place this list starts at, when it takes over from another: one of another width, as an
+    /// iPad window made narrow or wide has. One as wide is the thread opened again (from a
+    /// sub-agent's, say, over the list it was opened from), and starts at the latest.
+    private var takesOver: ReaderPlace?
+
+    /// Back on top of the same thread opened again over it: it's the list once more.
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard let s = store, s.list !== self else { return }
+        s.list = self
+        notePlace()
+    }
+
+    /// Goes on from there, once it has a size.
+    private func takeOver() {
+        guard let place = takesOver, let cv = collectionView, cv.bounds.height > 100, !rows.isEmpty else { return }
+        takesOver = nil
+        guard abs(place.width - cv.bounds.width) > 1 else { return scrollToBottom() }
+        guard let i = index[place.row].flatMap({ rows[$0].says == place.says ? $0 : nil }) ?? rows.firstIndex(where: { $0.says == place.says }) else {
+            return scrollToBottom()
+        }
+        userScrolled = true
+        pinned = false
+        // Again once the rows it lands on are measured.
+        for _ in 0..<3 {
+            settle(Anchor(row: i, y: place.y - cv.adjustedContentInset.top))
+            cv.layoutIfNeeded()
+        }
+        notePlace()
+    }
+
+    /// It's off the screen for good.
+    func gone() {
+        guard let s = store else { return }
+        if s.list === self { s.list = nil }
+        store = nil
+        listGone(s)
+    }
+
+    /// Tells the store where the reader is, for a list that takes over and for what it may let go.
+    private func notePlace() {
+        guard let s = store, s.list === self, generation != nil, takesOver == nil, !updating else { return }
+        guard !pinned else {
+            if s.place != nil { s.place = nil }
+            return
+        }
+        guard let cv = collectionView, view.window != nil || s.place == nil, let a = captureAnchor() else { return }
+        s.place = ReaderPlace(row: rows[a.row].id, says: rows[a.row].says, y: a.y + cv.adjustedContentInset.top,
+                              width: cv.bounds.width)
     }
 
     /// After rows changed: the anchor row back where it was, or the bottom at the latest.
     private func settle(_ anchor: Anchor?) {
         if pinned { return scrollToBottom() }
-        // The row may have just become parts: the first starts where it did.
-        guard let anchor, let i = index[anchor.id] ?? index["\(anchor.id)#0"], let cv = collectionView else { return }
-        let y = layout.origin(of: i) - anchor.offset
+        guard let anchor, let cv = collectionView else { return }
+        ours += 1
+        defer { ours -= 1 }
+        let y = layout.origin(of: anchor.row) - anchor.y
         let clamped = min(max(y, minOffset), max(minOffset, maxOffset))
         if abs(cv.contentOffset.y - clamped) > 0.25 { cv.contentOffset.y = clamped }
     }
@@ -430,24 +754,41 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
 
     private func scrollToBottom() {
         guard let cv = collectionView else { return }
-        let y = max(minOffset, maxOffset)
+        ours += 1
+        defer { ours -= 1 }
+        let y = max(minOffset, maxOffset) - toGo
         if abs(cv.contentOffset.y - y) > 0.25 { cv.contentOffset.y = y }
     }
 
     func scrollToLatest(animated: Bool) {
         guard let cv = collectionView else { return }
+        ours += 1
+        defer { ours -= 1 }
         pinned = true
+        caught = nil
+        elsewhere = 0
+        stray = 0
+        toTop = false
+        stopGlide()
+        // A flick still running ends here: it would count as the reader's own scrolling.
+        cv.setContentOffset(cv.contentOffset, animated: false)
         // From far up, most of the way in one step (rows on the way needn't be drawn), then glide.
-        if cv.contentOffset.y < maxOffset - 3 * cv.bounds.height {
-            cv.contentOffset.y = maxOffset - cv.bounds.height
+        // `toGo` says it isn't there yet: the layout, which measures the rows it lands on, puts a
+        // list that's at the latest at its end.
+        if animated, !still, cv.contentOffset.y < maxOffset - 3 * cv.bounds.height {
+            toGo = cv.bounds.height
+            scrollToBottom()
             cv.layoutIfNeeded()
         }
-        cv.setContentOffset(CGPoint(x: cv.contentOffset.x, y: max(minOffset, maxOffset)), animated: animated)
+        // (`setContentOffset(animated:)` lost to the next layout, which puts a list that's at the
+        // latest at its end: the way there was one frame.)
+        if animated, !still { startGlide(max(minOffset, maxOffset) - cv.contentOffset.y, on: Self.jump) }
+        scrollToBottom()
     }
 
-    private var touching: Bool {
-        collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating || driving
-    }
+    /// The reader is moving it, or it's still going from that. A finger resting on it isn't.
+    private var moving: Bool { collectionView.isDragging || collectionView.isDecelerating || driving || toTop || CACurrentMediaTime() - elsewhere < 0.2 }
+    private var touching: Bool { collectionView.isTracking || moving }
 
     /// `-TrekAutoScroll <n>` (debug builds): scrolls up by itself, as a reader would, where no
     /// touches can be scripted (a real iPhone).
@@ -493,13 +834,25 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
     private var edgesNearTopLoading: Bool { rows.contains { if case .earlier = $0 { true } else { false } } }
     #endif
 
+    /// Where the reader was when the list got the size it's about to be laid out at (rotated, an
+    /// iPad window resized): UIKit moves the offset as it sets it, before anything is laid out.
+    private var resized: (id: String, anchor: Anchor)?
+
+    private func beforeResize() {
+        guard !pinned, generation != nil, resized == nil, let a = captureAnchor() else { return }
+        resized = (rows[a.row].id, a)
+    }
+
     private func afterLayout() {
+        ours += 1
+        defer { ours -= 1 }
+        let before = resized.take().flatMap { r in index[r.id].map { Anchor(row: $0, y: r.anchor.y) } }
         if layout.width != measuredWidth {
             // Another width: every height changes. Measure again, keeping the reader's row.
             let first = measuredWidth == 0
             measuredWidth = layout.width
             if !first {
-                let anchor = pinned ? nil : captureAnchor()
+                let anchor = pinned ? nil : before ?? captureAnchor()
                 measured.removeAll()
                 estimates.removeAll()
                 heights = rows.map { estimate($0) }
@@ -507,8 +860,13 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
                 collectionView.layoutIfNeeded()
                 settle(anchor)
             }
+        } else if let before {
+            settle(before)
         }
+        takeOver()
+        if !touching { letGo() }
         if pinned, !touching { scrollToBottom() }
+        lastSizes = sizes
         updateEdges()
     }
 
@@ -518,6 +876,7 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
     }
 
     private func updateEdges() {
+        notePlace()
         guard let cv = collectionView else { return }
         let offset = cv.contentOffset.y + cv.adjustedContentInset.top
         let fromBottom = cv.contentSize.height + cv.adjustedContentInset.bottom - cv.contentOffset.y - cv.bounds.height
@@ -558,18 +917,80 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        toTop = false
+        if pinned, glide != nil {
+            let rest = toGo
+            stopGlide()
+            toGo = rest
+            caught = scrollView.contentOffset.y
+        }
         if !userScrolled {
             userScrolled = true
             checkEarlier()
         }
     }
 
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { letGo() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { letGo() }
+
+    /// The list itself is moving the offset, or laying out: what moves then isn't the reader.
+    private var ours = 0
+    /// When the list was last moved by something else with no finger on it: the status bar tapped,
+    /// VoiceOver, a keyboard's keys.
+    private var elsewhere: CFTimeInterval = 0
+    /// When it was last moved by something that may have been that.
+    private var stray: CFTimeInterval = 0
+    /// On its way to the top: the status bar was tapped.
+    private var toTop = false
+
+    private func goesElsewhere() {
+        elsewhere = CACurrentMediaTime()
+        stopGlide()
+        caught = nil
+        userScrolled = true
+    }
+
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        toTop = true
+        goesElsewhere()
+        return true
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        toTop = false
+        elsewhere = CACurrentMediaTime()
+    }
+    private var lastSizes = [CGFloat]()
+    private var sizes: [CGFloat] {
+        let cv = collectionView!
+        return [cv.bounds.width, cv.bounds.height, cv.contentSize.height, cv.adjustedContentInset.top, cv.adjustedContentInset.bottom]
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         let cv = collectionView!
         let y = cv.contentOffset.y
-        if touching {
-            // The reader moved it: at the latest (or within a few points of it), it stays there.
-            pinned = maxOffset - y < 32
+        // The same list on the same screen, somewhere else, and not by its own doing: the reader's.
+        // Twice in a row, as a scroll with an animation is: UIKit moves it once for reasons of its
+        // own, and whoever is at the latest stays there.
+        let held = cv.isDragging || cv.isDecelerating || driving
+        if !held, ours == 0, !cv.layingOut, sizes == lastSizes, abs(y - lastOffset) > 0.5, generation != nil {
+            let now = CACurrentMediaTime()
+            if now - stray < 0.15 || now - elsewhere < 0.2 { goesElsewhere() }
+            stray = now
+            ScrollProbe.note("moved with no finger on it: \(Int(lastOffset))→\(Int(y))")
+        }
+        lastSizes = sizes
+        if moving {
+            // The reader moved it: at the latest (or within a few points of it, or of where they
+            // caught it on its way there), it stays there.
+            if let from = caught {
+                caught = from - y < 32 ? from : nil
+                toGo = caught == nil ? 0 : max(minOffset, maxOffset) - y
+            }
+            pinned = maxOffset - y < 32 || caught != nil
         } else if abs(y - lastOffset) > 700 {
             scrollLog.info("transcript moved \(Int(y - self.lastOffset)) pt by itself, content \(Int(cv.contentSize.height)), pinned \(self.pinned), \(self.rows.count) rows")
         }
@@ -608,10 +1029,35 @@ final class TranscriptController: UIViewController, UICollectionViewDataSource, 
 final class TranscriptCollectionView: UICollectionView {
     var didLayout: () -> Void = {}
     var insetsChanged: () -> Void = {}
+    var willResize: () -> Void = {}
+    var willScroll: () -> Void = {}
+    /// It's being laid out or given another size: UIKit may move the offset as part of that.
+    private(set) var layingOut = false
 
     override func layoutSubviews() {
+        layingOut = true
         super.layoutSubviews()
+        layingOut = false
         didLayout()
+    }
+
+    /// VoiceOver and Switch Control scroll it by the page.
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        willScroll()
+        return super.accessibilityScroll(direction)
+    }
+
+    override var frame: CGRect {
+        get { super.frame }
+        set {
+            guard newValue.size != super.frame.size else { return super.frame = newValue }
+            willResize()
+            let was = layingOut
+            layingOut = true
+            super.frame = newValue
+            layingOut = was
+            setNeedsLayout()
+        }
     }
 
     override func adjustedContentInsetDidChange() {
@@ -658,6 +1104,9 @@ final class TranscriptLayout: UICollectionViewLayout {
     }
 
     override var collectionViewContentSize: CGSize { CGSize(width: width, height: height) }
+
+    /// Every row's top.
+    var tops: [CGFloat] { ys }
 
     func origin(of i: Int) -> CGFloat { i < ys.count ? ys[i] : height }
 

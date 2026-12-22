@@ -167,11 +167,14 @@ private struct ThreadScreen: View {
     var side: SideChatHost? = nil
     /// The side chat beside this thread, asked for (`/side`, the menu): its sheet is up.
     @State private var sideChat: SideChatAsk?
+    @Namespace private var growing
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.leaveDetail) private var leaveDetail
     /// The thread's composer, kept by the model: leaving this screen doesn't lose what's in it.
     let composer: ComposerState
+    /// This view of it (`AppModel.subscribe`).
+    @State private var view = UUID()
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var archiving = false
@@ -219,7 +222,7 @@ private struct ThreadScreen: View {
                         if let link {
                             ConnectionBanner(state: link.connection, detail: link.connectionText, host: link.name,
                                              retry: { model.retryNow(link) }, pairAgain: { model.pairAgain(link) },
-                                             opensSettings: link.detailOpensSettings, notLetIn: link.notLetIn)
+                                             opensSettings: link.detailOpensSettings, notLetIn: link.notLetIn, floats: true)
                         }
                         if let t { ThreadStatusStrip(thread: t) }
                     }
@@ -229,7 +232,7 @@ private struct ThreadScreen: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stripHeight = $0 }
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .glassFoot(overArt: true) {
                 ComposerArea(store: store, composer: composer, room: room - (t == nil ? 0 : stripHeight),
                              newPromptSent: { composer.newPrompt = $0 },
                              // A side chat has none of its own.
@@ -282,7 +285,7 @@ private struct ThreadScreen: View {
             } message: {
                 Text("It leaves your threads on the Mac too.")
             }
-            .sheet(isPresented: $showingGit) { GitSheet(threadID: threadID) }
+            .sheet(isPresented: $showingGit) { GitSheet(threadID: threadID).grows(from: .git, in: growing) }
             .sheet(isPresented: $showingUsage) { UsageSheet(host: model.link(for: threadID)) }
             .sheet(isPresented: $snoozePicking) { if let t = thread { SnoozePicker(thread: t) } }
             // Over the thread, which stays as it is under it: closed, the reader is where they were.
@@ -303,7 +306,7 @@ private struct ThreadScreen: View {
             }
             .onAppear {
                 composer.mode = model.followUpMode
-                model.subscribe(threadID)
+                model.subscribe(threadID, view: view)
                 let link = model.link(for: threadID)
                 if link?.usage == nil { model.loadUsage(quiet: true, on: link) }
                 // Screenshots' sheets are the thread's own, not a side chat's in its sheet.
@@ -330,7 +333,7 @@ private struct ThreadScreen: View {
                 default: break
                 }
             }
-            .onDisappear { model.unsubscribe(threadID) }
+            .onDisappear { model.unsubscribe(threadID, view: view) }
     }
 
     /// The models a turn can be retried with: the thread's agent's others.
@@ -378,6 +381,7 @@ private struct ThreadScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showingGit = true } label: { GitButtonLabel(changed: t.git?.changed ?? 0) }
             }
+            .matchedTransitionSource(id: GrowingSheet.git, in: growing)
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -470,6 +474,7 @@ private struct TranscriptList: View, nonisolated Equatable {
     @State private var confirming: Confirmation?
     /// Far enough above the latest that the jump-down button is out.
     @State private var awayFromBottom = false
+    @MotionAllowed private var motion
     @State private var scroller = TranscriptScroller()
 
     nonisolated static func == (a: TranscriptList, b: TranscriptList) -> Bool {
@@ -480,7 +485,7 @@ private struct TranscriptList: View, nonisolated Equatable {
         // The list itself is UIKit (`TranscriptCollection`): it keeps the reader's place as rows
         // are measured, earlier pages land and answers grow. SwiftUI says what the rows are.
         GeometryReader { geo in
-            TranscriptCollection(rows: rows, generation: store.generation,
+            TranscriptCollection(rows: rows, generation: store.generation, store: store,
                                  environment: TranscriptEnvironment(model: model, projectHue: projectHue, liveThreadID: liveThreadID,
                                                                     calm: calm, compact: compact, openThread: openThread,
                                                                     dynamicTypeSize: dynamicTypeSize),
@@ -491,6 +496,11 @@ private struct TranscriptList: View, nonisolated Equatable {
             // Under the bars, the composer and the keyboard, as a scroll view is: its insets keep
             // the rows clear of them.
             .ignoresSafeArea(.all, edges: .vertical)
+            // Under the title, which is words on the page with no glass of its own (from the bar's
+            // foot, where this view begins, up to the top of the screen).
+            TitleGround()
+                .frame(height: geo.safeAreaInsets.top + TitleGround.under)
+                .offset(y: -geo.safeAreaInsets.top)
         }
         // A thread with nothing in it: said over the list (as a row of its own, going as the first
         // message came in, it upset the list's batch updates).
@@ -507,19 +517,19 @@ private struct TranscriptList: View, nonisolated Equatable {
                         Image(systemName: "arrow.down")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(Trek.foreground.opacity(0.85))
-                            .frame(width: 38, height: 38)
-                            .background(Trek.surface, in: Circle())
-                            .overlay(Circle().strokeBorder(Trek.border, lineWidth: 0.75))
-                            .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.pressRound)
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .glassRim(Circle())
                     .accessibilityLabel("Jump to the latest")
                     .padding(.trailing, 14)
                     .padding(.bottom, 12)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .transition(motion ? .scale(scale: 0.6).combined(with: .opacity) : .opacity)
                 }
             }
-            .animation(.snappy(duration: 0.2), value: awayFromBottom)
+            .animation(.glass(motion), value: awayFromBottom)
         }
         // A Mac that says which files restoring puts back: the Mac's confirmation, with them.
         .sheet(item: Binding(get: { previewing ? confirming : nil }, set: { if $0 == nil { confirming = nil } })) { c in
@@ -571,14 +581,14 @@ private struct TranscriptList: View, nonisolated Equatable {
             rows.append(.earlier(loading: store.loadingEarlier))
         }
         for block in blocks {
-            let open = groupOpen[block.id] ?? ((block.id == lastGroup && working) || Launch.expandAll)
+            let open = groupOpen[block.openKey] ?? ((block.id == lastGroup && working) || Launch.expandAll)
             var row = BlockRow(block: block, threadID: store.id, projectName: projectName,
                                expanded: open,
                                folded: folded[block.id] ?? [],
                                endsTurn: ends.contains(block.id),
                                latest: block.id == lastTurn || block.id == lastUser,
                                busy: working, retryModels: retryModels,
-                               toggle: { groupOpen[block.id] = !open },
+                               toggle: { groupOpen[block.openKey] = !open },
                                fold: { folded[block.id] = $0 },
                                act: perform)
             if block.id == lastTurn, block.isTurnEnd { row.goAhead = goAhead }
@@ -647,7 +657,7 @@ struct MissingThread: View {
         } description: {
             Text("\(machine ?? "Your Mac") doesn't list it any more. It was deleted or archived there.")
         } actions: {
-            Button("Back to threads", action: back).buttonStyle(.glass)
+            Button("Back to threads", action: back).buttonStyle(.content)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Trek.background.ignoresSafeArea())
@@ -684,7 +694,7 @@ struct TranscriptWaiting: View {
                     .foregroundStyle(Trek.muted)
                     .multilineTextAlignment(.center)
                 Button("Try again") { model.retryLoad(wait.thread) }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
                     .padding(.top, 4)
             } else {
                 Text(wait.notLetIn ? "Not let in yet" : "Can't reach \(wait.machine)").font(.ui(.headline))
@@ -694,7 +704,7 @@ struct TranscriptWaiting: View {
                     .multilineTextAlignment(.center)
                 if let link = model.link(for: wait.thread) {
                     Button("Try now") { model.retryNow(link) }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.content)
                         .padding(.top, 4)
                 }
             }
@@ -743,6 +753,32 @@ enum TranscriptRow: View, nonisolated Equatable, Identifiable {
         case .earlier: "~earlier"
         case .block(let r): r.part.map { "\(r.block.id)#\($0.index)" } ?? r.block.id
         case .footer: "~footer"
+        }
+    }
+
+    /// What the row says, the same for as long as it's there, whatever its id: ids are places in
+    /// the transcript, and stand for other rows once some before them have gone.
+    var says: String {
+        guard case .block(let r) = self else { return id }
+        switch r.block.kind {
+        case .user(let text, _, let at, _): return "user \(at ?? 0) \(text.prefix(80))"
+        case .assistant(let text, _): return "answer \(r.part?.index ?? 0) \(text.prefix(48))"
+        case .group(let items):
+            if let call = r.block.firstCall { return "group \(call)" }
+            for case .reasoning(let text) in items.map(\.body) where !text.isEmpty { return "thought \(text.prefix(48))" }
+            return "thought"
+        case .turnEnd(_, let at): return "end \(at ?? 0)"
+        case .subAgent(let call): return "agent \(call.callId)"
+        case .notice(let text): return "notice \(text.prefix(48))"
+        case .error(let text): return "error \(text.prefix(48))"
+        case .limit(let text, _): return "limit \(text.prefix(48))"
+        case .handoff(let from, let to): return "handoff \(from) \(to)"
+        case .changes(let c): return "changes \(c.files.map(\.path).joined(separator: " ").prefix(200))"
+        case .threadLink(let link): return "link \(link.threadId)"
+        case .card(let card): return "card \(card.key)"
+        case .unsupported: return "unsupported"
+        // A request's id is its own.
+        case .resolved: return id
         }
     }
 
@@ -1239,6 +1275,8 @@ private struct ComposerArea: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { requestsHeight = $0 }
                     }
                     .frame(height: min(requestsHeight, requestRoom))
+                    // Nothing to scroll, nothing to clip: the cards' shadows end by themselves.
+                    .scrollClipDisabled(requestsHeight <= requestRoom)
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDismissesKeyboard(.interactively)
                     .padding(.horizontal, -14)
@@ -1254,7 +1292,7 @@ private struct ComposerArea: View {
                 // above its composer.
                 if let thread, thread.runsInBackground {
                     BackgroundStrip(thread: thread)
-                        .transition(.rise(motion))
+                        .transition(.panel(motion))
                 }
                 // The newest card's chip, as the Mac's composer has it; it waits while a request
                 // is pinned here.
@@ -1270,55 +1308,55 @@ private struct ComposerArea: View {
                                 CompactChip(threadID: threadID, offer: offer) { compactDismissed[threadID] = offer.lastActive }
                                 Spacer(minLength: 0)
                             }
-                            .transition(.rise(motion))
+                            .transition(.panel(motion))
                         }
                     }
                 }
                 if let steers = thread?.steers, !steers.isEmpty {
                     SteersStrip(threadID: threadID, steers: steers)
-                        .transition(.rise(motion))
+                        .transition(.panel(motion))
                 }
                 if let queued = thread?.queued, !queued.isEmpty, model.serves(.queueAction, on: threadID) {
                     QueuedStrip(threadID: threadID, queued: queued) { text in
                         composer.put(composer.draft.isEmpty ? text : composer.draft + "\n\n" + text)
                         composer.focusRequest += 1
                     }
-                    .transition(.rise(motion))
+                    .transition(.panel(motion))
                 }
                 // Paused at the agent's usage limit: the Mac's limit bar.
                 if let thread, let pause = thread.pause, thread.runState != .working {
                     LimitBar(thread: thread, pause: pause) { composer.pickModelRequest += 1 }
-                        .transition(.rise(motion))
+                        .transition(.panel(motion))
                 }
                 // The network failed its turn: when the Mac tries again.
                 if let thread, let wait = thread.offlineWait, thread.runState != .working {
                     OfflineBar(thread: thread, wait: wait)
-                        .transition(.rise(motion))
+                        .transition(.panel(motion))
                 }
                 // Cut off when Trek closed on the Mac: its offer to carry on.
                 if let thread, let cut = thread.cutShort, thread.runState != .working, model.serves(.resumeInterrupted, on: threadID) {
                     CutShortBar(thread: thread, cut: cut)
-                        .transition(.rise(motion))
+                        .transition(.panel(motion))
                 }
                 // A pull request it opened is failing: the Mac's failing-checks bar.
                 if let thread, let checks = thread.checks, checks.bar, pending.isEmpty, model.serves(.failedChecks, on: threadID) {
                     ChecksBar(thread: thread, checks: checks)
-                        .transition(.rise(motion))
+                        .transition(.panel(motion))
                 }
                 // Another agent picked: the move waits for the next message, as on the Mac.
                 if let thread, let switching = thread.pendingSwitch, model.serves(.switchPreview, on: threadID) {
                     SwitchBar(thread: thread, pending: switching)
-                        .transition(.rise(motion))
+                        .transition(.panel(motion))
                 }
                 if let thread, let until = thread.museUntil {
                     MuseHourBar(thread: thread, until: until)
-                        .transition(.rise(motion))
+                        .transition(.panel(motion))
                 }
                 if !commands.isEmpty {
                     CommandPicker(commands: listed, query: query ?? "") { cmd in
                         composer.draft = "/\(cmd.name) "
                     }
-                    .transition(.rise(motion))
+                    .transition(.panel(motion))
                 } else if let thread {
                     if thread.sharesFolder == true { FolderSharedLine() }
                     if let consult = composer.consult {
@@ -1329,17 +1367,21 @@ private struct ComposerArea: View {
                     // At its limit the bar above says so, with Manage usage.
                     if let a = ChatGPTAccounts.shared.account(of: thread.agent.key), a.ready, thread.pause == nil {
                         ChatGPTPlanRow(compact: true, agent: thread.agent.key, naming: false)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .glassPanel()
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
                     }
                     // Its model needs Plus (it was picked with it): said before anything is typed.
                     if !model.mayRun(thread: threadID) {
                         PlusRow(feature: .deviceModels, words: "Threads on \(thread.agent.name) come with Trek Plus")
+                            .padding(.horizontal, 12)
+                            .glassPanel()
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
                     }
                     ThreadSettingsBar(thread: thread, pickRequest: composer.pickModelRequest,
                                       consult: $c.consult, consultRequest: composer.consultRequest)
+                        .transition(.afterPanel)
                 }
                 Composer(text: $c.draft.timed("keystroke"), mode: $c.mode, photos: $c.photos, files: $c.files,
                          placeholder: "Message \(thread?.agent.name ?? "the agent")",
@@ -1356,27 +1398,12 @@ private struct ComposerArea: View {
         .padding(.horizontal, 14)
         .padding(.bottom, 6)
         .padding(.top, 8)
-        // The transcript scrolls under the chips and the composer: it fades out under them
-        // rather than showing between the chips' glass.
-        .background {
-            // Solid by where the chips start (8 under the top): as a 30 point fade from the top it
-            // left rows showing behind the chips' upper half. It starts over the last rows by less
-            // than the list leaves under the last one, so nothing at the latest is faded.
-            VStack(spacing: 0) {
-                LinearGradient(colors: [Trek.background.opacity(0), Trek.background], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 22)
-                Trek.background
-            }
-            .padding(.top, -14)
-            .ignoresSafeArea(edges: .bottom)
-            .allowsHitTesting(false)
-        }
-        .animation(.smooth(duration: 0.3), value: pending.map(\.id))
-        .animation(.smooth(duration: 0.3), value: thread?.needsThread)
-        .animation(.smooth(duration: 0.3), value: ask)
-        .animation(.smooth(duration: 0.3), value: secret?.key)
-        .animation(.smooth(duration: 0.3), value: server)
-        .animation(.smooth(duration: 0.3), value: secretEntry.phase)
+        .animation(.glass(motion), value: pending.map(\.id))
+        .animation(.glass(motion), value: thread?.needsThread)
+        .animation(.glass(motion), value: ask)
+        .animation(.glass(motion), value: secret?.key)
+        .animation(.glass(motion), value: server)
+        .animation(.glass(motion), value: secretEntry.phase)
         // Another request, or none: what was typed for the last one goes with its card.
         .onChange(of: secret?.key, initial: true) { old, new in
             guard secretEntry.moved(to: new), let name = old?.name else { return }
@@ -1384,11 +1411,14 @@ private struct ComposerArea: View {
             model.show(left?.runState == .working ? "\(name) was answered somewhere else. What you typed wasn’t sent."
                                                   : "\(name) isn’t needed any more. What you typed wasn’t sent.")
         }
-        .animation(.smooth(duration: 0.3), value: thread?.queued)
-        .animation(.smooth(duration: 0.3), value: thread?.steers)
-        .animation(.smooth(duration: 0.3), value: thread?.runsInBackground)
-        .animation(.smooth(duration: 0.3), value: thread?.cutShort)
-        .animation(.snappy(duration: 0.2), value: commands.isEmpty)
+        .animation(.glass(motion), value: thread?.queued)
+        .animation(.glass(motion), value: thread?.steers)
+        .animation(.glass(motion), value: thread?.runsInBackground)
+        .animation(.glass(motion), value: thread?.cutShort)
+        .animation(.glass(motion), value: commands.isEmpty)
+        // The bars over the composer, each as it comes and goes.
+        .animation(.glass(motion), value: [thread?.pause != nil, thread?.offlineWait != nil, thread?.checks?.bar == true,
+                                           thread?.pendingSwitch != nil, thread?.museUntil != nil, composer.consult != nil])
         .sensoryFeedback(trigger: felt) { _, new in new?.feedback }
         // What the Mac has closed needn't be kept back any more.
         .onChange(of: store.pending.map(\.id) + (kidStore?.pending ?? []).map { SubAgentAsk.key($0.id, in: needsKid) }) { _, ids in

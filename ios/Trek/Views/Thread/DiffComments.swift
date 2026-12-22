@@ -74,6 +74,7 @@ struct DiffCommenting: ViewModifier {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var comments = DiffComments()
+    @MotionAllowed private var motion
 
     private var threadID: String? {
         if case .thread(let id) = target { id } else { nil }
@@ -86,10 +87,10 @@ struct DiffCommenting: ViewModifier {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let threadID, !comments.list.isEmpty {
                     bar(threadID)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(motion ? .move(edge: .bottom).combined(with: .opacity) : .opacity)
                 }
             }
-            .animation(.snappy(duration: 0.2), value: comments.list.isEmpty)
+            .animation(.glass(motion), value: comments.list.isEmpty)
             .sheet(item: $comments.composing) { c in
                 LineCommentSheet(comment: c) { comments.save($0) }
             }
@@ -99,7 +100,7 @@ struct DiffCommenting: ViewModifier {
         let thread = model.thread(threadID)
         let connected = model.link(for: threadID)?.connection == .connected
         let n = comments.list.count
-        return HStack(spacing: 10) {
+        return GlassEffectContainer(spacing: GlassLook.gap) { HStack(spacing: GlassLook.gap) {
             Button { comments.clear() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .semibold))
@@ -135,7 +136,7 @@ struct DiffCommenting: ViewModifier {
             .buttonStyle(.glassProminent)
             .tint(Trek.ember)
             .disabled(!connected)
-        }
+        } }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }

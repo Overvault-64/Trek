@@ -108,9 +108,9 @@ struct ThreadStoreTests {
         #expect(call.status == .failed)
     }
 
-    /// A rewind: the Mac's transcript is shorter than the one here. Everything is replaced and
-    /// the list is drawn afresh, as before.
-    @Test func aRewindReplacesEverything() {
+    /// A rewind: the Mac's transcript is shorter than the one here. What was before its last page
+    /// stays, and the rest is as the Mac has it.
+    @Test func aRewindKeepsWhatWasBefore() {
         let s = ThreadStore(id: "h:t1", host: "h", summary: nil)
         s.applyReply(reset: true, seq: 130, items: turns(6..<10), more: true)
         s.prepend(turns(2..<6), more: true)
@@ -119,7 +119,8 @@ struct ThreadStoreTests {
         // Rewound to before message 8: the last page ends at turn 7.
         s.applyReply(reset: true, seq: 300, items: turns(4..<8), more: true)
         #expect(s.generation == generation + 1)
-        #expect(s.items.map(\.id) == turns(4..<8).map(\.id), "what was paged in goes with the rewrite")
+        #expect(s.items.map(\.id) == turns(2..<8).map(\.id))
+        #expect(s.more)
     }
 
     /// After a rewind the Mac numbers the new items like the ones they replaced (`i<n>` is a
@@ -139,7 +140,7 @@ struct ThreadStoreTests {
         #expect(page.map(\.id) == turns(6..<10).map(\.id), "the same ids as before")
         s.applyReply(reset: true, seq: 500, items: page, more: true)
         #expect(s.generation == generation + 1)
-        #expect(s.items.map(\.id) == page.map(\.id))
+        #expect(s.items.map(\.id) == (turns(2..<6) + page).map(\.id))
         guard case .user(let text, _, _)? = s.item("i24")?.body else { Issue.record("no message"); return }
         #expect(text == "another way to ask")
     }
@@ -150,8 +151,20 @@ struct ThreadStoreTests {
         #expect(ThreadStore.fit(turns(2..<6), onto: here) == .continues(keep: 0), "nothing new: nothing moves")
         // It starts before everything here and holds all of it.
         #expect(ThreadStore.fit(turns(0..<8), onto: here) == .covers)
-        // Shorter than what's here (rewound), nothing in common (far behind), nothing at all.
-        #expect(ThreadStore.fit(turns(3..<5), onto: here) == .rewritten)
+        // Shorter than what's here (rewound): what was before it stays.
+        #expect(ThreadStore.fit(turns(3..<5), onto: here) == .meets(kept: turns(2..<3)))
+        // Rows taken out before the page and in it (empty thoughts): its ids are lower, and so are
+        // those of what stays.
+        func thought(_ id: String) -> TItem { TItem(id: id, seq: 1, body: .reasoning(text: "")) }
+        let hidden = [said("i7", seq: 1, "go", at: 1), thought("i8"), tool("i9", seq: 1, call: "a"), thought("i10"), tool("i11", seq: 1, call: "b")]
+        let shown = [said("i7", seq: 1, "go", at: 1), tool("i8", seq: 1, call: "a"), tool("i9", seq: 2, call: "b")]
+        #expect(ThreadStore.fit([shown[2]], onto: hidden) == .meets(kept: Array(shown[..<2])))
+        #expect(ThreadStore.fit(shown, onto: hidden) == .meets(kept: []))
+        // A turn that's over keeps its places: a page that says otherwise is another transcript's.
+        let over = [TItem(id: "i6", seq: 1, at: 5, body: .turnEnd(tookSecs: 1))]
+        #expect(ThreadStore.fit([shown[2]], onto: over + hidden) == .meets(kept: over + shown[..<2]))
+        #expect(ThreadStore.fit([tool("i8", seq: 2, call: "b")], onto: over + hidden) == .rewritten)
+        // Nothing in common (far behind), nothing at all.
         #expect(ThreadStore.fit(turns(8..<10), onto: here) == .rewritten)
         #expect(ThreadStore.fit([], onto: here) == .rewritten)
         // An answer still being written has grown: the same item.

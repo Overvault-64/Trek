@@ -15,17 +15,15 @@ struct UsageView: View {
 
     var body: some View {
         ScrollView {
-            GlassEffectContainer(spacing: 12) {
-                VStack(spacing: 12) {
-                    ForEach(providers) { ProviderCard(provider: $0, link: link) }
-                    if let picked = link?.usage?.picked, !providers.isEmpty {
-                        Text(picked ? "The providers you picked for the Usage card on your Mac. Change them there."
-                                    : "The providers on your Mac's Usage card, picked by Trek. Choose others there.")
-                            .font(.ui(.footnote))
-                            .foregroundStyle(Trek.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 6)
-                    }
+            VStack(spacing: 12) {
+                ForEach(providers) { ProviderCard(provider: $0, link: link) }
+                if let picked = link?.usage?.picked, !providers.isEmpty {
+                    Text(picked ? "The providers you picked for the Usage card on your Mac. Change them there."
+                                : "The providers on your Mac's Usage card, picked by Trek. Choose others there.")
+                        .font(.ui(.footnote))
+                        .foregroundStyle(Trek.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 6)
                 }
             }
             .padding(.horizontal, 16)
@@ -47,7 +45,7 @@ struct UsageView: View {
                             Text(why)
                         } actions: {
                             Button("Try again") { model.loadUsage(on: link) }
-                                .buttonStyle(.glass)
+                                .buttonStyle(.content)
                         }
                     } else {
                         ProgressView("Asking your agents…").foregroundStyle(Trek.muted)
@@ -248,7 +246,7 @@ private struct ResetCredits: View {
                     } label: {
                         if using.contains(r.id) { ProgressView().controlSize(.small) } else { Text("Use reset") }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.content)
                     .controlSize(.small)
                     .disabled(using.contains(r.id))
                 }

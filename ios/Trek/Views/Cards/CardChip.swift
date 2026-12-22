@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The composer's status chip for the thread's newest card, as the Mac's (`pr_card::status_chip`):
-/// a pill of the page's own colour with a hairline and a faint shadow, a mark (a spinner while
+/// a pill, here of the composer's glass, a mark (a spinner while
 /// it works, a dot while it waits or once it's done, the merge glyph once merged), the name in
 /// ink and the state, in colour only when it's a verdict. A good finish lingers a few seconds
 /// and goes; a failure stays until the next message. Tapping it shows the card.
@@ -51,9 +51,7 @@ struct CardChip: View {
         .padding(.horizontal, 12)
         .frame(minHeight: 32)
         .barText()
-        .background(CardInk.chipFill, in: Capsule())
-        .overlay(Capsule().strokeBorder(CardInk.chipBorder, lineWidth: 1))
-        .shadow(color: .black.opacity(0.05), radius: 1, y: 1)
+        .glassPill()
         .animation(.snappy(duration: 0.25), value: state)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(what) \(state)")
