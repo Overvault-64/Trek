@@ -561,6 +561,10 @@ impl Trek {
         cx.read(|cx| self.root.read(cx).composer.read(cx).text(cx))
     }
 
+    pub fn composer_caret(&self, cx: &TestAppContext) -> usize {
+        cx.read(|cx| self.root.read(cx).composer.read(cx).caret(cx))
+    }
+
     /// The pending request on `id` (an approval, question or plan).
     pub fn request(&self, cx: &TestAppContext, id: &str) -> String {
         self.read(cx, |ws, _| {

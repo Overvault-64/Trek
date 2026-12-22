@@ -1538,7 +1538,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         let row = self.text.offset_to_point(offset).row;
         let logical_start = self.text.line_start_offset(row);
 
-        if self.soft_wrap && self.is_code_editor() {
+        if self.soft_wrap {
             let wrap_point = self
                 .display_map
                 .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity);
@@ -1568,7 +1568,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         let logical_start = self.text.line_start_offset(row);
         let logical_end = self.text.line_end_offset(row);
 
-        if self.soft_wrap && self.is_code_editor() {
+        if self.soft_wrap {
             // Use the row the caret is drawn on: at a wrap boundary the raw offset would name
             // the next row, and a second End press would keep walking down instead of falling
             // through to the logical line end.
