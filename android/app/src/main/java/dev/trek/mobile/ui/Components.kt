@@ -90,7 +90,7 @@ fun Modifier.pressable(source: MutableInteractionSource, small: Boolean = false)
 }
 
 /** Trek's glass: a light surface with a faint rim and a soft shadow, for what floats over content. */
-fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false): Modifier = composed {
+fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false, solid: Boolean = false): Modifier = composed {
     val c = Trek.colors
     if (onCard) {
         // A button on a card: the card's colour shows through, with a light shadow.
@@ -98,7 +98,7 @@ fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false): Modifie
             .clip(shape).background(c.glassOnCard).border(0.5.dp, c.glassRim, shape)
     } else {
         this.shadow(if (c.dark) 10.dp else 8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = if (c.dark) 0.35f else 0.12f))
-            .clip(shape).background(c.glass).border(0.5.dp, c.glassRim, shape)
+            .clip(shape).background(if (solid) c.glass.copy(alpha = 1f) else c.glass).border(0.5.dp, c.glassRim, shape)
     }
 }
 
@@ -128,8 +128,8 @@ private fun Capsule(
 
 /** Ember: the action on what needs you, and Send. Dark text on it in both modes. */
 @Composable
-fun EmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
-    Capsule(text, onClick, modifier, enabled, Trek.colors.ember, Trek.colors.onEmber, FontWeight.SemiBold)
+fun EmberButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, icon: Int? = null) =
+    Capsule(text, onClick, modifier, enabled, Trek.colors.ember, Trek.colors.onEmber, FontWeight.SemiBold, icon)
 
 /** The screen's main button when nothing needs the user: the ink, filled. */
 @Composable

@@ -26,6 +26,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private val lock = Any()
     private var data = DemoData(System.currentTimeMillis())
     private var reads = DemoReads(data)
+    private val integrations = DemoIntegrations(System.currentTimeMillis())
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
     private var made = 0
@@ -140,7 +141,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             }
             ack(t.id)
         }
-        else -> throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+        else -> integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
     }
 
     private fun ack(threadId: String?) = ServerMessage.Ack(null, threadId, null, JsonObject(emptyMap()))
@@ -302,6 +303,6 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents")
+        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "bots")
     }
 }
