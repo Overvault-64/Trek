@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -121,11 +123,20 @@ fun Composer(
     var wasFocused by remember { mutableStateOf(false) }
     val currentText by rememberUpdatedState(text)
     val currentOnText by rememberUpdatedState(onText)
+    // The caret goes back once the field is there again, a frame after listening ends.
+    var refocus by remember { mutableStateOf(false) }
+    LaunchedEffect(voice.listening, refocus) {
+        if (refocus && !voice.listening) {
+            withFrameNanos { }
+            runCatching { focus.requestFocus() }
+            refocus = false
+        }
+    }
     // Fold what's been heard into the field, after whatever was typed, and stop listening.
-    fun keepDictation(refocus: Boolean = true) {
+    fun keepDictation(focusAfter: Boolean = true) {
         val kept = voice.keep()
         if (kept.isNotEmpty()) currentOnText(Dictated(kept).mergedInto(currentText))
-        if (refocus) runCatching { focus.requestFocus() }
+        if (focusAfter) refocus = true
     }
     val hear = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) voice.start(onNotice)
@@ -141,12 +152,12 @@ fun Composer(
     // Listening can't carry on in the background; keep the words rather than lose them.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, voice) {
-        val watch = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP && voice.listening) keepDictation(refocus = false) }
+        val watch = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_PAUSE && voice.listening) keepDictation(focusAfter = false) }
         lifecycle.addObserver(watch)
         onDispose {
             lifecycle.removeObserver(watch)
             // Leaving the thread stops listening and keeps the words in the draft.
-            if (voice.listening) keepDictation(refocus = false)
+            if (voice.listening) keepDictation(focusAfter = false)
         }
     }
     // The words with the caret. Words put back from outside (a message that didn't go) put the
@@ -195,7 +206,7 @@ fun Composer(
                     "Discard dictation", "discard-dictation", c.text.copy(alpha = 0.12f), Modifier.padding(start = 13.dp, top = 5.dp, bottom = 5.dp, end = 5.dp),
                     onClick = {
                         voice.drop()
-                        if (wasFocused) runCatching { focus.requestFocus() }
+                        if (wasFocused) refocus = true
                     },
                 ) { Icon(painterResource(R.drawable.ic_xmark), null, tint = c.text, modifier = Modifier.size(sym(13f))) }
                 RoundButton(

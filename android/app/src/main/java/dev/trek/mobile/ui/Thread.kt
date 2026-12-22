@@ -22,8 +22,6 @@ import androidx.compose.ui.semantics.contentDescription
 import dev.trek.mobile.model.ComposerRules
 import dev.trek.mobile.proto.Uploads
 import androidx.compose.runtime.CompositionLocalProvider
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import dev.trek.mobile.proto.RunState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -218,9 +216,11 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     var consult by remember(key) { mutableStateOf(Consult()) }
     // Photos, videos and files to send with it.
     val attached = remember(key) { model.attachments(key) }
+    // The draft changed behind this screen (a message with files went, or one came back): shown as it is.
+    LaunchedEffect(key) { model.draftResets.collect { if (it == key) text = model.draft(key) } }
     // The messages' images, from a computer that sends them.
     val pictures = remember(key, serves("attachment")) {
-        if (serves("attachment")) MessagePictures { item, index, px -> model.attachment(key, item, index, px) } else null
+        if (serves("attachment")) MessagePictures { item, index, px, long -> model.attachment(key, item, index, px, long) } else null
     }
     val mode = ComposerRules.mode(working, picked, host?.followUp)
 
@@ -364,48 +364,30 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                             Uploads.caption(photos.size, files.count { it.video }, files.count { !it.video })
                         }
                         val asking = consult.takeIf { it.with.isNotEmpty() && host?.features?.contains("consult") == true }
-                        busy = true
                         following = true
-                        scope.launch {
-                            // Photos as they go: smaller JPEGs, made off the main thread.
-                            val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
-                            if (files.isEmpty()) {
-                                text = ""
-                                model.keepDraft(key, "")
-                                attached.photos.clear()
-                                // Sent from the app's own scope: a message that doesn't go comes back
-                                // in the draft, ahead of anything typed since, even if this screen went.
-                                model.sendLater(key, words, mode, asking, images) { failed ->
-                                    if (failed != null) {
-                                        text = model.draft(key)
-                                        if (attached.photos.isEmpty()) attached.photos.addAll(photos)
-                                    } else if (asking != null && consult == asking) consult = Consult()
-                                    scope.launch {
-                                        // The button turns to Stop as the turn runs: a quick second tap
-                                        // on Send mustn't stop it.
-                                        if (failed == null) delay(500)
-                                        busy = false
-                                    }
+                        if (files.isEmpty()) {
+                            text = ""
+                            model.keepDraft(key, "")
+                            attached.photos.clear()
+                            busy = true
+                            // Sent from the app's own scope: a message that doesn't go comes back in
+                            // the draft, ahead of anything typed since, and its photos with it, even
+                            // if this screen went.
+                            model.sendLater(key, words, mode, asking, photos) { failed ->
+                                if (failed != null) text = model.draft(key)
+                                else if (asking != null && consult == asking) consult = Consult()
+                                scope.launch {
+                                    // The button turns to Stop as the turn runs: a quick second tap
+                                    // on Send mustn't stop it.
+                                    if (failed == null) delay(500)
+                                    busy = false
                                 }
-                            } else {
-                                // Videos and files go up first, a piece at a time; the message waits as
-                                // it is, and stays in the composer if they, or it, don't go.
-                                attached.uploading = true
-                                busy = false
-                                model.sendWithFiles(key, words, mode, asking, images, files, attached::change) { failed, resend ->
-                                    attached.uploading = false
-                                    if (failed == null) {
-                                        if (text.trim() == typed) {
-                                            text = ""
-                                            model.keepDraft(key, "")
-                                        }
-                                        attached.clear()
-                                        if (asking != null && consult == asking) consult = Consult()
-                                    } else if (resend) {
-                                        // A file it names may be gone from the computer: sent again next time.
-                                        files.forEach { f -> attached.change(f.id) { it.copy(sent = null) } }
-                                    }
-                                }
+                            }
+                        } else {
+                            // Videos and files go up first, a piece at a time; the message waits as it
+                            // is, and stays in the composer if they, or it, don't go.
+                            model.sendWithFiles(key, words, typed, mode, asking, photos, files) { failed ->
+                                if (failed == null && asking != null && consult == asking) consult = Consult()
                             }
                         }
                     },

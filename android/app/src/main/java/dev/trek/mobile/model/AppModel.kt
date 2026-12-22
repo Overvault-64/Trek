@@ -251,6 +251,10 @@ class AppModel(
     /** What a thread's composer holds besides its words: one per thread while the app runs, as its draft. */
     private val attached = java.util.concurrent.ConcurrentHashMap<String, ComposerAttachments>()
     fun attachments(key: String): ComposerAttachments = attached.getOrPut(key) { ComposerAttachments() }
+
+    private val _draftResets = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 16)
+    /** A thread's draft changed behind its screen (by its key): a composer showing it reads it again. */
+    val draftResets: kotlinx.coroutines.flow.SharedFlow<String> = _draftResets
     fun draft(key: String): String = drafts[key].orEmpty()
     fun keepDraft(key: String, text: String) {
         if (text.isEmpty()) drafts.remove(key) else drafts[key] = text
@@ -282,25 +286,40 @@ class AppModel(
 
     /**
      * Sends a message whose videos and files go up first (feature `uploads`), in the app's own
-     * scope: each that isn't on the thread's computer yet goes a piece at a time, `change` hearing
-     * how far it got and its upload id once it's in; then the message names them. `done` gets the
-     * refusal in words (null when it went), and whether the files should go again next time (the
-     * computer didn't take the message: one it names may be gone from it).
+     * scope, with the thread's composer locked meanwhile: each file that isn't on the thread's
+     * computer yet goes a piece at a time, its tile showing how far it got; then the message names
+     * them. Once it's gone the composer empties (its words too, if they're still those typed);
+     * if it didn't, all stays, and a refusal is said. `done` gets the refusal, or null.
      */
     fun sendWithFiles(
-        key: String, text: String, mode: String?, consult: Consult?, images: List<ImageUpload>, files: List<PickedFile>,
-        change: (String, (PickedFile) -> PickedFile) -> Unit, done: (String?, Boolean) -> Unit,
+        key: String, text: String, typed: String, mode: String?, consult: Consult?, photos: List<PickedPhoto>, files: List<PickedFile>,
+        done: (String?) -> Unit,
     ) {
+        val composer = attachments(key)
+        composer.uploading = true
         scope.launch {
             val failed: Pair<String, Boolean>? = try {
-                val ids = upload(key, files) { id, f -> withContext(Dispatchers.Main) { change(id, f) } }
+                val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
+                val ids = upload(key, files) { id, f -> withContext(Dispatchers.Main) { composer.change(id, f) } }
                 sendFor(key, text, mode, consult, images, ids)?.let { (it.message ?: "The computer didn't take that.") to (it.code == "bad_request") }
             } catch (e: RequestFailed) {
                 (e.message ?: "A file didn't go.") to false
             }
             withContext(Dispatchers.Main) {
-                failed?.let { notice(it.first) }
-                done(failed?.first, failed?.second ?: false)
+                composer.uploading = false
+                if (failed == null) {
+                    if (draft(key).trim() == typed) {
+                        keepDraft(key, "")
+                        _draftResets.tryEmit(key)
+                    }
+                    composer.clear()
+                } else {
+                    // The computer didn't take the message: a file it names may be gone from it, so
+                    // they go again next time.
+                    if (failed.second) files.forEach { f -> composer.change(f.id) { it.copy(sent = null) } }
+                    notice(failed.first)
+                }
+                done(failed?.first)
             }
         }
     }
@@ -321,6 +340,8 @@ class AppModel(
                 val id = uploadOne(conn, file) { fraction -> change(file.id) { it.copy(progress = fraction) } }
                 change(file.id) { it.copy(progress = null, sent = hostId to id) }
                 ids.add(id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 change(file.id) { it.copy(progress = null) }
                 throw e as? RequestFailed ?: RequestFailed("Couldn't read ${file.name}")
@@ -348,12 +369,12 @@ class AppModel(
     }
 
     /** Image `index` of message `itemId` in thread `key`, as the computer sends it, kept while the app runs. */
-    suspend fun attachment(key: String, itemId: String, index: Int, maxPx: Int): android.graphics.Bitmap? {
-        val cacheKey = "$key/$itemId/$index@$maxPx"
+    suspend fun attachment(key: String, itemId: String, index: Int, maxPx: Int, long: String): android.graphics.Bitmap? {
+        val cacheKey = "$key/$itemId/$index@$maxPx/$long"
         pictures.get(cacheKey)?.let { return it }
         val (hostId, threadId) = split(key) ?: return null
         val conn = connections[hostId] ?: return null
-        val reply = runCatching { conn.request(ClientMessage.Attachment(threadId, itemId, index, maxPx, "top"), timeoutMs = 60_000) }.getOrNull()
+        val reply = runCatching { conn.request(ClientMessage.Attachment(threadId, itemId, index, maxPx, long), timeoutMs = 60_000) }.getOrNull()
         val image = (reply as? ServerMessage.AttachmentImage)?.let { withContext(Dispatchers.Default) { Picking.decode(it.data) } } ?: return null
         pictures.put(cacheKey, image)
         return image
@@ -369,14 +390,19 @@ class AppModel(
      * words go back in the draft, ahead of anything typed since (as on the iPhone), and the notice
      * says why. `done` gets the refusal, or null.
      */
-    fun sendLater(key: String, text: String, mode: String?, consult: Consult? = null, images: List<ImageUpload> = emptyList(), done: (String?) -> Unit) {
+    fun sendLater(key: String, text: String, mode: String?, consult: Consult? = null, photos: List<PickedPhoto> = emptyList(), done: (String?) -> Unit) {
         scope.launch {
+            // Photos as they go: smaller JPEGs, made off the main thread.
+            val images = withContext(Dispatchers.Default) { photos.mapNotNull { it.upload() } }
             val failed = send(key, text, mode, consult, images)
             // On the main thread, in step with the typing it merges with.
             withContext(Dispatchers.Main) {
                 if (failed != null) {
                     val typed = draft(key)
                     keepDraft(key, if (typed.isBlank()) text else text + "\n" + typed)
+                    // Its photos too, unless others were picked since.
+                    attachments(key).photos.let { if (it.isEmpty()) it.addAll(photos) }
+                    _draftResets.tryEmit(key)
                     notice(failed)
                 }
                 done(failed)

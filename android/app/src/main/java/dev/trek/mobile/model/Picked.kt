@@ -118,7 +118,13 @@ object Picking {
             for (uri in uris) {
                 val type = context.contentResolver.getType(uri).orEmpty()
                 if (type.startsWith("video/")) {
-                    val copied = runCatching { copy(context, uri, false) }.getOrNull()
+                    val (name, size) = describe(context, uri)
+                    val refused = Uploads.tooBig(name, size)
+                    if (refused != null) {
+                        failed(refused)
+                        continue
+                    }
+                    val copied = runCatching { copy(context, uri, false, name) }.getOrNull()
                     if (copied == null) lostVideo = true else videos.add(copied)
                 } else {
                     val image = runCatching { picture(context, uri) }.getOrNull()
@@ -141,6 +147,12 @@ object Picking {
             }
         }
     }
+
+    /**
+     * Where picks are read and copied: the app's, not the screen's, so a pick finishes, and lands in
+     * its thread's composer, even if the screen went meanwhile.
+     */
+    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Empties the copies (at launch: no composer holds one then). */
     fun clearCopies(context: Context) {

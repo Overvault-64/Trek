@@ -6,7 +6,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -60,10 +60,11 @@ import dev.trek.mobile.ui.theme.TrekType
 
 /**
  * Where a thread's messages' images come from: the computer (feature `attachment`), image `index`
- * of message `itemId` at most `maxPx` wide. Null where the computer doesn't send them.
+ * of message `itemId` at most `maxPx` wide. `long` says what of a long screenshot comes: its
+ * `top` (for a tile) or the `whole` of it (for the viewer). Null where the computer doesn't send them.
  */
 fun interface MessagePictures {
-    suspend fun load(itemId: String, index: Int, maxPx: Int): Bitmap?
+    suspend fun load(itemId: String, index: Int, maxPx: Int, long: String): Bitmap?
 }
 
 /** The pictures of the thread on screen; a transcript shown elsewhere has none. */
@@ -126,7 +127,7 @@ private fun MessageImages(itemId: String, count: Int, pictures: MessagePictures)
                 Modifier.size(side).clip(shape).clickable(role = Role.Image) { open = i }
                     .semantics { contentDescription = "Image ${i + 1} of $count" }.testTag("message-image"),
             ) {
-                Thumbnail(side) { pictures.load(itemId, i, 480) }
+                Thumbnail(side) { pictures.load(itemId, i, 480, "top") }
                 if (i == shown - 1 && count > shown) {
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
                         Text("+${count - shown + 1}", style = TrekType.headline.copy(fontFeatureSettings = TrekType.tabular), color = Color.White)
@@ -136,7 +137,7 @@ private fun MessageImages(itemId: String, count: Int, pictures: MessagePictures)
         }
     }
     open?.let { start ->
-        ImageViewer(count, start, onDismiss = { open = null }) { i -> pictures.load(itemId, i, 2048) }
+        ImageViewer(count, start, onDismiss = { open = null }) { i -> pictures.load(itemId, i, 2048, "whole") }
     }
 }
 
@@ -171,6 +172,11 @@ fun ImageViewer(count: Int, start: Int, onDismiss: () -> Unit, load: suspend (In
                 val image by produceState<Result<Bitmap?>?>(null, page) { value = Result.success(load(page)) }
                 var zoom by remember { mutableFloatStateOf(1f) }
                 var pan by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                // Pinch zooms; a drag pans only a zoomed image, so at its size a swipe turns the page.
+                val gestures = rememberTransformableState { z, p, _ ->
+                    zoom = (zoom * z).coerceIn(1f, 5f)
+                    pan = if (zoom == 1f) androidx.compose.ui.geometry.Offset.Zero else pan + p * zoom
+                }
                 LaunchedEffect(pager.currentPage) { if (pager.currentPage != page) { zoom = 1f; pan = androidx.compose.ui.geometry.Offset.Zero } }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val b = image?.getOrNull()
@@ -178,12 +184,7 @@ fun ImageViewer(count: Int, start: Int, onDismiss: () -> Unit, load: suspend (In
                         b != null -> Image(
                             b.asImageBitmap(), "Image ${page + 1} of $count",
                             Modifier.fillMaxSize()
-                                .pointerInput(Unit) {
-                                    detectTransformGestures { _, p, z, _ ->
-                                        zoom = (zoom * z).coerceIn(1f, 5f)
-                                        pan = if (zoom == 1f) androidx.compose.ui.geometry.Offset.Zero else pan + p
-                                    }
-                                }
+                                .transformable(gestures, canPan = { zoom > 1f })
                                 .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
                             contentScale = ContentScale.Fit,
                         )

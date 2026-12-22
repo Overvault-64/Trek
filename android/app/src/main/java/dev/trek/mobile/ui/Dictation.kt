@@ -3,6 +3,8 @@ package dev.trek.mobile.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -91,6 +93,9 @@ class Dictation(private val context: Context) {
         openRound()
     }
 
+    /** For a round put off a moment while the recogniser is still busy with the last. */
+    private val later = Handler(Looper.getMainLooper())
+
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) = Unit
         override fun onBeginningOfSpeech() = Unit
@@ -116,6 +121,11 @@ class Dictation(private val context: Context) {
             when (error) {
                 // Nothing to transcribe yet, or a round ended under the next one: listening goes on.
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_CLIENT -> nextRound()
+                // The last round hasn't let go yet: cancel it and start the next a moment later.
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                    runCatching { recognizer?.cancel() }
+                    later.postDelayed({ if (listening) nextRound() }, 250)
+                }
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                     fail("Trek needs the microphone to hear you. Turn it on in Settings › Apps › Trek › Permissions.")
                 SpeechRecognizer.ERROR_AUDIO ->
@@ -147,6 +157,7 @@ class Dictation(private val context: Context) {
 
     /** Everything stops, and the heard words and bars are cleared. */
     private fun finish() {
+        later.removeCallbacksAndMessages(null)
         recognizer?.let {
             runCatching { it.cancel() }
             runCatching { it.destroy() }

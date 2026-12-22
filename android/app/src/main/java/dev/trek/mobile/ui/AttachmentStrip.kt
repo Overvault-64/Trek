@@ -36,7 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -220,8 +219,9 @@ private fun ProgressRing(fraction: Float, size: androidx.compose.ui.unit.Dp, on:
 @Composable
 fun AttachButton(attached: ComposerAttachments, uploads: Boolean, enabled: Boolean, onNotice: (String) -> Unit) {
     val c = Trek.colors
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    // The app's, as the picks outlive the screen.
+    val context = LocalContext.current.applicationContext
+    val scope = Picking.scope
     var menu by remember { mutableStateOf(false) }
     val media = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(Uploads.PICK_LIMIT)) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
