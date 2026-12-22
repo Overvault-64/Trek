@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.TextStyle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -37,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -113,10 +115,12 @@ private fun storedIcon(model: AppModel, hostId: String, hash: String?, ask: Inte
     return loaded
 }
 
+private val Grey = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+
 @Composable
-private fun Picture(icon: IconStore.Icon, modifier: Modifier) = Image(
+private fun Picture(icon: IconStore.Icon, modifier: Modifier, grey: Boolean = false) = Image(
     icon.image.asImageBitmap(), null, modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-    colorFilter = if (icon.template) ColorFilter.tint(Trek.colors.text) else null,
+    colorFilter = if (icon.template) ColorFilter.tint(Trek.colors.text) else if (grey) Grey else null,
 )
 
 @Composable
@@ -127,7 +131,7 @@ private fun Initial(name: String, size: Dp, share: Float) = Text(
 
 /** A listed server's logo on its tile; its first letter on a quiet tile when Trek has none. */
 @Composable
-fun IntegrationLogo(model: AppModel, hostId: String, hash: String?, entry: String?, name: String, size: Dp = 30.dp, modifier: Modifier = Modifier) {
+fun IntegrationLogo(model: AppModel, hostId: String, hash: String?, entry: String?, name: String, size: Dp = 30.dp, modifier: Modifier = Modifier, grey: Boolean = false) {
     val c = Trek.colors
     val shape = RoundedCornerShape(size * 0.24f)
     val icon = storedIcon(model, hostId, if (entry != null) hash else null, IntegrationIcon(integration = entry))
@@ -135,7 +139,7 @@ fun IntegrationLogo(model: AppModel, hostId: String, hash: String?, entry: Strin
         modifier.size(size).clip(shape).background(if (icon == null) c.text.copy(alpha = 0.06f) else Color.Transparent)
             .border(1.dp, c.text.copy(alpha = 0.08f), shape),
         contentAlignment = Alignment.Center,
-    ) { if (icon != null) Picture(icon, Modifier) else Initial(name, size, 0.45f) }
+    ) { if (icon != null) Picture(icon, Modifier, grey) else Initial(name, size, 0.45f) }
 }
 
 /** A bot's picture, round: one of Trek's characters or the picture it was given; its first letter while there's none. */
@@ -200,7 +204,7 @@ fun RowsScope.pairAgain(takes: Boolean, scan: () -> Unit) {
 fun RowsScope.machineAsk(host: HostUi, asking: String, failure: String?, retry: () -> Unit) = row("ask") {
     val c = Trek.colors
     if (failure != null && host.connected) {
-        Icon(painterResource(R.drawable.lucide_wifi_off), null, tint = c.caution, modifier = Modifier.size(20.dp))
+        Icon(painterResource(R.drawable.ic_wifi_exclamationmark), null, tint = c.caution, modifier = Modifier.size(20.dp))
         Text(failure, style = TrekType.body, color = c.muted, modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
         GlassWord("Try again", retry)
     } else {
@@ -214,15 +218,16 @@ fun RowsScope.machineAsk(host: HostUi, asking: String, failure: String?, retry: 
 
 /** A small glass button with a word on it. */
 @Composable
-fun GlassWord(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, on: Boolean = false) {
+fun GlassWord(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, on: Boolean = false, enabled: Boolean = true,
+    style: TextStyle = TrekType.inter(15f, if (on) FontWeight.SemiBold else FontWeight.Medium),
+) {
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
     Box(
         modifier.pressable(source).glass(CircleShape, onCard = true)
-            .then(if (on) Modifier.background(c.text.copy(alpha = 0.12f)) else Modifier)
-            .clickable(source, null, role = Role.Button, onClick = onClick).semantics { if (on) selected = true }.padding(horizontal = 14.dp, vertical = 8.dp),
+            .clickable(source, null, enabled, role = Role.Button, onClick = onClick).semantics { if (on) selected = true }.padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, style = TrekType.inter(15f, if (on) FontWeight.SemiBold else FontWeight.Medium), color = c.text, maxLines = 1) }
+    ) { Text(text, style = style, color = c.text, maxLines = 1) }
 }
 
 /** Runs `work` while the app is in front (again from its start when it comes back), and never behind another app. */
@@ -267,7 +272,7 @@ fun IntegrationPlace(model: AppModel, nav: Nav, kind: IntegrationKind) {
                 serving.forEach { h -> link(h.name, kind.summary, kind.icon, key = h.hostId) { nav.push(place(kind.page, h.hostId)) } }
             }
         }
-        else -> PlaceMissing(nav, kind.title, kind.icon, kind.about, "They run", ui.hosts) { it.needsUpdateLine(kind.title) }
+        else -> PlaceMissing(nav, kind.title, kind.icon, kind.about, "They run", ui.computers) { it.needsUpdateLine(kind.title) }
     }
 }
 
@@ -286,7 +291,7 @@ fun PlaceMissing(nav: Nav, title: String, icon: Int, about: String, runs: String
                 Text(about, style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center)
                 if (computers.isEmpty()) {
                     Text("$runs in Trek on your Mac or PC. Pair this phone with one to use $title here.", style = TrekType.subheadline, color = c.text, textAlign = TextAlign.Center)
-                    EmberButton("Add a machine…", { nav.push(Screen.Scan) }, icon = R.drawable.lucide_plus)
+                    EmberButton("Add a machine…", { nav.push(Screen.Scan) }, icon = R.drawable.ic_plus)
                 }
                 computers.forEach { h ->
                     Row(
@@ -294,7 +299,7 @@ fun PlaceMissing(nav: Nav, title: String, icon: Int, about: String, runs: String
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(c.text.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
-                            Icon(painterResource(R.drawable.lucide_laptop), null, tint = c.text, modifier = Modifier.size(18.dp))
+                            Icon(painterResource(R.drawable.ic_laptopcomputer), null, tint = c.text, modifier = Modifier.size(23.dp))
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(h.name, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)

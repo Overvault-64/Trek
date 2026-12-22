@@ -322,6 +322,8 @@ sealed interface ServerMessage {
         val unlisted: List<ThreadSummary>,
         /** Whether the computer lets a thread run with no prompts and no sandbox. */
         val fullAccess: Boolean = false,
+        /** How the computer looks; none from one too old to say, or that said it in a way this app can't read. */
+        val look: dev.trek.mobile.model.MacLook? = null,
     ) : ServerMessage
     data class Thread(val thread: ThreadSummary) : ServerMessage
     data class Unlisted(val thread: ThreadSummary) : ServerMessage
@@ -333,7 +335,7 @@ sealed interface ServerMessage {
     data class Ack(override val re: String?, val threadId: String?, val text: String?, val raw: JsonObject) : ServerMessage
     data class Error(override val re: String?, val code: String, val message: String) : ServerMessage
     data class Pong(override val re: String?) : ServerMessage
-    /** The reply to `settings`; only what this app reads of it. */
+    /** The reply to `settings` and `set_settings`. */
     data class Settings(
         override val re: String?,
         val sessionApprovals: Boolean?,
@@ -343,7 +345,13 @@ sealed interface ServerMessage {
         val followUp: String? = null,
         /** The computer lets this phone write permission rules (only the computer changes that). */
         val phoneRules: Boolean? = null,
-    ) : ServerMessage
+        /** All of them; null when they can't be read, which costs the page of them and nothing else. */
+        val all: ComputerSettings? = null,
+    ) : ServerMessage {
+        companion object {
+            fun of(re: String?, s: ComputerSettings) = Settings(re, s.session_approvals, s.default_agent, s.default_model, s.follow_up.name, s.phone_rules, s)
+        }
+    }
     /** The reply to `upload_part`: how much of the file the computer has; `done` once it's all in. */
     data class UploadProgress(override val re: String?, val uploadId: String, val received: Long, val total: Long, val done: Boolean) : ServerMessage
     /** The reply to `attachment`: one image of a message, base64; `cut` when it's only the top of a long one. */
@@ -371,7 +379,7 @@ sealed interface ServerMessage {
                 when (type) {
                     "paired" -> Paired(re, o.str("token")!!, o.decode("host")!!, o.strings("routes"), o.strings("features"))
                     "welcome" -> Welcome(re, o.decode("host")!!, o.strings("routes"), o.strings("features"))
-                    "snapshot" -> Snapshot(o.each("threads"), o.each("projects"), o.each("agents"), o.each("unlisted"), o.bool("full_access") ?: false)
+                    "snapshot" -> Snapshot(o.each("threads"), o.each("projects"), o.each("agents"), o.each("unlisted"), o.bool("full_access") ?: false, o.look())
                     "thread" -> Thread(o.decode("thread")!!)
                     "unlisted" -> Unlisted(o.decode("thread")!!)
                     "thread_removed" -> ThreadRemoved(o.str("thread_id")!!)
@@ -382,12 +390,12 @@ sealed interface ServerMessage {
                     "ack" -> Ack(re, o.str("thread_id"), o.str("text"), o)
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
-                    "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"), o.bool("phone_rules"))
+                    "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"), o.bool("phone_rules"), runCatching { wireJson.decodeFromJsonElement<ComputerSettings>(o) }.getOrNull())
                     "upload_progress" -> UploadProgress(re, o.str("upload_id").orEmpty(), o.long("received") ?: 0, o.long("total") ?: 0, o.bool("done") ?: false)
                     "attachment" -> AttachmentImage(re, o.str("thread_id").orEmpty(), o.str("item_id").orEmpty(), o.long("index")?.toInt() ?: 0, o.str("data").orEmpty(), o.bool("cut") ?: false)
                     "usage", "search_results", "basecamp", "notes", "note", "sub_agent",
-                    "bots", "bot_check", "connections", "connection_catalog", "icon",
-                    "git_status", "git_diff", "git_branches" -> Reply(type, re, o)
+                    "bots", "bot_check", "connections", "connection_catalog", "phone_sign_in", "icon",
+                    "rules", "rule_test", "git_status", "git_diff", "git_branches" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }
@@ -400,6 +408,10 @@ private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitiv
 private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
 private fun JsonObject.strings(key: String): List<String> =
     (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
+
+/** A look this app can't read costs only itself, not the threads that came with it. */
+private fun JsonObject.look(): dev.trek.mobile.model.MacLook? =
+    runCatching { decode<dev.trek.mobile.model.MacLook>("look") }.getOrNull()
 
 private inline fun <reified T> JsonObject.decode(key: String): T? =
     this[key]?.let { wireJson.decodeFromJsonElement<T>(it) }

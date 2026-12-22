@@ -305,15 +305,15 @@ fun Markdown(
 ) {
     val c = Trek.colors
     val blocks = remember(text) { MarkdownParser.blocks(text) }
-    val code = SpanStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium, fontSize = (size * 0.86f).sp)
-    val link = SpanStyle(color = c.emberInk)
-    val body = TrekType.inter(size, extraLine = 3f).copy(color = color)
+    val code = SpanStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium, fontSize = (size * 0.86f * TrekType.look.conversationScale.toFloat()).sp)
+    val link = SpanStyle(color = c.link)
+    val body = TrekType.conversation(size, extraLine = 3f).copy(color = color)
     val read: (String) -> AnnotatedString = { MarkdownParser.inline(it, code, link) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (b in blocks) when (b) {
             is MdBlock.Heading -> MathText(
                 b.text,
-                style = TrekType.inter(if (b.level <= 2) size + 4f else size + 1f, FontWeight.SemiBold).copy(color = color),
+                style = TrekType.conversation(if (b.level <= 2) size + 4f else size + 1f, FontWeight.SemiBold).copy(color = color),
                 modifier = Modifier.semantics { heading() },
                 inline = read,
             )
@@ -328,7 +328,7 @@ fun Markdown(
                 if (MarkdownParser.firstWord(b.lang) == "trek-viz") VizFence(b.text, b.closed, live) else CodeBlock(b.lang, b.text, size)
             is MdBlock.Table -> MdTable(b, size, color, code, link)
             is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(c.border))
+                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(Trek.corner(1f))).background(c.border))
                 MathText(b.text, style = body.copy(color = c.muted), modifier = Modifier.padding(start = 10.dp), inline = read)
             }
             MdBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(c.border))
@@ -397,7 +397,7 @@ private fun CodeBlock(lang: String, text: String, size: Float) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(1600); copied = false } }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(Trek.corner(12f))
     Column(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.border, shape)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 30.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -439,7 +439,7 @@ private class Grid {
 private fun MdTable(t: MdBlock.Table, size: Float, color: Color, code: SpanStyle, link: SpanStyle) {
     val c = Trek.colors
     val grid = remember(t) { Grid() }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(Trek.corner(12f))
     val cols = t.header.size
     val all = listOf(t.header) + t.rows
     Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
@@ -450,7 +450,7 @@ private fun MdTable(t: MdBlock.Table, size: Float, color: Color, code: SpanStyle
                         Box(Modifier.padding(horizontal = 11.dp, vertical = 8.dp)) {
                             MathText(
                                 cell,
-                                style = TrekType.inter(size * 0.88f, if (r == 0) FontWeight.SemiBold else FontWeight.Normal, extraLine = 2f).copy(
+                                style = TrekType.conversation(size * 0.88f, if (r == 0) FontWeight.SemiBold else FontWeight.Normal, extraLine = 2f).copy(
                                     color = color,
                                     textAlign = when (t.align[col]) {
                                         MdBlock.Align.Center -> TextAlign.Center

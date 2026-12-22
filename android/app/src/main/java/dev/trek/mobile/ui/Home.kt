@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.R
+import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.HostThread
 import dev.trek.mobile.model.RowStatus
 import dev.trek.mobile.model.ThreadSections
@@ -110,6 +111,7 @@ fun HomeScreen(
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Box(Modifier.fillMaxSize().background(c.window)) {
+        ArtBackdrop(ArtSurface.THREAD_LIST, 300.dp)
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
@@ -151,7 +153,7 @@ fun HomeScreen(
                 }
             }
         }
-        TopGround(under = under, title = "Threads", showTitle = smallTitle, trailing = { usage() })
+        TopGround(under = under, title = "Threads", showTitle = smallTitle, trailing = { usage() }, art = ArtSurface.THREAD_LIST)
         Toasts(toasts)
     }
 }
@@ -177,7 +179,7 @@ private fun NeedsYou(rows: List<HostThread>, all: Boolean, onMore: () -> Unit, m
     val c = Trek.colors
     Column(
         Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp)).background(c.emberWash).testTag("section-Needs you"),
+            .clip(RoundedCornerShape(Trek.corner(18f))).background(c.emberWash).testTag("section-Needs you"),
     ) {
         Row(
             Modifier.padding(start = 8.dp, end = 6.dp, top = 16.dp, bottom = 2.dp).semantics(mergeDescendants = true) { heading() },
@@ -290,6 +292,27 @@ fun ThreadRow(
         else -> c.text
     }
     val project = t.project?.takeIf { !it.isNone && it.name.isNotEmpty() }
+    if (Trek.compact) return Row(
+        // One line for every thread: its mark, project and title, then the state's words or the time.
+        modifier.fillMaxWidth().heightIn(min = 40.dp)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(start = start, end = end, top = 7.dp, bottom = 7.dp)
+            .testTag("row-${t.id}").semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) { StatusDot(kind) }
+        project?.let { ProjectBadge(it.hue, it.monogram, 15.dp, label = it.name) }
+        Text(
+            t.title.ifEmpty { "New thread" }, style = TrekType.inter(17f, if (t.unseen) FontWeight.SemiBold else FontWeight.Normal),
+            color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        SubAgents(t)
+        if (words != null) Text(words, style = TrekType.inter(13f, FontWeight.Medium), color = wordsColor, maxLines = 1)
+        else Text(
+            relativeTime(t.updated_at), style = TrekType.inter(15f).copy(fontFeatureSettings = TrekType.tabular),
+            color = c.muted.copy(alpha = 0.8f), maxLines = 1,
+        )
+    }
     Column(
         modifier.fillMaxWidth().heightIn(min = 44.dp)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -353,7 +376,7 @@ private fun SubAgents(t: ThreadSummary) {
     ) {
         running.take(3).forEachIndexed { i, a ->
             Box(
-                Modifier.offset(x = (-4.5).dp * i).clip(RoundedCornerShape(4.5.dp)).background(c.window).padding(1.dp),
+                Modifier.offset(x = (-4.5).dp * i).clip(RoundedCornerShape(Trek.corner(4.5f))).background(c.window).padding(1.dp),
             ) { AgentLogo(a.agent?.logo ?: a.agent?.key.orEmpty(), 15.dp) }
         }
         Text(

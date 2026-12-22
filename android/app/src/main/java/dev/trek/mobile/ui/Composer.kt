@@ -172,7 +172,7 @@ fun Composer(
                 AttachButton(attached, uploads, enabled = !uploading, onNotice = onNotice)
             }
         }
-        Row(Modifier.weight(1f).glass(RoundedCornerShape(22.dp)), verticalAlignment = Alignment.Bottom) {
+        Row(Modifier.weight(1f).glass(RoundedCornerShape(Trek.corner(22f))), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f).padding(start = 16.dp, top = 11.dp, bottom = 11.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (!attached.isEmpty) AttachmentStrip(attached, locked = uploading)
                 AnimatedVisibility(working, enter = fadeIn(), exit = fadeOut()) { ModeChip(mode, onMode) }

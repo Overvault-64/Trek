@@ -363,7 +363,7 @@ private fun Modifier.cardPress(source: MutableInteractionSource): Modifier = pre
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CardFrame(card: RemoteCard, header: HeaderSpec, content: @Composable ColumnScope.() -> Unit, footer: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(Trek.corner(14f))
     val uri = LocalUriHandler.current
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }

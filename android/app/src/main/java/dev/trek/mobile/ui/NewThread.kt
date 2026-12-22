@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -61,15 +62,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.trek.mobile.ui.phone.ChatGPTPlanRow
+import dev.trek.mobile.proto.AgentRef
+import dev.trek.mobile.phone.ThisDevice
+import dev.trek.mobile.phone.PhoneAgents
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.AppModel.Companion.NEW_THREAD_DRAFT
+import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.NewThreadDefaults
 import dev.trek.mobile.model.StudyKind
 import dev.trek.mobile.model.needsUpdateLine
-import dev.trek.mobile.ui.integrations.serves
 import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.proto.ProjectSummary
+import dev.trek.mobile.ui.form.label
+import dev.trek.mobile.ui.integrations.serves
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
 
@@ -79,7 +86,7 @@ import dev.trek.mobile.ui.theme.TrekType
  * thread" defaults until one is picked here) and, in a git project, a worktree or the folder itself.
  */
 @Composable
-fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> Unit, startStudy: StudyKind? = null, startOn: String? = null) {
+fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> Unit, startStudy: StudyKind? = null, startOn: String? = null, onSetUp: () -> Unit = {}) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val c = Trek.colors
     val view = LocalView.current
@@ -87,9 +94,13 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
     LaunchedEffect(Unit) { model.notices.collect { snack.showSnackbar(it) } }
 
     val hosts = ui.hosts
-    var hostId by rememberSaveable { mutableStateOf(startOn) }
+    // The machine it opened on stays its machine: one dropping off mustn't move it to another.
+    var hostId by rememberSaveable { mutableStateOf(startOn ?: model.mainHost()) }
     val host = hosts.firstOrNull { it.hostId == hostId }
         ?: hosts.firstOrNull { it.state is ConnectionState.Connected } ?: hosts.firstOrNull()
+    val onPhone = host?.isPhone == true
+    // This phone has no model yet: setting one up is the way to start.
+    val needsModel = onPhone && ui.agents[host?.hostId].isNullOrEmpty()
     val projects = host?.let { ui.projects[it.hostId] }.orEmpty()
     val agents = host?.let { ui.agents[it.hostId] }.orEmpty()
 
@@ -110,12 +121,13 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
     var busy by remember { mutableStateOf(false) }
     // A study session of this kind instead of a thread in a project.
     var studyKey by rememberSaveable { mutableStateOf(startStudy?.key) }
-    val study = StudyKind.of(studyKey)
+    val study = if (onPhone) null else StudyKind.of(studyKey)
     val noStudyHere = study != null && host != null && !host.serves("study")
 
     val connected = host?.state is ConnectionState.Connected
     val blocker = when {
-        host == null -> "No computer is paired."
+        host == null -> "No machine is paired."
+        needsModel -> "Set up a model first."
         !connected -> "${host.name} isn't connected. Start the thread once it is."
         agent == null -> "${host.name} hasn't listed its agents yet."
         noStudyHere -> host.needsUpdateLine("Study")
@@ -128,6 +140,8 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
         val a = agent ?: return
         val words = text.trim()
         if (words.isEmpty() || busy) return
+        model.beforeSharing(h.hostId, AgentRef(a.key, a.name, a.logo)) {
+        if (busy) return@beforeSharing
         busy = true
         Haptics.confirm(view)
         // Started from the app's own scope: once the computer has it the draft goes, even if this
@@ -144,6 +158,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
             busy = false
             result.onSuccess(onStarted).onFailure { Haptics.reject(view) }
         }
+        }
     }
 
     val hint = study?.placeholder ?: "Describe the task"
@@ -151,26 +166,36 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
     Box(Modifier.fillMaxSize().background(c.window)) {
-        Backdrop(420.dp)
+        ArtBackdrop(ArtSurface.NEW_THREAD, 520.dp)
         Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding().statusBarsPadding().padding(top = BarHeight)) {
             Spacer(Modifier.weight(1f))
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(110.dp).background(Brush.radialGradient(listOf(Color(0xFFFF7A3D).copy(alpha = 0.45f), Color(0xFFFF7A3D).copy(alpha = 0f)))))
-                    Image(painterResource(trekMark()), null, Modifier.size(50.dp))
+                    // The mark's soft glow, a shadow on the iPhone: it takes no room.
+                    Image(painterResource(trekMark()), null, Modifier.size(50.dp).drawBehind {
+                        val glow = Color(0xFFFF7A3D)
+                        val r = 46.dp.toPx()
+                        drawCircle(Brush.radialGradient(0f to glow.copy(alpha = 0.22f), 0.45f to glow.copy(alpha = 0.12f), 0.75f to glow.copy(alpha = 0.035f), 1f to glow.copy(alpha = 0f), center = center, radius = r), r)
+                    })
                 }
                 Text(
                     if (study == null) "What are we building?" else "What are we studying?", style = TrekType.inter(28f, FontWeight.SemiBold).copy(letterSpacing = (-0.5).sp),
-                    color = c.text, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
+                    color = c.label, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
                 )
                 if (host != null) Text(
-                    if (study == null) "Runs on ${host.name}" else "${study.blurb}. The tutor asks on cards you answer here; it runs on ${host.name}.",
+                    if (study == null) "Runs on ${if (onPhone) "this ${ThisDevice.NOUN}" else host.name}" else "${study.blurb}. The tutor asks on cards you answer here; it runs on ${host.name}.",
                     style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center,
                 )
-                blocker?.let {
+                val phone = model.phone
+                if (phone != null && onPhone && agent?.key == PhoneAgents.CHATGPT) {
+                    val plan by phone.accounts.state.collectAsStateWithLifecycle()
+                    ChatGPTPlanRow(plan.limited, compact = true)
+                }
+                if (needsModel) EmberButton("Set up a model on this ${ThisDevice.NOUN}", onSetUp, Modifier.testTag("set-up-model"), icon = R.drawable.ic_key)
+                else blocker?.let {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(painterResource(if (noStudyHere) R.drawable.ic_arrow_down_circle else R.drawable.ic_wifi_exclamationmark), null, tint = c.caution, modifier = Modifier.size(sym(13f)))
                         Text(it, style = TrekType.footnote, color = c.caution, textAlign = TextAlign.Center, modifier = Modifier.testTag("cant-start"))
@@ -211,7 +236,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                                 for (h in hosts) MenuRow(h.name, h.hostId == host.hostId) { hostId = h.hostId; close() }
                             }
                         }
-                        MenuChip(
+                        if (!onPhone) MenuChip(
                             "Study: ${study?.label ?: "off"}", "pick-study", selected = study != null, arrow = false,
                             label = {
                                 Icon(painterResource(R.drawable.lucide_graduation_cap), null, tint = if (study != null) c.accent else c.muted, modifier = Modifier.size(14.dp))
@@ -224,7 +249,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
                             }
                         }
                         // A session works in the learner's study folder: no project or worktree to pick.
-                        if (host != null && study == null) {
+                        if (host != null && study == null && !onPhone) {
                             MenuChip(
                                 "Project: ${project?.name ?: "No project"}", "pick-project",
                                 label = {

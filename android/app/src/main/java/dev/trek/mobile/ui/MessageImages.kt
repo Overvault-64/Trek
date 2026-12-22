@@ -91,7 +91,7 @@ fun UserMessage(item: Item) {
 private fun UserBubble(text: String, images: Int, itemId: String) {
     val c = Trek.colors
     val pictures = LocalMessagePictures.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(Trek.corner(18f))
     Row(Modifier.fillMaxWidth().padding(start = 48.dp), horizontalArrangement = Arrangement.End) {
         Column(
             Modifier.clip(shape).background(c.surface).border(0.5.dp, c.border, shape).padding(horizontal = 15.dp, vertical = 11.dp),

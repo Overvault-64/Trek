@@ -15,7 +15,10 @@ import dev.trek.mobile.proto.BotsList
 import dev.trek.mobile.proto.CheckBot
 import dev.trek.mobile.proto.ClientMessage
 import dev.trek.mobile.proto.DoBotAction
+import dev.trek.mobile.proto.DoConnectionAction
 import dev.trek.mobile.proto.GetBots
+import dev.trek.mobile.proto.GetConnectionCatalog
+import dev.trek.mobile.proto.GetConnections
 import dev.trek.mobile.proto.HireBot
 import dev.trek.mobile.proto.IntegrationIcon
 import dev.trek.mobile.proto.MuseNote
@@ -35,6 +38,7 @@ class DemoIntegrations(private val now: Long) {
     private var counter = 0
     private fun nextId() = ++counter
     private var allowAsks = 0
+    val connections = DemoConnections()
 
     private val bots = mutableListOf(
         BotRow("bot-routine", "Morning brief", "grok-bot", state = BotState.connected, words = "Finished", on = true,
@@ -96,6 +100,7 @@ class DemoIntegrations(private val now: Long) {
                 if (h.schedule.isEmpty()) "Ready" else "Next run: ${h.schedule}", on = true, can_pause = true))
             reply("bots", botsList())
         }
+        is GetConnections, is GetConnectionCatalog, is DoConnectionAction -> connections.answer(m)
         is IntegrationIcon -> throw RequestFailed("No icon for that", "not_found")
         else -> null
     }

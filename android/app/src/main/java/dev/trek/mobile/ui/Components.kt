@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import dev.trek.mobile.R
+import dev.trek.mobile.ui.theme.LocalCalm
 import dev.trek.mobile.ui.theme.TrekType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -344,10 +345,16 @@ fun Breathing(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** The user turned animations off (Settings › Accessibility › Remove animations). */
+/** Fewer animations: turned off in the phone's accessibility settings, in Trek's, or by a theme that holds still. */
 @Composable
 fun reduceMotion(): Boolean {
     val context = LocalContext.current
+    return LocalCalm.current || systemReduceMotion(context)
+}
+
+/** The phone's own setting. */
+@Composable
+fun systemReduceMotion(context: android.content.Context = LocalContext.current): Boolean {
     return remember(context) {
         android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }

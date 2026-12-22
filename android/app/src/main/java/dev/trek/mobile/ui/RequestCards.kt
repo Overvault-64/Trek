@@ -3,6 +3,7 @@ package dev.trek.mobile.ui
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.LaunchedEffect
+import dev.trek.mobile.ui.theme.activity
 import kotlinx.coroutines.delay
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -178,7 +179,7 @@ fun RequestCard(
 @Composable
 internal fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val c = Trek.colors
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(Trek.corner(16f))
     Column(
         Modifier
             .fillMaxWidth()
@@ -223,7 +224,7 @@ private fun ApprovalCard(
     val warning = remember(detail) { CommandRisk.warning(detail) }
     val read = !long || expanded
     val locked = ApprovalWords.mustOpen(item.request_id.orEmpty(), long, expanded)
-    val activity = LocalContext.current as? FragmentActivity
+    val activity = LocalContext.current.activity() as? FragmentActivity
     val scope = rememberCoroutineScope()
     val title = item.title.orEmpty()
     // "Always allow…": the rule being written (its sheet is up).
@@ -232,7 +233,7 @@ private fun ApprovalCard(
     CardChrome(R.drawable.ic_checkmark_shield, ApprovalWords.heading(agentName, item.request_id.orEmpty(), title), "approval-card", strong = true) {
         // The command or file in full: wrapped, monospaced. A long one folds at about seven lines.
         Box(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = 0.05f))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(Trek.corner(8f))).background(c.text.copy(alpha = 0.05f))
                 .fadeBottom(long && !expanded)
                 .heightIn(max = if (!long) 2000.dp else if (expanded) 300.dp else 124.dp)
                 .verticalScroll(rememberScrollState(), enabled = expanded)
@@ -339,7 +340,7 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
                 q.options.forEach { o ->
                     val on = picks[qi]?.contains(o.label) == true
                     val source = remember { MutableInteractionSource() }
-                    val shape = RoundedCornerShape(10.dp)
+                    val shape = RoundedCornerShape(Trek.corner(10f))
                     Row(
                         Modifier.fillMaxWidth().pressable(source).clip(shape)
                             .background(if (on) c.accent.copy(alpha = 0.08f) else Color.Transparent)

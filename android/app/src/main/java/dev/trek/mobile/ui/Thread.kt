@@ -19,10 +19,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import dev.trek.mobile.ui.phone.ChatGPTPlanRow
+import dev.trek.mobile.phone.PhoneAgents
+import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.ComposerRules
 import dev.trek.mobile.proto.Uploads
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.trek.mobile.proto.RunState
+import dev.trek.mobile.ui.theme.activity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.scrollBy
@@ -162,7 +166,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     // card is up (one flag for the screen, so answering one doesn't lift it from another).
     val secret = upSecret != null || pending.any { (p, _, _) -> p.kind == "question" && p.questions.orEmpty().any { it.secret } }
     if (secret) {
-        val activity = LocalContext.current as? android.app.Activity
+        val activity = LocalContext.current.activity()
         DisposableEffect(activity) {
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
@@ -262,6 +266,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val c = Trek.colors
     val under by remember { derivedStateOf { list.canScrollBackward } }
     BoxWithConstraints(Modifier.fillMaxSize().background(c.window).imePadding()) {
+        ArtBackdrop(ArtSurface.THREAD)
         // The requests may take all the room under the bar but a strip of transcript, as on the
         // iPhone; past that they scroll.
         val cardsMax = (maxHeight - WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - BarHeight - 64.dp - ComposerRoom)
@@ -414,11 +419,15 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 val agents = ui.agents[row?.hostId].orEmpty()
                 val canConsult = host?.features?.contains("consult") == true
                 if (canConsult) ConsultLine(agents, consult) { consult = consult.copy(with = emptyList()) }
+                model.phone?.takeIf { host?.isPhone == true && row?.thread?.agent?.key == PhoneAgents.CHATGPT }?.let { p ->
+                    val plan by p.accounts.state.collectAsStateWithLifecycle()
+                    ChatGPTPlanRow(plan.limited, Modifier.padding(horizontal = 6.dp), compact = true)
+                }
                 row?.let { r ->
                     ThreadChips(
                         r.thread, agents, fullAccessAllowed = r.hostId in ui.fullAccess, canConsult = canConsult,
                         consult = consult, onConsult = { consult = it },
-                        onPrefs = { model.setPrefs(key, it) }, onNotice = model::notice,
+                        onPrefs = { model.setPrefs(key, it) }, onNotice = model::notice, onPhone = host?.isPhone == true,
                     )
                 }
                 Composer(
@@ -440,6 +449,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                             model.notice(if (takes) SecretWords.IN_CARD else SecretWords.noMessage(ask.name, askAgent))
                             return@send
                         }
+                        row?.let { r -> model.beforeSharing(r.hostId, r.thread.agent) {
                         val typed = text.trim()
                         val photos = attached.photos.toList()
                         val files = attached.files.toList()
@@ -473,7 +483,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                 if (failed == null && asking != null && consult == asking) consult = Consult()
                             }
                         }
-                    },
+                    } } },
                     onStop = {
                         busy = true
                         scope.launch {
@@ -487,7 +497,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         val gitUi by model.git.ui.collectAsStateWithLifecycle()
         val gitThread = t?.takeIf { model.git.offers(key, it, gitUi) }
         TopGround(
-            under = under, title = null, showTitle = false, below = if (strip) 40.dp else 0.dp,
+            under = under, title = null, showTitle = false, art = ArtSurface.THREAD, below = if (strip) 40.dp else 0.dp,
             leading = { GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back")) },
             middle = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {

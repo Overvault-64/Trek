@@ -114,7 +114,7 @@ fun BotsPage(model: AppModel, nav: Nav, hostId: String) {
             }
         }
         if (list != null) section {
-            link("Add a bot…", "One of Trek's own, or from Telegram, MausBot, Manus, an API", R.drawable.lucide_plus, tag = "add-bot") {
+            link("Add a bot…", "One of Trek's own, or from Telegram, MausBot, Manus, an API", R.drawable.ic_plus, tag = "add-bot") {
                 nav.push(place(Places.ADD_BOT, hostId))
             }
         }
@@ -141,7 +141,7 @@ internal fun whereItLives(bot: BotRow, platform: BotPlatform?): String =
 private fun androidx.compose.foundation.layout.RowScope.RowWords(name: String, line: String?, words: String, tint: androidx.compose.ui.graphics.Color) {
     val c = Trek.colors
     Spacer(Modifier.width(12.dp))
-    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(name, style = TrekType.body, color = c.text)
         if (!line.isNullOrEmpty()) Text(line, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (words.isNotEmpty()) StateLine(words, tint)
@@ -201,11 +201,11 @@ fun BotPage(model: AppModel, nav: Nav, hostId: String, botId: String) {
                 if (bot.busy == true || busy) Spinner()
             }
             if (bot.can_pause == true) toggle(
-                "On", bot.on, if (bot.on) null else "Paused: Trek doesn't read it or run its schedule", R.drawable.lucide_power,
+                "On", bot.on, if (bot.on) null else "Paused: Trek doesn't read it or run its schedule", R.drawable.ic_power,
                 enabled = !busy && bot.busy != true, tint = { Trek.colors.done }, key = "on", tag = "bot-on",
             ) { act(if (it) BotAction.Resume(bot.id) else BotAction.Pause(bot.id)) }
             if (bot.can_take_over == true) row("take-over", AfterTile, { act(BotAction.TakeOver(bot.id)) }, enabled = !busy, tag = "take-over", closesAtText = true) {
-                SettingsLabel("Take over", "Make Trek the one that reads its messages", R.drawable.lucide_refresh_cw, enabled = !busy)
+                SettingsLabel("Take over", "Make Trek the one that reads its messages", R.drawable.ic_arrow_triangle_2_circlepath, enabled = !busy)
             }
         }
         if (!bot.answer.isNullOrEmpty()) section("Latest answer", key = "latest") {
@@ -224,7 +224,7 @@ fun BotPage(model: AppModel, nav: Nav, hostId: String, botId: String) {
             platform.credential_page?.let { webLink("Get one", it) }
         }
         if (bot.state == BotState.signed_out && platform != null) section(footer = "Its chats stay; the bots take the new sign-in.", key = "sign-in") {
-            link("Connect ${platform.name} again", icon = R.drawable.lucide_link) { nav.push(place(Places.CONNECT_BOT, hostId, platform.key)) }
+            link("Connect ${platform.name} again", icon = R.drawable.ic_link) { nav.push(place(Places.CONNECT_BOT, hostId, platform.key)) }
         }
         section(key = "remove") { action("Remove bot", destructive = true, tag = "remove-bot") { removing = true } }
     }
@@ -271,7 +271,7 @@ fun MusePage(model: AppModel, nav: Nav, hostId: String) {
                     StateLine(muse.words, muse.state.tint(Trek.colors))
                 }
             }
-            row("open", AfterTile, { openUrl(context, MuseRow.PAGE) }, tag = "muse-open", closesAtText = true) { SettingsLabel("Open Muse", icon = R.drawable.lucide_square_arrow_up_right) }
+            row("open", AfterTile, { openUrl(context, MuseRow.PAGE) }, tag = "muse-open", closesAtText = true) { SettingsLabel("Open Muse", icon = R.drawable.ic_arrow_up_forward_app) }
         }
         section("Muse may", muse.changedOn(host.name)) {
             words(muse.mayHere, color = { Trek.colors.label }, tag = "muse-may")
@@ -281,7 +281,7 @@ fun MusePage(model: AppModel, nav: Nav, hostId: String) {
         }
         if (muse.state != MuseState.off) section("In these projects") {
             if (muse.projects.isEmpty()) words("None yet")
-            muse.projects.forEachIndexed { i, p -> row("project-$i", AfterTile, closesAtText = true) { SettingsLabel(p.name, icon = R.drawable.lucide_folder) } }
+            muse.projects.forEachIndexed { i, p -> row("project-$i", AfterTile, closesAtText = true) { SettingsLabel(p.name, icon = R.drawable.ic_folder) } }
         }
         if (muse.activity.isNotEmpty()) section("Activity") {
             muse.activity.forEachIndexed { i, note ->

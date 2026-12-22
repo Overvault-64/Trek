@@ -1,5 +1,7 @@
 package dev.trek.mobile.demo
 
+import dev.trek.mobile.model.Look
+import dev.trek.mobile.model.MacLook
 import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.net.HostLink
 import dev.trek.mobile.net.RequestFailed
@@ -30,6 +32,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private val study = DemoStudy(data)
     private val integrations = DemoIntegrations(System.currentTimeMillis())
     private val git = DemoGit(data, ::update, ::append)
+    private val settings = DemoSettings()
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
     private var made = 0
@@ -52,7 +55,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             synchronized(lock) {
                 // Sub-agents' threads aren't listed: they come as unlisted rows, as a computer sends them.
                 val (unlisted, listed) = data.threads.partition { it.parent_id != null }
-                deliver(ServerMessage.Snapshot(listed, data.projects, data.agents, unlisted))
+                deliver(ServerMessage.Snapshot(listed, data.projects, data.agents, unlisted, look = MacLook.of(Look.Trek, null)))
                 cards.start()
                 // The answer being written goes on, unless a picture holds it still.
                 data.streaming?.let { (tid, _, _) -> if (!DemoSwitches.still) later(tid, 1_000) { streamAnswer() } }
@@ -112,8 +115,6 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             reply
         }
         is ClientMessage.TranscriptBefore -> ServerMessage.TranscriptPage(null, m.threadId, emptyList(), false)
-        is ClientMessage.Settings -> ServerMessage.Settings(null, sessionApprovals = true, defaultAgent = "claude-code",
-            defaultModel = "claude-opus-5-5", followUp = "steer", phoneRules = true)
         is ClientMessage.Send -> {
             val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
             // Files that went up first: mentioned after the words, as a computer does.
@@ -189,7 +190,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             }
             ack(t.id)
         }
-        else -> git.answer(m) ?: integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+        else -> git.answer(m) ?: settings.answer(m) ?: integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
     }
 
     /** One of an agent's own sub-agents was stopped: its row and its parent's at-work card say so. */
@@ -458,7 +459,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ADDRESS = "demo"
         val FEATURES = listOf(
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "card_actions", "uploads", "attachment",
-            "diff_viewed", "secret_answer", "server_answer", "rules",
+            "diff_viewed", "secret_answer", "server_answer", "connections", "rules",
         )
     }
 }

@@ -19,9 +19,22 @@ android {
         versionName = "0.1.0"
     }
 
+    // Where Send feedback goes: a project key, which can only add events. Without one the report is
+    // copied instead. A debug build has none, whatever the shell has, unless TREK_POSTHOG_IN_DEBUG=1.
+    fun com.android.build.api.dsl.ApplicationBuildType.feedbackTo(on: Boolean) {
+        for (name in listOf("KEY", "HOST")) {
+            val value = if (on) providers.environmentVariable("TREK_POSTHOG_$name").orNull.orEmpty() else ""
+            buildConfigField("String", "POSTHOG_$name", "\"${value.filter { it.isLetterOrDigit() || it in "_-.:/" }}\"")
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            feedbackTo(providers.environmentVariable("TREK_POSTHOG_IN_DEBUG").orNull == "1")
+        }
+        release {
+            feedbackTo(true)
         }
     }
 
