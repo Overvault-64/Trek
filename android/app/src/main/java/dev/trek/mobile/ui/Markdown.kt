@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.Layout
@@ -272,7 +273,7 @@ fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.co
             is MdBlock.Math -> MathBlock(b.tex, b.source, size = size, color = color)
             is MdBlock.Bullet -> Row(Modifier.padding(start = (b.depth * 14).dp)) {
                 // The marker sits on the first line's baseline: a formula there may make the line taller.
-                Text(b.marker, style = body.copy(color = c.muted), modifier = Modifier.width(if (b.marker == "•") 16.dp else 24.dp).alignByBaseline())
+                Text(b.marker, style = body.copy(color = c.muted, lineHeight = TextUnit.Unspecified), modifier = Modifier.width(if (b.marker == "•") 16.dp else 24.dp).alignByBaseline())
                 MathText(b.text, style = body, modifier = Modifier.alignByBaseline(), inline = read)
             }
             is MdBlock.Code -> CodeBlock(b.lang, b.text, size)
