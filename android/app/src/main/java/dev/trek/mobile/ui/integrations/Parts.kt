@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.TextStyle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -217,7 +218,9 @@ fun RowsScope.machineAsk(host: HostUi, asking: String, failure: String?, retry: 
 
 /** A small glass button with a word on it. */
 @Composable
-fun GlassWord(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, on: Boolean = false) {
+fun GlassWord(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, on: Boolean = false,
+    style: TextStyle = TrekType.inter(15f, if (on) FontWeight.SemiBold else FontWeight.Medium),
+) {
     val c = Trek.colors
     val source = remember { MutableInteractionSource() }
     Box(
@@ -225,7 +228,7 @@ fun GlassWord(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
             .then(if (on) Modifier.background(c.text.copy(alpha = 0.12f)) else Modifier)
             .clickable(source, null, role = Role.Button, onClick = onClick).semantics { if (on) selected = true }.padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, style = TrekType.inter(15f, if (on) FontWeight.SemiBold else FontWeight.Medium), color = c.text, maxLines = 1) }
+    ) { Text(text, style = style, color = c.text, maxLines = 1) }
 }
 
 /** Runs `work` while the app is in front (again from its start when it comes back), and never behind another app. */

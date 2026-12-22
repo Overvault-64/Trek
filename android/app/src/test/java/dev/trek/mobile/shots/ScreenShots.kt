@@ -90,7 +90,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             bots("bots-connect-code", addBot, place(Places.CONNECT_BOT, DemoHost.ID, "mausbot")),
             Triple("study-start", Tab.Basecamp, listOf(place(Places.STUDY))),
             Triple("study-start-end", Tab.Basecamp, listOf(place(Places.STUDY))),
-            Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn"))),
+            Triple("study-new", Tab.Basecamp, listOf(place(Places.STUDY), Screen.NewStudy("learn", DemoHost.ID))),
             Triple("study-session", Tab.Basecamp, listOf(place(Places.STUDY)) + thread("t-study-ratios")),
             connections("connections-list"),
             connections("connections-list-end"),
@@ -137,7 +137,10 @@ class ScreenShots(private val name: String, private val mode: String) {
             "computer-rules-end" to { end() },
             "connections-list-end" to { end() },
             "connections-account-end" to { end() },
-            "connections-code" to { onNodeWithTag("sign-in").performClick() },
+            "connections-code" to {
+                onNodeWithTag("sign-in").performClick()
+                waitUntil(5_000) { onAllNodesWithTag("sign-in-code").fetchSemanticsNodes().isNotEmpty() }
+            },
             "bots-remove" to { onNodeWithTag("remove-bot").performClick() },
             "bots-muse-end" to { end() },
             "bots-hire" to { onNodeWithTag("role-lead").performClick() },
