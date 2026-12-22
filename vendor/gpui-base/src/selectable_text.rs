@@ -1,9 +1,10 @@
 use std::ops::Range;
 
 use gpui::{
-    App, BorderStyle, Bounds, Corners, CursorStyle, Edges, Element, ElementId, GlobalElementId,
-    Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels,
-    Point, SharedString, StyledText, Subscription, TextStyleRefinement, Window, transparent_black,
+    App, BorderStyle, Bounds, Corners, CursorStyle, Edges, Element, ElementId, FocusHandle,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
+    PaintQuad, Pixels, Point, SharedString, StyledText, Subscription, TextStyleRefinement, Window,
+    transparent_black,
 };
 
 use crate::{
@@ -139,7 +140,8 @@ impl IntoElement for SelectableText {
 }
 
 impl Element for SelectableText {
-    type RequestLayoutState = TextSelectionHandle;
+    /// The run's selection and, when it owns it, the focus a drag in it takes.
+    type RequestLayoutState = (TextSelectionHandle, Option<FocusHandle>);
     type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
@@ -170,29 +172,37 @@ impl Element for SelectableText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let handle = self.handle.clone().unwrap_or_else(|| {
-            let view = window.current_view();
-            window.with_element_state(
-                global_id.expect("SelectableText must have a stable element id"),
-                |retained: Option<(TextSelectionHandle, Subscription)>, _| {
-                    let retained = retained.unwrap_or_else(|| {
-                        let handle = TextSelectionHandle::new(self.text.clone(), cx);
-                        // The selection paints as it's dragged: the view this run is in draws
-                        // again each time its part of the selection changes.
-                        let redraw = handle.subscribe(
-                            move |event, cx| {
-                                if matches!(event, TextSelectionEvent::SelectionChanged(_)) {
-                                    cx.notify(view);
-                                }
-                            },
-                            cx,
-                        );
-                        (handle, redraw)
-                    });
-                    (retained.0.clone(), retained)
-                },
-            )
-        });
+        let (handle, focus) = match self.handle.clone() {
+            Some(handle) => (handle, None),
+            None => {
+                let view = window.current_view();
+                window.with_element_state(
+                    global_id.expect("SelectableText must have a stable element id"),
+                    |retained: Option<(TextSelectionHandle, FocusHandle, Subscription)>, _| {
+                        let retained = retained.unwrap_or_else(|| {
+                            let handle = TextSelectionHandle::new(self.text.clone(), cx);
+                            // The selection paints as it's dragged: the view this run is in
+                            // draws again each time its part of the selection changes.
+                            let redraw = handle.subscribe(
+                                move |event, cx| {
+                                    if matches!(event, TextSelectionEvent::SelectionChanged(_)) {
+                                        cx.notify(view);
+                                    }
+                                },
+                                cx,
+                            );
+                            // A drag takes focus from wherever it was, as a `TextView`'s does,
+                            // so Copy reaches the window's selection and not a focused input.
+                            let focus = cx.focus_handle();
+                            let on_drag = focus.clone();
+                            handle.focus_with(move |window, cx| on_drag.focus(window, cx), cx);
+                            (handle, focus, redraw)
+                        });
+                        ((retained.0.clone(), Some(retained.1.clone())), retained)
+                    },
+                )
+            }
+        };
         let (layout_id, ()) = if let Some(style) = self.text_style.clone() {
             window.with_text_style(Some(style), |window| {
                 self.styled_text
@@ -202,7 +212,7 @@ impl Element for SelectableText {
             self.styled_text
                 .request_layout(global_id, inspector_id, window, cx)
         };
-        (layout_id, handle)
+        (layout_id, (handle, focus))
     }
 
     fn prepaint(
@@ -210,10 +220,13 @@ impl Element for SelectableText {
         global_id: Option<&GlobalElementId>,
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        handle: &mut Self::RequestLayoutState,
+        (handle, focus): &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        if let Some(focus) = focus {
+            window.set_focus_handle(focus, cx);
+        }
         self.styled_text
             .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
@@ -230,7 +243,7 @@ impl Element for SelectableText {
         global_id: Option<&GlobalElementId>,
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        handle: &mut Self::RequestLayoutState,
+        (handle, _): &mut Self::RequestLayoutState,
         hitbox: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
