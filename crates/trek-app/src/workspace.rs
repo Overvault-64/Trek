@@ -2091,6 +2091,8 @@ pub enum WorkspaceEvent {
         id: String,
         item: String,
     },
+    /// The user sent a prompt from this scope's composer: its transcript goes to its end.
+    PromptSent(Scope),
     /// Show the changes of the turn ending at `end` (by item id) of `thread` in the Git tool,
     /// with `path`'s diff open (relative to the repository's top folder).
     ShowTurnDiff {

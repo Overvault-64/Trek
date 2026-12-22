@@ -580,7 +580,7 @@ impl Workspace {
             None if *scope == Scope::Side => self.send_side_draft(text, images, cx),
             None => self.send_ide_draft(text, images, cx),
         }
-        self.note_prompt_sent(scope);
+        self.note_prompt_sent(scope, cx);
     }
 
     /// The chat ⌘K's edits of `path` go to, while it's still there (an editor chat: one made

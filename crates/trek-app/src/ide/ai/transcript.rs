@@ -426,6 +426,10 @@ impl AiTranscript {
                     {
                         cx.notify()
                     }
+                    WorkspaceEvent::PromptSent(scope) if *scope == this.scope => {
+                        this.scroll.scroll_to_bottom();
+                        cx.notify()
+                    }
                     _ => {}
                 },
             ),
