@@ -516,7 +516,10 @@ class AppModel(
     /** Stops it (`stop`) or sends it [text] (`message`): where it stands after, or the computer's words. */
     suspend fun steerSubAgent(key: String, callId: String, action: String, text: String? = null): dev.trek.mobile.proto.SubAgentView {
         val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
-        return ask(hostId, ClientMessage.SubAgentAction(threadId, callId, action, text)).read()
+        val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+        val answer = carry(hostId, conn, ClientMessage.SubAgentAction(threadId, callId, action, text), 30_000)
+        return (answer as? ServerMessage.Reply
+            ?: throw RequestFailed("The computer answered something else. Update Trek on it.", RequestFailed.UNREADABLE)).read()
     }
 
     /** Stops the thread's running turn. Null when the computer took it, else its words. */

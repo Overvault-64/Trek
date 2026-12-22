@@ -272,5 +272,6 @@ val ClientMessage.sharedWith: SharedWith?
             is AnswerResponse.Questions -> SharedWith.Thread(threadId)
             is AnswerResponse.Plan -> if (r.feedback.isNullOrBlank()) null else SharedWith.Thread(threadId)
         }
+        is ClientMessage.SubAgentAction -> if (text.isNullOrEmpty()) null else SharedWith.Thread(threadId)
         else -> null
     }
