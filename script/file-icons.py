@@ -4,26 +4,155 @@
     git clone --depth 1 https://github.com/catppuccin/zed-icons /tmp/catppuccin-zed-icons
     script/file-icons.py /tmp/catppuccin-zed-icons
 
-Writes, for the Mac, crates/trek-app/assets/file-icons/{mocha,latte}/<icon>.svg and map.json; for
+Writes, for the Mac, crates/trek-assets/assets/file-icons/{mocha,latte}/<icon>.svg and map.json; for
 the iPhone, ios/Trek/FileIcons.xcassets (one image set per icon, Latte for light and Mocha for
-dark) and ios/Trek/Resources/file-icons.json. Mocha goes with Night and Latte with Paper.
+dark) and ios/Trek/Resources/file-icons.json; for Android, vector drawables named
+`fi_<icon>` (lower case, `_` for anything else) in android/app/src/main/res/drawable (Latte) and
+drawable-night (Mocha), and android/app/src/main/assets/file-icons.json. Mocha goes with Night
+and Latte with Paper.
 
 The SVGs are drawn at 16 points; their width and height are raised to 64 (the view box stays) so
 the Mac, which rasterises an SVG once at its own size, has enough pixels for Retina.
+
+Android's drawables are converted with svg2vectordrawable (npm, run through npx, so Node is
+needed). It moves transforms into the path data; this script first turns circles, ellipses and
+rectangles into paths and scales stroke widths by their transforms, which the converter misses.
 """
 
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
+import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MAC = os.path.join(ROOT, "crates/trek-app/assets/file-icons")
+MAC = os.path.join(ROOT, "crates/trek-assets/assets/file-icons")
 IOS_ASSETS = os.path.join(ROOT, "ios/Trek/FileIcons.xcassets")
 IOS_MAP = os.path.join(ROOT, "ios/Trek/Resources/file-icons.json")
+ANDROID_RES = os.path.join(ROOT, "android/app/src/main/res")
+ANDROID_MAP = os.path.join(ROOT, "android/app/src/main/assets/file-icons.json")
+ANDROID_LICENSE = os.path.join(ROOT, "android/LICENSE-Catppuccin.txt")
+# Latte in the default drawables, Mocha in the night ones.
+ANDROID_DIRS = {"latte": "drawable", "mocha": "drawable-night"}
+S2V = ["npx", "--yes", "--package=svg2vectordrawable@2.9.1", "s2v"]
 FLAVOURS = {"mocha": "dark", "latte": "light"}
 SIZE = 64
+
+
+def android_name(icon):
+    """`folder_azure-devops` -> `fi_folder_azure_devops`: a name Android resources take."""
+    return "fi_" + re.sub(r"[^a-z0-9_]", "_", icon.lower())
+
+
+def shape_path(m):
+    """A circle, ellipse or rectangle as the same `<path>`: svg2vectordrawable leaves circles,
+    ellipses and rounded rectangles out of what it draws."""
+    tag, attrs = m.group(1), m.group(2)
+    a = dict(re.findall(r'([a-zA-Z-]+)="([^"]*)"', attrs))
+    num = lambda k, d=0.0: float(a.pop(k, d))
+    if tag == "rect":
+        x, y, w, h = num("x"), num("y"), num("width"), num("height")
+        rx = a.get("rx", a.get("ry"))
+        ry = a.get("ry", a.get("rx"))
+        a.pop("rx", None), a.pop("ry", None)
+        rx, ry = min(float(rx or 0), w / 2), min(float(ry or 0), h / 2)
+        if rx == 0 or ry == 0:
+            d = f"M{x} {y}h{w}v{h}h{-w}z"
+        else:
+            d = (f"M{x + rx} {y}h{w - 2 * rx}a{rx} {ry} 0 0 1 {rx} {ry}v{h - 2 * ry}a{rx} {ry} 0 0 1 {-rx} {ry}"
+                 f"h{-(w - 2 * rx)}a{rx} {ry} 0 0 1 {-rx} {-ry}v{-(h - 2 * ry)}a{rx} {ry} 0 0 1 {rx} {-ry}z")
+    else:
+        cx, cy = num("cx"), num("cy")
+        if tag == "circle":
+            rx = ry = num("r")
+        else:
+            rx, ry = num("rx"), num("ry")
+        d = f"M{cx - rx} {cy}a{rx} {ry} 0 1 0 {2 * rx} 0a{rx} {ry} 0 1 0 {-2 * rx} 0z"
+    rest = "".join(f' {k}="{v}"' for k, v in a.items())
+    return f'<path d="{d}"{rest}'
+
+
+def transform_scale(transform):
+    """How much a transform list scales lengths: the root of its matrix's determinant."""
+    scale = 1.0
+    for kind, args in re.findall(r"(\w+)\s*\(([^)]*)\)", transform or ""):
+        n = [float(v) for v in re.split(r"[\s,]+", args.strip()) if v]
+        if kind == "matrix" and len(n) == 6:
+            scale *= abs(n[0] * n[3] - n[1] * n[2]) ** 0.5
+        elif kind == "scale" and n:
+            scale *= abs(n[0] * (n[1] if len(n) > 1 else n[0])) ** 0.5
+    return scale
+
+
+SVG_NS = "http://www.w3.org/2000/svg"
+DRAWN = {f"{{{SVG_NS}}}{tag}" for tag in ("path", "line", "polyline", "polygon")}
+
+
+def scaled_strokes(svg):
+    """svg2vectordrawable moves a transform into the path data but keeps the stroke width as
+    written, so a stroke under a scaling transform comes out too wide. Each drawn element gets the
+    stroke width it has on screen instead."""
+    if "transform=" not in svg or "stroke" not in svg:
+        return svg
+    ET.register_namespace("", SVG_NS)
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    root = ET.fromstring(svg)
+    changed = False
+
+    def walk(node, width, scale):
+        nonlocal changed
+        width = float(node.get("stroke-width", width))
+        scale *= transform_scale(node.get("transform"))
+        if node.tag in DRAWN and abs(scale - 1) > 1e-6:
+            node.set("stroke-width", f"{width * scale:.4g}")
+            changed = True
+        for child in node:
+            walk(child, width, scale)
+
+    walk(root, 1.0, 1.0)
+    return ET.tostring(root, encoding="unicode") if changed else svg
+
+
+def for_android(svg):
+    """The SVG as svg2vectordrawable takes it: its circles, ellipses and rectangles as paths, and
+    stroke widths as drawn."""
+    return scaled_strokes(re.sub(r"<(circle|ellipse|rect)\b([^>]*?)(?=\s*/?>)", shape_path, svg))
+
+
+def write_android(src, icons):
+    """Each icon as a vector drawable, for both flavours, through svg2vectordrawable."""
+    names = {}
+    for icon in icons:
+        name = android_name(icon)
+        if name in names:
+            sys.exit(f"{icon} and {names[name]} are both {name} on Android")
+        names[name] = icon
+    for flavour, folder in ANDROID_DIRS.items():
+        out = os.path.join(ANDROID_RES, folder)
+        os.makedirs(out, exist_ok=True)
+        for old in os.listdir(out):
+            if old.startswith("fi_") and old.endswith(".xml"):
+                os.remove(os.path.join(out, old))
+        with tempfile.TemporaryDirectory() as tmp:
+            svgs = os.path.join(tmp, "svg")
+            xmls = os.path.join(tmp, "xml")
+            os.makedirs(svgs)
+            os.makedirs(xmls)
+            for name, icon in names.items():
+                svg = open(os.path.join(src, "icons", flavour, icon + ".svg")).read()
+                open(os.path.join(svgs, name + ".svg"), "w").write(for_android(svg))
+            subprocess.run(S2V + ["-f", svgs, "-o", xmls, "-p", "3"], check=True, stdout=subprocess.DEVNULL)
+            for name in names:
+                made = os.path.join(xmls, name + ".xml")
+                text = open(made).read()
+                ET.fromstring(text)  # It reads as XML, or the import stops here.
+                if "pathData" not in text:
+                    sys.exit(f"{name} ({flavour}) came out with nothing to draw")
+                credit = f"<!-- Catppuccin Icons ({flavour.capitalize()}), MIT: android/LICENSE-Catppuccin.txt. Made by script/file-icons.py. -->\n"
+                open(os.path.join(out, name + ".xml"), "w").write(credit + text.strip() + "\n")
 
 
 def icon_name(path):
@@ -86,6 +215,10 @@ def main(src):
     os.makedirs(os.path.dirname(IOS_MAP), exist_ok=True)
     open(IOS_MAP, "w").write(text)
     shutil.copy(os.path.join(src, "LICENSE"), os.path.join(MAC, "LICENSE"))
+    write_android(src, sorted(known))
+    os.makedirs(os.path.dirname(ANDROID_MAP), exist_ok=True)
+    open(ANDROID_MAP, "w").write(text)
+    shutil.copy(os.path.join(src, "LICENSE"), ANDROID_LICENSE)
     print(f"{len(known)} icons, {len(mapping['names'])} names, {len(mapping['suffixes'])} suffixes, {len(mapping['folders'])} folders")
     if missing:
         print("missing:", ", ".join(missing))

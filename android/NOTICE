@@ -13,6 +13,10 @@ The app in this folder is part of Trek and under the same licence (../LICENSE). 
 * One-colour agent marks from Lobe Icons (MIT, LICENSE-LobeIcons.txt), as the iPhone app has them:
   app/src/main/res/drawable/glyph_*.xml and drawable-xxhdpi/glyph_droid.png (cut from its logo).
   The marks belong to their respective owners and only identify an agent or provider.
+* Catppuccin's file and folder icons (Catppuccin, https://github.com/catppuccin/zed-icons), MIT,
+  as the iPhone app and the desktop app have them, converted to vector drawables by
+  ../script/file-icons.py: app/src/main/res/drawable/fi_*.xml (Latte) and drawable-night/fi_*.xml
+  (Mocha), with app/src/main/assets/file-icons.json. The licence text is LICENSE-Catppuccin.txt.
 * Inter (The Inter Project Authors) and JetBrains Mono (The JetBrains Mono Project Authors),
   SIL Open Font License 1.1: app/src/main/res/font. The licence texts are OFL-Inter.txt and
   OFL-JetBrainsMono.txt.

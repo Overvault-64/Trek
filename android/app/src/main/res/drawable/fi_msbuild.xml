@@ -1,0 +1,31 @@
+<!-- Catppuccin Icons (Latte), MIT: android/LICENSE-Catppuccin.txt. Made by script/file-icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path
+        android:strokeColor="#FF7287FD"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M8.995 7.427c-0.616 0.355-1.375 0.355-1.991 0L5.346 6.473 4.683 6.093 4.019 5.709 1.631 4.334C1.461 4.628 1.365 4.972 1.365 5.329v5.342c0 0.704 0.372 1.356 0.982 1.709 0.003 0.004 0.01 0.007 0.013 0.01l1.659 0.956V9.338c0-0.255 0.277-0.414 0.498-0.286l0.166 0.095 0.663 0.38 1.658 0.955c0.616 0.354 1.375 0.354 1.991 0L10.156 9.814c0.308-0.177 0.498-0.505 0.498-0.859v-2.482L8.996 7.427Z"/>
+    <path
+        android:strokeColor="#FF7287FD"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M10.654 6.473l-1.659 0.954c-0.616 0.355-1.375 0.355-1.991 0L5.346 6.473 4.683 6.093 4.019 5.709 1.631 4.334C1.8 4.043 2.042 3.798 2.34 3.623c0.007-0.006 0.014-0.01 0.02-0.013L7.004 0.939c0.617-0.354 1.374-0.354 1.991 0L10.65 1.891 7.17 3.896c-0.221 0.127-0.221 0.445 0 0.572z"/>
+    <path
+        android:strokeColor="#FF8839EF"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M14.369 4.334L11.981 5.709 9.824 4.468c-0.221-0.127-0.222-0.445 0-0.572l0.827-0.477 1.33-0.764 1.659 0.955c0.003 0.004 0.01 0.007 0.013 0.01 0.302 0.175 0.544 0.423 0.716 0.714z"/>
+    <path
+        android:strokeColor="#FF8839EF"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M14.369 4.334l-2.388 1.375v4.011c0 0.354-0.19 0.68-0.496 0.858L8.995 12.009C8.379 12.364 7.62 12.364 7.004 12.009L5.844 11.341c-0.222-0.127-0.498 0.032-0.498 0.286v2.482l1.659 0.953c0.308 0.178 0.65 0.264 0.995 0.264 0.345 0 0.687-0.086 0.995-0.264L13.64 12.39c0.006-0.003 0.013-0.006 0.02-0.013 0.607-0.354 0.975-1.002 0.975-1.706V5.329c0-0.357-0.097-0.701-0.266-0.995z"/>
+</vector>

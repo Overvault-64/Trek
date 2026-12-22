@@ -1,0 +1,24 @@
+<!-- Catppuccin Icons (Latte), MIT: android/LICENSE-Catppuccin.txt. Made by script/file-icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path
+        android:strokeColor="#FFDF8E1D"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M8.5 9.5h7v2h-7z m2 0v2m-2 2h7v2h-7z m2 0v2"/>
+    <path
+        android:strokeColor="#FF04A5E5"
+        android:strokeWidth="1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M6.25 11.418L0.75 9.925 3.324 0.5 12.75 3.033 11.829 6.5"/>
+    <path
+        android:strokeColor="#FF4C4F69"
+        android:strokeWidth="1"
+        android:strokeLineJoin="round"
+        android:pathData="M7.857 3.73L7.211 6.315 9.796 6.961 10.442 4.377Z"/>
+</vector>
