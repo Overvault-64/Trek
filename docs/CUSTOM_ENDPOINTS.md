@@ -36,11 +36,11 @@ This is the check the iPhone app uses for "a server of your own" (Settings › T
 
 ## The key
 
-The key is kept where every provider's key is: the system's secret store (the Keychain on a Mac), under the endpoint's id, never in the settings file. It goes to that endpoint's address as a bearer token and to nowhere else. **Remove key** deletes it; **Remove endpoint** deletes it too, with the endpoint and its list of models.
+The key is kept where every provider's key is: the system's secret store (the Keychain on a Mac), under the endpoint's id and the place it answers (scheme, host and port), never in the settings file. It goes to that endpoint's address as a bearer token and to nowhere else: an address changed in the settings file to another host finds no key, and none is sent. **Remove key** and **Remove endpoint** also end the threads running on that endpoint, which hold a copy of the key. **Remove key** deletes it; **Remove endpoint** (after a confirmation) deletes it too, with the endpoint and its list of models. Trek reads the store again after deleting, and says if the key is still there.
 
 ## What works, and what happens when it doesn't
 
-- **Streaming and tools.** Requests stream, with tools. A server that rejects tools gets none: the thread says "This model can't use tools, so it can only answer in words", and the model answers in words.
+- **Streaming and tools.** Requests stream, with tools. A server that rejects tools gets none: the thread says "This model can't use tools, so it can only answer in words", and the model answers in words. A server that isn't set up for tools says what turns them on: for vLLM, start it with `--enable-auto-tool-choice` and `--tool-call-parser`; for llama.cpp, `--jinja`.
 - **A server that doesn't stream**, or ignores `stream: true`, and answers with the finished reply in one piece: Trek reads that as the answer, tool calls included.
 - **Not sent.** A reasoning setting and the usage option: a server that doesn't know a field may refuse it. Whatever usage the server reports anyway is counted. Prices of a custom endpoint's models aren't known, so no cost is estimated for them.
 - **What isn't supported.** Only the Chat Completions wire: not the Responses API, and not Anthropic's Messages API (use Trek's Anthropic provider for that).
@@ -51,12 +51,13 @@ What goes wrong at an endpoint is said in one line, and the request isn't repeat
 |---|---|
 | *Name* wants a key. Add the one it was set up with in Settings → Models. | The server answered 401 or 403 and no key was sent. |
 | *Name* refused this key. Check it in Settings → Models. | The server answered 401 with a key. |
-| *Name* has no model called *model*. Pick one from its list in the model menu, or type its id in Settings → Models. | The server says the model doesn't exist. |
+| *Name* has no model called *model*. Pick one from its list in the model menu, or type its id in Settings → Models. | The server says the model doesn't exist. An error that is about something else (a tool setting, a full context) is shown as the server worded it, or handled, not as a missing model. |
 | *Name* has no chat endpoint at *address*/chat/completions. Is the address the API's base URL? It usually ends in /v1. | The server answered 404 or 405. |
 | *Name* answered, but not with a chat reply (it began with …). | A web page or something else came back where the API should be. |
 | Nothing answers at *host:port*. Is the server running, and set to answer other computers and not just itself? | The connection was refused at an address on your own network. |
+| *Name* sends this address to *new address*. An endpoint's address can't be changed: add a new endpoint at that address. | The server answered with a redirect. Trek never follows one. |
 
-A thread that was on an endpoint you removed says so at its next message.
+A thread that was on an endpoint you removed says so at its next message, and to pick another model.
 
 ## Privacy
 

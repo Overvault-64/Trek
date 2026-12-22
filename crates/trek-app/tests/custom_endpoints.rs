@@ -188,20 +188,68 @@ fn a_custom_endpoint_is_added_listed_used_and_removed() {
                 && auth.as_deref() == Some(&format!("Bearer {key}"))
         }));
 
-        // Removed, with its key: it's no provider, and the thread says where it went.
+        // The key is kept for the place it was saved for, not for the id alone.
+        let account =
+            trek_core::custom_endpoint::key_account(&id, &format!("http://127.0.0.1:{port}/v1"));
+        assert_eq!(
+            trek_core::settings::secrets::stored_api_key(&account).as_deref(),
+            Some(key.as_str())
+        );
+        assert!(trek_core::settings::secrets::stored_api_key(&id).is_none());
+
+        // An address changed in the settings file finds no key, and none is sent there.
+        let (other_port, other_seen) = stand_in();
+        trek.update(cx, |ws, cx| {
+            ws.settings.custom_endpoints[0].base_url = format!("http://127.0.0.1:{other_port}/v1");
+            trek_core::custom_endpoint::sync(&ws.settings.custom_endpoints);
+            ws.check_custom_endpoint(&id, None, cx);
+        });
+        let watched = other_seen.clone();
+        trek.wait(cx, "the new address to be asked", move |_| {
+            watched
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(line, _)| line.starts_with("GET /v1/models"))
+        })
+        .await;
+        assert!(
+            other_seen
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(_, auth)| auth.is_none()),
+            "{:?}",
+            other_seen.lock().unwrap()
+        );
+        // Put back, its key is found again.
+        trek.update(cx, |ws, _| {
+            ws.settings.custom_endpoints[0].base_url = format!("http://127.0.0.1:{port}/v1");
+            trek_core::custom_endpoint::sync(&ws.settings.custom_endpoints);
+        });
+
+        // Removing the key takes it from the store, and the thread on the endpoint ends.
+        assert!(trek.read(cx, |ws, _| ws.live[&thread].commands.is_some()));
+        trek.update(cx, |ws, cx| ws.remove_custom_key(&id, cx).detach());
+        let gone_key = account.clone();
+        trek.wait(cx, "the key to go", move |ws| {
+            trek_core::settings::secrets::stored_api_key(&gone_key).is_none()
+                && ws.live.values().all(|l| l.commands.is_none())
+        })
+        .await;
+
+        // Removed: it's no provider, and the thread says where it went.
         trek.update(cx, |ws, _| {
             ws.settings.general.default_agent = AgentId::Direct(id.clone()).key();
         });
         trek.update(cx, |ws, cx| ws.remove_custom_endpoint(&id, cx).detach());
         let gone = id.clone();
         trek.wait(cx, "the endpoint to go", move |ws| {
-            ws.custom_endpoints().is_empty()
-                && trek_core::catalog::direct_provider(&gone).is_none()
-                && trek_core::settings::secrets::stored_api_key(&gone).is_none()
+            ws.custom_endpoints().is_empty() && trek_core::catalog::direct_provider(&gone).is_none()
         })
         .await;
         assert!(!trek.read(cx, |ws, _| ws.ready_agents().contains(&agent)));
-        assert!(trek_core::settings::secrets::stored_api_key(&id).is_none());
+        assert!(trek_core::settings::secrets::stored_api_key(&account).is_none());
         // New threads aren't left pointing at it.
         assert_ne!(
             trek.read(cx, |ws, _| ws.settings.general.default_agent.clone()),

@@ -69,7 +69,14 @@ pub async fn check(base_url: &str, key: Option<&str>) -> Check {
         }),
         404 | 405 | 501 => Check::NoList,
         300..=399 => Check::Failed(format!(
-            "{place} sends this address somewhere else. Use the address it ends up at."
+            "{place} sends this address to {}. An endpoint's address can't be changed: add a new endpoint at that address.",
+            redirected_to(
+                base_url,
+                response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+            )
         )),
         500.. => Check::Failed(format!(
             "{place} answered with an error of its own ({status}). Is it still starting up?"
@@ -129,7 +136,7 @@ pub fn unreachable_words(e: &reqwest::Error, base_url: &str) -> String {
 
 /// A chat request the endpoint turned down (`status`, and the `message` it gave), in one line that
 /// says what to do about it; `None` when its own words say it better. `key_sent`: whether a key
-/// went with the request.
+/// went with the request. `location`: where a redirect points.
 pub fn refusal(
     provider: &DirectProvider,
     base_url: &str,
@@ -137,21 +144,35 @@ pub fn refusal(
     key_sent: bool,
     status: u16,
     message: &str,
+    location: Option<&str>,
 ) -> Option<String> {
     let name = provider.name;
+    // A full context is for Trek to make room for, whatever else the message says.
+    if super::failure::is_context_overflow(message) {
+        return None;
+    }
+    // LiteLLM ends every error with the model group it served, whatever went wrong.
     let lower = message.to_lowercase();
-    let says_model = lower.contains("model")
-        && [
-            "not found",
-            "does not exist",
-            "doesn't exist",
-            "unknown",
-            "invalid",
-            "no such",
-            "not exist",
-        ]
-        .iter()
-        .any(|w| lower.contains(w));
+    let said = lower
+        .split("received model group")
+        .next()
+        .unwrap_or(&lower)
+        .to_string();
+    let says_model = [
+        "model_not_found",
+        "model not found",
+        "no such model",
+        "unknown model",
+        "invalid model",
+    ]
+    .iter()
+    .any(|w| said.contains(w))
+        // "The model `x` does not exist": it names the model that was asked for.
+        || (said.contains("model")
+            && said.contains(&model.to_lowercase())
+            && ["does not exist", "doesn't exist", "not found", "no such"]
+                .iter()
+                .any(|w| said.contains(w)));
     Some(match status {
         401 | 403 if !key_sent => {
             format!("{name} wants a key. Add the one it was set up with in Settings → Models.")
@@ -165,10 +186,31 @@ pub fn refusal(
             base_url.trim_end_matches('/')
         ),
         300..=399 => format!(
-            "{name} sends this address somewhere else. Change it in Settings → Models to the address it ends up at."
+            "{name} sends this address to {}. An endpoint's address can't be changed: add a new endpoint at that address.",
+            redirected_to(base_url, location)
         ),
         _ => return None,
     })
+}
+
+/// Where a redirect from `base_url` points, for a sentence: the host and path, without the query
+/// (which can carry a token). "somewhere else" when it names nothing.
+pub fn redirected_to(base_url: &str, location: Option<&str>) -> String {
+    let target = location.map(str::trim).filter(|l| !l.is_empty());
+    let url = target.and_then(|l| {
+        reqwest::Url::parse(l)
+            .ok()
+            .or_else(|| reqwest::Url::parse(base_url).ok()?.join(l).ok())
+    });
+    match url {
+        Some(u) => {
+            let host = u.host_str().unwrap_or_default();
+            let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
+            let shown = format!("{}://{host}{port}{}", u.scheme(), u.path());
+            shown.chars().take(120).collect()
+        }
+        None => "somewhere else".to_string(),
+    }
 }
 
 /// What a 200 answer that wasn't a stream held.
@@ -270,7 +312,8 @@ mod tests {
     fn a_refusal_says_what_to_do() {
         let p = provider();
         let at = "https://llm.example.com/v1";
-        let say = |key_sent, status, message| refusal(&p, at, "gpt-x", key_sent, status, message);
+        let say =
+            |key_sent, status, message| refusal(&p, at, "gpt-x", key_sent, status, message, None);
         assert_eq!(
             say(false, 401, "Unauthorized").as_deref(),
             Some("Work gateway wants a key. Add the one it was set up with in Settings → Models.")
@@ -293,6 +336,52 @@ mod tests {
             "{nowhere}"
         );
         assert!(say(true, 302, "").unwrap().contains("somewhere else"));
+        // A redirect says where it points, without a query, and that the address can't be edited.
+        let moved = refusal(
+            &p,
+            at,
+            "gpt-x",
+            true,
+            301,
+            "",
+            Some("/gateway/v1?token=abc"),
+        )
+        .unwrap();
+        assert!(
+            moved.contains("https://llm.example.com/gateway/v1")
+                && !moved.contains("token")
+                && moved.contains("add a new endpoint"),
+            "{moved}"
+        );
+        let elsewhere = refusal(
+            &p,
+            at,
+            "gpt-x",
+            true,
+            308,
+            "",
+            Some("https://other.example.org/v1"),
+        )
+        .unwrap();
+        assert!(
+            elsewhere.contains("https://other.example.org/v1"),
+            "{elsewhere}"
+        );
+        // A server that says "model" in every error isn't missing the model: LiteLLM's tail.
+        let litellm = "tools.0.function.parameters: invalid schema\nReceived Model Group=gpt-x\nAvailable Model Group Fallbacks=None";
+        assert_eq!(say(true, 400, litellm), None);
+        assert_eq!(
+            say(true, 400, "Invalid model name passed in model=gpt-y")
+                .map(|l| l.contains("has no model")),
+            Some(true)
+        );
+        // A full context is Trek's to make room for.
+        for full in [
+            "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens. The model is invalid for this length.",
+            "litellm.ContextWindowExceededError: prompt is too long\nReceived Model Group=gpt-x",
+        ] {
+            assert_eq!(say(true, 400, full), None, "{full}");
+        }
         // Its own words say a bad request better.
         assert_eq!(say(true, 400, "max_tokens is too large"), None);
         assert_eq!(say(true, 500, "boom"), None);

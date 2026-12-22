@@ -4,7 +4,7 @@
 //!
 //! The user's list is `Settings::custom_endpoints`. Each entry becomes a [`DirectProvider`] under
 //! the id `custom-<8 hex digits>`, so everything that already works for a provider works for it:
-//! its key in the Keychain under that id, its model list on disk, its models in the composer's
+//! its key in the Keychain under that id and the place it answers ([`key_account`]), its model list on disk, its models in the composer's
 //! menu, `AgentId::Direct("custom-…")` on a thread. [`sync`] puts the list where
 //! `catalog::direct_provider` finds it; the app calls it when settings load and when the list
 //! changes.
@@ -159,8 +159,14 @@ fn private_v4(ip: Ipv4Addr) -> bool {
         || (a == 100 && (64..=127).contains(&b))
 }
 
-/// Where an address is: scheme, host and port. A key saved for one place goes to no other, so
-/// changing the address to another place drops it.
+/// The secret-store account of endpoint `id`'s key: its id and where it answers. A key saved for
+/// one place is found only under that place, so an address changed in the settings file to
+/// another host finds no key, and none is sent there.
+pub fn key_account(id: &str, base_url: &str) -> String {
+    format!("{id}@{}", origin(base_url))
+}
+
+/// Where an address is: scheme, host and port.
 pub fn origin(base_url: &str) -> String {
     match reqwest::Url::parse(base_url) {
         Ok(u) => format!(
@@ -190,12 +196,18 @@ pub fn place(base_url: &str) -> String {
 pub fn default_name(base_url: &str) -> String {
     let url = reqwest::Url::parse(base_url).ok();
     match url.as_ref().and_then(|u| u.port()) {
-        Some(11434) => "Ollama".into(),
-        Some(1234) => "LM Studio".into(),
+        // Not the built-in names: they are the ones on this computer.
+        Some(11434) => format!("Ollama at {}", url_host(url.as_ref())),
+        Some(1234) => format!("LM Studio at {}", url_host(url.as_ref())),
         _ => url
             .and_then(|u| u.host_str().map(str::to_string))
             .unwrap_or_else(|| "Custom endpoint".into()),
     }
+}
+
+fn url_host(url: Option<&reqwest::Url>) -> String {
+    url.and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| "another computer".into())
 }
 
 /// A name as kept: trimmed, on one line, and not longer than [`MAX_NAME`].
@@ -445,10 +457,41 @@ mod tests {
         );
     }
 
+    /// The key's account carries the place: an address changed in the settings file finds no key.
+    #[test]
+    fn a_saved_key_is_found_only_for_the_place_it_was_saved_for() {
+        let here = key_account("custom-1", "https://llm.example.com/v1");
+        assert_eq!(
+            here,
+            key_account("custom-1", "https://llm.example.com:443/other")
+        );
+        for elsewhere in [
+            key_account("custom-1", "https://llm.example.org/v1"),
+            key_account("custom-1", "http://llm.example.com/v1"),
+            key_account("custom-1", "https://llm.example.com:8443/v1"),
+            key_account("custom-2", "https://llm.example.com/v1"),
+        ] {
+            assert_ne!(here, elsewhere);
+        }
+        // A built-in provider's key stays under its id.
+        assert_eq!(
+            crate::catalog::direct_provider("openai")
+                .unwrap()
+                .key_account(),
+            "openai"
+        );
+    }
+
     #[test]
     fn names_and_models_are_cleaned() {
-        assert_eq!(default_name("http://10.0.0.5:11434/v1"), "Ollama");
-        assert_eq!(default_name("http://10.0.0.5:1234/v1"), "LM Studio");
+        assert_eq!(
+            default_name("http://10.0.0.5:11434/v1"),
+            "Ollama at 10.0.0.5"
+        );
+        assert_eq!(
+            default_name("http://10.0.0.5:1234/v1"),
+            "LM Studio at 10.0.0.5"
+        );
         assert_eq!(
             default_name("https://llm.example.com/v1"),
             "llm.example.com"

@@ -2,9 +2,10 @@
 //! and removing them, asking each what models it has, and what it says about itself in Settings ›
 //! Models. An endpoint is a provider like any other once it's in `Settings::custom_endpoints`
 //! (`custom_endpoint::sync` puts it where `catalog::direct_provider` finds it); its key is in the
-//! platform's secret store under its id, as every provider's is.
+//! platform's secret store under its id and the place it answers (`DirectProvider::key_account`), so
+//! an address changed in the settings file finds no key and is sent none.
 
-use super::Workspace;
+use super::{Workspace, WorkspaceEvent};
 use gpui_kit::{AppContext as _, Context, Task};
 use trek_agents::CustomCheck;
 use trek_core::AgentId;
@@ -141,22 +142,21 @@ impl Workspace {
     /// Save `key` for endpoint `id`, off the main thread (the store can take its time), then ask
     /// the endpoint for its models with it.
     pub fn save_custom_key(&mut self, id: &str, key: &str, cx: &mut Context<Self>) {
+        let Some(account) = ce::provider(id).map(|p| p.key_account()) else {
+            return;
+        };
         let (id, key) = (id.to_string(), key.to_string());
         let write = cx.background_spawn({
-            let (id, key) = (id.clone(), key.clone());
-            async move { secrets::set_api_key(&id, &key) }
+            let (account, key) = (account.clone(), key.clone());
+            async move { secrets::set_api_key(&account, &key) }
         });
         let task = cx.spawn(async move |this, cx| {
             let saved = write.await;
-            let gone = ce::provider(&id).is_none();
-            if gone && saved.is_ok() {
+            if saved.is_ok() && ce::provider(&id).is_none() {
                 // The endpoint was removed while the key was being written: take it out again.
                 let _ = cx
                     .background_executor()
-                    .spawn({
-                        let id = id.clone();
-                        async move { secrets::delete_api_key(&id) }
-                    })
+                    .spawn(async move { secrets::delete_api_key(&account) })
                     .await;
                 return;
             }
@@ -174,28 +174,39 @@ impl Workspace {
         self.keep(task);
     }
 
-    /// Remove endpoint `id`'s saved key, off the main thread.
+    /// Remove endpoint `id`'s saved key, off the main thread, and say whether it's gone. Threads
+    /// running on the endpoint end: a running one holds a copy of the key.
     pub fn remove_custom_key(&mut self, id: &str, cx: &mut Context<Self>) -> Task<()> {
+        let Some(account) = ce::provider(id).map(|p| p.key_account()) else {
+            return Task::ready(());
+        };
+        self.end_sessions_of(&AgentId::Direct(id.to_string()).key(), cx);
         let id = id.to_string();
-        let delete = cx.background_spawn({
-            let id = id.clone();
-            async move { secrets::delete_api_key(&id) }
-        });
+        let delete = cx.background_spawn(async move { delete_and_look(&account) });
         cx.spawn(async move |this, cx| {
-            if let Err(e) = delete.await {
-                tracing::warn!("remove the key of {id}: {e}");
-            }
-            let _ = this.update(cx, |this, cx| this.check_custom_endpoint(&id, None, cx));
+            let left = delete.await;
+            let _ = this.update(cx, |this, cx| {
+                cx.emit(WorkspaceEvent::Toast {
+                    message: match &left {
+                        Ok(()) => "Key removed".to_string(),
+                        Err(e) => format!("Couldn't remove the key: {e}"),
+                    },
+                    undo: None,
+                });
+                this.check_custom_endpoint(&id, None, cx);
+            });
         })
     }
 
     /// Take endpoint `id` away, with its key and its list of models. A thread that was on it says
-    /// so at its next message.
+    /// so at its next message, and its running session ends.
     pub fn remove_custom_endpoint(&mut self, id: &str, cx: &mut Context<Self>) -> Task<()> {
+        let account = ce::provider(id).map(|p| p.key_account());
+        let key = AgentId::Direct(id.to_string()).key();
+        self.end_sessions_of(&key, cx);
         // First what Trek knows, then the key: a key write still on its way finds the endpoint
         // gone when it lands (`save_custom_key`) and takes the key out again.
         self.settings.custom_endpoints.retain(|e| e.id != id);
-        let key = AgentId::Direct(id.to_string()).key();
         self.settings.disabled_agents.retain(|d| *d != key);
         let prefix = format!("{key}/");
         self.settings
@@ -216,16 +227,51 @@ impl Workspace {
         self.custom_checks.remove(id);
         trek_agents::forget_direct_models(id);
         self.endpoints_changed(cx);
-        let id = id.to_string();
-        let delete = cx.background_spawn({
-            let id = id.clone();
-            async move { secrets::delete_api_key(&id) }
-        });
-        cx.spawn(async move |_, _| {
-            if let Err(e) = delete.await {
-                tracing::warn!("remove the key of {id}: {e}");
+        let delete = cx.background_spawn(async move {
+            match account {
+                Some(account) => delete_and_look(&account),
+                None => Ok(()),
             }
+        });
+        cx.spawn(async move |this, cx| {
+            let left = delete.await;
+            let _ = this.update(cx, |_, cx| {
+                cx.emit(WorkspaceEvent::Toast {
+                    message: match &left {
+                        Ok(()) => "Endpoint removed".to_string(),
+                        Err(e) => format!(
+                            "Endpoint removed, but its key is still in {}: {e}",
+                            crate::words::words().your_credential_store
+                        ),
+                    },
+                    undo: None,
+                });
+            });
         })
+    }
+
+    /// End the sessions of the threads on `agent` (a running turn ends as the user's stop), and
+    /// the one a draft has warmed up: each holds the address and key it began with.
+    fn end_sessions_of(&mut self, agent: &str, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .threads
+            .iter()
+            .filter(|t| t.agent.key() == agent)
+            .map(|t| t.id.clone())
+            .collect();
+        for id in ids {
+            self.stop_session(&id, cx);
+        }
+        if self
+            .warm
+            .as_ref()
+            .is_some_and(|(key, _, _)| key.0.key() == agent)
+        {
+            self.warm = None;
+            if let (Some(key), Some(ipc)) = (self.warm_ipc.take(), &self.ipc) {
+                ipc.close_session(&key);
+            }
+        }
     }
 
     /// The list changed: where `direct_provider` finds it, the file, and what's offered.
@@ -249,14 +295,14 @@ impl Workspace {
             .insert(id.to_string(), EndpointStatus::Checking);
         let turn = self.custom_checks.get(id).copied().unwrap_or(0) + 1;
         self.custom_checks.insert(id.to_string(), turn);
-        let (id, base) = (id.to_string(), provider.base_url);
+        let (id, base, account) = (id.to_string(), provider.base_url, provider.key_account());
         let (tx, rx) = async_channel::bounded(1);
         let asked = id.clone();
         trek_core::runtime().spawn(async move {
             // Read here, not on the main thread: the store can take its time.
             let key = match key {
                 Some(k) => Some(k),
-                None => match secrets::api_key_lookup(&asked) {
+                None => match secrets::api_key_lookup(&account) {
                     trek_core::keychain::Lookup::Found(k) => Some(k),
                     trek_core::keychain::Lookup::Locked => {
                         let why = "The saved key is locked: an earlier copy of Trek saved it, and macOS only lets that copy read it. Paste the key again.";
@@ -314,5 +360,16 @@ impl Workspace {
         for id in ids {
             self.check_custom_endpoint(&id, None, cx);
         }
+    }
+}
+
+/// Delete the key saved under `account`, then look again: the store can say it deleted what is
+/// still there. What it can't remove is the error.
+fn delete_and_look(account: &str) -> Result<(), String> {
+    let deleted = secrets::delete_api_key(account);
+    match (deleted, secrets::stored_api_key_lookup(account)) {
+        (_, trek_core::keychain::Lookup::Missing) => Ok(()),
+        (Err(e), _) => Err(e.to_string()),
+        (Ok(()), _) => Err("it is still there after the delete".to_string()),
     }
 }

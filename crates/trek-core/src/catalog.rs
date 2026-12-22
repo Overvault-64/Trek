@@ -287,6 +287,16 @@ impl DirectProvider {
         crate::custom_endpoint::is_custom_id(self.id)
     }
 
+    /// The secret-store account of its key: its id, and for a custom endpoint the place it answers
+    /// too, so a key is only ever found for the address it was saved for.
+    pub fn key_account(&self) -> String {
+        if self.is_custom() {
+            crate::custom_endpoint::key_account(self.id, self.base_url)
+        } else {
+            self.id.to_string()
+        }
+    }
+
     /// Requests to it can't go without a key: a hosted provider's, not a server on this computer
     /// and not a custom endpoint (many take none).
     pub fn needs_key(&self) -> bool {

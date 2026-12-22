@@ -765,7 +765,7 @@ pub async fn run_with(
         None => match direct_provider(provider_id) {
             Some(p) => *p,
             None if trek_core::custom_endpoint::is_custom_id(provider_id) => bail!(
-                "This thread's endpoint was removed from Settings → Models. Add it again, or pick another model."
+                "This thread's endpoint was removed. Pick another model from the model menu to go on."
             ),
             None => bail!("unknown provider {provider_id}"),
         },
@@ -775,7 +775,7 @@ pub async fn run_with(
         // Read quietly: a key an earlier copy of Trek saved is locked, and the way to it is
         // Settings (which says what macOS will ask), never a password prompt in the middle of
         // a send.
-        None => match secrets::api_key_lookup(provider.id) {
+        None => match secrets::api_key_lookup(&provider.key_account()) {
             trek_core::keychain::Lookup::Found(k) => Some(k),
             trek_core::keychain::Lookup::Locked if !provider.local => bail!(
                 "Your saved {} key is locked: an earlier copy of Trek saved it, and macOS only lets that copy read it. Open Settings → Models to allow access or paste it again.",
@@ -6079,9 +6079,7 @@ async fn openai_turn(
         if tries < 6 && quirks.adapt(status.as_u16(), &message, &mut body) {
             if had_tools && quirks.no_tools {
                 events
-                    .send(AgentEvent::Notice(
-                        "This model can't use tools, so it can only answer in words.".to_string(),
-                    ))
+                    .send(AgentEvent::Notice(failure::no_tools_notice(&message)))
                     .await?;
             }
             continue;
@@ -6096,6 +6094,9 @@ async fn openai_turn(
                 req.key.is_some(),
                 status.as_u16(),
                 &message,
+                headers
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok()),
             )
         {
             return Err(RequestFailure {
@@ -6457,7 +6458,7 @@ pub async fn direct_provider_models(
 ) -> Result<Vec<ModelInfo>> {
     let provider =
         direct_provider(provider_id).with_context(|| format!("unknown provider {provider_id}"))?;
-    let key = api_key.or_else(|| secrets::api_key(provider.id));
+    let key = api_key.or_else(|| secrets::api_key(&provider.key_account()));
 
     if provider.needs_key() && provider.id != "openrouter" && key.is_none() {
         return Ok(vec![]);
@@ -6667,12 +6668,17 @@ pub(crate) fn parse_direct_models(v: &Value) -> Vec<ModelInfo> {
                 efforts: vec![],
                 tier: models.len().min(255) as u8,
                 fast: None,
-                // OpenRouter and most OpenAI-style lists, Anthropic's, Gemini's.
-                context: ["context_length", "max_input_tokens", "inputTokenLimit"]
-                    .iter()
-                    .find_map(|k| m[*k].as_u64())
-                    .or_else(|| m["top_provider"]["context_length"].as_u64())
-                    .filter(|n| *n > 0),
+                // OpenRouter and most OpenAI-style lists, Anthropic's, Gemini's, vLLM's.
+                context: [
+                    "context_length",
+                    "max_input_tokens",
+                    "inputTokenLimit",
+                    "max_model_len",
+                ]
+                .iter()
+                .find_map(|k| m[*k].as_u64())
+                .or_else(|| m["top_provider"]["context_length"].as_u64())
+                .filter(|n| *n > 0),
                 caps,
             });
         }
@@ -11436,9 +11442,60 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         }
     }
 
+    /// vLLM without its tool settings turns a request with tools down; the next goes without
+    /// them, and the notice names the two settings.
+    #[tokio::test]
+    async fn a_server_not_set_up_for_tools_is_asked_without_them_and_says_how() {
+        custom_endpoints_for_tests();
+        let vllm = json!({ "error": { "message": "\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set" } })
+            .to_string();
+        let s = TestSession::start_with(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![(400, vllm), openai_text("in words")],
+            DirectOptions::default(),
+            false,
+        )
+        .await;
+        s.prompt("go").await;
+        let (notes, error) = s.notes_until_complete().await;
+        assert_eq!(error, None);
+        assert!(
+            notes.iter().any(
+                |n| n.contains("--enable-auto-tool-choice") && n.contains("--tool-call-parser")
+            ),
+            "{notes:?}"
+        );
+        assert!(s.body(0)["tools"].is_array());
+        assert!(s.body(1).get("tools").is_none(), "{}", s.body(1));
+        s.finish().await;
+    }
+
+    /// LiteLLM puts the model group at the end of every error: one about something else is not
+    /// taken for a model that isn't there.
+    #[tokio::test]
+    async fn an_error_that_names_the_model_group_is_not_a_missing_model() {
+        custom_endpoints_for_tests();
+        let other = json!({ "error": { "message": "tools.0.function.parameters: invalid schema\nReceived Model Group=m\nAvailable Model Group Fallbacks=None" } })
+            .to_string();
+        let s = TestSession::start_with(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![(400, other)],
+            DirectOptions::default(),
+            false,
+        )
+        .await;
+        s.prompt("go").await;
+        let error = s.turn_complete().await.expect("the turn fails");
+        assert!(!error.contains("has no model called"), "{error}");
+        assert!(error.contains("invalid schema"), "{error}");
+        s.finish().await;
+    }
+
     /// A thread whose endpoint was removed says so, rather than "unknown provider".
     #[tokio::test]
-    async fn a_removed_endpoint_says_where_to_add_it_again() {
+    async fn a_removed_endpoint_says_to_pick_another_model() {
         custom_endpoints_for_tests();
         let (commands, commands_rx) = async_channel::unbounded();
         let (events_tx, _events) = async_channel::unbounded();
@@ -11467,7 +11524,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         };
         let error = run(config, commands_rx, events_tx).await.unwrap_err();
         assert!(
-            error.to_string().contains("was removed from Settings"),
+            error.to_string().contains("endpoint was removed"),
             "{error}"
         );
     }

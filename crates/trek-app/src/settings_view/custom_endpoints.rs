@@ -10,8 +10,8 @@ use crate::ui;
 use crate::workspace::SettingsSection;
 use crate::workspace::custom_endpoints::EndpointStatus;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use trek_core::AgentId;
@@ -31,23 +31,43 @@ pub(super) struct EndpointInputs {
     pub address: Entity<InputState>,
     pub key: Entity<InputState>,
     pub models: Entity<InputState>,
+    /// Return in any field saves the form.
+    _enter: Vec<Subscription>,
 }
 
 impl EndpointInputs {
     pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. Work gateway"));
+        let address = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Address, e.g. https://llm.example.com/v1")
+        });
+        let key = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("Key, if it wants one")
+        });
+        let models = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Model ids, if it lists none: a, b"));
+        let _enter = [&name, &address, &key, &models]
+            .into_iter()
+            .map(|input| {
+                cx.subscribe_in(
+                    input,
+                    window,
+                    |this: &mut SettingsView, _, event: &InputEvent, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. }) {
+                            this.save_endpoint(window, cx);
+                        }
+                    },
+                )
+            })
+            .collect();
         Self {
-            name: cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. Work gateway")),
-            address: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Address, e.g. https://llm.example.com/v1")
-            }),
-            key: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .masked(true)
-                    .placeholder("Key, if it wants one")
-            }),
-            models: cx.new(|cx| {
-                InputState::new(window, cx).placeholder("Model ids, if it lists none: a, b")
-            }),
+            name,
+            address,
+            key,
+            models,
+            _enter,
         }
     }
 }
@@ -244,11 +264,10 @@ impl SettingsView {
                         .label("Remove key")
                         .on_click({
                             let id = id.clone();
-                            cx.listener(move |this, _, window, cx| {
+                            cx.listener(move |this, _, _, cx| {
                                 this.workspace.update(cx, |ws, cx| {
                                     ws.remove_custom_key(&id, cx).detach();
                                 });
-                                crate::toast::push(window, "Key removed", cx);
                             })
                         }),
                 )
@@ -258,12 +277,7 @@ impl SettingsView {
                         .ghost()
                         .label("Remove endpoint")
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.endpoint_form = None;
-                            this.workspace.update(cx, |ws, cx| {
-                                ws.remove_custom_endpoint(&id, cx).detach();
-                            });
-                            crate::toast::push(window, "Endpoint removed", cx);
-                            cx.notify();
+                            this.confirm_remove_endpoint(&id, window, cx);
                         })),
                 )
             });
@@ -277,6 +291,39 @@ impl SettingsView {
             cx,
         ));
         rows
+    }
+
+    /// Ask before removing endpoint `id`: its key goes, and its threads can't continue.
+    fn confirm_remove_endpoint(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.workspace.clone();
+        let view = cx.entity().downgrade();
+        let id = id.to_string();
+        let name = ws
+            .read(cx)
+            .custom_endpoints()
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.name.clone())
+            .unwrap_or_default();
+        let store = crate::words::words().your_credential_store;
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (ws, view, id) = (ws.clone(), view.clone(), id.clone());
+            alert
+                .title(format!("Remove “{name}”?"))
+                .description(format!(
+                    "Its key is deleted from {store}, and threads running on it end. Its threads stay in the sidebar; pick another model to go on with them."
+                ))
+                .confirm()
+                .ok_text("Remove")
+                .on_ok(move |_, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.endpoint_form = None;
+                        cx.notify();
+                    });
+                    ws.update(cx, |ws, cx| ws.remove_custom_endpoint(&id, cx).detach());
+                    true
+                })
+        });
     }
 
     /// Open the form, empty for a new endpoint or filled from endpoint `id`.
