@@ -385,8 +385,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 val agents = ui.agents[row?.hostId].orEmpty()
                 val canConsult = host?.features?.contains("consult") == true
                 if (picks.isNotEmpty()) {
-                    CommandPicker(picks, onPick = { c ->
-                        text = "/${c.name} "
+                    CommandPicker(picks, onPick = { cmd ->
+                        text = "/${cmd.name} "
                         model.keepDraft(key, text)
                     })
                 } else {
