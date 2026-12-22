@@ -54,28 +54,46 @@ class GitModel(private val app: AppModel, private val scope: CoroutineScope) {
     private val _ui = MutableStateFlow(GitUi())
     val ui: StateFlow<GitUi> = _ui.asStateFlow()
 
-    private val _shown = Channel<Shown>(8, BufferOverflow.DROP_OLDEST)
-    /** What a sheet that's up shows over itself. */
-    val shown: Flow<Shown> = _shown.receiveAsFlow()
-    @Volatile private var sheets = 0
+    // What a thread's sheet shows over itself, while one is up: by thread, so a late "Committed"
+    // shows over its own thread's sheet and nowhere else, and what's queued goes when it closes.
+    private val lock = Any()
+    private val sheets = mutableMapOf<String, Int>()
+    private val toasts = mutableMapOf<String, Channel<Shown>>()
 
-    /** A sheet came up (true) or went: while one is up, it says what's done. */
-    fun sheet(up: Boolean) {
-        sheets = (sheets + if (up) 1 else -1).coerceAtLeast(0)
+    private fun toasts(key: String) = synchronized(lock) { toasts.getOrPut(key) { Channel(8, BufferOverflow.DROP_OLDEST) } }
+
+    /** What [key]'s sheet shows over itself. */
+    fun shown(key: String): Flow<Shown> = toasts(key).receiveAsFlow()
+
+    /** A sheet of [key]'s came up (true) or went: while one is up, it says what's done there. */
+    fun sheet(key: String, up: Boolean) = synchronized(lock) {
+        val n = ((sheets[key] ?: 0) + if (up) 1 else -1).coerceAtLeast(0)
+        if (n > 0) sheets[key] = n
+        else {
+            sheets -= key
+            toasts.remove(key)?.close()
+        }
     }
 
-    fun show(text: String, error: Boolean = false) {
-        if (sheets > 0) _shown.trySend(Shown(text, error)) else app.show(text, error)
+    /** Says what's done for [key]: over its sheet while one is up, else over the app. */
+    fun show(key: String, text: String, error: Boolean = false) {
+        val sheet = synchronized(lock) { if ((sheets[key] ?: 0) > 0) toasts(key) else null }
+        if (sheet != null) sheet.trySend(Shown(text, error)) else app.show(text, error)
     }
 
-    /** The Git button, for a thread whose folder git serves, unless the computer refused its git. */
-    fun offers(key: String, t: ThreadSummary): Boolean =
-        (t.git != null || t.branch != null) && _ui.value.unavailable[key]?.refused != true
+    /** The Git button, for a thread whose folder git serves, unless the computer refused its git ([git] as collected). */
+    fun offers(key: String, t: ThreadSummary, git: GitUi): Boolean =
+        (t.git != null || t.branch != null) && git.unavailable[key]?.refused != true
 
-    /** Whether the computer [key] is on serves [feature] (`diff_viewed`). */
-    fun serves(key: String, feature: String): Boolean {
-        val host = key.substringBefore(':')
-        return app.ui.value.hosts.firstOrNull { it.hostId == host }?.features?.contains(feature) == true
+    companion object {
+        /** Whether the computer [key] is on serves [feature] (`diff_viewed`), from [ui] as collected. */
+        fun serves(ui: UiState, key: String, feature: String): Boolean {
+            val host = key.substringBefore(':')
+            return ui.hosts.firstOrNull { it.hostId == host }?.features?.contains(feature) == true
+        }
+
+        /** How long Commit, Push and the rest wait for the computer: as long as the iPhone's slow wait. */
+        private const val LONG_WAIT = 180_000L
     }
 
     private fun target(key: String) = GitTarget.Thread(key.substringAfter(':'))
@@ -117,7 +135,7 @@ class GitModel(private val app: AppModel, private val scope: CoroutineScope) {
         if (_ui.value.status[key] == null) {
             _ui.update { it.copy(unavailable = it.unavailable + (key to GitUnavailable(text, e.code == "bad_request"))) }
         } else {
-            show(text, error = true)
+            show(key, text, error = true)
         }
     }
 
@@ -125,7 +143,7 @@ class GitModel(private val app: AppModel, private val scope: CoroutineScope) {
     suspend fun diff(key: String, path: String): GitDiff? = try {
         app.ask(host(key), GetGitDiff(target(key), path)).read<GitDiff>()
     } catch (e: RequestFailed) {
-        show(e.message ?: "Couldn't load the diff.", error = true)
+        show(key, e.message ?: "Couldn't load the diff.", error = true)
         null
     }
 
@@ -147,11 +165,13 @@ class GitModel(private val app: AppModel, private val scope: CoroutineScope) {
         busy(key, true)
         scope.launch {
             try {
-                app.tell(host(key), WorktreeRemove(key.substringAfter(':'), deleteBranch, force))
-                show("Removed the worktree")
+                app.tell(host(key), WorktreeRemove(key.substringAfter(':'), deleteBranch, force), timeoutMs = LONG_WAIT)
+                show(key, "Removed the worktree")
                 loadStatus(key)
             } catch (e: RequestFailed) {
-                if (e.code == "conflict" && !force) confirm(e.message.orEmpty()) else show(e.message.orEmpty(), error = true)
+                // The dialog is the sheet's state: opened on the main thread.
+                if (e.code == "conflict" && !force) withContext(Dispatchers.Main) { confirm(e.message.orEmpty()) }
+                else show(key, e.message.orEmpty(), error = true)
             } finally {
                 busy(key, false)
             }
@@ -173,7 +193,7 @@ class GitModel(private val app: AppModel, private val scope: CoroutineScope) {
                 val s = app.ask(host(key), SetViewed(target(key), path, viewed)).read<GitStatus>()
                 _ui.update { it.copy(status = it.status + (key to s)) }
             } catch (e: RequestFailed) {
-                show(e.message.orEmpty(), error = true)
+                show(key, e.message.orEmpty(), error = true)
                 loadStatus(key)
             }
         }
@@ -186,15 +206,16 @@ class GitModel(private val app: AppModel, private val scope: CoroutineScope) {
             val ok = try {
                 // A commit's hooks or a big push take their time: the computer answers when it's done.
                 app.tell(host(key), message, timeoutMs = LONG_WAIT)
-                show(said)
+                show(key, said)
                 then()
                 true
             } catch (e: RequestFailed) {
-                show(e.message.orEmpty(), error = true)
+                show(key, e.message.orEmpty(), error = true)
                 false
             }
             busy(key, false)
-            done(ok)
+            // [done] changes the sheet's state (it clears the commit message): on the main thread.
+            withContext(Dispatchers.Main) { done(ok) }
             loadStatus(key)
         }
     }
@@ -213,7 +234,7 @@ class GitModel(private val app: AppModel, private val scope: CoroutineScope) {
         scope.launch {
             val failed = app.send(key, text, mode)
             withContext(Dispatchers.Main) {
-                if (failed != null) show(failed, error = true) else app.show("Sent to $agent")
+                if (failed != null) show(key, failed, error = true) else app.show("Sent to $agent")
                 done(failed)
             }
         }
@@ -221,8 +242,4 @@ class GitModel(private val app: AppModel, private val scope: CoroutineScope) {
 
     private fun busy(key: String, on: Boolean) = _ui.update { it.copy(busy = if (on) it.busy + key else it.busy - key) }
 
-    private companion object {
-        /** How long Commit, Push and the rest wait for the computer. */
-        const val LONG_WAIT = 600_000L
-    }
 }

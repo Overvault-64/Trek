@@ -407,7 +407,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 )
             }
         }
-        val gitThread = t?.takeIf { model.git.offers(key, it) }
+        val gitUi by model.git.ui.collectAsStateWithLifecycle()
+        val gitThread = t?.takeIf { model.git.offers(key, it, gitUi) }
         TopGround(
             under = under, title = null, showTitle = false, below = if (strip) 40.dp else 0.dp,
             leading = { GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("back")) },

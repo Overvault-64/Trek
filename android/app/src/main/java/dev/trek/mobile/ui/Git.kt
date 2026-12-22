@@ -134,9 +134,9 @@ internal val TrekColors.sheetRow: Color get() = if (dark) Color(0xFF2C2C2E) else
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GitSheet(model: AppModel, key: String, onDismiss: () -> Unit) {
-    DisposableEffect(Unit) {
-        model.git.sheet(true)
-        onDispose { model.git.sheet(false) }
+    DisposableEffect(key) {
+        model.git.sheet(key, true)
+        onDispose { model.git.sheet(key, false) }
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -146,7 +146,7 @@ fun GitSheet(model: AppModel, key: String, onDismiss: () -> Unit) {
             DiffCommenting(model, key, onSent = onDismiss) {
                 GitSheetBody(model, key, onDone = onDismiss)
             }
-            ShownToasts(model, model.git.shown)
+            ShownToasts(model, remember(key) { model.git.shown(key) })
         }
     }
 }

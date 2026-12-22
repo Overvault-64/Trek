@@ -96,6 +96,7 @@ import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.Diff
 import dev.trek.mobile.model.DiffComment
 import dev.trek.mobile.model.DiffLine
+import dev.trek.mobile.model.GitModel
 import dev.trek.mobile.net.ConnectionState
 import dev.trek.mobile.proto.ChangedFile
 import dev.trek.mobile.proto.GitDiff
@@ -124,9 +125,9 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiffSheet(model: AppModel, key: String, files: List<ChangedFile>, opening: String? = null, onDismiss: () -> Unit) {
-    DisposableEffect(Unit) {
-        model.git.sheet(true)
-        onDispose { model.git.sheet(false) }
+    DisposableEffect(key) {
+        model.git.sheet(key, true)
+        onDispose { model.git.sheet(key, false) }
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -146,7 +147,7 @@ fun DiffSheet(model: AppModel, key: String, files: List<ChangedFile>, opening: S
                     )
                 }
             }
-            ShownToasts(model, model.git.shown)
+            ShownToasts(model, remember(key) { model.git.shown(key) })
         }
     }
 }
@@ -155,7 +156,8 @@ fun DiffSheet(model: AppModel, key: String, files: List<ChangedFile>, opening: S
 @Composable
 private fun ChangedFiles(model: AppModel, key: String, files: List<ChangedFile>, status: GitStatus?, onOpen: (String) -> Unit, onDone: () -> Unit) {
     val c = Trek.colors
-    val marks = model.git.serves(key, "diff_viewed")
+    val ui by model.ui.collectAsStateWithLifecycle()
+    val marks = GitModel.serves(ui, key, "diff_viewed")
     val list = rememberLazyListState()
     val under by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
     Box(Modifier.fillMaxSize()) {
@@ -249,6 +251,7 @@ fun DiffPage(
     onGo: (String) -> Unit,
     onBack: () -> Unit,
 ) {
+    val ui by model.ui.collectAsStateWithLifecycle()
     val git by model.git.ui.collectAsStateWithLifecycle()
     val status = git.status[key]
     var diff by remember(file.path) { mutableStateOf<GitDiff?>(null) }
@@ -264,7 +267,7 @@ fun DiffPage(
         if (diff == null) gaveUp = true
     }
     DiffScreen(
-        file, files, status, diff, gaveUp, marks = model.git.serves(key, "diff_viewed"),
+        file, files, status, diff, gaveUp, marks = GitModel.serves(ui, key, "diff_viewed"),
         onViewed = { model.git.setViewed(key, file.path, it) }, onGo = onGo, onBack = onBack,
     )
 }
@@ -540,7 +543,7 @@ fun DiffCommenting(model: AppModel, key: String, onSent: () -> Unit, content: @C
                         .background(if (connected) c.ember else c.muted.copy(alpha = 0.2f))
                         .clickable(source, null, enabled = connected && !sending, role = Role.Button) {
                             DiffComment.heldBack(thread)?.let { why ->
-                                model.git.show(why, error = true)
+                                model.git.show(key, why, error = true)
                                 return@clickable
                             }
                             val working = thread?.runState == RunState.WORKING
