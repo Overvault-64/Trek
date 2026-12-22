@@ -23,6 +23,8 @@ data class ProjectGroup(
 ) {
     val name: String get() = project?.name ?: "No project"
     val rows: List<HostThread> get() = active + quiet
+    /** The computer to ask for the project's icon: one group may hold the same project on several. */
+    val iconHost: String? get() = rows.firstOrNull { it.thread.project?.id == project?.id && it.thread.project?.icon == project?.icon }?.hostId
     val needs: Int get() = active.count { it.thread.waitsOnYou }
     val unread: Int get() = quiet.count { it.thread.unseen }
     val count: Int get() = active.size + quiet.size

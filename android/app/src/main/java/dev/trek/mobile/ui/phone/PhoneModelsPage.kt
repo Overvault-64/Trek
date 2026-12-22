@@ -3,8 +3,11 @@ package dev.trek.mobile.ui.phone
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.font.FontWeight
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.phone.ChatGPTState
@@ -14,6 +17,7 @@ import dev.trek.mobile.phone.ThisDevice
 import dev.trek.mobile.ui.Nav
 import dev.trek.mobile.ui.Places
 import dev.trek.mobile.ui.form.FormPage
+import dev.trek.mobile.ui.BarWords
 import dev.trek.mobile.ui.place
 
 /**
@@ -21,14 +25,17 @@ import dev.trek.mobile.ui.place
  * ChatGPT plan, then the services they've set up with a key or a server of their own.
  */
 @Composable
-fun PhoneModelsPage(model: AppModel, nav: Nav) {
+fun PhoneModelsPage(model: AppModel, nav: Nav, onDone: (() -> Unit)? = null) {
     val phone = model.phone ?: return FormPage(ThisDevice.NAME, nav::pop, large = true) {}
     val version by phone.version.collectAsStateWithLifecycle()
     val chatGPT by phone.accounts.state.collectAsStateWithLifecycle()
     val ready = remember(version) { PhoneCatalog.providers.filter { phone.keys.has(it.id) } }
     val servers = remember(version) { phone.servers.all().map { it to phone.servers.models(it).size } }
 
-    FormPage(ThisDevice.NAME, nav::pop, large = true) {
+    FormPage(
+        ThisDevice.NAME, if (onDone == null) nav::pop else null, large = true,
+        trailing = { if (onDone != null) BarWords("Done", FontWeight.Normal, true, Modifier.testTag("setup-done"), onDone) },
+    ) {
         if (chatGPT.all.isEmpty()) chatGPTSection(model, chatGPT) else section("Your subscription", key = "plan") {
             source(PhoneAgents.CHATGPT, "ChatGPT", chatGPTWords(chatGPT), chatGPT.active != null, "chatgpt") { nav.push(place(Places.CHATGPT)) }
         }

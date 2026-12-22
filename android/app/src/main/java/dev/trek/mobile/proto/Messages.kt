@@ -407,7 +407,11 @@ sealed interface ServerMessage {
         val fullAccess: Boolean = false,
         /** How the computer looks; none from one too old to say, or that said it in a way this app can't read. */
         val look: dev.trek.mobile.model.MacLook? = null,
+        /** The newest Trek the computer knows of. */
+        val release: dev.trek.mobile.model.TrekRelease? = null,
     ) : ServerMessage
+    /** How an update the computer runs is going. */
+    data class PhoneUpdated(val update: dev.trek.mobile.model.PhoneUpdate) : ServerMessage
     data class Thread(val thread: ThreadSummary) : ServerMessage
     data class Unlisted(val thread: ThreadSummary) : ServerMessage
     data class ThreadRemoved(val threadId: String) : ServerMessage
@@ -463,7 +467,8 @@ sealed interface ServerMessage {
                 when (type) {
                     "paired" -> Paired(re, o.str("token")!!, o.decode("host")!!, o.strings("routes"), o.strings("features"))
                     "welcome" -> Welcome(re, o.decode("host")!!, o.strings("routes"), o.strings("features"))
-                    "snapshot" -> Snapshot(o.each("threads"), o.each("projects"), o.each("agents"), o.each("unlisted"), o.bool("full_access") ?: false, o.look())
+                    "snapshot" -> Snapshot(o.each("threads"), o.each("projects"), o.each("agents"), o.each("unlisted"), o.bool("full_access") ?: false, o.look(), o.decode("release"))
+                    "phone_update" -> PhoneUpdated(dev.trek.mobile.model.PhoneUpdate(dev.trek.mobile.model.PhoneUpdate.State.of(o.str("state")), o.str("version"), o.str("message")))
                     "thread" -> Thread(o.decode("thread")!!)
                     "unlisted" -> Unlisted(o.decode("thread")!!)
                     "thread_removed" -> ThreadRemoved(o.str("thread_id")!!)

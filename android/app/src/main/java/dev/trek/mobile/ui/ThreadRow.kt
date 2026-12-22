@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -131,11 +132,13 @@ fun ThreadRow(
             .testTag("row-${t.id}").semantics(mergeDescendants = true) {},
         contentAlignment = Alignment.CenterStart,
     ) {
-        when {
-            LocalDensity.current.fontScale >= LARGE_TEXT -> LargeRow(t, state, showsProject, machine, kind)
-            compact -> CompactRow(t, state, showsProject, machine, kind)
-            state.says -> TwoLines(t, state, showsProject, machine)
-            else -> OneLine(t, state, showsProject, machine, kind)
+        CompositionLocalProvider(LocalIconHost provides row.hostId) {
+            when {
+                LocalDensity.current.fontScale >= LARGE_TEXT -> LargeRow(t, state, showsProject, machine, kind)
+                compact -> CompactRow(t, state, showsProject, machine, kind)
+                state.says -> TwoLines(t, state, showsProject, machine)
+                else -> OneLine(t, state, showsProject, machine, kind)
+            }
         }
     }
 }
@@ -215,7 +218,7 @@ private fun LargeRow(t: ThreadSummary, state: RowState, showsProject: Boolean, m
             RowWords.reason(t)?.let { Text(it, style = TrekType.subheadline, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             if (showsProject) t.project?.let { p ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!p.isNone) ProjectBadge(p.hue, p.monogram, 16.dp)
+                    if (!p.isNone) ProjectBadge(p, 16.dp)
                     Text(p.name, style = TrekType.subheadline, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -226,7 +229,7 @@ private fun LargeRow(t: ThreadSummary, state: RowState, showsProject: Boolean, m
 
 @Composable
 private fun Badge(t: ThreadSummary) {
-    t.project?.takeIf { !it.isNone }?.let { ProjectBadge(it.hue, it.monogram, 15.dp, label = it.name) }
+    t.project?.takeIf { !it.isNone }?.let { ProjectBadge(it, 15.dp, label = it.name) }
 }
 
 @Composable

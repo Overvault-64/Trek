@@ -79,10 +79,13 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
         LazyColumn(
             Modifier.fillMaxSize().testTag("settings-list"),
             state = list,
-            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 32.dp),
+            contentPadding = aboveBars(top + BarHeight + 4.dp, bottom + 32.dp),
         ) {
             item("title") { LargeTitle("Settings") }
             item("header") { Header(ui) }
+            model.appUpdate(ui)?.let { update ->
+                item("update") { UpdateCard(model, update, ui.phoneUpdate, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), offersLater = false) }
+            }
             item("computers") {
                 GroupSection("Computers") {
                     if (ui.computers.isEmpty()) {

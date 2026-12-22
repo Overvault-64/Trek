@@ -153,7 +153,7 @@ private fun Narrative(spans: List<RecapSpan>) {
                 "text" -> Text(p.text, style = TrekType.body, color = c.text.copy(alpha = 0.62f))
                 "strong" -> Text(p.text, style = strong, color = c.text)
                 else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (p.kind == "project") p.span?.project?.let { ProjectBadge(it.hue, it.monogram.ifEmpty { it.name }, 18.dp) }
+                    if (p.kind == "project") p.span?.project?.let { ProjectBadge(it, 18.dp) }
                     else p.span?.agent?.let { AgentLogo(it.logo ?: it.key, 17.dp) }
                     Text(p.text, style = strong, color = c.text)
                 }
@@ -197,7 +197,7 @@ private fun TileView(t: Tile, onUsage: () -> Unit, modifier: Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 when (t.kind) {
                     "best_model", "plan_left" -> t.agent?.let { AgentLogo(it.logo ?: it.key, 18.dp) }
-                    "worked_most_on" -> t.project?.let { ProjectBadge(it.hue, it.monogram.ifEmpty { it.name }, 19.dp) }
+                    "worked_most_on" -> t.project?.let { ProjectBadge(it, 19.dp) }
                 }
                 ShrinkText(t.figure, TrekType.inter(21f).copy(fontFeatureSettings = TrekType.tabular), c.label, 0.7f)
             }

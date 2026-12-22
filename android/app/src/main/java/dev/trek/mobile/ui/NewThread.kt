@@ -33,7 +33,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -154,7 +153,7 @@ private fun NewThreadBody(
     val c = Trek.colors
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val snack = remember { SnackbarHostState() }
+    val snack = remember { ToastState() }
     CollectToasts(model.notices, snack)
 
     val hosts = ui.hosts
@@ -345,7 +344,7 @@ private fun NewThreadBody(
                         "Project: ${project?.name ?: "No project"}", "pick-project",
                         label = {
                             if (project != null) {
-                                ProjectBadge(project.hue, project.monogram.ifEmpty { project.name }, 18.dp)
+                                ProjectBadge(project.ref, 18.dp, hostId = host.hostId)
                                 ChipText(project.name)
                             } else {
                                 ChipIcon(R.drawable.ic_tray, c.text)

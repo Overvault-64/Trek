@@ -1,5 +1,11 @@
 package dev.trek.mobile.demo
 
+import dev.trek.mobile.proto.GetRules
+import dev.trek.mobile.proto.GetBots
+import dev.trek.mobile.proto.UpdatePhone
+import dev.trek.mobile.model.TrekRelease
+import dev.trek.mobile.model.PhoneUpdate
+import dev.trek.mobile.model.AppUpdate
 import dev.trek.mobile.model.Look
 import dev.trek.mobile.model.MacLook
 import dev.trek.mobile.net.ConnectionState
@@ -96,12 +102,12 @@ class DemoHost(
             listener.onState(ConnectionState.Searching("Connecting…"))
             delay(150)
             listener.onState(ConnectionState.Connected(ADDRESS))
-            listener.onWelcome(HostInfo(id, name, "0.4.82"), ADDRESS, emptyList(), FEATURES)
+            listener.onWelcome(HostInfo(id, name, VERSION), ADDRESS, emptyList(), FEATURES)
             synchronized(lock) {
                 // Sub-agents' threads aren't listed: they come as unlisted rows, as a computer sends them.
                 // Side chats are in neither: their thread's sheet finds them.
                 val (unlisted, listed) = data.threads.filter { it.id !in data.sideOf }.partition { it.parent_id != null }
-                deliver(ServerMessage.Snapshot(listed, data.projects, data.agents, unlisted, look = MacLook.of(Look.Trek, null)))
+                deliver(ServerMessage.Snapshot(listed, data.projects, data.agents, unlisted, look = MacLook.of(Look.Trek, null), release = release()))
                 cards.start()
                 // The answer being written goes on, unless a picture holds it still.
                 data.streaming?.let { (tid, _, _) -> if (!DemoSwitches.still) later(tid, 1_000) { streamAnswer() } }
@@ -134,13 +140,37 @@ class DemoHost(
     override suspend fun request(message: ClientMessage, timeoutMs: Long): ServerMessage {
         // A computer takes a moment: so does this one. A piece of a file takes longer, as over Wi-Fi.
         delay((if (message is ClientMessage.UploadPart) 370 else 120) + git.extraDelay(message))
+        if (DemoSwitches.asksWait && message is ClientMessage.Basecamp) delay(20_000)
         return synchronized(lock) {
             if (!started) throw RequestFailed("$name isn't connected.")
+            if (DemoSwitches.asksFail && (message is GetBots || message is GetRules || message is ClientMessage.Basecamp || message is ClientMessage.Settings)) {
+                throw RequestFailed("$name didn't answer.", "timed_out")
+            }
             answer(message)
         }
     }
 
+    /** The Trek it runs, or one its updater found, with a line of notes. */
+    private fun release() = DemoSwitches.release?.let {
+        TrekRelease(it, "Update the phone app from the phone: the Mac builds and installs it when you tap Update now.")
+    } ?: TrekRelease(VERSION)
+
+    /** `update_phone`: how the build and the install go, minutes squeezed into seconds. */
+    private fun updatePhone(version: String?) {
+        fun says(state: PhoneUpdate.State, ms: Long, message: String? = null) =
+            later("update", ms) { deliver(ServerMessage.PhoneUpdated(PhoneUpdate(state, version ?: VERSION, message))) }
+        says(PhoneUpdate.State.BUILDING, 100)
+        if (DemoSwitches.updateFails) return says(PhoneUpdate.State.FAILED, 6_000, "Your Mac couldn't reach the phone: plug it in or join the same Wi-Fi.")
+        says(PhoneUpdate.State.INSTALLING, 25_000)
+        // A real install closes the app here; the demo keeps running, so it hears the rest.
+        says(PhoneUpdate.State.INSTALLED, 33_000)
+    }
+
     private fun answer(m: ClientMessage): ServerMessage = when (m) {
+        is UpdatePhone -> {
+            updatePhone(m.version)
+            ack("")
+        }
         is ClientMessage.Subscribe -> {
             // A computer whose host call hangs: the first ask for this thread gets no answer.
             if (m.threadId == DemoSwitches.noAnswer && unanswered.add(m.threadId)) throw RequestFailed("Demo didn't answer.", "timed_out")
@@ -305,7 +335,7 @@ class DemoHost(
             id = "t-side-${data.sideOf.size + 1}", title = words.ifEmpty { "Side chat" }, run_state = "working", needs = null,
             needs_thread = null, section = "settled", unseen = false, pinned = false, activity = "Thinking", working_since = now,
             updated_at = now, additions = 0, deletions = 0, context = null, cost = null, sub_agents = null, queued = emptyList(),
-            access = "supervised", pending_switch = null,
+            access = "supervised", pending_switch = null, parent_id = null,
         )
         data.threads.add(side)
         data.sideOf[side.id] = parent.id
@@ -734,6 +764,7 @@ class DemoHost(
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
+        const val VERSION = "0.4.82"
 
         /** A second demo computer, on Windows, with the same threads (`-TrekDemoPC` on the iPhone). */
         const val PC = "demo-pc"
@@ -742,7 +773,7 @@ class DemoHost(
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
             "card_actions", "uploads", "attachment", "basecamp_v2", "use_reset", "media", "note_images", "note_files",
             "diff_viewed", "secret_answer", "server_answer", "connections", "rules", "side_chat", "switch_preview",
-            "queue_send", "turn_preview", "background",
+            "queue_send", "turn_preview", "background", AppUpdate.FEATURE,
         )
 
         private val BETTER_TITLES = mapOf(

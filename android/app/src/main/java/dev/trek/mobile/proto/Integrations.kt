@@ -532,12 +532,13 @@ data class DoConnectionAction(val action: ConnectionAction) : ClientMessage {
     }
 }
 
-/** A listed server's logo, a bot's picture or one of Trek's characters. */
-data class IntegrationIcon(val integration: String? = null, val bot: String? = null, val pal: Int? = null) : ClientMessage {
+/** A listed server's logo, a bot's picture, one of Trek's characters, or the icon chosen for a project. */
+data class IntegrationIcon(val integration: String? = null, val bot: String? = null, val pal: Int? = null, val project: String? = null) : ClientMessage {
     override fun encode(id: String?) = obj("icon", id) {
         integration?.let { put("integration", it) }
         bot?.let { put("bot", it) }
         pal?.let { put("pal", it) }
+        project?.let { put("project_id", it) }
     }
 }
 

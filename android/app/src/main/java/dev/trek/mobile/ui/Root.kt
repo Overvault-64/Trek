@@ -96,6 +96,8 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
     fun home() { go(listOf(Screen.Home)) }
 
     var tab by rememberSaveable { mutableStateOf(startTab) }
+    // The tab Search was opened from: folded, the bar keeps it beside Search.
+    var kept by rememberSaveable { mutableStateOf(if (startTab == Tab.Search) Tab.Threads else startTab) }
     // Each tab keeps the pages opened in it, under the tab bar, as the iPhone's do. A place opened
     // from a screen over the tabs (a thread) goes over them too.
     val pages = Tab.entries.associateWith {
@@ -142,8 +144,9 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         }
     }
     // Back from Settings goes to Threads, then leaves the app, as Android's tabbed apps do.
-    // Nothing to show yet: no computer, no demo, and nothing set up on the phone itself.
-    val welcome = ui.loaded && ui.computers.isEmpty() && ui.threads.isEmpty() && ui.agents[PhoneHost.HOST_ID].isNullOrEmpty()
+    // No machine at all, not even this phone: the app opens on pairing. Else on the threads, as on
+    // the iPhone, which say what to do first when there are none.
+    val welcome = ui.loaded && ui.hosts.isEmpty() && ui.threads.isEmpty()
     BackHandler(enabled = stack.size == 1 && tab != Tab.Threads && !welcome && pages.getValue(tab).stack.isEmpty()) { tab = Tab.Threads }
 
     @Composable
@@ -151,23 +154,34 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::popScreen, onOpen = { pushScreen(Screen.Thread(it)) })
         is Screen.Place -> PlaceBody(model, screen, nav)
         Screen.Home -> if (welcome) {
-            WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads },
-                onPhone = if (model.phone == null) null else { { pushScreen(place(Places.PHONE_MODELS)) } })
+            WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads })
         } else {
             val listed = remember(ui.threads) { ThreadSections.listed(ui.threads) }
             val waiting = remember(listed) { ThreadGroups.waitingOnYou(listed) }
             val needsYou = waiting.size
             val working = remember(listed) { ThreadGroups.workingCount(listed) }
-            val starts = ui.hosts.any { it.canStart }
-            Box(Modifier.fillMaxSize()) {
+            val open = pages.getValue(tab).stack
+            // A note draws its own fade, under its format bar; New thread stays out of its way too.
+            val note = open.lastOrNull()?.route == Places.NOTE
+            val bars = rememberBottomBars()
+            bars.starts = ui.hosts.any { it.canStart }
+            bars.follows = !note
+            // Another page starts at its top, with the bars open.
+            LaunchedEffect(tab, open.size) { bars.open() }
+            // A computer's dashboard: there with one paired (or the demo's).
+            val tabs = Tab.entries.filter { it != Tab.Basecamp || ui.computers.isNotEmpty() || !ui.loaded }
+            LaunchedEffect(tabs) { if (tab !in tabs) tab = Tab.Threads }
+            if (tab != Tab.Search) kept = tab
+            CompositionLocalProvider(LocalBottomBars provides bars) { Box(Modifier.fillMaxSize()) {
                 // Under a key: without one the next tab's page takes over the last one's nodes, and
                 // Compose 1.8 then leaves the last page's picture on the screen.
-                key(tab) { tabStates.SaveableStateProvider(tab.name) {
+                key(tab) { Box(Modifier.fillMaxSize().foldsBars(bars)) { tabStates.SaveableStateProvider(tab.name) {
                     PlaceStack(model, pages.getValue(tab), nav, inFront = stack.size == 1) {
                         when (tab) {
                             Tab.Threads -> HomeScreen(
                                 ui, model, onOpen = { pushScreen(Screen.Thread(it)) }, onNewThread = { pushScreen(Screen.NewThread) },
                                 onPairAgain = { pushScreen(Screen.Scan) },
+                                onDemo = { model.startDemo() },
                             )
                             Tab.Basecamp -> BasecampScreen(model, onOpen = { pushScreen(Screen.Thread(it)) }, onNewThread = { pushScreen(Screen.NewThread) }, nav = nav)
                             Tab.Notes -> NotesScreen(model, onOpen = { h, n -> nav.push(place(Places.NOTE, h, n)) })
@@ -175,19 +189,17 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                             Tab.Settings -> SettingsScreen(ui, model, onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, nav = nav)
                         }
                     }
-                } }
+                } } }
                 // Art edge to edge goes on under the bar, as on the iPhone.
                 val ground = when (tab) { Tab.Threads -> ArtSurface.THREAD_LIST; Tab.Basecamp, Tab.Notes -> ArtSurface.PANE; else -> null }
-                // A note draws its own, under its format bar; New thread stays out of its way too.
-                val note = pages.getValue(tab).stack.lastOrNull()?.route == Places.NOTE
-                if (!note && (ground == null || pages.getValue(tab).stack.isNotEmpty() || artStyle(ground) != ArtStyle.FULL)) {
+                if (!note && (ground == null || open.isNotEmpty() || artStyle(ground) != ArtStyle.FULL)) {
                     // Settings, and the pages opened over a tab, stand on the lists' own ground.
-                    val listed = tab == Tab.Settings || pages.getValue(tab).stack.isNotEmpty()
-                    BottomFade(if (starts) TabBarRoom + NewThreadRoom else TabBarRoom, if (listed) Trek.colors.sidebar else Trek.colors.window)
+                    val listed = tab == Tab.Settings || open.isNotEmpty()
+                    BottomFade(if (listed) Trek.colors.sidebar else Trek.colors.window) { bars.room }
                 }
-                TabBar(tab, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
-                if (starts && !note) NewThreadPill(working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
-            }
+                TabBar(bars, tabs, tab, kept.takeIf { it in tabs } ?: Tab.Threads, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
+                if (bars.starts && !note) NewThreadPill(bars, working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
+            } }
         }
         Screen.Scan -> ScanScreen(
             onLink = { model.offer(it); popScreen() },
@@ -207,6 +219,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
 
     val still = reduceMotion()
     val screenTransition = rememberTransition(screens, label = "screen")
+    CompositionLocalProvider(LocalIcons provides model) {
     Box(Modifier.fillMaxSize()) {
     screenTransition.AnimatedContent(
         transitionSpec = {
@@ -244,6 +257,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             startStudy = (sheet as? Screen.NewStudy)?.let { StudyKind.of(it.kind) },
             startOn = (sheet as? Screen.NewStudy)?.hostId,
         )
+    }
     }
     }
     SharingSheet(model)

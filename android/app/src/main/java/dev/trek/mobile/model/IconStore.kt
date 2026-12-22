@@ -26,11 +26,15 @@ class IconStore(private val folder: File?) {
     /** What's in memory already, to draw at once. */
     fun cached(hash: String?): Icon? = hash?.let { images[it] }
 
+    /** What this phone has already, in memory or on disk: nothing is asked. */
+    suspend fun kept(hash: String): Icon? = images[hash]
+        ?: if (!hash.matches(NAME)) null else withContext(Dispatchers.IO) { read(hash) }?.also { images[hash] = it }
+
     /** The icon `hash`: from memory, from disk, else from the computer through `ask`. */
     suspend fun icon(hash: String, ask: suspend () -> IconReply): Icon? {
         images[hash]?.let { return it }
         // It names a file: a computer's hash is letters and digits.
-        if (!hash.matches(Regex("[A-Za-z0-9_-]{1,128}"))) return null
+        if (!hash.matches(NAME)) return null
         // In the store's own scope: the row that asked first may go before it comes.
         return loading.computeIfAbsent(hash) {
             scope.async {
@@ -42,6 +46,8 @@ class IconStore(private val folder: File?) {
             }
         }.await()
     }
+
+    private companion object { val NAME = Regex("[A-Za-z0-9_-]{1,128}") }
 
     private fun read(hash: String): Icon? {
         val dir = folder ?: return null

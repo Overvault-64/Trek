@@ -63,7 +63,7 @@ import dev.trek.mobile.ui.theme.TrekType
 
 /** The first screen with nothing paired: what Trek is, how to pair, and the two ways to. */
 @Composable
-fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit, onDemo: () -> Unit, onPhone: (() -> Unit)? = null) {
+fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit, onDemo: () -> Unit) {
     val c = Trek.colors
     Box(Modifier.fillMaxSize().background(c.window)) {
         // The trail picture across the top, fading into the ground.
@@ -102,7 +102,6 @@ fun WelcomeScreen(onScan: () -> Unit, onType: () -> Unit, onDemo: () -> Unit, on
             Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 InkButton("Scan pairing code", onScan, Modifier.fillMaxWidth().testTag("scan"), icon = R.drawable.ic_qrcode_viewfinder)
                 QuietButton("Enter address and code", onType, Modifier.fillMaxWidth().testTag("type-code"))
-                onPhone?.let { QuietButton("Set up this phone", it, Modifier.fillMaxWidth().testTag("set-up-phone")) }
                 Text(
                     "Explore the demo", style = TrekType.inter(15f, FontWeight.Medium), color = c.muted,
                     modifier = Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(10.dp))

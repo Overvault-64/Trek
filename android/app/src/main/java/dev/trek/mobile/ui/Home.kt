@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.animation.core.tween
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -42,7 +43,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -118,7 +118,7 @@ private const val GROUPING = "threadGrouping"
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThread: () -> Unit, onPairAgain: () -> Unit) {
+fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThread: () -> Unit, onPairAgain: () -> Unit, onDemo: () -> Unit = {}) {
     val c = Trek.colors
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("trek", Context.MODE_PRIVATE) }
@@ -227,10 +227,11 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     }
 
     // A refusal that came after its thread was left shows here.
-    val toasts = remember { SnackbarHostState() }
+    val toasts = remember { ToastState() }
     var usage by rememberSaveable { mutableStateOf(false) }
     // Said in the sheet while it's up.
     if (!usage) CollectToasts(model.notices, toasts)
+    var settingUp by rememberSaveable { mutableStateOf(false) }
     val pull = rememberPullToRefreshState()
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + BarHeight
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -257,11 +258,15 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
                 // The list starts under the bar, so a section's header is held there and not behind it.
                 Modifier.fillMaxSize().padding(top = top).testTag("thread-list"),
                 state = list,
-                contentPadding = PaddingValues(top = 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 42.dp),
+                contentPadding = aboveBars(4.dp, bottom + 42.dp),
             ) {
                 item(key = "title") { LargeTitle("Threads") }
                 if (ui.hosts.size > 1) item(key = "machines") {
                     MachineChips(ui.hosts, machine, Modifier.padding(horizontal = 16.dp)) { pickedMachine = it }
+                }
+                model.offeredUpdate(ui)?.let { update ->
+                    // Fades where it stands: sliding, it would pass over the title and the chips.
+                    item(key = "update") { UpdateCard(model, update, ui.phoneUpdate, Modifier.animateItem(fadeOutSpec = tween(120)).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) }
                 }
                 items(ui.hosts.filter { it.isAway }, key = { "host:" + it.hostId }) { h ->
                     Box(Modifier.animateItem().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
@@ -316,7 +321,9 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
                     }
                 }
                 if (all.isEmpty() && ui.hosts.any { it.connected }) item(key = "none") {
-                    Empty(R.drawable.ic_bubble_left_and_text_bubble_right, "No threads yet", "Start one here or on your computer.")
+                    // A first launch: only this phone is a machine.
+                    if (!ui.demo && ui.computers.isEmpty()) FirstLaunchEmpty(onPairAgain, { settingUp = true }, onDemo)
+                    else Empty(R.drawable.ic_bubble_left_and_text_bubble_right, "No threads yet", "Start one here or on your computer.")
                 }
             }
         }
@@ -341,6 +348,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
     }
 
     if (usage) UsageSheet(model) { usage = false }
+    if (settingUp) PhoneSetupSheet(model) { settingUp = false }
     snoozing?.let(model::row)?.let { row -> SnoozeChoice(row, model.actions, onPickTime = { pickingTime = row.key }, onDismiss = { snoozing = null }) }
     pickingTime?.let(model::row)?.let { row -> SnoozePicker(row, model.actions) { pickingTime = null } }
     deleting?.let(model::row)?.let { row -> DeleteConfirmation(DeleteAsk(row, deletes), onDelete = { model.actions.delete(row, confirmed = true) }, onDismiss = { deleting = null }) }
@@ -456,7 +464,7 @@ private fun ProjectHeader(g: ProjectGroup, folded: Boolean, onFold: () -> Unit) 
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val p = g.project
-        if (p != null) ProjectBadge(p.hue, p.monogram, 18.dp)
+        if (p != null) ProjectBadge(p, 18.dp, hostId = g.iconHost)
         else Box(
             Modifier.size(22.dp, 18.dp).clip(RoundedCornerShape(Trek.corner(4.5f))).background(c.text.copy(alpha = 0.08f)), contentAlignment = Alignment.Center,
         ) { Symbol(R.drawable.ic_bubble_left, 11f, c.muted) }
@@ -480,7 +488,7 @@ private fun LazyItemScope.SettledLabel(g: ProjectGroup) {
         Modifier.animateItem().fillMaxWidth().padding(start = 20.dp, end = 18.dp, top = 10.dp, bottom = 2.dp).semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        g.project?.takeIf { !it.isNone }?.let { ProjectBadge(it.hue, it.monogram, 15.dp) }
+        g.project?.takeIf { !it.isNone }?.let { ProjectBadge(it, 15.dp, hostId = g.iconHost) }
         Text(g.name, style = TrekType.inter(13f, FontWeight.SemiBold), color = c.muted)
         Text("${g.count}", style = TrekType.footnote.copy(fontFeatureSettings = TrekType.tabular), color = c.muted.copy(alpha = 0.7f))
     }

@@ -24,7 +24,20 @@ internal object DemoSwitches {
     /** The pictures: what would move on by itself holds still (the answer stays part-way). */
     @Volatile var still: Boolean = false
 
+    /** The release the demo computer's updater found, newer than this app: its update shows. */
+    @Volatile var release: String? = null
+    /** The update doesn't go through, as when the phone is out of the computer's reach. */
+    @Volatile var updateFails: Boolean = false
+    /** The demo computer doesn't answer what a page asks it for (its bots, rules, settings, Basecamp). */
+    @Volatile var asksFail: Boolean = false
+    /** It takes its time over Basecamp: the page stays on "Reading the trail…". */
+    @Volatile var asksWait: Boolean = false
+
     fun reset() {
+        release = null
+        updateFails = false
+        asksFail = false
+        asksWait = false
         serverAsk = null
         subAsk = null
         noAnswer = null

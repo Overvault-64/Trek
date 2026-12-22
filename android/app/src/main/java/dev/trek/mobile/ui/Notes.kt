@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -81,7 +80,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
     val q = query.trim()
     val shown = remember(held.list, q) { held.list.filter { q.isEmpty() || it.title.contains(q, true) || it.preview.contains(q, true) } }
     val scope = rememberCoroutineScope()
-    val toasts = remember { SnackbarHostState() }
+    val toasts = remember { ToastState() }
     CollectToasts(model.notices, toasts)
     // As it comes up, and once the computer is back.
     LaunchedEffect(host?.hostId, host?.connected) { if (host?.connected == true) model.notes.load(host.hostId) }
@@ -124,7 +123,7 @@ fun NotesScreen(model: AppModel, onOpen: (hostId: String, noteId: String) -> Uni
         ) {
             KeptColumn(
                 Modifier.fillMaxSize().testTag("notes"), state = list,
-                contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 42.dp),
+                contentPadding = aboveBars(top + BarHeight + 4.dp, bottom + 42.dp),
             ) {
                 item(key = "title") { LargeTitle("Notes") }
                 item(key = "field") { SearchField(query, { query = it }, "Search notes", Modifier.padding(bottom = FieldRoom), tag = "note-search") }

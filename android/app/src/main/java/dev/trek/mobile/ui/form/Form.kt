@@ -56,8 +56,9 @@ import androidx.compose.ui.unit.sp
 import dev.trek.mobile.R
 import dev.trek.mobile.ui.BarHeight
 import dev.trek.mobile.ui.GlassCircle
-import dev.trek.mobile.ui.NewThreadRoom
-import dev.trek.mobile.ui.TabBarRoom
+import dev.trek.mobile.ui.LocalInSheet
+import dev.trek.mobile.ui.SheetBarGap
+import dev.trek.mobile.ui.aboveBars
 import dev.trek.mobile.ui.TopGround
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekColors
@@ -255,15 +256,12 @@ fun FormPage(
     val past by remember(list) {
         derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > with(density) { 36.dp.toPx() } }
     }
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val top = if (LocalInSheet.current) SheetBarGap else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize().background(c.formGround).imePadding().testTag("form-$title")) {
         LazyColumn(
             Modifier.fillMaxSize().testTag("form-list"), state = list,
-            contentPadding = PaddingValues(
-                top = top + BarHeight + belowHeight,
-                bottom = bottom + 32.dp + if (tabs) TabBarRoom + NewThreadRoom else 0.dp,
-            ),
+            contentPadding = if (tabs) aboveBars(top + BarHeight + belowHeight, bottom + 32.dp) else PaddingValues(top = top + BarHeight + belowHeight, bottom = bottom + 32.dp),
         ) {
             if (large) item("form-title") {
                 Column(Modifier.padding(top = 10.dp, bottom = 2.dp)) {
@@ -285,7 +283,7 @@ fun FormPage(
         TopGround(
             under = under, title = null, showTitle = false, below = belowHeight, ground = c.formGround, bar = true,
             leading = { onBack?.let { GlassCircle(R.drawable.ic_chevron_left, "Back", it, Modifier.testTag("back")) } },
-            trailing = trailing,
+            trailing = trailing, above = if (LocalInSheet.current) SheetBarGap else 0.dp,
         )
         if (!large || past) Column(
             Modifier.align(Alignment.TopCenter).padding(top = top).height(BarHeight).padding(horizontal = 72.dp),

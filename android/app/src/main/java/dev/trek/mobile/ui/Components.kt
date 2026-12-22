@@ -1,5 +1,20 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.IconStore
+import dev.trek.mobile.proto.IconReply
+import dev.trek.mobile.proto.IntegrationIcon
+import dev.trek.mobile.proto.ProjectRef
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -228,22 +243,56 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier, color: Color? = nu
     )
 }
 
-/** A project's badge: its colour with its two letters (Trek on iPhone's `ProjectBadge`). */
+/** The app whose computers the badges ask for their projects' icons; none in a picture of one part. */
+val LocalIcons = staticCompositionLocalOf<AppModel?> { null }
+
+/** The computer whose threads and projects are being drawn: the one to ask for their icons. */
+val LocalIconHost = staticCompositionLocalOf<String?> { null }
+
+/**
+ * A project's badge (the iPhone's `ProjectBadge`): the icon chosen for it on the computer, a shape
+ * in the letters' colour or a picture that fills it, else its two letters; on the project's colour.
+ */
 @Composable
-fun ProjectBadge(hue: Int, monogram: String, size: Dp = 18.dp, label: String? = null) {
+fun ProjectBadge(project: ProjectRef, size: Dp = 18.dp, label: String? = null, hostId: String? = LocalIconHost.current) {
+    val hash = project.icon
     Box(
         // Read as the project's name, not its letters.
-        Modifier.then(if (label != null) Modifier.clearAndSetSemantics { contentDescription = label } else Modifier).height(size).widthIn(min = size * 1.25f).clip(RoundedCornerShape(size * 0.25f))
-            .background(Trek.colors.project(hue)).padding(horizontal = size * 0.19f),
+        Modifier.then(if (label != null) Modifier.clearAndSetSemantics { contentDescription = label } else Modifier)
+            .then(if (hash != null) Modifier.size(size) else Modifier.height(size).widthIn(min = size * 1.25f)).clip(RoundedCornerShape(size * 0.25f))
+            .background(Trek.colors.project(project.hue)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            monogram.take(2).uppercase(),
+        if (hash != null) {
+            // Only the colour until it has come: the letters would be swapped for it a moment later.
+            val icon = projectIcon(hash, project.id, hostId) ?: return@Box
+            Image(
+                icon.image.asImageBitmap(), null, Modifier.fillMaxSize().padding(if (icon.template) size * 0.2f else 0.dp),
+                contentScale = if (icon.template) ContentScale.Fit else ContentScale.Crop,
+                colorFilter = if (icon.template) ColorFilter.tint(Trek.colors.projectLetters) else null, filterQuality = FilterQuality.High,
+            )
+        } else Text(
+            project.monogram.ifEmpty { project.name }.take(2).uppercase(), Modifier.padding(horizontal = size * 0.19f),
             color = Trek.colors.projectLetters,
             style = TrekType.inter(size.value * 0.59f, FontWeight.Bold).copy(lineHeight = (size.value * 0.7f).sp),
             maxLines = 1,
         )
     }
+}
+
+@Composable
+private fun projectIcon(hash: String, project: String, hostId: String?): IconStore.Icon? {
+    val model = LocalIcons.current ?: return null
+    var loaded by remember(hash) { mutableStateOf(model.icons.cached(hash)) }
+    // Asked again once the computer answers: a list shown from the last time comes before it does.
+    val up by remember(model, hostId) { model.ui.map { s -> s.hosts.any { it.hostId == hostId && it.connected } }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
+    LaunchedEffect(hash, up) {
+        // Away, only what's here: an ask bound to fail would be shared with one that isn't.
+        if (loaded == null) loaded = if (hostId == null || !up) model.icons.kept(hash) else model.icons.icon(hash) {
+            model.ask(hostId, IntegrationIcon(project = project)).read<IconReply>()
+        }
+    }
+    return loaded
 }
 
 /** Trek's mark, as drawn on this screen's ground (light or dark, as Trek is set, not only the phone). */
