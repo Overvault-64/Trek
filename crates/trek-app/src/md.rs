@@ -1747,6 +1747,85 @@ mod tests {
         (urls, struck)
     }
 
+    /// The tree of `source` from the parser itself, not through gpui-base's `to_mdast`, which
+    /// catches a panic: one here fails the test.
+    fn mdast(source: &str) -> markdown::mdast::Node {
+        let mut options = markdown::ParseOptions::gfm();
+        options.constructs.math_text = true;
+        options.constructs.math_flow = true;
+        markdown::to_mdast(source, &options).unwrap()
+    }
+
+    fn kinds(node: &markdown::mdast::Node) -> String {
+        let kind = match node {
+            markdown::mdast::Node::Root(_) => "root",
+            markdown::mdast::Node::Heading(_) => "heading",
+            markdown::mdast::Node::Paragraph(_) => "paragraph",
+            markdown::mdast::Node::List(_) => "list",
+            markdown::mdast::Node::ListItem(_) => "item",
+            markdown::mdast::Node::Code(_) => "code",
+            markdown::mdast::Node::Table(_) => "table",
+            markdown::mdast::Node::Definition(_) => "definition",
+            _ => return String::new(),
+        };
+        let inside: Vec<_> = node
+            .children()
+            .into_iter()
+            .flatten()
+            .map(kinds)
+            .filter(|k| !k.is_empty())
+            .collect();
+        if inside.is_empty() {
+            kind.into()
+        } else {
+            format!("{kind}({})", inside.join(" "))
+        }
+    }
+
+    /// Each of these panicked in markdown 1.0.0, which ended Trek on Windows (2026-12-22).
+    #[test]
+    fn text_that_panicked_the_parser_is_read() {
+        for (source, want) in [
+            // An underline after a heading or a definition joins the text after it, which is a
+            // heading itself: `grep`'s "--" between matches does this.
+            ("a\n-\n--\nb\n-", "root(heading heading)"),
+            ("[a]: b\n---\n'\n===\n", "root(definition heading)"),
+            // An item after one whose fence is still open, as an answer streams in.
+            (
+                "1. ```\n* a",
+                "root(list(item(code)) list(item(paragraph)))",
+            ),
+            ("- ```\n- a", "root(list(item(code) item(paragraph)))"),
+            // An item after a table, cut off at a tag's start.
+            ("|a|\n|-|\n* <", "root(table list(item(paragraph)))"),
+        ] {
+            assert_eq!(kinds(&mdast(source)), want, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn a_heading_that_took_in_an_underline_starts_at_it() {
+        let markdown::mdast::Node::Root(root) = mdast("a\n-\n--\nb\n-") else {
+            unreachable!()
+        };
+        let position = root.children[1].position().unwrap();
+        assert_eq!((position.start.offset, position.end.offset), (4, 10));
+        assert_eq!(root.children[1].to_string(), "--\nb");
+    }
+
+    #[test]
+    fn text_the_parser_panics_on_is_shown_as_it_is() {
+        use markdown::mdast::Node;
+        let text = "# one\n*two* é";
+        let tree =
+            gpui_kit::base::text::markdown_or_plain::<()>(text, || panic!("a parser bug")).unwrap();
+        assert_eq!(kinds(&tree), "root(paragraph)");
+        let words = &tree.children().unwrap()[0].children().unwrap()[0];
+        assert!(matches!(words, Node::Text(t) if t.value == text));
+        let end = &words.position().unwrap().end;
+        assert_eq!((end.line, end.column, end.offset), (2, 8, text.len()));
+    }
+
     #[test]
     fn an_icloud_image_path_with_spaces_is_an_image() {
         let (urls, struck) = read(&format!("Here:\n\n![Wooden toys]({ICLOUD})\n"));
