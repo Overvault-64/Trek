@@ -63,9 +63,11 @@ enum Row {
         part: usize,
         last: bool,
     },
+    /// `toggles`: the key a click opens and closes, its group's for a lone thought.
     Reasoning {
         ix: usize,
         key: SharedString,
+        toggles: SharedString,
         open: bool,
     },
     Tool {
@@ -1688,14 +1690,10 @@ impl ThreadView {
                 Slot::Group(members) => {
                     let ix = members[0];
                     // Its own key, not its first member's: each opens and closes alone. A lone
-                    // thought opens with its group, which would only name it twice.
-                    let lone_thought =
-                        members.len() == 1 && matches!(live.items[ix], Item::Reasoning { .. });
-                    let key: SharedString = if lone_thought {
-                        ids[ix].clone().into()
-                    } else {
-                        format!("group:{}", ids[ix]).into()
-                    };
+                    // thought opens and closes with it, as the group would only name it twice;
+                    // what joins them later finds the group as it was.
+                    let group: SharedString = format!("group:{}", ids[ix]).into();
+                    let lone = members.len() == 1;
                     let mut kinds = Vec::with_capacity(members.len());
                     let mut running = false;
                     let trouble =
@@ -1746,10 +1744,13 @@ impl ThreadView {
                                 // (the working bar above the composer is the one "working" indicator).
                                 _ => {
                                     kinds.push(ToolKind::Thought);
+                                    let key: SharedString = key.clone().into();
+                                    let toggles = if lone { &group } else { &key }.clone();
                                     Row::Reasoning {
                                         ix,
-                                        key: key.clone().into(),
-                                        open: self.expanded.contains(key),
+                                        open: self.expanded.contains(toggles.as_ref()),
+                                        toggles,
+                                        key,
                                     }
                                 }
                             }
@@ -1761,8 +1762,8 @@ impl ThreadView {
                         .collect();
                     Row::ToolGroup {
                         ix,
-                        open: self.expanded.contains(key.as_ref()),
-                        key,
+                        open: self.expanded.contains(group.as_ref()),
+                        key: group,
                         summary: summarize(&tool_kinds).into(),
                         trouble: trouble.map(Into::into),
                         kind: tool_kinds.last().copied().unwrap_or(ToolKind::Thought),
@@ -2100,6 +2101,7 @@ impl ThreadView {
                 ix,
                 key,
                 open: true,
+                ..
             }
             | Row::SubAgent {
                 ix,
@@ -3232,7 +3234,12 @@ impl ThreadView {
                 .into_any_element(),
                 None => div().into_any_element(),
             },
-            (Row::Reasoning { ix, key, open }, _) => column(
+            (
+                Row::Reasoning {
+                    ix, toggles, open, ..
+                },
+                _,
+            ) => column(
                 v_flex()
                     .py_1()
                     .child(
@@ -3252,7 +3259,7 @@ impl ThreadView {
                                 .xsmall(),
                             )
                             .child(div().child("Thought"))
-                            .on_click(toggle(key.clone())),
+                            .on_click(toggle(toggles)),
                     )
                     .when_some(md.filter(|_| open), |el, md| {
                         el.child(
