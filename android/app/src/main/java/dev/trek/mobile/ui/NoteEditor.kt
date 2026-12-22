@@ -138,7 +138,7 @@ fun NoteScreen(model: AppModel, hostId: String, noteId: String, onBack: () -> Un
     val features = host?.features.orEmpty()
 
     // What's on screen, and what the computer has as far as the phone knows: kept through a turn of the phone.
-    val draft = rememberSaveable(noteId, saver = Draft.Saver) { Draft() }
+    val draft = rememberSaveable(noteId, saver = Draft.Keeper) { Draft() }
     var field by draft::field
     var saved by draft::saved
     var base by draft::base
@@ -404,7 +404,7 @@ private class Draft {
     val isLong get() = field.text.length + saved.length > 100_000
 
     companion object {
-        val Saver = Saver<Draft, ArrayList<Any?>>(
+        val Keeper: Saver<Draft, ArrayList<Any?>> = Saver(
             save = { d -> if (d.isLong) null else arrayListOf(d.field.text, d.field.selection.start, d.field.selection.end, d.saved, d.base, d.loaded, d.writing) },
             restore = { s ->
                 Draft().apply {
