@@ -589,7 +589,7 @@ impl Workspace {
                         .update(cx, |b, cx| b.record(&thread, &call.params, picture, cx));
                     Ok(json!({}))
                 }
-                "list_models" => Ok(self.list_models(&call.thread)),
+                "list_models" => self.list_models(&call.thread, &call.params),
                 "delegate_task" => match self.delegate(&call.thread, &call.params, cx) {
                     Ok(child) if call.params.get("wait").and_then(Value::as_bool) == Some(true) => {
                         if let Some(d) = self.delegations.get_mut(&child) {
@@ -654,23 +654,62 @@ impl Workspace {
 
     /// What `list_models` answers: every agent the user can pick in Trek right now, with its
     /// models and efforts, and where the caller stands among sub-agents.
-    pub fn list_models(&self, caller: &str) -> Value {
+    /// An agent with hundreds shows the first few, unless `asked` for it (`agent`) or for some of
+    /// them (`find`).
+    pub fn list_models(&self, caller: &str, asked: &Value) -> Result<Value, String> {
+        let said = |k: &str| {
+            (asked.get(k).and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+        let (only, find) = (said("agent"), said("find"));
         let ready = self.ready_agents();
         let cwd = self.thread(caller).and_then(|t| t.cwd.clone());
         // Google's agents on a personal plan aren't on offer: only the user may drive them.
         let (ready, held): (Vec<AgentId>, Vec<AgentId>) = ready
             .into_iter()
             .partition(|a| !google::personal(a, cwd.as_deref()));
+        // Any name delegate_task takes.
+        let only = match only {
+            Some(name) => {
+                let agent = self.resolve_agent(Some(name), &AgentId::ClaudeCode)?;
+                google::check(&agent, cwd.as_deref(), Driver::SubAgent)?;
+                Some(agent)
+            }
+            None => None,
+        };
         let agents: Vec<Value> = ready
             .iter()
-            .map(|a| {
+            .filter(|a| only.as_ref().is_none_or(|o| *a == o))
+            .filter_map(|a| {
                 let models = self.models_for(a);
-                json!({
+                let default = crate::composer::default_model(&models).map(|m| m.id.clone());
+                let (shown, more) =
+                    orch::models_shown(&models, default.as_deref(), find, only.is_some());
+                if find.is_some() && shown.is_empty() {
+                    return None;
+                }
+                let shown: Vec<Value> = shown
+                    .iter()
+                    .map(|m| {
+                        let mut v = json!({ "id": m.id, "name": m.name });
+                        if !m.efforts.is_empty() {
+                            v["efforts"] =
+                                json!(m.efforts.iter().map(|e| e.as_str()).collect::<Vec<_>>());
+                        }
+                        v
+                    })
+                    .collect();
+                let mut v = json!({
                     "agent": a.key(),
                     "name": a.display_name(),
-                    "default_model": crate::composer::default_model(&models).map(|m| m.id.clone()),
-                    "models": models.iter().map(|m| json!({ "id": m.id, "name": m.name, "efforts": m.efforts.iter().map(|e| e.as_str()).collect::<Vec<_>>() })).collect::<Vec<_>>(),
-                })
+                    "default_model": default,
+                    "models": shown,
+                });
+                if more > 0 {
+                    v["more"] = json!(more);
+                }
+                Some(v)
             })
             .collect();
         let me = self.thread(caller);
@@ -679,7 +718,7 @@ impl Workspace {
             .iter()
             .map(|a| json!({ "agent": a.key(), "name": a.display_name(), "why": google::refusal(&a.display_name(), Driver::SubAgent) }))
             .collect();
-        json!({
+        Ok(json!({
             "agents": agents,
             "not_offered": not_offered,
             "you": { "agent": me.map(|t| t.agent.key()), "model": me.and_then(|t| t.model.clone()), "effort": me.map(|t| t.effort.as_str()) },
@@ -690,7 +729,7 @@ impl Workspace {
                 "running": self.running_children(caller).len(),
                 "max_running": MAX_RUNNING,
             },
-        })
+        }))
     }
 
     /// How long a call from `caller`'s agent can wait on a sub-agent before its client gives up.
@@ -898,12 +937,18 @@ impl Workspace {
                     .map(|i| i.id.clone())
                     .or_else(|| models.is_empty().then(|| m.to_string()))
                     .ok_or_else(|| {
-                        let list: Vec<String> = models
+                        let (near, more) = orch::models_near(&models, m);
+                        let list: Vec<String> = near
                             .iter()
                             .map(|i| format!("{} ({})", i.id, i.name))
                             .collect();
+                        let rest = if more > 0 {
+                            format!(", and {more} more (list_models with agent and find)")
+                        } else {
+                            String::new()
+                        };
                         format!(
-                            "{} has no model “{m}”. Its models: {}.",
+                            "{} has no model “{m}”. Its models: {}{rest}.",
                             agent.display_name(),
                             list.join(", ")
                         )

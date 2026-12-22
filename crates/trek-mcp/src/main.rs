@@ -298,8 +298,9 @@ mod prompt_budget {
         ("simulator", 625, 6_670),
         ("video", 160, 1_250),
         // 13,600 since the password managers' list_secrets, run_with_secrets and use_secret
-        // (docs/PROMPT_BUDGET.md, "2026-12-10: secrets by reference").
-        ("orchestrate", 920, 13_600),
+        // (docs/PROMPT_BUDGET.md, "2026-12-10: secrets by reference"); 14,500 since list_threads'
+        // and list_models' options ("2026-12-21").
+        ("orchestrate", 920, 14_500),
         // 8,000 since browser_fill_secret (docs/PROMPT_BUDGET.md, "2026-12-13: sign-ins by
         // reference").
         ("browser", 700, 8_000),
@@ -316,7 +317,7 @@ mod prompt_budget {
     /// Everything on (computer use in the background and every default family) together
     /// (43,800 measured after the cut of 2026-11-13; 44,883 before; 46,062 with the secret
     /// tools of 2026-12-10; 51,255 with Android's, which go only where there's an Android SDK;
-    /// about 53,240 with `list_threads`' options, docs/PROMPT_BUDGET.md, "2026-12-21").
+    /// about 53,700 with `list_threads`' and `list_models`' options, "2026-12-21").
     const ALL_CHARS: usize = 54_500;
 
     fn families() -> Vec<(&'static str, Box<dyn ToolSet>)> {
