@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -108,7 +109,7 @@ fun ThreadChips(
                 AgentLogo(thread.agent.logo ?: thread.agent.key, 15.dp)
                 ChipWords(modelName)
                 if (effort != null && efforts.size > 1 && !narrow) Text(effort, style = ChipStyle, color = c.muted, maxLines = 1)
-                Icon(painterResource(R.drawable.lucide_chevron_down), null, tint = c.muted, modifier = Modifier.size(10.dp))
+                Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
             }
             AccessChip(access, narrow, fullAccessAllowed, thread.agent.name.ifEmpty { "The agent" }, onNotice) {
                 onPrefs(ClientMessage.SetPrefs("", access = it.wire))
@@ -117,13 +118,13 @@ fun ThreadChips(
                 if (thread.plan) "Plan mode on" else "Plan mode off", "chip-plan", selected = thread.plan,
                 onClick = { onPrefs(ClientMessage.SetPrefs("", plan = !thread.plan)) },
             ) {
-                Icon(painterResource(R.drawable.lucide_list_checks), null, tint = if (thread.plan) c.plan else c.muted, modifier = Modifier.size(13.dp))
+                Icon(painterResource(R.drawable.ic_checklist), null, tint = if (thread.plan) c.plan else c.muted, modifier = Modifier.size(sym(12f)))
                 if (!narrow) ChipWords("Plan")
             }
             if (canConsult) {
                 val on = consult.with.isNotEmpty()
                 Chip(if (on) "Consult: on" else "Consult", "chip-consult", selected = on, onClick = { consultOpen = true }) {
-                    Icon(painterResource(R.drawable.lucide_messages_square), null, tint = if (on) c.accent else c.muted, modifier = Modifier.size(13.dp))
+                    Icon(painterResource(R.drawable.ic_person_2_wave_2), null, tint = if (on) c.accent else c.muted, modifier = Modifier.requiredSize(sym(12f, 1.85f)))
                 }
             }
         }
@@ -164,10 +165,10 @@ private fun Chip(description: String, tag: String, selected: Boolean = false, on
 }
 
 private fun accessIcon(a: Access) = when (a) {
-    Access.Supervised -> R.drawable.lucide_lock
-    Access.AcceptEdits -> R.drawable.lucide_file_pen
+    Access.Supervised -> R.drawable.ic_hand_raised
+    Access.AcceptEdits -> R.drawable.ic_pencil_line
     Access.Auto -> R.drawable.lucide_route
-    Access.Full -> R.drawable.lucide_lock_open
+    Access.Full -> R.drawable.ic_exclamationmark_shield
 }
 
 /** How freely the agent acts. Full access asks the phone's owner first, and only where the computer allows it. */
@@ -181,9 +182,9 @@ private fun AccessChip(
     val scope = rememberCoroutineScope()
     Box {
         Chip("Access: ${access.label}", "chip-access", onClick = { open = true }) {
-            Icon(painterResource(accessIcon(access)), null, tint = if (access == Access.Full) c.caution else c.muted, modifier = Modifier.size(13.dp))
+            Icon(painterResource(accessIcon(access)), null, tint = if (access == Access.Full) c.caution else c.muted, modifier = Modifier.size(sym(12f)))
             ChipWords(if (narrow) access.short else access.label)
-            Icon(painterResource(R.drawable.lucide_chevron_down), null, tint = c.muted, modifier = Modifier.size(10.dp))
+            Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
         }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
             for (a in Access.entries) {
@@ -197,8 +198,8 @@ private fun AccessChip(
                     },
                     leadingIcon = {
                         Icon(
-                            painterResource(if (a == access) R.drawable.lucide_check else accessIcon(a)), null,
-                            tint = if (locked) c.muted else c.text, modifier = Modifier.size(17.dp),
+                            painterResource(if (a == access) R.drawable.ic_checkmark else accessIcon(a)), null,
+                            tint = if (locked) c.muted else c.text, modifier = Modifier.size(sym(15f)),
                         )
                     },
                     enabled = !locked,
@@ -236,7 +237,7 @@ private fun SheetTop(title: String, subtitle: String?, onDone: () -> Unit, leadi
             Modifier.align(Alignment.CenterEnd).size(36.dp).clip(CircleShape).background(c.text)
                 .clickable(role = Role.Button, onClick = onDone).semantics { contentDescription = "Done" }.testTag("sheet-done"),
             contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(R.drawable.lucide_check), null, tint = c.window, modifier = Modifier.size(17.dp)) }
+        ) { Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.window, modifier = Modifier.size(sym(15f))) }
     }
 }
 
@@ -280,7 +281,7 @@ private fun ModelSheet(thread: ThreadSummary, agents: List<AgentOption>, onDismi
                                 Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp).size(17.dp).clip(CircleShape).background(c.text)
                                     .border(1.5.dp, c.raised, CircleShape),
                                 contentAlignment = Alignment.Center,
-                            ) { Icon(painterResource(R.drawable.lucide_check), null, tint = c.window, modifier = Modifier.size(10.dp)) }
+                            ) { Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.window, modifier = Modifier.size(sym(9f))) }
                         }
                     }
                 }
@@ -313,7 +314,7 @@ private fun ModelSheet(thread: ThreadSummary, agents: List<AgentOption>, onDismi
                                 modifier = Modifier.clip(CircleShape).background(c.text.copy(alpha = 0.07f)).padding(horizontal = 7.dp, vertical = 2.dp),
                             )
                             Spacer(Modifier.weight(1f))
-                            if (on) Icon(painterResource(R.drawable.lucide_check), null, tint = c.text, modifier = Modifier.size(16.dp))
+                            if (on) Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.text, modifier = Modifier.size(sym(15f)))
                         }
                     }
                 }
@@ -375,7 +376,7 @@ private fun SearchField(query: String, placeholder: String, onQuery: (String) ->
             .background(c.text.copy(alpha = 0.06f)).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(painterResource(R.drawable.lucide_search), null, tint = c.muted, modifier = Modifier.size(14.dp))
+        Icon(painterResource(R.drawable.ic_magnifyingglass), null, tint = c.muted, modifier = Modifier.size(sym(13f)))
         Box(Modifier.weight(1f)) {
             if (query.isEmpty()) Text(placeholder, style = TrekType.subheadline, color = c.muted)
             BasicTextField(
@@ -479,8 +480,8 @@ private fun ConsultRow(a: AgentOption, m: ModelOption, picked: String?, onToggle
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(
-            painterResource(if (picked != null) R.drawable.lucide_circle_check else R.drawable.lucide_circle), null,
-            tint = if (picked != null) c.text else c.muted, modifier = Modifier.size(18.dp),
+            painterResource(if (picked != null) R.drawable.ic_checkmark_circle_fill else R.drawable.ic_circle), null,
+            tint = if (picked != null) c.text else c.muted, modifier = Modifier.size(sym(17f)),
         )
         Text(m.label.ifEmpty { m.id }, style = TrekType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (picked != null && m.efforts.size > 1) Box {
@@ -491,12 +492,12 @@ private fun ConsultRow(a: AgentOption, m: ModelOption, picked: String?, onToggle
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(effortLabel(effort), style = TrekType.inter(13f, FontWeight.Medium), color = c.text)
-                Icon(painterResource(R.drawable.lucide_chevron_down), null, tint = c.muted, modifier = Modifier.size(10.dp))
+                Icon(painterResource(R.drawable.ic_chevron_up_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
             }
             DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
                 for (e in m.efforts) DropdownMenuItem(
                     text = { Text(effortLabel(e), style = TrekType.body, color = c.text) },
-                    trailingIcon = if (e == effort) { { Icon(painterResource(R.drawable.lucide_check), null, tint = c.text, modifier = Modifier.size(16.dp)) } } else null,
+                    trailingIcon = if (e == effort) { { Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.text, modifier = Modifier.size(sym(15f))) } } else null,
                     onClick = { open = false; onEffort(e) },
                 )
             }
@@ -535,6 +536,6 @@ fun ConsultLine(agents: List<AgentOption>, consult: Consult, onClear: () -> Unit
             Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClear)
                 .semantics { contentDescription = "Don't consult" }.testTag("consult-clear"),
             contentAlignment = Alignment.Center,
-        ) { Icon(painterResource(R.drawable.lucide_x), null, tint = c.muted, modifier = Modifier.size(13.dp)) }
+        ) { Icon(painterResource(R.drawable.ic_xmark), null, tint = c.muted, modifier = Modifier.size(sym(11f))) }
     }
 }

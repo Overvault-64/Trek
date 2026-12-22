@@ -413,6 +413,18 @@ class AppModel(
         if (_ui.value.threads.none { it.key == row.key }) _ui.update { it.copy(unlisted = it.unlisted + (row.key to row)) }
     }
 
+    /** What the agent's own sub-agent started by [callId] in thread [key] has done so far. */
+    suspend fun subAgent(key: String, callId: String): dev.trek.mobile.proto.SubAgentView {
+        val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return ask(hostId, ClientMessage.SubAgent(threadId, callId)).read()
+    }
+
+    /** Stops it (`stop`) or sends it [text] (`message`): where it stands after, or the computer's words. */
+    suspend fun steerSubAgent(key: String, callId: String, action: String, text: String? = null): dev.trek.mobile.proto.SubAgentView {
+        val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return ask(hostId, ClientMessage.SubAgentAction(threadId, callId, action, text)).read()
+    }
+
     /** Stops the thread's running turn. Null when the computer took it, else its words. */
     suspend fun interrupt(key: String): String? {
         val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."

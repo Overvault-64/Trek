@@ -153,6 +153,24 @@ sealed interface ClientMessage {
         }
     }
 
+    /** What the agent's own sub-agent started by [callId] has done so far (`sub_agent_view`). */
+    data class SubAgent(val threadId: String, val callId: String) : ClientMessage {
+        override fun encode(id: String?) = obj("sub_agent", id) {
+            put("thread_id", threadId)
+            put("call_id", callId)
+        }
+    }
+
+    /** Stops it (`stop`), or sends it [text] (`message`). Answered with `sub_agent`, as it stands after. */
+    data class SubAgentAction(val threadId: String, val callId: String, val action: String, val text: String? = null) : ClientMessage {
+        override fun encode(id: String?) = obj("sub_agent_action", id) {
+            put("thread_id", threadId)
+            put("call_id", callId)
+            put("action", action)
+            text?.let { put("text", it) }
+        }
+    }
+
     data class Interrupt(val threadId: String) : ClientMessage {
         override fun encode(id: String?) = obj("interrupt", id) { put("thread_id", threadId) }
     }
@@ -289,7 +307,7 @@ sealed interface ServerMessage {
                     "error" -> Error(re, o.str("code") ?: "host_error", o.str("message") ?: "")
                     "pong" -> Pong(re)
                     "settings" -> Settings(re, o.bool("session_approvals"), o.str("default_agent"), o.str("default_model"), o.str("follow_up"))
-                    "usage", "search_results", "basecamp", "notes", "note",
+                    "usage", "search_results", "basecamp", "notes", "note", "sub_agent",
                     "bots", "bot_check", "connections", "connection_catalog", "icon" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
