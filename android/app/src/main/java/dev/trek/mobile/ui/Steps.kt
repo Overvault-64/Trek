@@ -408,9 +408,13 @@ private fun HeaderButton(title: String, icon: Int, factor: Float, labelled: Bool
 /** `wide` when it fits in the width there is, else `narrow` (SwiftUI's `ViewThatFits`). */
 @Composable
 private fun WideOrNarrow(wide: @Composable () -> Unit, narrow: @Composable () -> Unit) {
-    Layout(contents = listOf(wide, narrow)) { (w, n), constraints ->
+    // Both are laid out, but a screen reader must only find the one that shows.
+    var wideShows by remember { mutableStateOf(true) }
+    val silent = Modifier.clearAndSetSemantics {}
+    Layout(contents = listOf({ Box(if (wideShows) Modifier else silent) { wide() } }, { Box(if (wideShows) silent else Modifier) { narrow() } })) { (w, n), constraints ->
         val loose = constraints.copy(minWidth = 0)
         val fits = w.first().maxIntrinsicWidth(androidx.compose.ui.unit.Constraints.Infinity) <= constraints.maxWidth
+        wideShows = fits
         val p = (if (fits) w else n).first().measure(loose)
         layout(p.width, p.height) { p.place(0, 0) }
     }
