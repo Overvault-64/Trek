@@ -273,6 +273,9 @@ pub struct BotsView {
     looks_open: HashSet<i64>,
     /// The character in the empty page's lineup under the pointer (it bounces, excited).
     pal_hover: Option<u8>,
+    /// The character of the card under the pointer on the empty page: in the lineup it stands
+    /// up straight.
+    card_pal: Option<u8>,
     /// Trek bots' answers as markdown, by their text (theirs come from Trek's own agents, as any
     /// thread's do; other platforms' bots stay plain text).
     answers: std::cell::RefCell<HashMap<String, Entity<TextViewState>>>,
@@ -457,6 +460,7 @@ impl BotsView {
             confirm_remove: None,
             looks_open: HashSet::new(),
             pal_hover: None,
+            card_pal: None,
             answers: Default::default(),
             fold: Default::default(),
             muse: None,
@@ -4412,7 +4416,10 @@ impl BotsView {
             }));
         // The row as soft puppets, where it is on (`scene`).
         let lineup = if scene::on() {
-            scene::Lineup.into_any_element()
+            scene::Lineup {
+                about: self.card_pal,
+            }
+            .into_any_element()
         } else {
             lineup.into_any_element()
         };
@@ -4527,6 +4534,15 @@ impl BotsView {
                                         .child(r.blurb),
                                 ),
                         )
+                        .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                            // Leaving one clears only its own: the pointer may already be over
+                            // the next card.
+                            let now = on.then_some(r.pal);
+                            if (*on || this.card_pal == Some(r.pal)) && this.card_pal != now {
+                                this.card_pal = now;
+                                cx.notify();
+                            }
+                        }))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.start_hiring(window, cx);
                             this.hire_role(r, window, cx);

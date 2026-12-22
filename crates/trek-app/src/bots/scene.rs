@@ -1,9 +1,9 @@
 //! The row of characters on the empty Bots page, each its one picture moved as a soft puppet
-//! (`trek_puppet`): they breathe, look after the pointer each in its own way, and the one the
-//! pointer comes to hops. Nothing here runs with motion off, in a window that is hidden or not in
-//! front, or scrolled out of sight.
-//!
-//! So far only the fox and the kitten have a rig, and they stand in for the other six.
+//! (`trek_puppet`). Mostly they stand and breathe; now and then one of them looks somewhere and
+//! a neighbour notices. They look after a pointer that moves, each in its own way, the one it
+//! comes to greets it, and the one a card under the pointer is about stands up straight.
+//! Nothing here runs with motion off, in a window that is hidden or not in front, or scrolled
+//! out of sight.
 use super::cast::{self, Character};
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
@@ -11,10 +11,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use trek_puppet::{
-    Actor, Attention, Eyes, FOX, FOX_TEMPER, KITTEN, KITTEN_TEMPER, Order, Place, Pose, Puppet,
-    Rig, Temper,
-};
+use trek_puppet::{Actor, Around, Eyes, Order, Place, Pose, Puppet, Rig, Stage, Temper};
 
 /// Who stands where, and how big in points: the two in the middle the biggest and the rest
 /// stepping down to the sides.
@@ -47,15 +44,15 @@ struct Pace {
     drift: f32,
     /// Counted as in front whatever the window says.
     front: Option<bool>,
-    /// Seconds from one glance to the next, about. 0: nobody glances.
-    glance: f32,
+    /// What happens when, the same each time. None: different each time the page opens.
+    seed: Option<u64>,
     /// How far, in pixels, a character may be from its picture before it gets a new one. 0: a
     /// new one by the clock instead, every frame while it acts and at `rest` while it doesn't.
     fine: f32,
 }
 
 /// In a shots build `TREK_BOTS_SCENE` changes the pace for a measurement, words with commas
-/// between: `off` (the page as it was), `rest=15`, `drift=0`, `glance=0`, `fine=0`, `front=0`
+/// between: `off` (the page as it was), `rest=15`, `drift=0`, `seed=4`, `fine=0`, `front=0`
 /// (as if another window were in front).
 fn pace() -> &'static Pace {
     static PACE: std::sync::LazyLock<Pace> = std::sync::LazyLock::new(|| {
@@ -64,7 +61,7 @@ fn pace() -> &'static Pace {
             rest: 30.,
             drift: 1.,
             front: None,
-            glance: 4.5,
+            seed: None,
             fine: 0.1,
         };
         if cfg!(feature = "shots") {
@@ -77,7 +74,7 @@ fn pace() -> &'static Pace {
                     ("rest", Some(n)) => pace.rest = n.clamp(1., 60.),
                     ("drift", Some(n)) => pace.drift = n.clamp(0., 1.),
                     ("front", Some(n)) => pace.front = Some(n != 0.),
-                    ("glance", Some(n)) => pace.glance = n.max(0.),
+                    ("seed", Some(n)) => pace.seed = Some(n as u64),
                     ("fine", Some(n)) => pace.fine = n.max(0.),
                     _ => {}
                 }
@@ -95,23 +92,49 @@ pub(super) fn on() -> bool {
 
 /// The row, alive.
 #[derive(IntoElement)]
-pub(super) struct Lineup;
+pub(super) struct Lineup {
+    /// The character something else under the pointer is about, by its number.
+    pub(super) about: Option<u8>,
+}
 
 impl RenderOnce for Lineup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        window.use_keyed_state("bots-scene", cx, |window, cx| Scene::new(window, cx))
+        let scene = window.use_keyed_state("bots-scene", cx, |window, cx| Scene::new(window, cx));
+        scene.update(cx, |scene, _| {
+            scene.about = (self.about)
+                .and_then(|n| scene.cast.iter().position(|member| ROW[member.seat].0 == n));
+        });
+        scene
     }
 }
 
 /// One of the row.
 struct Member {
+    /// Its place in `ROW`.
+    seat: usize,
     character: Character,
     rig: &'static Rig,
     temper: Temper,
     /// Its side in points when the row has all its width.
     points: f32,
-    seed: u32,
     body: Option<Body>,
+}
+
+/// Everyone in the row who has a rig.
+fn members() -> Vec<Member> {
+    let member = |(seat, (n, points)): (usize, (u8, f32))| {
+        let character = Character::of(n);
+        let key = character.who().key;
+        Some(Member {
+            seat,
+            character,
+            rig: trek_puppet::rig(key)?,
+            temper: trek_puppet::temper(key)?,
+            points,
+            body: None,
+        })
+    };
+    ROW.into_iter().enumerate().filter_map(member).collect()
 }
 
 /// A member made for one size.
@@ -134,18 +157,18 @@ enum Redo {
 
 struct Scene {
     cast: Vec<Member>,
+    /// Who does what, and when.
+    stage: Stage,
     /// When it last moved on. None: it wasn't moving.
     stepped: Option<Instant>,
     /// Where the pointer was, and when it last moved.
     pointer: (Point<Pixels>, Instant),
-    /// Which of them the pointer is on.
-    over: Option<usize>,
+    /// It has moved since the page opened: one that was already there didn't come to anyone.
+    came: bool,
+    /// Which of the cast a card under the pointer is about.
+    about: Option<usize>,
     /// A frame is already asked for.
     waiting: Rc<Cell<bool>>,
-    /// Who is glancing, where to and until when; and when the next glance is due.
-    glance: Option<(usize, (f32, f32), Instant)>,
-    next_glance: Instant,
-    dice: u64,
     tally: Tally,
     _watch: [Subscription; 3],
 }
@@ -189,40 +212,21 @@ impl Tally {
 
 impl Scene {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let cast = ROW
-            .into_iter()
-            .enumerate()
-            .map(|(i, (_, points))| {
-                let (n, rig, temper) = if i % 2 == 0 {
-                    (8, &FOX, FOX_TEMPER)
-                } else {
-                    (1, &KITTEN, KITTEN_TEMPER)
-                };
-                Member {
-                    character: Character::of(n),
-                    rig,
-                    temper,
-                    points,
-                    seed: i as u32 + 1,
-                    body: None,
-                }
-            })
-            .collect();
-        let now = Instant::now();
+        let cast = members();
+        let clock = || {
+            let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            since.map_or(1, |since| since.as_nanos() as u64)
+        };
+        let stage = Stage::new(cast.len(), pace().seed.unwrap_or_else(clock));
         let view = cx.weak_entity();
         Scene {
             cast,
+            stage,
             stepped: None,
-            // A pointer that was already there when the page opened isn't one that came.
-            pointer: (
-                window.mouse_position(),
-                now.checked_sub(Duration::from_secs(60)).unwrap_or(now),
-            ),
-            over: None,
+            pointer: (window.mouse_position(), Instant::now()),
+            came: false,
+            about: None,
             waiting: Default::default(),
-            glance: None,
-            next_glance: now + Duration::from_secs(3),
-            dice: 0x9e37_79b9_7f4a_7c15,
             tally: Tally::default(),
             _watch: [
                 window.observe_window_visibility(move |_, _, cx| {
@@ -264,10 +268,11 @@ impl Scene {
         let mouse = window.mouse_position();
         if mouse != self.pointer.0 {
             self.pointer = (mouse, now);
+            self.came = true;
         }
+        let pointer = (mouse.x.as_f32(), mouse.y.as_f32());
         // They look after a pointer that moves, and home again once it has rested.
-        let pointer = (moving && now - self.pointer.1 < Duration::from_millis(2500))
-            .then(|| (mouse.x.as_f32(), mouse.y.as_f32()));
+        let stirred = self.came && now - self.pointer.1 < Duration::from_millis(1600);
 
         // Where each stands: the row's own layout, by shares of its width.
         let scale = window.scale_factor();
@@ -282,76 +287,62 @@ impl Scene {
                 at
             })
             .collect();
-        let over = boxes.iter().position(|&(x, wide)| {
-            (x..x + wide).contains(&mouse.x.as_f32())
-                && (floor - wide..floor).contains(&mouse.y.as_f32())
-        });
-        let came = (moving && over != self.over).then_some(over).flatten();
-        self.over = over;
-
-        // Until there is a director: now and then one of them looks somewhere for a moment, so a
-        // page at rest is as busy as the real one will be.
-        if self.glance.is_some_and(|(.., until)| now >= until) || !moving {
-            self.glance = None;
-        }
-        if moving && pace.glance > 0. && self.glance.is_none() && now >= self.next_glance {
-            let mut roll = || {
-                // splitmix64
-                self.dice = self.dice.wrapping_add(0x9e37_79b9_7f4a_7c15);
-                let mut z = self.dice;
-                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-                ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
-            };
-            let who = (roll() * ROW.len() as f32) as usize % ROW.len();
-            let side = if roll() < 0.5 { -1. } else { 1. };
-            let to = (side * (0.45 + 0.5 * roll()), -0.25 + 0.5 * roll());
-            let held = Duration::from_secs_f32(1.4 + 1.4 * roll());
-            let rest = Duration::from_secs_f32(pace.glance * (0.6 + 0.8 * roll()));
-            self.glance = Some((who, to, now + held));
-            self.next_glance = now + held + rest;
-        }
-        let glance = self.glance;
+        let on = |&(x, wide): &(f32, f32)| {
+            (x..x + wide).contains(&pointer.0) && (floor - wide..floor).contains(&pointer.1)
+        };
+        let over = (self.cast.iter()).position(|member| self.came && on(&boxes[member.seat]));
 
         let dark = cx.theme().mode.is_dark();
         let from = Instant::now();
-        let mut painted = vec![];
-        for (i, (member, &(x, wide))) in self.cast.iter_mut().zip(&boxes).enumerate() {
+        for member in &mut self.cast {
+            let (x, wide) = boxes[member.seat];
             // A narrow window makes the row smaller: a smaller picture then, in steps, so
             // dragging the window's edge doesn't make a new one each frame.
             let share = ((unit * 4.).ceil() / 4.).clamp(0.25, 1.);
             let side = (member.points * share * scale).round().max(8.) as u32;
             if member.body.as_ref().is_none_or(|body| body.side != side) {
-                let old = member.body.take().and_then(|body| body.image);
-                if let Some((_, image)) = old {
+                // The same character goes on at its new size.
+                let (image, actor) = match member.body.take() {
+                    Some(body) => (body.image, Some(body.actor)),
+                    None => (None, None),
+                };
+                if let Some((_, image)) = image {
                     cx.drop_image(image, Some(window));
                 }
-                member.body = Body::new(member, side, pace.drift);
+                member.body = Body::new(member, side, pace.drift, actor);
             }
+            if let Some(body) = &mut member.body {
+                body.actor.place = Place {
+                    x: x + wide / 2.,
+                    floor,
+                    size: wide,
+                };
+            }
+        }
+        if moving {
+            let bodies = self
+                .cast
+                .iter_mut()
+                .filter_map(|member| member.body.as_mut());
+            let mut actors: Vec<&mut Actor> = bodies.map(|body| &mut body.actor).collect();
+            let around = Around {
+                pointer: Some(pointer),
+                moving: stirred,
+                over,
+                perk: self.about,
+            };
+            self.stage.direct(&mut actors, dt, around);
+        }
+        let mut painted = vec![];
+        for member in &mut self.cast {
+            let (x, wide) = boxes[member.seat];
             let Some(body) = &mut member.body else {
                 continue;
-            };
-            body.actor.place = Place {
-                x: x + wide / 2.,
-                floor,
-                size: wide,
             };
             let pose = if !motion {
                 None
             } else if moving {
-                let (at, speed) = match (pointer, glance) {
-                    (Some(_), _) => (Attention::Pointer, 1.),
-                    (None, Some((who, to, _))) if who == i => (Attention::Toward(to.0, to.1), 0.8),
-                    _ => (Attention::Toward(0., 0.), 1.),
-                };
-                body.actor.look(at, speed);
-                if came == Some(i) {
-                    body.actor.hop(None);
-                } else if came.is_some_and(|c| c.abs_diff(i) == 1) {
-                    // A neighbour feels the landing.
-                    body.actor.bob(0.05, 0.66);
-                }
-                Some(body.actor.step(dt, pointer))
+                Some(body.actor.step(dt, Some(pointer)))
             } else {
                 // Not in front: as it was last seen.
                 body.image.as_ref().and_then(|(pose, _)| *pose)
@@ -501,18 +492,40 @@ impl Scene {
     }
 }
 
-impl Body {
-    /// None: there's no such picture.
-    fn new(member: &Member, side: u32, drift: f32) -> Option<Self> {
-        let picture = member.character.picture(cast::Pose::Open)?;
-        let eyes = member
-            .character
-            .eyes()
+impl Member {
+    /// Its eyes for a puppet. Without them it still moves, and looks ahead.
+    fn eyes(&self) -> Eyes {
+        let baked = self.character.eyes();
+        baked
             .and_then(|bytes| Eyes::from_bytes(&bytes).ok())
-            .unwrap_or_else(Eyes::none);
-        let puppet = Puppet::new(member.rig, picture.as_raw(), eyes, side, Order::Bgra);
-        let mut actor = Actor::new(member.temper, &puppet, member.seed);
-        actor.drift = drift;
+            .unwrap_or_else(Eyes::none)
+    }
+}
+
+impl Body {
+    /// `member` at `side` pixels, `actor` going on in it if there was one. None: there's no
+    /// such picture.
+    fn new(member: &Member, side: u32, drift: f32, actor: Option<Actor>) -> Option<Self> {
+        let picture = member.character.picture(cast::Pose::Open)?;
+        let puppet = Puppet::new(
+            member.rig,
+            picture.as_raw(),
+            member.eyes(),
+            side,
+            Order::Bgra,
+        );
+        let actor = match actor {
+            Some(mut actor) => {
+                actor.fit(&puppet);
+                actor
+            }
+            None => {
+                // Each its own number, so no two blink and breathe together.
+                let mut actor = Actor::new(member.temper, &puppet, member.seat as u32 + 1);
+                actor.drift = drift;
+                actor
+            }
+        };
         Some(Body {
             puppet,
             actor,
@@ -555,5 +568,57 @@ impl Render for Scene {
                 .absolute()
                 .inset_0(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Body, ROW, members};
+    use trek_puppet::Pose;
+
+    #[test]
+    fn everyone_in_the_row_has_a_rig_and_two_eyes() {
+        let cast = members();
+        assert_eq!(cast.len(), ROW.len());
+        for member in &cast {
+            let key = member.character.who().key;
+            assert_eq!(member.eyes().count(), 2, "{key}");
+        }
+        let mut seats: Vec<u8> = ROW.iter().map(|(n, _)| *n).collect();
+        seats.sort();
+        assert_eq!(seats, [1, 2, 3, 4, 5, 6, 7, 8], "each of the eight, once");
+    }
+
+    #[test]
+    fn standing_still_each_is_its_picture() {
+        for member in &members() {
+            let key = member.character.who().key;
+            for side in [124, 204] {
+                let mut body = Body::new(member, side, 1., None).expect(key);
+                let (w, h) = body.puppet.size();
+                let (mut still, mut drawn) =
+                    (vec![0; (w * h * 4) as usize], vec![7; (w * h * 4) as usize]);
+                body.puppet.still(&mut still);
+                body.puppet.draw(&Pose::default(), &mut drawn);
+                assert!(drawn == still, "the {key} at {side} moved without a reason");
+                // And an actor that has only just come is where the picture is.
+                assert_eq!(body.actor.pose(), Pose::default(), "{key}");
+                // Looking aside changes it, so the eyes are there to move.
+                let aside = Pose {
+                    gx: 0.8,
+                    ..Pose::default()
+                };
+                body.puppet.draw(&aside, &mut drawn);
+                assert!(drawn != still, "the {key}'s eyes don't move");
+            }
+        }
+    }
+
+    #[test]
+    fn every_card_is_about_someone_in_the_row() {
+        for key in super::super::STARTERS {
+            let role = trek_core::bots::role(key).expect(key);
+            assert!(ROW.iter().any(|(n, _)| *n == role.pal), "{key}");
+        }
     }
 }
