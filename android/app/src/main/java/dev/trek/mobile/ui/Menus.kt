@@ -29,7 +29,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +78,9 @@ private val MenuWidth = 250.dp
 /** How dark the page goes behind a menu, a sheet or an alert, as the iPhone dims it. */
 @Composable
 internal fun dimming(): Float = if (Trek.colors.dark) 0.48f else 0.2f
+
+/** The menu is open: its rows take no more taps while it fades away. */
+private val LocalOpen = compositionLocalOf { true }
 
 /** 0 to 1 as [open] turns true, and back. Still when animations are off. */
 @Composable
@@ -135,8 +140,7 @@ internal fun TrekMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable
                 alpha = shown.value.coerceIn(0f, 1f)
                 transformOrigin = place.origin
             },
-            content,
-        )
+        ) { CompositionLocalProvider(LocalOpen provides open) { content() } }
     }
 }
 
@@ -183,7 +187,7 @@ internal fun LiftedMenu(open: Boolean, bounds: () -> Rect?, onDismiss: () -> Uni
                     alpha = shown.value.coerceIn(0f, 1f)
                     transformOrigin = TransformOrigin(0.2f, if (under) 0f else 1f)
                 },
-            ) { menu() }
+            ) { CompositionLocalProvider(LocalOpen provides open, menu) }
         }) { parts, _ ->
             val w = window.width
             val h = window.height
@@ -294,7 +298,7 @@ internal fun CheckRow(text: String, on: Boolean?, icon: Int? = null, modifier: M
 
 @Composable
 private fun Line(modifier: Modifier, onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
-    Row(modifier.fillMaxWidth().heightIn(min = 42.dp).clickable(role = Role.Button, onClick = onClick), verticalAlignment = Alignment.CenterVertically, content = content)
+    Row(modifier.fillMaxWidth().heightIn(min = 42.dp).clickable(enabled = LocalOpen.current, role = Role.Button, onClick = onClick), verticalAlignment = Alignment.CenterVertically, content = content)
 
 @Composable
 private fun Glyph(icon: Int, start: androidx.compose.ui.unit.Dp) = Box(Modifier.padding(start = start).width(24.dp), contentAlignment = Alignment.Center) {

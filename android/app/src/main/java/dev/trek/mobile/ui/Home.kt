@@ -60,11 +60,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import dev.trek.mobile.R
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.ArtSurface
@@ -132,9 +134,11 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
 
     val swiped = remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf<String?>(null) }
-    var snoozing by remember { mutableStateOf<HostThread?>(null) }
-    var pickingTime by remember { mutableStateOf<HostThread?>(null) }
-    var deleting by remember { mutableStateOf<DeleteAsk?>(null) }
+    // By their keys, so turning the phone keeps what was open.
+    var snoozing by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickingTime by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletes by rememberSaveable { mutableStateOf("") }
 
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
@@ -162,7 +166,7 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
 
     @Composable
     fun LazyItemScope.Row(row: HostThread, showsProject: Boolean, wash: Wash? = null) {
-        val (leading, trailing) = rowSwipes(row, model.actions) { snoozing = row }
+        val (leading, trailing) = rowSwipes(row, model.actions) { snoozing = row.key }
         // The computer's name on a row only when the list shows several.
         val host = if (ui.hosts.size > 1 && machine == null) hosts[row.hostId] else null
         val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -181,9 +185,9 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
                 }
             }
             RowMenu(
-                row, menu == row.key, model.actions, onDismiss = { menu = null }, onPickTime = { pickingTime = row },
-                onDelete = { model.actions.delete(row, confirm = { deleting = DeleteAsk(row, it) }) },
-                bounds = { place[0]?.takeIf { it.isAttached }?.boundsInWindow() },
+                row, menu == row.key, model.actions, onDismiss = { menu = null }, onPickTime = { pickingTime = row.key },
+                onDelete = { model.actions.delete(row, confirm = { deletes = it; deleting = row.key }) },
+                bounds = { place[0]?.takeIf { it.isAttached }?.let { Rect(it.positionInWindow(), it.size.toSize()) } },
             ) {
                 Box(Modifier.needsWash(wash)) { ThreadRow(row, showsProject = showsProject, machine = host?.name, kind = host?.kind ?: MachineKind.UNKNOWN) }
             }
@@ -332,9 +336,9 @@ fun HomeScreen(ui: UiState, model: AppModel, onOpen: (String) -> Unit, onNewThre
         Toasts(toasts)
     }
 
-    snoozing?.let { row -> SnoozeChoice(row, model.actions, onPickTime = { pickingTime = row }, onDismiss = { snoozing = null }) }
-    pickingTime?.let { row -> SnoozePicker(row, model.actions) { pickingTime = null } }
-    deleting?.let { ask -> DeleteConfirmation(ask, onDelete = { model.actions.delete(ask.row, confirmed = true) }, onDismiss = { deleting = null }) }
+    snoozing?.let(model::row)?.let { row -> SnoozeChoice(row, model.actions, onPickTime = { pickingTime = row.key }, onDismiss = { snoozing = null }) }
+    pickingTime?.let(model::row)?.let { row -> SnoozePicker(row, model.actions) { pickingTime = null } }
+    deleting?.let(model::row)?.let { row -> DeleteConfirmation(DeleteAsk(row, deletes), onDelete = { model.actions.delete(row, confirmed = true) }, onDismiss = { deleting = null }) }
 }
 
 /** Which slice of the Needs you block's wash a row stands on. */

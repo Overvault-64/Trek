@@ -18,13 +18,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,7 +99,10 @@ fun Choices(title: String, message: String?, choices: List<Pair<String, () -> Un
     val shown = remember { Animatable(if (still) 1f else 0f) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { shown.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 500f)) }
+    var closing by remember { mutableStateOf(false) }
     fun close(then: () -> Unit) {
+        if (closing) return
+        closing = true
         scope.launch {
             if (!still) shown.animateTo(0f, tween(140))
             then()
@@ -121,6 +128,7 @@ fun Choices(title: String, message: String?, choices: List<Pair<String, () -> Un
                     // A tap on the bubble itself does nothing.
                     .pointerInput(Unit) { detectTapGestures {} }
                     .glass(Bubble, solid = true).semantics { paneTitle = title }.testTag(tag)
+                    .verticalScroll(rememberScrollState())
                     .padding(start = 16.dp, end = 16.dp, top = Tip + 22.dp, bottom = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

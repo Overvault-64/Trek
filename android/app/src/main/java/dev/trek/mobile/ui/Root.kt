@@ -11,29 +11,30 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.runtime.LaunchedEffect
-import dev.trek.mobile.model.ArtStyle
-import dev.trek.mobile.model.ArtSurface
-import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.trek.mobile.model.AppModel
+import dev.trek.mobile.model.ArtStyle
+import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.StudyKind
 import dev.trek.mobile.model.ThreadGroups
 import dev.trek.mobile.model.ThreadSections
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
  * The app's screens: a stack over the five tabs, as on the iPhone. A screen that isn't one of
@@ -206,7 +207,9 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         Box(Modifier.fillMaxSize().then(if (arriving) Modifier else Modifier.pointerInput(Unit) {
             awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
         })) {
-            screenStates.SaveableStateProvider(screenKey(screen)) { ScreenBody(screen) }
+            screenStates.SaveableStateProvider(screenKey(screen)) {
+                CompositionLocalProvider(LocalCovered provides (sheet != null)) { ScreenBody(screen) }
+            }
         }
     }
     ShownToasts(model)

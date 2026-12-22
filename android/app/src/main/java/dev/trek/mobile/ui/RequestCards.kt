@@ -29,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +64,6 @@ import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.QA
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 
@@ -182,7 +180,7 @@ private fun CardChrome(icon: Int, title: String, tag: String, strong: Boolean = 
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(painterResource(icon), null, tint = c.ember, modifier = Modifier.size(16.dp))
+            Icon(painterResource(icon), null, tint = c.ember, modifier = Modifier.size(sym(14f)))
             Text(title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
         }
         content()
@@ -212,7 +210,7 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
     val scope = rememberCoroutineScope()
     val title = item.title.orEmpty()
 
-    CardChrome(R.drawable.lucide_shield_check, ApprovalWords.heading(agentName, item.request_id.orEmpty(), title), "approval-card", strong = true) {
+    CardChrome(R.drawable.ic_checkmark_shield, ApprovalWords.heading(agentName, item.request_id.orEmpty(), title), "approval-card", strong = true) {
         // The command or file in full: wrapped, monospaced. A long one folds at about seven lines.
         Box(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = 0.05f))
@@ -226,7 +224,7 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
         if (long) CardLink(if (expanded) "Show less" else "Show all ${ApprovalWords.estimatedLines(detail)} lines") { expanded = !expanded }
         warning?.let {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(painterResource(R.drawable.lucide_triangle_alert), null, tint = c.failed, modifier = Modifier.padding(top = 1.dp).size(14.dp))
+                Icon(painterResource(R.drawable.ic_exclamationmark_triangle_fill), null, tint = c.failed, modifier = Modifier.padding(top = 1.dp).size(sym(13f)))
                 Text(
                     "Looks destructive: $it. Read it all before allowing.", color = c.failed,
                     style = TrekType.inter(13f, FontWeight.Medium), modifier = Modifier.testTag("destructive"),
@@ -257,11 +255,11 @@ private fun ApprovalCard(item: Item, agentName: String, sessionAllowed: Boolean?
                             .semantics { contentDescription = "More options" }
                             .testTag("approval-more"),
                         contentAlignment = Alignment.Center,
-                    ) { Icon(painterResource(R.drawable.lucide_ellipsis), null, tint = c.text, modifier = Modifier.size(20.dp)) }
+                    ) { Icon(painterResource(R.drawable.ic_ellipsis), null, tint = c.text, modifier = Modifier.size(sym(17f))) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.raised, shape = RoundedCornerShape(14.dp)) {
                         DropdownMenuItem(
                             text = { Text("Allow for this session…", style = TrekType.body, color = c.text) },
-                            leadingIcon = { Icon(painterResource(R.drawable.lucide_shield_check), null, tint = c.text, modifier = Modifier.size(18.dp)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_checkmark_seal), null, tint = c.text, modifier = Modifier.size(sym(15f))) },
                             onClick = {
                                 menu = false
                                 // It stops the agent asking for this kind of action: the owner first.
@@ -304,7 +302,7 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
         val value = own.ifEmpty { chosen.joinToString(", ") }
         if (value.isEmpty()) null else QA(q.question, value)
     }
-    CardChrome(R.drawable.lucide_message_square, "$agentName has a question", "question-card") {
+    CardChrome(R.drawable.ic_bubble_left, "$agentName has a question", "question-card") {
         questions.forEachIndexed { qi, q ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(q.question, style = TrekType.inter(17f, FontWeight.Medium), color = c.text)
@@ -354,20 +352,17 @@ private fun QuestionCard(item: Item, agentName: String, busy: Boolean, send: (An
     }
 }
 
-/** A drawn radio or check, 17dp: the ink when picked, the muted ink when not. */
+/** A radio or check, as the iPhone's 17-point symbols: the accent when picked, the muted ink when not. */
 @Composable
 private fun Choice(on: Boolean, multi: Boolean) {
     val c = Trek.colors
-    val shape = if (multi) RoundedCornerShape(4.dp) else CircleShape
-    Box(
-        Modifier.size(17.dp).clip(shape)
-            .background(if (on && multi) c.accent else Color.Transparent)
-            .border(1.5.dp, if (on) c.accent else c.muted, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (on && multi) Icon(painterResource(R.drawable.lucide_check), null, tint = c.onAccent, modifier = Modifier.size(12.dp))
-        if (on && !multi) Box(Modifier.size(8.dp).clip(CircleShape).background(c.accent))
+    val icon = when {
+        multi && on -> R.drawable.ic_checkmark_square_fill
+        multi -> R.drawable.ic_square
+        on -> R.drawable.ic_largecircle_fill_circle
+        else -> R.drawable.ic_circle
     }
+    Icon(painterResource(icon), null, tint = if (on) c.accent else c.muted, modifier = Modifier.size(sym(17f)))
 }
 
 @Composable
@@ -376,7 +371,7 @@ private fun PlanCard(item: Item, agentName: String, busy: Boolean, send: (Answer
     var all by rememberSaveable(item.id) { mutableStateOf(false) }
     var revising by rememberSaveable(item.id) { mutableStateOf(false) }
     var feedback by rememberSaveable(item.id) { mutableStateOf("") }
-    CardChrome(R.drawable.lucide_list_checks, "$agentName's plan", "plan-card") {
+    CardChrome(R.drawable.ic_checklist, "$agentName's plan", "plan-card") {
         val scroll = rememberScrollState()
         val folds = all || scroll.maxValue > 0
         Box(

@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,8 +73,11 @@ fun TrekAlert(title: String, message: String, confirm: String, onConfirm: () -> 
             }.glass(RoundedCornerShape(34.dp), solid = true).semantics { paneTitle = title }
                 .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 16.dp),
         ) {
-            Text(title, style = TrekType.headline, color = c.label, modifier = Modifier.padding(horizontal = 14.dp).semantics { heading() })
-            Text(message, style = TrekType.subheadline.copy(lineHeight = 20.sp), color = c.sectionName, modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 8.dp))
+            // The words scroll where they're too many: the buttons always show.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Text(title, style = TrekType.headline, color = c.label, modifier = Modifier.padding(horizontal = 14.dp).semantics { heading() })
+                Text(message, style = TrekType.subheadline.copy(lineHeight = 20.sp), color = c.sectionName, modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 8.dp))
+            }
             Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Choice("Cancel", c.label, Modifier.weight(1f).testTag("alert-cancel"), onDismiss)
                 Choice(confirm, if (destructive) c.alertRed else c.label, Modifier.weight(1f).testTag("alert-confirm")) { onDismiss(); onConfirm() }

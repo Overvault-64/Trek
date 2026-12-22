@@ -1,6 +1,6 @@
 package dev.trek.mobile.ui
 
-import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.material3.Icon
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -11,61 +11,62 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import dev.trek.mobile.model.StatusLook
-import dev.trek.mobile.model.ArtStyle
-import dev.trek.mobile.model.ArtSurface
-import dev.trek.mobile.model.HostThread
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -80,17 +81,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarVisuals
 import dev.trek.mobile.R
+import dev.trek.mobile.model.ArtStyle
+import dev.trek.mobile.model.ArtSurface
+import dev.trek.mobile.model.HostThread
 import dev.trek.mobile.model.HostUi
 import dev.trek.mobile.model.MachineNames
+import dev.trek.mobile.model.StatusLook
 import dev.trek.mobile.model.Toast
+import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.theme.TrekType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withTimeoutOrNull
-import dev.trek.mobile.ui.theme.Trek
-import dev.trek.mobile.ui.theme.TrekType
+
+/** The page is behind a sheet. */
+val LocalCovered = staticCompositionLocalOf { false }
 
 /** The height of a bar's row of buttons, under the status bar. */
 val BarHeight = 54.dp
@@ -233,9 +239,10 @@ fun BoxScope.BottomFade(height: Dp) {
     )
 }
 
-enum class Tab(val label: String, val icon: Int) {
-    Threads("Threads", R.drawable.ic_bubble_left_and_text_bubble_right_fill),
-    Basecamp("Basecamp", R.drawable.ic_mountain_2_fill),
+/** Each tab with the iPhone's symbol, filled as iOS fills it in the tab bar, and its drawing's factor. */
+enum class Tab(val label: String, val icon: Int, val factor: Float = 1.2f) {
+    Threads("Threads", R.drawable.ic_bubble_left_and_text_bubble_right_fill, 1.45f),
+    Basecamp("Basecamp", R.drawable.ic_mountain_2_fill, 1.77f),
     Notes("Notes", R.drawable.ic_note_text),
     Settings("Settings", R.drawable.ic_gearshape_fill),
     Search("Search", R.drawable.ic_magnifyingglass),
@@ -276,8 +283,9 @@ fun BoxScope.TabBar(tab: Tab, needsYou: Int, onTab: (Tab) -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box {
-                        Box(Modifier.size(34.dp, 27.dp), contentAlignment = Alignment.Center) { Symbol(t.icon, 22f, c.text, Modifier.wrapContentSize(unbounded = true)) }
+                    // One height for every tab, so the labels line up: the wide drawings spill sideways.
+                    Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) {
+                        Icon(painterResource(t.icon), null, tint = c.text, modifier = Modifier.requiredSize(sym(19f, t.factor)))
                         if (t == Tab.Threads && needsYou > 0) {
                             Text(
                                 if (needsYou > 99) "99+" else "$needsYou",
@@ -328,7 +336,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
                 .testTag("new-thread"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Symbol(R.drawable.ic_plus, 15f, c.text)
+            Icon(painterResource(R.drawable.ic_plus), null, tint = c.text, modifier = Modifier.size(sym(15f)))
             Text("New thread", style = TrekType.inter(17f, FontWeight.Medium), color = c.text, maxLines = 1)
         }
         if (waiting.isNotEmpty()) Box {
@@ -342,7 +350,7 @@ fun BoxScope.NewThreadPill(working: Int, waiting: List<HostThread>, away: Away?,
                     .testTag("waiting"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Symbol(R.drawable.ic_hand_raised_fill, 13f, c.emberInk)
+                Icon(painterResource(R.drawable.ic_hand_raised_fill), null, tint = c.emberInk, modifier = Modifier.size(sym(13f)))
                 Text("${waiting.size}", style = TrekType.inter(13f, FontWeight.SemiBold), color = c.emberInk, modifier = Modifier.clearAndSetSemantics {})
             }
             DropdownMenu(choosing, onDismissRequest = { choosing = false }, containerColor = c.raised) {
@@ -416,7 +424,10 @@ fun BoxScope.Toasts(host: SnackbarHostState) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val failed = (data.visuals as? ToastVisuals)?.toast?.isError ?: true
-            Symbol(if (failed) R.drawable.ic_exclamationmark_circle_fill else R.drawable.ic_checkmark_circle_fill, 15f, if (failed) Trek.colors.failed else Trek.colors.done)
+            Icon(
+                painterResource(if (failed) R.drawable.ic_exclamationmark_circle_fill else R.drawable.ic_checkmark_circle_fill), null,
+                tint = if (failed) Trek.colors.failed else Trek.colors.done, modifier = Modifier.size(sym(15f)),
+            )
             Text(data.visuals.message, style = TrekType.inter(15f, FontWeight.Medium), color = Trek.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -432,6 +443,8 @@ private class ToastVisuals(val toast: Toast) : SnackbarVisuals {
 /** Shows each notice for its time; a newer one takes the older one's place at once. */
 @Composable
 fun CollectToasts(notices: Flow<Toast>, host: SnackbarHostState) {
+    // Each toast reaches one screen: the sheet over this one, not the page behind it.
+    if (LocalCovered.current) return
     val view = LocalView.current
     LaunchedEffect(notices) {
         notices.collectLatest { t ->

@@ -135,6 +135,9 @@ data class UiState(
         get() = hosts.firstOrNull { it.hostId == pickedHost } ?: hosts.firstOrNull { it.connected } ?: hosts.firstOrNull()
 }
 
+/** A thread asked for: null until the computer answers, then its key or why not. */
+data class Starting(val id: Long, val result: Result<String>? = null)
+
 /**
  * Every paired computer, each with a connection of its own, and their threads merged in one list.
  * A pairing that fails, or a link that drops, leaves the others running.
@@ -165,6 +168,10 @@ class AppModel(
 
     /** Short messages for the screen in front ("Settled", "Not sent", the computer's refusal). */
     // Held until a screen shows them: one that comes while no screen listens isn't lost.
+    private val _starting = MutableStateFlow<Starting?>(null)
+    /** The thread last asked for from the new-thread sheet, and how it went. */
+    val starting: StateFlow<Starting?> = _starting.asStateFlow()
+
     private val _notices = Channel<Toast>(16, BufferOverflow.DROP_OLDEST)
     val notices: Flow<Toast> = _notices.receiveAsFlow()
 
@@ -449,6 +456,18 @@ class AppModel(
         if (_ui.value.threads.none { it.key == row.key }) _ui.update { it.copy(unlisted = it.unlisted + (row.key to row)) }
     }
 
+    /** What the agent's own sub-agent started by [callId] in thread [key] has done so far. */
+    suspend fun subAgent(key: String, callId: String): dev.trek.mobile.proto.SubAgentView {
+        val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return ask(hostId, ClientMessage.SubAgent(threadId, callId)).read()
+    }
+
+    /** Stops it (`stop`) or sends it [text] (`message`): where it stands after, or the computer's words. */
+    suspend fun steerSubAgent(key: String, callId: String, action: String, text: String? = null): dev.trek.mobile.proto.SubAgentView {
+        val (hostId, threadId) = split(key) ?: throw RequestFailed("That thread isn't here any more.")
+        return ask(hostId, ClientMessage.SubAgentAction(threadId, callId, action, text)).read()
+    }
+
     /** Stops the thread's running turn. Null when the computer took it, else its words. */
     suspend fun interrupt(key: String): String? {
         val (hostId, threadId) = split(key) ?: return "That thread isn't here any more."
@@ -463,21 +482,23 @@ class AppModel(
 
     /**
      * Starts a thread in the app's own scope: once the computer has it, the new-thread draft goes,
-     * even if its screen went meanwhile (so it can't be started twice). `done` gets the key or why not.
+     * even if its screen went meanwhile (so it can't be started twice). How it goes is in [starting], under the id this gives back.
      */
-    fun newThreadLater(
+    fun startThread(
         hostId: String, projectId: String, agent: String, model: String?, text: String, worktree: Boolean, study: StudyKind? = null,
         effort: String? = null, access: Access? = null, plan: Boolean = false,
-        done: (Result<String>) -> Unit,
-    ) {
+    ): Long {
+        val id = java.util.UUID.randomUUID().mostSignificantBits
+        _starting.value = Starting(id)
         scope.launch {
             val result = newThread(hostId, projectId, agent, model, text, worktree, study, effort, access, plan)
             withContext(Dispatchers.Main) {
                 result.onSuccess { keepDraft(NEW_THREAD_DRAFT, "") }
                     .onFailure { notice(it.message ?: "Couldn't start the thread.") }
-                done(result)
+                _starting.update { if (it?.id == id) it.copy(result = result) else it }
             }
         }
+        return id
     }
 
     /**
@@ -654,7 +675,7 @@ class AppModel(
                     setHost(hostId) { it.copy(name = host.name, address = address, version = host.version, features = features) }
                     resubscribe(hostId)
                     loadSettings(hostId)
-                loadPlatform(hostId)
+                    loadPlatform(hostId)
                 }
                 override fun onMessage(message: ServerMessage) {
                     if (current()) received(hostId, message)

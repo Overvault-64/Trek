@@ -1,5 +1,7 @@
 package dev.trek.mobile.ui
 
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -105,7 +108,7 @@ fun ThreadChips(
                 AgentLogo(thread.agent.logo ?: thread.agent.key, 15.dp)
                 ChipWords(modelName)
                 if (effort != null && efforts.size > 1 && !narrow) Text(effort, style = ChipStyle, color = c.muted, maxLines = 1)
-                Symbol(R.drawable.ic_chevron_down, 9f, c.muted)
+                Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
             }
             AccessChip(access, narrow, fullAccessAllowed, thread.agent.name.ifEmpty { "The agent" }, onNotice) {
                 onPrefs(ClientMessage.SetPrefs("", access = it.wire))
@@ -114,13 +117,13 @@ fun ThreadChips(
                 if (thread.plan) "Plan mode on" else "Plan mode off", "chip-plan", selected = thread.plan,
                 onClick = { onPrefs(ClientMessage.SetPrefs("", plan = !thread.plan)) },
             ) {
-                Symbol(R.drawable.ic_checklist, 12f, if (thread.plan) c.plan else c.muted)
+                Icon(painterResource(R.drawable.ic_checklist), null, tint = if (thread.plan) c.plan else c.muted, modifier = Modifier.size(sym(12f)))
                 if (!narrow) ChipWords("Plan")
             }
             if (canConsult) {
                 val on = consult.with.isNotEmpty()
                 Chip(if (on) "Consult: on" else "Consult", "chip-consult", selected = on, onClick = { consultOpen = true }) {
-                    Symbol(R.drawable.ic_person_2_wave_2, 12f, if (on) c.accent else c.muted)
+                    Icon(painterResource(R.drawable.ic_person_2_wave_2), null, tint = if (on) c.accent else c.muted, modifier = Modifier.requiredSize(sym(12f, 1.85f)))
                 }
             }
         }
@@ -182,9 +185,9 @@ private fun AccessChip(
     val scope = rememberCoroutineScope()
     Box {
         Chip("Access: ${access.label}", "chip-access", onClick = { open = true }) {
-            Symbol(accessIcon(access), 12f, if (access == Access.Full) c.caution else c.muted)
+            Icon(painterResource(accessIcon(access)), null, tint = if (access == Access.Full) c.caution else c.muted, modifier = Modifier.size(sym(12f)))
             ChipWords(if (narrow) access.short else access.label)
-            Symbol(R.drawable.ic_chevron_down, 9f, c.muted)
+            Icon(painterResource(R.drawable.ic_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
         }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
             for (a in Access.entries) {
@@ -234,7 +237,7 @@ private fun SheetTop(title: String, subtitle: String?, onDone: () -> Unit, leadi
             Modifier.align(Alignment.CenterEnd).size(36.dp).clip(CircleShape).background(c.text)
                 .clickable(role = Role.Button, onClick = onDone).semantics { contentDescription = "Done" }.testTag("sheet-done"),
             contentAlignment = Alignment.Center,
-        ) { Symbol(R.drawable.ic_checkmark, 15f, c.window) }
+        ) { Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.window, modifier = Modifier.size(sym(15f))) }
     }
 }
 
@@ -330,7 +333,10 @@ private fun ConsultRow(a: AgentOption, m: ModelOption, picked: String?, onToggle
             .padding(horizontal = 14.dp).testTag("consult-model-${a.key}-${m.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Symbol(if (picked != null) R.drawable.ic_checkmark_circle_fill else R.drawable.ic_circle, 17f, if (picked != null) c.text else c.muted)
+        Icon(
+            painterResource(if (picked != null) R.drawable.ic_checkmark_circle_fill else R.drawable.ic_circle), null,
+            tint = if (picked != null) c.text else c.muted, modifier = Modifier.size(sym(17f)),
+        )
         Text(m.label.ifEmpty { m.id }, style = TrekType.body, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (picked != null && m.efforts.size > 1) Box {
             val effort = picked.substringAfterLast('/')
@@ -340,12 +346,12 @@ private fun ConsultRow(a: AgentOption, m: ModelOption, picked: String?, onToggle
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(effortLabel(effort), style = TrekType.inter(13f, FontWeight.Medium), color = c.text)
-                Symbol(R.drawable.ic_chevron_down, 9f, c.muted)
+                Icon(painterResource(R.drawable.ic_chevron_up_chevron_down), null, tint = c.muted, modifier = Modifier.size(sym(9f)))
             }
             DropdownMenu(open, { open = false }, shape = RoundedCornerShape(16.dp), containerColor = c.raised) {
                 for (e in m.efforts) DropdownMenuItem(
                     text = { Text(effortLabel(e), style = TrekType.body, color = c.text) },
-                    trailingIcon = if (e == effort) { { Symbol(R.drawable.ic_checkmark, 15f, c.text) } } else null,
+                    trailingIcon = if (e == effort) { { Icon(painterResource(R.drawable.ic_checkmark), null, tint = c.text, modifier = Modifier.size(sym(15f))) } } else null,
                     onClick = { open = false; onEffort(e) },
                 )
             }
@@ -384,6 +390,6 @@ fun ConsultLine(agents: List<AgentOption>, consult: Consult, onClear: () -> Unit
             Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClear)
                 .semantics { contentDescription = "Don't consult" }.testTag("consult-clear"),
             contentAlignment = Alignment.Center,
-        ) { Symbol(R.drawable.ic_xmark, 13f, c.muted) }
+        ) { Icon(painterResource(R.drawable.ic_xmark), null, tint = c.muted, modifier = Modifier.size(sym(11f))) }
     }
 }

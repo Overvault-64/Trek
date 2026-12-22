@@ -18,18 +18,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHostState
@@ -155,6 +156,8 @@ private fun NewThreadBody(
     // Null: not picked here, so the first project. "": no project.
     var projectId by rememberSaveable(host?.hostId) { mutableStateOf<String?>(null) }
     val project = if (projectId == "") null else projects.firstOrNull { it.id == projectId } ?: projects.firstOrNull()
+    // The one it opened on stays: the computer sends its projects latest first, so another at work would take its place.
+    LaunchedEffect(host?.hostId, projects.isEmpty()) { if (projectId == null) projectId = projects.firstOrNull()?.id }
 
     // The computer's own defaults hold until an agent, model or effort is picked here.
     var picked by rememberSaveable(host?.hostId) { mutableStateOf(false) }
@@ -180,7 +183,16 @@ private fun NewThreadBody(
     var plan by rememberSaveable { mutableStateOf(false) }
     var worktree by rememberSaveable { mutableStateOf(true) }
     var text by rememberSaveable { mutableStateOf(model.draft(NEW_THREAD_DRAFT)) }
-    var busy by remember { mutableStateOf(false) }
+    // The start asked for here, kept by the app: turning the phone mustn't lose it, or let a second one go.
+    var asked by rememberSaveable { mutableStateOf<Long?>(null) }
+    val starting by model.starting.collectAsStateWithLifecycle()
+    val mine = starting?.takeIf { it.id == asked }
+    val busy = mine != null && mine.result == null
+    LaunchedEffect(mine) {
+        val result = mine?.result ?: return@LaunchedEffect
+        asked = null
+        result.onSuccess(onStarted).onFailure { Haptics.reject(view) }
+    }
     var choosingModel by rememberSaveable { mutableStateOf(false) }
     // A study session of this kind instead of a thread in a project.
     var studyKey by rememberSaveable { mutableStateOf(startStudy?.key) }
@@ -200,11 +212,10 @@ private fun NewThreadBody(
         val h = host ?: return
         val a = agent ?: return
         if (!canStart || busy) return
-        busy = true
         Haptics.confirm(view)
         // Started from the app's own scope: once the computer has it the draft goes, even if this
         // sheet was closed meanwhile.
-        model.newThreadLater(
+        asked = model.startThread(
             hostId = h.hostId,
             projectId = if (study != null) "" else project?.id ?: "",
             agent = a.key,
@@ -215,19 +226,16 @@ private fun NewThreadBody(
             effort = now.effort,
             access = access.takeIf { study == null },
             plan = plan && study == null,
-        ) { result ->
-            busy = false
-            result.onSuccess(onStarted).onFailure { Haptics.reject(view) }
-        }
+        )
     }
 
     val hint = study?.placeholder ?: if (LocalDensity.current.fontScale >= LARGE_TEXT) "The task" else "Describe the task"
     ArtBackdrop(ArtSurface.NEW_THREAD, 520.dp)
     Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding().padding(top = BarHeight + 10.dp)) {
-        Spacer(Modifier.weight(1f))
+        // Takes what room the task leaves it, and scrolls where that is too little.
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         ) {
             GlowingMark()
             AnimatedContent(study == null, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(200)) }, label = "question") { building ->
@@ -248,7 +256,6 @@ private fun NewThreadBody(
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
         // The task, and what it starts with.
         Column(
             Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp).fillMaxWidth()
@@ -403,13 +410,13 @@ private fun Modifier.fadingEnd() = graphicsLayer { compositingStrategy = Composi
 
 /** A chip on a neutral wash (the computer's composer pills), a shade darker when on. */
 @Composable
-private fun Chip(description: String, tag: String, selected: Boolean = false, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+private fun Chip(description: String, tag: String, selected: Boolean? = null, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val source = remember { MutableInteractionSource() }
     Row(
         Modifier.heightIn(min = 36.dp).pressable(source).clip(CircleShape)
-            .background(Trek.colors.text.copy(alpha = if (selected) 0.12f else 0.06f))
+            .background(Trek.colors.text.copy(alpha = if (selected == true) 0.12f else 0.06f))
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = description; this.selected = selected }
+            .semantics(mergeDescendants = true) { contentDescription = description; if (selected != null) this.selected = selected }
             .padding(horizontal = 12.dp).testTag(tag),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, content = content,
     )
@@ -425,7 +432,7 @@ private fun ChipIcon(icon: Int, tint: Color) = Symbol(icon, 13f, tint)
 /** A chip that opens a menu of choices. */
 @Composable
 private fun MenuChip(
-    description: String, tag: String, selected: Boolean = false,
+    description: String, tag: String, selected: Boolean? = null,
     label: @Composable RowScope.() -> Unit, items: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
