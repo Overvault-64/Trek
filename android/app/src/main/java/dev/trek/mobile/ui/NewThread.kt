@@ -52,6 +52,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,7 +79,7 @@ import dev.trek.mobile.ui.theme.TrekType
  * thread" defaults until one is picked here) and, in a git project, a worktree or the folder itself.
  */
 @Composable
-fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> Unit, startStudy: StudyKind? = null) {
+fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> Unit, startStudy: StudyKind? = null, startOn: String? = null) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val c = Trek.colors
     val view = LocalView.current
@@ -86,7 +87,7 @@ fun NewThreadScreen(model: AppModel, onBack: () -> Unit, onStarted: (String) -> 
     LaunchedEffect(Unit) { model.notices.collect { snack.showSnackbar(it) } }
 
     val hosts = ui.hosts
-    var hostId by rememberSaveable { mutableStateOf<String?>(null) }
+    var hostId by rememberSaveable { mutableStateOf(startOn) }
     val host = hosts.firstOrNull { it.hostId == hostId }
         ?: hosts.firstOrNull { it.state is ConnectionState.Connected } ?: hosts.firstOrNull()
     val projects = host?.let { ui.projects[it.hostId] }.orEmpty()
@@ -350,7 +351,7 @@ private fun MenuRow(text: String, chosen: Boolean, tag: String? = null, lead: (@
             { Icon(painterResource(R.drawable.lucide_check), null, tint = c.text, modifier = Modifier.size(16.dp)) }
         } else null,
         onClick = onClick,
-        modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
+        modifier = (if (tag != null) Modifier.testTag(tag) else Modifier).semantics { selected = chosen },
     )
 }
 
