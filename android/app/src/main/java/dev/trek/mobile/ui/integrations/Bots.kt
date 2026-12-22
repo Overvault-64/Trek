@@ -141,7 +141,7 @@ internal fun whereItLives(bot: BotRow, platform: BotPlatform?): String =
 private fun androidx.compose.foundation.layout.RowScope.RowWords(name: String, line: String?, words: String, tint: androidx.compose.ui.graphics.Color) {
     val c = Trek.colors
     Spacer(Modifier.width(12.dp))
-    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(name, style = TrekType.body, color = c.text)
         if (!line.isNullOrEmpty()) Text(line, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (words.isNotEmpty()) StateLine(words, tint)
