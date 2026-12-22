@@ -139,7 +139,7 @@ impl<'a> Replay<'a> {
                 .sidebar
                 .read(cx)
                 .at_work(&t, cx)
-                .0
+                .workers
                 .len()
         })
     }

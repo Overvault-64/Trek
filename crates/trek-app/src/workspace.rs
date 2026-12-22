@@ -67,6 +67,8 @@ mod turn_changes;
 pub mod unsent;
 pub mod usage;
 mod verification;
+#[cfg(any(test, feature = "test-support", feature = "shots"))]
+pub mod workers_demo;
 pub mod worktree_apps;
 mod worktrees;
 

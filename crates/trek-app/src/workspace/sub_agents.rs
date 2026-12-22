@@ -1,4 +1,4 @@
-//! A thread's sub-agents at work, as every view shows them: the sidebar's badge and tooltip, the
+//! A thread's sub-agents at work, as every view shows them: the sidebar's badge and card, the
 //! working bar's count and its "Waiting on 2 sub-agents" list, the hub's row, the phone's group
 //! and the transcript's live rows all read [`Workspace::sub_agents_at_work`], so they can't
 //! disagree.
@@ -10,7 +10,7 @@
 //! the background has a task and a row too (`LiveThread::set_background`). So each sub-agent at
 //! work is one entry here and one live row in its thread.
 
-use super::{LiveThread, Workspace};
+use super::{LiveThread, TaskState, Workspace};
 use std::time::{Duration, Instant};
 use trek_core::AgentId;
 use trek_core::orchestrate as orch;
@@ -37,6 +37,8 @@ pub struct AtWork {
     /// The agent lists it in the background: it outlives the turn that started it, and the
     /// agent takes a turn when it reports.
     pub background: bool,
+    /// It waits on the user.
+    pub needs_you: bool,
 }
 
 impl LiveThread {
@@ -59,6 +61,7 @@ impl LiveThread {
                 background: self
                     .background_agents()
                     .any(|b| b.task.call.as_deref() == Some(t.id.as_str())),
+                needs_you: false,
             })
             .collect();
         if let Some(since) = self.turn_started {
@@ -84,6 +87,7 @@ impl LiveThread {
                             started: since,
                             elapsed: since.elapsed(),
                             background: false,
+                            needs_you: false,
                         })
                     }
                     _ => None,
@@ -142,6 +146,7 @@ impl Workspace {
                     started: now.checked_sub(elapsed).unwrap_or(now),
                     elapsed,
                     background: false,
+                    needs_you: self.task_state(&c.id) == TaskState::NeedsYou,
                 }
             })
             .collect();
@@ -192,9 +197,50 @@ impl Workspace {
                     started: now.checked_sub(elapsed).unwrap_or(now),
                     elapsed,
                     background: false,
+                    needs_you: k.state == trek_remote::SubAgentState::NeedsYou,
                 }
             })
             .collect()
+    }
+
+    /// How many of thread `id`'s sub-agents are over since its last message, as (finished,
+    /// failed): Trek's own and its agent's own. One woken again since counts where it is now.
+    pub fn sub_agents_ended(&self, id: &str) -> (usize, usize) {
+        let Some(live) = self.live.get(id) else {
+            return (0, 0);
+        };
+        let own = live
+            .tasks
+            .iter()
+            .filter(|t| t.resumed_by.is_none() && !t.closed_with_turn)
+            .filter_map(|t| t.done);
+        let trek = live
+            .items
+            .iter()
+            .rev()
+            .take_while(|i| !matches!(i, Item::User { .. }))
+            .filter_map(|i| match i {
+                Item::Tool { id, .. } => orch::task_of_row(id),
+                _ => None,
+            })
+            .filter_map(|child| match self.task_state(child) {
+                TaskState::Done => Some(true),
+                TaskState::Failed => Some(false),
+                _ => None,
+            });
+        own.chain(trek).fold((0, 0), |(ok, bad), done| match done {
+            true => (ok + 1, bad),
+            false => (ok, bad + 1),
+        })
+    }
+
+    /// What thread `id` asks the user, in a few words ("Run cargo test?"), while it does.
+    pub fn asks(&self, id: &str) -> Option<String> {
+        let words = super::attention::Why::of_request(self.pending_request(id)?).words();
+        let asks = words.strip_prefix("Waiting: ").unwrap_or(&words);
+        let mut chars = asks.chars();
+        let first = chars.next()?;
+        Some(first.to_uppercase().chain(chars).collect())
     }
 
     /// `waiting_on` for a thread on another machine, from its row and transcript there: with its

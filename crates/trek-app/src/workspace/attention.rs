@@ -64,7 +64,7 @@ impl Why {
         }
     }
 
-    fn of_request(request: &PendingPermission) -> Why {
+    pub(crate) fn of_request(request: &PendingPermission) -> Why {
         Why::asking(&request.title, &request.detail, request.prompt.as_ref())
     }
 
