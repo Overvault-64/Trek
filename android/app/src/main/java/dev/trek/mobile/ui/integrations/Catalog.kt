@@ -29,12 +29,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,6 +64,7 @@ import dev.trek.mobile.ui.form.Pick
 import dev.trek.mobile.ui.form.RowsScope
 import dev.trek.mobile.ui.form.action
 import dev.trek.mobile.ui.form.field
+import dev.trek.mobile.ui.form.hairline
 import dev.trek.mobile.ui.form.label
 import dev.trek.mobile.ui.form.mainButton
 import dev.trek.mobile.ui.form.webLink
@@ -86,17 +91,17 @@ fun CatalogPage(model: AppModel, nav: Nav, hostId: String) {
         if (catalog == null) return@FormPage section { machineAsk(host, "Asking your Mac…", asked.failure) { scope.launch { state.loadCatalog() } } }
         free("chips") {
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().stripLines(Trek.colors.hairline).padding(horizontal = 12.dp).horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                GlassWord("All", { category = null }, on = category == null)
-                catalog.categories.forEach { GlassWord(it.name, { category = it.key }, on = category == it.key) }
+                CategoryChip("All", category == null) { category = null }
+                catalog.categories.forEach { CategoryChip(it.name, category == it.key) { category = it.key } }
             }
         }
         fun RowsScope.entries(list: List<CatalogEntry>) = list.forEach { e ->
             row(
                 "entry-${e.id}", AfterTile, { nav.push(place(if (e.group != null && !e.access.needsClient) Places.CATALOG_GROUP else Places.CATALOG_ENTRY, hostId, e.id)) },
-                tag = "entry-${e.id}", closesAtText = true,
+                tag = "entry-${e.id}",
             ) {
                 val c = Trek.colors
                 IntegrationLogo(model, hostId, e.logo, e.id, e.name)
@@ -119,6 +124,18 @@ fun CatalogPage(model: AppModel, nav: Nav, hostId: String) {
             }
         } else section(key = "found") { if (found.isEmpty()) words("Nothing in the catalog matches.") else entries(found) }
     }
+}
+
+/** Chosen, its word is only heavier. */
+@Composable
+private fun CategoryChip(name: String, on: Boolean, onClick: () -> Unit) =
+    GlassWord(name, onClick, on = on, style = TrekType.inter(15f, if (on) FontWeight.SemiBold else FontWeight.Normal))
+
+/** A line over the strip and one under it, from edge to edge. */
+private fun Modifier.stripLines(line: Color) = drawBehind {
+    val w = 1.dp.toPx()
+    drawLine(line, Offset(0f, w / 2), Offset(size.width, w / 2), w)
+    drawLine(line, Offset(0f, size.height - w / 2), Offset(size.width, size.height - w / 2), w)
 }
 
 /** The catalog's search, under its bar as iOS draws one: a pill with the magnifier, and a clear once there are words. */
