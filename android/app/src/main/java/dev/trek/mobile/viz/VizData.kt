@@ -102,7 +102,7 @@ object VizFormat {
 
     /** A share of a whole: "25.4%". */
     fun share(part: Double, total: Double, decimals: Int = 1): String {
-        val v = part / total * 100
+        val v = if (total > 0) part / total * 100 else 0.0
         return (if (v.isFinite()) fixed(v, decimals) else "0") + "%"
     }
 }
@@ -266,17 +266,23 @@ val Visualization.accessibleDescription: String
 data class VizScale(val lo: Double, val hi: Double, val step: Double) {
     val ticks: List<Double>
         get() {
-            val n = round((hi - lo) / step).toInt()
-            return (0..min(max(n, 0), 64)).map { i ->
+            val n = round((hi - lo) / step)
+            return (0..(if (n > 0) min(n, 64.0).toInt() else 0)).map { i ->
                 val v = lo + i * step
                 if (abs(v) < step * 1e-9) 0.0 else v
             }
         }
 
     /** Where [value] falls on the axis, 0 at [lo] to 1 at [hi]. */
-    fun frac(value: Double): Double = (value - lo) / max(hi - lo, Math.ulp(1.0))
+    fun frac(value: Double): Double = if (hi > lo) (value - lo) / (hi - lo) else 0.0
 
     companion object {
+        /**
+         * Under it a number is drawn as zero: a tick's step, or one over the range, would be too
+         * small or too large to hold.
+         */
+        const val LEAST = 1e-290
+
         /**
          * `a...b` widened to whole steps of about [target] ticks. A flat range still gets an axis:
          * around zero when it is zero, else from zero to it.
@@ -284,8 +290,12 @@ data class VizScale(val lo: Double, val hi: Double, val step: Double) {
         fun nice(a: Double, b: Double, target: Int): VizScale {
             var lo = min(a, b)
             var hi = max(a, b)
-            if (abs(hi - lo) < Math.ulp(1.0)) {
-                if (hi == 0.0) hi = 1.0 else if (hi > 0) lo = 0.0 else hi = 0.0
+            val most = max(abs(lo), abs(hi))
+            if (most < LEAST) {
+                lo = 0.0
+                hi = 1.0
+            } else if (hi - lo <= most * 1e-14) {
+                if (hi > 0) lo = 0.0 else hi = 0.0
             }
             val step = niceRound((hi - lo) / max(target, 1))
             return VizScale(floor(lo / step) * step, kotlin.math.ceil(hi / step) * step, step)
@@ -317,9 +327,9 @@ object VizLayout {
         val out = MutableList(weights.size) { VizRect(0f, 0f, 0f, 0f) }
         val total = weights.filter { it > 0 }.sum()
         if (!(total > 0 && width > 0 && height > 0)) return out
-        val scale = width.toDouble() * height / total
+        val whole = width.toDouble() * height
         val order = weights.indices.filter { weights[it] > 0 }.sortedWith(compareByDescending<Int> { weights[it] }.thenBy { it })
-        fun area(i: Int): Double = weights[i] * scale
+        fun area(i: Int): Double = weights[i] / total * whole
         fun worst(row: List<Int>, side: Double): Double {
             val sum = row.sumOf(::area)
             val lo = row.minOf(::area)

@@ -9,6 +9,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * A finished `trek-viz` block always draws: the cases every reader shares
@@ -115,6 +118,40 @@ class VizBrokenTest {
     }
 
     @Test
+    fun anAxisHasWholeStepsWhateverTheNumbers() {
+        for (values in sizes.filter { v -> v.all { abs(it) <= 1e15 } }) {
+            for (target in listOf(1, 3, 4, 6)) {
+                val scale = VizScale.nice(values.min(), values.max(), target)
+                assertTrue("$values: $scale", scale.step > 0 && scale.hi > scale.lo)
+                assertTrue("$values: ${scale.ticks}", scale.ticks.size in 2..12 && scale.ticks.all { it.isFinite() })
+                assertTrue("$values: ${values.map(scale::frac)}", values.all { scale.frac(it) in -1e-9..1 + 1e-9 })
+            }
+        }
+        // Small ones still stand apart.
+        val small = VizScale.nice(0.0, 2e-200, 3)
+        assertTrue("$small", small.frac(2e-200) > 0.6 && abs(small.frac(1e-200) * 2 - small.frac(2e-200)) < 1e-9)
+    }
+
+    @Test
+    fun numbersOfEverySizeAreRead() {
+        for ((name, block) in sized()) {
+            val viz = VizRead.read(block).viz
+            val table = VizDataTable.of(viz)?.markdown ?: ""
+            assertTrue("$name: $table", "NaN" !in table && "Infinity" !in table)
+            val content = viz.content
+            if (content is VizContent.Treemap) {
+                val tiles = VizLayout.squarify(content.items.map { it.value }, 343f, 230f)
+                val numbers = tiles.flatMap { listOf(it.x, it.y, it.width, it.height) }
+                assertTrue("$name: $tiles", numbers.all { it.isFinite() && it >= 0 })
+                assertEquals(name, 343f * 230f, tiles.sumOf { (it.width * it.height).toDouble() }.toFloat(), 2f)
+            }
+        }
+        // Each type drew as itself for some of the sizes, not only as its text.
+        val drawn = sized().map { (_, block) -> VizRead.read(block).viz.content }.filter { it !is VizContent.Plain }.map { it.kind }.toSet()
+        assertEquals(setOf("bar", "line", "donut", "treemap", "heatmap", "stats", "timeline"), drawn)
+    }
+
+    @Test
     fun blocksMadeToHurtAreReadSoonToo() {
         val deep = "[".repeat(100_000)
         val wide = "[" + "{\"label\":\"a\",\"value\":1},".repeat(40_000) + "]"
@@ -143,5 +180,32 @@ class VizBrokenTest {
         }
         // And the engine still reads after all of them.
         assertNull(VizRead.read("""{"version":1,"title":"T","summary":"S","type":"bar","bars":[{"label":"a","value":1}],}""").viz.content as? VizContent.Plain)
+    }
+
+    companion object {
+        /** Values down to the smallest there is, alone and beside large ones: the iPhone's list. */
+        val sizes: List<List<Double>> = listOf(
+            listOf(1e-300, 2e-300), listOf(5e-324), listOf(1e-323, 2e-323), listOf(0.0, 0.0), listOf(1e-300, 1e15),
+            listOf(1e300, 1e-300), listOf(-5e-324, -2e-323), listOf(-1e-300, 1e-300), listOf(-2e-323, 1e-323),
+            listOf(-1e15, -1e-300), listOf(100.0, 100.00000000000003),
+        )
+
+        /** A block of each type that draws numbers, for each of [sizes]: its name and its text. */
+        fun sized(): List<Pair<String, String>> = sizes.flatMap { values ->
+            val list = values.joinToString(",", "[", "]")
+            fun named(key: String) = values.withIndex().joinToString(",", "[", "]") { (i, v) -> """{"label":"p$i","$key":$v}""" }
+            val names = values.indices.joinToString(",", "[", "]") { "\"x$it\"" }
+            val events = values.joinToString(",", "[", "]") { """{"label":"e","start":${min(it, 0.0)},"end":${max(it, 0.0)}}""" }
+            val bodies = sortedMapOf(
+                "bar" to "\"bars\":${named("value")}",
+                "line" to "\"x_labels\":$names,\"series\":[{\"label\":\"s\",\"values\":$list}]",
+                "donut" to "\"parts\":${named("value")}",
+                "treemap" to "\"items\":${named("weight")}",
+                "heatmap" to "\"x_labels\":$names,\"y_labels\":[\"y\"],\"values\":[$list]",
+                "stats" to "\"tiles\":[{\"label\":\"t\",\"value\":\"1\",\"trend\":$list}]",
+                "timeline" to "\"events\":$events",
+            )
+            bodies.map { (type, body) -> "$type of $values" to """{"version":1,"title":"T","summary":"S","type":"$type",$body}""" }
+        }
     }
 }
