@@ -61,10 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -199,19 +196,30 @@ fun LargeTitle(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun Backdrop(height: Dp, modifier: Modifier = Modifier) {
     Image(
-        painterResource(R.drawable.backdrop), null, contentScale = ContentScale.Crop,
+        painterResource(if (Trek.colors.dark) R.drawable.backdrop_dark else R.drawable.backdrop), null, contentScale = ContentScale.Crop,
         modifier = modifier.fillMaxWidth().height(height).fadingDown(),
     )
 }
 
-/** Rows fade out above the floating tab bar rather than run under it. */
+/** How tall the fade above the bars is, and the solid ground it ends on above their top edge. */
+val BottomFadeHeight = 32.dp
+val BottomFadeLift = 10.dp
+
+/**
+ * Rows fade out above the "New thread" pill and the tab bar, as on the iPhone (`BottomBarsFade`):
+ * a fade eased most of the way to solid by its middle, then solid ground from [BottomFadeLift]
+ * above the bars' top edge ([height] over the gesture bar) down to the screen's foot, so nothing
+ * reads between the pill and the tab bar.
+ */
 @Composable
 fun BoxScope.BottomFade(height: Dp) {
     val c = Trek.colors
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val total = nav + height + BottomFadeLift + BottomFadeHeight
+    val f = BottomFadeHeight / total
     Box(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(nav + height + 32.dp)
-            .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.35f to c.window.copy(alpha = 0.75f), 0.6f to c.window, 1f to c.window)),
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(total)
+            .background(Brush.verticalGradient(0f to c.window.copy(alpha = 0f), 0.55f * f to c.window.copy(alpha = 0.75f), f to c.window, 1f to c.window)),
     )
 }
 

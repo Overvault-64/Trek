@@ -81,7 +81,8 @@ data class ThreadSummary(
     /** It waits on the user: an approval, a question, a plan, a limit, or it failed. */
     val waitsOnYou: Boolean get() = needs != null || runState == RunState.NEEDS_YOU || runState == RunState.FAILED
 
-    private val runningSubAgents: List<SubAgent>
+    /** Sub-agents still at it: working, or waiting on you. */
+    val runningSubAgents: List<SubAgent>
         get() = sub_agents.orEmpty().filter { it.state == "running" || it.state == "needs_you" }
 
     /** Its turn is over but it still waits on what it started (the Mac's "Waiting"). */
