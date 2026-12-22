@@ -625,16 +625,17 @@ struct CopyItem {
 fn resolve_copy_items(mut items: Vec<CopyItem>, cx: &mut App) -> String {
     items.sort_by_key(|item| item.document_order);
     let mut copied = String::new();
-    let mut continues = true;
+    let mut continues = false;
     for item in items {
         let text = item
             .callback
             .map(|callback| callback(cx))
             .unwrap_or(item.fallback);
-        if text.trim().is_empty() {
+        // Blanks a line goes on in are that line's.
+        if text.trim().is_empty() && !continues {
             continue;
         }
-        if !continues {
+        if !continues && !copied.is_empty() {
             copied.push('\n');
         }
         copied.push_str(&text);
@@ -4351,6 +4352,26 @@ mod tests {
             assert_eq!(selection_state.selected_text(cx), "painted first");
             assert!(participant.selection.snapshot(cx).is_some());
         });
+    }
+
+    #[gpui::test]
+    fn a_line_that_goes_on_keeps_its_blanks_when_copied(cx: &mut TestAppContext) {
+        let item = |(order, text, continues): (u64, &str, bool)| CopyItem {
+            document_order: order,
+            continues,
+            callback: None,
+            fallback: text.to_string(),
+        };
+        let runs = [
+            (0, "  ", false),
+            (1, "one", true),
+            (2, "   ", true),
+            (3, "line", false),
+            (4, " ", false),
+            (5, "next", false),
+        ];
+        let items = runs.into_iter().map(item).collect();
+        cx.update(|cx| assert_eq!(resolve_copy_items(items, cx), "one   line\nnext"));
     }
 
     #[gpui::test]
