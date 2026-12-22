@@ -142,6 +142,9 @@ class AppModel(
 
     private val open = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<ThreadUi>>()
 
+    /** The threads' git: status, branches, diffs and what's done with them (the Git sheet). */
+    val git = GitModel(this, scope)
+
     /** The thread a qualified key names, on whichever computer has it. */
     fun row(key: String): HostThread? = _ui.value.threads.firstOrNull { it.key == key } ?: _ui.value.unlisted[key]
 
@@ -984,6 +987,7 @@ class AppModel(
 
     private fun forget(hostId: String) {
         integrations.remove(hostId)
+        git.forget(hostId)
         connections.remove(hostId)?.stop()
         store.remove(hostId)
         _ui.update { s ->

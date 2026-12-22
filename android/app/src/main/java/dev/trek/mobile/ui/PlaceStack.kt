@@ -152,17 +152,18 @@ fun PlaceStack(model: AppModel, places: TabPages, nav: Nav, inFront: Boolean, ro
 
 /**
  * The toast over everything: in from the top, and back up the way it came by itself or flicked.
- * While a finger is on it, it stays. What went wrong is felt as well as shown.
+ * While a finger is on it, it stays. What went wrong is felt as well as shown. [from]: a sheet's
+ * own, drawn over the sheet (a window of its own, which covers the app's).
  */
 @Composable
-fun BoxScope.ShownToasts(model: AppModel) {
+fun BoxScope.ShownToasts(model: AppModel, from: kotlinx.coroutines.flow.Flow<Shown> = model.shown) {
     var toast by remember { mutableStateOf<Shown?>(null) }
     var up by remember { mutableStateOf(false) }
     var held by remember { mutableStateOf(false) }
     var drag by remember { mutableFloatStateOf(0f) }
     val view = LocalView.current
     LaunchedEffect(Unit) {
-        model.shown.collectLatest {
+        from.collectLatest {
             toast = it
             drag = 0f
             up = true

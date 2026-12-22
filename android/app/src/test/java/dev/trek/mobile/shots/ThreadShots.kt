@@ -56,13 +56,15 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class ThreadShots(private val name: String, private val mode: String) {
-    private class Shot(val name: String, val thread: String, val act: (ComposeContentTestRule.() -> Unit)? = null)
+    /** [git]: the thread's git is read before [act], as a sheet's own reading waits for input in a test. */
+    private class Shot(val name: String, val thread: String, val act: (ComposeContentTestRule.() -> Unit)? = null, val git: Boolean = false)
 
     companion object {
         private const val PAIRING = "crates/trek-remote/src/pairing.rs"
 
         private val shots: List<Shot> = buildList {
             fun shot(name: String, thread: String, act: (ComposeContentTestRule.() -> Unit)? = null) = add(Shot(name, thread, act))
+            fun gitShot(name: String, act: ComposeContentTestRule.() -> Unit) = add(Shot(name, "t-tailscale", act, git = true))
 
             // The transcript.
             shot("transcript-working", "t-inbox")
@@ -143,10 +145,10 @@ class ThreadShots(private val name: String, private val mode: String) {
             shot("viz", "t-viz")
 
             // Git and the diff.
-            shot("git-sheet", "t-tailscale") { tap("git") }
-            shot("git-sheet-end", "t-tailscale") { tap("git"); settle(); repeat(4) { onNodeWithTag("git-list").performTouchInput { swipeUp() } } }
-            shot("diff-sheet", "t-tailscale") { scrollTo("view-diff"); tap("view-diff") }
-            shot("diff-file", "t-tailscale") { scrollTo("view-diff"); tap("view-diff"); settle(); tap("file-$PAIRING") }
+            gitShot("git-sheet") { tap("git") }
+            gitShot("git-sheet-end") { tap("git"); settle(); repeat(4) { onNodeWithTag("git-list").performTouchInput { swipeUp() } } }
+            gitShot("diff-sheet") { scrollTo("view-diff"); tap("view-diff") }
+            gitShot("diff-file") { scrollTo("view-diff"); tap("view-diff"); settle(); tap("file-$PAIRING") }
 
             // The live cards, each held in one state on the `t-card` thread.
             DemoCards.states.forEach { shot("card-$it", DemoCards.THREAD) }
@@ -200,6 +202,12 @@ class ThreadShots(private val name: String, private val mode: String) {
         compose.setContent { TrekTheme { TrekRoot(model, startTab = Tab.Threads, start = start) } }
         compose.waitUntil(10_000) { model.ui.value.threads.isNotEmpty() }
         settle(8)
+        if (shot.git) {
+            // A sheet's own effects wait for input to run in a test: its git is read before it opens.
+            val key = "${DemoHost.ID}:${shot.thread}"
+            model.git.load(key)
+            compose.waitUntil(10_000) { model.git.ui.value.run { key in status && key in branches } }
+        }
         shot.act?.let { act ->
             // A control this build doesn't have yet: the thread as it is.
             runCatching { compose.act() }.onFailure { println("thread-$name: ${it.message?.lineSequence()?.firstOrNull()}") }

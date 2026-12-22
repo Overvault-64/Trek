@@ -292,9 +292,12 @@ fun FileChip(path: String, added: Int, removed: Int, modifier: Modifier = Modifi
     }
 }
 
-/** The files a finished turn changed, by folder, with what each gained and lost. */
+/**
+ * The files a finished turn changed, by folder, with what each gained and lost. With [onOpen], a
+ * file's row opens its diff, and "View diff" the list of them (null).
+ */
 @Composable
-fun ChangesCard(files: List<ChangedFile>, project: String? = null) {
+fun ChangesCard(files: List<ChangedFile>, project: String? = null, onOpen: ((String?) -> Unit)? = null) {
     if (files.isEmpty()) return
     val c = Trek.colors
     val shape = RoundedCornerShape(14.dp)
@@ -303,13 +306,23 @@ fun ChangesCard(files: List<ChangedFile>, project: String? = null) {
     Column(
         Modifier.fillMaxWidth().clip(shape).background(c.text.copy(alpha = 0.025f)).border(0.75.dp, c.text.copy(alpha = 0.10f), shape).testTag("changes"),
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 14.dp, end = if (onOpen != null) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "CHANGED FILES (${files.size})", style = TrekType.inter(12f, FontWeight.Medium).copy(letterSpacing = 0.3.sp), color = c.muted,
             )
             if (added + removed > 0) {
                 Text(" · ", style = TrekType.caption, color = c.muted)
                 DiffStat(added, removed, 12f)
+            }
+            if (onOpen != null) {
+                Spacer(Modifier.weight(1f))
+                Row(
+                    Modifier.heightIn(min = 34.dp).clickable(role = Role.Button) { onOpen(null) }.padding(horizontal = 8.dp).testTag("view-diff"),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_doc_text_magnifyingglass), null, tint = c.text.copy(alpha = 0.85f), modifier = Modifier.size(sym(11f)))
+                    Text("View diff", style = TrekType.inter(12f, FontWeight.SemiBold), color = c.text.copy(alpha = 0.85f))
+                }
             }
         }
         HorizontalDivider(thickness = 0.5.dp, color = c.text.copy(alpha = 0.07f))
@@ -338,18 +351,20 @@ fun ChangesCard(files: List<ChangedFile>, project: String? = null) {
                     )
                     if (shut) Text("${list.size}", style = TrekType.footnote, color = c.muted.copy(alpha = 0.7f))
                 }
-                if (!shut) for (f in list) ChangedRow(f, indent = label.isNotEmpty())
+                if (!shut) for (f in list) ChangedRow(f, indent = label.isNotEmpty(), onOpen)
             }
         }
     }
 }
 
 @Composable
-private fun ChangedRow(f: ChangedFile, indent: Boolean) {
+private fun ChangedRow(f: ChangedFile, indent: Boolean, onOpen: ((String?) -> Unit)? = null) {
     val c = Trek.colors
     val gone = f.status == "deleted"
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 34.dp).padding(start = if (indent) 30.dp else 14.dp, end = 14.dp),
+        Modifier.fillMaxWidth().heightIn(min = 34.dp)
+            .then(if (onOpen != null) Modifier.clickable(onClickLabel = "View diff") { onOpen(f.path) }.testTag("changed-${f.path}") else Modifier)
+            .padding(start = if (indent) 30.dp else 14.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(painterResource(R.drawable.ic_doc_text), null, tint = c.muted, modifier = Modifier.size(sym(13f)))

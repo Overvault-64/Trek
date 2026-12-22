@@ -29,6 +29,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
     private var subAgents = DemoSubAgents(data.now)
     private val study = DemoStudy(data)
     private val integrations = DemoIntegrations(System.currentTimeMillis())
+    private val git = DemoGit(data, ::update, ::append)
     private val turns = mutableMapOf<String, MutableList<Job>>()
     private var started = false
     private var made = 0
@@ -79,7 +80,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
 
     override suspend fun request(message: ClientMessage, timeoutMs: Long): ServerMessage {
         // A computer takes a moment: so does this one. A piece of a file takes longer, as over Wi-Fi.
-        delay(if (message is ClientMessage.UploadPart) 370 else 120)
+        delay((if (message is ClientMessage.UploadPart) 370 else 120) + git.extraDelay(message))
         return synchronized(lock) {
             if (!started) throw RequestFailed("$NAME isn't connected.")
             answer(message)
@@ -175,7 +176,7 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
             }
             ack(t.id)
         }
-        else -> integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
+        else -> git.answer(m) ?: integrations.answer(m) ?: throw RequestFailed("The demo doesn't do that. Pair with a computer to try it.", "bad_request")
     }
 
     /** One of an agent's own sub-agents was stopped: its row and its parent's at-work card say so. */
@@ -374,6 +375,6 @@ class DemoHost(private val scope: CoroutineScope, private val listener: TrekConn
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "card_actions", "uploads", "attachment")
+        val FEATURES = listOf("queue_action", "consult", "search", "sub_agents", "sub_agent_view", "bots", "study", "card_actions", "uploads", "attachment", "diff_viewed")
     }
 }

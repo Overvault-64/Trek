@@ -367,7 +367,8 @@ sealed interface ServerMessage {
                     "upload_progress" -> UploadProgress(re, o.str("upload_id").orEmpty(), o.long("received") ?: 0, o.long("total") ?: 0, o.bool("done") ?: false)
                     "attachment" -> AttachmentImage(re, o.str("thread_id").orEmpty(), o.str("item_id").orEmpty(), o.long("index")?.toInt() ?: 0, o.str("data").orEmpty(), o.bool("cut") ?: false)
                     "usage", "search_results", "basecamp", "notes", "note", "sub_agent",
-                    "bots", "bot_check", "connections", "connection_catalog", "icon" -> Reply(type, re, o)
+                    "bots", "bot_check", "connections", "connection_catalog", "icon",
+                    "git_status", "git_diff", "git_branches" -> Reply(type, re, o)
                     else -> Unknown(type, re)
                 }
             }.getOrElse { Unknown(type, re) }
