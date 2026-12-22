@@ -10944,7 +10944,6 @@ impl Workspace {
                 tracing::warn!("trash {}: {e:#}", dir.display());
             }
         }
-        let checkpoints = self.store.checkpoints(id).unwrap_or_default();
         let mut refs: HashSet<(String, PathBuf)> = HashSet::new();
         let mut guards = vec![];
         for t in &threads {
@@ -11001,25 +11000,19 @@ impl Workspace {
                 })
                 .detach();
         }
+        let folder = trek_core::paths::data_dir().join("snapshots");
+        let ids: Vec<String> = threads.iter().map(|t| t.id.clone()).collect();
+        let pictures = self.store.pictures_of(&ids, &folder).unwrap_or_default();
         let result = if thread.source == ThreadSource::Trek {
             self.store.delete_thread(id)
         } else {
-            let items: Vec<String> = checkpoints.into_iter().map(|c| c.item_id).collect();
             // It stays (removed); its sub-agents, Trek's own, don't.
             direct
                 .iter()
                 .try_for_each(|c| self.store.delete_thread(c))
-                .and_then(|_| self.store.delete_checkpoints(id, &items).map(|_| ()))
-                .and_then(|_| self.store.clear_items(id))
-                .and_then(|_| {
-                    self.store
-                        .update_thread(id, |t| {
-                            t.archived_at = Some(now_ms());
-                            t.import_hidden = Some(trek_core::import::REMOVED.into());
-                        })
-                        .map(|_| ())
-                })
+                .and_then(|_| self.store.remove_imported(id))
         };
+        let deleted = result.is_ok();
         if let Err(e) = result {
             cx.emit(WorkspaceEvent::Failure {
                 message: format!("Couldn't delete: {e}"),
@@ -11030,6 +11023,9 @@ impl Workspace {
             &self.route,
             Route::Thread(open) if threads.iter().any(|t| t.id == *open)
         );
+        if thread.source != ThreadSource::Trek {
+            self.index_for_search(cx); // Its search entries go.
+        }
         for t in &threads {
             self.ide_chat.forget(&t.id);
             self.side_chat.forget(&t.id);
@@ -11038,6 +11034,24 @@ impl Workspace {
         self.reload(cx);
         if was_open {
             self.new_thread(cx);
+        }
+        // Pictures pasted or taken for it go to the Trash, once what waits elsewhere is saved, so that
+        // one used there too stays.
+        if deleted && !pictures.is_empty() && self.save_unsent() {
+            let store = self.store.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    let unnamed = store.unnamed(pictures).unwrap_or_else(|e| {
+                        tracing::warn!("look for a deleted thread's pictures elsewhere: {e:#}");
+                        vec![]
+                    });
+                    for picture in unnamed.iter().filter(|p| p.is_file()) {
+                        if let Err(e) = crate::system::trash(picture) {
+                            tracing::warn!("trash {}: {e:#}", picture.display());
+                        }
+                    }
+                })
+                .detach();
         }
     }
 

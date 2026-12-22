@@ -753,6 +753,9 @@ impl Workspace {
             vec![]
         });
         for (id, told) in awaited {
+            if self.thread(&id).is_none() && !self.store.may_forget(&id) {
+                continue;
+            }
             if self.thread(&id).is_none() {
                 let _ = self.store.stop_awaiting(&id);
             } else {

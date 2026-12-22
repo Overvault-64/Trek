@@ -75,6 +75,12 @@ impl Workspace {
                     .left_out(Lost::Comments, whose, "they aren't what Trek saves");
                 continue;
             };
+            if !key.starts_with("dir:")
+                && self.thread(&key).is_none()
+                && !self.store.may_forget(&key)
+            {
+                continue;
+            }
             if !key.starts_with("dir:") && self.thread(&key).is_none() {
                 let _ = self.store.set_review_notes(&key, None);
                 continue;

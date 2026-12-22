@@ -12,7 +12,8 @@
 //! - Background work runs in transactions of about `CHUNK_BYTES` of text, so it never holds the
 //!   store for long.
 
-use super::{Item, Store};
+use super::deleted::DELETED;
+use super::{Item, Store, whole};
 use crate::types::ThreadSource;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -458,26 +459,27 @@ impl Store {
         Ok(titles || items)
     }
 
-    /// Clear out rows and index entries nobody can reach: transcripts of threads that are gone
-    /// (older Trek builds left side chats' behind), threads deleted without their delete trigger
+    /// Clear out rows and index entries nobody can reach: transcripts of threads that were deleted
+    /// (saved late, say), imported ones among them, threads deleted without their delete trigger
     /// firing (an older Trek's INSERT OR REPLACE taking another thread's agent session), and
     /// imported history of threads since continued here (their stored rows are what's searched).
+    /// A message whose thread only can't be found stays: the thread's row may be damaged.
     pub fn prune_search(&self) -> Result<()> {
         self.with(|c| {
-            c.execute_batch(
-                "DELETE FROM items WHERE thread_id NOT IN (SELECT id FROM threads);
+            c.execute_batch(&format!(
+                "DELETE FROM items WHERE thread_id IN {DELETED} AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = items.thread_id);
                  DELETE FROM title_search WHERE rowid IN (SELECT pk FROM title_docs WHERE thread_id NOT IN (SELECT id FROM threads));
                  DELETE FROM title_docs WHERE thread_id NOT IN (SELECT id FROM threads);
-                 DELETE FROM import_indexed WHERE thread_id NOT IN (SELECT id FROM threads);",
-            )
+                 DELETE FROM import_indexed WHERE thread_id NOT IN (SELECT id FROM threads);"
+            ))
         })?;
         let stale: Vec<String> = self.with(|c| {
             let mut st = c.prepare(
                 "SELECT thread_id FROM (SELECT DISTINCT thread_id FROM import_docs) d
-                 WHERE d.thread_id NOT IN (SELECT id FROM threads) OR EXISTS (SELECT 1 FROM items WHERE items.thread_id = d.thread_id)",
+                 WHERE d.thread_id NOT IN (SELECT id FROM threads WHERE import_hidden IS NOT 'removed') OR EXISTS (SELECT 1 FROM items WHERE items.thread_id = d.thread_id)",
             )?;
             let rows = st.query_map([], |r| r.get(0))?;
-            rows.collect()
+            whole(rows, "a thread's id")
         })?;
         let _one = super::lock(&self.indexer);
         for thread_id in stale {
@@ -1221,18 +1223,21 @@ mod tests {
         s.save_thread(&b).unwrap();
         assert_eq!(count(&s, "SELECT COUNT(*) FROM items"), 0);
 
-        // Rows older builds left behind go at the next prune.
-        s.with(|c| {
-            c.execute(
-                "INSERT INTO items (thread_id, seq, data, created_at) VALUES ('gone', 0, ?1, 1)",
-                [serde_json::to_string(&user("stray words")).unwrap()],
-            )
-        })
-        .unwrap();
-        assert_eq!(count(&s, "SELECT COUNT(*) FROM item_search"), 1);
+        // What's saved for one after it was deleted, or after another took its session, goes at
+        // the next prune. What says nothing of its thread stays.
+        for (n, id) in [t.id.as_str(), &side.id, &a.id, "nowhere"]
+            .iter()
+            .enumerate()
+        {
+            let row = format!("late-{n}");
+            s.append_items(id, [(row.as_str(), &user("stray words"))])
+                .unwrap();
+        }
+        assert_eq!(count(&s, "SELECT COUNT(*) FROM item_search"), 4);
         s.prune_search().unwrap();
-        assert_eq!(count(&s, "SELECT COUNT(*) FROM items"), 0);
-        assert_eq!(count(&s, "SELECT COUNT(*) FROM item_search"), 0);
+        assert_eq!(count(&s, "SELECT COUNT(*) FROM items"), 1);
+        assert_eq!(count(&s, "SELECT COUNT(*) FROM item_search"), 1);
+        assert_eq!(s.items("nowhere").unwrap().len(), 1);
     }
 
     #[test]

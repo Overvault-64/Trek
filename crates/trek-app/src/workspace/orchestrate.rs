@@ -1878,6 +1878,9 @@ impl Workspace {
             {
                 parent = above;
             }
+            if self.thread(&parent).is_none() && !self.store.may_forget(&parent) {
+                continue;
+            }
             let alive = self
                 .thread(&parent)
                 .is_some_and(|t| t.archived_at.is_none() && t.parent_id.is_none());

@@ -1259,3 +1259,122 @@ fn threads_that_go_on_at_launch_arent_told_as_cut_off() {
         );
     });
 }
+
+/// A row that can't be read costs that thread or message alone: the rest is there, what was kept
+/// for it stays in the database, and the user hears of it once, not at every launch.
+#[test]
+fn a_damaged_thread_and_message_leave_the_rest_and_are_told_of_once() {
+    run(async |cx| {
+        let run_ = Run::new("damaged-rows");
+        let store = run_.store();
+        let left = |items| left_by_last_run(&store, &run_.project, RunState::Idle, None, items);
+        let hurt = left(vec![user("lost for now")]);
+        let whole = left(vec![user("first"), user("second"), user("third")]);
+        store.set_review_notes(&hurt, Some("{}")).unwrap();
+        store.note_interrupted(&hurt, false, None, 1).unwrap();
+        store.await_thread(&hurt).unwrap();
+        let second = store.items_with_ids(&whole).unwrap()[1].0.clone();
+        drop(store);
+        let disk = rusqlite::Connection::open(&run_.db).unwrap();
+        disk.execute("UPDATE threads SET effort = x'ff00' WHERE id = ?1", [&hurt])
+            .unwrap();
+        disk.execute_batch("DROP TRIGGER items_search_update")
+            .unwrap();
+        let cut = r#"{"kind":"user","te"#;
+        disk.execute("UPDATE items SET data = ?1 WHERE id = ?2", [cut, &second])
+            .unwrap();
+
+        for launch in 1..=2 {
+            let trek = run_.launch(cx, |_| {});
+            let said = common::toasts(&trek, cx);
+            assert!(trek.read(cx, |ws, _| ws.thread(&hurt).is_none()
+                && ws.thread(&whole).is_some()));
+            trek.update(cx, |ws, cx| ws.navigate(Route::Thread(whole.clone()), cx));
+            trek.wait(cx, "the thread", |ws| {
+                ws.live.get(&whole).is_some_and(|l| l.loaded)
+            })
+            .await;
+            cx.run_until_parked();
+            let users = |i: &Item| matches!(i, Item::User { .. });
+            assert_eq!(
+                trek.items(cx, &whole).iter().filter(|i| users(i)).count(),
+                2
+            );
+            let said: Vec<String> = said.borrow().iter().map(|t| t.0.clone()).collect();
+            // The thread's was said as the window opened, before this listened.
+            let told = format!("unread:thread:{hurt}");
+            assert!(trek.read(cx, |ws, _| ws.store.done_once(&told).unwrap()));
+            let once =
+                "Trek couldn't read 1 saved message, so it isn't shown. It stays saved as it is.";
+            match launch {
+                1 => assert_eq!(said, [once]),
+                _ => assert!(said.is_empty(), "{said:?}"),
+            }
+            trek.window(cx, |window, _| window.remove_window());
+        }
+        for table in [
+            "threads",
+            "review_notes",
+            "interrupted_turns",
+            "awaited_threads",
+            "items",
+        ] {
+            let key = if table == "threads" {
+                "id"
+            } else {
+                "thread_id"
+            };
+            let sql = format!("SELECT COUNT(*) FROM {table} WHERE {key} = ?1");
+            let n: i64 = disk.query_row(&sql, [&hurt], |r| r.get(0)).unwrap();
+            assert_eq!(n, 1, "{table}");
+        }
+        let kept: String = disk
+            .query_row("SELECT data FROM items WHERE id = ?1", [&second], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, cut);
+    });
+}
+
+/// The pictures Trek saved for a thread go with it, unless another thread shows them too. One the
+/// user attached from a folder of their own is never touched.
+#[test]
+fn a_deleted_threads_pictures_go_with_it() {
+    run(async |cx| {
+        let run_ = Run::new("deleted-pictures");
+        let folder = trek_core::paths::data_dir().join("snapshots");
+        std::fs::create_dir_all(&folder).unwrap();
+        let picture = |dir: &std::path::Path, name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "x").unwrap();
+            path
+        };
+        let only = picture(&folder, "only here \u{e9}.png");
+        let shared = picture(&folder, "in both.png");
+        let own = picture(&run_.project, "own.png");
+        let store = run_.store();
+        let with = |pictures: &[&std::path::PathBuf]| {
+            let images = pictures.iter().map(|p| p.display().to_string()).collect();
+            let sent = Item::User {
+                text: "look".into(),
+                images,
+                at: Some(1),
+                resume: None,
+                aside: false,
+            };
+            left_by_last_run(&store, &run_.project, RunState::Idle, None, vec![sent])
+        };
+        let gone = with(&[&only, &shared, &own]);
+        let stays = with(&[&shared]);
+        drop(store);
+        let trek = run_.launch(cx, |_| {});
+        trek.update(cx, |ws, cx| ws.delete_thread(&gone, cx));
+        cx.run_until_parked();
+        assert!(!only.exists());
+        assert!(shared.exists() && own.exists());
+        trek.update(cx, |ws, cx| ws.delete_thread(&stays, cx));
+        cx.run_until_parked();
+        assert!(!shared.exists() && own.exists());
+    });
+}

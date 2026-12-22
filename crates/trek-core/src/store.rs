@@ -5,6 +5,7 @@
 //! changed or gone (`save_transcript`), so long threads stay cheap to save mid-turn.
 
 mod adopted;
+mod deleted;
 mod levels;
 mod pr_checks;
 mod restart;
@@ -14,6 +15,7 @@ mod unread;
 mod usage;
 
 pub use adopted::AdoptedWorktree;
+use deleted::DELETED;
 pub use restart::Unsent;
 pub use search::{INDEX_MAX_BYTES, ImportedToIndex, SearchHit, fts_query};
 pub use sub_logs::{StoredSubLog, SubLogChange};
@@ -1250,7 +1252,7 @@ impl Store {
             c.execute(&format!("DELETE FROM {table} WHERE thread_id = ?1"), [gone])?;
         }
         c.execute("DELETE FROM threads WHERE id = ?1", [gone])?;
-        Ok(())
+        deleted::note(c, gone)
     }
 
     pub fn update_thread(&self, id: &str, f: impl FnOnce(&mut Thread)) -> Result<Option<Thread>> {
@@ -1701,23 +1703,8 @@ impl Store {
                  SELECT native_id, id FROM threads WHERE id = ?1 AND source = 'trek' AND native_id IS NOT NULL",
                 [gone],
             )?;
-            tx.execute("DELETE FROM items WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM checkpoints WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM tool_lines WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM told_notes WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM reviews WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM review_notes WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM pr_checks WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM token_usage WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM turn_stops WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM waits WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM sub_logs WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM sub_log_items WHERE thread_id = ?1", [gone])?;
-            tx.execute(
-                "DELETE FROM wakes WHERE child_id = ?1 OR parent_id = ?1",
-                [gone],
-            )?;
-            tx.execute("DELETE FROM awaited_threads WHERE thread_id = ?1", [gone])?;
+            deleted::clear(&tx, gone)?;
+            deleted::note(&tx, gone)?;
             tx.execute("DELETE FROM threads WHERE id = ?1", [gone])?;
         }
         tx.commit()?;
@@ -1732,19 +1719,20 @@ impl Store {
     }
 
     /// Side chats left without their thread: ones started from a draft (`side_of = "draft"`) in
-    /// an earlier run, which nothing can reopen, and any whose thread is gone; and sub-agents
-    /// whose parent is gone (nothing shows them any more). Removed like
+    /// an earlier run, which nothing can reopen, and any whose thread was deleted; and sub-agents
+    /// whose parent was (nothing shows them any more). Removed like
     /// `delete_thread` removes them; returns them, for their file checkpoints. For launch, before
-    /// any side chat opens.
+    /// any side chat opens. Not one whose thread only can't be found, as when its row is damaged,
+    /// nor one with something in it that can't be read.
     pub fn drop_orphan_side_chats(&self) -> Result<Vec<(Thread, Vec<Checkpoint>)>> {
         let orphans: Vec<Thread> = self.with(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {} FROM threads WHERE (side_of IS NOT NULL AND side_of NOT IN (SELECT id FROM threads))
-                   OR (parent_id IS NOT NULL AND parent_id NOT IN (SELECT id FROM threads))",
+                "SELECT {} FROM threads WHERE side_of = 'draft'
+                   OR (side_of IN {DELETED} AND NOT EXISTS (SELECT 1 FROM threads o WHERE o.id = threads.side_of))
+                   OR (parent_id IN {DELETED} AND NOT EXISTS (SELECT 1 FROM threads o WHERE o.id = threads.parent_id))",
                 Self::THREAD_COLS
             ))?;
-            let rows = st.query_map([], Self::row_to_thread)?;
-            rows.collect()
+            self.readable(st.query([])?, Lost::Thread, Self::row_to_thread)
         })?;
         let mut out = Vec::with_capacity(orphans.len());
         let mut seen = HashSet::new();
@@ -1753,10 +1741,12 @@ impl Store {
             // too, or their refs in the user's repos would outlive every row that names them.
             let root = t.id.clone();
             let family = self.with(|c| family_ids(c, &root))?;
+            let others: Result<Vec<_>> = (family.iter().filter(|id| **id != root))
+                .map(|id| self.thread(id))
+                .collect();
+            let Ok(others) = others else { continue };
             let mut members = vec![t];
-            for id in family.into_iter().filter(|id| *id != root) {
-                members.extend(self.thread(&id)?);
-            }
+            members.extend(others.into_iter().flatten());
             let mut batch = Vec::with_capacity(members.len());
             for m in members {
                 if seen.insert(m.id.clone()) {
@@ -2165,15 +2155,15 @@ impl Store {
     }
 
     /// Checkpoints of threads archived or settled before `before` (pinned ones aside), and of
-    /// threads that are gone, by thread.
+    /// threads that were deleted, by thread.
     pub fn stale_checkpoints(&self, before: i64) -> Result<Vec<(String, Vec<Checkpoint>)>> {
         let threads: Vec<String> = self.with(|c| {
-            let mut st = c.prepare(
+            let mut st = c.prepare(&format!(
                 "SELECT DISTINCT k.thread_id FROM checkpoints k LEFT JOIN threads t ON t.id = k.thread_id
-                 WHERE t.id IS NULL OR t.archived_at < ?1 OR (t.settled_at < ?1 AND t.pinned_at IS NULL AND t.archived_at IS NULL)",
-            )?;
+                 WHERE (t.id IS NULL AND k.thread_id IN {DELETED}) OR t.archived_at < ?1 OR (t.settled_at < ?1 AND t.pinned_at IS NULL AND t.archived_at IS NULL)"
+            ))?;
             let rows = st.query_map([before], |r| r.get(0))?;
-            rows.collect()
+            whole(rows, "a checkpoint")
         })?;
         threads
             .into_iter()
@@ -2612,12 +2602,18 @@ mod tests {
             "only the family goes"
         );
 
-        // A sub-agent whose parent left some other way is dropped at launch.
+        // A sub-agent saved after its parent was deleted is dropped at launch. One whose parent
+        // only can't be found stays.
         let mut stray = s
             .create_thread(None, AgentId::Codex, None, Effort::Low, HandHolding::Auto)
             .unwrap();
-        stray.parent_id = Some("gone".into());
+        stray.parent_id = Some(parent.id.clone());
         s.save_thread(&stray).unwrap();
+        let mut lost = s
+            .create_thread(None, AgentId::Codex, None, Effort::Low, HandHolding::Auto)
+            .unwrap();
+        lost.parent_id = Some("nowhere".into());
+        s.save_thread(&lost).unwrap();
         let dropped: Vec<String> = s
             .drop_orphan_side_chats()
             .unwrap()
@@ -2625,6 +2621,7 @@ mod tests {
             .map(|(t, _)| t.id)
             .collect();
         assert_eq!(dropped, [stray.id]);
+        assert!(s.thread(&lost.id).unwrap().is_some());
     }
 
     #[test]
