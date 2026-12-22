@@ -1,0 +1,99 @@
+package dev.trek.mobile
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import dev.trek.mobile.ui.KeptColumn
+import dev.trek.mobile.ui.PlacedRow
+import dev.trek.mobile.ui.findPlace
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** A list that's being read keeps its rows where they are. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class KeepPlaceTest {
+    @get:Rule val compose = createComposeRule()
+
+    private var rows by mutableStateOf((1..60).map { "r$it" })
+    private var shown by mutableStateOf(true)
+    private lateinit var list: LazyListState
+
+    private fun start() = compose.setContent {
+        val states = rememberSaveableStateHolder()
+        if (shown) states.SaveableStateProvider("list") {
+            list = rememberLazyListState()
+            KeptColumn(state = list) { items(rows, key = { it }) { Box(Modifier.fillMaxWidth().height(50.dp)) } }
+        }
+    }
+
+    private fun scroll(to: Int, by: Int = 10) {
+        compose.runOnIdle { runBlocking { list.scrollToItem(to, by) } }
+        compose.waitForIdle()
+    }
+
+    private fun places() = compose.runOnIdle { list.layoutInfo.visibleItemsInfo.associate { it.key.toString() to it.offset } }
+
+    @Test fun theTopRowMovingAwayDoesNotTakeTheReaderAlong() {
+        start()
+        scroll(20)
+        val before = places()
+        // The row at the top of the view now comes first in the list.
+        compose.runOnIdle { rows = listOf("r21") + (rows - "r21") }
+        val after = places()
+        assertEquals(before.getValue("r22"), after.getValue("r22"))
+        assertEquals(before.getValue("r24"), after.getValue("r24"))
+    }
+
+    @Test fun rowsArrivingAboveLeaveTheRestInPlace() {
+        start()
+        scroll(20)
+        val before = places()
+        compose.runOnIdle { rows = (1..7).map { "new$it" } + rows }
+        assertEquals(before, places())
+    }
+
+    @Test fun backFromAnotherScreenItIsWhereItWasThoughRowsCameMeanwhile() {
+        start()
+        scroll(30)
+        val before = places()
+        compose.runOnIdle { shown = false }
+        compose.waitForIdle()
+        compose.runOnIdle { rows = (1..5).map { "new$it" } + (rows - "r31") }
+        compose.runOnIdle { shown = true }
+        compose.waitForIdle()
+        assertEquals(before.getValue("r33"), places().getValue("r33"))
+    }
+
+    @Test fun atTheTopItStaysAtTheTop() {
+        start()
+        compose.waitForIdle()
+        compose.runOnIdle { rows = listOf("new") + rows }
+        assertTrue(places().containsKey("r1"))
+    }
+
+    @Test fun findsARowWhoseNeighbourStayed() {
+        val inView = listOf(PlacedRow("a", -10), PlacedRow("b", 40), PlacedRow("c", 90))
+        assertEquals(3 to 40, findPlace(inView, listOf("a", "x", "y", "b", "c")))
+        assertEquals(1 to 90, findPlace(inView, listOf("x", "c")))
+        assertNull(findPlace(inView, listOf("x")))
+        assertNull(findPlace(emptyList(), listOf("a")))
+    }
+}
