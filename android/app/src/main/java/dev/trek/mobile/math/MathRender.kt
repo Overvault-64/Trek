@@ -11,7 +11,7 @@ import kotlin.math.max
 import kotlin.math.round
 
 /**
- * The KaTeX faces (res/font, made by script/math-fonts.py; SIL Open Font License), and their
+ * The KaTeX faces (res/font, copied by tools/math-assets.py; SIL Open Font License), and their
  * widths for [MathLayout].
  */
 class MathFonts private constructor(private val context: Context) {
@@ -155,7 +155,8 @@ object MathRender {
         val nodes = MathParse.parse(tex)
         if (nodes.isEmpty() || MathParse.hasUnknown(nodes)) return null
         val box = MathLayout.typeset(nodes, display, measure)
-        if (!(box.w > 0 && box.h + box.d > 0 && box.w * em < 8000)) return null
+        // Past what a view can be measured at, a formula shows its source.
+        if (!(box.w > 0 && box.h + box.d > 0 && box.w * em < 8000 && (box.h + box.d) * em < 30_000)) return null
         // Less room in a line of text, where it would read as space.
         val padX = ceil(em * if (display) 0.1f else 0.03f)
         val padY = ceil(em * if (display) 0.15f else 0.04f)

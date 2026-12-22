@@ -36,6 +36,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -150,6 +151,9 @@ fun rememberMathInline(markdown: String, style: TextStyle, inline: (String) -> A
     }
     if (regions.isEmpty()) return MathInline(read, emptyMap(), 0f)
 
+    val plain = Trek.colors.text
+    // A placeholder's size converts back to pixels in a straight line, whatever the font scale.
+    fun asSp(px: Float) = (px / (density.density * density.fontScale)).sp
     val formulas = HashMap<String, InlineTextContent>()
     var tallest = 0f
     val text = buildAnnotatedString {
@@ -169,7 +173,7 @@ fun rememberMathInline(markdown: String, style: TextStyle, inline: (String) -> A
                 } else {
                     val drawn = MathRender.typeset(region.tex(b), false, em, fonts::width)
                     if (drawn == null) {
-                        sourceChip(source, style.fontSize, textColor)
+                        sourceChip(source, style.fontSize, plain)
                     } else {
                         val id = "math$n"
                         appendInlineContent(id, source)
@@ -179,8 +183,8 @@ fun rememberMathInline(markdown: String, style: TextStyle, inline: (String) -> A
                         val top = height / 2 + middle - drawn.baseline
                         formulas[id] = InlineTextContent(
                             Placeholder(
-                                width = with(density) { drawn.width.toSp() },
-                                height = with(density) { height.toSp() },
+                                width = asSp(drawn.width),
+                                height = asSp(height),
                                 placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
                             ),
                         ) {
@@ -232,10 +236,25 @@ private fun AnnotatedString.Builder.sourceChip(source: String, size: TextUnit, c
  */
 @Composable
 fun MathText(markdown: String, style: TextStyle, modifier: Modifier = Modifier, inline: (String) -> AnnotatedString) {
+    // Most text has no maths: nothing to find or measure.
+    if ('$' !in markdown && "\\(" !in markdown && "\\[" !in markdown) {
+        CodeChipText(inline(markdown), style = style, modifier = modifier)
+        return
+    }
     val maths = rememberMathInline(markdown, style, inline)
     val density = LocalDensity.current
     val line = if (style.lineHeight.isSp) with(density) { style.lineHeight.toPx() } else 0f
     // A formula taller than the line needs the line to grow around it.
-    val fitted = if (maths.tallest > line) style.copy(lineHeight = TextUnit.Unspecified) else style
+    val fitted = if (maths.tallest > line) {
+        style.copy(
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.None,
+                mode = LineHeightStyle.Mode.Minimum,
+            ),
+        )
+    } else {
+        style
+    }
     CodeChipText(maths.text, style = fitted, modifier = modifier, inlineContent = maths.formulas)
 }

@@ -10,10 +10,10 @@ The app in this folder is part of Trek and under the same licence (../LICENSE). 
   SIL Open Font License 1.1: app/src/main/res/font. The licence texts are OFL-Inter.txt and
   OFL-JetBrainsMono.txt.
 * KaTeX's fonts (Khan Academy and other contributors), SIL Open Font License 1.1, for maths:
-  app/src/main/res/font/katex_*.ttf, and modified versions renamed TrekMath (trekmath_*.ttf), made
-  by ../script/math-fonts.py. The licence text is OFL-KaTeX.txt. The glyph metrics and symbol table
-  in app/src/main/java/dev/trek/mobile/math/MathTables.kt come from KaTeX (MIT), written by
-  ../script/math-tables.py.
+  app/src/main/res/font/katex_*.ttf, and modified versions renamed TrekMath (trekmath_*.ttf), as
+  ../script/math-fonts.py makes them. The licence text is OFL-KaTeX.txt. The glyph metrics and
+  symbol table in app/src/main/java/dev/trek/mobile/math/MathTables.kt come from KaTeX (MIT). Both
+  are copied from the iPhone app's by tools/math-assets.py.
 * Agent and provider logos, app/src/main/res/drawable*-nodpi/logo_*: trademarks of their
   respective owners, included only to identify which agent or provider a thread uses, as
   ../NOTICE says of the same logos elsewhere in the repository.

@@ -162,6 +162,8 @@ internal class DemoData(val now: Long) {
                 context = ContextUse(104_000, 200_000, 52),
                 cost = Cost("≈ $3.10 at API prices", "plan", "Claude Max", "Included in your Claude Max plan"),
             ),
+            t("t-math", "Bayes’ rule, with numbers", "p-trek", "claude-code", "claude-opus-5-5", "idle", section = "inbox",
+                branch = "main", ago = 1),
             t("t-markdown", "Keep the session cache across restarts", "p-trek", "claude-code", "claude-opus-5-5", "idle",
                 section = "inbox", branch = "perf/session-cache", worktree = true, ago = 6, add = 92, del = 14).copy(
                 context = ContextUse(132_000, 200_000, 66), cost = plan,
@@ -341,6 +343,11 @@ internal class DemoData(val now: Long) {
         add(id, tool("command", "Run", "cargo test -p session", out = "test result: ok. 18 passed; 0 failed"))
         add(id, assistant(MARKDOWN_ANSWER))
         add(id, turnEnd(318, now - 6 * m))
+
+        id = "t-math"
+        add(id, user(MATH_ASK, now - 4 * m))
+        add(id, assistant(MATH_ANSWER))
+        add(id, turnEnd(52))
 
         id = "t-wrap"
         add(id, user("Merge onboarding, then tell me where the release stands.", now - 9 * m))
