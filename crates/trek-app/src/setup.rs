@@ -711,7 +711,8 @@ fn choices_card(ws: &Entity<Workspace>, cx: &App) -> AnyElement {
     let muted = theme.muted_foreground;
     let free_ready = w.ready_agents_found().contains(&free_agent());
     let others_open = w.connect_others;
-    let rows = choices(&w.agents, free_ready, &w.settings.disabled_agents)
+    let agents = w.agents_to_start_with();
+    let rows = choices(&agents, free_ready, &w.settings.disabled_agents)
         .into_iter()
         .map(|c| {
             let lead = if c.agent == free_agent() {

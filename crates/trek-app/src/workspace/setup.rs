@@ -8,7 +8,7 @@ use crate::setup::{Connect, Feature, Stage};
 use gpui_kit::Context;
 use std::time::Duration;
 use trek_core::AgentId;
-use trek_core::detect::Availability;
+use trek_core::detect::{Availability, DetectedAgent};
 
 /// How long an install or a sign-in may take before Trek stops waiting for it.
 const CONNECT_LIMIT: Duration = Duration::from_secs(15 * 60);
@@ -186,6 +186,17 @@ impl Workspace {
             return true;
         }
         self.ready_agents_found().is_empty()
+    }
+
+    /// What's found here, for the new-thread screen's ways to start.
+    pub fn agents_to_start_with(&self) -> Vec<DetectedAgent> {
+        // The capture build's `setup-demo` is a computer with nobody signed in, whatever is here.
+        #[cfg(feature = "shots")]
+        if self.no_agent_demo {
+            let signed_out = |a: &&DetectedAgent| a.availability != Availability::Ready;
+            return self.agents.iter().filter(signed_out).cloned().collect();
+        }
+        self.agents.clone()
     }
 
     /// An install or sign-in from the new-thread screen is under way.

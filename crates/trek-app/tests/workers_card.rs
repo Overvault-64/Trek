@@ -6,7 +6,7 @@ mod common;
 
 use common::{Trek, open, run};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ElementId, TestAppContext, px};
+use gpui_kit::{Bounds, ElementId, Pixels, TestAppContext, px};
 use std::time::Duration;
 use trek_app::workspace::Route;
 
@@ -163,14 +163,11 @@ fn it_stays_in_the_window_beside_a_row_near_the_bottom() {
         let trek = open(cx);
         // The lowest of a list of rows, whichever order the sidebar puts them in.
         let ids: Vec<String> = (0..12).map(|_| thread_with(&trek, cx, "busy")).collect();
-        let mut lowest = None;
+        let mut lowest: Option<(String, Bounds<Pixels>)> = None;
         for id in &ids {
             let row = row(&trek, cx, id);
             let at = trek.bounds(cx, row.clone()).expect("the row");
-            if lowest
-                .as_ref()
-                .is_none_or(|(_, low): &(String, _)| at.top() > low.top())
-            {
+            if lowest.as_ref().is_none_or(|(_, low)| at.top() > low.top()) {
                 lowest = Some((row, at));
             }
         }
