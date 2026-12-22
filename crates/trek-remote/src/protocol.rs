@@ -2032,6 +2032,10 @@ pub enum ItemBody {
         /// thread's own row is fresher, when the phone has it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<LinkedThreadState>,
+        /// `state` is `finished` only for want of a better word: a quit or a crash cut the thread
+        /// off, and nobody has picked it up.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        interrupted: bool,
         /// It's still in Trek (not archived or deleted): the row opens it.
         #[serde(default = "yes")]
         open: bool,

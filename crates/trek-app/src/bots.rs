@@ -5472,6 +5472,15 @@ fn result_card(
             "Paused at a usage limit".into(),
             false,
         ),
+        ThreadState::Interrupted => (
+            Icon::new(crate::assets::Lucide::Pause)
+                .size(px(13.))
+                .text_color(theme.muted_foreground)
+                .into_any_element(),
+            title.to_string(),
+            "Interrupted when Trek closed".into(),
+            false,
+        ),
         _ => return None,
     };
     let open = thread.to_string();

@@ -516,7 +516,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
                     "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": EFFORT },
                     "mode": { "type": "string", "enum": ["advise", "implement"], "description": "advise: read-only review or research (default). implement: may change files." },
                     "wait": { "type": "boolean", "description": "Wait for the result (true) or return at once and be woken with it (false, the default)." },
-                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait before returning \"running\" (default 600; some agents' tool calls can't wait that long, and get \"running\" sooner). The sub-agent keeps going either way." }
+                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait before returning \"running\" (default 600; some agents' tool calls can't wait that long, and get \"running\" sooner). The sub-agent keeps going." }
                 },
                 "required": ["title", "prompt"]
             }),
@@ -533,8 +533,8 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "The sub-agent's id, as delegate_task returned it." },
-                    "wait": { "type": "boolean", "description": "Wait for it to finish (true) or answer at once (false, the default)." },
-                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait before returning \"running\" (default 600). The sub-agent keeps going either way." }
+                    "wait": { "type": "boolean", "description": "Wait for it to finish. Default false: answer at once." },
+                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait before returning \"running\" (default 600). The sub-agent keeps going." }
                 },
                 "required": ["id"]
             }),
@@ -580,11 +580,11 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "list_threads",
-            "The threads you started (start_thread) or handed off to (handoff), and your running sub-agents (`sub_agent`: follow those with task_status). Working ones first, then waiting on the user, paused, failed in the last day and the latest finished; `counts` has all your threads, by status; `machines`, the computers paired with Trek.",
+            "The threads you started (start_thread) or handed off to (handoff), and your running sub-agents (`sub_agent`: follow those with task_status). Working ones first, then waiting on the user, paused, interrupted or failed in the last day and the latest finished; `counts` has all, by status; `machines`, the computers paired with Trek.",
             json!({
                 "type": "object",
                 "properties": {
-                    "status": { "type": "string", "enum": ["live", "working", "waiting", "paused", "failed", "finished", "all"], "description": "Only these. live, the default, is as above." },
+                    "status": { "type": "string", "enum": ["live", "working", "waiting", "paused", "interrupted", "failed", "finished", "all"], "description": "Only these. live, the default, is as above." },
                     "find": { "type": "string", "description": "Any, however old, with these words in the title or branch." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "At most this many (default 30). Set, it fills up with finished ones." },
                     "projects": { "type": "boolean", "description": "Also the projects Trek knows, on each computer, for start_thread." }
@@ -593,7 +593,7 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "thread_status",
-            "How a thread you started is doing: working, waiting_for_approval (on the user), paused (at a usage limit), finished or failed; and a preview of its last answer.",
+            "How a thread you started is doing: working, waiting_for_approval (on the user), paused (at a usage limit), interrupted (cut off when Trek closed), finished or failed; and a preview of its last answer.",
             json!({ "type": "object", "properties": { "id": { "type": "string", "description": "The thread's id, as start_thread or handoff returned it." } }, "required": ["id"] }),
         ),
         (
@@ -603,8 +603,8 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "The thread's id, as start_thread or handoff returned it." },
-                    "wait": { "type": "boolean", "description": "Wait for it to finish (true) or answer at once (false, the default)." },
-                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait (default 600). The thread keeps going either way." }
+                    "wait": { "type": "boolean", "description": "Wait for it to finish. Default false: answer at once." },
+                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait (default 600). The thread keeps going." }
                 },
                 "required": ["id"]
             }),

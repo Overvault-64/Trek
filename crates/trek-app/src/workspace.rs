@@ -2765,8 +2765,9 @@ pub struct Workspace {
     pub delegations: HashMap<String, orchestrate::Delegation>,
     /// Sub-agents' reports for parents that haven't heard them yet (kept in the store too).
     wakes: HashMap<String, Vec<trek_core::orchestrate::Report>>,
-    /// Reports for parents whose own turn the last quit cut off: the user picks those threads
-    /// up, and the reports go out once a turn of theirs has ended (kept in the store too).
+    /// Reports that wait for the user: for parents whose own turn the last quit cut off, and news
+    /// of threads for one woken as often as Trek allows since the user last wrote there. They go
+    /// out once a turn of the user's has ended there (kept in the store too).
     parked: HashMap<String, Vec<trek_core::orchestrate::Report>>,
     /// Parents about to be woken: reports that come in meanwhile go in the same message.
     gathering: HashMap<String, Task<()>>,
@@ -2774,8 +2775,9 @@ pub struct Workspace {
     /// `wait`), by that thread's id.
     thread_waiters: HashMap<String, Vec<async_channel::Sender<crate::ipc::Reply>>>,
     /// Threads an agent started whose current work it waits to hear about (`start_thread` with
-    /// `notify`, and each `send_to_thread` since): their turn's end wakes it (`lineage`).
-    awaited: HashSet<String>,
+    /// `notify`, and each `send_to_thread` since): their turn's end wakes it (`lineage`). With the
+    /// state it was last told of short of that, so it isn't told twice. Kept in the store too.
+    awaited: HashMap<String, Option<String>>,
     /// The orchestration key of the pre-warmed draft session (`warm`), until it has a thread.
     warm_ipc: Option<String>,
     /// The thread the main window's draft last became as it was sent: the terminal dock hands
@@ -3288,7 +3290,7 @@ impl Workspace {
             parked: HashMap::new(),
             gathering: HashMap::new(),
             thread_waiters: HashMap::new(),
-            awaited: HashSet::new(),
+            awaited: HashMap::new(),
             warm_ipc: None,
             draft_became: None,
             draft_machine_unfiled: None,
@@ -3319,6 +3321,7 @@ impl Workspace {
         // Sub-agents' reports that hadn't reached their parents: they're delivered now. Not while
         // another Trek has the data folder: they may well be on their way there.
         if alone {
+            this.restore_awaited();
             this.restore_wakes(&closed, cx);
             this.load_interrupted(cx);
         }
@@ -6775,6 +6778,7 @@ impl Workspace {
         if let Some(item) = started {
             self.review_turn_started(&id, &item, cx);
         }
+        self.awaited_goes_on(&id, cx);
         self.mutate_thread(&id, cx, |t| {
             t.run_state = RunState::Working;
             t.settled_at = None;
@@ -6792,7 +6796,7 @@ impl Workspace {
             if (self.thread(&id))
                 .is_some_and(|t| t.notify_starter && t.started_by.as_ref() == Some(&from.thread))
             {
-                self.awaited.insert(id.clone());
+                self.await_thread(&id);
             }
             self.keep_agents_queue();
         }
@@ -10828,6 +10832,11 @@ impl Workspace {
         };
         self.split_lost(id, cx);
         self.forget_interrupted(id);
+        // Its starter could do nothing with news of it.
+        self.stop_awaiting(id);
+        if let Some(starter) = &thread.started_by {
+            self.heard(starter, id);
+        }
         trek_core::session_secrets::forget(id);
         // A sub-agent still at its task: its parent hears it was stopped, rather than wait on it.
         if self.delegations.contains_key(id) {

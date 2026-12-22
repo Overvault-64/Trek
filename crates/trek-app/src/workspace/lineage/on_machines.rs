@@ -87,6 +87,12 @@ pub(crate) fn row_state(r: &tr::ThreadSummary) -> ThreadState {
     ThreadState::Finished
 }
 
+/// Whether a thread on a machine is paused at a usage limit, rather than waiting for its
+/// connection there.
+pub(crate) fn at_limit(r: &tr::ThreadSummary) -> bool {
+    row_state(r) == ThreadState::Paused && r.pause.is_some()
+}
+
 /// How a thread on a machine that isn't at work was cut off, as its row says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cut {
@@ -244,6 +250,9 @@ impl Workspace {
             && (row.updated_at <= base || row.queued.iter().any(|q| q.from.is_some()))
         {
             return ThreadState::Working;
+        }
+        if state == ThreadState::Finished && cut_of(row) == Some(Cut::Closed) {
+            return ThreadState::Interrupted;
         }
         state
     }
@@ -704,7 +713,7 @@ impl Workspace {
             cx,
         );
         if start.notify {
-            self.awaited.insert(local.clone());
+            self.await_machine_thread(&local);
         }
         // Any row of it since the start counts: the first that isn't at work ends its turn.
         self.machines
@@ -894,9 +903,9 @@ impl Workspace {
         };
         // The agent hears how this goes, as it heard of the thread's first work: awaited before
         // the message goes, in case the turn is over before the machine's answer comes.
-        let was_awaited = self.awaited.contains(id);
+        let was_awaited = self.awaited.contains_key(id);
         if t.notify_starter {
-            self.awaited.insert(id.to_string());
+            self.await_machine_thread(id);
         }
         // At work from now, as far as the agent asks, until a row since says how it went.
         let was_expecting = (self.machines.agents.expecting).insert(id.to_string(), before);
@@ -1145,6 +1154,7 @@ impl Workspace {
                 if moved {
                     // A new turn: a stop asked before isn't this one's.
                     self.machines.agents.stopped_here.remove(&local);
+                    self.awaited_goes_on(&local, cx);
                 }
                 continue;
             }
@@ -1229,13 +1239,20 @@ impl Workspace {
         }
     }
 
+    /// The agent that started machine thread `id` waits to hear how its work goes. Not kept in the
+    /// store: after a restart the machine's rows say which are still at work
+    /// (`machine_agents_back`).
+    fn await_machine_thread(&mut self, id: &str) {
+        self.awaited.entry(id.to_string()).or_insert(None);
+    }
+
     /// A thread cut off when Trek closed there may be taken up again: its starter, told it was
     /// interrupted, hears when that turn ends too.
     fn machine_still_awaited(&mut self, id: &str) {
         if self.machine_cut(id) == Some(Cut::Closed)
             && self.thread(id).is_some_and(|t| t.notify_starter)
         {
-            self.awaited.insert(id.to_string());
+            self.await_machine_thread(id);
         }
     }
 
@@ -1249,7 +1266,7 @@ impl Workspace {
         // Not one that waits on the user: its card here goes once the transcript says so.
         let over = matches!(
             self.thread_state(id),
-            ThreadState::Finished | ThreadState::Failed
+            ThreadState::Finished | ThreadState::Failed | ThreadState::Interrupted
         );
         if waited || !over {
             return;
@@ -1267,16 +1284,23 @@ impl Workspace {
         let Some(m) = self.machines.get(host) else {
             return;
         };
-        let back: Vec<String> = (m.entry.started.iter())
-            .filter(|(tid, s)| {
-                s.notify
-                    && m.row_of(tid).is_some_and(|r| {
-                        !matches!(row_state(r), ThreadState::Finished | ThreadState::Failed)
-                    })
+        // Each with whether it's paused at a usage limit, for its starter to hear when it carries
+        // on. One cut off there may be taken up again.
+        let back: Vec<(String, bool)> = (m.entry.started.iter())
+            .filter(|(_, s)| s.notify)
+            .filter_map(|(tid, _)| {
+                let r = m.row_of(tid)?;
+                let over = matches!(row_state(r), ThreadState::Finished | ThreadState::Failed)
+                    && cut_of(r) != Some(Cut::Closed);
+                (!over).then(|| (local_id(host, tid), at_limit(r)))
             })
-            .map(|(tid, _)| local_id(host, tid))
             .collect();
-        self.awaited.extend(back);
+        for (id, paused) in back {
+            self.await_machine_thread(&id);
+            if paused {
+                self.set_told(&id, Some(super::PAUSED));
+            }
+        }
     }
 
     /// Machine `host` can't be reached any more: calls waiting on its threads are answered with
@@ -1353,23 +1377,18 @@ impl Workspace {
     fn machine_agents_cut_off(&mut self, host: &str, said: &str, cx: &mut Context<Self>) {
         let on_host = |id: &str| split_id(id).is_some_and(|(h, _)| h == host);
         let told = |ws: &Self, id: &str| {
-            ws.wakes
-                .values()
+            (ws.wakes.values())
+                .chain(ws.parked.values())
                 .any(|line| line.iter().any(|r| r.id == id))
         };
-        let waiting: Vec<String> = (self.awaited.iter())
+        let waiting: Vec<String> = (self.awaited.keys())
             .filter(|id| on_host(id) && self.agent_started_there(id) && !told(self, id))
             .cloned()
             .collect();
         for id in waiting {
-            self.wake_starter_with(
-                &id,
-                ThreadState::Finished,
-                Some(("lost", Outcome::Done(said.to_string()))),
-                cx,
-            );
+            self.wake_starter_with(&id, "lost", Some(Outcome::Done(said.to_string())), cx);
         }
-        self.awaited.retain(|id| !on_host(id));
+        self.awaited.retain(|id, _| !on_host(id));
         let agents = &mut self.machines.agents;
         agents.expecting.retain(|id, _| !on_host(id));
         agents.ending.retain(|id, _| !on_host(id));
@@ -1445,7 +1464,9 @@ impl Workspace {
             .collect();
         self.machines.save();
         self.threads_gen += 1;
-        self.awaited.extend(notify);
+        for id in &notify {
+            self.await_machine_thread(id);
+        }
         for tid in &found {
             // Any row of it counts: the first that isn't at work ends its turn.
             (self.machines.agents.expecting).insert(local_id(host, tid), i64::MIN);

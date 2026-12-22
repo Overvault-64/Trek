@@ -834,6 +834,9 @@ impl Workspace {
                     .map_or_else(|| "Needs you".into(), |p| line(&p.title, 120))
             ),
             ThreadState::Paused => words::limit(&name, None),
+            ThreadState::Interrupted => {
+                format!("{name}'s last task was cut off when Trek closed.")
+            }
             ThreadState::Failed => format!("{name}'s last task stopped with an error."),
             ThreadState::Finished => words::nothing_running(),
         }

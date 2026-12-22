@@ -108,6 +108,7 @@ pub enum Doing {
     Waits { what: Wait, place: Place },
     Works { since: Option<i64> },
     Paused,
+    Interrupted,
     Finished { at: i64 },
     Failed { at: i64 },
 }
@@ -162,6 +163,7 @@ impl Thread {
                 long => format!("has been working for {}", lasting(long)),
             },
             Doing::Paused => "is paused".into(),
+            Doing::Interrupted => "was cut off when Trek closed".into(),
             Doing::Finished { at } => format!("finished {}", ago(now - at)),
             Doing::Failed { at } => format!("failed {}. Trek says why", ago(now - at)),
         };

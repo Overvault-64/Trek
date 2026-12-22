@@ -4730,6 +4730,17 @@ fn a_thread_on_another_computer_tells_the_agent_that_started_it_how_it_really_en
             "{now}"
         );
 
+        let cut = agent_call(
+            &trek,
+            cx,
+            &caller,
+            "list_threads",
+            serde_json::json!({ "status": "interrupted" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cut["threads"][0]["id"], id.as_str(), "{cut}");
+
         // A message taken there: at work from then, though no row has said so yet.
         let sent = agent_call(
             &trek,
@@ -4823,6 +4834,30 @@ fn a_thread_on_another_computer_tells_the_agent_that_started_it_how_it_really_en
         )
         .await
         .unwrap();
+        // It meets a usage limit there: told once, and nothing yet as it goes on.
+        for _ in 0..2 {
+            row_now(
+                &trek,
+                cx,
+                "machine-e",
+                tr::ThreadSummary {
+                    continued_from: Some("t-1".into()),
+                    pause: Some(tr::LimitPause::default()),
+                    ..agent_row("t-2", forged, tr::RunState::Idle, next())
+                },
+            );
+        }
+        let wake = woken(&trek, cx, 3, "the wake-up: paused").await;
+        assert!(wake.contains(") is paused at its usage limit."), "{wake}");
+        row_now(
+            &trek,
+            cx,
+            "machine-e",
+            tr::ThreadSummary {
+                continued_from: Some("t-1".into()),
+                ..agent_row("t-2", forged, tr::RunState::Working, next())
+            },
+        );
         let (reply, answer) = async_channel::unbounded();
         trek.update(cx, |ws, cx| {
             ws.handle_call(
@@ -4845,7 +4880,7 @@ fn a_thread_on_another_computer_tells_the_agent_that_started_it_how_it_really_en
         let answered = std::iter::from_fn(|| answer.try_recv().ok())
             .any(|r| matches!(r, trek_app::ipc::Reply::Done(Ok(_))));
         assert!(answered, "the waiting read is answered");
-        let wake = woken(&trek, cx, 3, "the wake-up: unpaired").await;
+        let wake = woken(&trek, cx, 4, "the wake-up: unpaired").await;
         assert!(
             wake.contains(") can't be followed any more: Machine E was unpaired from Trek."),
             "{wake}"
