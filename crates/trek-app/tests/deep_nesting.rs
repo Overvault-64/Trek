@@ -108,7 +108,7 @@ fn a_list_item_of_many_paragraphs() {
 #[test]
 fn html_lists() {
     draws(nested("<ul><li>", "", 3000));
-    draws(nested("<ol><li>a", "</li></ol>", 3000));
+    draws(nested("<ol><li>a ", "</li></ol>", 3000));
 }
 
 #[test]
