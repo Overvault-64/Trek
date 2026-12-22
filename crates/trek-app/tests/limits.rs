@@ -1809,6 +1809,35 @@ fn refusal(trek: &Trek, cx: &mut TestAppContext, id: &str) -> Option<String> {
 
 const DAY: i64 = 86_400_000;
 
+/// Devin and Grok take seconds to say their usage: an answer that a newer reading overtook
+/// doesn't take its place.
+#[test]
+fn a_slow_usage_answer_doesnt_replace_a_newer_reading() {
+    run(async |cx| {
+        let trek = open(cx);
+        let day = |now, percent| usage(now, &[("Daily limit", "1d", percent, DAY)]).unwrap();
+        for name in ["devin", "grok"] {
+            let agent = AgentId::Acp(name.into());
+            trek.update(cx, |ws, cx| {
+                let mut shown = vec![];
+                for percent in [40., 2.] {
+                    let said = Ok(day(ws.now(), percent));
+                    match name {
+                        "devin" => ws.apply_devin_status(said, cx),
+                        _ => ws.apply_grok_status(said, cx),
+                    }
+                    shown.push(ws.agent_status[&agent.key()].limits[0].percent);
+                    // One asked for later comes in before the next.
+                    let later = ws.now() + 60_000;
+                    ws.agent_status.insert(agent.key(), day(later, 100.));
+                    ws.limits_read(&agent, None, later, cx);
+                }
+                assert_eq!(shown, [40., 100.], "{name}");
+            });
+        }
+    });
+}
+
 #[test]
 fn a_limit_that_resets_early_takes_new_work_and_offers_resume() {
     run(async |cx| {
@@ -1825,16 +1854,6 @@ fn a_limit_that_resets_early_takes_new_work_and_offers_resume() {
             let said = usage(now, &[("5-hour limit", "5h", 2., DAY)]).unwrap();
             ws.agent_status.insert(mock().key(), said);
             ws.limits_read(&mock(), None, since - 1, cx);
-        });
-        assert!(pause(&trek, cx, &id).is_some_and(|p| !p.cleared));
-        assert!(refusal(&trek, cx, &id).is_some());
-        // Nor one that a newer reading overtook.
-        read_usage(&trek, cx, &[("5-hour limit", "5h", 100., DAY)]);
-        trek.update(cx, |ws, cx| {
-            let now = ws.now();
-            let said = usage(now, &[("5-hour limit", "5h", 2., DAY)]).unwrap();
-            ws.agent_status.insert(mock().key(), said);
-            ws.limits_read(&mock(), None, now - 1, cx);
         });
         assert!(pause(&trek, cx, &id).is_some_and(|p| !p.cleared));
         assert!(refusal(&trek, cx, &id).is_some());
