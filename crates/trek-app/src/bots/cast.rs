@@ -21,7 +21,8 @@ pub(super) const LEAN: f32 = 0.013;
 
 pub(super) struct Who {
     pub name: &'static str,
-    key: &'static str,
+    /// Its name in the pictures' files; its rig and temper go by it too.
+    pub key: &'static str,
     /// What it wears when dressed.
     pub wears: &'static str,
     /// Its colour, for the tint behind its name.
@@ -201,7 +202,7 @@ impl Character {
 /// how much ball, the shut eye and how much eye at all, what is inside the ball). None: it
 /// isn't such a file, or what came out isn't what was baked.
 fn unpacked(file: &[u8]) -> Option<Vec<u8>> {
-    let mut at = 0;
+    let mut at = 0usize;
     let mut take = |n: usize| {
         let part = file.get(at..at.checked_add(n)?)?;
         at += n;

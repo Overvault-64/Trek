@@ -420,7 +420,7 @@ impl Scene {
                 continue;
             };
             // The picture's own pixels fall on the screen's where the row has its full size.
-            let grown = wide * scale / side as f32;
+            let grown = wide * scale / body.side as f32;
             let snap = |v: f32| (v * scale).round() / scale;
             let corner = body.puppet.corner();
             let to_points = grown / scale;
