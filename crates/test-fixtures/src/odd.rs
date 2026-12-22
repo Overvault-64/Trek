@@ -1,5 +1,5 @@
 //! Odd texts for the tests that check nothing Trek reads can end it (crates/trek-app/tests/
-//! odd_texts.rs): marks put together at random, and real documents with pieces cut out, doubled
+//! odd_texts.rs): marks put together at random, lines that begin blocks, and real documents with pieces cut out, doubled
 //! or put in. The same seed always gives the same texts.
 
 /// A document with every kind of thing an agent writes in one, to bend.
@@ -135,6 +135,14 @@ pub const MARKS: &[&str] = &[
     "true",
 ];
 
+/// What begins, ends or underlines a block of Markdown. The parser's own mistakes were in how
+/// these follow each other, line after line, not in long texts.
+const BLOCKS: &[&str] = &[
+    "a", "a", "a", "-", "-", "=", "=", "--", "===", "- ", "* ", "1. ", "2) ", "- [ ] ", "# ", "> ",
+    "```", "~~~", "$$", "|a|", "|-|", "<", "<b>", "<!--", "[a]: b", "[^1]: ", "'", "*", "`", "  ",
+    "    ", "\t",
+];
+
 impl Odd {
     /// The texts `seed` gives.
     pub fn new(seed: u64) -> Self {
@@ -235,13 +243,35 @@ impl Odd {
         t
     }
 
-    /// Marks, or one of `docs` bent.
+    /// A few short lines of blocks, from one to four kinds of them and now and then another: the
+    /// same few beside each other is what a longer list hides.
+    pub fn lines(&mut self) -> String {
+        let some: Vec<&str> = (0..1 + self.below(4)).map(|_| self.one(BLOCKS)).collect();
+        let mut t = String::new();
+        for _ in 0..2 + self.below(6) {
+            for _ in 0..1 + self.below(5) / 3 {
+                t += if self.below(4) == 0 {
+                    self.one(BLOCKS)
+                } else {
+                    self.one(&some)
+                };
+            }
+            if self.below(6) > 0 {
+                t.push('\n');
+            }
+        }
+        t
+    }
+
+    /// Marks, lines of blocks, or one of `docs` bent.
     pub fn text(&mut self, docs: &[&str], own: &[&str]) -> String {
-        if docs.is_empty() || self.below(2) == 0 {
-            self.marks(own)
-        } else {
-            let d = self.one(docs);
-            self.bent(d, own)
+        match self.below(4) {
+            0 => self.lines(),
+            1 | 2 if !docs.is_empty() => {
+                let d = self.one(docs);
+                self.bent(d, own)
+            }
+            _ => self.marks(own),
         }
     }
 }

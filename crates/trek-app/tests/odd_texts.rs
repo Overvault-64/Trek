@@ -302,6 +302,39 @@ fn threads_with_anything_in_them_draw() {
     println!("{n} threads drawn");
 }
 
+/// The parser itself, as `md` asks it: gpui-base shows a text it panics on as plain words, so the
+/// threads above would not say. Each text as it streams in, a character at a time.
+#[test]
+fn any_answer_is_parsed() {
+    let mut options = markdown::ParseOptions::gfm();
+    options.constructs.math_text = true;
+    options.constructs.math_flow = true;
+    let said = Said::new("answers");
+    let mut n = 0;
+    for seed in Seeds::new(1000) {
+        said.start(seed);
+        let mut o = Odd::new(seed);
+        let (text, step) = match o.below(8) {
+            0 => {
+                let text = o.text(DOCS, &[]);
+                let step = 1 + text.len() / 8;
+                (text, step)
+            }
+            _ => (o.lines(), 1),
+        };
+        said.add("answer", &text);
+        said.watch(|| {
+            let mut to = 0;
+            while to < text.len() {
+                to = text.ceil_char_boundary(to + step);
+                markdown::to_mdast(&text[..to], &options).unwrap();
+            }
+        });
+        n += 1;
+    }
+    println!("{n} answers parsed");
+}
+
 const ESCAPES: &[&str] = &[
     "\u{1b}[",
     "\u{1b}[A",
