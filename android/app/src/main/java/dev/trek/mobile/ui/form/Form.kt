@@ -152,8 +152,8 @@ class FormScope internal constructor(private val list: LazyListScope, private va
         // The space over a section: more under a page's title than none, less after a footer.
         val top = when {
             first -> if (header != null) 16.dp else if (large) 8.dp else 39.5.dp
-            footerBefore -> if (header != null) 20.dp else 22.dp
-            else -> if (header != null) 22.5.dp else 35.dp
+            footerBefore -> if (header != null) 15.dp else 22.dp
+            else -> if (header != null) 28.dp else 35.dp
         }
         sections += 1
         footerBefore = footer != null
