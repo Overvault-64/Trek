@@ -1,5 +1,6 @@
 package dev.trek.mobile.viz
 
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -500,7 +501,11 @@ fun VizLayers(layers: List<VizLayer>, ctx: VizContext) {
                             Text((i + 1).toString().padStart(2, '0'), style = vizStyle(10.5f, look.muted, mono = true))
                             VizText(layer.label, vizStyle(13.5f, look.fg, FontWeight.SemiBold), onTap = { ctx.pick(i) })
                         }
-                        layer.detail?.let { Text(it, style = vizStyle(12f, look.muted)) }
+                        // The iPhone's 1.5 points between its lines.
+                        layer.detail?.let {
+                            val apart = with(LocalDensity.current) { (12f * 1.2f + 1.5f).dp.toSp() }
+                            VizText(it, vizStyle(12f, look.muted).copy(lineHeight = apart), Modifier.betweenLines(1.5f.dp), maxLines = Int.MAX_VALUE)
+                        }
                         if (layer.items.isNotEmpty()) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 for (item in layer.items) {
