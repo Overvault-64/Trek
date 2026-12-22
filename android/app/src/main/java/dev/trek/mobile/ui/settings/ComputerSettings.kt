@@ -100,7 +100,7 @@ private fun FormScope.settings(
     }
     section(
         "Composer",
-        "Steer slips your message in at the agent's next step. Queue holds it until the turn ends. This phone follows it too, unless you pick otherwise in the composer.", key = "composer",
+        "Steer slips your message in at the agent's next step. Queue holds it until the turn ends. For messages sent on the Mac; this phone has its own in Settings › Threads.", key = "composer",
     ) {
         row("follow-up") {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
