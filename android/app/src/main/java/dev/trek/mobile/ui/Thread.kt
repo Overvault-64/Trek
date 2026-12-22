@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -288,6 +289,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val listed = commands[key].orEmpty().let { if (offersSide) SideCommand.adding(it) else it }
     val picks = query?.let { CommandRules.matches(listed, it) }.orEmpty()
     var previewing by remember(key) { mutableStateOf(false) }
+    // The Compact chip dismissed: until the thread is next active (its `last_active` then).
+    var compactDismissed by rememberSaveable(key) { mutableStateOf<Long?>(null) }
     // In a sheet the bar starts at the sheet's top, not under the status bar.
     val statusTop = if (side != null) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // A message taken back to edit brings the keyboard up.
@@ -393,9 +396,11 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                     // A message, with when it was sent and what can be done with it under it.
                                     b.item.kind == "user" -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         CompositionLocalProvider(LocalMessagePictures provides pictures) { TranscriptItem(b.item) }
+                                        val parts = remember(b.item.text) { MessageText.of(b.item.text.orEmpty()) }
                                         // Trek waking the agent with what came back has nothing to act on.
+                                        if (!TurnRows.isWake(b.item.text)) MessageNotes(parts, ui.agents[row?.hostId].orEmpty())
                                         if (!TurnRows.isWake(b.item.text)) MessageActions(
-                                            b.item.id, MessageText.of(b.item.text.orEmpty()).said, b.item.at, latest = b.id == lastUser, busy = working,
+                                            b.item.id, parts.said, b.item.at, latest = b.id == lastUser, busy = working,
                                             aside = b.item.aside == true, act = ::perform,
                                         )
                                     }
@@ -519,6 +524,15 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                 }
                 // The newest card's chip, as the computer's composer has it; it waits while a request is pinned here.
                 if (!asking) CardChipRow(model, key, state.store.items, row?.thread)
+                // A large idle thread whose prompt cache has gone: the computer's Compact chip.
+                val offer = row?.thread?.compact_offer
+                if (row != null && offer != null && serves("compact_offer") && !asking && !working) {
+                    // The cache goes while the page is open: looked at again every 15 s.
+                    val now by produceState(System.currentTimeMillis()) { while (true) { delay(15_000); value = System.currentTimeMillis() } }
+                    if (offer.shows(now, compactDismissed)) Row(Modifier.fillMaxWidth()) {
+                        CompactChip(offer, onCompact = { model.actions.compact(row) }, onDismiss = { compactDismissed = offer.last_active })
+                    }
+                }
                 if (serves("queue_action")) QueuedStrip(
                     row?.thread?.queued.orEmpty(), canSendNow = serves("queue_send"),
                     onSendNow = { i, q -> model.queueSend(key, i, q) },

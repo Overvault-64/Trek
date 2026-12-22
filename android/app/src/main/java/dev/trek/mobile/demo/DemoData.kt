@@ -3,6 +3,7 @@ package dev.trek.mobile.demo
 import dev.trek.mobile.proto.AgentOption
 import dev.trek.mobile.proto.AgentRef
 import dev.trek.mobile.proto.BackgroundTask
+import dev.trek.mobile.proto.CompactOffer
 import dev.trek.mobile.proto.ChangedFile
 import dev.trek.mobile.proto.ContextUse
 import dev.trek.mobile.proto.Cost
@@ -238,7 +239,13 @@ internal class DemoData(val now: Long) {
             ),
             // On an agent added on the computer; its prompt cache has run out.
             t("t-worktree", "Explain the worktree cleanup job", "p-api", "acp:mistral-vibe", "devstral-2", "idle", section = "inbox",
-                branch = "main", ago = 60 * 3).copy(context = ContextUse(128_400, 200_000, 64)),
+                branch = "main", ago = 60 * 3).copy(
+                context = ContextUse(128_400, 200_000, 64),
+                compact_offer = CompactOffer(
+                    128_400, 200_000, last_active = now - 180 * 60_000L, lapses_at = now - 120 * 60_000L,
+                    why = "The prompt cache has expired: it lasts about an hour on a subscription.\nYour next message re-reads all 128k tokens, and they count against your limits.\nCompact first to send less.",
+                ),
+            ),
             t("t-tokio", "Bump tokio and fix deprecations", "p-trek", "opencode", "kimi-k3", "idle", section = "settled",
                 branch = "main", ago = 60 * 30, add = 18, del = 22),
             t("t-onboarding", "Onboarding copy pass", "p-field", "acp:cursor", "composer-2", "idle", section = "settled",

@@ -35,6 +35,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.PI
+import kotlin.math.cos
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.HorizontalDivider
@@ -407,6 +411,24 @@ fun StatusDot(kind: StatusKind, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * A breath placed by the clock, as on the iPhone: read from the one clock, every beacon on screen
+ * breathes together, and a dot drawn again mid-breath carries on rather than starting over.
+ */
+object Breath {
+    /** One breath, in and out: 0.8 s each way. */
+    const val PERIOD_MS = 1600L
+
+    /** Where a breath is read from. Pictures hold it halfway, lit. */
+    @Volatile var now: () -> Long = System::currentTimeMillis
+
+    /** How far into its breath anything is at [at]: 0 dim as it begins, 1 lit halfway, eased in and out. */
+    fun level(at: Long): Float {
+        val t = Math.floorMod(at, PERIOD_MS).toDouble() / PERIOD_MS
+        return ((1 - cos(2 * PI * t)) / 2).toFloat()
+    }
+}
+
 /** A dot that breathes, every one in step: work going on. Still when animations are off. */
 @Composable
 fun Breathing(color: Color, modifier: Modifier = Modifier) {
@@ -414,21 +436,25 @@ fun Breathing(color: Color, modifier: Modifier = Modifier) {
         Box(modifier.clip(CircleShape).background(color))
         return
     }
-    val t = rememberInfiniteTransition(label = "breath")
-    val level by t.animateFloat(0f, 1f, infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "level")
+    val level = remember { mutableFloatStateOf(Breath.level(Breath.now())) }
+    LaunchedEffect(Unit) {
+        while (true) withInfiniteAnimationFrameMillis { level.floatValue = Breath.level(Breath.now()) }
+    }
     Box(modifier, contentAlignment = Alignment.Center) {
         // The iPhone's glow: a disc 2.2 times the dot, 35 % of its colour, blurred by 3.
         Box(
             Modifier.matchParentSize().drawBehind {
                 val reach = size.minDimension * 1.1f + 5.dp.toPx()
-                fun ink(a: Float) = color.copy(alpha = a * (0.1f + 0.8f * level))
+                val lit = 0.1f + 0.8f * level.floatValue
+                fun ink(a: Float) = color.copy(alpha = a * lit)
                 drawCircle(
                     Brush.radialGradient(0f to ink(0.35f), 0.38f to ink(0.32f), 0.62f to ink(0.17f), 0.84f to ink(0.04f), 1f to ink(0f), radius = reach),
                     radius = reach,
                 )
             },
         )
-        Box(Modifier.matchParentSize().graphicsLayer { scaleX = 0.8f + 0.2f * level; scaleY = 0.8f + 0.2f * level }.clip(CircleShape).background(color))
+        // It breathes in size, staying solid.
+        Box(Modifier.matchParentSize().graphicsLayer { val k = 0.8f + 0.2f * level.floatValue; scaleX = k; scaleY = k }.clip(CircleShape).background(color))
     }
 }
 

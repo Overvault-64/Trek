@@ -38,6 +38,8 @@ import kotlinx.coroutines.cancel
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Rule
+import dev.trek.mobile.ui.Breath
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
@@ -58,6 +60,9 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class ThreadShots(private val name: String, private val mode: String) {
+    /** Working dots drawn halfway through their breath, lit, as a picture of the iPhone catches them. */
+    @Before fun holdBreath() { Breath.now = { Breath.PERIOD_MS / 2 } }
+
     /** [git]: the thread's git is read before [act], as a sheet's own reading waits for input in a test. */
     private class Shot(
         val name: String, val thread: String, val act: (ComposeContentTestRule.() -> Unit)? = null,

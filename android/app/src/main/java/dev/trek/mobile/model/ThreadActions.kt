@@ -36,6 +36,7 @@ class ThreadActions(private val model: AppModel) {
     fun unsettle(row: HostThread) = act(row, ThreadAction.Unsettle)
     fun wake(row: HostThread) = act(row, ThreadAction.Wake, "Back in the inbox")
     fun regenerateTitle(row: HostThread) = act(row, ThreadAction.RegenerateTitle, "Writing a new title…")
+    fun compact(row: HostThread) = act(row, ThreadAction.Compact, "Compacting")
 
     fun snooze(row: HostThread, preset: SnoozePreset) = act(row, ThreadAction.Snooze(preset = preset), snoozed(preset))
 

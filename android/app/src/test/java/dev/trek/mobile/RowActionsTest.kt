@@ -142,8 +142,33 @@ class RowActionsTest {
         val asked = "Then make the cache survive a restart.\n\n<trek-restate>\nRestate it first.\n</trek-restate>"
         assertEquals(MessageText("Then make the cache survive a restart.", restate = true), MessageText.of(asked))
         val consulted = "Fix it.\n\n<trek-consult style=\"advise\" with=\"codex/gpt-5.6-sol/high\">\nAsk first.\n</trek-consult>"
-        assertEquals(MessageText("Fix it.", consult = true), MessageText.of(consulted))
+        val sol = MessageText.Consultant("codex", "gpt-5.6-sol", "high")
+        assertEquals(MessageText("Fix it.", consult = MessageText.Consult(listOf(sol), MessageText.Style.ADVISE, implement = true)), MessageText.of(consulted))
         assertEquals(MessageText("Plain <trek-restate> mention"), MessageText.of("Plain <trek-restate> mention"))
+    }
+
+    @Test fun whatTrekAddedIsALineUnderTheMessage() {
+        val arena = "Pick one.\n\n<trek-consult style=\"arena\" with=\"codex/gpt-5.6-sol/high,claude-code/claude-opus-5-6/max\" judge=\"claude-code/claude-opus-5-6/xhigh\" then=\"report\">\nDesign it.\n</trek-consult>"
+        val parts = MessageText.of(arena)
+        assertEquals("Pick one.", parts.said)
+        assertEquals(listOf("codex", "claude-code", "claude-code"), parts.consult?.agents)
+        assertEquals(
+            "Design arena: gpt-5.6-sol · High, claude-opus-5-6 · Max · judged by claude-opus-5-6 · Extra high · then report",
+            parts.consult?.line { it.model },
+        )
+        val advice = MessageText.of("Fix it.\n\n<trek-consult style=\"advise\" with=\"codex/gpt-5.6-sol/high\" then=\"report\">\nAsk.\n</trek-consult>")
+        assertEquals("Consulting Sol · High · advice only", advice.consult?.line { "Sol" })
+        // A consult with nobody to ask is no consult.
+        assertEquals(null, MessageText.of("Fix it.\n\n<trek-consult with=\"nobody\">\nAsk.\n</trek-consult>").consult)
+
+        val context = "Why?\n\n<trek-context>\n@src/lib/main.rs\nsrc/app.rs:10-20\n```\nfn main() {}\nnot:1-2\n```\nsrc/one.rs:7-7\nTerminal (zsh)\n</trek-context>"
+        val sent = MessageText.of(context)
+        assertEquals("Why?", sent.said)
+        assertEquals(false, sent.ask)
+        assertEquals(listOf("main.rs", "app.rs:10–20", "one.rs:7", "Terminal"), sent.context)
+        val asked = MessageText.of("Why?\n\n<trek-context>\n@a/b.rs\n</trek-context>\n\n<trek-ask>\nAnswer only.\n</trek-ask>")
+        assertEquals(MessageText("Why?", ask = true, context = listOf("b.rs")), asked)
+        assertTrue(MessageText.of("Then.\n\n<trek-restate>\nRestate.\n</trek-restate>").hasNotes)
     }
 
     @Test fun aRestatedTurnAsksToGoAhead() {

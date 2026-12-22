@@ -136,6 +136,8 @@ data class ThreadSummary(
     val server: ServerAsk? = null,
     /** A move to another agent waits for its next message (feature `switch_preview`). */
     val pending_switch: PendingSwitch? = null,
+    /** Large and idle: compacting would help once its prompt cache has gone (feature `compact_offer`). */
+    val compact_offer: CompactOffer? = null,
 ) {
     val runState: RunState get() = RunState.of(run_state)
     val sectionKind: Section get() = Section.of(section)
@@ -206,6 +208,22 @@ data class BackgroundTask(
 
 @Serializable
 data class ContextUse(val used: Long = 0, val window: Long = 0, val percent: Int = 0)
+
+/** A large idle thread compacting would help once its prompt cache has gone: the Compact chip. */
+@Serializable
+data class CompactOffer(
+    val used: Long = 0,
+    val window: Long = 0,
+    /** When the thread last did anything (ms): a dismissal holds until it's active again. */
+    val last_active: Long = 0,
+    /** When its prompt cache goes (ms): the chip shows from then on. */
+    val lapses_at: Long = 0,
+    /** Why, in the computer's words. */
+    val why: String = "",
+) {
+    /** The chip is up at [now]: the cache has gone, and it wasn't dismissed since the thread was last active. */
+    fun shows(now: Long, dismissed: Long?): Boolean = now >= lapses_at && dismissed != last_active
+}
 
 /** What a thread costs: `billing` plan · metered · local; `label` is the figure ("≈ $1.84 at API prices"). */
 @Serializable

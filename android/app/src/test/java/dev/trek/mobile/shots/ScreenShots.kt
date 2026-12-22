@@ -51,6 +51,8 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Rule
+import dev.trek.mobile.ui.Breath
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
@@ -70,6 +72,9 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class ScreenShots(private val name: String, private val mode: String) {
+    /** Working dots drawn halfway through their breath, lit, as a picture of the iPhone catches them. */
+    @Before fun holdBreath() { Breath.now = { Breath.PERIOD_MS / 2 } }
+
     companion object {
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-{1}")

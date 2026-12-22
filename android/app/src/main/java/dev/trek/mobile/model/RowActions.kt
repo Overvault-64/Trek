@@ -1,5 +1,6 @@
 package dev.trek.mobile.model
 
+import dev.trek.mobile.proto.effortLabel
 import dev.trek.mobile.proto.Item
 import dev.trek.mobile.proto.ModelOption
 import dev.trek.mobile.proto.Queued
@@ -168,23 +169,80 @@ object BackgroundWords {
 
 /**
  * A message as the computer's transcript shows it: what the user wrote, without what Trek added
- * for the agent at its end (a consult, a request to restate it first, the editor's context).
+ * for the agent at its end (a consult, a request to restate it first, the editor's context), and a
+ * line for each of those under the bubble.
  */
-data class MessageText(val said: String, val consult: Boolean = false, val restate: Boolean = false) {
+data class MessageText(
+    val said: String,
+    val consult: Consult? = null,
+    /** It asked the agent to restate it first ("Asked to restate it first"). */
+    val restate: Boolean = false,
+    /** Sent from the editor's side bar in Ask mode. */
+    val ask: Boolean = false,
+    /** The context it carried from the editor, as chips' labels ("main.rs", "Terminal"). */
+    val context: List<String> = emptyList(),
+) {
+    /** Anything to say under the bubble. */
+    val hasNotes: Boolean get() = consult != null || restate || ask || context.isNotEmpty()
+
+    /** One model asked for advice: `codex/gpt-5.6-sol/high`. */
+    data class Consultant(val agent: String, val model: String, val effort: String) {
+        companion object {
+            private val EFFORTS = setOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
+
+            fun of(key: String): Consultant? {
+                val k = key.trim()
+                // Agent keys have no slash; model ids may.
+                val slash = k.indexOf('/')
+                if (slash < 0) return null
+                val rest = k.substring(slash + 1)
+                val last = rest.lastIndexOf('/')
+                if (last < 0) return null
+                val c = Consultant(k.substring(0, slash), rest.substring(0, last), rest.substring(last + 1).lowercase())
+                return c.takeIf { it.agent.isNotEmpty() && it.model.isNotEmpty() && it.effort in EFFORTS }
+            }
+        }
+    }
+
+    enum class Style { ADVISE, DISCUSS, ARENA }
+
+    data class Consult(val consultants: List<Consultant>, val style: Style, /** Then implement, else just report. */ val implement: Boolean, val judge: Consultant? = null) {
+        /** The agents' keys whose logos lead the line: the consultants, then the judge. */
+        val agents: List<String> get() = (consultants + listOfNotNull(judge)).map { it.agent }
+
+        /** "Consulting Sol · High, Opus · Max · advice, then implement", as the computer words it. */
+        fun line(name: (Consultant) -> String): String {
+            val who = consultants.joinToString(", ") { "${name(it)} · ${effortLabel(it.effort)}" }
+            val then = if (implement) "then implement" else "then report"
+            return when (style) {
+                Style.ADVISE -> "Consulting $who · ${if (implement) "advice, then implement" else "advice only"}"
+                Style.DISCUSS -> "Consulting $who · discuss, $then"
+                Style.ARENA -> judge?.let { "Design arena: $who · judged by ${name(it)} · ${effortLabel(it.effort)} · $then" } ?: "Design arena: $who · $then"
+            }
+        }
+    }
+
     companion object {
         const val CONSULT_OPEN = "<trek-consult"
 
         fun of(text: String): MessageText {
+            // Nothing Trek adds: the whole message is what was said (the common case).
             if (!text.contains("\n\n<trek-")) return MessageText(text)
             var rest = text
-            var consult = false
+            var consult: Consult? = null
             var restate = false
+            var ask = false
+            var context = emptyList<String>()
             // In the order the computer takes them off: the consult, the restate, then the editor's.
-            block(rest, CONSULT_OPEN, "</trek-consult>")?.let { rest = it; consult = true }
+            splitConsult(rest)?.let { (before, c) -> rest = before; consult = c }
             block(rest, "<trek-restate>", "</trek-restate>")?.let { rest = it; restate = true }
-            block(rest, "<trek-ask>", "</trek-ask>")?.let { rest = it }
-            block(rest, "<trek-context>\n", "</trek-context>")?.let { rest = it }
-            return MessageText(rest.trimEnd(), consult, restate)
+            block(rest, "<trek-ask>", "</trek-ask>")?.let { rest = it; ask = true }
+            val at = rest.lastIndexOf("\n\n<trek-context>\n")
+            if (at >= 0 && rest.trim().endsWith("</trek-context>")) {
+                context = contextLabels(rest.substring(at + "\n\n<trek-context>\n".length))
+                rest = rest.substring(0, at)
+            }
+            return MessageText(rest.trimEnd(), consult, restate, ask, context)
         }
 
         /** The text before a trailing `\n\n<open>…<close>` block, or null when it has none. */
@@ -192,6 +250,60 @@ data class MessageText(val said: String, val consult: Boolean = false, val resta
             val at = text.lastIndexOf("\n\n$open")
             if (at < 0 || !text.substring(at).trim().endsWith(close)) return null
             return text.substring(0, at).trimEnd()
+        }
+
+        private fun splitConsult(text: String): Pair<String, Consult>? {
+            val at = text.lastIndexOf("\n\n$CONSULT_OPEN")
+            if (at < 0) return null
+            val block = text.substring(at + 2)
+            if (!block.trim().endsWith("</trek-consult>")) return null
+            val head = block.substringBefore('\n')
+            fun attr(name: String): String? {
+                val start = head.indexOf("$name=\"")
+                if (start < 0) return null
+                val after = head.substring(start + name.length + 2)
+                val end = after.indexOf('"')
+                return if (end < 0) null else after.substring(0, end)
+            }
+            val consultants = (attr("with") ?: "").split(',').mapNotNull { Consultant.of(it) }
+            if (consultants.isEmpty()) return null
+            val style = when (attr("style")) { "discuss" -> Style.DISCUSS; "arena" -> Style.ARENA; else -> Style.ADVISE }
+            val judge = if (style == Style.ARENA) attr("judge")?.let { Consultant.of(it) } else null
+            return text.substring(0, at).trimEnd() to Consult(consultants, style, attr("then") != "report", judge)
+        }
+
+        /**
+         * The side bar's context block's items, by label: `@path` and `path:a-b` as the file's name
+         * (with its lines), the terminal as "Terminal".
+         */
+        private fun contextLabels(block: String): List<String> {
+            val labels = mutableListOf<String>()
+            var fence: String? = null
+            for (line in block.split('\n')) {
+                val f = fence
+                if (f != null) {
+                    if (line.trim() == f) fence = null
+                    continue
+                }
+                if (line.startsWith("``")) { fence = line.takeWhile { it == '`' }; continue }
+                if (line.startsWith("</trek-context>")) break
+                when {
+                    line.startsWith("@") -> labels += line.drop(1).split('/').lastOrNull { it.isNotEmpty() }.orEmpty()
+                    line.startsWith("Terminal") -> labels += "Terminal"
+                    else -> {
+                        val colon = line.lastIndexOf(':')
+                        if (colon < 0) continue
+                        val ends = line.substring(colon + 1).split('-')
+                        val a = ends.getOrNull(0)?.toIntOrNull()
+                        val b = ends.getOrNull(1)?.toIntOrNull()
+                        if (ends.size == 2 && a != null && b != null) {
+                            val name = line.substring(0, colon).split('/').lastOrNull { it.isNotEmpty() }.orEmpty()
+                            labels += if (a == b) "$name:$a" else "$name:$a–$b"
+                        }
+                    }
+                }
+            }
+            return labels
         }
     }
 }
@@ -217,7 +329,7 @@ object RestateCheck {
         for (text in asked) {
             val parts = MessageText.of(text)
             if (!parts.restate) break
-            if (parts.consult) {
+            if (parts.consult != null) {
                 val at = text.lastIndexOf("\n\n${MessageText.CONSULT_OPEN}")
                 if (at >= 0) return GO_AHEAD + text.substring(at)
             }

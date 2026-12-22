@@ -1,5 +1,6 @@
 package dev.trek.mobile.ui
 
+import dev.trek.mobile.model.MessageText
 import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
@@ -79,7 +80,8 @@ val LocalMessagePictures = staticCompositionLocalOf<MessagePictures?> { null }
  */
 @Composable
 fun UserMessage(item: Item) {
-    val (said, files) = remember(item.text) { MessageFiles.split(item.text.orEmpty()) }
+    // As written: what Trek added for the agent (a consult, a restatement) is a line under it.
+    val (said, files) = remember(item.text) { MessageFiles.split(MessageText.of(item.text.orEmpty()).said) }
     val images = item.images ?: 0
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (said.isNotEmpty() || images > 0 || files.isEmpty()) UserBubble(said, images, item.id)

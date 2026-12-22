@@ -72,6 +72,7 @@ sealed interface ThreadAction {
         val Wake: ThreadAction = Plain("wake")
         val MarkUnread: ThreadAction = Plain("mark_unread")
         val RegenerateTitle: ThreadAction = Plain("regenerate_title")
+        val Compact: ThreadAction = Plain("compact")
     }
 }
 

@@ -492,6 +492,12 @@ class DemoHost(
             ThreadAction.Wake -> update(tid) { it.copy(snoozed_until = null, section = if (it.section == "snoozed") "inbox" else it.section) }
             ThreadAction.MarkUnread -> update(tid) { it.copy(unseen = true) }
             ThreadAction.RegenerateTitle -> BETTER_TITLES[tid]?.let { title -> later(tid, 1_200) { update(tid) { it.copy(title = title) } } }
+            // A quarter of what it held, as a summary.
+            ThreadAction.Compact -> update(tid) { t ->
+                val c = t.context ?: return@update t
+                val used = c.used / 4
+                t.copy(context = c.copy(used = used, percent = (used * 100 / maxOf(1, c.window)).toInt()))
+            }
             else -> Unit
         }
         return ack(tid)
@@ -773,7 +779,7 @@ class DemoHost(
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
             "card_actions", "uploads", "attachment", "basecamp_v2", "use_reset", "media", "note_images", "note_files",
             "diff_viewed", "secret_answer", "server_answer", "connections", "rules", "side_chat", "switch_preview",
-            "queue_send", "turn_preview", "background", AppUpdate.FEATURE,
+            "queue_send", "turn_preview", "background", "compact_offer", AppUpdate.FEATURE,
         )
 
         private val BETTER_TITLES = mapOf(
