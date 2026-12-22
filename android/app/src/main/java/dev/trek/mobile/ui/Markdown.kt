@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +31,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import dev.trek.mobile.R
+import dev.trek.mobile.math.MathBlock
+import dev.trek.mobile.math.MathDetect
+import dev.trek.mobile.math.MathText
 import dev.trek.mobile.ui.theme.TrekType
 import kotlinx.coroutines.delay
 import androidx.compose.material3.Text
@@ -54,6 +58,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.Layout
@@ -69,6 +74,8 @@ sealed interface MdBlock {
     data class Paragraph(val text: String) : MdBlock
     data class Bullet(val marker: String, val text: String, val depth: Int) : MdBlock
     data class Code(val lang: String, val text: String) : MdBlock
+    /** Display maths: a formula of its own, and the source it was written as. */
+    data class Math(val tex: String, val source: String) : MdBlock
     data class Quote(val text: String) : MdBlock
     data object Rule : MdBlock
     /** A table: the header's cells set the width; each column leads, centres or trails. */
@@ -82,11 +89,23 @@ object MarkdownParser {
 
     fun blocks(src: String): List<MdBlock> {
         val out = mutableListOf<MdBlock>()
-        val lines = src.replace("\r\n", "\n").split('\n')
+        // A formula over several lines is read as one line: `$$`, the formula, `$$` stays whole.
+        val lines = MathDetect.joinLines(src.replace("\r\n", "\n")).split('\n')
         var i = 0
         val para = StringBuilder()
         fun flush() {
-            if (para.isNotBlank()) out.add(MdBlock.Paragraph(para.toString().trim()))
+            if (para.isNotBlank()) {
+                val text = para.toString().trim()
+                // Display maths in a paragraph is set on its own, between the text around it.
+                val parts = MathDetect.splitDisplay(text)
+                if (parts == null) out.add(MdBlock.Paragraph(text))
+                else for (p in parts) out.add(
+                    when (p) {
+                        is MathDetect.Part.Words -> MdBlock.Paragraph(p.text)
+                        is MathDetect.Part.Formula -> MdBlock.Math(p.tex, p.source)
+                    },
+                )
+            }
             para.clear()
         }
         while (i < lines.size) {
@@ -232,7 +251,7 @@ object MarkdownParser {
 /**
  * The agent's words as Trek on iPhone sets them: plain on the ground, Inter at 16 with room
  * between lines, code in JetBrains Mono on a soft chip, links in ember ink, code blocks in a
- * rimmed box with their language and a Copy button.
+ * rimmed box with their language and a Copy button, maths typeset (`math/MathViews.kt`).
  */
 @Composable
 fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.colors.text, size: Float = 16f) {
@@ -241,23 +260,27 @@ fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.co
     val code = SpanStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium, fontSize = (size * 0.86f).sp)
     val link = SpanStyle(color = c.emberInk)
     val body = TrekType.inter(size, extraLine = 3f).copy(color = color)
+    val read: (String) -> AnnotatedString = { MarkdownParser.inline(it, code, link) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (b in blocks) when (b) {
-            is MdBlock.Heading -> CodeChipText(
-                MarkdownParser.inline(b.text, code, link),
+            is MdBlock.Heading -> MathText(
+                b.text,
                 style = TrekType.inter(if (b.level <= 2) size + 4f else size + 1f, FontWeight.SemiBold).copy(color = color),
                 modifier = Modifier.semantics { heading() },
+                inline = read,
             )
-            is MdBlock.Paragraph -> CodeChipText(MarkdownParser.inline(b.text, code, link), style = body)
+            is MdBlock.Paragraph -> MathText(b.text, style = body, inline = read)
+            is MdBlock.Math -> MathBlock(b.tex, b.source, size = size, color = color)
             is MdBlock.Bullet -> Row(Modifier.padding(start = (b.depth * 14).dp)) {
-                Text(b.marker, style = body.copy(color = c.muted), modifier = Modifier.width(if (b.marker == "•") 16.dp else 24.dp))
-                CodeChipText(MarkdownParser.inline(b.text, code, link), style = body)
+                // The marker sits on the first line's baseline: a formula there may make the line taller.
+                Text(b.marker, style = body.copy(color = c.muted, lineHeight = TextUnit.Unspecified), modifier = Modifier.width(if (b.marker == "•") 16.dp else 24.dp).alignByBaseline())
+                MathText(b.text, style = body, modifier = Modifier.alignByBaseline(), inline = read)
             }
             is MdBlock.Code -> CodeBlock(b.lang, b.text, size)
             is MdBlock.Table -> MdTable(b, size, color, code, link)
             is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
                 Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(c.border))
-                CodeChipText(MarkdownParser.inline(b.text, code, link), style = body.copy(color = c.muted), modifier = Modifier.padding(start = 10.dp))
+                MathText(b.text, style = body.copy(color = c.muted), modifier = Modifier.padding(start = 10.dp), inline = read)
             }
             MdBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(c.border))
         }
@@ -275,18 +298,24 @@ const val CHIP_ROOM = "\u202F"
  * a little wider than the code, drawn per line when the code wraps.
  */
 @Composable
-fun CodeChipText(text: AnnotatedString, style: TextStyle, modifier: Modifier = Modifier) {
+fun CodeChipText(
+    text: AnnotatedString,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    /** What stands in the text's placeholders (formulas set in the line, `math/MathViews.kt`). */
+    inlineContent: Map<String, InlineTextContent> = emptyMap(),
+) {
     val c = Trek.colors
     val runs = remember(text) { text.getStringAnnotations(CODE_TAG, 0, text.length).filter { it.end > it.start } }
     if (runs.isEmpty()) {
-        Text(text, style = style, modifier = modifier)
+        Text(text, style = style, modifier = modifier, inlineContent = inlineContent)
         return
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val fill = c.text.copy(alpha = 0.06f)
     val rim = c.text.copy(alpha = 0.14f)
     Text(
-        text, style = style, onTextLayout = { layout = it },
+        text, style = style, onTextLayout = { layout = it }, inlineContent = inlineContent,
         modifier = modifier.drawBehind {
             val l = layout ?: return@drawBehind
             val corner = CornerRadius(5.dp.toPx())
@@ -370,8 +399,8 @@ private fun MdTable(t: MdBlock.Table, size: Float, color: Color, code: SpanStyle
                 all.forEachIndexed { r, row ->
                     row.forEachIndexed { col, cell ->
                         Box(Modifier.padding(horizontal = 11.dp, vertical = 8.dp)) {
-                            CodeChipText(
-                                MarkdownParser.inline(cell, code, link),
+                            MathText(
+                                cell,
                                 style = TrekType.inter(size * 0.88f, if (r == 0) FontWeight.SemiBold else FontWeight.Normal, extraLine = 2f).copy(
                                     color = color,
                                     textAlign = when (t.align[col]) {
@@ -381,6 +410,7 @@ private fun MdTable(t: MdBlock.Table, size: Float, color: Color, code: SpanStyle
                                     },
                                 ),
                                 modifier = Modifier.fillMaxWidth(),
+                                inline = { MarkdownParser.inline(it, code, link) },
                             )
                         }
                     }
