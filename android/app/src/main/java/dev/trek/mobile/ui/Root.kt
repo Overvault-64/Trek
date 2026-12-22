@@ -42,6 +42,7 @@ sealed interface Screen {
     data object EnterCode : Screen
     data object NewThread : Screen
     data class Thread(val key: String) : Screen
+    data class Note(val hostId: String, val noteId: String) : Screen
 }
 
 @Composable
@@ -88,23 +89,29 @@ fun TrekRoot(model: AppModel) {
     @Composable
     fun ScreenBody(screen: Screen) = when (screen) {
         is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::pop)
+        is Screen.Note -> NoteScreen(model, screen.hostId, screen.noteId, onBack = ::pop)
         Screen.Home -> if (welcome) {
-            WelcomeScreen(onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) })
+            WelcomeScreen(onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads })
         } else {
-            val needsYou = remember(ui.threads) { ThreadSections.of(ui.threads).needsYou.size }
+            val waiting = remember(ui.threads) { ThreadSections.of(ui.threads).needsYou }
+            val needsYou = waiting.size
             val working = remember(ui.threads) { ui.threads.count { it.thread.runState == RunState.WORKING } }
             Box(Modifier.fillMaxSize()) {
                 tabStates.SaveableStateProvider(tab.name) {
                     when (tab) {
                         Tab.Threads -> HomeScreen(
                             ui, model.notices, onOpen = { push(Screen.Thread(it)) }, onRefresh = model::wake,
+                            usage = { UsageButton(model) },
                         )
+                        Tab.Basecamp -> BasecampScreen(model, onOpen = { push(Screen.Thread(it)) }, onNewThread = { push(Screen.NewThread) })
+                        Tab.Notes -> NotesScreen(model, onOpen = { h, n -> push(Screen.Note(h, n)) })
+                        Tab.Search -> SearchScreen(model, onOpen = { push(Screen.Thread(it)) })
                         Tab.Settings -> SettingsScreen(ui, model, onScan = { push(Screen.Scan) }, onType = { push(Screen.EnterCode) })
                     }
                 }
-                BottomFade(if (tab == Tab.Threads) TabBarRoom + NewThreadRoom else TabBarRoom)
+                BottomFade(TabBarRoom + NewThreadRoom)
                 TabBar(tab, needsYou, onTab = { tab = it })
-                if (tab == Tab.Threads) NewThreadPill(working, onClick = { push(Screen.NewThread) })
+                NewThreadPill(working, waiting, onClick = { push(Screen.NewThread) }, onOpen = { push(Screen.Thread(it)) })
             }
         }
         Screen.Scan -> ScanScreen(
@@ -146,13 +153,17 @@ fun TrekRoot(model: AppModel) {
 }
 
 /** A screen's name for its saved state. */
-private fun screenKey(s: Screen) = if (s is Screen.Thread) "Thread:" + s.key else s.javaClass.simpleName
+private fun screenKey(s: Screen) = when (s) {
+    is Screen.Thread -> "Thread:" + s.key
+    is Screen.Note -> "Note:" + s.hostId + "/" + s.noteId
+    else -> s.javaClass.simpleName
+}
 
 /** How deep a screen sits: the tabs at the bottom, everything else one step in. */
 private fun depth(s: Screen) = if (s == Screen.Home) 0 else 1
 
 private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Screen>, List<String>>(
-    save = { list -> list.map { if (it is Screen.Thread) "Thread:" + it.key else it.javaClass.simpleName } },
+    save = { list -> list.map(::screenKey) },
     restore = { names ->
         names.mapNotNull {
             when (it) {
@@ -160,7 +171,11 @@ private val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scre
                 "Scan" -> Screen.Scan
                 "EnterCode" -> Screen.EnterCode
                 "NewThread" -> Screen.NewThread
-                else -> if (it.startsWith("Thread:")) Screen.Thread(it.removePrefix("Thread:")) else null
+                else -> when {
+                    it.startsWith("Thread:") -> Screen.Thread(it.removePrefix("Thread:"))
+                    it.startsWith("Note:") -> it.removePrefix("Note:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (h, n) -> Screen.Note(h, n) }
+                    else -> null
+                }
             }
         }.ifEmpty { listOf(Screen.Home) }
     },

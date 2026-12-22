@@ -56,6 +56,10 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import dev.trek.mobile.ui.theme.JetBrainsMono
 import dev.trek.mobile.ui.theme.Trek
 
@@ -67,6 +71,9 @@ sealed interface MdBlock {
     data class Code(val lang: String, val text: String) : MdBlock
     data class Quote(val text: String) : MdBlock
     data object Rule : MdBlock
+    /** A table: the header's cells set the width; each column leads, centres or trails. */
+    data class Table(val header: List<String>, val align: List<Align>, val rows: List<List<String>>) : MdBlock
+    enum class Align { Leading, Center, Trailing }
 }
 
 object MarkdownParser {
@@ -86,6 +93,14 @@ object MarkdownParser {
             val line = lines[i]
             val t = line.trim()
             when {
+                t.startsWith("|") -> {
+                    flush()
+                    val run = mutableListOf<String>()
+                    while (i < lines.size && lines[i].trim().startsWith("|")) run.add(lines[i++])
+                    i--
+                    val table = table(run)
+                    if (table != null) out.add(table) else out.add(MdBlock.Paragraph(run.joinToString(" ") { it.trim() }))
+                }
                 t.startsWith("```") -> {
                     flush()
                     val lang = t.removePrefix("```").trim()
@@ -122,6 +137,51 @@ object MarkdownParser {
         flush()
         return out
     }
+
+    /** Lines that start with "|": a table when the second is a separator row, else null. */
+    fun table(run: List<String>): MdBlock.Table? {
+        if (run.size < 2 || !isSeparator(run[1])) return null
+        val header = cells(run[0])
+        val n = header.size
+        val align = cells(run[1]).map {
+            val a = it.trim()
+            when {
+                a.startsWith(":") && a.endsWith(":") && a.length > 1 -> MdBlock.Align.Center
+                a.endsWith(":") -> MdBlock.Align.Trailing
+                else -> MdBlock.Align.Leading
+            }
+        }.let { it.take(n) + List((n - it.size).coerceAtLeast(0)) { MdBlock.Align.Leading } }
+        val rows = run.drop(2).map { row -> cells(row).let { it.take(n) + List((n - it.size).coerceAtLeast(0)) { "" } } }
+        return MdBlock.Table(header, align, rows)
+    }
+
+    private fun isSeparator(line: String): Boolean = '-' in line && line.all { it in "|-: \t" }
+
+    /** A row's cells: split on "|" outside code, "\|" a pipe of its own. */
+    fun cells(line: String): List<String> {
+        var s = line.trim().removePrefix("|")
+        if (s.endsWith("|") && !s.endsWith("\\|")) s = s.dropLast(1)
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var code = false
+        var i = 0
+        while (i < s.length) {
+            val ch = s[i]
+            when {
+                ch == '\\' && i + 1 < s.length -> { cur.append(s[i + 1]); i += 2; continue }
+                ch == '`' -> { code = !code; cur.append(ch) }
+                ch == '|' && !code -> { out.add(cur.toString().trim()); cur.clear() }
+                else -> cur.append(ch)
+            }
+            i++
+        }
+        out.add(cur.toString().trim())
+        return out
+    }
+
+    /** A code block's label: the fence's first word, bare and lowercased, or "code". */
+    fun codeLabel(fence: String): String =
+        fence.trim().split(Regex("\\s+")).first().filterNot { it in "{}." }.split(',').first().lowercase().ifEmpty { "code" }
 
     /** Inline: `code`, **bold**, *italic* / _italic_, [text](url). */
     fun inline(text: String, code: SpanStyle, link: SpanStyle): AnnotatedString = buildAnnotatedString {
@@ -193,7 +253,8 @@ fun Markdown(text: String, modifier: Modifier = Modifier, color: Color = Trek.co
                 Text(b.marker, style = body.copy(color = c.muted), modifier = Modifier.width(if (b.marker == "•") 16.dp else 24.dp))
                 CodeChipText(MarkdownParser.inline(b.text, code, link), style = body)
             }
-            is MdBlock.Code -> CodeBlock(b.lang, b.text)
+            is MdBlock.Code -> CodeBlock(b.lang, b.text, size)
+            is MdBlock.Table -> MdTable(b, size, color, code, link)
             is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
                 Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(c.border))
                 CodeChipText(MarkdownParser.inline(b.text, code, link), style = body.copy(color = c.muted), modifier = Modifier.padding(start = 10.dp))
@@ -253,7 +314,7 @@ fun CodeChipText(text: AnnotatedString, style: TextStyle, modifier: Modifier = M
 
 /** A code block: its language and Copy on top, the code below in mono, scrolling sideways. */
 @Composable
-private fun CodeBlock(lang: String, text: String) {
+private fun CodeBlock(lang: String, text: String, size: Float) {
     val c = Trek.colors
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
@@ -261,10 +322,15 @@ private fun CodeBlock(lang: String, text: String) {
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.border, shape)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 30.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(lang.ifEmpty { "code" }, style = TrekType.mono(11.5f), color = c.muted, modifier = Modifier.weight(1f))
+            Text(
+                MarkdownParser.codeLabel(lang), style = TrekType.mono(11.5f), color = c.muted, maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
             Row(
-                Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { clipboard.setText(AnnotatedString(text)); copied = true }
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                Modifier.heightIn(min = 30.dp).clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button) { clipboard.setText(AnnotatedString(text)); copied = true }
+                    .semantics(mergeDescendants = true) { contentDescription = if (copied) "Copied" else "Copy code" }
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
@@ -276,7 +342,72 @@ private fun CodeBlock(lang: String, text: String) {
         }
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.border))
         Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp)) {
-            Text(text, style = TrekType.mono(12.8f).copy(color = c.text), softWrap = false)
+            Text(text, style = TrekType.mono(size * 0.8f).copy(color = c.text), softWrap = false)
+        }
+    }
+}
+
+/** Where a table's rows and columns meet, kept by its layout for its lines. */
+private class Grid {
+    var x = IntArray(0)
+    var y = IntArray(0)
+}
+
+/**
+ * A Markdown table as the iPhone draws it: each column as wide as its widest cell up to 260dp
+ * (longer cells wrap), on a soft fill with a rim, the header row shaded, scrolling sideways.
+ */
+@Composable
+private fun MdTable(t: MdBlock.Table, size: Float, color: Color, code: SpanStyle, link: SpanStyle) {
+    val c = Trek.colors
+    val grid = remember(t) { Grid() }
+    val shape = RoundedCornerShape(12.dp)
+    val cols = t.header.size
+    val all = listOf(t.header) + t.rows
+    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        Layout(
+            content = {
+                all.forEachIndexed { r, row ->
+                    row.forEachIndexed { col, cell ->
+                        Box(Modifier.padding(horizontal = 11.dp, vertical = 8.dp)) {
+                            CodeChipText(
+                                MarkdownParser.inline(cell, code, link),
+                                style = TrekType.inter(size * 0.88f, if (r == 0) FontWeight.SemiBold else FontWeight.Normal, extraLine = 2f).copy(
+                                    color = color,
+                                    textAlign = when (t.align[col]) {
+                                        MdBlock.Align.Center -> TextAlign.Center
+                                        MdBlock.Align.Trailing -> TextAlign.End
+                                        MdBlock.Align.Leading -> TextAlign.Start
+                                    },
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            },
+            modifier = Modifier.padding(vertical = 1.dp).clip(shape).background(c.surface.copy(alpha = 0.6f))
+                .drawBehind {
+                    if (grid.y.size < 2) return@drawBehind
+                    drawRect(c.text.copy(alpha = 0.045f), size = Size(this.size.width, grid.y[1].toFloat()))
+                    for (r in 1 until grid.y.size - 1) {
+                        val w = (if (r == 1) 0.75.dp else 0.5.dp).toPx()
+                        drawRect(c.border, Offset(0f, grid.y[r] - w / 2), Size(this.size.width, w))
+                    }
+                    val w = 0.5.dp.toPx()
+                    for (col in 1 until grid.x.size - 1) drawRect(c.border.copy(alpha = c.border.alpha * 0.8f), Offset(grid.x[col] - w / 2, 0f), Size(w, this.size.height))
+                }
+                .border(0.75.dp, c.border, shape),
+        ) { parts, _ ->
+            val cap = 260.dp.roundToPx()
+            val widths = IntArray(cols) { col -> all.indices.maxOf { r -> parts[r * cols + col].maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(cap) } }
+            val placed = parts.mapIndexed { i, m -> m.measure(Constraints.fixedWidth(widths[i % cols])) }
+            val heights = IntArray(all.size) { r -> (0 until cols).maxOf { placed[r * cols + it].height } }
+            grid.x = IntArray(cols + 1).also { for (i in 0 until cols) it[i + 1] = it[i] + widths[i] }
+            grid.y = IntArray(all.size + 1).also { for (i in all.indices) it[i + 1] = it[i] + heights[i] }
+            layout(grid.x.last(), grid.y.last()) {
+                placed.forEachIndexed { i, p -> p.place(grid.x[i % cols], grid.y[i / cols]) }
+            }
         }
     }
 }

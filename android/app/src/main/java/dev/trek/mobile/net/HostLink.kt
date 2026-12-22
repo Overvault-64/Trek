@@ -1,0 +1,19 @@
+package dev.trek.mobile.net
+
+import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.ServerMessage
+
+/**
+ * A computer the app talks to: a paired one over the network ([TrekConnection]), or the demo's
+ * pretend one. What it hears comes back through a [TrekConnection.Listener].
+ */
+interface HostLink {
+    fun start()
+    fun stop()
+    /** Back in front, or the network changed: check the link now. */
+    fun wake()
+    /** Sends without waiting for a reply. False when there's no connection. */
+    fun send(message: ClientMessage): Boolean
+    /** Sends and waits for the reply that names it; fails with the computer's own words. */
+    suspend fun request(message: ClientMessage, timeoutMs: Long = 60_000): ServerMessage
+}

@@ -1,0 +1,441 @@
+package dev.trek.mobile.ui
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.trek.mobile.R
+import dev.trek.mobile.model.Block
+import dev.trek.mobile.model.StepWords
+import dev.trek.mobile.proto.ChangedFile
+import dev.trek.mobile.proto.ContextUse
+import dev.trek.mobile.proto.Cost
+import dev.trek.mobile.proto.Item
+import dev.trek.mobile.ui.theme.Trek
+import dev.trek.mobile.ui.theme.TrekType
+
+/** How many of a run's newest steps show when it opens; "Show earlier" adds 200 at a time. */
+private const val SHOWN_AT_FIRST = 40
+
+/**
+ * A run of the agent's steps, folded to one line ("Thought once · edited 2 files") that opens to
+ * the steps themselves, as on the iPhone. `open` is the reader's choice, or null for the default.
+ */
+@Composable
+fun StepsRow(block: Block.Steps, open: Boolean, onToggle: () -> Unit) {
+    val c = Trek.colors
+    val turn by animateFloatAsState(if (open) 90f else 0f, tween(220), label = "chevron")
+    Column(Modifier.fillMaxWidth().testTag("steps")) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onToggle).padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted,
+                modifier = Modifier.size(14.dp).rotate(turn),
+            )
+            val words = buildAnnotatedString {
+                append(block.summary)
+                if (block.failed > 0) {
+                    append(" · ")
+                    withStyle(SpanStyle(color = c.failed)) { append("${block.failed} failed") }
+                }
+            }
+            val shimmer = if (block.running && !reduceMotion()) {
+                val t = rememberInfiniteTransition(label = "shimmer")
+                t.animateFloat(1f, 0.45f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "a").value
+            } else 1f
+            Text(words, style = TrekType.subheadline, color = c.muted, modifier = Modifier.graphicsLayer { alpha = shimmer })
+        }
+        if (open) {
+            var shown by remember(block.id) { mutableStateOf(SHOWN_AT_FIRST) }
+            val hidden = (block.items.size - shown).coerceAtLeast(0)
+            Box(Modifier.padding(start = 6.dp, top = 8.dp).height(IntrinsicSize.Min)) {
+                Box(Modifier.padding(vertical = 6.dp).width(1.dp).fillMaxHeight().background(c.border))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (hidden > 0) {
+                        Text(
+                            if (hidden > 200) "Show 200 earlier · $hidden in all" else "Show $hidden earlier",
+                            style = TrekType.footnote, color = c.emberInk,
+                            modifier = Modifier.padding(start = 19.dp).clickable(role = Role.Button) { shown += 200 }.padding(vertical = 5.dp),
+                        )
+                    }
+                    for (item in block.items.takeLast(shown)) StepRow(item)
+                }
+            }
+        }
+    }
+}
+
+/** One step in an open run: its mark, what it did, and how it went; a tap opens its detail. */
+@Composable
+private fun StepRow(item: Item) {
+    val c = Trek.colors
+    val more = StepWords.hasMore(item)
+    var open by remember(item.id) { mutableStateOf(false) }
+    val failed = item.status == "failed" || item.status == "denied"
+    val running = item.kind == "tool" && item.status == "running"
+    val tint = when {
+        failed -> c.failed
+        running -> c.working
+        else -> c.muted
+    }
+    Column {
+        Row(
+            Modifier.fillMaxWidth().then(if (more) Modifier.clickable(role = Role.Button) { open = !open } else Modifier).padding(vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(10.dp).height(1.dp).background(c.border))
+            Spacer(Modifier.width(9.dp))
+            Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                Icon(painterResource(stepIcon(item)), null, tint = tint, modifier = Modifier.size(14.dp))
+            }
+            Spacer(Modifier.width(6.dp))
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (item.kind == "reasoning") {
+                    Text("Thought process", style = TrekType.subheadline, color = c.muted)
+                } else {
+                    Text(StepWords.verb(item), style = TrekType.subheadline, color = c.muted)
+                    val detail = item.detail.orEmpty()
+                    if (StepWords.isFile(item)) FileChip(detail, item.added ?: 0, item.removed ?: 0)
+                    else if (detail.isNotEmpty()) Text(
+                        detail, style = TrekType.mono(13.5f), color = c.text.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                when {
+                    running -> CircularProgressIndicator(Modifier.size(14.dp), color = c.working, strokeWidth = 1.75.dp)
+                    failed -> Icon(painterResource(R.drawable.lucide_circle_x), "Failed", tint = c.failed, modifier = Modifier.size(12.dp))
+                    item.kind == "tool" -> Icon(painterResource(R.drawable.lucide_check), "Done", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(12.dp))
+                }
+            }
+        }
+        if (open) Column(Modifier.padding(start = 41.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (item.kind == "reasoning") {
+                Markdown(item.text.orEmpty(), color = c.muted, size = 15f)
+            } else {
+                val detail = item.detail.orEmpty()
+                if (detail.length > 38 || item.tool == "command") Text(detail, style = TrekType.mono(12f), color = c.text.copy(alpha = 0.85f))
+                item.output?.takeIf { it.isNotEmpty() }?.let { out ->
+                    val shape = RoundedCornerShape(10.dp)
+                    Box(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(0.5.dp, c.border, shape)) {
+                        Text(
+                            out, style = TrekType.mono(11.5f), color = if (failed) c.failed else c.muted, softWrap = false,
+                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun stepIcon(item: Item): Int = if (item.kind == "reasoning") R.drawable.lucide_message_square_text else when (item.tool) {
+    "command" -> R.drawable.lucide_square_terminal
+    "read" -> R.drawable.lucide_file_text
+    "edit" -> R.drawable.lucide_square_pen
+    "search" -> R.drawable.lucide_search
+    "web" -> R.drawable.lucide_globe
+    "agent" -> R.drawable.lucide_users
+    else -> R.drawable.lucide_wrench
+}
+
+/** A sub-agent the agent sent out: its agent's logo, what it was asked, and where it stands. */
+@Composable
+fun SubAgentRow(item: Item) {
+    val c = Trek.colors
+    val link = item.sub_agent ?: return
+    val running = link.state == "running"
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(c.text.copy(alpha = 0.025f)).border(0.75.dp, c.text.copy(alpha = 0.10f), shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        AgentLogo(link.agent?.logo ?: link.agent?.key.orEmpty(), 20.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(link.label, style = TrekType.inter(15f, FontWeight.Medium), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            link.detail?.let { Text(it, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        when {
+            running -> CircularProgressIndicator(Modifier.size(15.dp), color = c.working, strokeWidth = 1.75.dp)
+            link.state == "needs_you" -> StatusDot(StatusKind.NeedsYou)
+            else -> Icon(painterResource(R.drawable.lucide_check), "Done", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(13.dp))
+        }
+    }
+}
+
+/** A file as a chip: its name in mono, and the lines it added and removed. */
+@Composable
+fun FileChip(path: String, added: Int, removed: Int, modifier: Modifier = Modifier) {
+    val c = Trek.colors
+    val name = path.trimEnd('/').substringAfterLast('/') + if (path.endsWith("/")) "/" else ""
+    val shape = RoundedCornerShape(6.dp)
+    Row(
+        modifier.heightIn(min = 23.dp).clip(shape).background(c.text.copy(alpha = 0.06f)).border(0.75.dp, c.text.copy(alpha = 0.14f), shape)
+            .padding(start = 5.dp, end = 7.5.dp, top = 2.dp, bottom = 2.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "$path, $added added, $removed removed" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(painterResource(R.drawable.lucide_file_text), null, tint = c.muted, modifier = Modifier.size(13.dp))
+        Text(
+            name, style = TrekType.mono(12.5f, FontWeight.Medium), color = c.text.copy(alpha = 0.9f),
+            maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false),
+        )
+        if (added + removed > 0) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("+$added", style = TrekType.mono(11f, FontWeight.Medium), color = c.additions)
+            Text("−$removed", style = TrekType.mono(11f, FontWeight.Medium), color = c.deletions)
+        }
+    }
+}
+
+/** The files a finished turn changed, by folder, with what each gained and lost. */
+@Composable
+fun ChangesCard(files: List<ChangedFile>, project: String? = null) {
+    if (files.isEmpty()) return
+    val c = Trek.colors
+    val shape = RoundedCornerShape(14.dp)
+    val added = files.sumOf { it.added }
+    val removed = files.sumOf { it.removed }
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(c.text.copy(alpha = 0.025f)).border(0.75.dp, c.text.copy(alpha = 0.10f), shape).testTag("changes"),
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "CHANGED FILES (${files.size})", style = TrekType.inter(12f, FontWeight.Medium).copy(letterSpacing = 0.3.sp), color = c.muted,
+            )
+            if (added + removed > 0) {
+                Text(" · ", style = TrekType.caption, color = c.muted)
+                DiffCounts(added, removed, 12f)
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = c.text.copy(alpha = 0.07f))
+        // By folder: the project's own first, under its name, then the rest by path.
+        val byFolder = files.groupBy { it.path.substringBeforeLast('/', "") }.toSortedMap()
+        var folded by remember { mutableStateOf(setOf<String>()) }
+        Column(Modifier.padding(vertical = 6.dp)) {
+            for ((folder, list) in byFolder) {
+                val shut = folder in folded
+                val label = folder.ifEmpty { project ?: "" }
+                if (label.isNotEmpty()) Row(
+                    Modifier.fillMaxWidth().heightIn(min = 32.dp)
+                        .clickable(role = Role.Button) { folded = if (shut) folded - folder else folded + folder }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted,
+                        modifier = Modifier.size(10.dp).rotate(if (shut) 0f else 90f),
+                    )
+                    Icon(painterResource(R.drawable.lucide_folder), null, tint = c.muted, modifier = Modifier.size(15.dp))
+                    Text(
+                        label, style = TrekType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (shut) Text("${list.size}", style = TrekType.footnote, color = c.muted.copy(alpha = 0.7f))
+                }
+                if (!shut) for (f in list) ChangedRow(f, indent = label.isNotEmpty())
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChangedRow(f: ChangedFile, indent: Boolean) {
+    val c = Trek.colors
+    val gone = f.status == "deleted"
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 34.dp).padding(start = if (indent) 30.dp else 14.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(painterResource(R.drawable.lucide_file_text), null, tint = c.muted, modifier = Modifier.size(15.dp))
+        // The name and its tag take what's left, so the counts line up at the right edge.
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                f.path.substringAfterLast('/'), style = TrekType.subheadline.copy(
+                    textDecoration = if (gone) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
+                ),
+                color = if (gone) c.muted else c.text.copy(alpha = 0.92f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            val tag: Pair<String, Color>? = when {
+                f.status == "added" || f.status == "untracked" -> "new" to c.additions
+                gone -> "deleted" to c.deletions
+                f.from != null -> "from ${f.from.substringAfterLast('/')}" to c.muted
+                else -> null
+            }
+            tag?.let { (words, color) ->
+                Text(
+                    words, style = TrekType.inter(11f, FontWeight.Medium), color = color,
+                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(color.copy(alpha = 0.12f)).padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
+        }
+        if (f.binary) Text("binary", style = TrekType.caption, color = c.muted) else DiffCounts(f.added, f.removed, 12f)
+    }
+}
+
+@Composable
+private fun DiffCounts(added: Int, removed: Int, size: Float) {
+    val c = Trek.colors
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = if (added == 0) c.muted.copy(alpha = 0.6f) else c.additions)) { append("+$added") }
+            withStyle(SpanStyle(color = c.muted.copy(alpha = 0.6f))) { append(" / ") }
+            withStyle(SpanStyle(color = if (removed == 0) c.muted.copy(alpha = 0.6f) else c.deletions)) { append("−$removed") }
+        },
+        style = TrekType.mono(size),
+    )
+}
+
+/** How full the context is, as a ring: ink, then caution past 75%, red past 90%. */
+@Composable
+fun ContextRing(percent: Int, size: androidx.compose.ui.unit.Dp, line: androidx.compose.ui.unit.Dp) {
+    val c = Trek.colors
+    val color = when {
+        percent >= 90 -> c.failed
+        percent >= 75 -> c.caution
+        else -> c.text.copy(alpha = 0.75f)
+    }
+    Canvas(Modifier.size(size)) {
+        val w = line.toPx()
+        val inset = w / 2
+        val arc = Size(this.size.width - w, this.size.height - w)
+        drawArc(c.text.copy(alpha = 0.14f), 0f, 360f, false, Offset(inset, inset), arc, style = Stroke(w))
+        drawArc(color, -90f, 360f * percent.coerceIn(0, 100) / 100f, false, Offset(inset, inset), arc, style = Stroke(w, cap = StrokeCap.Round))
+    }
+}
+
+/** Under the thread's title: how full its context is and what it costs; a tap says more. */
+@Composable
+fun ContextPill(context: ContextUse?, cost: Cost?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    if (context == null && cost == null) return
+    val c = Trek.colors
+    Row(
+        modifier.height(30.dp).glass(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 11.dp)
+            .testTag("context-pill")
+            .clearAndSetSemantics {
+                contentDescription = listOfNotNull(
+                    context?.let { "Context ${it.percent}% used" }, cost?.label?.ifEmpty { null }, cost?.cached,
+                ).joinToString(", ")
+                role = Role.Button
+            },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (context != null) {
+            ContextRing(context.percent, 14.dp, 2.dp)
+            Text(
+                "${context.percent}%", style = TrekType.inter(13f, FontWeight.Medium),
+                color = if (context.percent >= 90) c.failed else c.text,
+            )
+        }
+        cost?.label?.takeIf { it.isNotEmpty() }?.let {
+            if (context != null) Text("·", style = TrekType.inter(13f, FontWeight.Medium), color = c.muted.copy(alpha = 0.7f))
+            Text(it, style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        cost?.cached?.let {
+            Text("·", style = TrekType.inter(13f, FontWeight.Medium), color = c.muted.copy(alpha = 0.7f))
+            Text(it, style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, maxLines = 1)
+        }
+    }
+}
+
+/** What the context pill opens: the tokens used of the window, then what the thread costs. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ContextSheet(context: ContextUse?, cost: Cost?, onDismiss: () -> Unit) {
+    val c = Trek.colors
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.raised) {
+        Column(Modifier.padding(start = 22.dp, end = 22.dp, bottom = 28.dp).testTag("context-sheet"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (context != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                ContextRing(context.percent, 34.dp, 3.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("${context.percent}% context used", style = TrekType.headline, color = c.text)
+                    Text(
+                        "${StepWords.tokens(context.used)} of ${StepWords.tokens(context.window)} tokens",
+                        style = TrekType.subheadline, color = c.muted,
+                    )
+                }
+            }
+            if (context != null && cost != null) HorizontalDivider(thickness = 0.5.dp, color = c.border)
+            if (cost != null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(cost.label, style = TrekType.headline, color = c.text)
+                val billing = when (cost.billing) {
+                    "plan" -> "Covered by a plan" to R.drawable.lucide_shield_check
+                    "metered" -> "Billed per token" to R.drawable.lucide_gauge
+                    "local" -> "Runs on the computer: not billed" to R.drawable.lucide_laptop
+                    else -> null
+                }
+                billing?.let { (words, icon) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(painterResource(icon), null, tint = c.muted, modifier = Modifier.size(15.dp))
+                        Text(words + (cost.plan?.let { " · $it" } ?: ""), style = TrekType.subheadline, color = c.text)
+                    }
+                }
+                cost.detail?.let { Text(it, style = TrekType.footnote, color = c.muted) }
+                cost.cached?.let { Text(it, style = TrekType.subheadline, color = c.text) }
+                cost.cached_detail?.let { Text(it, style = TrekType.footnote, color = c.muted) }
+            }
+        }
+    }
+}

@@ -25,6 +25,7 @@ class TrekApp : Application() {
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             appVersion = BuildConfig.VERSION_NAME,
             deviceName = ::deviceName,
+            demoFlag = PrefsDemoFlag(getSharedPreferences("trek", MODE_PRIVATE)),
         )
         model.start()
     }
@@ -33,4 +34,11 @@ class TrekApp : Application() {
     private fun deviceName(): String =
         Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
             ?: Build.MODEL
+}
+
+/** The demo's on/off, kept in the app's preferences (not a secret: nothing of the user's is in it). */
+private class PrefsDemoFlag(private val prefs: android.content.SharedPreferences) : dev.trek.mobile.model.DemoFlag {
+    override var on: Boolean
+        get() = prefs.getBoolean("demo", false)
+        set(value) = prefs.edit().putBoolean("demo", value).apply()
 }

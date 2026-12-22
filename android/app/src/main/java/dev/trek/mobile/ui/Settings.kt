@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.trek.mobile.BuildConfig
 import dev.trek.mobile.R
+import dev.trek.mobile.demo.DemoHost
 import dev.trek.mobile.model.AppModel
 import dev.trek.mobile.model.HostUi
 import dev.trek.mobile.model.UiState
@@ -75,7 +76,7 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
         LazyColumn(
             Modifier.fillMaxSize().testTag("settings-list"),
             state = list,
-            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + 32.dp),
+            contentPadding = PaddingValues(top = top + BarHeight + 4.dp, bottom = bottom + TabBarRoom + NewThreadRoom + 32.dp),
         ) {
             item("title") { LargeTitle("Settings") }
             item("header") { Header(ui) }
@@ -87,7 +88,8 @@ fun SettingsScreen(ui: UiState, model: AppModel, onScan: () -> Unit, onType: () 
                     ui.hosts.forEachIndexed { i, h ->
                         if (i > 0) Hairline(start = 0.dp)
                         // The old pairing stays until a new one for the same computer replaces it.
-                        Machine(h, onUnpair = { unpairing = h }, onPairAgain = onScan, onRetry = { model.retry(h.hostId) })
+                        if (h.hostId == DemoHost.ID) DemoMachine(h, onLeave = model::endDemo)
+                        else Machine(h, onUnpair = { unpairing = h }, onPairAgain = onScan, onRetry = { model.retry(h.hostId) })
                     }
                 }
             }
@@ -197,6 +199,24 @@ private fun SettingsRow(
             subtitle?.let { Text(it, style = TrekType.footnote, color = c.muted) }
         }
         if (onClick != null) Icon(painterResource(R.drawable.lucide_chevron_right), null, tint = c.muted.copy(alpha = 0.6f), modifier = Modifier.size(15.dp))
+    }
+}
+
+/** The demo's pretend computer: what it is, and the way out to pairing a real one. */
+@Composable
+private fun DemoMachine(h: HostUi, onLeave: () -> Unit) {
+    val c = Trek.colors
+    Column(Modifier.testTag("machine-demo").padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(c.text.copy(alpha = 0.07f)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.lucide_laptop), null, tint = c.text, modifier = Modifier.size(16.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(h.name, style = TrekType.headline, color = c.text)
+                Text("The demo: a pretend computer with made-up threads", style = TrekType.footnote, color = c.muted)
+            }
+        }
+        InkButton("Pair with a computer", onLeave, Modifier.fillMaxWidth().testTag("leave-demo"))
     }
 }
 

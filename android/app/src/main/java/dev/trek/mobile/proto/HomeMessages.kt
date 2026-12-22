@@ -3,10 +3,9 @@ package dev.trek.mobile.proto
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 
-// What the thread list, Search, Usage, Basecamp and Notes ask a computer for (docs/MOBILE.md).
+// What the thread list and the Usage card ask a computer for (docs/MOBILE.md).
 
 /** What a computer serves beyond the first protocol, as `welcome` lists it (`features`). */
 object Feature {
@@ -71,7 +70,7 @@ sealed interface ThreadAction {
     }
 }
 
-/** The requests of these screens. */
+/** What the list and the Usage card ask for, beside [ClientMessage]'s own. */
 sealed interface HomeMessage : ClientMessage {
     data class Act(val threadId: String, val action: ThreadAction) : HomeMessage {
         override fun encode(id: String?) = obj("thread_action", id) {
@@ -84,72 +83,8 @@ sealed interface HomeMessage : ClientMessage {
         override fun encode(id: String?) = obj("machine_info", id) {}
     }
 
-    data class Search(val query: String, val limit: Int? = null) : HomeMessage {
-        override fun encode(id: String?) = obj("search", id) {
-            put("query", query)
-            limit?.let { put("limit", it) }
-        }
-    }
-
-    data object Usage : HomeMessage {
-        override fun encode(id: String?) = obj("usage", id) {}
-    }
-
     /** Spend one of the resets an agent granted. */
     data class UseReset(val creditId: String) : HomeMessage {
         override fun encode(id: String?) = obj("use_reset", id) { put("credit_id", creditId) }
     }
-
-    data class Basecamp(val range: BasecampRange) : HomeMessage {
-        override fun encode(id: String?) = obj("basecamp", id) { put("range", range.wire) }
-    }
-
-    data object Notes : HomeMessage {
-        override fun encode(id: String?) = obj("notes", id) {}
-    }
-
-    data class ReadNote(val noteId: String) : HomeMessage {
-        override fun encode(id: String?) = obj("note", id) { put("note_id", noteId) }
-    }
-
-    data class CreateNote(val body: String) : HomeMessage {
-        override fun encode(id: String?) = obj("create_note", id) { put("body", body) }
-    }
-
-    /** `modified`: as it was read; the computer refuses (`conflict`) if the note changed since. */
-    data class SaveNote(val noteId: String, val body: String, val modified: Long?) : HomeMessage {
-        override fun encode(id: String?) = obj("save_note", id) {
-            put("note_id", noteId)
-            put("body", body)
-            modified?.let { put("modified", it) }
-        }
-    }
-
-    data class DeleteNote(val noteId: String) : HomeMessage {
-        override fun encode(id: String?) = obj("delete_note", id) { put("note_id", noteId) }
-    }
-}
-
-/** Their replies. */
-sealed interface HomeReply : ServerMessage {
-    data class MachineInfo(override val re: String?, val platform: String) : HomeReply
-    data class SearchResults(override val re: String?, val results: List<SearchResult>) : HomeReply
-    data class UsageReply(override val re: String?, val usage: Usage) : HomeReply
-    data class BasecampReply(override val re: String?, val basecamp: Basecamp) : HomeReply
-    data class Notes(override val re: String?, val notes: List<NoteSummary>) : HomeReply
-    data class NoteReply(override val re: String?, val note: Note) : HomeReply
-}
-
-/** Reads one of these replies; null when `type` isn't one of them. */
-internal fun decodeHome(type: String, re: String?, o: JsonObject): ServerMessage? = when (type) {
-    "machine_info" -> HomeReply.MachineInfo(re, o.str("platform").orEmpty())
-    "search_results" -> HomeReply.SearchResults(re, o.each("results"))
-    // An entry that doesn't read is left out, not the whole reply.
-    "usage" -> HomeReply.UsageReply(re, wireJson.decodeFromJsonElement<Usage>(JsonObject(o - "providers")).copy(providers = o.each("providers")))
-    "basecamp" -> HomeReply.BasecampReply(
-        re, wireJson.decodeFromJsonElement<Basecamp>(JsonObject(o - "review")).copy(review = o.each("review")),
-    )
-    "notes" -> HomeReply.Notes(re, o.each("notes"))
-    "note" -> HomeReply.NoteReply(re, o.decode<Note>("note")!!)
-    else -> null
 }
