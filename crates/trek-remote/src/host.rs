@@ -944,7 +944,7 @@ pub enum HostRequest {
     AgentSend {
         req: AgentSendRequest,
         reply: Reply<AgentSent>,
-        },
+    },
     AgentSignIn {
         agent: String,
         reply: Reply<()>,
