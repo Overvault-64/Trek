@@ -8,7 +8,9 @@
 //! | `agents` / `subagents` [dur] | two background sub-agents that report back `dur` later        |
 //! | `mock:task` [dur]            | a sub-agent the turn waits on (in the foreground) for `dur`   |
 //! | `permission`                 | a command that needs approval (`mock:run <command>` at the   |
-//! |                              | prompt's end names it)                                        |
+//! |                              | prompt's end names it; `mock:about <words>` after that is     |
+//! |                              | what the agent says it's for; `mock:described <words>` asks   |
+//! |                              | with those words alone, and no command)                       |
 //! | `question`                   | multiple-choice questions (`mock:ask <question>` at the       |
 //! |                              | prompt's end words the first one)                             |
 //! | `plan` (or plan mode)        | a plan to approve before any change                          |
@@ -4445,15 +4447,25 @@ impl Session {
             .await
     }
 
-    /// Asks to run a command: its own, or the one the prompt ends with after `mock:run`.
+    /// Asks to run a command: its own, or the one the prompt ends with after `mock:run`, with what
+    /// it says of it after `mock:about`; or, after `mock:described`, only says what it would do.
     async fn permission(&mut self, text: &str) -> Step {
         self.say("The schema change needs the migration script to run.")
             .await?;
         let tool = self.id("tool");
-        let command = after_keyword(text, &["mock:run"]).unwrap_or("./scripts/migrate.sh --apply");
+        let about = after_keyword(text, &["mock:about"]);
+        let described = after_keyword(text, &["mock:described"]);
+        let line = text.split("mock:about").next().unwrap_or_default();
+        let command = described
+            .or(after_keyword(line, &["mock:run"]))
+            .unwrap_or("./scripts/migrate.sh --apply");
         self.tool_start(&tool, "Run command", command).await?;
         // The user's rules apply here too, so the rules can be tried out on the mock.
-        let call = Call::command("mock", command);
+        let call = Call {
+            about: about.map(str::to_string),
+            described: described.is_some(),
+            ..Call::command("mock", command)
+        };
         let ruling = crate::rules::ruling(
             &crate::rules_for(self.bot.as_ref()),
             std::slice::from_ref(&call),
