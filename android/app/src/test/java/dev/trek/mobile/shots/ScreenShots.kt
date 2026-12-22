@@ -70,6 +70,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("notes", Tab.Notes, emptyList()),
             Triple("settings", Tab.Settings, emptyList()),
             Triple("search", Tab.Search, emptyList()),
+            Triple("search-two-machines", Tab.Search, emptyList()),
             Triple("search-hits", Tab.Search, emptyList()),
             Triple("search-scrolled", Tab.Search, emptyList()),
             Triple("search-sub-agent", Tab.Search, emptyList()),
