@@ -138,39 +138,6 @@ def panel(kind):
       </picture>{"".join(shots)}<span class="vh" role="status"></span></div>'''
 
 
-# The middle of the home page: what agents and computers do together in Trek, each part with the
-# whole window of one real thread (`wide`) and, on a phone, a crop of it at the app's own size
-# (`crop`: a `detail-*` picture and its size in points).
-PARTS = [
-    dict(slug="machines", tab="Computers", wide="job-machines", crop=("job-machines", 272, 332),
-         title="Your other computers",
-         text="Pair another computer that runs Trek. Start a thread there and follow it from here.",
-         alt="A thread that ran on a paired Mac mini, open on this computer. Codex reports a load test in a table. The sidebar lists the Mac mini and its threads under Devices.",
-         links=[]),
-    dict(slug="agents", tab="Agents", wide="job-browser", crop=("job-handed", 359, 286),
-         title="One agent puts others to work",
-         text="Give Claude Code the whole job. It hands parts to Codex and to smaller models, hears back in the same thread, then tries the result in Trek’s Browser.",
-         alt="Claude Code has handed parts of a job to GPT-5.6 Luna, Haiku 5.5 and GPT-5.6 Sol, and two have answered. Beside the chat, Trek’s Browser shows the sign-in page it opened, tried and fixed.",
-         links=[("How agents work together", "/features/delegation/"), ("How the Browser works", "/features/browser/")]),
-    dict(slug="inbox", tab="Inbox", wide="job-inbox", crop=("job-inbox", 272, 366),
-         title="One inbox for every project",
-         text="Questions from every project wait in one list. The rest keep working while you answer.",
-         alt="Two threads from two projects wait in the Inbox at the top of the sidebar. The open one is Codex asking whether to keep iOS 16.",
-         links=[("How the inbox works", "/features/inbox/")]),
-]
-# What a part gains with a later version of Trek: a sentence, and the picture that shows it. `since`
-# is the first release that carries the change: nothing of this shows until the latest release is
-# that one or a newer one. An empty `since` keeps it off the page.
-LATER = {
-    "machines": dict(
-        since="0.4.84",
-        more="An agent can start threads there too, once that computer allows it, and is told when they finish.",
-        wide="job-far", crop=("job-far", 359, 220),
-        alt="Claude Code, on this computer, has started a load test on a paired Mac mini and reports its result in a table. The sidebar lists the Mac mini and that thread under Devices."),
-}
-MIDDLE_TITLE = "Agents and computers, working together"
-
-
 def reached(version, since):
     """True when `version` (the release people can download) is `since` or newer. A beta never counts."""
     def key(v):
@@ -181,44 +148,14 @@ def reached(version, since):
     return have is not None and need is not None and have >= need
 
 
-def released(part, version):
-    """The part as `version` has it: with what `LATER` adds once that release is out."""
-    later = LATER.get(part["slug"])
-    if not later or not reached(version, later["since"]):
-        return part
-    return {**part, **later, "text": f'{part["text"]} {later["more"]}'}
-
-
-def shot(part, extra=""):
-    """The part's window; on a phone, its crop."""
-    src = f"/assets/img/ask/{part['wide']}"
-    name, w, h = part["crop"]
-    return f'''<picture{extra}>
-          <source width="{w}" height="{h}" media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="/assets/img/ask/detail-{name}-night.webp">
-          <source width="{w}" height="{h}" media="(max-width: 640px)" srcset="/assets/img/ask/detail-{name}-paper.webp">
-          <source width="1360" height="850" media="(prefers-color-scheme: dark)" srcset="{src}-night@1x.webp 1x, {src}-night.webp 2x">
-          <img src="{src}-paper.webp" srcset="{src}-paper@1x.webp 1x, {src}-paper.webp 2x" width="1360" height="850" alt="{part["alt"]}" loading="lazy"></picture>'''
-
-
-def links(part):
-    return "".join(f'<a href="{href}">{text} →</a>' for text, href in part["links"])
-
-
 def stage(version):
-    """One window with a tab for each part. The tabs are radio buttons, so they work without script."""
-    tabs, shots, says, more = [], [], [], []
-    for n, part in enumerate(released(part, version) for part in PARTS):
-        tabs.append(f'<label><input type="radio" name="stage" value="{n}"{" checked" if n == 0 else ""}><span>{part["tab"]}</span></label>')
-        says.append(f'<p data-for="{n}">{part["text"]}</p>')
-        if part["links"]:
-            more.append(f'<p data-for="{n}">{links(part)}</p>')
-        shots.append(shot(part, f' data-for="{n}"'))
-    return f'''<section class="tabstage" id="more" aria-labelledby="stage-title">
-      <h2 id="stage-title">{MIDDLE_TITLE}</h2>
-      <fieldset><legend class="vh">Show</legend>{"".join(tabs)}</fieldset>
-      <div class="tabstage-say">{"".join(says)}</div>
-      <div class="viewport"><div class="screen">{"".join(shots)}</div></div>
-      <div class="tabstage-more">{"".join(more)}</div></section>'''
+    """Illustrated examples. The machine capability is gated on the stable desktop release."""
+    extra = (" An agent can also start a thread there once that computer allows it."
+             if reached(version, "0.4.84") else "")
+    examples = Path(__file__).with_name("examples.html").read_text()
+    return (examples.replace("<!--claude-->", mark("Claude Code"))
+            .replace("<!--codex-->", mark("Codex"))
+            .replace("<!--remote-->", extra))
 
 
 APP_STORE = "https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022"
@@ -248,7 +185,7 @@ def companion():
         <p id="pricing">Pair one computer for free. See <a href="/support/#trek-plus">what Trek Plus adds</a>.</p>
         <p>On Android or another phone, open <a href="/remote/">Trek’s web remote</a> in your browser.</p>
       </div>
-      <div class="handsets">
+      <div class="handsets" data-rise>
         {screen("threads", "Trek’s iPhone inbox with Migrate the schema under Needs you")}
         {screen("approval", "The Migrate the schema thread on iPhone, with a request from Claude Code")}
       </div>
@@ -266,10 +203,8 @@ def workspace():
           <summary>{title}</summary><p>{copy}</p>
           <a href="/assets/img/ask/w-{key}-paper.webp" data-full-night="/assets/img/ask/w-{key}-night.webp" aria-label="Enlarge {title} screenshot">
             <picture>
-              <source width="{width}" height="{height}" media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="/assets/img/ask/detail-{key}-night.webp">
-              <source width="{width}" height="{height}" media="(max-width: 640px)" srcset="/assets/img/ask/detail-{key}-paper.webp">
-              <source width="1360" height="850" media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/w-{key}-night@1x.webp 1x, /assets/img/ask/w-{key}-night.webp 2x">
-            <img src="/assets/img/ask/w-{key}-paper@1x.webp" srcset="/assets/img/ask/w-{key}-paper.webp 2x" loading="lazy" width="1360" height="850" alt="{alt}"></picture><span>Enlarge {title} screenshot ↗</span>
+              <source width="{width}" height="{height}" media="(prefers-color-scheme: dark)" srcset="/assets/img/ask/detail-{key}-night.webp">
+              <img src="/assets/img/ask/detail-{key}-paper.webp" loading="lazy" width="{width}" height="{height}" alt="{alt}"></picture><span>Enlarge {title} screenshot ↗</span>
           </a></details>''' for i, (key, width, height, title, copy, alt) in enumerate(views)) + '</section>'
 
 
@@ -289,8 +224,8 @@ def home(rows, installer, sponsors_enabled, version=""):
       {installer}
     </section>{first()}</div>
     <div class="route">
-      <section id="agents" class="roster"><h2>Supported agents</h2><p>Keep the same logins and subscriptions you use in the terminal.</p>
-        <ul>{logos}</ul><p>Also supports Droid, Antigravity CLI and other agents that speak ACP.</p>
+      <section id="agents" class="roster" data-rise><h2>Supported agents</h2><p>Keep the same logins and subscriptions you use in the terminal.</p>
+        <ul data-names>{logos}</ul><p>Also supports Droid, Antigravity CLI and other agents that speak ACP.</p>
       </section>
       <div id="features">{stage(version)}</div>
       {companion()}

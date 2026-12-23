@@ -59,11 +59,10 @@ runs it; it needs Pillow, so set `TREK_SITE_PYTHON` if `python3` lacks it).
 - The first screen's window (`FIRST` in `tour.py`) is four states of that scene in order. A phone
   shows the sidebar first, then the chat at 576×1000, where it is 359 points wide. The ringed
   controls (`SPOTS`) are in points from each picture's top left.
-- The middle of the home page (`PARTS` in `tour.py`) is one window with a tab for each part; a
-  phone shows a crop of each. `LATER` holds what a part gains with a later release: a sentence
-  and the picture that shows it (`job-far`, from `scene.sh far`). They show only once the latest
-  release, which `build.py` reads when it builds the site, is the version in `since` or a newer
-  one. An empty `since` keeps them off the page.
+- The home page examples in `examples.html` illustrate agent review, worktrees, picking a browser
+  element and a paired computer. They run locally. The extra sentence about starting a remote
+  thread from an agent stays behind the release check in `tour.py`. Study, Basecamp and Connections
+  show details from captures and link to the full windows.
 - `worktree-paper.webp`, `worktree-night.webp` (and `@1x`): the "New thread runs in" menu, from the
   isolated app (`trek-dev start`, a demo Git project with three changed files, `control type x`,
   `control key "backspace shift-enter shift-enter shift-enter shift-enter shift-enter"` so the empty

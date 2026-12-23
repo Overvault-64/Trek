@@ -908,41 +908,6 @@ html:not(.js) .first-steps { display: none; }
   .first.is-live .viewport { transition: width 360ms var(--out); }
 }
 
-/* The middle of the home page: one window with a tab for each part. The tabs are radio buttons;
-   :has() shows the picked part's picture and words. */
-.tabstage { padding: clamp(42px,5vw,72px) 0; border-top: 1px solid var(--bd); }
-.tabstage { text-align: center; }
-.tabstage fieldset { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin: 26px 0 0; padding: 4px; border: 0; border-radius: 14px; background: var(--surface); }
-.tabstage label { position: relative; }
-.tabstage input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-.tabstage label span { display: block; padding: 11px 18px; border-radius: 10px; font-size: var(--body); font-weight: 600; color: var(--ink-2); }
-.tabstage label:hover span { color: var(--ink); }
-.tabstage input:checked + span { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--bd), 0 1px 2px rgb(var(--shade)/.08); }
-.tabstage input:focus-visible + span { outline: 2px solid var(--work); outline-offset: 2px; }
-.tabstage-say, .tabstage-more { display: grid; max-width: 62ch; margin: 18px auto 26px; }
-.tabstage-say p { text-wrap: balance; }
-.tabstage-more { margin: 14px auto 0; }
-:is(.tabstage-say, .tabstage-more) p { grid-area: 1 / 1; }
-.tabstage-more a { margin: 4px 12px 0; padding-block: 8px; }
-.tabstage [data-for] { visibility: hidden; opacity: 0; }
-.tabstage:has([value="0"]:checked) [data-for="0"], .tabstage:has([value="1"]:checked) [data-for="1"],
-.tabstage:has([value="2"]:checked) [data-for="2"] { visibility: visible; opacity: 1; }
-@media (prefers-reduced-motion: no-preference) { .tabstage .screen picture { transition: opacity .22s ease, visibility .22s; } }
-/* On a phone each part is a crop of the window, on a plate. */
-@media (max-width: 640px) {
-  .tabstage [data-for] { display: none; }
-  .tabstage:has([value="0"]:checked) [data-for="0"], .tabstage:has([value="1"]:checked) [data-for="1"],
-  .tabstage:has([value="2"]:checked) [data-for="2"] { display: block; }
-  .tabstage .viewport { padding: 14px; border: 1px solid var(--bd); border-radius: 20px; background: var(--surface); box-shadow: none; }
-  .tabstage .screen { aspect-ratio: auto; display: grid; }
-  .tabstage .screen picture { position: static; grid-area: 1 / 1; align-self: start; }
-  .tabstage .screen img { display: block; width: 100%; max-width: 544px; height: auto; margin-inline: auto; border-radius: 12px; box-shadow: 0 0 0 1px var(--bd-2), 0 14px 30px -12px rgb(var(--shade)/.26); }
-}
-/* A browser without :has() shows the first part and no tabs. After the phone rules, so it wins there too. */
-@supports not selector(:has(*)) {
-  .tabstage fieldset { display: none; }
-  .tabstage [data-for="0"] { display: block; visibility: visible; opacity: 1; }
-}
 
 #every h3 { font-size: var(--section); color: var(--ink); margin: 20px 0 6px; }
 #every ul { padding-left: 22px; list-style: disc; margin-bottom: 20px; font-size: var(--body); }
@@ -1016,7 +981,7 @@ html:not(.js) .detail button { display: none; }
 }
 
 .dot-trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; }
-.workspace { position: relative; border-top: 1px solid var(--bd); padding: 56px 0; min-height: min(43vw, 550px); display: flex; flex-direction: column; justify-content: center; }
+.workspace { position: relative; border-top: 1px solid var(--bd); padding: 56px 0; min-height: clamp(460px, 43vw, 550px); display: flex; flex-direction: column; justify-content: center; }
 .workspace details { width: 38%; border-bottom: 1px solid var(--bd); }
 .workspace summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; font: 600 var(--subhead)/1.2 var(--display); padding: 16px 0; }
 .workspace summary::-webkit-details-marker { display: none; }
@@ -1025,10 +990,12 @@ html:not(.js) .detail button { display: none; }
 .workspace summary:hover { color: var(--work); }
 .workspace p { margin-bottom: 20px; }
 .workspace details a { position: absolute; width: 57%; top: 50%; right: 0; transform: translateY(-50%); padding: 0; cursor: zoom-in; }
-.workspace img { display: block; width: 100%; height: auto; border-radius: 2%; box-shadow: 0 0 0 1px var(--bd), 0 20px 48px -18px rgb(var(--shade) / .26); }
+.workspace picture { display: grid; place-items: center; padding: 6%; min-height: 320px; border-radius: 24px; background: var(--surface); }
+.workspace img { display: block; max-width: 100%; height: auto; border-radius: 12px; box-shadow: 0 0 0 1px var(--bd), 0 20px 48px -18px rgb(var(--shade) / .26); }
 @media (max-width:800px) {
-  .workspace { padding-block: 38px; }
+  .workspace { padding-block: 38px; min-height: 0; }
   .workspace details { width: 100%; }
+  .workspace picture { min-height: 0; }
   .workspace details a { position: static; transform: none; width: 100%; margin-bottom: 22px; }
 }
 
@@ -1053,6 +1020,9 @@ html:not(.js) .detail button { display: none; }
   .handsets picture { transition: transform 380ms var(--out); }
   .handsets picture:first-child { transform: translateX(5%) rotate(-5deg); }
   .handsets picture:last-child { transform: translateX(-5%) rotate(5deg); }
+  .is-armed .handsets:not(.is-in) picture:first-child { transform: translateX(30%); }
+  .is-armed .handsets:not(.is-in) picture:last-child { transform: translateX(-30%); }
+  .is-armed .handsets.is-in:not(:hover) picture { transition-duration: 820ms; }
   .handsets:hover picture { transform: none; }
 }
 .apple-credit { padding: 0 24px; font-size: var(--note); color: var(--ink-2); }

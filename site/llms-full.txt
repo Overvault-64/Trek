@@ -45,19 +45,43 @@ Keep the same logins and subscriptions you use in the terminal.
 
 Also supports Droid, Antigravity CLI and other agents that speak ACP.
 
-## Agents and computers, working together
+## A second pair of eyes.
 
-ComputersAgentsInbox
+Ask Claude Code to build a music player and have Codex review it. The review comes back to the same thread.
 
-Pair another computer that runs Trek. Start a thread there and follow it from here.
+Claude Code
 
-Give Claude Code the whole job. It hands parts to Codex and to smaller models, hears back in the same thread, then tries the result in Trek’s Browser.
+“I added keyboard controls. Can you check them?”
 
-Questions from every project wait in one list. The rest keep working while you answer.
+Codex
 
-[How agents work together →](https://trekdesktop.com/features/delegation/)[How the Browser works →](https://trekdesktop.com/features/browser/)
+“Space pauses the song, but it scrolls the page too.”
 
-[How the inbox works →](https://trekdesktop.com/features/inbox/)
+Claude Code
+
+“Fixed. Now Space only pauses the song.”
+
+[How agents work together →](https://trekdesktop.com/features/delegation/)
+
+## One project. Two takes.
+
+Give each agent a Git worktree. They can edit the same files without overwriting each other’s work.
+
+Switch between Claude Code’s record and Codex’s cassette. Which would you ship?
+
+[Set up worktrees →](https://trekdesktop.com/docs/worktrees/)
+
+## Point to the part you mean.
+
+Pick an element in Trek’s Browser and send it to the agent. It can edit the code and check the result on the page.
+
+[Explore the Browser →](https://trekdesktop.com/features/browser/)
+
+## Put your other computer to work.
+
+Start a thread from your laptop and run it on a paired computer. The files and tools stay on that machine.
+
+[Pair a computer →](https://trekdesktop.com/docs/machines/)
 
 ## Trek for iPhone and iPad
 
@@ -73,19 +97,19 @@ On Android or another phone, open [Trek’s web remote](https://trekdesktop.com/
 
 Bring a paper or your notes. Ask an agent to teach you one idea at a time, then quiz you on it.
 
-[     Enlarge Study screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-study-paper.webp)
+[   Enlarge Study screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-study-paper.webp)
 
 ### Basecamp
 
 See what finished, what failed and where the tokens went. Open a total to see the threads behind it. API cost uses API rates, separate from your subscription.
 
-[     Enlarge Basecamp screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-basecamp-paper.webp)
+[   Enlarge Basecamp screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-basecamp-paper.webp)
 
 ### Connections
 
 Connect GitHub, Google Workspace, Microsoft 365 and more. The tools you enable are available to every agent in new sessions.
 
-[     Enlarge Connections screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-connections-paper.webp)
+[   Enlarge Connections screenshot ↗ ](https://trekdesktop.com/assets/img/ask/w-connections-paper.webp)
 
 ## Using Trek
 

@@ -54,6 +54,34 @@ test('every guide appears in Docs or Compare at its original address', () => {
 });
 
 const chrome = findChrome();
+test('the illustrated examples switch branches, change the mascot and return a local test result', {
+  skip: !chrome || !!process.env.SITE_TEST_NO_BROWSER,
+}, async () => {
+  const server = await serve(0, ROOT);
+  let browser;
+  try {
+    browser = await openChrome(chrome);
+    await browser.go('http://127.0.0.1:' + server.address().port + '/', 390, 'dark');
+    const states = await browser.run(`(() => {
+      const one = q => document.querySelector(q);
+      const visible = q => getComputedStyle(one(q)).visibility === 'visible';
+      const vinyl = visible('.pressing') && !visible('.cassette');
+      one('.music [value="tape"]').click();
+      const tape = visible('.cassette') && !visible('.pressing');
+      one('.mascot').click();
+      const shades = one('.mascot').getAttribute('aria-pressed');
+      one('.mascot').click();
+      one('.send-test').click();
+      return [vinyl, tape, shades, one('.mascot').getAttribute('aria-pressed'), visible('.receipt'),
+        document.documentElement.scrollWidth <= innerWidth];
+    })()`);
+    assert.deepEqual(states, [true, true, 'true', 'false', true, true]);
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+});
+
 test('the outline follows links and scrolling, including the last headings of short docs', {
   skip: !chrome || !!process.env.SITE_TEST_NO_BROWSER,
 }, async () => {

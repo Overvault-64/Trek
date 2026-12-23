@@ -318,7 +318,8 @@ def home():
         phone_ld(),
         faq_ld(tour.FAQ),
     ]
-    return page(head(TITLE, DESC, "/", OG_DESC, ld), mast("#get"), tour.home(DATA["rows"], card("hero", "get"), DATA["sponsorsEnabled"], VERSION))
+    examples = '<link rel="stylesheet" href="/assets/ask/examples.css">\n<script src="/assets/ask/examples.js" defer></script>\n'
+    return page(head(TITLE, DESC, "/", OG_DESC, ld, extra=examples), mast("#get"), tour.home(DATA["rows"], card("hero", "get"), DATA["sponsorsEnabled"], VERSION))
 
 
 # ---- the compare pages, from content/*.md ----
