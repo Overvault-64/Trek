@@ -366,8 +366,14 @@ class AppModel(
         val generation = store.generation
         scope.launch {
             try {
-                val reply = conn.request(ClientMessage.TranscriptBefore(threadId, gap.before, limit = gap.limit), timeoutMs = 20_000)
-                if (reply is ServerMessage.TranscriptPage) flow.update { it.copy(store = it.store.fill(reply.items, generation)) }
+                val pages = gap.bridge { before, limit ->
+                    val current = flow.value.store
+                    if (current.generation != generation || current.gap != gap) return@launch
+                    val reply = conn.request(ClientMessage.TranscriptBefore(threadId, before, limit), timeoutMs = 20_000)
+                    if (reply !is ServerMessage.TranscriptPage || reply.threadId != threadId) throw RequestFailed("Couldn't read earlier messages.")
+                    reply
+                }
+                flow.update { if (it.store.gap == gap) it.copy(store = it.store.fill(pages, generation)) else it }
             } catch (e: RequestFailed) {
                 // Not checked: what was kept stays, unless it would sit across a hole.
                 flow.update { ui ->

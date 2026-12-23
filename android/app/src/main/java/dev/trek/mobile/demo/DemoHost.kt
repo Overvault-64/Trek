@@ -796,7 +796,7 @@ class DemoHost(
         const val PC = "demo-pc"
         const val PC_NAME = "Studio PC"
         val FEATURES = listOf(
-            "bot_chats", "resume_interrupted", "limit_actions", "continue_on_account",
+            "bot_chats", "turn_diff", "tool_output", "resume_interrupted", "limit_actions", "continue_on_account",
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
             "card_actions", "uploads", "attachment", "basecamp_v2", "use_reset", "media", "note_images", "note_files",
             "diff_viewed", "secret_answer", "server_answer", "connections", "rules", "side_chat", "switch_preview",

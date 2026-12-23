@@ -87,12 +87,12 @@ private const val SHOWN_AT_FIRST = 40
  * the steps themselves, as on the iPhone. `open` is the reader's choice, or null for the default.
  */
 @Composable
-fun StepsRow(block: Block.Steps, open: Boolean, onToggle: () -> Unit) {
+fun StepsRow(block: Block.Steps, open: Boolean, output: @Composable (Item) -> Unit = {}, onToggle: () -> Unit) {
     val c = Trek.colors
     val turn by animateFloatAsState(if (open) 90f else 0f, tween(220), label = "chevron")
     Column(Modifier.fillMaxWidth().testTag("steps")) {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onToggle)
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).testTag("toggle-steps").clickable(role = Role.Button, onClick = onToggle)
                 .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }.padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -132,7 +132,7 @@ fun StepsRow(block: Block.Steps, open: Boolean, onToggle: () -> Unit) {
                             modifier = Modifier.padding(start = 19.dp).clickable(role = Role.Button) { shown += 200 }.padding(vertical = 5.dp),
                         )
                     }
-                    for (item in block.items.takeLast(shown)) StepRow(item)
+                    for (item in block.items.takeLast(shown)) StepRow(item, output)
                 }
             }
         }
@@ -141,7 +141,7 @@ fun StepsRow(block: Block.Steps, open: Boolean, onToggle: () -> Unit) {
 
 /** One step in an open run: its mark, what it did, and how it went; a tap opens its detail. */
 @Composable
-internal fun StepRow(item: Item) {
+internal fun StepRow(item: Item, output: @Composable (Item) -> Unit = {}) {
     val c = Trek.colors
     val more = StepWords.hasMore(item)
     var open by remember(item.id) { mutableStateOf(false) }
@@ -154,7 +154,7 @@ internal fun StepRow(item: Item) {
     }
     Column {
         Row(
-            Modifier.fillMaxWidth().then(if (more) Modifier.clickable(role = Role.Button) { open = !open } else Modifier).padding(vertical = 5.dp),
+            Modifier.fillMaxWidth().then(if (more) Modifier.testTag("step-${item.id}").clickable(role = Role.Button) { open = !open } else Modifier).padding(vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.width(10.dp).height(1.dp).background(c.border))
@@ -199,6 +199,7 @@ internal fun StepRow(item: Item) {
                         )
                     }
                 }
+                output(item)
             }
         }
     }

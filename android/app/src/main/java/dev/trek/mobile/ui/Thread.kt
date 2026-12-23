@@ -148,7 +148,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     var sheet by remember(key) { mutableStateOf<SubAgentTarget?>(null) }
     // The Git sheet, and a turn's changed files with the one opened first (null: the list).
     var gitOpen by remember(key) { mutableStateOf(false) }
-    var diff by remember(key) { mutableStateOf<Pair<List<ChangedFile>, String?>?>(null) }
+    var diff by remember(key) { mutableStateOf<Triple<List<ChangedFile>, String?, String?>?>(null) }
     fun serves(f: String) = host?.features?.contains(f) == true
     fun opener(link: SubAgentLink?, kid: String?, call: String?, orSheet: Boolean = false): (() -> Unit)? {
         val r = row ?: return null
@@ -407,7 +407,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                             }
                             when (b) {
                                 is Block.Steps -> StepsRow(
-                                    b, open = toggled[b.id] ?: (working && b.id == lastRun),
+                                    b, output = { ToolOutputRest(model, key, it) }, open = toggled[b.id] ?: (working && b.id == lastRun),
                                     onToggle = { toggled = toggled + (b.id to !(toggled[b.id] ?: (working && b.id == lastRun))) },
                                 )
                                 is Block.One -> when {
@@ -418,7 +418,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                         b.item.files.orEmpty(), row?.thread?.project?.takeIf { !it.isNone }?.name,
                                         // In the card's order: by folder.
                                         onOpen = { path ->
-                                            diff = b.item.files.orEmpty().groupBy { it.path.substringBeforeLast('/', "") }.toSortedMap().values.flatten() to path
+                                            val files = b.item.files.orEmpty().groupBy { it.path.substringBeforeLast('/', "") }.toSortedMap().values.flatten()
+                                            diff = Triple(files, path, b.item.id.takeIf { serves("turn_diff") })
                                         },
                                     )
                                     b.item.kind == "card" && b.item.card != null -> TranscriptCard(model, key, b.item.card)
@@ -743,7 +744,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         Toasts(snack)
         sheet?.let { t -> SubAgentSheet(model, t, onDismiss = { sheet = null }) }
         if (gitOpen) GitSheet(model, key, onDismiss = { gitOpen = false })
-        diff?.let { (files, path) -> DiffSheet(model, key, files, path, onDismiss = { diff = null }) }
+        diff?.let { (files, path, turn) -> DiffSheet(model, key, files, path, turn = turn, onDismiss = { diff = null }) }
         sideAsk?.let { q -> SideChatSheet(model, key, q, onDismiss = { sideAsk = null }) }
         if (previewing) SwitchPreviewSheet(model, key, onDismiss = { previewing = false })
         confirming?.let { c ->

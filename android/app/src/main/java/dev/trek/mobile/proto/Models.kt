@@ -354,6 +354,7 @@ data class Item(
     val detail: String? = null,
     val status: String? = null,
     val output: String? = null,
+    val output_len: Long? = null,
     val added: Int? = null,
     val removed: Int? = null,
     // requests

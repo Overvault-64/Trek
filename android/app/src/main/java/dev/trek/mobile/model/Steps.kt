@@ -90,7 +90,7 @@ object StepWords {
     /** A step opens to more: a thought's words, a tool's output, or a detail too long for its line. */
     fun hasMore(item: Item): Boolean =
         if (item.kind == "reasoning") !item.text.isNullOrBlank()
-        else !item.output.isNullOrEmpty() || (item.detail?.length ?: 0) > 38
+        else (item.output_len ?: 0) > 0 || !item.output.isNullOrEmpty() || (item.detail?.length ?: 0) > 38
 
     /** "171K", "1.2K", "1.2M": a token count, short. */
     fun tokens(n: Long): String = when {

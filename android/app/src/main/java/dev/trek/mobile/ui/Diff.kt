@@ -124,7 +124,7 @@ import kotlin.math.roundToInt
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DiffSheet(model: AppModel, key: String, files: List<ChangedFile>, opening: String? = null, onDismiss: () -> Unit) {
+fun DiffSheet(model: AppModel, key: String, files: List<ChangedFile>, opening: String? = null, turn: String? = null, onDismiss: () -> Unit) {
     DisposableEffect(key) {
         model.git.sheet(key, true)
         onDispose { model.git.sheet(key, false) }
@@ -136,14 +136,14 @@ fun DiffSheet(model: AppModel, key: String, files: List<ChangedFile>, opening: S
         Box(Modifier.fillMaxWidth().fillMaxHeight(0.93f).imePadding().testTag("diff-sheet")) {
             DiffCommenting(model, key, onSent = onDismiss) {
                 var open by rememberSaveable(key) { mutableStateOf(opening) }
-                LaunchedEffect(key) { model.git.loadStatus(key) }
+                LaunchedEffect(key, turn) { if (turn == null) model.git.loadStatus(key) }
                 BackHandler(enabled = open != null) { open = null }
                 val git by model.git.ui.collectAsStateWithLifecycle()
                 SheetPages(open) { path ->
-                    if (path == null) ChangedFiles(model, key, files, git.status[key], onOpen = { open = it }, onDone = onDismiss)
+                    if (path == null) ChangedFiles(model, key, files, git.status[key].takeIf { turn == null }, turn, onOpen = { open = it }, onDone = onDismiss)
                     else DiffPage(
                         model, key, files.firstOrNull { it.path == path } ?: ChangedFile(path), files,
-                        onGo = { open = it }, onBack = { open = null },
+                        onGo = { open = it }, onBack = { open = null }, turn = turn,
                     )
                 }
             }
@@ -154,10 +154,10 @@ fun DiffSheet(model: AppModel, key: String, files: List<ChangedFile>, opening: S
 
 /** "Changed files": each file, ticked viewed (and faded) as on the computer's Git panel. */
 @Composable
-private fun ChangedFiles(model: AppModel, key: String, files: List<ChangedFile>, status: GitStatus?, onOpen: (String) -> Unit, onDone: () -> Unit) {
+private fun ChangedFiles(model: AppModel, key: String, files: List<ChangedFile>, status: GitStatus?, turn: String?, onOpen: (String) -> Unit, onDone: () -> Unit) {
     val c = Trek.colors
     val ui by model.ui.collectAsStateWithLifecycle()
-    val marks = GitModel.serves(ui, key, "diff_viewed")
+    val marks = turn == null && GitModel.serves(ui, key, "diff_viewed")
     val list = rememberLazyListState()
     val under by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
     Box(Modifier.fillMaxSize()) {
@@ -250,16 +250,28 @@ fun DiffPage(
     files: List<ChangedFile>,
     onGo: (String) -> Unit,
     onBack: () -> Unit,
+    turn: String? = null,
 ) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val git by model.git.ui.collectAsStateWithLifecycle()
-    val status = git.status[key]
-    var diff by remember(file.path) { mutableStateOf<GitDiff?>(null) }
+    val status = git.status[key].takeIf { turn == null }
+    var why by remember(key, turn, file.path) { mutableStateOf<String?>(null) }
+    var diff by remember(key, turn, file.path) { mutableStateOf<GitDiff?>(null) }
     var gaveUp by remember(file.path) { mutableStateOf(false) }
     // The computer serves a diff only for one of the folder's changed files.
     val inStatus = status?.files?.any { it.path == file.path } == true
     val scope = rememberCoroutineScope()
-    LaunchedEffect(file.path, status != null) {
+    LaunchedEffect(key, turn, file.path, status != null, inStatus) {
+        if (turn != null) {
+            if (!file.binary && diff == null) try {
+                val request = dev.trek.mobile.proto.TurnDiff(key.substringAfter(':'), turn, file.path)
+                val result = model.ask(key.substringBefore(':'), request).read<GitDiff>()
+                if (result.path != file.path) why = "The computer returned a different file." else diff = result
+            } catch (e: dev.trek.mobile.net.RequestFailed) {
+                why = e.message ?: "Couldn't load the diff."
+            }
+            return@LaunchedEffect
+        }
         if (status == null || !inStatus || file.binary || diff != null) return@LaunchedEffect
         scope.launch { model.git.diff(key, file.path)?.let { diff = it } }
         // An error comes as a toast; stop waiting after a while.
@@ -267,7 +279,7 @@ fun DiffPage(
         if (diff == null) gaveUp = true
     }
     DiffScreen(
-        file, files, status, diff, gaveUp, marks = GitModel.serves(ui, key, "diff_viewed"),
+        file, files, status, diff, gaveUp, why = why, turn = turn, marks = turn == null && GitModel.serves(ui, key, "diff_viewed"),
         onViewed = { model.git.setViewed(key, file.path, it) }, onGo = onGo, onBack = onBack,
     )
 }
@@ -284,6 +296,8 @@ fun DiffScreen(
     onViewed: (Boolean) -> Unit,
     onGo: (String) -> Unit,
     onBack: () -> Unit,
+    why: String? = null,
+    turn: String? = null,
 ) {
     val c = Trek.colors
     val inStatus = status?.files?.any { it.path == file.path } == true
@@ -301,6 +315,7 @@ fun DiffScreen(
                         Box(Modifier.padding(top = 14.dp)) { Note("The diff is cut short here: it's longer than the computer sends.", R.drawable.ic_scissors, 1.3f) }
                     }
                 }
+                why != null -> item("note") { Note(why, R.drawable.ic_exclamationmark_triangle) }
                 status != null && !inStatus -> item("note") {
                     Note("Git has no change to this file now: it was committed or changed back since.", R.drawable.ic_checkmark_circle)
                 }
@@ -314,7 +329,7 @@ fun DiffScreen(
         SheetBar(
             file.name, under = under,
             leading = { GlassCircle(R.drawable.ic_chevron_left, "Back", onBack, Modifier.testTag("diff-back")) },
-            titleAtStart = true,
+            titleAtStart = turn == null,
             trailing = {
                 // Ticked viewed, as on the computer: it comes back unviewed if the file changes again.
                 val mark = marks && inStatus
