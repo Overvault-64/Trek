@@ -404,7 +404,7 @@
     const dots = all("[data-go]", first);
     const says = all("[data-say]", first);
     const status = first.querySelector("[role=status]");
-    const narrow = matchMedia("(max-width: 640px)");
+    const narrow = matchMedia("(max-width: 860px)");
     const last = shots.length - 1;
     let step = 1, arrive;
     function place() {
@@ -427,7 +427,7 @@
       play();
       if (said) status.textContent = says[n].textContent;
       // On a phone the thread's question can open under the edge of the screen.
-      const spot = said && spots.find((s) => !s.hidden);
+      const spot = said && !first.querySelector(".first-steps :focus-visible") && spots.find((s) => !s.hidden);
       if (spot) requestAnimationFrame(() => {
         const box = spot.getBoundingClientRect();
         if (box.bottom > innerHeight - 12 || box.top < 12) spot.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
@@ -442,7 +442,18 @@
     }
     const next = () => go((step + 1) % shots.length, true);
     for (const spot of spots) spot.addEventListener("click", next);
-    for (const dot of dots) dot.addEventListener("click", () => go(Number(dot.dataset.go), true));
+    dots.forEach((dot, i) => {
+      dot.addEventListener("click", () => go(i, true));
+      dot.addEventListener("keydown", event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const delta = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+        if (!delta) return;
+        event.preventDefault();
+        const target = (i + delta + dots.length) % dots.length;
+        dots[target].focus();
+        go(target, true);
+      });
+    });
     first.addEventListener("pointerenter", e => { pointing = e.pointerType !== "touch"; play(); });
     first.addEventListener("pointerleave", () => { pointing = false; play(); });
     first.addEventListener("focusin", play);
@@ -751,7 +762,7 @@
     }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
     for (const ul of all("[data-names]")) all("li", ul).forEach((li, n) => li.style.setProperty("--n", String(n)));
     root.classList.add("is-armed");
-    for (const el of all("[data-rise]")) io.observe(el);
+    for (const el of all("[data-rise], [data-animate]")) io.observe(el);
   }
 
   // The closing answer arrives word by word when it is reached.

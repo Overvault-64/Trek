@@ -18,9 +18,11 @@
   width: 10px; height: 10px; top: 33px; border-radius: 50%; background: var(--work);
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--work) 16%, transparent); left: 100%;
 }
-.example { display: grid; grid-template-columns: 38fr 54fr; gap: 8%; align-items: center; }
-.picker { grid-template-columns: 54fr 38fr; }
-.picker > div:first-child { order: 2; }
+.example { display: grid; grid-template: "copy art" auto "link art" auto / 38fr 54fr; column-gap: 8%; }
+.picker { grid-template: "art copy" auto "art link" auto / 54fr 38fr; }
+.example > div:first-child { grid-area: copy; align-self: end; }
+.example > a { grid-area: link; place-self: start; }
+.example > :is(.music, .cat-page) { grid-area: art; align-self: center; }
 #features .example p { margin-inline: 0; }
 .example :is(.music, .cat-page) { position: relative; isolation: isolate; container-type: inline-size; aspect-ratio: 1.38; width: 100%; overflow: hidden; border-radius: 24px; }
 
@@ -93,9 +95,8 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
 .send-test + span + a { margin-inline: 16px; }
 
 @media (max-width: 800px) {
-  .example { grid-template-columns: 1fr; gap: 28px; }
-  .example > div:first-child { order: 0; }
-  .example :is(.music, .cat-page) { width: min(100%, 550px); justify-self: center; }
+  .example { grid-template: "copy" auto "art" auto "link" auto / 1fr; }
+  .example :is(.music, .cat-page) { margin-top: 24px; width: min(100%, 550px); justify-self: center; }
   .relay { grid-template-columns: 1fr; gap: 28px; margin: 36px auto 20px; text-align: left; max-width: 400px; }
   .relay li { display: grid; grid-template-columns: 56px 1fr; column-gap: 20px; }
   .relay .agent-tile { grid-row: span 2; width: 56px; margin: 0; align-self: start; }

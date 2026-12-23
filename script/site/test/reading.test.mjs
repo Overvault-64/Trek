@@ -76,6 +76,32 @@ test('the illustrated examples switch branches, change the mascot and return a l
         document.documentElement.scrollWidth <= innerWidth];
     })()`);
     assert.deepEqual(states, [true, true, 'true', 'false', true, true]);
+    assert.equal(await browser.run(`[...document.querySelectorAll('.example')].every(section =>
+      section.querySelector('a').getBoundingClientRect().top >=
+      section.querySelector('.music, .cat-page').getBoundingClientRect().bottom)`), true);
+    const names = await browser.run(`[...document.querySelectorAll('.roster li')].map(el => el.textContent.trim())`);
+    assert.deepEqual(names.filter(name => name.startsWith('Grok')), ['Grok Build']);
+    assert.ok(names.includes('Droid'));
+    for (const width of [820, 859, 860, 861, 1000]) {
+      await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      const crop = await browser.run(`(async () => {
+        const img = document.querySelector('.first picture[data-step="1"] img');
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await img.decode();
+        const screen = document.querySelector('.first .screen').getBoundingClientRect();
+        const spot = document.querySelector('.first [data-at="1"]').getBoundingClientRect();
+        return [img.currentSrc.includes('side-job-waiting'), screen.width < screen.height, spot.width > 240];
+      })()`);
+      assert.deepEqual(crop, Array(3).fill(width <= 860), 'demo, screen and hotspot at ' + width);
+    }
+    await browser.run('document.querySelector(".first-steps [aria-current]").focus()');
+    for (const [key, step] of [['ArrowLeft', '0'], ['ArrowLeft', '3'], ['ArrowRight', '0']]) {
+      await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key });
+      await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+      assert.deepEqual(await browser.run(`[document.activeElement.dataset.go,
+        document.querySelector('.first-steps [aria-current]').dataset.go, document.querySelector('.first').dataset.step]`),
+        [step, step, step]);
+    }
   } finally {
     await browser?.close();
     server.close();

@@ -692,13 +692,13 @@ details.facts-all > ul { padding-bottom: 24px; }
 .agent-tile:has(.claude-code) { --tile: #ce6041; color: white; }
 .agent-tile:has(.codex) { --tile: #f9fafc; color: #171b24; }
 .agent-tile:has(.grok-build) { --tile: #252938; color: white; }
-.agent-tile:has(.opencode, .grok) { --tile: #181921; color: white; }
+.agent-tile:has(.opencode, .droid) { --tile: #181921; color: white; }
+.agent-tile .droid { width: 100%; height: 100%; border-radius: inherit; mix-blend-mode: screen; }
 .agent-tile:has(.github-copilot, .qwen-code) { --tile: #6654ce; color: white; }
 .agent-tile:has(.kimi, .devin) { --tile: #2563c9; color: white; }
 .agent-tile:has(.goose, .pi) { --tile: #b9eadb; color: #113d39; }
 .agent-tile:has(.amp) { --tile: #ffcf72; color: #362616; }
-.questions { display: grid; grid-template-columns: 2fr 3fr; align-items: center; gap: 5%; padding: 56px 0; border-top: 1px solid var(--bd); }
-.questions { align-items: start; }
+.questions { display: grid; grid-template-columns: 38fr 54fr; align-items: start; gap: 8%; padding: 56px 0; border-top: 1px solid var(--bd); }
 .questions summary { padding: 18px 0; cursor: pointer; color: var(--ink); font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
 .questions summary::after { content: "+"; }
 .questions details[open] summary::after { content: "−"; }
@@ -893,18 +893,18 @@ html:not(.js) .first-steps { display: none; }
   .first { margin-top: 16px; padding-inline: 4%; }
   .first-say { align-content: center; }
 }
-/* A phone shows the sidebar at its real size, then the thread it opens, in one frame that widens. */
-@media (max-width: 640px) {
+/* On narrow screens show the sidebar, then the thread it opens, in one frame that widens. */
+@media (max-width: 860px) {
   /* The words take one line or two: room for two is kept, so the picture stays put. */
   .first-rail { width: min(100%, 359px); font-size: var(--note); }
   .first-say { min-height: 2.7em; }
   .first-stage { container-type: inline-size; width: min(100%, 359px); }
   .first-stage .viewport { width: 100cqw; margin-inline: auto; }
   .first:is([data-step="0"], [data-step="1"]) .viewport { width: 75.766cqw; }
-  .first .screen { width: 100cqw; }
+  .first .screen { width: 100cqw; aspect-ratio: 359 / 487; }
   .first .screen picture:is([data-step="0"], [data-step="1"]) { right: auto; width: 75.766%; }
 }
-@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+@media (max-width: 860px) and (prefers-reduced-motion: no-preference) {
   .first.is-live .viewport { transition: width 360ms var(--out); }
 }
 
@@ -989,7 +989,7 @@ html:not(.js) .detail button { display: none; }
 .workspace details[open] summary::after { content: "−"; }
 .workspace summary:hover { color: var(--work); }
 .workspace p { margin-bottom: 20px; }
-.workspace details a { position: absolute; width: 57%; top: 50%; right: 0; transform: translateY(-50%); padding: 0; cursor: zoom-in; }
+.workspace details a { position: absolute; width: 54%; top: 50%; right: 0; transform: translateY(-50%); padding: 0; cursor: zoom-in; }
 .workspace picture { display: grid; place-items: center; padding: 6%; min-height: 320px; border-radius: 24px; background: var(--surface); }
 .workspace img { display: block; max-width: 100%; height: auto; border-radius: 12px; box-shadow: 0 0 0 1px var(--bd), 0 20px 48px -18px rgb(var(--shade) / .26); }
 @media (max-width:800px) {
@@ -1005,7 +1005,7 @@ html:not(.js) .detail button { display: none; }
 .mobile-download:hover { color: var(--ink); text-decoration: underline; }
 #download .mobile-download { margin-top: 6px; }
 .companion, .sponsorship { border-top: 1px solid var(--bd); padding: 64px 0; }
-.companion { display: grid; grid-template-columns: 42fr 51fr; gap: 7%; align-items: center; }
+.companion { display: grid; grid-template-columns: 38fr 54fr; gap: 8%; align-items: center; }
 .companion h2 { text-wrap: balance; }
 .companion p, .sponsorship p { margin-top: 18px; }
 .companion p:not(:first-of-type) { font-size: var(--body); margin-top: 12px; }
@@ -1031,7 +1031,6 @@ html:not(.js) .detail button { display: none; }
 @media (max-width: 800px) {
   .companion, .sponsorship { padding-block: 38px; }
   .companion { grid-template-columns: 1fr; gap: 28px; }
-  .companion h2 { font-size: var(--section); }
   .companion p { font-size: var(--body); }
 }
 

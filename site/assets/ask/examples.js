@@ -6,7 +6,7 @@
   cat.addEventListener("click", () => {
     const show = cat.getAttribute("aria-pressed") !== "true";
     cat.setAttribute("aria-pressed", String(show));
-    result.textContent = show ? "Sunglasses on. Pick again to undo." : "Select mascot.svg";
+    result.textContent = show ? "Updated mascot.svg. Tap to undo." : "Select mascot.svg";
   });
 
   const run = document.querySelector(".send-test");

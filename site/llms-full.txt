@@ -33,7 +33,7 @@ Keep the same logins and subscriptions you use in the terminal.
 
 - Qwen Code
 
-- Grok
+- Droid
 
 - Devin
 
@@ -43,7 +43,7 @@ Keep the same logins and subscriptions you use in the terminal.
 
 - Pi
 
-Also supports Droid, Antigravity CLI and other agents that speak ACP.
+Also supports Antigravity CLI and other agents that speak ACP.
 
 ## A second pair of eyes.
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 GLYPHS = Path(__file__).resolve().parents[3] / "ios/Trek/Assets.xcassets/Glyphs"
 NAMES = ["Claude Code", "Codex", "OpenCode", "Grok Build", "GitHub Copilot",
-         "Kimi", "Qwen Code", "Grok", "Devin", "Goose", "Amp", "Pi"]
+         "Kimi", "Qwen Code", "Droid", "Devin", "Goose", "Amp", "Pi"]
 FAQ = [
     ("What does ADE mean?", "ADE is short for agentic development environment, an app where you direct coding agents and review their work. Trek ADE is the app’s full name, Trek for short."),
     ("Can I use my existing logins?", "Yes. Trek runs each agent’s own CLI. Sign in as you would in a terminal. You don’t need a Trek account."),
@@ -16,7 +16,9 @@ FAQ = [
 
 def mark(name):
     slug = name.lower().replace(" ", "-")
-    glyph = "cursor" if name == "Grok Build" else slug
+    if name == "Droid":
+        return '<img class="agent-mark droid" src="/remote/logos/dark/droid.png" width="96" height="96" loading="lazy" alt="">'
+    glyph = "grok" if name == "Grok Build" else slug
     svg = (GLYPHS / f"glyph-{glyph}.imageset/{glyph}.svg").read_text().strip()
     return svg.replace('<svg ', f'<svg class="agent-mark {slug}" aria-hidden="true" fill="currentColor" ', 1)
 
@@ -51,8 +53,8 @@ def first():
             return f"{src}@1x.webp 1x, {src}.webp 2x"
         load = 'fetchpriority="high"' if i < 2 else 'loading="lazy"'
         pictures.append(f'''<picture data-step="{i}" aria-hidden="{str(i != 1).lower()}">
-          <source width="{nw}" height="487" media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="/assets/img/ask/{narrow}-night.webp">
-          <source width="{nw}" height="487" media="(max-width: 640px)" srcset="/assets/img/ask/{narrow}-paper.webp">
+          <source width="{nw}" height="487" media="(max-width: 860px) and (prefers-color-scheme: dark)" srcset="/assets/img/ask/{narrow}-night.webp">
+          <source width="{nw}" height="487" media="(max-width: 860px)" srcset="/assets/img/ask/{narrow}-paper.webp">
           <source width="1360" height="850" media="(prefers-color-scheme: dark)" srcset="{both(wide, "night")}">
           <img src="/assets/img/ask/{wide}-paper.webp" srcset="{both(wide, "paper")}" width="1360" height="850" alt="{alt}" {load}></picture>''')
     spots = "".join(
@@ -226,7 +228,7 @@ def home(rows, installer, sponsors_enabled, version=""):
     </section>{first()}</div>
     <div class="route">
       <section id="agents" class="roster" data-rise><h2>Supported agents</h2><p>Keep the same logins and subscriptions you use in the terminal.</p>
-        <ul data-names>{logos}</ul><p>Also supports Droid, Antigravity CLI and other agents that speak ACP.</p>
+        <ul data-names>{logos}</ul><p>Also supports Antigravity CLI and other agents that speak ACP.</p>
       </section>
       <div id="features">{stage(version)}</div>
       {companion()}
