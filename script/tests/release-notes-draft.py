@@ -120,12 +120,23 @@ class Draft(unittest.TestCase):
         text = rn.draft([batch], [])[0]
         self.assertIn("#20 A change", text)
         self.assertFalse(check(text)[0])
-        batch["body"] += " Thanks to @guest."
+        batch["body"] += " Thanks to @other. Thanks to @guest."
         text = rn.draft([batch], [])[0]
         self.assertTrue(check(text)[0])
         self.assertEqual(text.count("Paste works."), 1)
         batch["body"] = "## Release notes\n- Fixed: Pasting text works again."
         self.assertIn("check rewritten note for", rn.draft([batch], [])[0])
+
+    def test_unresolved_batch_reference_keeps_notes_and_requires_review(self):
+        batch = pr(30, "## Release notes\n- Fixed: Paste works.")
+        log = "c3\x1fc1 c2\x1fMerge pull request #30 from owner/batch"
+        with patch.object(rn, "git", return_value="c2\x1fp\x1fUpstream fix (#999999)"), \
+             patch.object(rn, "fetch_prs", side_effect=subprocess.CalledProcessError(1, ["gh"])):
+            rn.include_batch_sources([batch], log, None)
+        text = rn.draft([batch], [])[0]
+        self.assertIn("- Paste works.", text)
+        self.assertIn("Could not read #999999 in #30", text)
+        self.assertFalse(check(text)[0])
 
     def test_a_clean_draft_passes_the_check(self):
         text, sources, missing = rn.draft([

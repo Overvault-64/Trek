@@ -156,8 +156,15 @@ def notes(lines):
     return out
 
 
+def note_stem(text):
+    """Compare wording before any contributor credits, regardless of their order."""
+    return re.split(r"\bthanks to @[\w-]+", text, maxsplit=1, flags=re.I)[0].strip().casefold()
+
+
 def credit_checks(pr):
     """Check the lines that will ship, not the batch description or the original PR's thanks."""
+    for n in pr.get("unresolved", []):
+        yield f"Could not read #{n} in #{pr['number']}. Check the batch for contributor credit."
     published = [text for _, text in notes(section(pr.get("body")) or [])]
     for source in [pr, *pr.get("included", [])]:
         author = source.get("author") or {}
@@ -170,8 +177,8 @@ def credit_checks(pr):
             continue
         thanks = re.compile(rf"\bthanks to @{re.escape(login)}(?![\w-])", re.I)
         for _, line in notes(lines or []):
-            stem = thanks.split(line, 1)[0].strip().casefold()
-            matching = [t for t in published if thanks.split(t, 1)[0].strip().casefold() == stem]
+            stem = note_stem(line)
+            matching = [t for t in published if note_stem(t) == stem]
             # Batches may combine or rewrite several fixes. Ask for a human check rather
             # than letting a credit on an unrelated line by the same person count.
             if not matching or not all(thanks.search(t) for t in matching):
@@ -245,8 +252,15 @@ def include_batch_sources(prs, log, repo):
             continue
         included, _ = entries(git("log", "--format=%H%x1f%P%x1f%s", f"{parents.split()[0]}..{sha}"))
         batch = by_number[int(match.group(1))]
-        batch.setdefault("included", []).extend(fetch_prs([n for n in included if n not in seen], repo))
-        seen.update(included)
+        for n in included:
+            if n in seen:
+                continue
+            seen.add(n)
+            try:
+                batch.setdefault("included", []).extend(fetch_prs([n], repo))
+            except subprocess.CalledProcessError:
+                # A commit ending in "(#N)" may refer to another repository.
+                batch.setdefault("unresolved", []).append(n)
 
 
 def main(argv=None):
