@@ -188,6 +188,14 @@ final class AppModel {
     /// it as it was, and a message the Mac refuses after the screen has gone still has somewhere
     /// to come back to.
     @ObservationIgnored var composers: [String: ComposerState] = [:]
+    /// The chats with bots on other platforms opened since launch (`botChatFeed`): what didn't
+    /// go stays in them after their screen is left.
+    @ObservationIgnored var botChatFeeds: [String: BotChatFeed] = [:]
+    /// Each computer's list of bots, by the computer's id (`botsFeed(on:)`).
+    @ObservationIgnored var botsFeeds: [String: BotsFeed] = [:]
+    /// The Bots screens on show that have a foot of their own (a chat's composer, New bot's
+    /// button), wherever Bots was opened: the tabs' New thread pill stays out from under them.
+    var botFoots: Set<String> = []
     /// Messages on their way from each thread's composer: until the Mac has answered, an empty
     /// composer doesn't drop the kept draft (the app may be ended before the answer comes).
     @ObservationIgnored var sending: [String: Int] = [:]
@@ -591,6 +599,8 @@ final class AppModel {
         // Their text is kept on disk (a machine paired again finds it); photos and files aren't.
         for (id, c) in composers where link.owns(id) { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = composers.filter { !link.owns($0.key) }
+        botChatFeeds = botChatFeeds.filter { !link.owns($0.key) }
+        botsFeeds[link.id] = nil
         sending = sending.filter { !link.owns($0.key) }
         offDisk = offDisk.filter { !link.owns($0) }
         sideChats = sideChats.filter { !link.owns($0.key) }
@@ -661,6 +671,8 @@ final class AppModel {
         views = [:]
         for c in composers.values { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = [:]
+        botChatFeeds = [:]
+        botsFeeds = [:]
         sending = [:]
         offDisk = []
         sideChats = [:]
@@ -809,7 +821,8 @@ final class AppModel {
              .noteAsset(let re, _), .noteImage(let re, _), .noteFileChunk(let re, _), .media(let re, _), .contextCard(let re, _),
              .turnPreview(let re, _), .toolOutput(let re, _), .uploadProgress(let re, _), .sideChat(let re, _), .subAgent(let re, _),
              .switchPreview(let re, _), .rules(let re, _), .ruleTest(let re, _), .bots(let re, _), .botCheck(let re, _),
-             .connections(let re, _), .connectionCatalog(let re, _), .phoneSignIn(let re, _):
+             .connections(let re, _), .connectionCatalog(let re, _), .phoneSignIn(let re, _), .botChat(let re, _),
+             .botPage(let re, _):
             link.reply(re, message)
         case .unlisted(let t):
             setUnlisted(qualify(t, on: link))
@@ -1016,6 +1029,8 @@ final class AppModel {
             qid = qualified(thread)
         }
         if let link = link(for: qid) { link.wokeAt = link.now() }
+        // A bot's alert names its thread: with the bots known, that thread opens as the bot's chat.
+        learnBots(for: qid, again: true)
         openRequest = qid
         return true
     }

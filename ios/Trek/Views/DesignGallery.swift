@@ -1,7 +1,8 @@
 #if DEBUG
 import SwiftUI
 
-/// Debug builds only (`-TrekGallery YES`): Trek's phone components on one page, with content the
+/// Debug builds only (`-TrekGallery YES`; `-TrekGalleryPage bots` for the characters, `activity`
+/// for the Live Activity): Trek's phone components on one page, with content the
 /// demo transcripts don't carry (tables, every file type), for screenshots and design review.
 struct DesignGallery: View {
     static let markdown = """
@@ -29,6 +30,8 @@ struct DesignGallery: View {
     var body: some View {
         if UserDefaults.standard.string(forKey: "TrekGalleryPage") == "activity" {
             ActivityGallery()
+        } else if UserDefaults.standard.string(forKey: "TrekGalleryPage") == "bots" {
+            BotGallery()
         } else {
             components
         }

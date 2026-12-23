@@ -96,6 +96,10 @@ final class HostLink: Identifiable, Equatable {
     /// Whether it serves `feature` (`AppModel.serves(_:on:)` is the same by qualified id).
     func serves(_ feature: MacFeature) -> Bool { features.contains(feature.rawValue) }
 
+    /// Its bots are shown as chats. Otherwise the Bots page as it was, and no `bot_chat`,
+    /// `bot_send`, `bot_seen` or `bot_page` is ever asked of it.
+    var botChats: Bool { serves(.bots) && serves(.botChats) }
+
     /// The models `agentKey` offers here, and the efforts `modelId` takes.
     func models(of agentKey: String) -> [ModelOption] { agents.first { $0.key == agentKey }?.models ?? [] }
     func efforts(agent agentKey: String, model modelId: String? = nil) -> [String] {
@@ -208,7 +212,7 @@ final class HostLink: Identifiable, Equatable {
     static func waits(_ message: ClientMessage) -> Bool {
         switch message {
         case .subscribe, .unsubscribe, .pair, .hello: false
-        case .send, .sendConsult, .newThread, .sideChat: false
+        case .send, .sendConsult, .newThread, .sideChat, .botSend: false
         // What the user typed for a key isn't kept waiting: it goes now or not at all.
         case let m where m.carriesSecret: false
         // Nor is saying no to one: by then the request may be another.

@@ -13,6 +13,8 @@ struct Composer: View {
     var working: Bool
     /// The Mac takes videos and files (`uploads`).
     var uploads = false
+    /// Photos and files can go with a message here. Off where only words are taken: no +.
+    var attaches = true
     /// They're going up: the message waits for them, as it is.
     var uploading = false
     /// Bumped to bring the keyboard up.
@@ -46,7 +48,7 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: GlassLook.gap) {
                 // While dictating the capsule takes the full width: the + flows into it, and
                 // buds off again after.
-                if !voice.listening {
+                if attaches, !voice.listening {
                     AttachPicker(photos: $photos, files: $files, uploads: uploads) { [ink = Trek.foreground] in
                         Image(systemName: "plus")
                             .font(.system(size: 17, weight: .medium))

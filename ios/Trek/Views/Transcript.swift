@@ -341,7 +341,15 @@ private struct ToolOutputRest: View {
                 if asking {
                     ProgressView().controlSize(.mini)
                 } else if call.hasMoreOutput(served: link.serves(.toolOutput)) {
-                    Button("Show all") { ask(threadID) }.foregroundStyle(Trek.foreground)
+                    Button { ask(threadID) } label: {
+                        Text("Show all")
+                            .font(.ui(.footnote).weight(.semibold))
+                            .foregroundStyle(Trek.link)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .layoutPriority(1)
                 }
             }
             .font(.ui(.caption))
