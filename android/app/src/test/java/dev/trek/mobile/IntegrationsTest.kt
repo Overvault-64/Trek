@@ -74,7 +74,11 @@ class IntegrationsTest {
 
     @Test fun botRepliesDecode() {
         val replies = fixture()
-        assertEquals(4, replies.size)
+        assertEquals(listOf("bots", "bot_check", "connections", "connection_catalog", "bot_chat", "bot_page"), replies.map { it.type })
+        assertEquals("b2", replies[4].raw.text("bot_id"))
+        assertEquals("5f1c", replies[4].raw.text("conversation"))
+        assertEquals("b1", replies[5].raw.text("bot_id"))
+        assertEquals("Plan the week.", replies[5].raw.text("instructions"))
         assertEquals("1", replies[0].re)
         val list = replies[0].read<BotsList>()
         assertEquals(listOf("b1", "b2"), list.bots.map { it.id })
