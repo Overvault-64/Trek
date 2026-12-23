@@ -13,6 +13,7 @@ test-support = ["trek-words/test-support"]
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 sys-locale = "0.3"
+serde.workspace = true
 tracing.workspace = true
 trek-words = { path = "../trek-words" }
 
@@ -20,4 +21,5 @@ trek-words = { path = "../trek-words" }
 # Its own tests keep a language per thread.
 trek-i18n = { path = ".", features = ["test-support"] }
 fluent-syntax = "0.12"
+serde_json.workspace = true
 trek-words = { path = "../trek-words", features = ["test-support"] }

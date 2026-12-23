@@ -3,12 +3,13 @@
 //! used to be sent again without its tools, which a model then "answered" with no way to act.
 
 use std::time::Duration;
+use trek_i18n::{Said, said};
 
 /// A failed model request, classified.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RequestFailure {
     pub kind: FailureKind,
-    pub message: String,
+    pub message: Said,
     /// How long the provider asked to wait.
     pub retry_after: Option<Duration>,
     /// The usage limit this is, if tries run out (a rate limit, waited out first).
@@ -42,7 +43,7 @@ pub enum FailureKind {
 }
 
 impl RequestFailure {
-    pub fn transient(message: impl Into<String>) -> Self {
+    pub fn transient(message: impl Into<Said>) -> Self {
         RequestFailure {
             kind: FailureKind::Transient,
             message: message.into(),
@@ -67,32 +68,13 @@ impl RequestFailure {
 /// An answer Anthropic's safety check stopped (`stop_reason: "refusal"`), told plainly.
 /// `details` is its `stop_details`: a category and an explanation, either of which may be missing.
 pub fn declined(details: &serde_json::Value) -> RequestFailure {
-    let about = match details["category"].as_str() {
-        Some("cyber") => Some("cybersecurity"),
-        Some("cryptanalysis") => Some("breaking cryptography"),
-        Some("bio") => Some("biology"),
-        Some("frontier_llm") => Some("building large AI models"),
-        Some("reasoning_extraction") => {
-            return RequestFailure {
-                kind: FailureKind::Declined,
-                message: "Claude's safety check stopped this answer: it read the request as asking for the model's private reasoning word for word. Ask for a short explanation instead.".into(),
-                retry_after: None,
-                limit: None,
-            };
-        }
-        _ => None,
-    };
-    let message = match about {
-        Some(about) => {
-            format!("Claude's safety check stopped this answer, under its rules on {about}.")
-        }
-        None => "Claude's safety check stopped this answer.".to_string(),
+    let message = match details["category"].as_str() {
+        Some("reasoning_extraction") => said!("error-declined-reasoning"),
+        category => said!("error-declined", about = category.unwrap_or_default()),
     };
     RequestFailure {
         kind: FailureKind::Declined,
-        message: format!(
-            "{message} It can stop harmless requests too: say it another way, or pick another model."
-        ),
+        message,
         retry_after: None,
         limit: None,
     }
@@ -101,9 +83,6 @@ pub fn declined(details: &serde_json::Value) -> RequestFailure {
 /// What the model is told after its answer was stopped by the safety check: Anthropic's own words
 /// for it (Prompting Claude Opus 5.6, "Tell the model about a refusal").
 pub const DECLINED_NOTE: &str = "Your response above was stopped by a safety classifier \u{2014} this is not a tool or API error. The rest of it was withheld, and tool calls in it that had not finished did not run. Do not produce that content again, even reworded. Assume the stop was right. Tell the person that an automated safety check stopped the response and don't guess why it happened.";
-
-/// Added to `declined`'s words when the answer before was stopped too, after work that's kept.
-pub const DECLINED_AGAIN: &str = " It stopped the answer before this one too. The work done for that one is still in the conversation, so the next answer may be stopped as well. Another model can carry on from it.";
 
 /// How many times a request is sent before giving up on it.
 pub const MAX_ATTEMPTS: u32 = 8;
@@ -195,11 +174,12 @@ fn is_out_of_credit(message: &str) -> bool {
 /// A response with `status` and error text `message`, classified.
 pub fn classify_status(
     status: u16,
-    message: &str,
+    message: impl Into<Said>,
     retry_after: Option<Duration>,
 ) -> RequestFailure {
+    let message = message.into();
     let kind = match status {
-        _ if is_context_overflow(message) => FailureKind::ContextOverflow,
+        _ if is_context_overflow(&message) => FailureKind::ContextOverflow,
         413 => FailureKind::ContextOverflow,
         // A request may simply have collided with others spending the same credit.
         402 if message.to_lowercase().contains("in-flight") => FailureKind::Transient,
@@ -207,7 +187,7 @@ pub fn classify_status(
         401 | 402 | 403 | 404 | 405 => FailureKind::Fatal,
         // A rate limit is a wait. A long wait, or being out of quota, is a usage limit.
         429 => {
-            if is_out_of_credit(message) || retry_after.is_some_and(|w| w > MAX_RETRY_AFTER) {
+            if is_out_of_credit(&message) || retry_after.is_some_and(|w| w > MAX_RETRY_AFTER) {
                 FailureKind::Fatal
             } else {
                 FailureKind::Transient
@@ -219,7 +199,7 @@ pub fn classify_status(
     };
     RequestFailure {
         kind,
-        message: message.to_string(),
+        message,
         retry_after,
         limit: None,
     }
@@ -231,11 +211,10 @@ pub fn classify_stream_error(error: &serde_json::Value) -> RequestFailure {
     let message = error["message"]
         .as_str()
         .or(error.as_str())
-        .unwrap_or("the provider reported an error")
-        .to_string();
+        .map_or_else(|| said!("error-provider-reported"), Said::from);
     if let Some(status) = error["code"].as_u64().and_then(|c| u16::try_from(c).ok()) {
         if (100..600).contains(&status) {
-            return classify_status(status, &message, None);
+            return classify_status(status, message, None);
         }
     }
     let code = error["code"]
@@ -316,16 +295,14 @@ pub fn says_no_tools(message: &str) -> bool {
 
 /// What to tell the user once a request went out without tools because the model or the server
 /// said it takes none: for a server that names the settings that turn them on, those.
-pub fn no_tools_notice(message: &str) -> String {
+pub fn no_tools_notice(message: &str) -> Said {
     let m = message.to_lowercase();
     if m.contains("--enable-auto-tool-choice") || m.contains("--tool-call-parser") {
-        "This server isn't set up for tools, so this model can only answer in words. For vLLM, start it with --enable-auto-tool-choice and --tool-call-parser."
-            .to_string()
+        said!("notice-no-tools-vllm")
     } else if m.contains("--jinja") {
-        "This server isn't set up for tools, so this model can only answer in words. For llama.cpp, start it with --jinja."
-            .to_string()
+        said!("notice-no-tools-llama")
     } else {
-        "This model can't use tools, so it can only answer in words.".to_string()
+        said!("notice-no-tools")
     }
 }
 

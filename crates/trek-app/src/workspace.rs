@@ -117,7 +117,7 @@ use trek_core::store::{
 };
 use trek_core::transcript::Transcript;
 use trek_core::{AgentId, Effort, HandHolding, RunState, ThreadSource};
-use trek_i18n::t;
+use trek_i18n::{Said, said, t};
 
 /// The project filter that keeps the threads without a project.
 pub const NO_PROJECT: &str = "";
@@ -924,10 +924,10 @@ pub fn save_failure_message(error: &str) -> String {
 }
 
 /// What a turn says when the folder its thread works in isn't there.
-pub fn folder_gone_message(folder: &std::path::Path) -> String {
-    format!(
-        "The folder this thread works in isn't there any more: {}. If it was moved or renamed, put it back and send again, or start a new thread in the folder where it is now.",
-        trek_core::paths::tildify(folder)
+fn folder_gone_message(folder: &std::path::Path) -> Said {
+    said!(
+        "error-folder-gone",
+        folder = trek_core::paths::tildify(folder)
     )
 }
 
@@ -955,9 +955,6 @@ pub enum ForkAt {
 pub const CHECKPOINT_WAIT: Duration = Duration::from_millis(100);
 
 pub use crate::idle_sessions::IDLE_SESSION;
-
-/// Said under calls an earlier run left going in the background when Trek quit.
-pub const ORPHANS_ENDED: &str = "Work left running in the background stopped when Trek closed";
 
 /// A task the agent left running in the background, as a thread keeps it.
 #[derive(Debug, Clone, PartialEq)]
@@ -1520,9 +1517,10 @@ impl LiveThread {
             .collect();
         let notice = match work[..] {
             [] => None,
-            [one] => Some(format!(
-                "{} stopped with the session",
-                one.lines()
+            [one] => Some(said!(
+                "notice-task-stopped",
+                task = one
+                    .lines()
                     .next()
                     .unwrap_or_default()
                     .trim()
@@ -1530,10 +1528,7 @@ impl LiveThread {
                     .take(80)
                     .collect::<String>()
             )),
-            _ => Some(format!(
-                "{} background tasks stopped with the session",
-                work.len()
-            )),
+            _ => Some(said!("notice-tasks-stopped", count = work.len())),
         };
         let out: Vec<String> = self
             .background_agents()
@@ -1582,7 +1577,7 @@ impl LiveThread {
         }
         if ended {
             self.items.push(Item::Notice {
-                text: ORPHANS_ENDED.into(),
+                text: said!("notice-orphans-ended"),
             });
             self.revision += 1;
         }
@@ -5177,7 +5172,7 @@ impl Workspace {
                 Ok((items, to_index)) => (items, to_index),
                 Err(e) => (
                     vec![Item::Error {
-                        text: format!("Couldn't load this thread: {e}"),
+                        text: said!("error-thread-not-loaded", why = e.to_string()),
                     }],
                     None,
                 ),
@@ -5342,7 +5337,7 @@ impl Workspace {
                         // session would otherwise be sent it, interrupted as it shows.
                         live.held.retain(|c| !matches!(c, Command::Prompt { .. }));
                         live.items.push(Item::Notice {
-                            text: "Interrupted".into(),
+                            text: trek_core::store::interrupted(),
                         });
                         live.revision += 1;
                         cut = true;
@@ -6272,7 +6267,7 @@ impl Workspace {
             if let Some(reply) = self.run_builtin_command(None, &text, cx) {
                 if !reply.is_empty() {
                     cx.emit(WorkspaceEvent::Toast {
-                        message: reply.replace("**", "").replace('`', ""),
+                        message: reply.shown().replace("**", "").replace('`', ""),
                         undo: None,
                     });
                 }
@@ -6660,7 +6655,7 @@ impl Workspace {
                 // A secret (a token, a password) goes to the agent and nowhere else.
                 live.items.push(if secret {
                     Item::Notice {
-                        text: "Private answer sent".into(),
+                        text: said!("notice-private-answer"),
                     }
                 } else {
                     Item::User {
@@ -8097,7 +8092,7 @@ impl Workspace {
                         // Asked to stop, an agent may put it its own way ("exit status 130"): the
                         // user stopped it, and nothing failed.
                         let error = error.map(|e| match asked_to_stop {
-                            true => "Interrupted".to_string(),
+                            true => trek_core::store::interrupted(),
                             false => e,
                         });
                         // An empty "Thought" row (a model that hides its reasoning) with nothing
@@ -8133,7 +8128,10 @@ impl Workspace {
                         }
                         if let Some(e) = &error {
                             // Paused at a usage limit isn't failed, but its time on the trail counts.
-                            stopped = Some((took, e != "Interrupted" && live.limit.is_none()));
+                            stopped = Some((
+                                took,
+                                e != trek_core::store::INTERRUPTED && live.limit.is_none(),
+                            ));
                         }
                         let wrap_up = live.wrap_up.take();
                         if let Some(h) = live.limit.take() {
@@ -8143,13 +8141,13 @@ impl Workspace {
                             continue_queue = false;
                         } else if let Some(e) = error {
                             live.resuming = None;
-                            if e != "Interrupted" {
+                            if e != trek_core::store::INTERRUPTED {
                                 live.items.push(Item::Error { text: e });
                                 run_state = Some(RunState::Failed);
                                 continue_queue = false;
                             } else {
                                 live.items.push(Item::Notice {
-                                    text: "Interrupted".into(),
+                                    text: trek_core::store::interrupted(),
                                 });
                                 run_state = Some(RunState::Idle);
                                 continue_queue = false;
@@ -8213,14 +8211,14 @@ impl Workspace {
                             } else if asked {
                                 live.turn_error = false;
                                 live.items.push(Item::Notice {
-                                    text: "Interrupted".into(),
+                                    text: trek_core::store::interrupted(),
                                 });
                                 run_state = Some(RunState::Idle);
                                 interrupted = true;
                             } else {
                                 if !std::mem::take(&mut live.turn_error) {
                                     live.items.push(Item::Error {
-                                        text: "The agent stopped unexpectedly.".into(),
+                                        text: said!("error-agent-stopped"),
                                     });
                                 }
                                 run_state.get_or_insert(RunState::Failed);
@@ -8251,7 +8249,7 @@ impl Workspace {
         // reason that passes (the network, a crash, the output limit) is taken up again
         // (`recover`): stopped, not failed, unless recovery gives up.
         let mut recovery: Option<recover::Plan> = None;
-        let mut stop_reason: Option<String> = None;
+        let mut stop_reason: Option<Said> = None;
         if let Some((took, failed)) = stopped {
             stop_reason = self
                 .live
@@ -9617,7 +9615,7 @@ impl Workspace {
             }
             if secret {
                 live.items.push(Item::Notice {
-                    text: "Private answer sent".into(),
+                    text: said!("notice-private-answer"),
                 });
             }
         }
@@ -9800,7 +9798,7 @@ impl Workspace {
             self.apply_events(
                 id,
                 vec![AgentEvent::TurnComplete {
-                    error: Some("Interrupted".into()),
+                    error: Some(trek_core::store::interrupted()),
                 }],
                 cx,
             );
@@ -9860,7 +9858,7 @@ impl Workspace {
             self.apply_events(
                 id,
                 vec![AgentEvent::TurnComplete {
-                    error: Some("Interrupted".into()),
+                    error: Some(trek_core::store::interrupted()),
                 }],
                 cx,
             );
@@ -10907,7 +10905,7 @@ impl Workspace {
                 live.streaming = None;
                 live.reasoning = None;
                 live.items.push(Item::Notice {
-                    text: "Interrupted".into(),
+                    text: trek_core::store::interrupted(),
                 });
                 cut = true;
             }
@@ -12407,12 +12405,9 @@ impl Workspace {
         id: Option<&str>,
         level: HandHolding,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Said> {
         if level == HandHolding::FullAccess && !self.settings.permissions.full_access_unlocked {
-            return Err(
-                "Full access is off. Turn on “Allow Full access” in Settings → Permissions first."
-                    .into(),
-            );
+            return Err(said!("error-full-access-off"));
         }
         // One Muse started, as in `set_prefs_in`.
         if let Some(id) = id.filter(|_| level != HandHolding::Supervised) {
@@ -12422,10 +12417,10 @@ impl Workspace {
         if let Some(bot) = id.and_then(|id| self.thread_bot(id))
             && level != bot.access.level()
         {
-            return Err(format!(
-                "This is {}'s thread: it runs at the bot's own level ({}). Change it in the bot's settings › Access.",
-                bot.name,
-                bot.access.level().label()
+            return Err(said!(
+                "error-bot-level",
+                bot = &bot.name,
+                level = level_said(bot.access.level())
             ));
         }
         match id {
@@ -12454,17 +12449,14 @@ impl Workspace {
         id: Option<&str>,
         arg: Option<&str>,
         cx: &mut Context<Self>,
-    ) -> String {
+    ) -> Said {
         let current = id
             .and_then(|i| self.thread(i))
             .map(|t| t.hand_holding)
             .unwrap_or(self.draft_prefs.hand_holding);
         let level = match arg.map(|a| a.to_lowercase()) {
             None => {
-                return format!(
-                    "Hand-holding is **{}**. Switch with `/permissions supervised`, `/permissions edits`, `/permissions auto` or `/permissions full`.",
-                    current.label()
-                );
+                return said!("notice-level", level = level_said(current));
             }
             Some(a) => match a.as_str() {
                 "supervised" | "ask" | "default" => HandHolding::Supervised,
@@ -12474,17 +12466,20 @@ impl Workspace {
                 "auto" => HandHolding::Auto,
                 "full" | "full-access" | "bypass" | "yolo" => HandHolding::FullAccess,
                 other => {
-                    return format!(
-                        "Unknown level “{other}”. Use supervised, edits, auto or full."
-                    );
+                    return said!("notice-level-unknown", level = other);
                 }
             },
         };
         match self.set_hand_holding(id, level, cx) {
-            Ok(()) => format!(
-                "Hand-holding set to **{}**. {}",
-                level.label(),
-                level.description()
+            Ok(()) => said!(
+                "notice-level-set",
+                level = level_said(level),
+                means = match level {
+                    HandHolding::Supervised => said!("level-supervised"),
+                    HandHolding::AutoAcceptEdits => said!("level-edits"),
+                    HandHolding::Auto => said!("level-auto"),
+                    HandHolding::FullAccess => said!("level-full"),
+                }
             ),
             Err(e) => e,
         }
@@ -12497,7 +12492,7 @@ impl Workspace {
         id: Option<&str>,
         text: &str,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
+    ) -> Option<Said> {
         let cmd = text.strip_prefix('/')?.split_whitespace().next()?;
         let thread = match id {
             Some(id) => Some(self.thread(id)?.clone()),
@@ -12526,7 +12521,7 @@ impl Workspace {
                     None => draft_project,
                 };
                 self.navigate(Route::Draft { project }, cx);
-                Some(String::new())
+                Some(Said::default())
             }
             "usage" => {
                 self.refresh_usage_now(cx);
@@ -12541,50 +12536,52 @@ impl Workspace {
                 }
                 let Some(st) = self.usage_status(&agent.key()) else {
                     // In a thread the agent may answer it itself; a draft has no agent to ask.
-                    return thread.is_none().then(|| {
-                        format!("{} hasn't reported its usage yet.", agent.display_name())
-                    });
+                    return (thread.is_none())
+                        .then(|| said!("notice-usage-unknown", agent = agent.display_name()));
                 };
-                let mut lines = vec![format!(
-                    "**{}** · {}",
-                    agent.display_name(),
-                    st.plan.clone().unwrap_or_else(|| "no plan reported".into())
-                )];
+                let plan = match &st.plan {
+                    Some(plan) => plan.into(),
+                    None => said!("notice-no-plan"),
+                };
+                let mut reply =
+                    Said::from(format!("**{}**", agent.display_name())).and(" · ", plan);
                 for l in &st.limits {
-                    lines.push(format!(
-                        "- {}: {:.0}% used{}",
-                        l.label,
-                        l.percent,
-                        l.resets_at
-                            .map(|r| format!(", resets {}", crate::time::until(r)))
-                            .unwrap_or_default()
-                    ));
+                    let percent = format!("{:.0}", l.percent);
+                    let line = match l.resets_at {
+                        Some(at) => said!(
+                            "notice-usage-limit-resets",
+                            limit = &l.label,
+                            percent = percent,
+                            at = crate::time::until(at)
+                        ),
+                        None => said!("notice-usage-limit", limit = &l.label, percent = percent),
+                    };
+                    reply = reply.and("\n- ", line);
                 }
-                lines.extend(st.note.clone());
-                Some(lines.join("\n"))
+                if let Some(note) = &st.note {
+                    reply = reply.and("\n", note);
+                }
+                Some(reply)
             }
             "context" => match live.and_then(|l| l.context) {
-                Some((used, window)) => Some(format!(
-                    "{} of {} tokens in context ({:.0}%).",
-                    fmt_tokens(used),
-                    fmt_tokens(window),
-                    used as f64 / window.max(1) as f64 * 100.
+                Some((used, window)) => Some(said!(
+                    "notice-context",
+                    used = fmt_tokens(used),
+                    window = fmt_tokens(window),
+                    percent = format!("{:.0}", used as f64 / window.max(1) as f64 * 100.)
                 )),
-                None => thread
-                    .is_none()
-                    .then(|| "Nothing is in context yet: this thread hasn't started.".to_string()),
+                None => thread.is_none().then(|| said!("notice-context-empty")),
             },
             "cost" => match &thread {
-                None => Some("Nothing is spent yet: this thread hasn't started.".into()),
+                None => Some(said!("notice-cost-unstarted")),
                 Some(t) => {
                     let spend = self.spend_of(&t.id);
                     Some(cost_reply(self.billing_of(t).as_ref(), &spend))
                 }
             },
-            "model" => Some(format!(
-                "{} · {}",
-                agent.display_name(),
-                model.unwrap_or_else(|| "default model".into())
+            "model" => Some(Said::from(agent.display_name()).and(
+                " · ",
+                model.map_or_else(|| said!("notice-default-model"), Said::from),
             )),
             _ => None,
         }
@@ -13544,11 +13541,17 @@ fn restart_message(secs: u64, to_update: bool, work: &[&str]) -> String {
 }
 
 /// Said in a transcript whose next session starts with a recap.
-fn recap_notice(agent: &AgentId) -> String {
-    format!(
-        "{} can't take its own session back to this point, so your next message starts a new session with a recap of the conversation so far.",
-        agent.display_name()
-    )
+fn recap_notice(agent: &AgentId) -> Said {
+    said!("notice-recap", agent = agent.display_name())
+}
+
+fn level_said(level: HandHolding) -> Said {
+    match level {
+        HandHolding::Supervised => said!("palette-supervised"),
+        HandHolding::AutoAcceptEdits => said!("palette-edits"),
+        HandHolding::Auto => said!("palette-auto"),
+        HandHolding::FullAccess => said!("palette-full"),
+    }
 }
 
 /// One round of background indexing: everything waiting in the backfill, then up to 16 imported
@@ -13604,10 +13607,8 @@ fn start_session(
     }
     let (commands, _) = async_channel::unbounded();
     let (tx, events) = async_channel::unbounded();
-    let _ = tx.try_send(AgentEvent::Error(format!(
-        "{} isn't started in tests.",
-        config.agent.display_name()
-    )));
+    let why = format!("{} isn't started in tests.", config.agent.display_name());
+    let _ = tx.try_send(AgentEvent::Error(why.into()));
     let _ = tx.try_send(AgentEvent::Exited);
     trek_agents::SessionHandle {
         commands,
@@ -13725,9 +13726,8 @@ fn item_bytes(item: &Item) -> usize {
         Item::User { text, .. }
         | Item::Assistant { text }
         | Item::Reasoning { text }
-        | Item::Notice { text }
-        | Item::Error { text }
         | Item::Limit { text, .. } => text.len(),
+        Item::Notice { text } | Item::Error { text } => text.len(),
         Item::Tool {
             title,
             detail,
@@ -14008,19 +14008,15 @@ pub fn grok_agent() -> AgentId {
 const DEVIN_STATUS_EVERY: i64 = 10 * 60_000;
 
 /// The `/cost` answer: the breakdown the status strip's tooltip shows, as text.
-fn cost_reply(billing: Option<&Billing>, spend: &crate::cost::ThreadSpend) -> String {
+fn cost_reply(billing: Option<&Billing>, spend: &crate::cost::ThreadSpend) -> Said {
     match (billing, crate::cost::breakdown(billing, spend)) {
-        (Some(Billing::Local), _) => {
-            "This session runs on a local model, so nothing is billed.".into()
-        }
+        (Some(Billing::Local), _) => said!("notice-cost-local"),
         (_, Some(b)) => crate::cost::reply(&b),
-        (Some(Billing::Plan(plan)), None) => format!(
-            "Nothing used yet. This thread is included in {}.",
-            crate::cost::plan_phrase(plan)
+        (Some(Billing::Plan(plan)), None) => said!(
+            "notice-cost-unused-plan",
+            plan = crate::cost::plan_phrase(plan)
         ),
-        (_, None) => {
-            "Nothing used yet: the agent hasn't reported any tokens in this thread.".into()
-        }
+        (_, None) => said!("notice-cost-unused"),
     }
 }
 

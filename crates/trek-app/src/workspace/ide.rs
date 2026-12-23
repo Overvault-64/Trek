@@ -516,7 +516,7 @@ impl Workspace {
         if let Some(reply) = self.run_builtin_command(None, &text, cx) {
             if !reply.is_empty() {
                 cx.emit(WorkspaceEvent::Toast {
-                    message: reply.replace("**", "").replace('`', ""),
+                    message: reply.shown().replace("**", "").replace('`', ""),
                     undo: None,
                 });
             }

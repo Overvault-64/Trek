@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use trek_i18n::{Said, said};
 
 pub const REGISTRY_URL: &str =
     "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
@@ -582,22 +583,16 @@ impl AddedAgent {
     }
 
     /// Why it can't start: what's missing, and how it comes back.
-    pub fn missing(&self) -> String {
+    pub fn missing(&self) -> Said {
         match (self.source, self.distribution.as_deref()) {
-            (AgentSource::Registry, Some("npx")) => {
-                "npx isn't on your PATH: install Node.js to run it.".into()
-            }
-            (AgentSource::Registry, Some("uvx")) => {
-                "uvx isn't on your PATH: install uv to run it.".into()
-            }
-            (AgentSource::Registry, _) => {
-                "Its download is gone. Remove it and add it again from the ACP Registry.".into()
-            }
-            (AgentSource::Command, _) if !crate::detect::is_bare_name(&self.command) => format!(
-                "{} doesn't exist.",
-                crate::paths::tildify(Path::new(&self.command))
+            (AgentSource::Registry, Some("npx")) => said!("error-needs-node"),
+            (AgentSource::Registry, Some("uvx")) => said!("error-needs-uv"),
+            (AgentSource::Registry, _) => said!("error-download-gone"),
+            (AgentSource::Command, _) if !crate::detect::is_bare_name(&self.command) => said!(
+                "error-no-such-file",
+                path = crate::paths::tildify(Path::new(&self.command))
             ),
-            (AgentSource::Command, _) => format!("{} isn't on your PATH.", self.command),
+            (AgentSource::Command, _) => said!("error-not-on-path", command = &self.command),
         }
     }
 

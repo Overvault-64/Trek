@@ -25,6 +25,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use trek_i18n::t;
 
 pub mod split;
 
@@ -2532,20 +2533,20 @@ fn toast(
 }
 
 /// What the button on a toast says.
-pub fn toast_button_label(action: &UndoAction) -> &'static str {
+pub fn toast_button_label(action: &UndoAction) -> String {
     match action {
-        UndoAction::CancelRestart | UndoAction::CancelMove => "Not now",
-        UndoAction::MaintainVerification(_) => "Maintain",
-        UndoAction::MoveTrek => "Move Trek",
-        UndoAction::RemoveOldCopy(_) => "Remove old copy",
-        UndoAction::OpenThread(_) => "Open thread",
-        UndoAction::OpenPlugins => "Manage",
-        UndoAction::RevealFile(_) => crate::words::words().show_in_file_manager,
-        UndoAction::OpenPrivacy(_) => "Open Settings",
-        UndoAction::SendFeedback => "Send feedback…",
-        UndoAction::RestartToUpdate => "Restart",
-        UndoAction::InstallWhenFree => "When they finish",
-        _ => "Undo",
+        UndoAction::CancelRestart | UndoAction::CancelMove => t!("toast-not-now"),
+        UndoAction::MaintainVerification(_) => t!("toast-maintain"),
+        UndoAction::MoveTrek => t!("toast-move-trek"),
+        UndoAction::RemoveOldCopy(_) => t!("toast-remove-old-copy"),
+        UndoAction::OpenThread(_) => t!("toast-open-thread"),
+        UndoAction::OpenPlugins => t!("toast-manage"),
+        UndoAction::RevealFile(_) => t!("platform-show-in-file-manager"),
+        UndoAction::OpenPrivacy(_) => t!("toast-open-settings"),
+        UndoAction::SendFeedback => t!("palette-feedback"),
+        UndoAction::RestartToUpdate => t!("updater-restart"),
+        UndoAction::InstallWhenFree => t!("toast-when-they-finish"),
+        _ => t!("toast-undo"),
     }
 }
 

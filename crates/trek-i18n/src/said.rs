@@ -1,0 +1,285 @@
+//! Words Trek saves: a thread's notices and errors, read again long after they were written.
+//!
+//! [`Said`] is their English text, which recaps, exports, phones and earlier builds read, with the
+//! message it came from, so the transcript shows it in the language Trek is in then.
+
+use crate::{current_index, format_in, format_whole};
+use fluent_bundle::{FluentArgs, FluentValue};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+/// A text of Trek's, in English and, unless it's someone else's words, as messages of the catalog.
+/// Made by [`said!`](crate::said); reads as its English `str`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    text: String,
+    /// Absent for words that aren't the catalog's: an agent's, a system error's.
+    #[serde(
+        rename = "said",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known"
+    )]
+    value: Option<Value>,
+}
+
+/// What a [`Said`] is made of, and what a message's argument can be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Value {
+    Number(i64),
+    Text(String),
+    Message {
+        key: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        args: BTreeMap<String, Value>,
+    },
+    /// One after the other, with nothing between.
+    Parts(Vec<Value>),
+}
+
+/// A value of a shape this build doesn't know (a later one's) leaves the English text alone,
+/// rather than losing the whole item.
+fn known<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Maybe {
+        Known(Value),
+        Unknown(IgnoredAny),
+    }
+    Ok(match Maybe::deserialize(d)? {
+        Maybe::Known(v) => Some(v),
+        Maybe::Unknown(_) => None,
+    })
+}
+
+impl Value {
+    /// Its text in language `i`; `None` when that lacks a key, or a message an argument.
+    fn text_in(&self, i: usize) -> Option<String> {
+        match self {
+            Value::Number(n) => Some(n.to_string()),
+            Value::Text(t) => Some(t.clone()),
+            Value::Message { key, args } => format_whole(i, key, &arguments(i, args)?),
+            Value::Parts(parts) => parts.iter().map(|p| p.text_in(i)).collect(),
+        }
+    }
+
+    fn rewrite(&mut self, with: &mut impl FnMut(&str) -> String) {
+        match self {
+            Value::Number(_) => {}
+            Value::Text(t) => *t = with(t),
+            Value::Message { args, .. } => args.values_mut().for_each(|a| a.rewrite(with)),
+            Value::Parts(parts) => parts.iter_mut().for_each(|p| p.rewrite(with)),
+        }
+    }
+}
+
+fn arguments(i: usize, args: &BTreeMap<String, Value>) -> Option<FluentArgs<'static>> {
+    let mut fluent = FluentArgs::with_capacity(args.len());
+    for (name, value) in args {
+        let value = match value {
+            Value::Number(n) => FluentValue::from(*n),
+            other => FluentValue::from(other.text_in(i)?),
+        };
+        fluent.set(name.clone(), value);
+    }
+    Some(fluent)
+}
+
+impl Said {
+    /// The message `key` with its arguments: what [`said!`](crate::said) calls.
+    pub fn message(key: &str, args: impl IntoIterator<Item = (&'static str, Value)>) -> Said {
+        let args: BTreeMap<_, _> = args.into_iter().map(|(n, v)| (n.to_string(), v)).collect();
+        let text = arguments(0, &args)
+            .and_then(|args| format_in(0, key, Some(&args)))
+            .unwrap_or_else(|| {
+                tracing::warn!("no text for {key}");
+                key.to_string()
+            });
+        Said {
+            text,
+            value: Some(Value::Message {
+                key: key.to_string(),
+                args,
+            }),
+        }
+    }
+
+    /// What `error` says: its message when it is one ([`said!`](crate::said) given to `anyhow!`),
+    /// else its words with those of its causes, as `{:#}` puts them.
+    pub fn of(error: &(dyn std::error::Error + 'static)) -> Said {
+        if let Some(said) = error.downcast_ref::<Said>() {
+            return said.clone();
+        }
+        std::iter::successors(Some(error), |e| e.source())
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(": ")
+            .into()
+    }
+
+    /// This, `between`, then `more`: "\n" for a line of its own, " " for another sentence.
+    pub fn and(self, between: &str, more: impl Into<Said>) -> Said {
+        let more = more.into();
+        let text = format!("{}{between}{}", self.text, more.text);
+        let value = (self.value.is_some() || more.value.is_some()).then(|| {
+            let mut parts = match Value::from(self) {
+                Value::Parts(parts) => parts,
+                one => vec![one],
+            };
+            parts.push(Value::Text(between.to_string()));
+            match Value::from(more) {
+                Value::Parts(more) => parts.extend(more),
+                one => parts.push(one),
+            }
+            Value::Parts(parts)
+        });
+        Said { text, value }
+    }
+
+    /// The text in the language Trek is in: the English one where that lacks a message of it, or
+    /// it lacks an argument.
+    pub fn shown(&self) -> Cow<'_, str> {
+        match (current_index(), &self.value) {
+            (0, _) | (_, None) => Cow::Borrowed(&self.text),
+            (i, Some(value)) => value
+                .text_in(i)
+                .map_or(Cow::Borrowed(&self.text), Cow::Owned),
+        }
+    }
+
+    /// The same words with each text of them put through `with`, those in the arguments too:
+    /// what takes secrets out.
+    pub fn rewritten(mut self, mut with: impl FnMut(&str) -> String) -> Said {
+        self.text = with(&self.text);
+        if let Some(value) = &mut self.value {
+            value.rewrite(&mut with);
+        }
+        self
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::ops::Deref for Said {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.pad(&self.text)
+    }
+}
+
+/// An error can be a message (`bail!(said!("…"))`), which [`Said::of`] reads back.
+impl std::error::Error for Said {}
+
+impl From<String> for Said {
+    fn from(text: String) -> Said {
+        Said { text, value: None }
+    }
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Said {
+        text.to_string().into()
+    }
+}
+
+impl From<&String> for Said {
+    fn from(text: &String) -> Said {
+        text.clone().into()
+    }
+}
+
+impl From<Said> for String {
+    fn from(said: Said) -> String {
+        said.text
+    }
+}
+
+impl PartialEq<str> for Said {
+    fn eq(&self, other: &str) -> bool {
+        self.text == other
+    }
+}
+
+impl PartialEq<&str> for Said {
+    fn eq(&self, other: &&str) -> bool {
+        self.text == *other
+    }
+}
+
+impl PartialEq<String> for Said {
+    fn eq(&self, other: &String) -> bool {
+        self.text == *other
+    }
+}
+
+impl From<Said> for Value {
+    fn from(said: Said) -> Value {
+        said.value.unwrap_or(Value::Text(said.text))
+    }
+}
+
+impl From<&Said> for Value {
+    fn from(said: &Said) -> Value {
+        said.clone().into()
+    }
+}
+
+impl From<String> for Value {
+    fn from(text: String) -> Value {
+        Value::Text(text)
+    }
+}
+
+impl From<&str> for Value {
+    fn from(text: &str) -> Value {
+        Value::Text(text.to_string())
+    }
+}
+
+impl From<&String> for Value {
+    fn from(text: &String) -> Value {
+        Value::Text(text.clone())
+    }
+}
+
+impl From<Cow<'_, str>> for Value {
+    fn from(text: Cow<'_, str>) -> Value {
+        Value::Text(text.into_owned())
+    }
+}
+
+macro_rules! whole_numbers {
+    ($($t:ty),*) => {$(
+        impl From<$t> for Value {
+            fn from(n: $t) -> Value {
+                Value::Number(i64::try_from(n).unwrap_or(i64::MAX))
+            }
+        }
+    )*};
+}
+whole_numbers!(i32, i64, u16, u32, u64, usize);
+
+/// A text Trek saves, as [`t!`](crate::t) names its message: `said!("notice-resumed", agent = name)`.
+/// An argument is text, a whole number or another [`Said`]. The message says nothing of the
+/// computer it's written on (`{ -this-computer }`): another one may show it.
+#[macro_export]
+macro_rules! said {
+    ($key:literal $(,)?) => {
+        $crate::Said::message($key, [])
+    };
+    ($key:literal, $($name:ident = $value:expr),+ $(,)?) => {
+        $crate::Said::message($key, [$((stringify!($name), $crate::SaidValue::from($value))),+])
+    };
+}

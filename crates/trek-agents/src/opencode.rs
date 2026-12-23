@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use trek_core::import::opencode::share;
+use trek_i18n::{Said, said};
 
 /// The permissions Trek's access levels gate.
 const GATED: [&str; 3] = ["edit", "bash", "webfetch"];
@@ -517,7 +518,7 @@ pub(crate) async fn bin_for(bin: &Path, id: &str) -> Option<PathBuf> {
 pub(crate) struct DbEnv {
     pub env: Vec<(String, String)>,
     /// What the session should tell the user about it.
-    pub notice: Option<String>,
+    pub notice: Option<Said>,
     /// Held while 1.x runs on `opencode-1x.db`, so its sessions aren't moved out from under it.
     pub own: Option<OwnInUse>,
 }
@@ -592,7 +593,7 @@ pub async fn share_history() {
 
 /// Get `opencode.db` in `dir` ready for the 1.x at `bin`. `Ok`: 1.x opens it, with what the user
 /// should know about what changed; `Err`: it can't be shared, and why.
-async fn prepare(bin: &Path, stamp: &str, dir: &Path) -> Result<Option<String>, String> {
+async fn prepare(bin: &Path, stamp: &str, dir: &Path) -> Result<Option<Said>, String> {
     // Not at once from two sessions.
     static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     // Databases that can't be shared with an install (its stamp), and why: not tried again in
@@ -732,52 +733,35 @@ async fn scratch_schema(bin: &Path) -> anyhow::Result<Scratch> {
     Ok(scratch)
 }
 
-fn shared_notice(c: &share::Changed) -> String {
-    let mut s = format!(
-        "OpenCode 1.x and 2 now keep their sessions in one opencode.db: Trek added 1.x's tables to the one OpenCode 2 \
-         made, so 1.x opens it again, in a terminal too. A copy from before is at {}.",
-        c.backup.display()
+fn shared_notice(c: &share::Changed) -> Said {
+    let shared = said!(
+        "notice-opencode-shared",
+        path = c.backup.display().to_string()
     );
-    if c.merged > 0 {
-        s.push_str(&format!(
-            " {} 1.x kept in opencode-1x.db moved in.",
-            sessions(c.merged)
-        ));
+    if c.merged == 0 {
+        return shared;
     }
-    s
+    shared.and(" ", said!("notice-opencode-moved-in", count = c.merged))
 }
 
-fn merged_notice(c: &share::Changed) -> String {
-    format!(
-        "{} OpenCode 1.x kept in opencode-1x.db moved into opencode.db. A copy of opencode.db from before is at {}.",
-        sessions(c.merged),
-        c.backup.display()
+fn merged_notice(c: &share::Changed) -> Said {
+    said!(
+        "notice-opencode-merged",
+        count = c.merged,
+        path = c.backup.display().to_string()
     )
 }
 
-fn sessions(n: usize) -> String {
-    if n == 1 {
-        "The session".into()
-    } else {
-        format!("The {n} sessions")
-    }
-}
-
-fn refused_notice(why: &str) -> String {
-    format!(
-        "OpenCode 1.x keeps its sessions in opencode-1x.db: Trek couldn't add 1.x's tables to the opencode.db OpenCode 2 \
-         made ({why}). Trek shows both; in a terminal, 1.x needs OPENCODE_DB=opencode-1x.db."
-    )
+fn refused_notice(why: &str) -> Said {
+    said!("notice-opencode-refused", why = why)
 }
 
 /// Why OpenCode exited, said plainly, when it's 1.x refusing OpenCode 2's database.
-pub(crate) fn exit_reason(stderr: &[String]) -> Option<String> {
-    stderr.iter().any(|l| l.contains(MADE_BY_2)).then(|| {
-        format!(
-            "OpenCode 1.x can't open the history OpenCode 2 started (\"{MADE_BY_2}\"). Use OpenCode 2, or point \
-             OPENCODE_DB at a database of 1.x's own; without OPENCODE_DB set, Trek makes opencode.db one both open."
-        )
-    })
+pub(crate) fn exit_reason(stderr: &[String]) -> Option<Said> {
+    stderr
+        .iter()
+        .any(|l| l.contains(MADE_BY_2))
+        .then(|| said!("error-opencode-made-by-2", error = MADE_BY_2))
 }
 
 #[cfg(test)]

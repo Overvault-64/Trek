@@ -4795,7 +4795,7 @@ fn turns(items: &[Item]) -> Vec<Task> {
             }
             Item::Error { text } => {
                 if let Some(t) = out.last_mut() {
-                    t.error = Some(text.clone());
+                    t.error = Some(text.shown().into_owned());
                 }
             }
             _ => {}

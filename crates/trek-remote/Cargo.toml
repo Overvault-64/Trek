@@ -8,6 +8,7 @@ description = "Trek's WebSocket server for the iPhone companion app: pairing, de
 [dependencies]
 # The pairing key and the paired phones' list: the user's alone on both platforms.
 trek-private.workspace = true
+trek-i18n = { path = "../trek-i18n" }
 tokio.workspace = true
 futures-util = "0.3"
 async-channel.workspace = true

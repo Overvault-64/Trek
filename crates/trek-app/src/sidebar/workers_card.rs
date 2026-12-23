@@ -24,6 +24,7 @@ use std::time::Duration;
 use trek_agents::BackgroundKind;
 use trek_core::AgentId;
 use trek_core::store::Thread;
+use trek_i18n::t;
 
 /// Entries the card shows: what a glance takes in. The rest are counted.
 const SHOWN: usize = 6;
@@ -88,13 +89,13 @@ impl Worker {
     fn spoken(&self) -> String {
         let agent = self.agent.display_name();
         let who = match &self.model {
-            Some(m) if *m != agent => format!("{m} on {agent}"),
+            Some(m) if *m != agent => t!("workers-model-on", m = m, agent = agent),
             _ => agent,
         };
         let state = match (&self.asks, self.needs_you) {
-            (Some(asks), true) => format!("needs you: {asks}"),
-            (None, true) => "needs you".to_string(),
-            _ => format!("working for {}", spoken_time(self.elapsed)),
+            (Some(asks), true) => t!("workers-spoken-asks", asks = asks),
+            (None, true) => t!("workers-spoken-needs-you"),
+            _ => t!("workers-spoken-working", time = spoken_time(self.elapsed)),
         };
         format!("{}, {who}, {state}", self.name)
     }
@@ -166,10 +167,10 @@ impl Card {
         let mut group = |workers: Vec<Worker>, needs_you: bool| {
             let n = workers.len();
             // The first heading says what's counted; the next counts the same.
-            let of = match n {
-                _ if named => "",
-                1 => " sub-agent",
-                _ => " sub-agents",
+            let who = if named {
+                n.to_string()
+            } else {
+                t!("workers-count", count = n)
             };
             named |= n > 0;
             // Never "1 more": it takes the line its name would.
@@ -177,13 +178,13 @@ impl Card {
             room = room.saturating_sub(shown);
             (n > 0).then(|| Group {
                 needs_you,
-                label: match (needs_you, n) {
-                    (true, 1) => format!("1{of} needs you"),
-                    (true, n) => format!("{n}{of} need you"),
-                    (false, n) => format!("{n}{of} working"),
+                label: if needs_you {
+                    t!("workers-need-you", count = n, who = who)
+                } else {
+                    t!("workers-working", who = who)
                 },
                 workers: workers.into_iter().take(shown).collect(),
-                more: (0 < shown && shown < n).then(|| format!("{} more", n - shown)),
+                more: (0 < shown && shown < n).then(|| t!("workers-more", count = n - shown)),
             })
         };
         let groups: Vec<Group> = [group(needs, true), group(working, false)]
@@ -210,8 +211,8 @@ impl Card {
         if self.groups.is_empty() {
             return self;
         }
-        self.failed = (failed > 0).then(|| format!("{failed} failed"));
-        self.finished = (finished > 0).then(|| format!("{finished} finished"));
+        self.failed = (failed > 0).then(|| t!("workers-failed", failed = failed));
+        self.finished = (finished > 0).then(|| t!("workers-finished", finished = finished));
         self
     }
 
@@ -226,14 +227,14 @@ impl Card {
                 line = format!("{line}: {}", names.join(", "));
             }
             if let Some(more) = &g.more {
-                line = format!("{line} and {more}");
+                line = t!("workers-and-more", line = line, more = more);
             }
             out.push(line);
         }
         out.extend(
             self.background
                 .as_ref()
-                .map(|b| format!("In the background: {b}")),
+                .map(|b| t!("workers-spoken-background", b = b)),
         );
         out.push(self.runs.clone());
         out.join(". ")
@@ -246,12 +247,13 @@ impl Card {
 
 /// A name on one line: an agent can be sent off with a whole brief, whose first line says what for.
 fn one_line(name: &str) -> String {
-    let line = name
-        .lines()
+    name.lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
-        .unwrap_or("Sub-agent");
-    line.split_whitespace().collect::<Vec<_>>().join(" ")
+        .map_or_else(
+            || t!("workers-one"),
+            |line| line.split_whitespace().collect::<Vec<_>>().join(" "),
+        )
 }
 
 /// A length of time at a glance: whole minutes, so the card doesn't tick.
@@ -265,15 +267,13 @@ fn briefly(d: Duration) -> String {
 }
 
 fn spoken_time(d: Duration) -> String {
-    let some = |n: u64, unit: &str| match n {
-        1 => format!("1 {unit}"),
-        n => format!("{n} {unit}s"),
-    };
+    let minutes = |n: u64| t!("workers-minutes", count = n);
+    let hours = |n: u64| t!("workers-hours", count = n);
     match d.as_secs() / 60 {
-        0 => "less than a minute".into(),
-        m @ 1..60 => some(m, "minute"),
-        m if m % 60 == 0 => some(m / 60, "hour"),
-        m => format!("{} {}", some(m / 60, "hour"), some(m % 60, "minute")),
+        0 => t!("workers-under-a-minute").into(),
+        m @ 1..60 => minutes(m),
+        m if m % 60 == 0 => hours(m / 60),
+        m => format!("{} {}", hours(m / 60), minutes(m % 60)),
     }
 }
 
@@ -299,13 +299,13 @@ fn background_words(jobs: &[Job]) -> Option<String> {
     let rest: usize = kinds[shown..].iter().map(|(_, n)| n).sum();
     if rest > 0 {
         // Kept on one line, so no "more" stands alone on the next.
-        parts.push(format!("{rest}\u{a0}more"));
+        parts.push(t!("job-more", count = rest));
     }
     let last = parts.pop()?;
     let line = if parts.is_empty() {
         last
     } else {
-        format!("{} and {last}", parts.join(", "))
+        t!("workers-list", some = parts.join(", "), last = last)
     };
     Some(capitalized(&line))
 }
@@ -431,34 +431,22 @@ impl JobKind {
     }
 
     fn words(&self, n: usize) -> String {
-        let (one, many) = match self {
-            JobKind::Said(words) => {
-                return match n {
-                    1 => words.clone(),
-                    n => format!("{words} ({n})"),
-                };
-            }
+        match self {
+            JobKind::Said(words) if n == 1 => words.clone(),
+            JobKind::Said(words) => format!("{words} ({n})"),
             // Several still say one thing.
-            JobKind::Checks => return "CI checks".into(),
-            JobKind::DevServer => ("dev server", "dev servers"),
-            JobKind::TestWatcher => ("test watcher", "test watchers"),
-            JobKind::Tests => ("test run", "test runs"),
-            JobKind::Build => ("build", "builds"),
-            JobKind::Log => ("log", "logs"),
-            JobKind::Timer => ("timer", "timers"),
-            JobKind::Watcher => ("watcher", "watchers"),
-            JobKind::Command => return counted(n, "command", "commands"),
-            JobKind::Task => return counted(n, "task", "tasks"),
-        };
-        match n {
-            1 => one.into(),
-            n => counted(n, one, many),
+            JobKind::Checks => t!("job-checks"),
+            JobKind::DevServer => t!("job-dev-server", count = n),
+            JobKind::TestWatcher => t!("job-test-watcher", count = n),
+            JobKind::Tests => t!("job-tests", count = n),
+            JobKind::Build => t!("job-build", count = n),
+            JobKind::Log => t!("job-log", count = n),
+            JobKind::Timer => t!("job-timer", count = n),
+            JobKind::Watcher => t!("job-watcher", count = n),
+            JobKind::Command => t!("job-command", count = n),
+            JobKind::Task => t!("job-task", count = n),
         }
     }
-}
-
-fn counted(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// The programs a command line runs, each with what it's given: its parts, without what only
@@ -968,7 +956,9 @@ fn render(
                                     .truncate()
                                     .text_size(px(text::LABEL))
                                     .text_color(muted)
-                                    .child(asks.unwrap_or_else(|| "Open to answer".into())),
+                                    .child(
+                                        asks.unwrap_or_else(|| t!("workers-open-to-answer").into()),
+                                    ),
                             )
                         }),
                 )
@@ -995,7 +985,7 @@ fn render(
     ui::menu_surface(cx)
         .id("workers-card")
         .role(Role::Group)
-        .aria_label("Sub-agents and background work")
+        .aria_label(t!("workers-label"))
         .w(px(WIDTH))
         .max_h(window_height - px(16.))
         .overflow_y_scroll()
@@ -1032,7 +1022,7 @@ fn render(
         .children(card.background.as_ref().map(|words| {
             v_flex()
                 .when(!card.groups.is_empty(), |el| el.child(rule()))
-                .child(heading().text_color(muted).child("In the background"))
+                .child(heading().text_color(muted).child(t!("workers-background")))
                 .child(
                     h_flex()
                         .id("workers-card-background")
@@ -1068,7 +1058,7 @@ fn render(
                 .truncate()
                 .text_size(px(text::LABEL))
                 .text_color(muted)
-                .child(format!("Runs on {}", card.runs)),
+                .child(t!("workers-runs-on", what = &card.runs)),
         )
 }
 

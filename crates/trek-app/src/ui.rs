@@ -38,6 +38,18 @@ pub struct GlassState {
     linear: bool,
 }
 
+/// `input`'s placeholder, set at each render: an input outlives a change of language.
+pub fn keep_placeholder(
+    input: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
+    text: String,
+    window: &mut gpui_kit::Window,
+    cx: &mut App,
+) {
+    if input.read(cx).presentation().placeholder().as_ref() != text {
+        input.update(cx, |s, cx| s.set_placeholder(text, window, cx));
+    }
+}
+
 /// The background to ask of a window for glass: nothing when `on` is false; a see-through window,
 /// with the system's own glass laid under it (`native`) or, on Windows (`see_through`), what's
 /// behind blurred by `winlook`; else GPUI's blur. (Windows' own materials frost too much for the

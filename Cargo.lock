@@ -10539,6 +10539,7 @@ dependencies = [
  "tokio",
  "tracing",
  "trek-core",
+ "trek-i18n",
  "trek-ipc",
  "trek-private",
  "trek-script",
@@ -10747,6 +10748,7 @@ dependencies = [
  "trash",
  "trek-apple",
  "trek-caught",
+ "trek-i18n",
  "trek-job",
  "trek-private",
  "trek-test-fixtures",
@@ -10795,6 +10797,8 @@ version = "0.4.83"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
+ "serde",
+ "serde_json",
  "sys-locale",
  "tracing",
  "trek-i18n",
@@ -11059,6 +11063,7 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
+ "trek-i18n",
  "trek-private",
  "windows-sys 0.61.2",
  "wtransport",
@@ -11139,6 +11144,7 @@ version = "0.4.83"
 dependencies = [
  "chrono",
  "trek-core",
+ "trek-i18n",
 ]
 
 [[package]]

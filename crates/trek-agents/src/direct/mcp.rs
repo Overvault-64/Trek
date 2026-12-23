@@ -76,7 +76,7 @@ impl Conn {
                 use std::process::Stdio;
                 let program = program_for(command, env);
                 if let Some(problem) = trek_core::detect::batch_args_problem(&program, args) {
-                    return Err(problem);
+                    return Err(problem.into());
                 }
                 let mut cmd = trek_core::procs::async_command(&program);
                 cmd.args(args)

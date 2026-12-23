@@ -724,11 +724,8 @@ impl Session {
                 .map(|(step, _)| step.as_str())
                 .collect();
         if !failed.is_empty() {
-            self.emit(AgentEvent::Error(format!(
-                "The frames check failed: {}.",
-                failed.join("; ")
-            )))
-            .await?;
+            let failed = format!("The frames check failed: {}.", failed.join("; "));
+            self.emit(AgentEvent::Error(failed.into())).await?;
         }
         Ok(())
     }

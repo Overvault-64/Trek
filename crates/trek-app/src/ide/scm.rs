@@ -24,6 +24,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use trek_i18n::t;
 
 /// The largest untracked file whose lines are counted.
 const COUNT_LIMIT: u64 = 4 << 20;
@@ -782,7 +783,7 @@ impl ScmView {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                     }))
                     .item(
-                        PopupMenuItem::new(crate::words::words().reveal_in_file_manager)
+                        PopupMenuItem::new(t!("platform-reveal-in-file-manager"))
                             .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                     )
             })

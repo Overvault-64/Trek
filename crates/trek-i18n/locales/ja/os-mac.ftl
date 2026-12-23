@@ -5,3 +5,4 @@
 -this-computer = このMac
 -the-computer = Mac
 -tray-icon = メニューバーアイコン
+-credential-store = キーチェーン

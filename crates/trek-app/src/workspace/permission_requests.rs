@@ -17,6 +17,7 @@ use std::sync::{LazyLock, Mutex};
 use trek_agents::{AgentEvent, Command, Decision, Prompt};
 use trek_core::permission_rules::{self, PermissionRule, RuleAction};
 use trek_core::{RunState, session_secrets};
+use trek_i18n::said;
 
 /// Requests for a secret: their ids start so, which keeps them apart from an agent's own.
 const ASK_PREFIX: &str = "trek-secret-ask-";
@@ -522,7 +523,7 @@ impl Workspace {
                     )));
                 }
                 live.items.push(Item::Notice {
-                    text: format!("{name} saved for this session. The agent has its file's path, not the value."),
+                    text: said!("notice-secret-saved", name = name),
                 });
             }
             Err(e) => {
@@ -557,11 +558,12 @@ impl Workspace {
 pub(super) fn scrub_event(ev: &mut AgentEvent, secrets: &[(String, String)]) {
     use session_secrets::scrub_string as clean;
     match ev {
-        AgentEvent::TextDelta(t)
-        | AgentEvent::TextDone(t)
-        | AgentEvent::ReasoningDelta(t)
-        | AgentEvent::Notice(t)
-        | AgentEvent::Error(t) => clean(t, secrets),
+        AgentEvent::TextDelta(t) | AgentEvent::TextDone(t) | AgentEvent::ReasoningDelta(t) => {
+            clean(t, secrets)
+        }
+        AgentEvent::Notice(t) | AgentEvent::Error(t) => {
+            *t = std::mem::take(t).rewritten(|s| session_secrets::scrub(s, secrets).into_owned());
+        }
         AgentEvent::ToolStarted { title, detail, .. }
         | AgentEvent::TaskStep { title, detail, .. } => {
             clean(title, secrets);
@@ -720,7 +722,7 @@ mod tests {
             AgentEvent::TextDone("b s3cret-value".into()),
             AgentEvent::ReasoningDelta("c s3cret-value".into()),
             AgentEvent::Notice("d s3cret-value".into()),
-            AgentEvent::Error("e s3cret-value".into()),
+            AgentEvent::Error(said!("error-session-crashed", why = "e s3cret-value")),
             AgentEvent::ToolStarted {
                 id: "i".into(),
                 title: "curl s3cret-value".into(),

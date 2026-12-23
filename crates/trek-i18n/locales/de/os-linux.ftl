@@ -13,3 +13,8 @@
     [dat] dem Computer
 }
 -tray-icon = Tray-Symbol
+-credential-store = { $case ->
+   *[nom] dein Schlüsselbund
+    [acc] deinen Schlüsselbund
+    [dat] deinem Schlüsselbund
+}

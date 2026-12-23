@@ -13,3 +13,4 @@
     [dat] dem PC
 }
 -tray-icon = Infobereichssymbol
+-credential-store = Windows-Anmeldeinformationsverwaltung

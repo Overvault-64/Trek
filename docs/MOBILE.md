@@ -606,6 +606,9 @@ higher seq), `at` (ms or null) and `kind`:
   `finished` for one a quit or a crash cut off that nobody has picked up since. `open: false`: it was archived or
   deleted. Macs before this sent these as a `handoff` or `notice` with the title quoted; older
   phones leave `thread_link` out, as any kind they don't know (that text couldn't open anything).
+- `notice.said`, `error.said` (Trek 0.4.84): the message `text` is the English of, by its key in Trek's catalog
+  and its arguments, which another Trek shows in its own language (docs/LOCALIZATION.md). Left out
+  when the words aren't Trek's, or don't fit beside `text`.
 - `notice.paper` (Trek 0.4.84): the notice stands for a Paper card, and this is the card: `file`,
   `file_id` and `page` (what "Open in Paper" opens), `frames` (`id`, `name`, `width`, `height`,
   `shot`: a picture on the Mac, fetched with `media`; at most 24), `loading`, `problem`,

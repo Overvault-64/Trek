@@ -34,6 +34,7 @@ use trek_core::store::{Item, Thread, ToolStatus, now_ms};
 use trek_core::transcript::Transcript;
 use trek_core::unread_file;
 use trek_core::{AgentId, Effort, HandHolding, RunState, ThreadSource};
+use trek_i18n::{Said, said};
 use trek_remote as tr;
 use trek_remote::client::{Auth, Client, Event, Paired, State};
 
@@ -1183,7 +1184,7 @@ pub fn map_items(items: &[tr::Item], from: Source) -> Mapped {
                     to_name: Some(to.clone()),
                 },
                 _ => Item::Notice {
-                    text: format!("Handed over from {from} to {to}"),
+                    text: said!("notice-handed-over", from = from, to = to),
                 },
             },
             tr::ItemBody::ThreadLink {
@@ -1222,7 +1223,7 @@ pub fn map_items(items: &[tr::Item], from: Source) -> Mapped {
                     parts::row(row, "Pull request", detail)
                 }
                 None => Item::Notice {
-                    text: card.summary(),
+                    text: card.summary().into(),
                 },
             },
             tr::ItemBody::Approval {
@@ -1373,6 +1374,16 @@ fn secret_notice(text: &str) -> bool {
     text.starts_with("Needs ") && text.contains(". Enter it on ")
 }
 
+/// `notice` of a machine's says to answer there: which Trek it needs to be answered from here.
+fn too_old(notice: &mut Said, machine: &str, version: &str) {
+    let needs = said!(
+        "notice-machine-too-old",
+        machine = machine,
+        version = version
+    );
+    *notice = std::mem::take(notice).and(" ", needs);
+}
+
 /// A machine's thread waits for a secret (`row.secret`): its card goes with the cards waiting
 /// here, in place of the machine's notice that says to enter it there. A machine that can't take
 /// one from here (`serves` false: a Trek before `secret_answer`) keeps its notice, which then
@@ -1393,10 +1404,7 @@ fn secret_card(mapped: &mut Mapped, row: Option<&tr::ThreadSummary>, serves: boo
                 if let Item::Notice { text } = item
                     && secret_notice(text)
                 {
-                    text.push_str(&format!(
-                        " {name} needs Trek {} or later to take it from here.",
-                        tr::FROM_HERE_SINCE
-                    ));
+                    too_old(text, name, tr::FROM_HERE_SINCE);
                 }
             }
         }
@@ -1426,10 +1434,7 @@ fn server_card(mapped: &mut Mapped, row: Option<&tr::ThreadSummary>, serves: boo
                 && text.contains(" asks before ")
                 && text.contains(". Answer it on ")
             {
-                text.push_str(&format!(
-                    " {name} needs Trek {} or later to take it from here.",
-                    tr::SERVER_ANSWER_SINCE
-                ));
+                too_old(text, name, tr::SERVER_ANSWER_SINCE);
             }
         }
         return;
@@ -2384,7 +2389,7 @@ impl Workspace {
                             live.items = Transcript::stored(vec![(
                                 "error".into(),
                                 Item::Error {
-                                    text: format!("Couldn't open this thread: {e}"),
+                                    text: said!("error-thread-not-opened", why = e.to_string()),
                                 },
                             )]);
                             live.revision += 1;

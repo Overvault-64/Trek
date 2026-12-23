@@ -3009,7 +3009,8 @@ mod tests {
 
     /// The same for the catalog: a message whose English has a key glyph is asked for on a line
     /// that says `keys::` too (`keys::shared(&t!(…))`, or a comment where it's localized further
-    /// down), so a changed shortcut or another platform's keys show in every language.
+    /// down) or goes to `icon_button(`, which localizes, so a changed shortcut or another
+    /// platform's keys show in every language.
     #[test]
     fn no_catalog_glyph_is_shown_without_being_localized() {
         let glyph_keys: Vec<String> = trek_i18n::FILES
@@ -3039,7 +3040,10 @@ mod tests {
             let text = std::fs::read_to_string(&path).unwrap();
             for (n, line) in text.lines().enumerate() {
                 for key in &glyph_keys {
-                    if line.contains(&format!("t!(\"{key}\"")) && !line.contains("keys::") {
+                    if line.contains(&format!("t!(\"{key}\""))
+                        && !line.contains("keys::")
+                        && !line.contains("icon_button(")
+                    {
                         bare.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
                     }
                 }

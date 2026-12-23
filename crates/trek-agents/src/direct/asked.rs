@@ -15,6 +15,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use trek_core::file_kind::FileKind;
+use trek_i18n::{Said, said};
 
 /// The files a message named that weren't there when it came.
 #[derive(Debug, Clone, Default)]
@@ -303,14 +304,17 @@ pub fn note(missing: &[(String, Standing)], cwd: &Path) -> String {
 }
 
 /// The user's line about the same.
-pub fn notice(missing: &[(String, Standing)]) -> String {
-    let stands = missing.iter().map(|(path, standing)| match standing {
-        Standing::Empty => format!("{path} is empty"),
-        _ => format!("{path} isn't there yet"),
-    });
-    format!(
-        "The model said it was done, but {}, so it was asked to check.",
-        stands.collect::<Vec<_>>().join(" and ")
+pub fn notice(missing: &[(String, Standing)]) -> Said {
+    let stands: Vec<Said> = missing
+        .iter()
+        .map(|(path, standing)| match standing {
+            Standing::Empty => said!("notice-file-empty", path = path),
+            _ => said!("notice-file-missing", path = path),
+        })
+        .collect();
+    said!(
+        "notice-asked-to-check",
+        files = crate::listed(&stands).unwrap_or_default()
     )
 }
 
