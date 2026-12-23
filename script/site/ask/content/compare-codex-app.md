@@ -8,7 +8,6 @@ about: "Codex app = https://learn.chatgpt.com/docs/app"
 agents: "Codex only"
 platforms: "macOS 14 or later, Windows, Linux (preview)"
 licence: "App not listed as open source. Codex CLI Apache-2.0"
-price: "In every ChatGPT plan, Free included. Plus is $20 a month"
 date: "2026-12-04"
 checked: "2026-12-16"
 checked_version: "0.4.81"
@@ -27,7 +26,6 @@ The Codex app [merged into the ChatGPT desktop app on 9 July 2026](https://learn
 | --- | --- | --- |
 | Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Codex, with a model and reasoning control for OpenAI’s models](https://learn.chatgpt.com/docs/models). Also [through Amazon Bedrock](https://learn.chatgpt.com/docs/amazon-bedrock) or [Google Cloud](https://learn.chatgpt.com/docs/enterprise/connect-to-vertex-ai), and [on a custom provider you add to its config file](https://learn.chatgpt.com/docs/config-file/config-advanced#custom-model-providers). [It imports settings and skills from Claude Code, Claude Cowork and Cursor](https://learn.chatgpt.com/docs/import) |
 | Made by | Toby Dokyi, one developer | [OpenAI](https://learn.chatgpt.com/docs/glossary) |
-| Price | The desktop app is free, with no paid plan. The iPhone and iPad app is free too, with [optional Trek Plus](/support/#trek-plus) at $4.99 a month or $29.99 a year, each with a 1-week free trial, or $79.99 once (US prices). Your agents’ own plans still apply | [Included in ChatGPT Free, Go, Plus, Pro, Business, Edu and Enterprise. Free and Go get GPT-6 Luna, subject to rollout. Plus is $20 a month. Go is $8 a month, and Pro starts at $100 a month. An API key is billed at API prices](https://learn.chatgpt.com/docs/pricing) |
 | Licence | Open source, Apache-2.0 | [The Codex CLI is open source](https://learn.chatgpt.com/docs/open-source), [under Apache-2.0](https://github.com/openai/codex). [The desktop app isn’t in OpenAI’s list of open-source parts](https://learn.chatgpt.com/docs/open-source) |
 | Platforms | macOS 13 or later, Windows 11 x64, Linux (preview). An iPhone and iPad app | [macOS, Windows and Linux](https://learn.chatgpt.com/docs/quickstart). [macOS 14 or later](https://help.openai.com/en/articles/9275200-downloading-the-chatgpt-macos-app). [Windows from the Microsoft Store](https://learn.chatgpt.com/docs/windows/windows-app). [Linux in preview, on Ubuntu, Debian, Fedora and Arch](https://learn.chatgpt.com/docs/linux/linux-app). [The ChatGPT app for iOS and Android opens Codex chats on a connected Mac or Windows computer](https://learn.chatgpt.com/docs/remote-connections) |
 | Account needed | No Trek account. Each agent uses its own login | [A ChatGPT account, or an OpenAI API key for local work. Codex cloud needs a ChatGPT sign-in](https://learn.chatgpt.com/docs/auth) |

@@ -8,7 +8,6 @@ about: "T3 Code = https://t3.codes/"
 agents: "Claude Code, Codex, Grok Build, OpenCode, ACP agents"
 platforms: "macOS, Windows, Linux, web, iOS and Android"
 licence: "MIT"
-price: "Free"
 date: "2026-12-04"
 checked: "2026-12-16"
 checked_version: "0.4.81"
@@ -27,7 +26,6 @@ T3 Code is a free, open-source app from T3 Tools that runs the coding agents on 
 | --- | --- | --- |
 | Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Code, Codex, Grok Build, Antigravity, OpenCode, Kiro, Pi, Muse Code, fx and any ACP agent](https://t3.codes/docs), with [GitHub Copilot from the ACP Registry](https://t3.codes/docs/install). [Its Cursor integration is now Grok Build](https://t3.codes/docs/cursor). [API keys and OpenRouter, yes. Local models, no](https://t3.codes/docs/faq) |
 | Made by | Toby Dokyi, one developer | [T3 Tools Inc.](https://github.com/pingdotgg/t3code/blob/main/LICENSE) |
-| Price | The desktop app is free, with no paid plan. The iPhone and iPad app is free too, with [optional Trek Plus](/support/#trek-plus) at $4.99 a month or $29.99 a year, each with a 1-week free trial, or $79.99 once (US prices). Your agents’ own plans still apply | [Free. Its relay, T3 Connect, is free for up to 3 host machines](https://t3.codes/docs/faq). [A paid T3 Chat account raises that to 10 or 100](https://t3.codes/docs/remote-access) |
 | Licence | Open source, Apache-2.0 | [Open source, MIT](https://github.com/pingdotgg/t3code/blob/main/LICENSE) |
 | Platforms | macOS 13 or later, Windows 11 x64, Linux (preview). An iPhone and iPad app | [macOS, Windows 10 and 11, Linux, and apps for iPhone, iPad and Android](https://t3.codes/download). [A web app](https://t3.codes/docs) |
 | Account needed | No Trek account. Each agent uses its own login | [A signed-in agent on the host machine](https://t3.codes/docs). A T3 Connect account for [its relay](https://t3.codes/docs/remote-access), [the hosted web app](https://t3.codes/docs/welcome-page) and [phone push](https://t3.codes/docs/mobile-notifications). [Your local network and Tailscale work without it](https://t3.codes/docs/remote-access) |

@@ -8,7 +8,6 @@ about: "Claude Code = https://code.claude.com/docs/en/overview"
 agents: "Claude Code only"
 platforms: "macOS, Windows, Linux (beta). Agent view in a terminal"
 licence: "Claude Code all rights reserved. App licence not stated"
-price: "A paid Claude plan. Pro is $20 a month"
 date: "2026-12-04"
 checked: "2026-12-16"
 checked_version: "0.4.81"
@@ -19,9 +18,7 @@ slug: /compare/claude-code/
 
 # Trek vs the Claude desktop app and agent view
 
-The Claude desktop app has a Code tab that lists Claude Code sessions in a sidebar and runs several at once. Agent view, opened with `claude agents`, is a terminal screen in research preview that shows every background session and which ones need you.
-
-Anthropic’s apps run only Claude, and the desktop app can also run it in Anthropic’s cloud. Trek, a free and open-source app, runs Claude Code on your computer, beside your other agents. If you run Claude Code in a terminal today, see [Trek vs cmux and tmux](/compare/cmux-tmux/).
+The Claude desktop app and `claude agents` both let you follow several Claude Code sessions. Trek runs Claude Code alongside other agents on your computer. The desktop app can also run Claude Code in Anthropic’s cloud.
 
 ## At a glance
 
@@ -29,7 +26,6 @@ Anthropic’s apps run only Claude, and the desktop app can also run it in Anthr
 | --- | --- | --- |
 | Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude sessions only. Other tools join as MCP servers](https://code.claude.com/docs/en/agents). [A model picker in each session](https://code.claude.com/docs/en/desktop#start-a-session) |
 | Made by | Toby Dokyi, one developer | [Anthropic](https://github.com/anthropics/claude-code/blob/main/LICENSE.md) |
-| Price | The desktop app is free, with no paid plan. The iPhone and iPad app is free too, with [optional Trek Plus](/support/#trek-plus) at $4.99 a month or $29.99 a year, each with a 1-week free trial, or $79.99 once (US prices). Your agents’ own plans still apply | [A Pro, Max, Ultra, Team or Enterprise plan](https://code.claude.com/docs/en/desktop-quickstart). [Pro is $20 a month, or $17 a month billed yearly. The Free plan has no Claude Code](https://claude.com/pricing) |
 | Licence | Open source, Apache-2.0 | [Claude Code is all rights reserved, under Anthropic’s terms](https://github.com/anthropics/claude-code/blob/main/LICENSE.md). The desktop app’s licence is not stated |
 | Platforms | macOS 13 or later, Windows 11 x64, Linux (preview). An iPhone and iPad app | The desktop app on [macOS 13 or later, Windows 10 or later, and Linux in beta on Ubuntu 22.04+ or Debian 12+](https://support.claude.com/en/articles/10065433-install-claude-desktop), with [x64 and ARM64 installers for Windows](https://code.claude.com/docs/en/desktop). [Agent view runs in a terminal](https://code.claude.com/docs/en/agent-view). [The Claude app for iOS and Android reaches cloud sessions, and sessions on your computer through Remote Control](https://code.claude.com/docs/en/mobile) |
 | Account needed | No Trek account. Each agent uses its own login | [An Anthropic account on a paid plan](https://code.claude.com/docs/en/desktop-quickstart), or [Amazon Bedrock, Google Cloud’s Agent Platform, Microsoft Foundry or an LLM gateway](https://code.claude.com/docs/en/desktop#feature-comparison). [Cloud sessions need a claude.ai account](https://code.claude.com/docs/en/mobile) |

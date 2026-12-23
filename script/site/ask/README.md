@@ -1,13 +1,14 @@
 # The site's pages
 
-`build.py` writes every page: the home page, the compare pages, the blog, privacy, terms and the
-missing page, then (through `pages.py`) the guides, the feature pages, the three hubs (`/compare/`,
-`/guides/`, `/features/`), `sitemap.xml`, `llms.txt` and `llms-full.txt`. Then stamp the links:
+`build.py` writes every page: the home page, the compare pages, privacy, terms and the
+missing page, then (through `pages.py`) the docs, guides, features, comparisons,
+`sitemap.xml`, `llms.txt` and `llms-full.txt`. Then stamp the links:
 
 ```sh
 python3 script/site/ask/build.py && python3 script/site/stamp.py site
 ```
 
+- `handbook.py` renders `content/docs/*.html` in order. Section headings supply the outline and local search links.
 - `tour.py` renders the desktop and feature examples, agent marks from the iOS asset catalog
   and the visible FAQ used for structured data.
   Interactive examples use the shared `site/assets/ask/ask.js` and never call an agent.

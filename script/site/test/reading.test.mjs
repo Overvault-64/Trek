@@ -1,0 +1,80 @@
+// Guides, docs and comparisons share native section links.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { ROOT, serve } from '../serve.mjs';
+import { findChrome, openChrome } from './browser.mjs';
+
+const read = file => readFileSync(join(ROOT, file), 'utf8');
+
+test('former lists and blog posts redirect directly to live pages', () => {
+  const redirects = read('_redirects').split('\n').map(line => line.trim().split(/\s+/));
+  for (const [old, target] of [['/blog', '/docs/'], ['/guides', '/docs/'],
+    ['/blog/claude-code-phone-notifications', '/guides/claude-code-phone-notifications/']]) {
+    for (const suffix of ['', '/', '/index.html']) {
+      assert.deepEqual(redirects.find(([path]) => path === old + suffix), [old + suffix, target, '301']);
+    }
+    assert.match(read(target + 'index.html'), /<h1/);
+  }
+  for (const path of ['sitemap.xml', 'llms.txt', 'llms-full.txt', 'index.html']) {
+    assert.doesNotMatch(read(path), /(?:trekdesktop\.com|href=")\/(?:blog\/|guides\/(?=["<)]))/);
+  }
+});
+
+test('every guide appears in Docs or Compare at its original address', () => {
+  const docs = read('docs/index.html');
+  const menu = docs.match(/<nav id="pages".*?<\/nav>/s)[0];
+  const results = docs.match(/<nav aria-label="Search results".*?<\/nav>/s)[0];
+  const rankings = read('compare/index.html').match(/<section class="vs" id="rankings".*?<\/section>/s)[0];
+  const paths = [...read('sitemap.xml').matchAll(/<loc>https:\/\/trekdesktop\.com(\/guides\/[^<]+)<\/loc>/g)];
+  assert.equal(paths.length, 11);
+  for (const [, path] of paths) {
+    const page = read(path + 'index.html');
+    const comparison = /\/(best-apps-to-run-coding-agents|t3-code-alternatives|conductor-alternatives)\//.test(path);
+    assert.equal(rankings.includes(path), comparison, path);
+    assert.equal(menu.includes(path), !comparison, path);
+    assert.equal(results.includes(path), !comparison, path);
+    assert.ok(page.includes('href="' + (comparison ? '/compare/' : path) + '" aria-current="page"'), path);
+  }
+  assert.match(read('support/index.html'), /href="\/support\/" aria-current="page"/);
+});
+
+const chrome = findChrome();
+test('the outline follows links and scrolling, including the last headings of short docs', {
+  skip: !chrome || !!process.env.SITE_TEST_NO_BROWSER,
+}, async () => {
+  const server = await serve(0, ROOT);
+  const base = 'http://127.0.0.1:' + server.address().port;
+  let browser;
+  try {
+    browser = await openChrome(chrome);
+    for (const [path, width] of [['/docs/bots/', 1280], ['/guides/best-apps-to-run-coding-agents/', 390], ['/compare/claude-code/', 1280]]) {
+      await browser.go(base + path, width, 'light');
+      const errors = await browser.run(`(async () => {
+        const nav = document.querySelector('nav[aria-label="On this page"]');
+        const button = nav.querySelector('button');
+        const links = [...nav.querySelectorAll('a')];
+        const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const errors = [];
+        for (const a of links) {
+          if (button.offsetWidth) button.click();
+          a.click();
+          await settle();
+          if (location.hash !== a.hash || a.getAttribute('aria-current') !== 'location') errors.push(a.hash);
+        }
+        scrollTo(0, 0);
+        await settle();
+        if (!links[0].hasAttribute('aria-current')) errors.push('top');
+        scrollTo(0, document.body.scrollHeight);
+        await settle();
+        if (!links.at(-1).hasAttribute('aria-current')) errors.push('bottom');
+        return errors;
+      })()`);
+      assert.deepEqual(errors, [], path);
+    }
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+});
