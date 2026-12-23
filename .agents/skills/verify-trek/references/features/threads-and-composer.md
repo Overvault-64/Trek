@@ -14,7 +14,9 @@ The attachment strip above the prompt holds what goes with the next message: ima
 
 In the transcript, the files a message was sent with (absolute `@path` mentions after its words that are still on disk) show as chips under the bubble, not as paths in it: the type's icon and the name, the full path as tooltip, a click opens it. A video plays under it instead. Copy copies the message as sent. A message's words can be selected, in one selection with the answers'.
 
-Right-click in the transcript offers Copy on selected text and Copy link on a link, which the right button doesn't open; elsewhere no menu opens.
+Select text in a local conversation and release the mouse to see **Add to chat** and, where available, **Consult**. A double-click selects a word quietly. Shift+Arrow extends the selection and shows the actions. Escape, typing, clicking elsewhere or scrolling dismisses them. Right-click still offers **Copy** on selected text and **Copy link** on a link. The usual copy shortcut also works.
+
+**Add to chat** keeps the selection as a quote above the message field. **Consult** adds the quote and opens the model picker. Hover to read the full quote, remove it with ×, or undo to restore it. Several quotes can go with one draft. They stay with the thread across restarts and appear as compact quotes on the sent message.
 
 Photos & videos… puts the system's Photos picker (PhotosUI, out of process, no Photos permission) up as a sheet on the window: photos and videos only, up to 20, in the order picked, Add or Cancel (Escape too) closes it. A second open while it's up brings it forward. Picks are moved into the data folder's `snapshots` (as `IMG_1234-<time>.jpeg`, `ScreenRecording_…-<time>.mp4`; pruned with snapshots), the strip shows a spinner tile meanwhile and a send waits for them; then photos go on the strip (as JPEG or PNG where Photos offers one, else the HEIC becomes a PNG beside it) and videos as tiles. One that can't be had (not downloaded from iCloud) says so in a toast; the log has `photos: pick N as <type> (offered …)` for each. Picks that arrive after a switch to another thread go to the draft they were picked for.
 

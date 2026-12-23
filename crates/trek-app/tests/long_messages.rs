@@ -275,6 +275,15 @@ fn a_selection_over_two_parts_copies_as_the_message_reads() {
             );
             assert!(copied.len() > 150, "{copied:?}");
             assert!(text.contains(&copied), "{copied:?}");
+            assert!(trek.visible(cx, "quote-add"));
+            trek.window(cx, |window, cx| {
+                window.scroll(
+                    "transcript-scroll",
+                    gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-80.))),
+                    cx,
+                );
+            });
+            assert!(!trek.visible(cx, "selection-actions"));
         }
     });
 }

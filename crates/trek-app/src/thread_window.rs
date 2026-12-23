@@ -113,8 +113,16 @@ impl ThreadWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let scope = Scope::Thread(id.clone());
-        let thread_view =
-            cx.new(|cx| ThreadView::new(workspace.clone(), scope.clone(), window, cx));
+        let composer = cx.new(|cx| Composer::new(workspace.clone(), scope.clone(), window, cx));
+        let thread_view = cx.new(|cx| {
+            ThreadView::new(
+                composer.clone(),
+                workspace.clone(),
+                scope.clone(),
+                window,
+                cx,
+            )
+        });
         let working_bar =
             cx.new(|cx| WorkingBar::new(workspace.clone(), scope.clone(), window, cx));
         let background_strip = cx.new(|cx| {
@@ -125,7 +133,6 @@ impl ThreadWindow {
                 cx,
             )
         });
-        let composer = cx.new(|cx| Composer::new(workspace.clone(), scope, window, cx));
         let card = thread_view.read(cx).card_reach();
         composer.update(cx, |c, _| c.reach_card(card));
         let preview = cx.new(|cx| crate::image_preview::ImagePreview::new(window, cx));

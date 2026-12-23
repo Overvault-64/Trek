@@ -34,6 +34,7 @@ use trek_core::store::{Item, ToolStatus};
 
 mod permission_cards;
 mod said;
+mod selection;
 use permission_cards::{AlwaysAllow, CardKeys, key_cap};
 pub use permission_cards::{CardKey, CardReach, CardRead, CardShown, KEY_GUARD};
 pub(crate) use said::first_part;
@@ -487,6 +488,8 @@ fn layout(items: &[Item], live_reasoning: Option<usize>) -> (Vec<Slot>, Vec<usiz
 }
 
 pub struct ThreadView {
+    composer: Entity<crate::composer::Composer>,
+    selection: selection::Selection,
     workspace: Entity<Workspace>,
     /// A study session's trail, and what it was read from: (thread, items, the last item's
     /// length), so it's read again only when the thread changes.
@@ -853,6 +856,7 @@ impl ThreadView {
     }
 
     pub fn new(
+        composer: Entity<crate::composer::Composer>,
         workspace: Entity<Workspace>,
         scope: Scope,
         window: &mut Window,
@@ -903,6 +907,8 @@ impl ThreadView {
         ];
         let scroller_sub = cx.observe(&scroller, |_, _, cx| cx.notify());
         let mut this = Self {
+            composer,
+            selection: Default::default(),
             workspace,
             scope,
             scroller,
@@ -1078,6 +1084,7 @@ impl ThreadView {
         // restored thread's documents diff and re-measure like a thread still on screen.
         let mut restored = false;
         if switched {
+            self.selection = Default::default();
             crate::picture_size::look_again();
             self.park(cx);
             restored = id.as_ref().is_some_and(|id| self.restore(id, cx));
@@ -2920,6 +2927,18 @@ impl ThreadView {
                                         }),
                                     ))
                                 }),
+                            })
+                            .when(first && !message.quotes.is_empty(), |el| {
+                                el.child(h_flex().gap(px(6.)).flex_wrap().justify_end().children(
+                                    message.quotes.iter().enumerate().map(|(i, quote)| {
+                                        crate::quotes::chip(
+                                            ("sent-quote", ix * 1000 + i),
+                                            quote,
+                                            None,
+                                            cx,
+                                        )
+                                    }),
+                                ))
                             })
                             .when(has_text, |el| {
                                 el.child(
@@ -6330,6 +6349,7 @@ impl Render for ThreadView {
         } else {
             None
         };
+        let selection = self.selection_bar(&at.thread, cx);
         let announcer = self.turn_announcer(&at);
         v_flex()
             .size_full()
@@ -6342,6 +6362,12 @@ impl Render for ThreadView {
                 div()
                     .id("transcript-scroll")
                     .test_support()
+                    .capture_action(cx.listener(
+                        |this, _: &gpui_kit::base::input::SelectAll, window, cx| {
+                            this.listen_for_selection_keys(window, cx);
+                            this.selection_finished(cx);
+                        },
+                    ))
                     .relative()
                     .flex_1()
                     .min_h_0()
@@ -6370,6 +6396,9 @@ impl Render for ThreadView {
                             }))
                         })
                     })
+                    // Register before MessageScroller's mask consumes wheel
+                    // events in capture. The menu itself paints deferred.
+                    .children(selection)
                     .child(
                         MessageScroller::new(
                             "transcript",
