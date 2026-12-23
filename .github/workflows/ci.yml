@@ -76,6 +76,7 @@ jobs:
       arm: ${{ steps.plan.outputs.arm }}
       rust: ${{ steps.plan.outputs.rust }}
       phone: ${{ contains(format(' {0} ', steps.plan.outputs.packages), ' trek-phone ') }}
+      android: ${{ steps.plan.outputs.android }}
       # The one job of each kind that saves its cache: main's runs.
       save: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/windows-port' }}
     steps:
@@ -723,6 +724,45 @@ jobs:
           cache-hit: ${{ steps.setup.outputs.cache-hit }}
           save: ${{ needs.plan.outputs.save }}
 
+  # The Android app (android/): its unit tests, pictures of its screens and a debug build, when android/ or this workflow
+  # changes, and on a full run. No secrets and no signing: a debug build only.
+  android:
+    name: Android (tests, debug build)
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      # JDK 21, and Gradle's caches (its distribution and the dependencies) keyed by the build files.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      # The runner image carries the Android SDK (ANDROID_HOME); the platform this app compiles
+      # against is fetched if it's missing.
+      - name: Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      # The unit tests, with every screen drawn from the demo, light and dark, as pictures.
+      - name: Unit tests and screen pictures
+        run: ./gradlew --no-daemon --console=plain recordRoborazziDebug
+      - name: Upload the screen pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-screens
+          path: android/app/build/outputs/roborazzi/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Debug build
+        run: ./gradlew --no-daemon --console=plain assembleDebug
+
   # The one check that sums up the run: it fails when any job failed or was cancelled, and passes
   # when every job passed or was skipped for this change. Branch protection (and an agent about to
   # merge) needs only this one.
@@ -732,7 +772,7 @@ jobs:
     if: always()
     needs: [plan, audit, scripts-macos, scripts-windows, scripts-linux, test, test-app, test-windows,
             test-windows-app, test-linux, test-linux-app, packages-linux, doc-linux, lint, lint-windows, lint-linux,
-            check-linux-arm]
+            check-linux-arm, android]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
