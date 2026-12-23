@@ -156,6 +156,30 @@ def notes(lines):
     return out
 
 
+def credit_checks(pr):
+    """Check the lines that will ship, not the batch description or the original PR's thanks."""
+    published = [text for _, text in notes(section(pr.get("body")) or [])]
+    for source in [pr, *pr.get("included", [])]:
+        author = source.get("author") or {}
+        login = author.get("login")
+        if not login or author.get("is_bot") or login.lower() == "dokyit":
+            continue
+        lines = section(source.get("body"))
+        if lines is None and source is not pr:
+            yield f"#{source['number']} by @{login} has no section. Check the batch for a note to credit."
+            continue
+        thanks = re.compile(rf"\bthanks to @{re.escape(login)}(?![\w-])", re.I)
+        for _, line in notes(lines or []):
+            stem = thanks.split(line, 1)[0].strip().casefold()
+            matching = [t for t in published if thanks.split(t, 1)[0].strip().casefold() == stem]
+            # Batches may combine or rewrite several fixes. Ask for a human check rather
+            # than letting a credit on an unrelated line by the same person count.
+            if not matching or not all(thanks.search(t) for t in matching):
+                action = "check rewritten note for" if not matching else "add"
+                yield f"#{source['number']} {source['title']} ({action} “Thanks to @{login}.”)"
+                break
+
+
 def draft(prs, loose, settled=False):
     """The draft's Markdown. prs: dicts of number, title, body; loose: (sha, subject). settled: only
     the lines the pull requests sorted themselves, with nothing marked to settle (a nightly's)."""
@@ -178,6 +202,10 @@ def draft(prs, loose, settled=False):
             parts.append(f"## {kind}\n\n" + "\n".join(f"- {t}" for t in groups[kind]))
     if settled:
         return ("\n\n".join(parts) + "\n") if parts else "", sources, missing
+    credits = [check for pr in prs for check in credit_checks(pr)]
+    if credits:
+        parts.append("<!-- Check contributor credit, including rewritten batch notes, then delete this comment.\n"
+                     + "\n".join("  " + c.replace("-->", "->") for c in credits) + "\n-->")
     if groups["Unsorted"]:
         parts.append("## Unsorted\n\n<!-- These lines name no section: move each under New, Improved or Fixed, then delete\n"
                      "     this heading and this comment. -->\n" + "\n".join(f"- {t}" for t in groups["Unsorted"]))
@@ -198,12 +226,27 @@ def draft(prs, loose, settled=False):
 def fetch_prs(numbers, repo):
     prs = []
     for n in numbers:
-        cmd = ["gh", "pr", "view", str(n), "--json", "number,title,body"]
+        cmd = ["gh", "pr", "view", str(n), "--json", "number,title,body,author"]
         if repo:
             cmd += ["--repo", repo]
         out = subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True, text=True).stdout
         prs.append(json.loads(out))
     return prs
+
+
+def include_batch_sources(prs, log, repo):
+    """Walk only the history each merge added. Keep the batch's own wording in the draft."""
+    by_number = {p["number"]: p for p in prs}
+    seen = set(by_number)
+    for line in log.splitlines():
+        sha, parents, subject = line.split("\x1f", 2)
+        match = MERGE.match(subject)
+        if not match or len(parents.split()) < 2:
+            continue
+        included, _ = entries(git("log", "--format=%H%x1f%P%x1f%s", f"{parents.split()[0]}..{sha}"))
+        batch = by_number[int(match.group(1))]
+        batch.setdefault("included", []).extend(fetch_prs([n for n in included if n not in seen], repo))
+        seen.update(included)
 
 
 def main(argv=None):
@@ -226,8 +269,12 @@ def main(argv=None):
             git("fetch", "-q", "--force", "--tags", "origin", "main")
         since = a.since or since_tag(a.channel, git("tag", "--list", "--sort=-creatordate").split())
         rng = f"{since}..{a.head}" if since else a.head
-        prs, loose = entries(git("log", "--first-parent", "--format=%H%x1f%P%x1f%s", rng))
-        text, sources, missing = draft(fetch_prs(prs, a.repo), loose, settled=a.settled)
+        log = git("log", "--first-parent", "--format=%H%x1f%P%x1f%s", rng)
+        numbers, loose = entries(log)
+        prs = fetch_prs(numbers, a.repo)
+        if not a.settled:
+            include_batch_sources(prs, log, a.repo)
+        text, sources, missing = draft(prs, loose, settled=a.settled)
     except subprocess.CalledProcessError as e:
         print(f"{' '.join(e.cmd)}: {(e.stderr or '').strip() or f'exit {e.returncode}'}", file=sys.stderr)
         return 1

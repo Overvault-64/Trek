@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 loader = importlib.machinery.SourceFileLoader("release_notes", str(ROOT / "script" / "release-notes.py"))
@@ -95,6 +96,37 @@ class Entries(unittest.TestCase):
 
 
 class Draft(unittest.TestCase):
+    def test_credit_is_per_line_and_only_for_outside_notes(self):
+        outside = dict(pr(12, "## Release notes\n- Fixed: Copy works. Thanks to @a-b.\n"
+                              "- Fixed: Paste works. Thanks to @a-b-two."), author={"login": "a-b"})
+        text, _, _ = rn.draft([outside], [])
+        self.assertIn("#12 A change", text)
+        self.assertFalse(check(text)[0])
+        self.assertNotIn("<!--", rn.draft([outside], [], settled=True)[0])
+        for author in [{"login": "dokyit"}, {"login": "helper", "is_bot": True}]:
+            self.assertTrue(check(rn.draft([dict(outside, author=author)], [])[0])[0])
+        outside["body"] = "## Release notes\nNone"
+        self.assertEqual(rn.draft([outside], [])[0], "")
+
+    def test_batch_credits_the_published_line_not_the_description_or_another_fix(self):
+        batch = pr(30, "Thanks to @guest.\n## Release notes\n- Fixed: Copy works. Thanks to @guest.\n"
+                       "- Fixed: Paste works.")
+        inner = dict(pr(20, "## Release notes\n- Fixed: Paste works. Thanks to @guest."), author={"login": "guest"})
+        log = "c3\x1fc1 c2\x1fMerge pull request #30 from owner/batch"
+        with patch.object(rn, "git", return_value=log + "\nc2\x1fp q\x1fMerge pull request #20 from guest/paste"), \
+             patch.object(rn, "fetch_prs", return_value=[inner]) as fetch:
+            rn.include_batch_sources([batch], log, None)
+            fetch.assert_called_once_with([20], None)
+        text = rn.draft([batch], [])[0]
+        self.assertIn("#20 A change", text)
+        self.assertFalse(check(text)[0])
+        batch["body"] += " Thanks to @guest."
+        text = rn.draft([batch], [])[0]
+        self.assertTrue(check(text)[0])
+        self.assertEqual(text.count("Paste works."), 1)
+        batch["body"] = "## Release notes\n- Fixed: Pasting text works again."
+        self.assertIn("check rewritten note for", rn.draft([batch], [])[0])
+
     def test_a_clean_draft_passes_the_check(self):
         text, sources, missing = rn.draft([
             pr(1, "## Release notes\n\n- Fixed: Long threads no longer stop with an error.\n"),
