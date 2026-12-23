@@ -47,6 +47,15 @@ data class SubAgent(
     val running: Boolean get() = state == "running" || state == "needs_you"
 }
 
+@Serializable
+data class OtherAccount(val account: String? = null, val label: String)
+
+@Serializable
+data class LimitPause(
+    val resets_at: Long? = null, val resume: Boolean = false, val wrapped: Boolean = false,
+    val cleared: Boolean? = null, val other_account: OtherAccount? = null,
+)
+
 /** A turn cut off when Trek closed, as the computer's offer to resume it has it. */
 @Serializable
 data class CutShort(
@@ -119,6 +128,10 @@ data class ThreadSummary(
     val background_tasks: List<BackgroundTask>? = null,
     /** Its last turn was cut off when Trek closed, and that isn't dealt with yet. */
     val cut_short: CutShort? = null,
+    val cut_left: Boolean = false,
+    val pause: LimitPause? = null,
+    val started_by: String? = null,
+    val continued_from: String? = null,
     /** A pull request it opened is failing. */
     val checks: FailingChecks? = null,
     /** Follow-ups held for after the running turn, in order (feature `queue_action`). */
@@ -360,7 +373,11 @@ data class Item(
     val resets_at: Long? = null,
     val from: String? = null,
     val to: String? = null,
+    // A tool or a linked turn can be interrupted even with a legacy "done" status.
+    val interrupted: Boolean = false,
     // thread_link
+    val open: Boolean = true,
+    val agent: AgentRef? = null,
     val link: String? = null,
     val thread_id: String? = null,
     // changes

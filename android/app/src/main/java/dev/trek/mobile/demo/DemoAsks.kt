@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * pictures set them from a test, as they set [DemoCards.held].
  */
 internal object DemoSwitches {
+    @Volatile var cut: String? = null
     @Volatile var bots: String? = null
     /** What `t-huts`'s server asks: null one pick; `always` with the choices kept at the server; `form` a form; `off` a computer that takes no "always" from a phone. */
     @Volatile var serverAsk: String? = null
@@ -36,6 +37,7 @@ internal object DemoSwitches {
 
     fun reset() {
         bots = null
+        cut = null
         release = null
         updateFails = false
         asksFail = false

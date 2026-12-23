@@ -145,8 +145,8 @@ internal fun StepRow(item: Item) {
     val c = Trek.colors
     val more = StepWords.hasMore(item)
     var open by remember(item.id) { mutableStateOf(false) }
-    val failed = item.status == "failed" || item.status == "denied"
-    val running = item.kind == "tool" && item.status == "running"
+    val failed = !item.interrupted && (item.status == "failed" || item.status == "denied")
+    val running = item.kind == "tool" && !item.interrupted && item.status == "running"
     val tint = when {
         failed -> c.failed
         running -> c.working
@@ -177,6 +177,7 @@ internal fun StepRow(item: Item) {
             }
             Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                 when {
+                    item.interrupted -> Icon(painterResource(R.drawable.ic_xmark_circle), "Interrupted", tint = c.muted, modifier = Modifier.size(sym(11f)))
                     running -> Spinner(c.working, Modifier.size(15.dp))
                     failed -> Icon(painterResource(R.drawable.ic_xmark_circle), "Failed", tint = c.failed, modifier = Modifier.size(sym(11f)))
                     item.kind == "tool" -> Icon(painterResource(R.drawable.ic_checkmark), "Done", tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(sym(11f)))

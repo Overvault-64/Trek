@@ -278,6 +278,11 @@ internal class DemoData(val now: Long) {
             // On an agent added on the computer; its prompt cache has run out.
             t("t-worktree", "Explain the worktree cleanup job", "p-api", "acp:mistral-vibe", "devstral-2", "idle", section = "inbox",
                 branch = "main", ago = 60 * 3).copy(
+                cut_short = DemoSwitches.cut?.let { how ->
+                    dev.trek.mobile.proto.CutShort(if (how == "failed") "failed" else "offered", "Reopens its Mistral Vibe session",
+                        waiting = how == "waiting", asked = "Run the cleanup job on the staging box?",
+                        why = if (how == "failed") "Its session is gone, and starting again from a recap failed." else null)
+                },
                 context = ContextUse(128_400, 200_000, 64),
                 compact_offer = CompactOffer(
                     128_400, 200_000, last_active = now - 180 * 60_000L, lapses_at = now - 120 * 60_000L,
@@ -334,6 +339,7 @@ internal class DemoData(val now: Long) {
             // Stopped at its agent's usage limit, with a message waiting for the reset.
             t("t-limit", "Port the docs search to Rust", "p-atlas", "claude-code", "claude-opus-5-5", "idle", section = "inbox",
                 branch = "feat/search-rs", ago = 4).copy(
+                pause = dev.trek.mobile.proto.LimitPause(now + 134 * m, other_account = dev.trek.mobile.proto.OtherAccount("acct-work", "Work")),
                 context = ContextUse(88_000, 200_000, 44), cost = plan,
                 queued = listOf(Queued("Then wire it into the docs build.", reset = true)),
             ),

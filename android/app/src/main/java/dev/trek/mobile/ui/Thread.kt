@@ -392,6 +392,13 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                 )
                             }
                         }
+                        val parent = row?.thread?.started_by ?: row?.thread?.continued_from
+                        if (parent != null && blocks.none { it is Block.One && it.item.kind == "thread_link" && it.item.thread_id == parent }) {
+                            item(key = "lineage") {
+                                LinkedRow(model, key, Item("origin", kind = "thread_link", thread_id = parent,
+                                    link = if (row?.thread?.started_by != null) "started_by" else "continued_from"), onOpen)
+                            }
+                        }
                         val lastRun = blocks.lastOrNull { it is Block.Steps }?.id
                         items(blocks, key = { it.id }) { b ->
                             chatDays[b.id]?.let { day ->
@@ -404,6 +411,8 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                     onToggle = { toggled = toggled + (b.id to !(toggled[b.id] ?: (working && b.id == lastRun))) },
                                 )
                                 is Block.One -> when {
+                                    b.item.kind == "thread_link" -> LinkedRow(model, key, b.item, onOpen)
+                                    b.item.kind == "user" && TurnRows.isWake(b.item.text) -> WakeRow(b.item.text.orEmpty())
                                     b.item.sub_agent != null -> SubAgentRow(b.item, onOpen = opener(b.item.sub_agent, null, b.item.call_id))
                                     b.item.kind == "changes" -> ChangesCard(
                                         b.item.files.orEmpty(), row?.thread?.project?.takeIf { !it.isNone }?.name,
@@ -574,6 +583,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                     },
                 )
                 // Another agent picked: the move waits for the next message, as on the computer.
+                if (row != null && !asking && !working) PauseNotice(model, row)
                 val switchRow = row?.thread
                 val switching = switchRow?.pending_switch
                 if (switchRow != null && switching != null && serves("switch_preview")) SwitchBar(
@@ -793,8 +803,25 @@ fun TranscriptItem(item: Item) {
         "approval", "question", "plan" -> Line(requestIcon(item), requestLine(item), c.muted)
         // A notice's marks read as on the Mac: "**Compacted**" comes with its asterisks.
         "notice" -> Line(R.drawable.ic_info_circle, item.text.orEmpty(), c.muted, marked = true)
-        "handoff" -> Line(R.drawable.ic_info_circle, item.text ?: "${item.from} → ${item.to}", c.muted)
-        "limit" -> Line(R.drawable.ic_clock_fill, item.text.orEmpty(), c.caution)
+        "handoff" -> Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            val agents = mapOf("Claude Code" to "claude-code", "Codex" to "codex")
+            val from = agents[item.from]
+            val to = agents[item.to]
+            if (from != null && to != null) {
+                AgentLogo(from, 14.dp)
+                Text("→", style = TrekType.footnote, color = c.muted)
+                AgentLogo(to, 14.dp)
+            }
+            Text(item.text ?: "Handed over from ${item.from} to ${item.to}", style = TrekType.subheadline, color = c.muted)
+        }
+        "limit" -> Column {
+            Line(R.drawable.ic_clock_fill, item.text.orEmpty(), c.caution)
+            item.resets_at?.let { at ->
+                val left = (at - rememberNow()) / 1000
+                if (left > 0) Text("Resets " + dev.trek.mobile.model.Clock.duration(left), Modifier.padding(start = 24.dp),
+                    style = TrekType.footnote, color = c.caution)
+            }
+        }
         "error" -> Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.failed.copy(alpha = 0.08f)).padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

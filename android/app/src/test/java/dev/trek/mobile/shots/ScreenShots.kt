@@ -147,6 +147,11 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("math", Tab.Threads, thread("t-math")),
             Triple("viz", Tab.Threads, thread("t-viz")),
             Triple("changes", Tab.Threads, thread("t-wrap")),
+            Triple("paused", Tab.Threads, thread("t-limit")),
+            Triple("interrupted", Tab.Threads, thread("t-worktree")),
+            Triple("failed-resume", Tab.Threads, thread("t-worktree")),
+            Triple("linked", Tab.Threads, thread("t-split")),
+            Triple("started-by", Tab.Threads, thread("t-split-docs")),
             Triple("failed", Tab.Threads, thread("t-vite")),
             // The rows around messages: confirming an undo, a queued message's menu, what runs in the background.
             Triple("turn-confirm", Tab.Threads, thread("t-vite")),
@@ -353,7 +358,7 @@ class ScreenShots(private val name: String, private val mode: String) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    @After fun stop() { scope.cancel(); dev.trek.mobile.demo.DemoSwitches.bots = null }
+    @After fun stop() { scope.cancel(); dev.trek.mobile.demo.DemoSwitches.bots = null; dev.trek.mobile.demo.DemoSwitches.cut = null }
 
     private fun demo(): AppModel {
         val dir = Files.createTempDirectory("trek").toFile()
@@ -374,6 +379,11 @@ class ScreenShots(private val name: String, private val mode: String) {
         val (_, tab, start) = screens.first { it.first == name }
         DemoCards.held = name.removePrefix("card-").takeIf { name.startsWith("card-") }
         dev.trek.mobile.demo.DemoSwitches.bots = name.removePrefix("bots-").takeIf { name.startsWith("bots-") }
+        dev.trek.mobile.demo.DemoSwitches.cut = when (name) {
+            "interrupted" -> "waiting"
+            "failed-resume" -> "failed"
+            else -> null
+        }
         val model = demo()
         settings[name]?.forEach { (key, value) -> model.looks.set(key, value) }
         // Dark as the phone is set dark: the logos and backdrops have night versions too.

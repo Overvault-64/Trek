@@ -496,6 +496,16 @@ class DemoHost(
                     deliver(ServerMessage.ThreadRemoved(gone))
                 }
             }
+            ThreadAction.DismissInterrupted -> update(tid) { it.copy(cut_short = null, cut_left = it.cut_short != null || it.cut_left) }
+            ThreadAction.ResumeInterrupted -> {
+                val cut = t.cut_short ?: throw RequestFailed("Nothing to resume.", "conflict")
+                update(tid) { it.copy(cut_short = cut.copy(state = "resuming")) }
+                later(tid, 900) { working(tid, "Reopening its session") }
+            }
+            ThreadAction.ResumeAtReset, ThreadAction.CancelResume ->
+                update(tid) { it.copy(pause = it.pause?.copy(resume = action == ThreadAction.ResumeAtReset)) }
+            ThreadAction.SnoozeUntilReset -> update(tid) { it.copy(snoozed_until = it.pause?.resets_at, section = "snoozed") }
+            ThreadAction.TryAgain, is ThreadAction.ContinueOnAccount -> working(tid, "Continuing")
             ThreadAction.Pin -> update(tid) { it.copy(pinned = true, section = "pinned") }
             ThreadAction.Unpin, ThreadAction.Unsettle -> update(tid) { it.copy(pinned = false, section = "inbox") }
             ThreadAction.Settle, ThreadAction.Archive -> update(tid) { it.copy(pinned = false, section = "settled") }
@@ -729,7 +739,7 @@ class DemoHost(
     private fun working(tid: String, activity: String) {
         update(tid) {
             it.copy(
-                run_state = "working", needs = null, activity = activity, working_since = System.currentTimeMillis(),
+                run_state = "working", needs = null, cut_short = null, cut_left = false, pause = null, activity = activity, working_since = System.currentTimeMillis(),
                 section = if (it.pinned) "pinned" else "working",
             )
         }
@@ -786,7 +796,7 @@ class DemoHost(
         const val PC = "demo-pc"
         const val PC_NAME = "Studio PC"
         val FEATURES = listOf(
-            "bot_chats",
+            "bot_chats", "resume_interrupted", "limit_actions", "continue_on_account",
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
             "card_actions", "uploads", "attachment", "basecamp_v2", "use_reset", "media", "note_images", "note_files",
             "diff_viewed", "secret_answer", "server_answer", "connections", "rules", "side_chat", "switch_preview",

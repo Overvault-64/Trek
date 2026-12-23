@@ -16,8 +16,8 @@ sealed interface Block {
     /** A run of steps: "Thought once · edited 2 files". */
     data class Steps(val items: List<Item>) : Block {
         override val id: String get() = "g-" + items.first().id
-        val running: Boolean get() = items.any { it.kind == "tool" && it.status == "running" }
-        val failed: Int get() = items.count { it.kind == "tool" && it.status == "failed" }
+        val running: Boolean get() = items.any { it.kind == "tool" && !it.interrupted && it.status == "running" }
+        val failed: Int get() = items.count { it.kind == "tool" && !it.interrupted && it.status == "failed" }
         val summary: String get() = StepWords.summary(items)
     }
 
