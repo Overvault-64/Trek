@@ -736,7 +736,9 @@ body:has(.summit) { background: linear-gradient(var(--win) 140px,var(--surface) 
 .together .agent-tile + .agent-tile { margin-left: -.1em; }
 .together .agent-tile:first-child { transform: rotate(-7deg); }
 .together .agent-tile:last-child { transform: rotate(7deg); }
-.intro > p { max-width: 68ch; margin: 20px auto 24px; font-size: var(--body); line-height: 1.5; text-wrap: balance; color: var(--ink-2); }
+.intro > p { max-width: 74ch; margin: 20px auto 24px; font-size: var(--body); line-height: 1.5; text-wrap: balance; color: var(--ink-2); }
+.intro > p a { white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
+.intro > p a:hover { color: var(--ink); }
 @media (prefers-reduced-motion: no-preference) {
   .agent-tile { transition: transform 280ms var(--spring); }
   .together .agent-mark { animation: settle 480ms var(--spring) backwards; }

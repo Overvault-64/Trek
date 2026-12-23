@@ -29,13 +29,13 @@ FIRST = [
     ("job-work", "side-job-work", 272, "Trek with four projects in the sidebar. The open thread is Codex’s finished fix for a checkout timeout. Three other threads are running. Nothing is waiting."),
     ("job-waiting", "side-job-waiting", 272, "The same window. Cut the dashboard’s load time has moved into the Inbox at the top of the sidebar and waits for an answer."),
     ("job-question", "phone-job-question", 359, "The thread Cut the dashboard’s load time. Claude Code has two versions that both work and asks which one ships: Charts last or Last numbers first."),
-    ("job-answered", "phone-job-answered", 359, "The same thread after the answer. Claude Code ships Last numbers first and opens the pull request."),
+    ("job-answered", "phone-job-answered", 359, "Claude Code opened a pull request for Last numbers first. The Inbox has cleared. The passkey and SwiftUI threads are still running."),
 ]
 SAY = [
-    ("At work", "Codex fixed a bug. Three threads are still running."),
-    ("Needs you", "A question from Claude Code lands in your Inbox."),
-    ("Your call", "Both versions work. Which one should ship?"),
-    ("Done", "Claude Code ships your pick. The other threads keep running."),
+    ("At work", "Codex fixed checkout. Three threads are still running."),
+    ("In your Inbox", "Four projects. One question in your Inbox."),
+    ("Your call", "Claude Code asks what the dashboard should show first."),
+    ("Caught up", "Question answered. Two threads still running. You’re caught up."),
 ]
 SPOTS = [
     (1, "Open Cut the dashboard’s load time from the Inbox", (7, 199, 258, 83), (7, 164, 258, 83, 272)),
@@ -64,7 +64,7 @@ def first():
     dots = "".join(f'<li><button type="button" data-go="{i}" aria-label="Step {i + 1} of {len(SAY)}, {name.lower()}"{here if i == 1 else ""}></button></li>'
                    for i, (name, _) in enumerate(SAY))
     says = " ".join(f'<span data-say="{i}"{"" if i == 1 else " hidden"}>{text}</span>' for i, (_, text) in enumerate(SAY))
-    return f'''<section class="first" id="first" aria-label="A thread that needs you" data-step="1">
+    return f'''<section class="first" id="first" aria-label="How a question reaches your Inbox" data-step="1">
       <div class="first-rail">
         <ol class="first-steps" aria-label="Steps">{dots}</ol>
         <p class="first-say">{says}</p>
@@ -212,7 +212,8 @@ def workspace():
 
 
 # The first screen's words. The closing band keeps "Every agent. One trail."
-LEDE = "Trek is a free, open-source desktop app for Claude Code, Codex and more. Get every question and approval request in one inbox."
+LEDE = ('Trek is a free, open-source desktop app for Claude Code, Codex and more. '
+        'Check <a href="/features/inbox/">one Inbox</a> for questions and approvals instead of watching every thread.')
 
 
 def home(rows, installer, sponsors_enabled, version=""):
