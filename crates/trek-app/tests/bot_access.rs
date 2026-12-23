@@ -1,10 +1,10 @@
-//! Each of Trek's bots runs with access of its own (docs/bot-staff-plan.md, Phase 1), end to end
-//! through the workspace and Trek's channel: a bot's thread runs at the bot's level whatever the
-//! composer is on, its session has only what it was given (Trek's tools and the owner's
-//! connections, each through Trek; never sub-agents), every call to a connection is read by Trek
-//! first, and one that sends, submits, deletes, spends or shares waits on the owner's card every
-//! time, at every level, never "for the session". A tool Trek can't read is blocked. Bots from
-//! before are moved to the safe set and told what changed.
+//! Each of Trek's bots runs with access of its own, end to end through the workspace and Trek's
+//! channel: a bot's thread runs at the bot's level whatever the composer is on, its session has
+//! only what it was given (Trek's tools and the owner's connections, each through Trek; never
+//! sub-agents), every call to a connection is read by Trek first, and one that sends, submits,
+//! deletes, spends or shares waits on the owner's card every time, at every level, never "for the
+//! session". A tool Trek can't read is blocked. Bots from before are moved to the safe set and told
+//! what changed.
 
 mod common;
 
@@ -383,7 +383,7 @@ fn several_accounts_of_one_kind_are_given_one_by_one_or_all_at_once() {
         trek.update(cx, |ws, cx| ws.bot_set_access(&bot, access, cx));
         assert_eq!(given(&trek, cx), ["gmail", "gmail-work"]);
 
-        // Neither sends, and there's no card to say yes to (docs/pr-desk.md).
+        // Neither sends, and there's no card to say yes to (docs/career.md).
         let refused = off_thread(cx, send("gmail-work")).await.unwrap_err();
         assert!(refused.contains("write drafts, nothing more"), "{refused}");
         assert!(trek.read(cx, |ws, _| ws.live[&thread].permissions.is_empty()));

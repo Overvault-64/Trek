@@ -8,7 +8,9 @@
 //! | `agents` / `subagents` [dur] | two background sub-agents that report back `dur` later        |
 //! | `mock:task` [dur]            | a sub-agent the turn waits on (in the foreground) for `dur`   |
 //! | `permission`                 | a command that needs approval (`mock:run <command>` at the   |
-//! |                              | prompt's end names it)                                        |
+//! |                              | prompt's end names it; `mock:about <words>` after that is     |
+//! |                              | what the agent says it's for; `mock:described <words>` asks   |
+//! |                              | with those words alone, and no command)                       |
 //! | `question`                   | multiple-choice questions (`mock:ask <question>` at the       |
 //! |                              | prompt's end words the first one)                             |
 //! | `plan` (or plan mode)        | a plan to approve before any change                          |
@@ -83,7 +85,11 @@
 //! |                              | ends its turn; `mock:start-worktree-thread` starts it in a    |
 //! |                              | new worktree, `mock:start-thread-wait` waits for its answer   |
 //! |                              | (`read_thread`)                                               |
-//! | `mock:tell` [how] [message]  | sends the thread it started last what follows (Trek's         |
+//! | `mock:start-machine-thread`  | the same on another computer paired with Trek (the first that |
+//! | [prompt]                     | `list_threads` says starts threads, else the first paired),   |
+//! |                              | in its copy of the project; `…-thread-wait` waits for it      |
+//! | `mock:thread-status`         | says how the first thread listed stands (`thread_status`)     |
+//! | `mock:tell` [how] [message]  | sends a thread it started what follows (Trek's                |
 //! |                              | `send_to_thread`), and says what became of it: into its turn, |
 //! |                              | or `after_turn` or `stop_first` as the first word says        |
 //! | `mock:handoff` [brief]       | hands its work to a fresh thread (Trek's `handoff`) with a    |
@@ -111,6 +117,8 @@
 //! |                              | in it) and runs the project's verification CLI, as Trek told |
 //! |                              | it (for real: the CLI the mock sets up fails on the `todo!()`) |
 //! | `mock:design` / `mock:judge` | an arena's design package, and a judge's scores               |
+//! | `mock:scene` file            | the turn written in `file`, a step a line (`Session::scene`):   |
+//! |                              | words, tool calls, edits, sub-agents and a question of its own |
 //!
 //! Messages Trek dresses up are played as asked, whatever their words: a request to restate
 //! (`trek_core::restate`) gets a restatement, an arena (`Style::Arena`) is run with the
@@ -154,6 +162,9 @@ pub use trek_core::catalog::MOCK_PROVIDER as PROVIDER;
 
 /// The mock's model that can't resume a session partway (see `crate::resumes_partway`).
 pub const RECAP_MODEL: &str = "mock-recap";
+
+/// A session the mock has lost: resumed, it's a new one, with a recap if it's given one.
+pub const LOST_SESSION: &str = "mock-lost";
 
 /// The mock's model that says `START_NOTICE` as every session of it starts, as real agents note
 /// what they left out (an MCP server they can't start).
@@ -378,6 +389,8 @@ enum Script {
     /// `mock:say <text>`: answers with the text, `\n` as a line break (a bot's `Remember:` line,
     /// a lead's `@Name` parts).
     Say(String),
+    /// `mock:scene <file>`: the turn written in that file.
+    Scene(String),
     /// Hand each of these bots a task through Trek (`staff_send`).
     Staff(Vec<(String, String)>),
     /// An answer in TeX math, inline and display (`mock:math`); `stream`: at reading pace.
@@ -477,7 +490,11 @@ enum Script {
     StartThread {
         worktree: bool,
         wait: bool,
+        /// On another computer paired with Trek (`start_thread`'s `machine`).
+        machine: bool,
     },
+    /// Say how the first thread it has listed stands (`thread_status`).
+    ThreadStatus,
     /// Send the thread it started last a message through Trek (`send_to_thread`).
     Tell,
     /// Hand the work to a fresh thread through Trek (`handoff`).
@@ -565,6 +582,12 @@ impl Script {
         }
         // Words to answer with, wherever they are in the message (a bot's first message has who
         // it is before them, and Muse's has marks around it).
+        if let Some(file) = text
+            .split_once("mock:scene ")
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+        {
+            return Script::Scene(file.to_string());
+        }
         let muses = trek_core::bots::muse_control::said_by_muse(text);
         if let Some((_, said)) = muses.as_deref().unwrap_or(text).split_once("mock:say ") {
             return Script::Say(said.trim().replace("\\n", "\n"));
@@ -688,15 +711,29 @@ impl Script {
                 "start-thread" if w.starts_with("mock:") => Script::StartThread {
                     worktree: false,
                     wait: false,
+                    machine: false,
                 },
                 "start-worktree-thread" if w.starts_with("mock:") => Script::StartThread {
                     worktree: true,
                     wait: false,
+                    machine: false,
                 },
                 "start-thread-wait" if w.starts_with("mock:") => Script::StartThread {
                     worktree: false,
                     wait: true,
+                    machine: false,
                 },
+                "start-machine-thread" if w.starts_with("mock:") => Script::StartThread {
+                    worktree: false,
+                    wait: false,
+                    machine: true,
+                },
+                "start-machine-thread-wait" if w.starts_with("mock:") => Script::StartThread {
+                    worktree: false,
+                    wait: true,
+                    machine: true,
+                },
+                "thread-status" if w.starts_with("mock:") => Script::ThreadStatus,
                 "tell" if w.starts_with("mock:") => Script::Tell,
                 "handoff" if w.starts_with("mock:") => Script::Handoff,
                 "task" if w.starts_with("mock:") => {
@@ -811,6 +848,7 @@ pub fn title(request: &str) -> String {
         Script::Stream(_) => "Walk through the codebase",
         Script::Prose => "Tour the startup code",
         Script::Say(_) => "Say something",
+        Script::Scene(_) => "Play a scene",
         Script::Staff(_) => "Share out the work",
         Script::Math { .. } => "Work out the posterior",
         Script::Visualization(_)
@@ -850,6 +888,7 @@ pub fn title(request: &str) -> String {
         Script::Delegate { .. } => "Get a second opinion",
         Script::Pair => "Get two opinions",
         Script::StartThread { .. } => "Split off the test work",
+        Script::ThreadStatus => "Check on the test work",
         Script::Tell => "Steer the test work",
         Script::Handoff => "Refactor the request parser",
         Script::Server(_) => "Start the dev server",
@@ -1451,7 +1490,7 @@ fn open_session(config: &SessionConfig) -> (String, Option<String>, Option<Strin
         return (id, None, None);
     };
     let mut history = sessions.get(from).cloned().unwrap_or_default();
-    let mut recap = None;
+    let mut recap = config.recap.clone().filter(|_| from == LOST_SESSION);
     if let Some(at) = &config.resume_at {
         match history.iter().rposition(|(mark, _)| mark == at) {
             Some(ix) => history.truncate(ix + 1),
@@ -1657,9 +1696,12 @@ impl Session {
         match script {
             Script::Delegate { wait } => self.delegate(text, wait).await?,
             Script::Pair => self.pair(text).await?,
-            Script::StartThread { worktree, wait } => {
-                self.start_thread(text, worktree, wait).await?
-            }
+            Script::StartThread {
+                worktree,
+                wait,
+                machine,
+            } => self.start_thread(text, worktree, wait, machine).await?,
+            Script::ThreadStatus => self.thread_status().await?,
             Script::Tell => self.tell(text).await?,
             Script::Handoff => self.handoff(text).await?,
             Script::Background => self.background_use(text).await?,
@@ -1727,6 +1769,10 @@ impl Session {
             Script::Say(said) => {
                 let said = said.clone();
                 self.say(&said).await?;
+            }
+            Script::Scene(file) => {
+                let file = file.clone();
+                self.scene(&file).await?;
             }
             Script::Staff(tasks) => {
                 let mut said = vec![];
@@ -2553,6 +2599,170 @@ impl Session {
         .await?;
         self.say("Two frames are in Paper: Hello World and Mobile.")
             .await
+    }
+
+    /// `mock:scene <file>`: plays the turn written in a file, so a demo's words live with the
+    /// demo and not here. A step a line; `\n` is a line break, ` => ` comes before a call's
+    /// output and ` | ` between a step's parts:
+    ///
+    /// ```text
+    /// think Two ways could work.
+    /// say I'll try both.
+    /// run pnpm test => 212 passed
+    /// read src/app.ts
+    /// search useEffect( => 14 matches
+    /// tool mcp__trek-browser__browser_open | http://localhost:5173/ => Opened "Checkout"
+    /// edit src/app.ts +18 -6
+    /// delegate Review the server side | mock:say Nothing to change.
+    /// dispatch Run the slow tests | mock:long 10m
+    /// start Run the load test | mock:long 10m
+    /// follow Run the load test
+    /// hold /tmp/scene/go
+    /// ask Ship | Which one ships? | The fast one :: 0.6 s, a stale first view | The small one
+    /// say Shipping: {answer}.
+    /// ```
+    ///
+    /// `delegate` asks a mock sub-agent through Trek and waits for its answer, `dispatch` leaves
+    /// one working, `start` starts a thread of the user's own (on another computer paired with
+    /// Trek when there is one, as `mock:start-machine-thread` picks it) and `follow` waits for
+    /// the thread started last, `hold` waits until the file exists (a scene's cue), and `ask`
+    /// asks one question and puts the answer in every later `{answer}`. Lines starting with `#`
+    /// are notes.
+    async fn scene(&mut self, file: &str) -> Step {
+        let script = match std::fs::read_to_string(file) {
+            Ok(script) => script,
+            Err(e) => {
+                return self
+                    .say(&format!("I couldn't read the scene `{file}`: {e}"))
+                    .await;
+            }
+        };
+        let (mut answer, mut added, mut removed) = (String::new(), 0i64, 0i64);
+        let mut started = String::new();
+        for line in script.lines() {
+            let Some((verb, rest)) = line.trim().split_once(' ') else {
+                continue;
+            };
+            let rest = rest.replace("\\n", "\n").replace("{answer}", &answer);
+            let (step, output) = rest.split_once(" => ").unwrap_or((rest.as_str(), ""));
+            let parts: Vec<&str> = step.split(" | ").map(str::trim).collect();
+            let part = |i: usize| parts.get(i).copied().unwrap_or_default();
+            match verb {
+                "think" => self.think(step).await?,
+                "say" => self.say(step).await?,
+                "run" => self.tool("Run command", step, output, 300).await?,
+                "read" => self.tool("Read", step, output, 150).await?,
+                "search" => self.tool("Search", step, output, 150).await?,
+                "tool" => self.tool(part(0), part(1), output, 300).await?,
+                "edit" => {
+                    let path = step.split_whitespace().next().unwrap_or_default();
+                    let lines = |sign: char| {
+                        step.split_whitespace()
+                            .find_map(|w| w.strip_prefix(sign)?.parse::<u32>().ok())
+                            .unwrap_or(0)
+                    };
+                    let (plus, minus) = (lines('+'), lines('-'));
+                    self.edit(
+                        path,
+                        &format!("Applied 1 edit to {path}"),
+                        200,
+                        (plus, minus),
+                    )
+                    .await?;
+                    (added, removed) = (added + i64::from(plus), removed + i64::from(minus));
+                    self.emit(AgentEvent::DiffStat {
+                        additions: added,
+                        deletions: removed,
+                    })
+                    .await?;
+                }
+                "delegate" | "dispatch" => {
+                    let wait = verb == "delegate";
+                    let id = self.id("tool");
+                    self.tool_start(
+                        &id,
+                        &format!("mcp__{ORCHESTRATE_SERVER}__delegate_task"),
+                        part(0),
+                    )
+                    .await?;
+                    let params = serde_json::json!({ "title": part(0), "prompt": part(1), "agent": format!("direct:{PROVIDER}"), "model": "mock-swift", "effort": "low", "mode": "advise", "wait": wait });
+                    let (output, ok) = match self.ipc("delegate_task", params).await? {
+                        Ok(answer) => (
+                            serde_json::to_string_pretty(&answer).unwrap_or_default(),
+                            true,
+                        ),
+                        Err(e) => (e, false),
+                    };
+                    self.emit(AgentEvent::ToolFinished { id, output, ok })
+                        .await?;
+                }
+                "start" => {
+                    let mut params = serde_json::json!({ "title": part(0), "prompt": part(1), "agent": format!("direct:{PROVIDER}"), "model": "mock-swift", "worktree": false });
+                    if let Ok(listed) = self.ipc("list_threads", serde_json::json!({})).await? {
+                        let machines = listed["machines"].as_array().cloned().unwrap_or_default();
+                        let pick = machines
+                            .iter()
+                            .find(|m| m["starts_threads"].as_bool() == Some(true))
+                            .or_else(|| machines.first());
+                        if let Some(pick) = pick {
+                            params["machine"] = pick["name"].clone();
+                        }
+                    }
+                    if let Ok(thread) = self
+                        .orchestrate_call("start_thread", part(0), params)
+                        .await?
+                    {
+                        started = thread["id"].as_str().unwrap_or_default().to_string();
+                    }
+                }
+                "follow" => {
+                    let params = serde_json::json!({ "id": started, "wait": true });
+                    if let Err(e) = self.orchestrate_call("read_thread", step, params).await? {
+                        self.say(&format!("I couldn't read the thread: {e}"))
+                            .await?;
+                    }
+                }
+                "hold" => {
+                    while !std::path::Path::new(step).exists() {
+                        self.pause(Duration::from_millis(100)).await?;
+                    }
+                }
+                "ask" => {
+                    let request_id = self.id("question");
+                    let options = parts
+                        .iter()
+                        .skip(2)
+                        .map(|o| {
+                            let (label, about) = o.split_once(" :: ").unwrap_or((*o, ""));
+                            (label.trim().to_string(), about.trim().to_string())
+                        })
+                        .collect();
+                    self.emit(AgentEvent::PermissionRequest {
+                        request_id: request_id.clone(),
+                        title: "AskUserQuestion".into(),
+                        detail: String::new(),
+                        prompt: Some(Prompt::Questions(vec![Question {
+                            question: part(1).into(),
+                            header: part(0).into(),
+                            options,
+                            multi: false,
+                            secret: false,
+                        }])),
+                        call: None,
+                    })
+                    .await?;
+                    if let Reply::Answers(answers) = self.wait_reply(&request_id).await? {
+                        answer = answers.into_iter().next().map(|a| a.1).unwrap_or_default();
+                    }
+                }
+                _ if verb.starts_with('#') => {}
+                _ => {
+                    self.say(&format!("The scene has a step I don't know: `{verb}`."))
+                        .await?
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn tools(&mut self) -> Step {
@@ -3780,11 +3990,20 @@ impl Session {
     }
 
     /// `mock:start-thread`: a thread of the user's own for whatever follows the keyword, started
-    /// through Trek; with `wait`, its answer read back once it's done.
-    async fn start_thread(&mut self, text: &str, worktree: bool, wait: bool) -> Step {
+    /// through Trek; with `wait`, its answer read back once it's done. With `machine`, on another
+    /// computer paired with Trek, in its copy of this thread's project.
+    async fn start_thread(
+        &mut self,
+        text: &str,
+        worktree: bool,
+        wait: bool,
+        machine: bool,
+    ) -> Step {
         let task = after_keyword(
             text,
             &[
+                "mock:start-machine-thread-wait",
+                "mock:start-machine-thread",
                 "mock:start-thread-wait",
                 "mock:start-worktree-thread",
                 "mock:start-thread",
@@ -3795,16 +4014,41 @@ impl Session {
         self.say("That's separate work: I'll start a thread of its own for it.")
             .await?;
         let title = "Speed up the slow tests";
-        let params = serde_json::json!({ "title": title, "prompt": task, "agent": format!("direct:{PROVIDER}"), "model": "mock-swift", "worktree": worktree });
+        let mut params = serde_json::json!({ "title": title, "prompt": task, "agent": format!("direct:{PROVIDER}"), "model": "mock-swift", "worktree": worktree });
+        if machine {
+            let listed = match self.ipc("list_threads", serde_json::json!({})).await? {
+                Ok(v) => v,
+                Err(e) => {
+                    return self
+                        .say(&format!("I couldn't list the computers: {e}"))
+                        .await;
+                }
+            };
+            let machines = listed["machines"].as_array().cloned().unwrap_or_default();
+            let Some(pick) = machines
+                .iter()
+                .find(|m| m["starts_threads"].as_bool() == Some(true))
+                .or_else(|| machines.first())
+            else {
+                return self
+                    .say("No other computer is paired with Trek, so I'll leave it here.")
+                    .await;
+            };
+            params["machine"] = pick["name"].clone();
+        }
         let started = match self.orchestrate_call("start_thread", title, params).await? {
             Ok(v) => v,
             Err(e) => return self.say(&format!("I couldn't start the thread: {e}")).await,
         };
         let id = started["id"].as_str().unwrap_or_default().to_string();
+        let on = started["machine"]
+            .as_str()
+            .map(|m| format!(" on {m}"))
+            .unwrap_or_default();
         if !wait {
             return self
                 .say(&format!(
-                    "Started “{title}”: it's in your sidebar, and I'll keep an eye on it."
+                    "Started “{title}”{on}: it's in your sidebar, and I'll keep an eye on it."
                 ))
                 .await;
         }
@@ -3829,8 +4073,49 @@ impl Session {
         }
     }
 
-    /// `mock:tell [after_turn|stop_first] <message>`: the message goes to the thread it started
-    /// last, through Trek, and it says what Trek answered.
+    /// `mock:thread-status`: how the first thread `list_threads` lists stands, as Trek says.
+    async fn thread_status(&mut self) -> Step {
+        let threads = match self.ipc("list_threads", serde_json::json!({})).await? {
+            Ok(v) => v,
+            Err(e) => return self.say(&format!("I couldn't list my threads: {e}")).await,
+        };
+        let Some(last) = threads["threads"]
+            .as_array()
+            .and_then(|t| t.iter().find(|t| t["sub_agent"] != true))
+        else {
+            return self.say("I haven't started a thread to check on.").await;
+        };
+        let title = last["title"].as_str().unwrap_or("the thread").to_string();
+        let params = serde_json::json!({ "id": last["id"].clone() });
+        match self
+            .orchestrate_call("thread_status", &title, params)
+            .await?
+        {
+            Ok(v) => {
+                let on = v["machine"]
+                    .as_str()
+                    .map(|m| format!(" on {m}"))
+                    .unwrap_or_default();
+                let more = v["latest_step"]
+                    .as_str()
+                    .or(v["preview"].as_str())
+                    .map(|s| format!(": {}", trek_core::orchestrate::preview(s, 160)))
+                    .unwrap_or_default();
+                self.say(&format!(
+                    "“{title}”{on} is {}{more}",
+                    v["status"].as_str().unwrap_or("?")
+                ))
+                .await
+            }
+            Err(e) => {
+                self.say(&format!("I couldn't check on “{title}”: {e}"))
+                    .await
+            }
+        }
+    }
+
+    /// `mock:tell [after_turn|stop_first] <message>`: the message goes to the first thread
+    /// `list_threads` lists (one at work, or the last to finish), through Trek, and it says what Trek answered.
     async fn tell(&mut self, text: &str) -> Step {
         let rest = after_keyword(text, &["mock:tell"]).unwrap_or("Skip the docs for now.");
         let (when, message) = match rest.split_once(char::is_whitespace) {
@@ -3845,7 +4130,11 @@ impl Session {
             Ok(v) => v,
             Err(e) => return self.say(&format!("I couldn't list my threads: {e}")).await,
         };
-        let Some(last) = threads["threads"].as_array().and_then(|t| t.last()) else {
+        let Some(last) = threads["threads"].as_array().and_then(|t| {
+            // A thread it handed its work to isn't one it may message.
+            t.iter()
+                .find(|t| t["sub_agent"] != true && t["relation"] != "handed_off_to")
+        }) else {
             return self.say("I haven't started a thread to tell.").await;
         };
         params["id"] = last["id"].clone();
@@ -4161,15 +4450,25 @@ impl Session {
             .await
     }
 
-    /// Asks to run a command: its own, or the one the prompt ends with after `mock:run`.
+    /// Asks to run a command: its own, or the one the prompt ends with after `mock:run`, with what
+    /// it says of it after `mock:about`; or, after `mock:described`, only says what it would do.
     async fn permission(&mut self, text: &str) -> Step {
         self.say("The schema change needs the migration script to run.")
             .await?;
         let tool = self.id("tool");
-        let command = after_keyword(text, &["mock:run"]).unwrap_or("./scripts/migrate.sh --apply");
+        let about = after_keyword(text, &["mock:about"]);
+        let described = after_keyword(text, &["mock:described"]);
+        let line = text.split("mock:about").next().unwrap_or_default();
+        let command = described
+            .or(after_keyword(line, &["mock:run"]))
+            .unwrap_or("./scripts/migrate.sh --apply");
         self.tool_start(&tool, "Run command", command).await?;
         // The user's rules apply here too, so the rules can be tried out on the mock.
-        let call = Call::command("mock", command);
+        let call = Call {
+            about: about.map(str::to_string),
+            described: described.is_some(),
+            ..Call::command("mock", command)
+        };
         let ruling = crate::rules::ruling(
             &crate::rules_for(self.bot.as_ref()),
             std::slice::from_ref(&call),
@@ -5922,6 +6221,89 @@ mod tests {
         });
     }
 
+    /// `mock:scene` plays the turn its file describes: words, calls with their output, an edit
+    /// with its lines, a question with its own options, and the answer in what it says next.
+    #[test]
+    fn a_scene_file_is_played_step_by_step() {
+        let file = std::env::temp_dir().join(format!("trek-mock-scene-{}", std::process::id()));
+        std::fs::write(
+            &file,
+            "# a note\n\
+             say Two ways work.\\nI'll ask.\n\
+             run pnpm test => 212 passed\n\
+             tool mcp__trek-browser__browser_open | http://localhost:5173/ => Opened\n\
+             edit src/app.ts +18 -6\n\
+             ask Ship | Which one ships? | The fast one :: A stale first view | The small one\n\
+             say Shipping: {answer}.\n",
+        )
+        .unwrap();
+        let prompt = format!("Cut the cold start mock:scene {}", file.display());
+        assert_eq!(
+            Script::parse(&prompt, false),
+            Script::Scene(file.display().to_string())
+        );
+        trek_core::runtime().block_on(async {
+            let m = Live::start(HandHolding::Supervised, false);
+            m.prompt(&prompt).await;
+            let events = m
+                .until(|e| matches!(e, AgentEvent::PermissionRequest { .. }))
+                .await;
+            assert_eq!(text(&events), "Two ways work.\nI'll ask.");
+            let calls: Vec<(&str, &str)> = events
+                .iter()
+                .filter_map(|e| match e {
+                    AgentEvent::ToolStarted { title, detail, .. } => {
+                        Some((title.as_str(), detail.as_str()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    ("Run command", "pnpm test"),
+                    ("mcp__trek-browser__browser_open", "http://localhost:5173/"),
+                    ("Edit", "src/app.ts"),
+                ]
+            );
+            assert!(events.iter().any(
+                |e| matches!(e, AgentEvent::ToolFinished { output, .. } if output == "212 passed")
+            ));
+            assert!(events.iter().any(|e| matches!(
+                e,
+                AgentEvent::DiffStat {
+                    additions: 18,
+                    deletions: 6
+                }
+            )));
+            let Some(AgentEvent::PermissionRequest {
+                request_id,
+                prompt: Some(Prompt::Questions(asked)),
+                ..
+            }) = events.last()
+            else {
+                panic!("no question: {:?}", events.last());
+            };
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].header, "Ship");
+            assert_eq!(asked[0].question, "Which one ships?");
+            assert_eq!(
+                asked[0].options,
+                [
+                    ("The fast one".to_string(), "A stale first view".to_string()),
+                    ("The small one".to_string(), String::new()),
+                ]
+            );
+            m.send(Command::Answer {
+                request_id: request_id.clone(),
+                answers: vec![("Which one ships?".into(), "The small one".into())],
+            })
+            .await;
+            assert_eq!(text(&m.turn().await), "Shipping: The small one.");
+        });
+        let _ = std::fs::remove_file(&file);
+    }
+
     /// `mock:run` and `mock:ask` at a prompt's end name the approval's command and word the first
     /// question; without them both scenes say what they always have.
     #[test]
@@ -6125,10 +6507,10 @@ mod tests {
             else {
                 panic!("{events:?}")
             };
-            // 2,400 × $2 + 1,850 × $10 + 182,000 × $0.20 + 12,600 × $4 (1-hour writes), per million.
+            // 2,400 × $2 + 1,850 × $10 + 182,000 × $0.10 + 12,600 × $4 (1-hour writes), per million.
             assert_eq!(model, "claude-sonnet-5-5");
             assert!(
-                (cost.usd - (0.0048 + 0.0185 + 0.0364 + 0.0504)).abs() < 1e-9,
+                (cost.usd - (0.0048 + 0.0185 + 0.0182 + 0.0504)).abs() < 1e-9,
                 "{cost:?}"
             );
             m.prompt("mock:cost plan").await;

@@ -8,6 +8,7 @@ struct BackgroundStrip: View {
     var thread: ThreadSummary
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
+    @MotionAllowed private var motion
     @State private var expanded = false
     @State private var open: Opened?
     @State private var listing = false
@@ -29,10 +30,8 @@ struct BackgroundStrip: View {
                 }
             }
         }
-        .background(CardInk.chipFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(CardInk.chipBorder, lineWidth: 1))
-        .shadow(color: .black.opacity(0.05), radius: 1, y: 1)
-        .animation(.snappy(duration: 0.25), value: expanded)
+        .glassPanel()
+        .animation(.glass(motion), value: expanded)
         .onChange(of: tasks.count) { _, n in if n < 2 { expanded = false } }
         .sheet(item: $open) { o in
             NavigationStack {

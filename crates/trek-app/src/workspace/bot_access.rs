@@ -109,7 +109,7 @@ const KEPT_OFF_APPS: &[&str] = &[
 pub const EVERY_CALL_REASON: &str = "what a bot sends, submits, deletes, buys or shares";
 
 /// Whether the card `request_id` sends something in the owner's name, so it's answered in Trek
-/// on the Mac or phone only, never from a bot's chat (docs/bot-staff-plan.md, D4).
+/// on the Mac or phone only, never from a bot's chat.
 pub fn answered_on_mac_or_phone_only(request_id: &str) -> bool {
     super::browser_use::mac_and_phone_only(request_id)
 }
@@ -554,6 +554,8 @@ impl Workspace {
             return;
         }
         let before = t.access.replace(access.clone());
+        // Everything of it turned off, its settings still offer it.
+        t.career |= t.has_career() || (before.as_ref()).is_some_and(desk::any);
         let level = self.bot_level(&access);
         let level_changed = before.as_ref().map(|a| self.bot_level(a)) != Some(level);
         self.events_access_changed(id);

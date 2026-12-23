@@ -152,10 +152,10 @@ from here", never "do it there". A 0.4.67 A paired with a 0.4.68 B ignores the r
 question needs both on 0.4.82: with an older A, B's notice says to answer it there.
 
 **Still on B only.** A doesn't draw these yet: B's git panel and changes diffs, its terminal,
-file explorer and editor, the side chat, B's queue of follow-ups, the limit bar's buttons, PR
-cards' buttons, `@` mentions of B's files and B's own slash-command list (the composer lists
-A's), the pictures B's agent made, B's usage, and search across B's threads. The requests for
-most exist and phones use them (`git_*`, `queue_action`, `side_chat`, `media`, `card_action`,
+file explorer and editor, the side chat, B's queue of follow-ups, the limit bar's buttons,
+`@` mentions of B's files and B's own slash-command list (the composer lists
+A's), B's usage, and search across B's threads. The requests for
+most exist and phones use them (`git_*`, `queue_action`, `side_chat`,
 `commands`, `usage`, `search`); a terminal, a file listing and reading or writing B's files need
 new ones. "Auto-settle behavior" isn't offered for B's threads (there's no request for it; it
 used to be offered and change nothing).
@@ -200,12 +200,49 @@ Settings › Machines say why when Trek can tell: every route known for B is on 
 ("install Tailscale on it and on this Mac, signed in to the same account"), Tailscale is off here, or B
 is offline in the tailnet.
 
+## The same components (0.4.84)
+
+Until 0.4.82 a thread on B read as text on A: a pull request, workflow run or release was one
+line, the files a turn changed weren't listed, and a picture or video was a count, "Image not
+found", or whatever A had at the same path. B sent most of it already, for phones; A dropped it.
+Now each item becomes the row the same thing has at home (`machines::map_items`), and the thread
+view draws it with the code it draws A's own with. What a row needs beside its item (a card's
+buttons, a turn's files and its "Verified" badge, an edit's line counts, what a message carries)
+is in `machines::parts::Parts`. A new kind of item is mapped there once.
+
+- **Cards** (pull request, workflow run, release). A draws them; B follows them with its own `gh`,
+  and Merge, Resolve and Re-run go to B as `card_action`. A shows the buttons B's card offers, while
+  B can be reached. The failing-checks bar over the composer sends and dismisses on B
+  (`failed_checks`).
+- **Pictures, videos and files** are asked of B as they come on screen (`attachment`, `media`) and
+  kept in a folder of this launch's in A's cache (`machines::media`): pictures up to 2048 px a
+  side, files to 24 MB by themselves, bigger ones (to 512 MB) at a click, 1 GB kept in all. Until
+  one is here its place says so, or why it isn't, and a click tries again. A picture opens whole.
+  A link to a file of B's fetches it, then opens it as one of A's would (what runs a program asks
+  first); a link to a thread opens B's thread.
+- **A path from B is never looked for on A's disk** (`there::Place`). Text of a remote thread is
+  drawn with `Place::There`, which has no way to read a file but to ask B; the card's folder on B
+  isn't kept, and of its addresses only web ones are.
+- **B sends only what the thread's items name** (`remote/media.rs`). New in 0.4.84: a Paper card's
+  frames, the PDF a link names a page of, and a picture an answer names in code. That last goes only
+  as a picture made anew, not the file's bytes, unless the thread also links or attaches the file.
+- **An older B** (or A) leaves out quietly what it doesn't know. Before `attachment` a message's
+  pictures are counted in words; before 0.4.84 a Paper card is its one line; a kind of card A
+  doesn't know is the line B words for it.
+
+- **Asked for when it's looked at** (0.4.84, `machines/truth.rs` and `remote/thread_truth.rs`). A
+  row carries the last 4 KiB of its output and how long the whole is: opening it fetches up to the
+  last 256 KiB, and a line says so when even that isn't all. A turn's Review reads each file's diff
+  on B, between the two snapshots B took, and only for the files in that turn's own list. An older B
+  sends neither: the row says its output is only the end, and both say B needs an update.
+- **A call that was interrupted** says so in `interrupted`, beside the `failed` an older A reads.
+
 ## Rendering a remote thread
 
 The protocol's `Item` is a lossy copy of `trek_core::store::Item` (positional ids, output cut to
 4 KiB, images as counts, requests as separate cards). A mapper turns protocol items back into store
 items for display, good enough for the thread view; what it cannot carry (full tool output, images)
-it marks so the view can fetch on demand (`attachment`, `background_output`). A `RemoteSession`
+it marks so the view can fetch on demand (`attachment`, `background_output`, `tool_output`). A `RemoteSession`
 implements the session hooks `LiveThread` uses (send, interrupt, answer, set_prefs) by sending
 protocol messages, and feeds pushed `item`s into the same update path a local agent's events take.
 

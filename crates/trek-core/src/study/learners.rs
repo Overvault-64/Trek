@@ -61,10 +61,7 @@ fn roster_file(root: &Path) -> PathBuf {
 }
 
 fn load(root: &Path) -> Roster {
-    let mut roster: Roster = std::fs::read(roster_file(root))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let mut roster: Roster = crate::unread_file::read(&roster_file(root), super::YOURS);
     // A slug that isn't one of Trek's would name a folder somewhere else.
     roster.learners.retain(|r| valid_slug(&r.slug));
     if roster.default_name.trim().is_empty() {
@@ -74,6 +71,7 @@ fn load(root: &Path) -> Roster {
 }
 
 fn store(root: &Path, roster: &Roster) -> std::io::Result<()> {
+    crate::unread_file::may_save(&roster_file(root))?;
     let json = serde_json::to_vec_pretty(roster).map_err(std::io::Error::other)?;
     super::notebook::write_atomic(&roster_file(root), &json)
 }

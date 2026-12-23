@@ -1,5 +1,5 @@
 //! The product digest: how the owner's product is doing, out of the connections they already
-//! have (Sentry, App Store Connect, GitHub), as a short text for the staff's marketing lead
+//! have (Sentry, App Store Connect, GitHub), as a short text for the staff's reader of it
 //! (docs/product-digest-and-events.md).
 //!
 //! No model is in this. Trek makes the calls in [`CALLS`] and no others; the functions here read

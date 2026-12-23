@@ -664,7 +664,31 @@ pub fn project_badge(name: &str, look: &ProjectLook, cx: &App) -> AnyElement {
     }
 }
 
-/// Logo file key for an agent or provider (assets/logos/{dark,light}/<key>.png).
+/// The file of logo `key` for a light or dark theme: `logos/{light,dark}/<key>.svg` where Trek has
+/// one (an SVG is drawn at the size asked, on any screen), else the `.png` that is there.
+pub fn logo_file(dark: bool, key: &str) -> SharedString {
+    use gpui_kit::AssetSource as _;
+    static SVGS: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    let svgs = SVGS.get_or_init(|| {
+        crate::assets::Assets
+            .list("logos/")
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.to_string())
+            .filter(|p| p.ends_with(".svg"))
+            .collect()
+    });
+    let theme = if dark { "dark" } else { "light" };
+    let svg = format!("logos/{theme}/{key}.svg");
+    if svgs.contains(&svg) {
+        svg.into()
+    } else {
+        format!("logos/{theme}/{key}.png").into()
+    }
+}
+
+/// Logo file key for an agent or provider (assets/logos/{dark,light}/<key>.{svg,png}).
 pub fn logo_key(agent: &AgentId) -> Option<&'static str> {
     const KEYS: &[&str] = &[
         "claude-code",
@@ -740,12 +764,7 @@ pub fn agent_logo(agent: &AgentId, size: Pixels, cx: &App) -> AnyElement {
     }
     match (logo_key(agent), agent) {
         (Some(key), _) => {
-            let theme = if cx.theme().mode.is_dark() {
-                "dark"
-            } else {
-                "light"
-            };
-            img(SharedString::from(format!("logos/{theme}/{key}.png")))
+            img(logo_file(cx.theme().mode.is_dark(), key))
                 .size(size)
                 .flex_none()
                 // scale: ok, an app icon's squircle
@@ -992,16 +1011,28 @@ pub fn send_faces(cx: &App) -> tactile::Faces {
 
 /// A flat list of settings rows between hairlines (no enclosing card).
 pub fn group(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let line = cx.theme().foreground.opacity(0.07);
-    gpui_kit::component::v_flex()
-        .w_full()
+    group_rows(rows, cx)
         .border_t_1()
-        .border_color(line)
-        .children(
-            rows.into_iter()
-                .map(move |r| div().border_b_1().border_color(line).child(r)),
-        )
+        .border_color(group_line(cx))
         .into_any_element()
+}
+
+/// Rows straight under another [`group`]: that one's last line is their first, so it isn't drawn
+/// twice.
+pub fn group_below(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+    group_rows(rows, cx).into_any_element()
+}
+
+fn group_line(cx: &App) -> Hsla {
+    cx.theme().foreground.opacity(0.07)
+}
+
+fn group_rows(rows: Vec<AnyElement>, cx: &App) -> Div {
+    let line = group_line(cx);
+    gpui_kit::component::v_flex().w_full().children(
+        rows.into_iter()
+            .map(move |r| div().border_b_1().border_color(line).child(r)),
+    )
 }
 
 /// Several releases' notes, newest first, each under its version and date, in one scrolling

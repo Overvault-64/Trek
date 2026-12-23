@@ -1,6 +1,7 @@
-//! The predicted next message: grey text after the caret that guesses what the user is about to
-//! write, and a small "Press Tab to accept" chip after it. With an empty prompt, once the agent's turn has ended,
-//! it's a whole next message; while typing, after a short pause, the rest of the sentence.
+//! The prediction: grey text after the caret with what the user is likely about to write, and a
+//! small "Press Tab to accept" chip after it. After a short pause in typing it's the end of the
+//! word being typed, and only when that's likely right (`trek_predict::suggest`); nothing after
+//! a space or for an empty prompt.
 //!
 //! Tab takes all of it, the next-word key (⌥→ on a Mac) a word at a time. Typing what it says
 //! keeps it; anything else puts it away, and so does Esc. Nothing here sends a message. A
@@ -22,13 +23,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
 use std::time::Duration;
-use trek_core::store::Item;
 
-/// How long typing pauses before the rest of the sentence is asked for.
+/// How long typing pauses before a prediction is asked for.
 const TYPING_PAUSE: Duration = Duration::from_millis(350);
-/// How long an empty prompt waits once the turn has ended, so flipping through threads asks
-/// nothing.
-const SETTLED_PAUSE: Duration = Duration::from_millis(250);
 /// The most lines a prediction takes after the caret's own; the rest isn't drawn (and a
 /// prediction is cut well short of this before it gets here, `trek_predict::suggestion`).
 const MAX_LINES: usize = 5;
@@ -37,15 +34,11 @@ const ROWS: (usize, usize) = (2, 12);
 /// The chip after a prediction, while the prompt has the keyboard.
 const CHIP: &str = "Press Tab to accept";
 
-/// What a prediction is for: one draft's text, and for an empty prompt the conversation as it
-/// stood. Anything else, and it no longer applies.
+/// What a prediction is for: one draft's text. Anything else, and it no longer applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct For {
     draft: String,
     text: String,
-    /// How many items the thread had, when nothing is typed (a new one, and the guess is old);
-    /// 0 while typing, where the sentence is what's being finished.
-    items: usize,
 }
 
 /// The composer's prediction, if any, and the request for the next.
@@ -69,9 +62,8 @@ pub struct Prediction {
     given_up: Option<For>,
     /// The rows the prompt was given so the prediction's lines fit, or 0.
     rows: usize,
-    /// The placeholder is hidden under a prediction in an empty prompt.
-    pub(super) hides_placeholder: bool,
-    /// How many times a model has been asked (tests count them).
+    /// How many times a prediction has been asked for, of the conversation or a model (tests
+    /// count them).
     asked_times: usize,
 }
 
@@ -194,29 +186,13 @@ impl Composer {
         {
             return None;
         }
-        let items = if text.is_empty() {
-            // A next message: once the agent's turn has ended, and not before.
-            let (id, live) = thread.zip(live)?;
-            let last = live
-                .items
-                .iter()
-                .rev()
-                .find(|item| !matches!(item, Item::Notice { .. }));
-            if ws.turn_running(id)
-                || !matches!(last, Some(Item::TurnEnd { .. } | Item::Assistant { .. }))
-            {
-                return None;
-            }
-            live.items.len()
-        } else if text.trim().is_empty() {
+        // Nothing typed: no guess at a whole next message, which was hardly ever right.
+        if text.trim().is_empty() {
             return None;
-        } else {
-            0
-        };
+        }
         Some(For {
             draft: self.draft_key.clone(),
             text: text.to_string(),
-            items,
         })
     }
 
@@ -302,14 +278,9 @@ impl Composer {
         {
             return;
         }
-        let pause = if now.text.is_empty() {
-            SETTLED_PAUSE
-        } else {
-            TYPING_PAUSE
-        };
         let stamp = now.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(pause).await;
+            cx.background_executor().timer(TYPING_PAUSE).await;
             // Still what's there after the pause, with someone still at it: now the thread is
             // read and the model asked.
             let Ok(Some((model, request))) = this.update_in(cx, |this, window, cx| {
@@ -402,7 +373,6 @@ impl Composer {
             self.prediction.put_away = Some(For {
                 draft: self.draft_key.clone(),
                 text,
-                items: 0,
             });
         }
         // The prompt's own change event follows (`sync_prediction`): typed through, the
@@ -428,22 +398,9 @@ impl Composer {
         true
     }
 
-    /// The placeholder gives way to a prediction in an empty prompt, and the prompt's rows go
-    /// back to their own once a prediction that needed more is gone.
-    fn sync_prediction_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.shown_prediction(cx).is_some();
-        let hide = shown && self.input.read(cx).value().is_empty();
-        if hide != self.prediction.hides_placeholder {
-            self.prediction.hides_placeholder = hide;
-            let placeholder = if hide {
-                String::new()
-            } else {
-                self.placeholder.to_string()
-            };
-            self.input
-                .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
-        }
-        if !shown {
+    /// The prompt's rows go back to their own once a prediction that needed more is gone.
+    fn sync_prediction_look(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown_prediction(cx).is_none() {
             self.set_prediction_rows(0, cx);
         }
     }

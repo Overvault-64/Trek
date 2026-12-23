@@ -171,6 +171,23 @@ final class MockHost: Backend {
         if UserDefaults.standard.bool(forKey: "TrekDemoStream"), let tid = Launch.open {
             later(4) { [weak self] in self?.startAnswer(in: tid) }
         }
+        // `-TrekDemoAskAfter <seconds>`: the opened thread asks for something while it's being read
+        // (the request's card comes up over the composer).
+        let askAfter = UserDefaults.standard.double(forKey: "TrekDemoAskAfter")
+        if askAfter > 0, let tid = Launch.open {
+            later(askAfter) { [weak self] in
+                self?.append(tid, .approval(ApprovalRequest(requestId: "r-late", title: "Run command", detail: "cargo test -p trek-core", state: .pending)))
+                self?.update(tid) {
+                    $0.runState = .needsYou
+                    $0.needs = Needs(kind: .approval, text: "Run cargo test -p trek-core")
+                }
+            }
+        }
+        // `-TrekDemoHidden <seconds>`: the opened thread works for that long with a model that hides its
+        // reasoning, then its turn ends as a real computer ends one: the empty thoughts go, every
+        // item after them moves up, and the phone is told to read the thread again.
+        let hidden = UserDefaults.standard.double(forKey: "TrekDemoHidden")
+        if hidden > 0, let tid = Launch.open { workHiding(in: tid, for: hidden) }
         // `-TrekDemoChat <seconds>`: a message into the opened thread that often, each answered, so
         // new answers keep arriving under the reader (the transcript's layout as a long thread grows).
         if Launch.demoChat > 0, let tid = Launch.open {
@@ -398,6 +415,13 @@ final class MockHost: Backend {
             deliver(.gitStatus(re: id, viewedStatus(DemoMac.gitStatus(thread: gitThread(target)), target)), after: 0.2)
         case .gitDiff(_, let path):
             deliver(.gitDiff(re: id, DemoMac.diff(path)), after: 0.2)
+        case .turnDiff(_, _, let path):
+            deliver(.gitDiff(re: id, DemoMac.diff(path)), after: 0.2)
+        case .toolOutput(let tid, let callId):
+            let output = (items[tid] ?? []).lazy.compactMap { item -> String? in
+                if case .tool(let c) = item.body, c.callId == callId { c.output } else { nil }
+            }.first ?? ""
+            deliver(.toolOutput(re: id, ToolOutput(threadId: tid, callId: callId, output: output, total: output.utf8.count)), after: 0.2)
         case .gitBranches:
             deliver(.gitBranches(re: id, DemoMac.branches))
         case .gitCommit(_, let message):
@@ -464,6 +488,15 @@ final class MockHost: Backend {
             takeSubAgent(message, id: id)
         case .holdSwitch, .switchPreview, .rules, .ruleAction, .ruleTest, .alwaysAllow, .setViewed:
             takeBars(message, id: id)
+        case .agentSignIn(let key):
+            // Signed in a few seconds after its sign-in opened there.
+            deliver(.ack(re: id, threadId: nil), after: 0.4)
+            guard !agents.contains(where: { $0.key == key }), let plan = ComputerPlan.all.first(where: { $0.agents.contains(key) }) else { return }
+            later(4) { [weak self] in
+                guard let self else { return }
+                self.agents.append(AgentOption(key: key, name: plan.name, defaultModel: "default", models: [ModelOption(id: "default", label: plan.name)], logo: plan.id))
+                self.deliver(.snapshot(self.snapshot(look: DemoMac.look)))
+            }
         case .bots, .botAction, .botCheck, .botAdd, .botHire, .connections, .connectionCatalog, .connectionAction, .phoneSignIn, .integrationIcon:
             takeIntegrations(message, id: id)
         }
@@ -770,6 +803,37 @@ final class MockHost: Backend {
             // own screen, whoever is subscribed. A phone reading it says so again (`mark_seen`).
             $0.unseen = true
             if $0.section == .working { $0.section = .inbox }
+        }
+    }
+
+    private func workHiding(in tid: String, for secs: Double) {
+        later(2) { [weak self] in
+            guard let self else { return }
+            append(tid, .user(text: "Check every crate, one by one", images: 0))
+            update(tid) { $0.runState = .working; $0.workingSince = Self.now; $0.activity = "Running" }
+            for k in 0..<12 {
+                append(tid, .reasoning(text: ""))
+                append(tid, .tool(ToolCall(callId: "hidden-\(k)", tool: .command, title: "Run", detail: "cargo test -p crate-\(k)",
+                                           status: .done, output: "", added: nil, removed: nil)))
+            }
+        }
+        later(secs) { [weak self] in
+            guard let self else { return }
+            append(tid, .assistant(text: "Every crate passes.", streaming: false))
+            append(tid, .turnEnd(tookSecs: Int(secs)))
+            var n = -1
+            var kept: [TItem] = []
+            for item in items[tid] ?? [] {
+                if case .reasoning("") = item.body { continue }
+                let kind = item.id.prefix(1)
+                if kind == "i" { n += 1 }
+                kept.append(kind == "r" ? item : TItem(id: "\(kind)\(max(n, 0))", seq: item.seq, at: item.at, body: item.body, extras: item.extras))
+            }
+            items[tid] = kept
+            counters[tid] = n
+            rewritten[tid] = nextSeq(tid)
+            update(tid) { $0.runState = .idle; $0.activity = nil; $0.workingSince = nil }
+            deliver(.transcriptReset(tid))
         }
     }
 
@@ -1347,9 +1411,9 @@ final class MockHost: Backend {
         }
         rewritten[id] = seq[id]
 
-        // The answer whose list items the iPhone cut short with "…" (2026-11-29), word for word.
+        // An answer whose long list items, table, picture and paths all have to wrap in full.
         id = "t-wrap"
-        threads.insert(t(id, "Trek dev", "p-trek", "claude-code", "claude-opus-5-5", .idle, section: .inbox,
+        threads.insert(t(id, "Merge quick entry", "p-field", "claude-code", "claude-opus-5-5", .idle, section: .inbox,
                          branch: "main", ago: 2), at: 6)
         seq[id] = 0
         items[id] = []

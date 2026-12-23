@@ -4,7 +4,7 @@
 //! a `Pickers` and implements `PickerHost`; the functions here draw and drive them for it.
 
 use super::model_names;
-use super::{default_model, hand_icon, look, model_name, same_model};
+use super::{default_model, fast_tier, hand_icon, look, model_name, same_model};
 use crate::fluent;
 use crate::mentions::{self, PickIcon, PickItem, PickKind, Trigger};
 use crate::palette;
@@ -23,7 +23,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use trek_core::catalog::ModelInfo;
 use trek_core::{AgentId, Effort, HandHolding};
@@ -230,7 +230,7 @@ pub trait PickerHost: Sized + 'static {
 
 /// `host`'s prefs as its menus should show them: the switch waiting for the next message included,
 /// where it has the bar that says so.
-fn shown_prefs<H: PickerHost>(host: &H, cx: &App) -> Prefs {
+pub fn shown_prefs<H: PickerHost>(host: &H, cx: &App) -> Prefs {
     let ws = host.workspace().read(cx);
     if host.holds_switches() {
         ws.chosen_prefs_in(host.scope())
@@ -323,6 +323,7 @@ pub fn model_pill<H: PickerHost>(
             .or_else(|| default_model(&models));
         trek_core::catalog::takes_effort(&prefs.agent, shown)
     };
+    let fast = prefs.fast && fast_tier(&models, prefs.model.as_deref()).is_some();
     // Which account it runs on, once the agent has more than one and there's room for it beside
     // the model's name (which would be cut short for it otherwise).
     let account = ws
@@ -414,11 +415,17 @@ pub fn model_pill<H: PickerHost>(
                             ),
                     )
                 })
-                .when(prefs.fast, |el| {
+                .when(fast, |el| {
                     el.child(
-                        Icon::new(crate::assets::Lucide::Zap)
-                            .size(px(12.))
-                            .text_color(palette::caution(cx)),
+                        div()
+                            .id("model-pill-fast")
+                            .test_support()
+                            .flex_none()
+                            .child(
+                                Icon::new(crate::assets::Lucide::Zap)
+                                    .size(px(12.))
+                                    .text_color(palette::caution(cx)),
+                            ),
                     )
                 }),
         )
@@ -469,7 +476,7 @@ fn model_menu<H: PickerHost>(host: &mut H, fit: MenuFit, cx: &mut Context<H>) ->
         .as_ref()
         .and_then(|c| models.iter().find(|m| same_model(c, &m.id)))
         .cloned();
-    let fast_ok = current_info.as_ref().is_some_and(|m| m.fast.is_some());
+    let fast_ok = fast_tier(&models, prefs.model.as_deref()).is_some();
     let has_effort = trek_core::catalog::takes_effort(&prefs.agent, current_info.as_ref());
     // Not there at all for an agent with one account. The agent's accounts the menu shows: with a
     // switch waiting, the new agent's.
@@ -494,6 +501,7 @@ fn model_menu<H: PickerHost>(host: &mut H, fit: MenuFit, cx: &mut Context<H>) ->
         .when(fast_ok, |el| {
             el.child(
                 look::row("mm-fast", false, cx)
+                    .test_support()
                     .child(look::row_icon(
                         Icon::new(crate::assets::Lucide::Zap)
                             .small()
@@ -1331,7 +1339,10 @@ fn model_panel<H: PickerHost>(
                                                     .cursor_pointer()
                                                     .text_color(theme.foreground)
                                                     .hover(|s| s.underline())
-                                                    .child(format!("Open {}", place.page.label()))
+                                                    .child(trek_i18n::t!(
+                                                        "settings-open-page",
+                                                        page = place.page.title()
+                                                    ))
                                                     .on_click(cx.listener(
                                                         move |this: &mut H, _, _, cx| {
                                                             let main =
@@ -1545,6 +1556,22 @@ pub fn update_trigger<H: PickerHost>(host: &mut H, cx: &mut Context<H>) {
         ensure_file_index(host, cx);
     }
     host.overlay_changed(cx);
+}
+
+impl Pickers {
+    /// The files and folders of `cwd` (folders end with `/`), as last read.
+    pub fn files(&self, cwd: Option<&Path>) -> Arc<Vec<String>> {
+        self.file_index
+            .as_ref()
+            .filter(|(root, _)| Some(root.as_path()) == cwd)
+            .map(|(_, files)| files.clone())
+            .unwrap_or_default()
+    }
+
+    /// The folder's files are being read.
+    pub fn reading_files(&self) -> bool {
+        self.indexing.is_some()
+    }
 }
 
 /// How long an `@` file index is served before the next `@` looks at the folder again.

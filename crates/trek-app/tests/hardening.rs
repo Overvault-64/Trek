@@ -23,6 +23,21 @@ fn trek_carries_the_visual_c_runtime() {
     }
 }
 
+/// The window's thread has the 8 MB of stack it has on macOS, which drawing deeply nested text needs
+/// (`build.rs`): a program's header names what its first thread gets.
+#[cfg(windows)]
+#[test]
+fn trek_has_the_stack_the_mac_gives_it() {
+    let exe = std::fs::read(env!("CARGO_BIN_EXE_trek")).unwrap();
+    let at = u32::from_le_bytes(exe[0x3c..0x40].try_into().unwrap()) as usize;
+    assert_eq!(&exe[at..at + 4], b"PE\0\0");
+    // After the signature (4 bytes) and the file header (20): 64-bit, with the reserve 72 bytes in.
+    let header = &exe[at + 24..];
+    assert_eq!(&header[..2], &0x20b_u16.to_le_bytes());
+    let reserve = u64::from_le_bytes(header[72..80].try_into().unwrap());
+    assert_eq!(reserve, 8 << 20);
+}
+
 fn editing(path: &PathBuf) -> impl Fn(&Route) -> bool + '_ {
     move |r| matches!(r, Route::Editor { path: p } if p == path)
 }

@@ -186,18 +186,30 @@ fn gone() -> tr::HostError {
 /// An SVG drawn to fit a square, as a PNG.
 pub fn svg_png(svg: &[u8]) -> tr::HostResult<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default())
-        .map_err(|e| tr::HostError::other(format!("The icon couldn't be read: {e}")))?;
+    let options = usvg::Options {
+        // A picture inside the icon isn't drawn: the limits `read_svg` holds to don't reach it.
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..Default::default()
+    };
     let mut pixmap = tiny_skia::Pixmap::new(SIDE, SIDE)
         .ok_or_else(|| tr::HostError::other("No room for the icon"))?;
-    let (w, h) = (tree.size().width(), tree.size().height());
-    let scale = (SIDE as f32 / w).min(SIDE as f32 / h);
-    let at = |side: f32| (SIDE as f32 - side * scale) / 2.;
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(scale, scale).post_translate(at(w), at(h)),
-        &mut pixmap.as_mut(),
-    );
+    let pixmap = gpui_kit::read_svg(svg, |svg| {
+        let tree = usvg::Tree::from_str(svg, &options)?;
+        gpui_kit::check_dashes(&tree)?;
+        let (w, h) = (tree.size().width(), tree.size().height());
+        let scale = (SIDE as f32 / w).min(SIDE as f32 / h);
+        let at = |side: f32| (SIDE as f32 - side * scale) / 2.;
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(scale, scale).post_translate(at(w), at(h)),
+            &mut pixmap.as_mut(),
+        );
+        Ok(pixmap)
+    })
+    .map_err(|e| tr::HostError::other(format!("The icon couldn't be read: {e}")))?;
     let mut rgba = image::RgbaImage::new(SIDE, SIDE);
     for (out, px) in rgba.pixels_mut().zip(pixmap.pixels()) {
         let c = px.demultiply();

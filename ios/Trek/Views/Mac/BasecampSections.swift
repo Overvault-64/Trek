@@ -371,7 +371,7 @@ private struct NoActivity: View {
             Button(action: newThread) {
                 Label("New thread", systemImage: "square.and.pencil").fontWeight(.semibold)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.content)
         }
         .card(padding: 14)
     }

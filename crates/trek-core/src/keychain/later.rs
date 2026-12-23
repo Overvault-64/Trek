@@ -16,7 +16,7 @@ static QUEUE: LazyLock<Mutex<mpsc::Sender<Job>>> = LazyLock::new(|| {
         HERE.set(true);
         while let Ok(job) = queued.recv() {
             // One that panicked (the panic hook has said so) doesn't end the ones after it.
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            let _ = trek_caught::caught(job);
         }
     };
     let name = std::thread::Builder::new().name("trek-logs".into());

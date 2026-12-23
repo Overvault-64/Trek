@@ -253,10 +253,17 @@ pub fn render(tasks: &[Task]) -> String {
 }
 
 fn load_doc(dir: &Path) -> Doc {
-    parse_doc(&std::fs::read_to_string(tasks_file(dir)).unwrap_or_default())
+    let path = tasks_file(dir);
+    let bytes = crate::unread_file::open(&path, super::YOURS).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    if matches!(text, std::borrow::Cow::Owned(_)) {
+        crate::unread_file::keep(&path, &bytes, super::YOURS);
+    }
+    parse_doc(&text)
 }
 
 fn save_doc(dir: &Path, doc: &Doc) -> std::io::Result<()> {
+    crate::unread_file::may_save(&tasks_file(dir))?;
     review::write_atomic(&tasks_file(dir), render_doc(doc).as_bytes())
 }
 

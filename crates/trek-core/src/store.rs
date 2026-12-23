@@ -5,17 +5,22 @@
 //! changed or gone (`save_transcript`), so long threads stay cheap to save mid-turn.
 
 mod adopted;
+mod deleted;
 mod levels;
 mod pr_checks;
 mod restart;
 mod search;
 mod sub_logs;
+mod unread;
 mod usage;
 
 pub use adopted::AdoptedWorktree;
+use deleted::DELETED;
 pub use restart::Unsent;
 pub use search::{INDEX_MAX_BYTES, ImportedToIndex, SearchHit, fts_query};
 pub use sub_logs::{StoredSubLog, SubLogChange};
+use unread::whole;
+pub use unread::{Lost, own_key, spare_key};
 pub use usage::{
     Activity, FailedTurn, PR_ROW, PrEvent, ToolEvent, ToolKind, UsageRow, Wait, WaitKind,
     WaitOutcome,
@@ -32,13 +37,17 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
-/// A thread's id and those of its side chats and sub-agents, theirs too, all the way down.
+/// A thread's id and those of its side chats and sub-agents, theirs too, all the way down. Not one
+/// that can't be read: that row stays.
 fn family_ids(c: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
     let mut st = c.prepare(
         "WITH RECURSIVE family(id) AS (SELECT ?1 UNION SELECT t.id FROM threads t JOIN family f ON t.side_of = f.id OR t.parent_id = f.id)
          SELECT id FROM family",
     )?;
-    st.query_map([id], |r| r.get(0))?.collect()
+    whole(
+        st.query_map([id], |r| r.get(0))?,
+        "a thread's side chat or sub-agent",
+    )
 }
 
 /// Lock `m` even if a panic poisoned it: a transaction a panic cut short rolls back as it's
@@ -396,6 +405,10 @@ pub enum ToolStatus {
 /// done part of its work, and can be run again.
 pub const STOPPED_TO_READ: &str = "Stopped before it ended: the user sent a message and wanted it read now. It may have done part of its work. Read the message, then run it again if it's still needed.";
 
+/// What a parent hears where its sub-agent's report came and can't be read.
+const REPORT_UNREAD: &str =
+    "It came back, but its report can't be read. Its thread has the answer.";
+
 /// How what the user said no to reads, as the agents Trek runs answer it: Claude Code (Trek's
 /// own deny, and the CLI's), the direct and ACP agents, and Codex.
 const DECLINED: &[&str] = &[
@@ -502,6 +515,9 @@ pub struct Store {
     import_level: Arc<Mutex<HandHolding>>,
     /// What Trek's own list says threads may run at (`keep_levels`).
     levels: levels::Levels,
+    /// The user's things in here that couldn't be read, and those they were told of (`unread`).
+    missing: unread::Missing,
+    told: unread::Missing,
 }
 
 const SCHEMA: &str = r#"
@@ -637,6 +653,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS told_notes (thread_id TEXT PRIMARY KEY, notes TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS reviews (thread_id TEXT PRIMARY KEY, data TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS review_notes (thread_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS machine_starts (thread_id TEXT PRIMARY KEY, data TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS ide_chats (root TEXT PRIMARY KEY, data TEXT NOT NULL);",
     )?;
     let stop_reasons_added = usage::migrate(conn)?;
@@ -671,7 +688,7 @@ fn project_in(c: &Connection, path: &Path) -> rusqlite::Result<Project> {
                 r.get(0)?,
                 r.get(1)?,
                 r.get(2)?,
-                r.get(3)?,
+                r.get(3).unwrap_or_default(),
             ))
         },
     )
@@ -682,6 +699,7 @@ fn project_in(c: &Connection, path: &Path) -> rusqlite::Result<Project> {
 /// keeping their order and timestamps. Tables from before `id` had a default are rebuilt with
 /// their ids and keys unchanged.
 fn migrate_items(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::types::Value as Cell;
     let exists = conn
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'items'")?
         .exists([])?;
@@ -711,7 +729,8 @@ fn migrate_items(conn: &Connection) -> rusqlite::Result<()> {
         )?;
         let mut rows = read.query([])?;
         while let Some(r) = rows.next()? {
-            let (thread, seq, data, at): (String, i64, String, i64) =
+            // Whatever a row has goes along: one that can't be read mustn't keep the rest closed.
+            let (thread, seq, data, at): (Cell, Cell, Cell, Cell) =
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
             write.execute(params![crate::transcript::new_id(), thread, seq, data, at])?;
         }
@@ -826,6 +845,8 @@ impl Store {
             logs: None,
             import_level: Arc::new(Mutex::new(HandHolding::Supervised)),
             levels: Default::default(),
+            missing: Default::default(),
+            told: Default::default(),
         })
     }
 
@@ -871,12 +892,16 @@ impl Store {
     pub fn projects(&self) -> Result<Vec<Project>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT p.id, p.path, p.name, MAX(p.updated_at, COALESCE(MAX(t.updated_at), 0)) AS u
+                "SELECT p.id, p.path, p.name, MAX(p.updated_at, COALESCE(MAX(t.updated_at), 0)) AS u,
+                   p.rowid AS row
                  FROM projects p LEFT JOIN threads t ON t.project_id = p.id AND t.archived_at IS NULL
                  GROUP BY p.id ORDER BY u DESC",
             )?;
-            let rows = st.query_map([], |r| Ok(Project::from_row(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-            rows.collect()
+            self.readable(st.query([])?, "projects", Lost::Project, |r| {
+                // The time may be a thread's that can't be read: that one is left out, not this.
+                let at = r.get(3).unwrap_or_default();
+                Ok(Project::from_row(r.get(0)?, r.get(1)?, r.get(2)?, at))
+            })
         })
     }
 
@@ -982,11 +1007,11 @@ impl Store {
     pub fn threads(&self) -> Result<Vec<Thread>> {
         self.with(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {} FROM threads WHERE archived_at IS NULL ORDER BY updated_at DESC",
+                "SELECT {}, rowid AS row FROM threads WHERE archived_at IS NULL ORDER BY updated_at DESC",
                 Self::THREAD_COLS
             ))?;
-            let rows = st.query_map([], Self::row_to_thread)?;
-            rows.map(|t| Ok(self.levels.read(t?))).collect()
+            let threads = self.readable_threads(st.query([])?)?;
+            Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
 
@@ -996,13 +1021,13 @@ impl Store {
     pub fn archived_threads(&self, limit: usize) -> Result<Vec<Thread>> {
         self.with(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {} FROM threads WHERE archived_at IS NOT NULL AND import_hidden IS NULL
+                "SELECT {}, rowid AS row FROM threads WHERE archived_at IS NOT NULL AND import_hidden IS NULL
                    AND parent_id IS NULL AND side_of IS NULL AND editor_chat = 0
                  ORDER BY archived_at DESC LIMIT ?1",
                 Self::THREAD_COLS
             ))?;
-            let rows = st.query_map([limit as i64], Self::row_to_thread)?;
-            rows.map(|t| Ok(self.levels.read(t?))).collect()
+            let threads = self.readable_threads(st.query([limit as i64])?)?;
+            Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
 
@@ -1010,11 +1035,11 @@ impl Store {
     pub fn sub_agents(&self, parent: &str) -> Result<Vec<Thread>> {
         self.with(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {} FROM threads WHERE parent_id = ?1 ORDER BY created_at",
+                "SELECT {}, rowid AS row FROM threads WHERE parent_id = ?1 ORDER BY created_at",
                 Self::THREAD_COLS
             ))?;
-            let rows = st.query_map([parent], Self::row_to_thread)?;
-            rows.map(|t| Ok(self.levels.read(t?))).collect()
+            let threads = self.readable_threads(st.query([parent])?)?;
+            Ok(threads.into_iter().map(|t| self.levels.read(t)).collect())
         })
     }
 
@@ -1207,7 +1232,20 @@ impl Store {
             params![gone, into],
         )?;
         c.execute(
+            "UPDATE OR REPLACE awaited_threads SET thread_id = ?2 WHERE thread_id = ?1",
+            params![gone, into],
+        )?;
+        c.execute(
+            "UPDATE OR REPLACE left_cut_off SET thread_id = ?2 WHERE thread_id = ?1",
+            params![gone, into],
+        )?;
+        c.execute(
             "UPDATE retired_sessions SET thread_id = ?2 WHERE thread_id = ?1",
+            params![gone, into],
+        )?;
+        // What came with it from another computer (that computer's rules) holds for it still.
+        c.execute(
+            "INSERT OR IGNORE INTO machine_starts (thread_id, data) SELECT ?2, data FROM machine_starts WHERE thread_id = ?1",
             params![gone, into],
         )?;
         for table in [
@@ -1226,7 +1264,7 @@ impl Store {
             c.execute(&format!("DELETE FROM {table} WHERE thread_id = ?1"), [gone])?;
         }
         c.execute("DELETE FROM threads WHERE id = ?1", [gone])?;
-        Ok(())
+        deleted::note(c, gone)
     }
 
     pub fn update_thread(&self, id: &str, f: impl FnOnce(&mut Thread)) -> Result<Option<Thread>> {
@@ -1253,9 +1291,16 @@ impl Store {
                 params![enum_str(&RunState::Working), enum_str(&RunState::NeedsYou)],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
-            rows.collect()
+            whole(rows, "a thread")
         })?;
+        let mut closed = Vec::with_capacity(open.len());
         for (id, waiting, sub_agent) in &open {
+            // One that can't be read stays as it is: its turn can't be marked over, and would be
+            // closed again at every launch.
+            if let Err(e) = self.thread(id) {
+                tracing::warn!("the turn {id} was in stays open: {}", unread::kind(&e));
+                continue;
+            }
             let rows = self.items_with_ids(id)?;
             // What a card was asking: the call still marked running as it went up.
             let asked = rows.iter().rev().find_map(|(_, i)| match i {
@@ -1300,8 +1345,9 @@ impl Store {
             if !sub_agent {
                 self.note_interrupted(id, *waiting, asked.as_deref(), now_ms())?;
             }
+            closed.push(id.clone());
         }
-        Ok(open.into_iter().map(|(id, ..)| id).collect())
+        Ok(closed)
     }
 
     /// Agent session ids of Trek's own threads, archived ones included, of imported threads that
@@ -1314,7 +1360,7 @@ impl Store {
                 "SELECT native_id FROM threads WHERE native_id IS NOT NULL AND (source = 'trek' OR (source IN ('claude-code', 'codex', 'opencode') AND agent <> source)) UNION SELECT native_id FROM retired_sessions",
             )?;
             let rows = st.query_map([], |r| r.get::<_, String>(0))?;
-            rows.collect()
+            whole(rows, "an agent session's id")
         })
     }
 
@@ -1349,7 +1395,8 @@ impl Store {
     }
 
     /// Every report a parent hasn't heard yet, oldest first: `(parent, child, report)`, the
-    /// report `None` for a sub-agent that hadn't finished (when Trek quit, it was cut off).
+    /// report `None` for a sub-agent that hadn't finished (when Trek quit, it was cut off). One
+    /// that came and can't be read isn't to pass for that: it says so, without its title and model.
     pub fn held_reports(
         &self,
     ) -> Result<Vec<(String, String, Option<crate::orchestrate::Report>)>> {
@@ -1358,17 +1405,22 @@ impl Store {
                 "SELECT parent_id, child_id, report FROM wakes ORDER BY created_at, rowid",
             )?;
             let rows = st.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                ))
+                let report = match r.get_ref(2)? {
+                    rusqlite::types::ValueRef::Null => None,
+                    _ => Some(unread::json(r, 2)),
+                };
+                let (parent, child): (_, String) = (r.get(0)?, r.get(1)?);
+                let unread = |_| crate::orchestrate::Report {
+                    id: child.clone(),
+                    title: String::new(),
+                    model: String::new(),
+                    outcome: crate::orchestrate::Outcome::Failed(REPORT_UNREAD.into()),
+                    thread: None,
+                };
+                let report = report.map(|report| report.unwrap_or_else(unread));
+                Ok((parent, child, report))
             })?;
-            Ok(rows
-                .collect::<rusqlite::Result<Vec<_>>>()?
-                .into_iter()
-                .map(|(p, c, r)| (p, c, r.and_then(|j| serde_json::from_str(&j).ok())))
-                .collect())
+            whole(rows, "a sub-agent's report")
         })
     }
 
@@ -1423,8 +1475,12 @@ impl Store {
                 params![imp.source.key(), imp.native_id],
                 Self::row_to_thread,
             )
-            .optional()?;
-        let Some(mut t) = existing else {
+            .optional();
+        // The session's own row can't be read: it stays, and the other sessions come in.
+        if existing.as_ref().is_err_and(unread::is_of_a_value) {
+            return Ok(out);
+        }
+        let Some(mut t) = existing? else {
             if imp.skip.is_none() {
                 Self::save_thread_in(c, &levels.write(&Self::new_imported(c, imp, level)?))?;
                 out.added = true;
@@ -1575,7 +1631,7 @@ impl Store {
             let rows = st.query_map(params![source.key(), crate::import::REMOVED], |r| {
                 r.get::<_, String>(0)
             })?;
-            rows.collect()
+            whole(rows, "an agent session's id")
         })
     }
 
@@ -1626,8 +1682,8 @@ impl Store {
                  WHERE source = ?1 AND native_id IS NOT NULL AND archived_at IS NULL AND pinned_at IS NULL
                    AND NOT EXISTS (SELECT 1 FROM items WHERE items.thread_id = threads.id)",
             )?;
-            st.query_map([source.key()], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?
+            let rows = st.query_map([source.key()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            whole(rows, "an imported thread")?
         };
         let now = now_ms();
         let mut hidden = 0;
@@ -1660,55 +1716,27 @@ impl Store {
         let tx = conn.transaction()?;
         // The thread, its side chats and its sub-agents, theirs too, all the way down.
         let ids = family_ids(&tx, id)?;
-        for gone in &ids {
-            tx.execute(
-                "INSERT OR REPLACE INTO retired_sessions (native_id, thread_id)
-                 SELECT native_id, id FROM threads WHERE id = ?1 AND source = 'trek' AND native_id IS NOT NULL",
-                [gone],
-            )?;
-            tx.execute("DELETE FROM items WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM checkpoints WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM tool_lines WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM told_notes WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM reviews WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM review_notes WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM pr_checks WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM token_usage WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM turn_stops WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM waits WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM sub_logs WHERE thread_id = ?1", [gone])?;
-            tx.execute("DELETE FROM sub_log_items WHERE thread_id = ?1", [gone])?;
-            tx.execute(
-                "DELETE FROM wakes WHERE child_id = ?1 OR parent_id = ?1",
-                [gone],
-            )?;
-            tx.execute("DELETE FROM threads WHERE id = ?1", [gone])?;
-        }
+        deleted::threads(&tx, &ids)?;
         tx.commit()?;
-        self.forget_levels(&ids);
-        if let Some(logs) = &self.logs {
-            let mut logs = lock(logs);
-            for gone in &ids {
-                logs.forget(gone);
-            }
-        }
+        self.forget_threads(&ids);
         Ok(())
     }
 
     /// Side chats left without their thread: ones started from a draft (`side_of = "draft"`) in
-    /// an earlier run, which nothing can reopen, and any whose thread is gone; and sub-agents
-    /// whose parent is gone (nothing shows them any more). Removed like
+    /// an earlier run, which nothing can reopen, and any whose thread was deleted; and sub-agents
+    /// whose parent was (nothing shows them any more). Removed like
     /// `delete_thread` removes them; returns them, for their file checkpoints. For launch, before
-    /// any side chat opens.
+    /// any side chat opens. Not one whose thread only can't be found, as when its row is damaged,
+    /// nor one with something in it that can't be read.
     pub fn drop_orphan_side_chats(&self) -> Result<Vec<(Thread, Vec<Checkpoint>)>> {
         let orphans: Vec<Thread> = self.with(|c| {
             let mut st = c.prepare(&format!(
-                "SELECT {} FROM threads WHERE (side_of IS NOT NULL AND side_of NOT IN (SELECT id FROM threads))
-                   OR (parent_id IS NOT NULL AND parent_id NOT IN (SELECT id FROM threads))",
+                "SELECT {}, rowid AS row FROM threads WHERE side_of = 'draft'
+                   OR (side_of IN {DELETED} AND NOT EXISTS (SELECT 1 FROM threads o WHERE o.id = threads.side_of))
+                   OR (parent_id IN {DELETED} AND NOT EXISTS (SELECT 1 FROM threads o WHERE o.id = threads.parent_id))",
                 Self::THREAD_COLS
             ))?;
-            let rows = st.query_map([], Self::row_to_thread)?;
-            rows.collect()
+            self.readable_threads(st.query([])?)
         })?;
         let mut out = Vec::with_capacity(orphans.len());
         let mut seen = HashSet::new();
@@ -1717,10 +1745,12 @@ impl Store {
             // too, or their refs in the user's repos would outlive every row that names them.
             let root = t.id.clone();
             let family = self.with(|c| family_ids(c, &root))?;
+            let others: Result<Vec<_>> = (family.iter().filter(|id| **id != root))
+                .map(|id| self.thread(id))
+                .collect();
+            let Ok(others) = others else { continue };
             let mut members = vec![t];
-            for id in family.into_iter().filter(|id| *id != root) {
-                members.extend(self.thread(&id)?);
-            }
+            members.extend(others.into_iter().flatten());
             let mut batch = Vec::with_capacity(members.len());
             for m in members {
                 if seen.insert(m.id.clone()) {
@@ -1783,15 +1813,12 @@ impl Store {
     /// The transcript with each item's stable id, in order.
     pub fn items_with_ids(&self, thread_id: &str) -> Result<Vec<(String, Item)>> {
         self.with(|c| {
-            let mut st =
-                c.prepare_cached("SELECT id, data FROM items WHERE thread_id = ?1 ORDER BY seq")?;
-            let rows = st.query_map([thread_id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })?;
-            Ok(rows
-                .filter_map(|r| r.ok())
-                .filter_map(|(id, data)| Some((id, serde_json::from_str(&data).ok()?)))
-                .collect())
+            let mut st = c.prepare_cached(
+                "SELECT id, data, pk AS row FROM items WHERE thread_id = ?1 ORDER BY seq",
+            )?;
+            self.readable(st.query([thread_id])?, "items", Lost::Message, |r| {
+                Ok((r.get(0)?, unread::json(r, 1)?))
+            })
         })
     }
 
@@ -1942,10 +1969,8 @@ impl Store {
     pub fn reviews(&self) -> Result<Vec<(String, String)>> {
         self.with(|c| {
             let mut st = c.prepare("SELECT thread_id, data FROM reviews")?;
-            let rows = st
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok(rows)
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            whole(rows, "a review")
         })
     }
 
@@ -1964,15 +1989,43 @@ impl Store {
     }
 
     /// Every thread's review notes (line comments not sent yet, files marked viewed) as the app
-    /// saved them: (its key, a thread or a folder; its data).
+    /// saved them: (its key, a thread or a folder; its data). What can't be read is there too,
+    /// empty; what was put aside (`put_notes_aside`) isn't.
     pub fn review_notes(&self) -> Result<Vec<(String, String)>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT thread_id, data FROM review_notes")?;
-            let rows = st
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok(rows)
+            let mut st = c.prepare("SELECT thread_id, data, rowid AS row FROM review_notes")?;
+            let mut all = self.readable(st.query([])?, "review_notes", Lost::Comments, |r| {
+                Ok((r.get::<_, String>(0)?, unread::or_empty(r, 1)?))
+            })?;
+            all.retain(|(key, _)| own_key(key) == key);
+            Ok(all)
         })
+    }
+
+    /// `key`'s review notes aren't what the app saves, so they aren't shown.
+    pub fn notes_left_out(&self, key: &str) -> Result<()> {
+        let row = self.with(|c| {
+            c.query_row(
+                "SELECT rowid FROM review_notes WHERE thread_id = ?1",
+                [key],
+                |r| r.get(0),
+            )
+        })?;
+        let why = "they aren't what Trek saves";
+        self.left_out(Lost::Comments, "review_notes", row, why);
+        Ok(())
+    }
+
+    /// Keep `key`'s review notes, which can't be read, under a key of their own: new ones are about
+    /// to be saved under theirs.
+    pub fn put_notes_aside(&self, key: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE review_notes SET thread_id = ?2 WHERE thread_id = ?1",
+                [key, &spare_key(key)],
+            )
+        })?;
+        Ok(())
     }
 
     /// Keep `key`'s review notes (`data`, the app's own), or forget them with `None`.
@@ -1984,6 +2037,48 @@ impl Store {
                     params![key, d],
                 )?,
                 None => c.execute("DELETE FROM review_notes WHERE thread_id = ?1", [key])?,
+            };
+            Ok(())
+        })
+    }
+
+    /// Threads another computer's agent started here, with what came with each (the app's own
+    /// data: how deep in that agent's chain of started threads, and that computer's rules). Kept
+    /// when the thread is deleted: threads it started or handed off to still hold to them. What
+    /// can't be read is there too, empty: the thread isn't to pass for one started here.
+    pub fn machine_starts(&self) -> Result<Vec<(String, String)>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT thread_id, data FROM machine_starts")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, unread::or_empty(r, 1)?)))?;
+            whole(rows, "what came with a thread")
+        })
+    }
+
+    /// What came with thread `thread_id` from another computer's agent, if anything did.
+    pub fn machine_start(&self, thread_id: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            Ok(c.query_row(
+                "SELECT data FROM machine_starts WHERE thread_id = ?1",
+                [thread_id],
+                |r| unread::or_empty(r, 0),
+            )
+            .optional()?)
+        })
+    }
+
+    /// Keep what came with thread `thread_id` from another computer's agent (`data`, the app's
+    /// own), or forget it with `None`.
+    pub fn set_machine_start(&self, thread_id: &str, data: Option<&str>) -> Result<()> {
+        self.with(|c| {
+            match data {
+                Some(d) => c.execute(
+                    "INSERT OR REPLACE INTO machine_starts (thread_id, data) VALUES (?1, ?2)",
+                    params![thread_id, d],
+                )?,
+                None => c.execute(
+                    "DELETE FROM machine_starts WHERE thread_id = ?1",
+                    [thread_id],
+                )?,
             };
             Ok(())
         })
@@ -2061,7 +2156,7 @@ impl Store {
             let rows = st.query_map([thread_id], |r| {
                 Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?)))
             })?;
-            rows.collect()
+            whole(rows, "a tool's lines")
         })
     }
 
@@ -2082,20 +2177,20 @@ impl Store {
         self.with(|c| {
             let mut st = c.prepare_cached("SELECT item_id, repo, sha, created_at FROM checkpoints WHERE thread_id = ?1 ORDER BY created_at, item_id")?;
             let rows = st.query_map([thread_id], Checkpoint::from_row)?;
-            rows.collect()
+            whole(rows, "a checkpoint")
         })
     }
 
     /// Checkpoints of threads archived or settled before `before` (pinned ones aside), and of
-    /// threads that are gone, by thread.
+    /// threads that were deleted, by thread.
     pub fn stale_checkpoints(&self, before: i64) -> Result<Vec<(String, Vec<Checkpoint>)>> {
         let threads: Vec<String> = self.with(|c| {
-            let mut st = c.prepare(
+            let mut st = c.prepare(&format!(
                 "SELECT DISTINCT k.thread_id FROM checkpoints k LEFT JOIN threads t ON t.id = k.thread_id
-                 WHERE t.id IS NULL OR t.archived_at < ?1 OR (t.settled_at < ?1 AND t.pinned_at IS NULL AND t.archived_at IS NULL)",
-            )?;
+                 WHERE (t.id IS NULL AND k.thread_id IN {DELETED}) OR t.archived_at < ?1 OR (t.settled_at < ?1 AND t.pinned_at IS NULL AND t.archived_at IS NULL)"
+            ))?;
             let rows = st.query_map([before], |r| r.get(0))?;
-            rows.collect()
+            whole(rows, "a checkpoint")
         })?;
         threads
             .into_iter()
@@ -2441,12 +2536,18 @@ mod tests {
             "only the family goes"
         );
 
-        // A sub-agent whose parent left some other way is dropped at launch.
+        // A sub-agent saved after its parent was deleted is dropped at launch. One whose parent
+        // only can't be found stays.
         let mut stray = s
             .create_thread(None, AgentId::Codex, None, Effort::Low, HandHolding::Auto)
             .unwrap();
-        stray.parent_id = Some("gone".into());
+        stray.parent_id = Some(parent.id.clone());
         s.save_thread(&stray).unwrap();
+        let mut lost = s
+            .create_thread(None, AgentId::Codex, None, Effort::Low, HandHolding::Auto)
+            .unwrap();
+        lost.parent_id = Some("nowhere".into());
+        s.save_thread(&lost).unwrap();
         let dropped: Vec<String> = s
             .drop_orphan_side_chats()
             .unwrap()
@@ -2454,6 +2555,7 @@ mod tests {
             .map(|(t, _)| t.id)
             .collect();
         assert_eq!(dropped, [stray.id]);
+        assert!(s.thread(&lost.id).unwrap().is_some());
     }
 
     #[test]

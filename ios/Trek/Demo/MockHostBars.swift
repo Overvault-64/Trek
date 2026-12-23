@@ -21,7 +21,7 @@ extension MockHost {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let m: Int64 = 60_000
         update("t-tailscale", push: false) { t in
-            t.checks = FailingChecks(url: "https://github.com/dokyit/trek/pull/212", number: 212, failing: ["test (ios)", "lint"], bar: true)
+            t.checks = FailingChecks(url: "https://github.com/acme/trek/pull/212", number: 212, failing: ["test (ios)", "lint"], bar: true)
             t.needs = Needs(kind: .failed, text: "CI failed: test (ios) and 1 more")
         }
         update("t-limit", push: false) { t in t.pause?.otherAccount = OtherAccount(account: "acct-work", label: "Work") }

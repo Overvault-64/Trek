@@ -17,10 +17,11 @@ impl Workspace {
         if self.seal_pending() || self.second_here() {
             return;
         }
-        if let Err(e) = group::save(&self.groups_for_the_file()) {
-            tracing::warn!("couldn't save bot groups: {e}");
+        // What's in the file is what the seal is of.
+        match group::save(&self.groups_for_the_file()) {
+            Ok(()) => self.seal_the_groups(),
+            Err(e) => tracing::warn!("couldn't save bot groups: {e}"),
         }
-        self.seal_the_groups();
     }
 
     pub fn group(&self, id: &str) -> Option<&Group> {

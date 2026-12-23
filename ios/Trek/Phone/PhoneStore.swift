@@ -22,10 +22,20 @@ nonisolated struct PhoneThread: Codable, Sendable {
     /// Which round of a turn (one answer from the provider) each item came from, by item id: the
     /// answer's words, thinking and calls go back together, its `raw` under the round's id.
     var rounds: [String: String] = [:]
+    /// The notices that say an answer was stopped by the provider's safety check, by item id: the
+    /// model is told so in their place.
+    var declined: [String] = []
+    /// Items the model no longer gets: a stopped turn that had the next one stopped too.
+    var leftOut: [String] = []
+    /// Messages waiting for the turn to end, in order (queued, or steering one that's stopping).
+    var waiting: [WaitingMessage] = []
+    /// Messages that waited and won't go by themselves (the turn was stopped, or Trek closed): kept
+    /// until the thread's composer has them (`PhoneHost.takeUnsent`).
+    var unsent: [WaitingMessage] = []
 
     init(summary: ThreadSummary) { self.summary = summary }
 
-    private enum CodingKeys: String, CodingKey { case summary, items, seq, counter, raw, pictures, rewritten, calls, rounds }
+    private enum CodingKeys: String, CodingKey { case summary, items, seq, counter, raw, pictures, rewritten, calls, rounds, declined, leftOut, waiting, unsent }
 
     /// A thread saved before tools (no `calls`, `rounds`) still reads.
     init(from decoder: Decoder) throws {
@@ -39,7 +49,23 @@ nonisolated struct PhoneThread: Codable, Sendable {
         rewritten = try c.decodeIfPresent(Int64.self, forKey: .rewritten)
         calls = try c.decodeIfPresent([String: PhoneToolCall].self, forKey: .calls) ?? [:]
         rounds = try c.decodeIfPresent([String: String].self, forKey: .rounds) ?? [:]
+        declined = try c.decodeIfPresent([String].self, forKey: .declined) ?? []
+        leftOut = try c.decodeIfPresent([String].self, forKey: .leftOut) ?? []
+        waiting = try c.decodeIfPresent([WaitingMessage].self, forKey: .waiting) ?? []
+        unsent = try c.decodeIfPresent([WaitingMessage].self, forKey: .unsent) ?? []
     }
+}
+
+/// A message written while its thread answered.
+nonisolated struct WaitingMessage: Codable, Sendable {
+    var text: String
+    /// File names in the thread's folder.
+    var pictures: [String]
+    /// Who the thread sent to when it was written: the one the user agreed to send it to.
+    var recipient: String
+
+    /// Its own words: none for pictures alone, whose text is only what goes with them.
+    var words: String { !pictures.isEmpty && text == PickedPhoto.caption(pictures.count) ? "" : text }
 }
 
 /// The phone's threads on disk: a folder each under Application Support/PhoneThreads, holding
@@ -89,6 +115,10 @@ nonisolated struct PhoneStore: Sendable {
         } catch {
             return nil
         }
+    }
+
+    func deletePicture(_ name: String, in tid: String) {
+        try? FileManager.default.removeItem(at: folder(tid).appendingPathComponent(name))
     }
 
     func picture(_ name: String, in tid: String) -> Data? {

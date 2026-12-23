@@ -134,7 +134,7 @@ struct SettingsHeader: View {
                 } label: {
                     Text("Pair with a Mac").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.content)
                 .controlSize(.large)
             }
         }

@@ -617,7 +617,9 @@ fn unexpected(msg: &ServerMessage) -> ClientError {
 fn bare_route(route: &str) -> String {
     let mut r = route.trim();
     for scheme in ["wss://", "ws://", "https://", "http://"] {
-        if r.len() >= scheme.len() && r[..scheme.len()].eq_ignore_ascii_case(scheme) {
+        if r.get(..scheme.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+        {
             r = &r[scheme.len()..];
         }
     }
@@ -1473,6 +1475,25 @@ mod tests {
         );
         assert_eq!(bare_route("HTTP://10.0.0.2:7420"), "10.0.0.2:7420");
         assert_eq!(bare_route("[fd00::1]:7420"), "[fd00::1]:7420");
+        for odd in [
+            "ü",
+            "ß",
+            "İ",
+            "u\u{308}",
+            "xn--bcher-kva",
+            "ש",
+            "م",
+            "本",
+            "🏠",
+            "👩‍💻",
+        ] {
+            for before in 0..12 {
+                let name = format!("{}{odd}{odd}.local:7420", "a".repeat(before));
+                for scheme in ["", "http://", "wss://", "HTTPS://"] {
+                    assert_eq!(bare_route(&format!("{scheme}{name}/")), name);
+                }
+            }
+        }
     }
 
     #[test]

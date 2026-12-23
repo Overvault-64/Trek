@@ -9,6 +9,10 @@ struct CommandPicker: View {
     var query: String
     var pick: (CommandInfo) -> Void
 
+    /// About four rows and a half, and the last of it a fade.
+    private static let tallest: CGFloat = 236
+    private static let fade: CGFloat = 28
+
     /// The text after the slash, while the message is still a command being named; nil otherwise.
     static func query(_ text: String) -> String? {
         guard text.hasPrefix("/"), !text.contains("\n") else { return nil }
@@ -29,6 +33,8 @@ struct CommandPicker: View {
 
     var body: some View {
         let list = Self.matches(commands, query)
+        let tall = CGFloat(list.count) * 54 + 12
+        let more = tall > Self.tallest
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(list) { c in
@@ -37,10 +43,18 @@ struct CommandPicker: View {
                 }
             }
             .padding(6)
+            .padding(.bottom, more ? Self.fade - 6 : 0)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: min(CGFloat(list.count) * 54 + 12, 236))
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .frame(maxHeight: min(tall, Self.tallest))
+        // More below: it fades out before the panel's edge, which cut a row in half.
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .black.opacity(more ? 0 : 1)], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
+            }
+        }
+        .glassPanel()
         .opacity(list.isEmpty ? 0 : 1)
         .accessibilityLabel("Commands")
     }
@@ -79,7 +93,7 @@ struct CommandPicker: View {
         switch c.kind {
         case .skill: TrekSymbol.skills
         case .agent: TrekSymbol.agents
-        case .command: c.trek == true ? "mountain.2" : "slash.circle"
+        case .command: TrekSymbol.command
         }
     }
 }

@@ -2,6 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://trekdesktop.com/</loc><lastmod>2026-12-16</lastmod></url>
   <url><loc>https://trekdesktop.com/worktrees/</loc><lastmod>2026-12-05</lastmod></url>
+  <url><loc>https://trekdesktop.com/docs/</loc><lastmod>2026-12-21</lastmod></url>
   <url><loc>https://trekdesktop.com/features/</loc><lastmod>2026-12-12</lastmod></url>
   <url><loc>https://trekdesktop.com/features/inbox/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://trekdesktop.com/features/worktrees/</loc><lastmod>2026-12-05</lastmod></url>
@@ -31,7 +32,7 @@
   <url><loc>https://trekdesktop.com/guides/claude-code-desktop-app-linux/</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://trekdesktop.com/blog/</loc><lastmod>2026-12-16</lastmod></url>
   <url><loc>https://trekdesktop.com/blog/claude-code-phone-notifications/</loc><lastmod>2026-12-16</lastmod></url>
-  <url><loc>https://trekdesktop.com/privacy/</loc><lastmod>2026-12-19</lastmod></url>
+  <url><loc>https://trekdesktop.com/privacy/</loc><lastmod>2026-12-22</lastmod></url>
   <url><loc>https://trekdesktop.com/terms/</loc><lastmod>2026-12-12</lastmod></url>
   <url><loc>https://trekdesktop.com/support/</loc><lastmod>2026-12-15</lastmod></url>
 </urlset>

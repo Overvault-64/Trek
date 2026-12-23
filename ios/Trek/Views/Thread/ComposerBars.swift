@@ -41,8 +41,7 @@ struct ChecksBar: View {
             }
         }
         .padding(12)
-        .background(Trek.surface, in: RoundedRectangle(cornerRadius: Trek.corner(16), style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Trek.corner(16), style: .continuous).strokeBorder(Trek.failed.opacity(0.35), lineWidth: 0.75))
+        .glassPanel(rim: Trek.failed.opacity(0.4))
         .accessibilityElement(children: .contain)
     }
 
@@ -107,8 +106,7 @@ struct SwitchBar: View {
             }
         }
         .padding(12)
-        .background(Trek.surface, in: RoundedRectangle(cornerRadius: Trek.corner(16), style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Trek.corner(16), style: .continuous).strokeBorder(Trek.foreground.opacity(0.12), lineWidth: 0.75))
+        .glassPanel()
         .accessibilityElement(children: .contain)
         .onAppear { if Launch.sheet == "switch-preview" { previewing = true } }
         .sheet(isPresented: $previewing) { SwitchPreviewSheet(threadID: thread.id, pending: pending) }
@@ -150,9 +148,7 @@ struct MuseHourBar: View {
                         .accessibilityIdentifier("muse-hour-end")
                 }
                 .padding(12)
-                .background(Trek.surface, in: RoundedRectangle(cornerRadius: Trek.corner(16), style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Trek.corner(16), style: .continuous)
-                    .strokeBorder(Trek.foreground.opacity(0.12), lineWidth: 0.75))
+                .glassPanel()
                 .accessibilityElement(children: .contain)
             }
         }
@@ -224,7 +220,7 @@ struct CompactChip: View {
                 dismiss()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    Image(symbol: TrekSymbol.compact)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Trek.muted)
                     Text("Compact").foregroundStyle(Trek.foreground)
@@ -260,9 +256,7 @@ struct CompactChip: View {
         .padding(.trailing, 6)
         .frame(minHeight: 32)
         .barText()
-        .background(CardInk.chipFill, in: Capsule())
-        .overlay(Capsule().strokeBorder(CardInk.chipBorder, lineWidth: 1))
-        .shadow(color: .black.opacity(0.05), radius: 1, y: 1)
+        .glassPill(pressed: false)
     }
 }
 

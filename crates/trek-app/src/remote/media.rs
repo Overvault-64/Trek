@@ -1,7 +1,9 @@
 //! `media` (feature `media`): the files a thread's items name, for the phone to show them as the
 //! Mac's transcript does: the images and files an answer links, the videos a message attaches,
-//! and the video and frames a `watch_video` call saw. Only those: any other path is refused,
-//! however it's written, so a phone can't read the Mac's files through a thread.
+//! the video and frames a `watch_video` call saw, a Paper card's pictures, and a picture an
+//! answer names in code (`out/shot.png`, a chip that opens it here), which goes only as the
+//! picture made smaller, never as the file. Only those: any other path is refused, however it's
+//! written, so a phone can't read the Mac's files through a thread.
 //!
 //! What's named is gathered on the main thread (text, not files); the paths are resolved, the
 //! file is matched and read off it. An image asked for with `max_px` goes whole, as a JPEG that
@@ -25,6 +27,18 @@ pub(super) enum Named {
     Mentions(String),
     /// A `watch_video` manifest: its video and frames.
     Watch(PathBuf),
+    /// A picture's path an answer has in code, as written: its chip opens the picture.
+    Code(String),
+    /// A picture on a Paper card.
+    Shot(PathBuf),
+}
+
+/// A file a thread names, and how it may go.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Allowed {
+    pub file: PathBuf,
+    /// Only as a picture made anew from it (`max_px`), not its bytes.
+    pub picture_only: bool,
 }
 
 /// What `items` (a thread's) name.
@@ -34,9 +48,15 @@ pub(super) fn named(items: &[Item]) -> Vec<Named> {
         match item {
             Item::Assistant { text } => {
                 out.extend(link_targets(text).into_iter().map(Named::Link));
+                out.extend(pictures_in_code(text).into_iter().map(Named::Code));
             }
             Item::User { text, .. } if text.contains('@') => {
                 out.push(Named::Mentions(text.clone()));
+            }
+            Item::Tool { id, detail, .. } if crate::paper_card::of_row(id).is_some() => {
+                let card = crate::paper_card::read(id, detail).unwrap_or_default();
+                let shots = card.frames.into_iter().filter_map(|f| f.shot);
+                out.extend(shots.map(|s| Named::Shot(s.into())));
             }
             Item::Tool {
                 title,
@@ -49,6 +69,41 @@ pub(super) fn named(items: &[Item]) -> Vec<Named> {
                 }
             }
             _ => {}
+        }
+    }
+    out
+}
+
+/// The pictures' paths `text` has in code (`` `out/shot.png` ``), as written.
+fn pictures_in_code(text: &str) -> Vec<String> {
+    text.lines()
+        .flat_map(code_spans)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && crate::mentions::is_image(Path::new(s)))
+        .map(str::to_string)
+        .collect()
+}
+
+/// What `line` has in code, as Markdown reads it: from a run of backticks to the next run of as
+/// many.
+fn code_spans(line: &str) -> Vec<&str> {
+    let run = |s: &str| s.len() - s.trim_start_matches('`').len();
+    let mut out = vec![];
+    let mut rest = line;
+    while let Some(at) = rest.find('`') {
+        let ticks = run(&rest[at..]);
+        let inner = &rest[at + ticks..];
+        rest = inner;
+        let mut from = 0;
+        while let Some(i) = inner[from..].find('`') {
+            let close = from + i;
+            let n = run(&inner[close..]);
+            from = close + n;
+            if n == ticks {
+                out.push(&inner[..close]);
+                rest = &inner[from..];
+                break;
+            }
         }
     }
     out
@@ -131,8 +186,8 @@ pub(super) fn remote_watch(watch: &Watch) -> tr::WatchedVideo {
 }
 
 /// `asked` (as the phone wrote it, absolute or relative to `cwd`) when it's one of the files
-/// `named` names: the file on disk.
-pub(super) fn allowed(asked: &str, cwd: Option<&Path>, named: &[Named]) -> Option<PathBuf> {
+/// `named` names: the file on disk. A link to a page of a PDF names the PDF.
+pub(super) fn allowed(asked: &str, cwd: Option<&Path>, named: &[Named]) -> Option<Allowed> {
     let canon = |p: &Path| std::fs::canonicalize(p).ok();
     let file = crate::md::link_path(asked, cwd).filter(|p| p.is_file())?;
     let want = canon(&file)?;
@@ -142,8 +197,16 @@ pub(super) fn allowed(asked: &str, cwd: Option<&Path>, named: &[Named]) -> Optio
         return None;
     }
     let is = |p: &Path| canon(p).is_some_and(|c| c == want);
-    let found = named.iter().any(|n| match n {
-        Named::Link(target) => crate::md::link_path(target, cwd).is_some_and(|p| is(&p)),
+    let linked = |target: &str| crate::md::link_path(target, cwd).is_some_and(|p| is(&p));
+    let whole = named.iter().any(|n| match n {
+        Named::Link(target) => {
+            linked(target)
+                || target
+                    .split_once("#page=")
+                    .is_some_and(|(pdf, _)| linked(pdf))
+        }
+        Named::Shot(shot) => is(shot),
+        Named::Code(_) => false,
         Named::Mentions(text) => trek_core::media::mentioned_videos(text, cwd)
             .iter()
             .any(|p| is(p)),
@@ -151,7 +214,15 @@ pub(super) fn allowed(asked: &str, cwd: Option<&Path>, named: &[Named]) -> Optio
             w.video.as_deref().is_some_and(is) || w.frames.iter().any(|f| is(&f.path))
         }),
     });
-    found.then_some(want)
+    let picture_only = !whole;
+    let named = whole
+        || named
+            .iter()
+            .any(|n| matches!(n, Named::Code(path) if linked(path)));
+    named.then_some(Allowed {
+        file: want,
+        picture_only,
+    })
 }
 
 /// Whether `file` is a picture, by its extension or its first bytes.
@@ -188,7 +259,8 @@ fn is_image(file: &Path) -> bool {
 
 /// The reply to `req` for `file` (one the thread names): a picture scaled down whole when
 /// `max_px` asks for that, else `length` bytes from `offset`. Blocks on the disk.
-pub(super) fn serve(req: tr::MediaRequest, file: &Path) -> tr::HostResult<tr::Media> {
+pub(super) fn serve(req: tr::MediaRequest, allowed: &Allowed) -> tr::HostResult<tr::Media> {
+    let file = allowed.file.as_path();
     if let Some(max) = req.max_px.filter(|_| is_image(file)) {
         let max = max.clamp(64, tr::MAX_ATTACHMENT_PX);
         // A picture the Mac can't decode (HEIC) goes as it is: the phone can.
@@ -205,6 +277,11 @@ pub(super) fn serve(req: tr::MediaRequest, file: &Path) -> tr::HostResult<tr::Me
                 cut: made.cut,
             });
         }
+    }
+    if allowed.picture_only {
+        return Err(tr::HostError::not_found(
+            "That file isn't part of this thread",
+        ));
     }
     use std::io::{Read as _, Seek as _, SeekFrom};
     let failed = |e: std::io::Error| tr::HostError::other(format!("Couldn't read that file: {e}"));
@@ -259,11 +336,11 @@ impl Workspace {
                 Ok(Ok((cwd, named))) => {
                     cx.background_executor()
                         .spawn(async move {
-                            let file =
+                            let found =
                                 allowed(&req.path, cwd.as_deref(), &named).ok_or_else(|| {
                                     tr::HostError::not_found("That file isn't part of this thread")
                                 })?;
-                            serve(req, &file)
+                            serve(req, &found)
                         })
                         .await
                 }
@@ -297,8 +374,18 @@ mod tests {
     }
 
     #[test]
+    fn pictures_in_code_are_found_as_markdown_reads_them() {
+        let text = "`out/a.png`, ``out/b.png`` and `` out/`c`.png ``, not `out/d.png``\n`e.txt`";
+        assert_eq!(
+            super::pictures_in_code(text),
+            ["out/a.png", "out/b.png", "out/`c`.png"]
+        );
+    }
+
+    #[test]
     fn an_icloud_path_with_spaces_is_found_whole() {
-        let path = "/Users/tobias/Library/Mobile Documents/com~apple~CloudDocs/Trek bot characters/A wood (shipped).png";
+        let path =
+            "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Drawings/A wood (shipped).png";
         assert_eq!(
             link_targets(&format!("![Wooden toys]({path}) and ![x](/a/b%20c.png)")),
             [path, "/a/b%20c.png"]
@@ -336,6 +423,46 @@ mod tests {
         assert!(allowed("../secret", cwd, &named).is_none());
         assert!(allowed("out", cwd, &named).is_none(), "not a folder");
         assert!(allowed("out/missing.png", cwd, &named).is_none());
+
+        // A page of a linked PDF is the PDF; a picture named in code goes only as a picture; a
+        // Paper card's pictures go as they are. Other code (a key's file) names nothing.
+        std::fs::write(dir.join("project/paper.pdf"), b"%PDF").unwrap();
+        std::fs::write(dir.join("project/key.pem"), b"key").unwrap();
+        let text = "See [page 3](paper.pdf#page=3), `out/shot.png` and `key.pem`.";
+        let named = super::named(&[
+            Item::Assistant { text: text.into() },
+            Item::Tool {
+                id: format!("{}1", crate::paper_card::ROW),
+                title: "Paper".into(),
+                detail: serde_json::json!({
+                    "file": "F",
+                    "frames": [{ "id": "a", "shot": dir.join("secret") }],
+                })
+                .to_string(),
+                output: String::new(),
+                status: ToolStatus::Done,
+            },
+        ]);
+        let whole = |p: &str| allowed(p, cwd, &named).map(|a| !a.picture_only);
+        assert_eq!(whole("paper.pdf"), Some(true));
+        assert_eq!(whole("out/shot.png"), Some(false));
+        assert_eq!(whole("../secret"), Some(true), "the card's picture");
+        assert_eq!(whole("key.pem"), None);
+        let code = allowed("out/shot.png", cwd, &named).unwrap();
+        for max_px in [None, Some(480)] {
+            let req = tr::MediaRequest {
+                thread_id: "t".into(),
+                path: "out/shot.png".into(),
+                max_px,
+                long: None,
+                offset: 0,
+                length: None,
+            };
+            assert!(
+                serve(req, &code).is_err(),
+                "what isn't really a picture never goes: {max_px:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,6 +1,6 @@
 //! Secret references: an agent names where a secret lives (`op://Dev/Stripe/test-key`,
 //! `keychain://GITHUB_TOKEN`) and Trek fetches it when it's used, after the user's yes on the
-//! thread's card (docs/connections-secrets-payments.md, Phase 1).
+//! thread's card (docs/SECRETS.md).
 //!
 //! The value never goes back to the agent. Trek runs the command itself with the value in that
 //! process's environment (`run`), or writes it to a private file that goes when the turn ends

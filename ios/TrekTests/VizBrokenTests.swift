@@ -81,6 +81,49 @@ nonisolated struct VizBrokenTests {
         #expect(count > 40_000)
     }
 
+    /// Values down to the smallest there is, alone and beside large ones.
+    static let sizes: [[Double]] = [
+        [1e-300, 2e-300], [5e-324], [1e-323, 2e-323], [0, 0], [1e-300, 1e15], [1e300, 1e-300], [-5e-324, -2e-323],
+        [-1e-300, 1e-300], [-2e-323, 1e-323], [-1e15, -1e-300], [100, 100.00000000000003],
+    ]
+
+    /// A block of each type that draws numbers, for each of `sizes`.
+    static func sized() -> [(String, String)] {
+        sizes.flatMap { values -> [(String, String)] in
+            let list = "[" + values.map { "\($0)" }.joined(separator: ",") + "]"
+            let named = { (key: String) in "[" + values.enumerated().map { "{\"label\":\"p\($0.offset)\",\"\(key)\":\($0.element)}" }.joined(separator: ",") + "]" }
+            let names = "[" + values.indices.map { "\"x\($0)\"" }.joined(separator: ",") + "]"
+            let events = "[" + values.map { "{\"label\":\"e\",\"start\":\(min($0, 0)),\"end\":\(max($0, 0))}" }.joined(separator: ",") + "]"
+            let bodies = [
+                "bar": "\"bars\":\(named("value"))",
+                "line": "\"x_labels\":\(names),\"series\":[{\"label\":\"s\",\"values\":\(list)}]",
+                "donut": "\"parts\":\(named("value"))",
+                "treemap": "\"items\":\(named("weight"))",
+                "heatmap": "\"x_labels\":\(names),\"y_labels\":[\"y\"],\"values\":[\(list)]",
+                "stats": "\"tiles\":[{\"label\":\"t\",\"value\":\"1\",\"trend\":\(list)}]",
+                "timeline": "\"events\":\(events)",
+            ]
+            return bodies.sorted { $0.key < $1.key }.map { type, body in
+                ("\(type) of \(values)", "{\"version\":1,\"title\":\"T\",\"summary\":\"S\",\"type\":\"\(type)\",\(body)}")
+            }
+        }
+    }
+
+    @Test func anAxisHasWholeStepsWhateverTheNumbers() {
+        for values in Self.sizes where values.allSatisfy({ abs($0) <= 1e15 }) {
+            for target in [1, 3, 4, 6] {
+                let (lo, hi) = (values.min()!, values.max()!)
+                let scale = VizScale.nice(lo, hi, target: target)
+                #expect(scale.step > 0 && scale.hi > scale.lo, "\(values): \(scale)")
+                #expect((2...12).contains(scale.ticks.count) && scale.ticks.allSatisfy(\.isFinite), "\(values): \(scale.ticks)")
+                #expect(values.allSatisfy { (-1e-9...1 + 1e-9).contains(scale.frac($0)) }, "\(values): \(values.map(scale.frac))")
+            }
+        }
+        // Small ones still stand apart.
+        let small = VizScale.nice(0, 2e-200, target: 3)
+        #expect(small.frac(2e-200) > 0.6 && abs(small.frac(1e-200) * 2 - small.frac(2e-200)) < 1e-9)
+    }
+
     @Test func blocksMadeToHurtAreReadSoonToo() {
         let deep = String(repeating: "[", count: 100_000)
         let wide = "[" + String(repeating: "{\"label\":\"a\",\"value\":1},", count: 40_000) + "]"
@@ -148,6 +191,15 @@ struct VizDrawingTests {
             if seen.insert("\(drawn.viz.json.pretty())\(drawn.notes)").inserted { all.append(("slip \(count)", drawn)) }
         }
         return (all, shared)
+    }
+
+    @Test func numbersOfEverySizeDraw() async throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        window.isHidden = false
+        for (name, block) in VizBrokenTests.sized() {
+            let size = await Self.settle(Self.card(VizRead.read(block), width: 343), in: window, width: 343)
+            #expect(size.height > 60 && size.height < 5000 && size.width <= 343.5, "\(name): \(size)")
+        }
     }
 
     /// The shared cases and a spread of the slips (`TEST_RUNNER_TREK_VIZ_EVERY=101` for more), at a

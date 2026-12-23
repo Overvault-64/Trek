@@ -124,7 +124,7 @@ extension DemoMac {
         default:
             var lines = [
                 "[Running 'cargo test -p trek-core']",
-                "   Compiling trek-core v0.4.0 (/Users/tobias/Developer/Trek/crates/trek-core)",
+                "   Compiling trek-core v0.4.0 (/Users/sam/Developer/trek/crates/trek-core)",
                 "    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.42s",
                 "     Running unittests src/lib.rs (target/debug/deps/trek_core-3f9a1c2d)",
                 "",

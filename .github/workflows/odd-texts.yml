@@ -1,0 +1,76 @@
+name: Odd texts
+
+# A long run of crates/trek-app/tests/odd_texts.rs: random answers, tools, terminal output and
+# pictures, new ones each time, none of which may stop Trek or hold its window. CI runs the same
+# tests for a few seconds with texts that never change; this one looks for what those don't have.
+# It runs once a day on main, and on each beta's tag (release.yml starts it), where the gate of the
+# stable release asks for it (docs/RELEASING.md, "The beta gate").
+#
+#   gh workflow run odd-texts.yml --ref v0.4.76-beta.1
+#   gh workflow run odd-texts.yml --ref <branch> -f seconds=1800
+#   gh workflow run odd-texts.yml --ref <branch> -f seconds=60 -f seed=<the seed it failed at>
+#
+# The log says which test failed and at which seed, not the text: a text that stops the Trek people
+# have is not for everyone to read. The seed makes the text again (the test file says how). One
+# Linux runner, all of it made up here, nothing kept.
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: 'How long to try texts for, in seconds'
+        required: false
+        type: string
+        default: '720'
+      seed:
+        description: 'The seed to begin at, to try the texts of an earlier run again (new ones without it)'
+        required: false
+        type: string
+        default: ''
+  # A branch under soak/ runs it for half an hour, before the branch it was made from is merged.
+  push:
+    branches: ['soak/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: odd-texts-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUSTFLAGS: -D warnings
+
+jobs:
+  odd-texts:
+    name: Odd texts
+    if: github.repository == 'dokyit/Trek'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: System packages
+        run: sudo sh script/linux/packages.sh --with-packaging --with-test-fonts
+      - uses: ./.github/actions/rust-setup
+        with:
+          kind: test-app
+      - name: Build
+        run: |
+          cargo test --config .github/ci-profile.toml --locked -p trek-app --test odd_texts --no-run
+          cargo test --config .github/ci-profile.toml --locked -p trek-agents --lib --no-run
+
+      # The gate reads how this step ended, by its name (script/release-flow.py): a failure here is
+      # a text that stopped Trek, or a hang; one anywhere else is the runner's. Texts tried before
+      # are no proof for a release, so with a chosen seed only a failure counts.
+      - name: Try texts${{ inputs.seed && ' again' }}
+        timeout-minutes: 45
+        env:
+          SECONDS_ASKED: ${{ inputs.seconds || (github.event_name == 'push' && '1800') || '720' }}
+          # New texts each run and each attempt; a run tries far fewer than the gap to the next.
+          SEED: ${{ inputs.seed || format('{0}{1}000000', github.run_id, github.run_attempt) }}
+        run: python3 script/odd-texts.py --seconds "$SECONDS_ASKED" --seed "$SEED"

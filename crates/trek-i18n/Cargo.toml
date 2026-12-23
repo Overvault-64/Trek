@@ -1,0 +1,23 @@
+[package]
+name = "trek-i18n"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Trek's words in the user's language: the catalog, the languages and the system's choice."
+
+[features]
+# Each test thread keeps a language of its own (`test` module), and a test's "system" is English.
+test-support = ["trek-words/test-support"]
+
+[dependencies]
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+sys-locale = "0.3"
+tracing.workspace = true
+trek-words = { path = "../trek-words" }
+
+[dev-dependencies]
+# Its own tests keep a language per thread.
+trek-i18n = { path = ".", features = ["test-support"] }
+fluent-syntax = "0.12"
+trek-words = { path = "../trek-words", features = ["test-support"] }

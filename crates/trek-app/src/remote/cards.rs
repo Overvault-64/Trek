@@ -26,6 +26,8 @@ pub(super) fn remote_card(key: &str, card: &Card) -> tr::RemoteCard {
         CheckState::Running => tr::CardCheckState::Running,
         CheckState::Pass => tr::CardCheckState::Pass,
         CheckState::Fail => tr::CardCheckState::Fail,
+        // Cancelled ones too (`cancelled`): `step` says so as well, in words any phone app shows
+        // or leaves out.
         CheckState::Skipped => tr::CardCheckState::Skipped,
     };
     let paths =
@@ -77,6 +79,7 @@ pub(super) fn remote_card(key: &str, card: &Card) -> tr::RemoteCard {
             .map(|c| tr::CardCheck {
                 name: short(&c.name),
                 state: state(c.state),
+                cancelled: c.cancelled,
             })
             .collect(),
         conflicts: paths(&card.conflicts),
@@ -109,6 +112,30 @@ pub(super) fn remote_card(key: &str, card: &Card) -> tr::RemoteCard {
     }
 }
 
+/// A card of what a turn made in Paper (`paper_card`), as another Trek draws it.
+pub(super) fn paper_shown(card: &crate::paper_card::Card) -> tr::PaperShown {
+    tr::PaperShown {
+        file_id: card.file_id.clone(),
+        file: short(&card.file),
+        page: card.page.clone(),
+        frames: card
+            .frames
+            .iter()
+            .take(tr::MAX_PAPER_FRAMES)
+            .map(|f| tr::PaperFrame {
+                id: f.id.clone(),
+                name: short(&f.name),
+                width: f.width,
+                height: f.height,
+                shot: f.shot.clone(),
+            })
+            .collect(),
+        loading: card.loading,
+        problem: card.problem.as_deref().map(short),
+        created_ms: card.created_ms,
+    }
+}
+
 /// The buttons `card` shows on the Mac right now (its footer's), which the phone may press.
 fn actions(card: &Card) -> Vec<tr::CardActionKind> {
     let mut out = vec![];
@@ -119,7 +146,7 @@ fn actions(card: &Card) -> Vec<tr::CardActionKind> {
     if pr && card.phase == Phase::Conflicted && !card.resolving {
         out.push(tr::CardActionKind::Resolve);
     }
-    if pr_card::rerun_id(card).is_some() {
+    if !pr_card::rerun_runs(card).is_empty() {
         out.push(tr::CardActionKind::Rerun);
     }
     out
@@ -175,6 +202,20 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_checks_reach_any_phone_as_skipped_with_the_words_in_the_step() {
+        let sent = remote_card("k", &pr_card::demo("cancelled"));
+        assert_eq!(sent.phase, tr::CardPhase::Open);
+        assert_eq!(sent.step, "2 checks were cancelled");
+        let states: Vec<_> = sent.checks.iter().map(|c| c.state).collect();
+        use tr::CardCheckState::{Pass, Skipped};
+        assert_eq!(states, [Pass, Skipped, Skipped]);
+        // Another Trek is told which they were.
+        let cancelled: Vec<_> = sent.checks.iter().map(|c| c.cancelled).collect();
+        assert_eq!(cancelled, [false, true, true]);
+        assert!(sent.actions.is_empty(), "neither Merge nor Re-run");
+    }
 
     #[test]
     fn a_card_goes_to_the_phone_with_the_buttons_it_shows() {

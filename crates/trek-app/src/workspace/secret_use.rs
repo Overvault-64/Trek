@@ -968,7 +968,7 @@ impl Workspace {
     /// Whether Muse's words set going what `thread` does: a turn they began or answered a
     /// question in, and any thread started or carried on from one Muse has written in (its agent's
     /// words are all that one has, and it can be sent more of them).
-    fn secret_muse_behind(&self, thread: &str) -> bool {
+    pub(crate) fn secret_muse_behind(&self, thread: &str) -> bool {
         if self.is_muse_thread(thread) && self.thread_bot(thread).is_some() {
             return true;
         }

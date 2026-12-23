@@ -100,10 +100,10 @@ nonisolated enum Access: String, LenientEnum, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
-        case .supervised: "hand.raised"
-        case .autoAcceptEdits: "pencil.line"
+        case .supervised: TrekSymbol.supervised
+        case .autoAcceptEdits: TrekSymbol.edits
         case .auto: TrekSymbol.auto
-        case .fullAccess: "exclamationmark.shield"
+        case .fullAccess: TrekSymbol.fullAccess
         }
     }
 }
@@ -305,6 +305,9 @@ nonisolated struct ThreadSummary: Codable, Identifiable, Hashable {
     /// Its last turn was cut off when Trek closed on the Mac, and that isn't dealt with yet
     /// (`resumeInterrupted`). Nil from older Macs.
     var cutShort: CutShort? = nil
+    /// Its last turn was cut off so and the offer to resume it dismissed: it still didn't finish.
+    /// Nil from older Macs, and once it has gone on.
+    var cutLeft: Bool? = nil
     /// A pull request it opened is failing, not dealt with yet (`failed_checks`).
     var checks: FailingChecks? = nil
     /// Large and idle: the Compact chip, once its prompt cache has gone (`compact_offer`).
@@ -458,6 +461,12 @@ nonisolated struct AgentOption: Codable, Identifiable, Hashable {
     /// As `AgentRef.logo`.
     var logo: String? = nil
     var icon: String? = nil
+    /// Which account it is, on this phone, where it has several of the same service
+    /// (`PhoneAccounts.swift`). A computer sends none.
+    var account: String? = nil
+    /// Nobody chose it for new threads (the account that was has ended): it's there to pick, and
+    /// nothing starts on it by itself.
+    var unchosen = false
     var id: String { key }
     var ref: AgentRef { AgentRef(key: key, name: name, logo: logo, icon: icon) }
 
@@ -474,8 +483,9 @@ nonisolated struct AgentOption: Codable, Identifiable, Hashable {
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
     }
 
-    init(key: String, name: String, defaultModel: String?, models: [ModelOption], logo: String? = nil, icon: String? = nil) {
+    init(key: String, name: String, defaultModel: String?, models: [ModelOption], logo: String? = nil, icon: String? = nil, account: String? = nil) {
         (self.key, self.name, self.defaultModel, self.models, self.logo, self.icon) = (key, name, defaultModel, models, logo, icon)
+        self.account = account
     }
 }
 
@@ -511,6 +521,12 @@ nonisolated struct ToolCall: Hashable {
     /// The row stands for a sub-agent: which, and how it opens (a Mac that serves
     /// `sub_agent_view`; nil from an older one, whose rows fold with the other calls).
     var subAgent: SubAgentLink? = nil
+    /// It was cut off (its turn was stopped, or Trek quit): `status` says failed, as an older app
+    /// reads it. False from an older Mac, whose cut-off calls read as failed.
+    var interrupted: Bool = false
+    /// How long the whole output is, in bytes, when `output` is only the end of it. Nil when it's
+    /// all here, and from an older Mac, which doesn't say (`outputNote`).
+    var outputLen: Int? = nil
 }
 
 nonisolated struct ApprovalRequest: Hashable {
@@ -636,10 +652,12 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         var detail: String? = nil
         var status: ToolStatus? = nil
         var output: String? = nil
+        var outputLen: Int? = nil
         var added: Int? = nil
         var removed: Int? = nil
         var requestId: String? = nil
         var state: String? = nil
+        var interrupted: Bool? = nil
         var questions: [Question]? = nil
         var answers: [QuestionAnswer]? = nil
         var markdown: String? = nil
@@ -679,7 +697,8 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         case "tool":
             body = .tool(ToolCall(callId: r.callId ?? r.id, tool: r.tool ?? .other, title: r.title ?? "",
                                   detail: r.detail ?? "", status: r.status ?? .done, output: r.output ?? "",
-                                  added: r.added, removed: r.removed, subAgent: r.subAgent))
+                                  added: r.added, removed: r.removed, subAgent: r.subAgent,
+                                  interrupted: r.interrupted ?? false, outputLen: r.outputLen))
         case "approval":
             body = .approval(ApprovalRequest(requestId: r.requestId ?? "", title: r.title ?? "", detail: r.detail ?? "",
                                              state: ApprovalState(rawValue: r.state ?? "") ?? .resolved,
@@ -699,7 +718,8 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
         case "handoff": body = .handoff(from: r.from ?? "", to: r.to ?? "")
         case "thread_link":
             body = .threadLink(ThreadLink(link: r.link ?? .startedBy, threadId: r.threadId ?? "", title: r.title ?? "",
-                                          agent: r.agent, state: r.state.flatMap(LinkedThreadState.init(rawValue:)),
+                                          agent: r.agent,
+                                          state: r.interrupted == true ? .interrupted : r.state.flatMap(LinkedThreadState.init(rawValue:)),
                                           open: r.open ?? true))
         case "changes":
             let files = r.files ?? []
@@ -727,6 +747,8 @@ nonisolated struct TItem: Identifiable, Hashable, Codable {
             r.kind = "tool"; r.callId = c.callId; r.tool = c.tool; r.title = c.title; r.detail = c.detail
             r.status = c.status; r.output = c.output; r.added = c.added; r.removed = c.removed
             r.subAgent = c.subAgent
+            r.interrupted = c.interrupted ? true : nil
+            r.outputLen = c.outputLen
         case .approval(let a):
             r.kind = "approval"; r.requestId = a.requestId; r.title = a.title; r.detail = a.detail; r.state = a.state.rawValue
             r.askedBy = a.askedBy
@@ -831,7 +853,7 @@ nonisolated enum ReplyTimeout {
             return nil
         case .subscribe, .transcriptBefore, .ping, .machineInfo, .usage, .basecamp, .notes, .note, .gitStatus, .gitDiff,
              .gitBranches, .commands, .settings, .backgroundOutput, .icon, .contextCard, .turnPreview, .subAgent,
-             .switchPreview, .rules, .ruleTest, .bots, .connections, .connectionCatalog, .integrationIcon:
+             .switchPreview, .rules, .ruleTest, .bots, .connections, .connectionCatalog, .integrationIcon, .toolOutput, .turnDiff:
             return read
         case .botCheck(let platform, _, _, _):
             // Asking how a check stands only reads; checking a credential asks its platform.
@@ -901,6 +923,8 @@ nonisolated enum ServerMessage {
     case media(re: String?, MediaChunk)
     case contextCard(re: String?, ContextCard)
     case turnPreview(re: String?, TurnPreview)
+    /// A call's output whole, or as much of it as goes at once (`tool_output`).
+    case toolOutput(re: String?, ToolOutput)
     /// How much of a file sent with a message the Mac has (`upload_part`).
     case uploadProgress(re: String?, UploadProgress)
     /// How an iPhone update the Mac runs is going (to every phone, asked or not).
@@ -1020,6 +1044,7 @@ nonisolated enum ServerMessage {
         case "media": return .media(re: r.re, try decoder.decode(MediaChunk.self, from: data))
         case "context_card": return .contextCard(re: r.re, try decoder.decode(ContextCard.self, from: data))
         case "turn_preview": return .turnPreview(re: r.re, try decoder.decode(TurnPreview.self, from: data))
+        case "tool_output": return .toolOutput(re: r.re, try decoder.decode(ToolOutput.self, from: data))
         case "upload_progress": return .uploadProgress(re: r.re, try decoder.decode(UploadProgress.self, from: data))
         case "side_chat": return .sideChat(re: r.re, try decoder.decode(SideChatReply.self, from: data))
         case "sub_agent": return .subAgent(re: r.re, try decoder.decode(SubAgentLog.self, from: data))
@@ -1164,6 +1189,11 @@ nonisolated enum ClientMessage {
     case contextCard(threadId: String)
     /// Which files undoing, retrying or rewinding would put back (`turn_preview`).
     case turnPreview(threadId: String, itemId: String, action: TurnAction)
+    /// The whole output of a call whose row has only its end (`tool_output`).
+    case toolOutput(threadId: String, callId: String)
+    /// What a turn did to `path`, one of the files its `changes` item (`itemId`) lists
+    /// (`turn_diff`). Answered with `git_diff`.
+    case turnDiff(threadId: String, itemId: String, path: String)
     /// `send` with consultants (`consult`).
     case sendConsult(threadId: String, text: String, mode: SendMode?, images: [ImageUpload], consult: ConsultRequest,
                      files: [String] = [])
@@ -1206,6 +1236,8 @@ nonisolated enum ClientMessage {
     /// Every listed server to add.
     case connectionCatalog
     case connectionAction(ConnectionAction)
+    /// Open `agent`'s own sign-in on the computer (`agent_sign_in`): acked once it's open there.
+    case agentSignIn(agent: String)
     /// A connection's sign-in on this device (ConnectionSignIn.swift).
     case phoneSignIn(PhoneSignInStep)
     /// A listed server's logo, a bot's picture, one of Trek's characters (`icon`).
@@ -1298,6 +1330,10 @@ nonisolated enum ClientMessage {
             o = target.json.merging(["type": "git_status"]) { $1 }
         case .gitDiff(let target, let path):
             o = target.json.merging(["type": "git_diff", "path": path]) { $1 }
+        case .turnDiff(let threadId, let itemId, let path):
+            o = ["type": "turn_diff", "thread_id": threadId, "item_id": itemId, "path": path]
+        case .toolOutput(let threadId, let callId):
+            o = ["type": "tool_output", "thread_id": threadId, "call_id": callId]
         case .gitCommit(let target, let message):
             o = target.json.merging(["type": "git_commit", "message": message]) { $1 }
         case .gitPush(let target):
@@ -1335,6 +1371,8 @@ nonisolated enum ClientMessage {
             o = transcriptParityJSON
         case .holdSwitch, .switchPreview, .rules, .ruleAction, .ruleTest, .alwaysAllow, .setViewed:
             o = barsJSON
+        case .agentSignIn(let agent):
+            o = ["type": "agent_sign_in", "agent": agent]
         case .bots, .botAction, .botCheck, .botAdd, .botHire, .connections, .connectionCatalog, .connectionAction,
              .phoneSignIn, .integrationIcon:
             o = integrationsJSON

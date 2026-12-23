@@ -6,7 +6,7 @@
 //! (`Settings::usage`, up to three). Only those have their usage read: the others' commands and
 //! models are read once, without it.
 
-use super::{Workspace, devin_agent};
+use super::{Prefs, Workspace, devin_agent};
 use gpui_kit::Context;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -463,8 +463,15 @@ impl Workspace {
             .collect()
     }
 
-    /// Read `agent`'s plan limits for the context card, even when the Usage card doesn't show
-    /// it: the agent's own report, which sends no prompt. Nothing when it can't be read.
+    /// The context card follows the composer's selection, including a pending switch.
+    pub fn read_chosen_usage(&mut self, prefs: &Prefs, cx: &mut Context<Self>) {
+        match prefs.account.as_deref() {
+            Some(id) => self.fetch_account(id, false, cx),
+            None => self.read_usage_for(prefs.agent.clone(), cx),
+        }
+    }
+
+    /// Read the normal login's limits even when the Usage card hides the agent.
     pub fn read_usage_for(&mut self, agent: AgentId, cx: &mut Context<Self>) {
         if self.usage_readable(&agent) {
             self.fetch_usage(agent, false, cx);
@@ -599,6 +606,7 @@ impl Workspace {
             self.usage_loading = true;
         }
         let folder = self.current_cwd().unwrap_or_else(trek_core::paths::home);
+        let asked = self.now();
         let rx = fetch(&agent, &folder, with_usage);
         let task = cx.spawn(async move |this, cx| {
             let res = rx
@@ -606,7 +614,7 @@ impl Workspace {
                 .await
                 .unwrap_or_else(|_| Err("the read was dropped".into()));
             let _ = this.update(cx, |this, cx| {
-                this.status_read(agent, folder, with_usage, res, cx)
+                this.status_read(agent, folder, with_usage, res, asked, cx)
             });
         });
         self.keep(task);
@@ -622,6 +630,7 @@ impl Workspace {
         folder: PathBuf,
         with_usage: bool,
         res: Result<AgentStatus, String>,
+        asked: i64,
         cx: &mut Context<Self>,
     ) {
         let key = agent.key();
@@ -662,9 +671,11 @@ impl Workspace {
                         },
                     };
                     self.agent_status.insert(key.clone(), st);
-                } else if with_usage {
+                // Not when another reading, asked for later, got here first.
+                } else if with_usage && !self.read_since(&agent, None, asked) {
                     self.keep_snapshot(&key, Snapshot::of(&st, now), cx);
                     self.agent_status.insert(key.clone(), st);
+                    self.limits_read(&agent, None, asked, cx);
                 } else if let Some(old) = self.agent_status.get_mut(&key).filter(|_| had_usage) {
                     *old = AgentStatus {
                         limits: std::mem::take(&mut old.limits),

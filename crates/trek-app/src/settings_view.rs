@@ -6,6 +6,7 @@ pub(crate) mod app_store_connect;
 mod backgrounds;
 mod coming_from;
 pub(crate) mod connections;
+mod custom_endpoints;
 mod keyboard;
 pub(crate) mod link;
 mod local_models;
@@ -83,6 +84,7 @@ use trek_core::catalog::DIRECT_PROVIDERS;
 use trek_core::detect::Availability;
 use trek_core::import::{ImportedThread, Skip};
 use trek_core::settings::Settings;
+use trek_i18n::t;
 
 /// What the iOS Simulator section says where there's no Mac: Windows, Linux.
 fn simulator_needs_a_mac() -> String {
@@ -122,10 +124,11 @@ pub fn page_icon(p: SettingsPage) -> Icon {
     Icon::new(page_mark(p))
 }
 
+/// The navigation's groups, each by its catalog key (`group_title` shows it).
 const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
-    ("Project", &[SettingsPage::Project]),
+    ("settings-group-project", &[SettingsPage::Project]),
     (
-        "App",
+        "settings-group-app",
         &[
             SettingsPage::GetSetUp,
             SettingsPage::General,
@@ -137,7 +140,7 @@ const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
         ],
     ),
     (
-        "Agents",
+        "settings-group-agents",
         &[
             SettingsPage::Agents,
             SettingsPage::Models,
@@ -148,7 +151,7 @@ const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
         ],
     ),
     (
-        "Your Data",
+        "settings-group-your-data",
         &[
             SettingsPage::Passwords,
             SettingsPage::Mobile,
@@ -156,7 +159,7 @@ const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
         ],
     ),
     (
-        "Trek",
+        "settings-group-trek",
         &[
             SettingsPage::Updates,
             SettingsPage::Privacy,
@@ -164,6 +167,11 @@ const NAV_GROUPS: &[(&str, &[SettingsPage])] = &[
         ],
     ),
 ];
+
+/// A navigation group's name, in the user's language.
+fn group_title(key: &str) -> String {
+    crate::i18n::text(key)
+}
 
 /// Every settings page there is on this computer, in the order the navigation lists them, Get
 /// Set Up included whether or not it's listed now.
@@ -198,6 +206,7 @@ pub fn place_named(name: &str) -> Option<SettingsPlace> {
     let moved: Option<SettingsPlace> = match name.as_str() {
         "api-keys" => Some(SettingsSection::ApiKeys.into()),
         "local-models" => Some(SettingsSection::LocalModels.into()),
+        "custom-endpoints" => Some(SettingsSection::CustomEndpoints.into()),
         "password-managers" => Some(SettingsSection::PasswordManagers.into()),
         "passwords-&-passkeys" => Some(SettingsPage::Passwords.into()),
         "passkeys" => Some(SettingsSection::Browser.into()),
@@ -221,36 +230,47 @@ pub fn place_named(name: &str) -> Option<SettingsPlace> {
 }
 
 pub fn page_blurb(p: SettingsPage) -> std::borrow::Cow<'static, str> {
-    let w = crate::words::words();
-    match p {
-        SettingsPage::Project | SettingsPage::About => "".into(),
-        SettingsPage::GetSetUp => "What's left of setting Trek up, in any order. None of it is needed to start a thread.".into(),
-        SettingsPage::General => "What a new thread starts with, and how the composer behaves while an agent works.".into(),
-        SettingsPage::Appearance => "Theme, text size, background art and motion.".into(),
-        SettingsPage::Notifications => "How Trek tells you an agent finished or needs a decision.".into(),
-        SettingsPage::Shortcuts => "Every keyboard shortcut in Trek, each yours to change.".into(),
-        SettingsPage::Snapshots => crate::keys::localize("Screenshots you attach from the composer’s + menu or with ⌘⇧S."),
-        SettingsPage::Plugins => "Looks, companions, sounds and screens of your own: Trek as you'd have it.".into(),
-        SettingsPage::Agents => "Trek runs each vendor's own agent with the login you already have, so your subscriptions just work. Trek never reads or stores those credentials.".into(),
-        SettingsPage::Models => format!("Models beyond the subscriptions in Agents: paid by the key, or running free on {}.", w.this_computer).into(),
-        SettingsPage::Permissions => "How much each agent may do without asking.".into(),
-        SettingsPage::Skills => "Instructions your agents can load on demand. Turn a skill off and every agent stops seeing it; turn it on to bring it back.".into(),
-        SettingsPage::Connections => "Other apps your agents can use. What's on here goes to every new thread.".into(),
+    blurb_key(p).map_or("".into(), |key| {
+        crate::keys::localize(&crate::i18n::text(key))
+            .into_owned()
+            .into()
+    })
+}
+
+/// A page's description line in English, whatever the language shown: search finds a page by
+/// either.
+pub fn page_blurb_in_english(p: SettingsPage) -> String {
+    blurb_key(p).map_or(String::new(), |key| {
+        crate::keys::localize(&crate::i18n::english_text(key)).into_owned()
+    })
+}
+
+/// The catalog key of a page's description line, if it has one. Its text goes through
+/// `keys::localize` (App Snapshots names a shortcut).
+fn blurb_key(p: SettingsPage) -> Option<&'static str> {
+    Some(match p {
+        SettingsPage::Project | SettingsPage::About => return None,
+        SettingsPage::GetSetUp => "settings-blurb-get-set-up",
+        SettingsPage::General => "settings-blurb-general",
+        SettingsPage::Appearance => "settings-blurb-appearance",
+        SettingsPage::Notifications => "settings-blurb-notifications",
+        SettingsPage::Shortcuts => "settings-blurb-shortcuts",
+        SettingsPage::Snapshots => "settings-blurb-snapshots",
+        SettingsPage::Plugins => "settings-blurb-plugins",
+        SettingsPage::Agents => "settings-blurb-agents",
+        SettingsPage::Models => "settings-blurb-models",
+        SettingsPage::Permissions => "settings-blurb-permissions",
+        SettingsPage::Skills => "settings-blurb-skills",
+        SettingsPage::Connections => "settings-blurb-connections",
         // Windows has no iOS Simulator, so its blurb doesn't promise one; Linux has neither it
         // nor computer use.
-        SettingsPage::Tools if crate::words::is_linux() => "Tools Trek gives your agents itself: the browser, video and sub-agents.".into(),
-        SettingsPage::Tools if crate::words::is_windows() => "Tools Trek gives your agents itself: computer use, the browser, video and sub-agents.".into(),
-        SettingsPage::Tools => "Tools Trek gives your agents itself: computer use, the iOS Simulator, the browser, video and sub-agents.".into(),
-        SettingsPage::Passwords => "Where your passwords and keys are kept. Agents use them only with your yes.".into(),
-        SettingsPage::Mobile => format!(
-            "Keep your threads going from your phone: see what every agent is doing, answer approvals and questions, and steer or start work. The agents keep running on {}.",
-            w.this_computer
-        )
-        .into(),
-        SettingsPage::Import => format!("Trek reads, and never changes, the threads other agents keep on {}, so you can browse and continue them here.", w.this_computer).into(),
-        SettingsPage::Updates => "Trek checks for signed updates, gets them ready in the background, and installs them when you restart or quit.".into(),
-        SettingsPage::Privacy => "What Trek shares with its developer, if you let it, and what it never does.".into(),
-    }
+        SettingsPage::Tools => "settings-blurb-tools",
+        SettingsPage::Passwords => "settings-blurb-passwords",
+        SettingsPage::Mobile => "settings-blurb-mobile",
+        SettingsPage::Import => "settings-blurb-import",
+        SettingsPage::Updates => "settings-blurb-updates",
+        SettingsPage::Privacy => "settings-blurb-privacy",
+    })
 }
 
 /// The settings navigation column, shown in place of the thread sidebar.
@@ -319,7 +339,7 @@ impl Render for SettingsNav {
                             .text_color(theme.foreground)
                     })
                     .child(Icon::new(IconName::ArrowLeft).size(px(15.)))
-                    .child("Back to threads")
+                    .child(t!("settings-back"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.workspace.update(cx, |ws, cx| ws.leave_settings(cx))
                     }))
@@ -346,10 +366,11 @@ impl Render for SettingsNav {
                                     .text_size(px(text::LABEL))
                                     .font_medium()
                                     .text_color(theme.muted_foreground.opacity(0.8))
-                                    .child(group),
+                                    .child(group_title(group)),
                             )
                             .children(pages.into_iter().map(|p| {
                                 let label: &'static str = p.label();
+                                let title = p.title();
                                 // Agents: how many CLI updates are out (while Trek keeps checking: with checks
                                 // off, what the last check found isn't fresh enough to badge).
                                 let badge = (p == SettingsPage::Agents)
@@ -357,7 +378,7 @@ impl Render for SettingsNav {
                                     .filter(|ws| ws.settings.updates.check_agents)
                                     .map(|ws| ws.agent_updates.pending())
                                     .filter(|n| *n > 0);
-                                ui::nav_row(label, page_icon(p), label, None, p == current, cx)
+                                ui::nav_row(label, page_icon(p), title, None, p == current, cx)
                                     .test_support()
                                     .when_some(badge, |el, n| {
                                         el.child(
@@ -427,6 +448,9 @@ pub struct SettingsView {
     keys_first: Option<Vec<&'static str>>,
     /// Every provider's row shows, not just the ones in use and the best known.
     all_api_keys: bool,
+    /// The form that adds a custom endpoint or changes one, while it's open, and its fields.
+    endpoint_form: Option<custom_endpoints::EndpointForm>,
+    endpoint_inputs: Option<custom_endpoints::EndpointInputs>,
     /// Anthropic organization keys need a workspace id (`wrkspc_…`) with the key.
     anthropic_workspace: Entity<InputState>,
     /// A workspace id is saved, as last read or written (never read while drawing).
@@ -528,7 +552,6 @@ pub struct SettingsView {
     /// Trek's data folder, found once (finding it makes sure it exists).
     pub(super) data_dir: std::path::PathBuf,
     installing_agents: Started,
-    signing_in_agents: Started,
     /// The account whose name is being edited (Settings › Agents & Subscriptions).
     renaming: Option<accounts::Renaming>,
     /// The pages' scroll, and the page it was last on: another page opens at its top, not where
@@ -540,9 +563,10 @@ pub struct SettingsView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Agents whose Install or Sign in was handed to a terminal, and when. Trek can't see that command
-/// end, so the button reads "Installing…" or "Signing in…" until the agent's state changes, Scan
-/// again is pressed, or `STARTED_FOR` has passed; then it can be tried again.
+/// Agents whose Install was handed to a terminal, and when: the button reads "Installing…" until
+/// its command ends, the agent's state changes, Scan again is pressed, or `STARTED_FOR` has passed;
+/// then it can be tried again. (Sign-ins are the workspace's, as a phone opens them too:
+/// `Workspace::login_opened`.)
 type Started = std::rc::Rc<std::cell::RefCell<HashMap<String, std::time::Instant>>>;
 
 /// Tools › Browser › Keep tabs between launches: what it keeps on this platform
@@ -566,12 +590,6 @@ fn is_running(
     set.borrow().get(key).is_some_and(|at| {
         at.elapsed() < STARTED_FOR && ended.get(command.trim()).is_none_or(|end| end < at)
     })
-}
-
-fn is_started(set: &Started, key: &str) -> bool {
-    set.borrow()
-        .get(key)
-        .is_some_and(|at| at.elapsed() < STARTED_FOR)
 }
 
 /// Something a page shows that takes the disk, a process or a system call to learn. It's read on a
@@ -990,6 +1008,8 @@ impl SettingsView {
             saved_keys,
             keys_first: None,
             all_api_keys: false,
+            endpoint_form: None,
+            endpoint_inputs: None,
             anthropic_workspace_saved: false,
             anthropic_workspace,
             mcp_find,
@@ -1043,7 +1063,6 @@ impl SettingsView {
             pair_in_browser: !crate::words::is_mac(),
             data_dir: trek_core::paths::data_dir(),
             installing_agents: Started::default(),
-            signing_in_agents: Started::default(),
             renaming: None,
             scroll: ScrollHandle::new(),
             scrolled_page: None,
@@ -1840,20 +1859,8 @@ impl SettingsView {
                 std::iter::once(account_line).chain(google_note),
                 cx,
             );
-            // A login that took stops being waited on once the agent is signed in.
-            if !needs_login {
-                self.signing_in_agents.borrow_mut().remove(&key);
-            }
             let is_signing = self.workspace.read(cx).authenticating_agents.contains(&key)
-                || setup.is_some_and(|s| {
-                    is_running(
-                        &self.signing_in_agents,
-                        &key,
-                        s.login,
-                        &self.workspace.read(cx).setup_ended,
-                    )
-                });
-            let signing_ref = self.signing_in_agents.clone();
+                || setup.is_some_and(|s| self.workspace.read(cx).login_open(&key, Some(s.login)));
             let k_sign = key.clone();
             let is_acp = matches!(a.agent, AgentId::Acp(_));
             let sign_in = if needs_login {
@@ -1876,7 +1883,6 @@ impl SettingsView {
                     )
                 } else if let Some(s) = setup {
                     let cmd = s.login.to_string();
-                    let signing_ref = signing_ref.clone();
                     let k_sign = k_sign.clone();
                     Some(
                         Button::new(SharedString::from(format!("login-{key}")))
@@ -1889,9 +1895,9 @@ impl SettingsView {
                                 "Sign in"
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                Self::start(&signing_ref, k_sign.clone(), cx);
                                 let cmd = cmd.clone();
-                                this.workspace.update(cx, |_, cx| {
+                                this.workspace.update(cx, |ws, cx| {
+                                    ws.login_opened(&k_sign, cx);
                                     cx.emit(WorkspaceEvent::RunInTerminal {
                                         command: cmd,
                                         cwd: None,
@@ -2122,8 +2128,10 @@ impl SettingsView {
                         .label("Scan again")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.installing_agents.borrow_mut().clear();
-                            this.signing_in_agents.borrow_mut().clear();
-                            this.workspace.update(cx, |ws, cx| ws.detect_agents(cx))
+                            this.workspace.update(cx, |ws, cx| {
+                                ws.login_over(None);
+                                ws.detect_agents(cx)
+                            })
                         })),
                 )
                 .into_any_element(),
@@ -3000,6 +3008,7 @@ impl SettingsView {
             SettingsPage::Models => {
                 out.extend(self.api_keys_section(cx));
                 out.extend(self.local_models_section(cx));
+                out.extend(self.custom_endpoints_section(cx));
             }
             SettingsPage::Permissions => out.extend(self.permissions_page(&s, cx)),
             SettingsPage::Import => {
@@ -3433,7 +3442,7 @@ impl Render for SettingsView {
                             div()
                                 .text_size(px(text::DISPLAY_S))
                                 .font_semibold()
-                                .child(page.label()),
+                                .child(page.title()),
                         )
                         .when(!page_blurb(page).is_empty(), |el| {
                             el.child(
@@ -3456,7 +3465,7 @@ impl Render for SettingsView {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: the gpui glob import brings its own `test` attribute.
-    use super::{STARTED_FOR, SettingsPage, SettingsSection, Started, is_started, place_named};
+    use super::{STARTED_FOR, SettingsPage, SettingsSection, Started, is_running, place_named};
     use crate::workspace::SettingsPlace;
 
     #[test]
@@ -3471,20 +3480,20 @@ mod tests {
     #[test]
     fn a_started_install_stops_counting_after_a_while() {
         let set = Started::default();
-        assert!(!is_started(&set, "droid"));
+        let ended = std::collections::HashMap::new();
+        assert!(!is_running(&set, "droid", "curl x | sh", &ended));
         set.borrow_mut()
             .insert("droid".into(), std::time::Instant::now());
-        assert!(is_started(&set, "droid"));
+        assert!(is_running(&set, "droid", "curl x | sh", &ended));
         let long_ago = std::time::Instant::now()
             .checked_sub(STARTED_FOR + std::time::Duration::from_secs(1))
             .expect("an hour has passed since boot");
         set.borrow_mut().insert("droid".into(), long_ago);
-        assert!(!is_started(&set, "droid"));
+        assert!(!is_running(&set, "droid", "curl x | sh", &ended));
     }
 
     #[test]
     fn an_install_that_ended_stops_counting_at_once() {
-        use super::is_running;
         let set = Started::default();
         let mut ended = std::collections::HashMap::new();
         let before = std::time::Instant::now();
@@ -3519,6 +3528,33 @@ mod tests {
         for p in super::all_pages() {
             let name = p.label().to_lowercase().replace(' ', "-");
             assert_eq!(page(&name), Some((p, None)), "{name}");
+        }
+    }
+
+    /// Each page's description line is in the catalog (it's asked for by key, not by `t!`).
+    #[test]
+    fn every_page_description_is_in_english() {
+        for page in super::all_pages() {
+            if let Some(key) = super::blurb_key(page) {
+                assert_ne!(
+                    trek_i18n::english_text(key),
+                    key,
+                    "{key} isn't in the catalog"
+                );
+                assert!(!super::page_blurb_in_english(page).is_empty());
+            }
+        }
+    }
+
+    /// Each navigation group's name is in the catalog (it's asked for by key, not by `t!`).
+    #[test]
+    fn every_group_has_a_name_in_english() {
+        for (key, _) in super::NAV_GROUPS {
+            assert_ne!(
+                trek_i18n::english_text(key),
+                *key,
+                "{key} isn't in the catalog"
+            );
         }
     }
 

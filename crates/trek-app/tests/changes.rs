@@ -10,6 +10,7 @@ use common::{Trek, launch, mock, new_project, open, open_with, run, settings};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{SharedString, TestAppContext};
 use std::process::Command;
+use trek_core::changes::Counted;
 use trek_core::store::{Item, Store, ToolStatus};
 use trek_core::{Effort, HandHolding, RunState};
 
@@ -174,12 +175,134 @@ fn outside_git_the_agents_edits_are_counted() {
             ["changes (1): +3 −0", "  NOTES.md changed +3 −0"]
         );
         let end = ends(&trek, cx, &id)[0];
-        let counted = trek.read(cx, |ws, _| ws.turn_changes(&id, end).map(|c| c.counted));
-        assert_eq!(counted, Some(trek_core::changes::Counted::EditTools));
+        assert_eq!(counted(&trek, cx, &id, end), Some(Counted::EditTools));
         // No diff to show: no Review.
         assert!(
             trek.visible(cx, ("turn-changes", end)) && !trek.visible(cx, ("changes-review", end))
         );
+    });
+}
+
+/// A thread in a git project with a turn behind it (its git work done), for one whose first
+/// checkpoint is slow to follow.
+async fn after_a_turn(trek: &Trek, cx: &mut TestAppContext) -> String {
+    make_repo(trek, cx);
+    let id = trek.send(cx, "explain the startup");
+    trek.wait_done(cx, &id, RunState::Idle).await;
+    git_done(trek, cx, &id).await;
+    id
+}
+
+async fn git_done(trek: &Trek, cx: &mut TestAppContext, id: &str) {
+    trek.wait(cx, "the git work", |ws| ws.live[id].git_jobs_idle())
+        .await;
+}
+
+/// What the turn ending at `end` was counted from.
+fn counted(trek: &Trek, cx: &TestAppContext, id: &str, end: usize) -> Option<Counted> {
+    trek.read(cx, |ws, _| ws.turn_changes(id, end).map(|c| c.counted))
+}
+
+#[test]
+fn a_turn_over_before_its_first_checkpoint_is_in_waits_for_it() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = after_a_turn(&trek, cx).await;
+        // The files are snapshotted before the agent has the message, but Trek hears of it only
+        // once the turn is over (a slow disk).
+        let hold = trek.update(cx, |ws, _| ws.live.get_mut(&id).unwrap().hold_git());
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&id, "mock:write".into(), vec![], cx)
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.render(cx);
+        let end = *ends(&trek, cx, &id).last().unwrap();
+        assert_eq!(
+            counted(&trek, cx, &id, end),
+            None,
+            "not settled on the agent's edits while the checkpoint is on its way"
+        );
+        assert!(trek.read(cx, |ws, _| ws.turn_changes_waiting(&id, end)));
+
+        drop(hold);
+        settled(&trek, cx, &id).await;
+        assert_eq!(counted(&trek, cx, &id, end), Some(Counted::Checkpoints));
+        assert_eq!(
+            change_rows(&trek, cx),
+            ["changes (1): +3 −0", "  NOTES.md new +3 −0"]
+        );
+        assert!(trek.visible(cx, ("changes-review", end)));
+    });
+}
+
+#[test]
+fn a_first_checkpoint_taken_after_the_agents_edits_doesnt_hide_them() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = after_a_turn(&trek, cx).await;
+        // Not even begun until the turn is over: it holds the turn's edits already, and git
+        // finds nothing between it and the turn's end.
+        trek.update(cx, |ws, _| ws.live.get_mut(&id).unwrap().stall_git(true));
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&id, "mock:write".into(), vec![], cx)
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.render(cx);
+        trek.update(cx, |ws, cx| ws.end_stalled_git(&id, cx));
+        git_done(&trek, cx, &id).await;
+        settled(&trek, cx, &id).await;
+        let end = *ends(&trek, cx, &id).last().unwrap();
+        assert_eq!(counted(&trek, cx, &id, end), Some(Counted::EditTools));
+        assert!(
+            trek.visible(cx, ("turn-changes", end)) && !trek.visible(cx, ("changes-review", end)),
+            "the card is there, with no diff to show"
+        );
+
+        // The next turn's is in time again: counted from git.
+        trek.update(cx, |ws, cx| {
+            ws.send_to(&id, "mock:write".into(), vec![], cx)
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        settled(&trek, cx, &id).await;
+        let end = *ends(&trek, cx, &id).last().unwrap();
+        assert_eq!(counted(&trek, cx, &id, end), Some(Counted::Checkpoints));
+    });
+}
+
+#[test]
+fn a_late_first_checkpoint_that_cant_be_taken_leaves_the_agents_edits() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = after_a_turn(&trek, cx).await;
+        let dot_git = trek.project.join(".git");
+        let config = std::fs::read(dot_git.join("config")).unwrap();
+        for gone in [false, true] {
+            trek.update(cx, |ws, _| ws.live.get_mut(&id).unwrap().stall_git(true));
+            trek.update(cx, |ws, cx| {
+                ws.send_to(&id, "mock:write".into(), vec![], cx)
+            });
+            trek.wait_done(cx, &id, RunState::Idle).await;
+            trek.render(cx);
+            let end = *ends(&trek, cx, &id).last().unwrap();
+            assert!(trek.read(cx, |ws, _| ws.turn_changes_waiting(&id, end)));
+            // Git can't open the repository any more, or it's gone altogether.
+            if gone {
+                std::fs::remove_dir_all(&dot_git).unwrap();
+            } else {
+                std::fs::write(dot_git.join("config"), "[broken").unwrap();
+            }
+            trek.update(cx, |ws, cx| ws.end_stalled_git(&id, cx));
+            git_done(&trek, cx, &id).await;
+            settled(&trek, cx, &id).await;
+            assert_eq!(
+                counted(&trek, cx, &id, end),
+                Some(Counted::EditTools),
+                "gone: {gone}"
+            );
+            if !gone {
+                std::fs::write(dot_git.join("config"), &config).unwrap();
+            }
+        }
     });
 }
 

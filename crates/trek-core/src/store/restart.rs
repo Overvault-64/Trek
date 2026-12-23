@@ -1,7 +1,8 @@
 //! What a restart leaves for the next launch: the turns it cut off (`crate::interrupted`), and
 //! messages not sent yet, which otherwise live only in the composer and go with the process.
 
-use super::{Item, Store};
+use super::unread::json;
+use super::{Item, Lost, Store, spare_key, whole};
 use crate::interrupted::Interrupted;
 use anyhow::Result;
 use rusqlite::params;
@@ -13,7 +14,9 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS interrupted_turns (
 CREATE TABLE IF NOT EXISTS unsent_messages (
   key TEXT PRIMARY KEY, text TEXT NOT NULL, images TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS done_once (key TEXT PRIMARY KEY);";
+CREATE TABLE IF NOT EXISTS done_once (key TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS awaited_threads (thread_id TEXT PRIMARY KEY, told TEXT);
+CREATE TABLE IF NOT EXISTS left_cut_off (thread_id TEXT PRIMARY KEY);";
 
 /// A message in progress, kept across a restart. `key` says whose: a thread's, or a new thread's
 /// in a project (the composer's own key for it).
@@ -22,6 +25,17 @@ pub struct Unsent {
     pub key: String,
     pub text: String,
     pub images: Vec<PathBuf>,
+}
+
+impl Unsent {
+    /// From `key, text, images`: all of it, or an error.
+    fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
+        Ok(Unsent {
+            key: r.get(0)?,
+            text: r.get(1)?,
+            images: json(r, 2)?,
+        })
+    }
 }
 
 impl Store {
@@ -59,7 +73,7 @@ impl Store {
                     tries: r.get(4)?,
                 })
             })?;
-            rows.collect()
+            whole(rows, "a turn cut off")
         })
     }
 
@@ -85,19 +99,87 @@ impl Store {
         })
     }
 
+    /// The user leaves `thread`'s cut-off turn as it is: nothing offers it any more, and it still
+    /// didn't finish.
+    pub fn leave_cut_off(&self, thread: &str) -> Result<()> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM interrupted_turns WHERE thread_id = ?1",
+                [thread],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO left_cut_off (thread_id) VALUES (?1)",
+                [thread],
+            )?;
+            tx.commit()
+        })
+    }
+
+    /// `thread` has gone on since, or the turn cut off is gone.
+    pub fn cut_off_over(&self, thread: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM left_cut_off WHERE thread_id = ?1", [thread])?;
+            Ok(())
+        })
+    }
+
+    /// The threads whose last turn was cut off and left so.
+    pub fn left_cut_off(&self) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT thread_id FROM left_cut_off ORDER BY rowid")?;
+            let rows = st.query_map([], |r| r.get(0))?;
+            rows.collect()
+        })
+    }
+
+    /// The agent that started `thread` waits to hear how its work goes. What it has been told of
+    /// it so far stays.
+    pub fn await_thread(&self, thread: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT OR IGNORE INTO awaited_threads (thread_id) VALUES (?1)",
+                [thread],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// What the agent that awaits `thread` was last told of it, short of its end ("paused").
+    pub fn told_of_awaited(&self, thread: &str, told: Option<&str>) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE awaited_threads SET told = ?2 WHERE thread_id = ?1",
+                params![thread, told],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn stop_awaiting(&self, thread: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM awaited_threads WHERE thread_id = ?1", [thread])?;
+            Ok(())
+        })
+    }
+
+    /// The threads whose starters wait to hear of them, with what each was last told.
+    pub fn awaited_threads(&self) -> Result<Vec<(String, Option<String>)>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT thread_id, told FROM awaited_threads ORDER BY rowid")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            whole(rows, "a thread waited for")
+        })
+    }
+
     /// The messages in progress when Trek last saved them.
     pub fn unsent_messages(&self) -> Result<Vec<Unsent>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT key, text, images FROM unsent_messages ORDER BY key")?;
-            let rows = st.query_map([], |r| {
-                let images: String = r.get(2)?;
-                Ok(Unsent {
-                    key: r.get(0)?,
-                    text: r.get(1)?,
-                    images: serde_json::from_str(&images).unwrap_or_default(),
-                })
-            })?;
-            rows.collect()
+            let mut st = c.prepare(
+                "SELECT key, text, images, rowid AS row FROM unsent_messages ORDER BY key",
+            )?;
+            let rows = st.query([])?;
+            self.readable(rows, "unsent_messages", Lost::Message, Unsent::from_row)
         })
     }
 
@@ -125,7 +207,7 @@ impl Store {
                 "SELECT data FROM items WHERE thread_id = ?1 AND instr(data, ?2) AND instr(data, ?3) ORDER BY seq",
             )?;
             let rows = st.query_map(params![thread, tool, word], |r| r.get(0))?;
-            rows.collect()
+            whole(rows, "a message")
         })?;
         Ok(rows
             .iter()
@@ -139,7 +221,8 @@ impl Store {
             .collect())
     }
 
-    /// Keep exactly these messages in progress.
+    /// Keep exactly these messages in progress, and any here that can't be read: one of those makes
+    /// room for a new message of its thread's by taking a key of its own (`spare_key`).
     pub fn save_unsent_messages<'a>(
         &self,
         messages: impl IntoIterator<Item = &'a Unsent>,
@@ -156,10 +239,23 @@ impl Store {
             .collect();
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
-            tx.execute("DELETE FROM unsent_messages", [])?;
+            let read: Vec<i64> = {
+                let mut st = tx.prepare("SELECT key, text, images, rowid FROM unsent_messages")?;
+                let rows = st.query_map([], |r| Unsent::from_row(r).and_then(|_| r.get(3)))?;
+                whole(rows, "an unsent message")?
+            };
+            for row in read {
+                tx.execute("DELETE FROM unsent_messages WHERE rowid = ?1", [row])?;
+            }
+            for (key, ..) in &rows {
+                tx.execute(
+                    "UPDATE unsent_messages SET key = ?2 WHERE key = ?1",
+                    [*key, &spare_key(key)],
+                )?;
+            }
             for (key, text, images) in &rows {
                 tx.execute(
-                    "INSERT INTO unsent_messages (key, text, images) VALUES (?1, ?2, ?3)",
+                    "INSERT OR REPLACE INTO unsent_messages (key, text, images) VALUES (?1, ?2, ?3)",
                     params![key, text, images],
                 )?;
             }
@@ -229,6 +325,18 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_left_cut_off_is_offered_no_more_and_known_until_its_over() {
+        let s = Store::in_memory().unwrap();
+        s.note_interrupted("a", false, None, 10).unwrap();
+        s.leave_cut_off("a").unwrap();
+        s.leave_cut_off("a").unwrap();
+        assert!(s.interrupted_turns().unwrap().is_empty());
+        assert_eq!(s.left_cut_off().unwrap(), ["a"]);
+        s.cut_off_over("a").unwrap();
+        assert!(s.left_cut_off().unwrap().is_empty());
+    }
+
+    #[test]
     fn whats_done_once_stays_done() {
         let s = Store::in_memory().unwrap();
         assert!(!s.done_once("sweep").unwrap());
@@ -256,5 +364,22 @@ mod tests {
         assert_eq!(s.unsent_messages().unwrap(), vec![two]);
         s.save_unsent_messages([]).unwrap();
         assert!(s.unsent_messages().unwrap().is_empty());
+    }
+
+    #[test]
+    fn awaited_threads_keep_what_was_told_of_them_until_theyre_done() {
+        let s = Store::in_memory().unwrap();
+        s.await_thread("a").unwrap();
+        s.await_thread("b").unwrap();
+        s.told_of_awaited("a", Some("paused")).unwrap();
+        // Sent another message: still the same stretch of work.
+        s.await_thread("a").unwrap();
+        assert_eq!(
+            s.awaited_threads().unwrap(),
+            [("a".into(), Some("paused".into())), ("b".into(), None)]
+        );
+        s.told_of_awaited("a", None).unwrap();
+        s.stop_awaiting("b").unwrap();
+        assert_eq!(s.awaited_threads().unwrap(), [("a".into(), None)]);
     }
 }

@@ -1,15 +1,18 @@
 use std::ops::Range;
 
 use gpui::{
-    App, BorderStyle, Bounds, Corners, CursorStyle, Edges, Element, ElementId, GlobalElementId,
-    Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels,
-    Point, SharedString, StyledText, Subscription, TextStyleRefinement, Window, transparent_black,
+    App, BorderStyle, Bounds, Corners, CursorStyle, Edges, Element, ElementId, FocusHandle,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
+    PaintQuad, Pixels, Point, SharedString, StyledText, Subscription, TextStyleRefinement, Window,
+    transparent_black,
 };
 
 use crate::{
-    TextSelection, TextSelectionEvent, TextSelectionHandle, TextSelectionRegistration,
+    GlobalState, TextSelection, TextSelectionEvent, TextSelectionHandle, TextSelectionRegistration,
     TextSelectionRun,
 };
+
+type Placed = Box<dyn FnOnce(Pixels, &mut App)>;
 
 /// Plain text that participates in the window-scoped [`TextSelection`].
 ///
@@ -24,7 +27,13 @@ pub struct SelectableText {
     handle: Option<TextSelectionHandle>,
     text: SharedString,
     styled_text: StyledText,
-    document_order: u64,
+    // Trek: `None` is the order the runs and documents of a frame are painted in, as a
+    // `TextView`'s is.
+    document_order: Option<u64>,
+    // Trek: see `continues`.
+    continues: bool,
+    // Trek: see `on_placed`.
+    on_placed: Option<(usize, Placed)>,
     text_style: Option<TextStyleRefinement>,
     selection_color: Option<Hsla>,
 }
@@ -50,7 +59,9 @@ impl SelectableText {
             handle,
             styled_text: StyledText::new(text.clone()),
             text,
-            document_order: 0,
+            document_order: None,
+            continues: false,
+            on_placed: None,
             text_style: None,
             selection_color: None,
         }
@@ -58,7 +69,25 @@ impl SelectableText {
 
     /// Places this run in reading order among the others sharing its handle.
     pub fn document_order(mut self, order: u64) -> Self {
-        self.document_order = order;
+        self.document_order = Some(order);
+        self
+    }
+
+    /// Trek: the text goes straight on in the run after this one (one long line drawn as several
+    /// runs), so a copy of both has no line break between them.
+    pub fn continues(mut self, continues: bool) -> Self {
+        self.continues = continues;
+        self
+    }
+
+    /// Trek: calls `placed` with how far down the text the line with byte `index` in it is, once
+    /// the text is laid out.
+    pub fn on_placed(
+        mut self,
+        index: usize,
+        placed: impl FnOnce(Pixels, &mut App) + 'static,
+    ) -> Self {
+        self.on_placed = Some((index, Box::new(placed)));
         self
     }
 
@@ -139,7 +168,8 @@ impl IntoElement for SelectableText {
 }
 
 impl Element for SelectableText {
-    type RequestLayoutState = TextSelectionHandle;
+    /// The run's selection and, when it owns it, the focus a drag in it takes.
+    type RequestLayoutState = (TextSelectionHandle, Option<FocusHandle>);
     type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
@@ -170,29 +200,37 @@ impl Element for SelectableText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let handle = self.handle.clone().unwrap_or_else(|| {
-            let view = window.current_view();
-            window.with_element_state(
-                global_id.expect("SelectableText must have a stable element id"),
-                |retained: Option<(TextSelectionHandle, Subscription)>, _| {
-                    let retained = retained.unwrap_or_else(|| {
-                        let handle = TextSelectionHandle::new(self.text.clone(), cx);
-                        // The selection paints as it's dragged: the view this run is in draws
-                        // again each time its part of the selection changes.
-                        let redraw = handle.subscribe(
-                            move |event, cx| {
-                                if matches!(event, TextSelectionEvent::SelectionChanged(_)) {
-                                    cx.notify(view);
-                                }
-                            },
-                            cx,
-                        );
-                        (handle, redraw)
-                    });
-                    (retained.0.clone(), retained)
-                },
-            )
-        });
+        let (handle, focus) = match self.handle.clone() {
+            Some(handle) => (handle, None),
+            None => {
+                let view = window.current_view();
+                window.with_element_state(
+                    global_id.expect("SelectableText must have a stable element id"),
+                    |retained: Option<(TextSelectionHandle, FocusHandle, Subscription)>, _| {
+                        let retained = retained.unwrap_or_else(|| {
+                            let handle = TextSelectionHandle::new(self.text.clone(), cx);
+                            // The selection paints as it's dragged: the view this run is in
+                            // draws again each time its part of the selection changes.
+                            let redraw = handle.subscribe(
+                                move |event, cx| {
+                                    if matches!(event, TextSelectionEvent::SelectionChanged(_)) {
+                                        cx.notify(view);
+                                    }
+                                },
+                                cx,
+                            );
+                            // A drag takes focus from wherever it was, as a `TextView`'s does,
+                            // so Copy reaches the window's selection and not a focused input.
+                            let focus = cx.focus_handle();
+                            let on_drag = focus.clone();
+                            handle.focus_with(move |window, cx| on_drag.focus(window, cx), cx);
+                            (handle, focus, redraw)
+                        });
+                        ((retained.0.clone(), Some(retained.1.clone())), retained)
+                    },
+                )
+            }
+        };
         let (layout_id, ()) = if let Some(style) = self.text_style.clone() {
             window.with_text_style(Some(style), |window| {
                 self.styled_text
@@ -202,7 +240,7 @@ impl Element for SelectableText {
             self.styled_text
                 .request_layout(global_id, inspector_id, window, cx)
         };
-        (layout_id, handle)
+        (layout_id, (handle, focus))
     }
 
     fn prepaint(
@@ -210,19 +248,22 @@ impl Element for SelectableText {
         global_id: Option<&GlobalElementId>,
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        handle: &mut Self::RequestLayoutState,
+        (handle, focus): &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        if let Some(focus) = focus {
+            window.set_focus_handle(focus, cx);
+        }
         self.styled_text
             .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
-        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
-            .with_document_order(self.document_order)
-            .with_text_bounds(vec![bounds])
-            .with_rendered_element(handle, window, cx);
-        handle.register(registration, window, cx);
-        hitbox
+        handle.set_continues(self.continues, cx);
+        if let Some((index, placed)) = self.on_placed.take()
+            && let Some(at) = self.styled_text.layout().position_for_index(index)
+        {
+            placed(at.y - bounds.top(), cx);
+        }
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
     fn paint(
@@ -230,18 +271,28 @@ impl Element for SelectableText {
         global_id: Option<&GlobalElementId>,
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        handle: &mut Self::RequestLayoutState,
+        (handle, _): &mut Self::RequestLayoutState,
         hitbox: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
         window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        // Trek: registered as it's painted, where a `TextView` is: a frame counts its runs and
+        // documents in one order there.
+        let document_order = self
+            .document_order
+            .unwrap_or_else(|| GlobalState::global_mut(cx).next_selection_document_order());
+        let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
+            .with_document_order(document_order)
+            .with_text_bounds(vec![bounds])
+            .with_rendered_element(handle, window, cx);
+        handle.register(registration, window, cx);
         let layout = self.styled_text.layout().clone();
         let selected_text_before = TextSelection::selected_text(window, cx);
         let projection = handle.update_runs(
             &[
                 TextSelectionRun::new(self.text.clone(), layout.clone(), bounds)
-                    .with_document_order(self.document_order),
+                    .with_document_order(document_order),
             ],
             cx,
         );

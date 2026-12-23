@@ -1,4 +1,4 @@
-//! Which model writes the composer's predicted next message (`trek_predict`), whether one can
+//! Which model writes the composer's prediction (`trek_predict`), whether one can
 //! run on this computer, and what a thread gives it to go on.
 //!
 //! In order: Apple's on-device model where it runs (a Mac with Apple Intelligence on), else a
@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use trek_core::AgentId;
 use trek_core::detect::Availability;
 use trek_core::store::Item;
+use trek_i18n::t;
 use trek_predict::{Predict, Turn};
 
 /// Where predictions are written.
@@ -266,21 +267,28 @@ impl Workspace {
         if self.prediction_offer().is_some() {
             return None;
         }
-        let server = "start Ollama, LM Studio or llama.cpp, then turn this on.";
         #[cfg(target_os = "macos")]
         {
-            let why = match &self.predicting.on_device {
-                Some((_, state)) => state.why().unwrap_or_default(),
-                None if self.predicting.looking => "Looking for Apple's on-device model.",
-                None => trek_predict::apple::State::Missing
-                    .why()
-                    .unwrap_or_default(),
+            use trek_predict::apple::State;
+            let state = match &self.predicting.on_device {
+                Some((_, state)) => Some(*state),
+                None if self.predicting.looking => None,
+                None => Some(State::Missing),
             };
-            Some(format!("{why} A model server works too: {server}"))
+            let why = match state {
+                None => t!("predict-why-looking"),
+                Some(State::Ready) => String::new(),
+                Some(State::Off) => t!("predict-why-off"),
+                Some(State::Downloading) => t!("predict-why-downloading"),
+                Some(State::Ineligible) => t!("predict-why-ineligible"),
+                Some(State::Old) => t!("predict-why-old"),
+                Some(State::Missing | State::Unavailable) => t!("predict-why-unavailable"),
+            };
+            Some(t!("predict-why-or-a-server", why = why))
         }
         #[cfg(not(target_os = "macos"))]
         {
-            Some(format!("To have one, {server}"))
+            Some(t!("predict-why-a-server"))
         }
     }
 

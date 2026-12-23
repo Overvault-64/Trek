@@ -270,6 +270,8 @@ fn a_draft_follows_its_thread_from_pane_to_pane() {
         trek.click(cx, "split-pane-left");
         trek.update(cx, |ws, cx| ws.navigate(Route::Thread(b.clone()), cx));
         assert_eq!(left_text(&trek, cx), "kept for b");
+        trek.press(cx, "secondary-z");
+        assert_eq!(left_text(&trek, cx), "");
     });
 }
 

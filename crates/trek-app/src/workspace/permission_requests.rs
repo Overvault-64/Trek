@@ -23,6 +23,8 @@ const ASK_PREFIX: &str = "trek-secret-ask-";
 
 /// The most of an agent's reason a card shows.
 const MAX_WHY: usize = 400;
+/// The most of what an agent says a command is for.
+const MAX_ABOUT: usize = 160;
 
 /// An approval card's heading: who wants to do what. A bot's card, and Muse's, already says whose
 /// it is (`title`): the agent in the thread isn't the one asking.
@@ -89,15 +91,25 @@ pub(super) fn a_rule_asks(ws: &Workspace, thread: &str, request: &PendingPermiss
     })
 }
 
+fn only_described(request: &PendingPermission) -> bool {
+    request.call.as_ref().is_some_and(|c| c.described)
+}
+
 /// The rules for thread `thread`: a bot's own first (`super::bot_access`), then the user's.
 pub(super) fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules::PermissionRule> {
     let bot = ws.thread_bot(thread);
+    // Another computer's rules, for a thread its agent started here (or one from that).
+    let from_machine = bot.is_none().then(|| ws.rules_from_machines(thread));
     trek_agents::BotSession {
         asks_all: bot.as_ref().is_some_and(|b| b.asks_all),
         offline: bot.as_ref().is_some_and(|b| b.offline),
         searches: bot.as_ref().is_some_and(|b| b.searches),
-        rules: bot.map(|b| b.rules()).unwrap_or_default(),
+        rules: match bot {
+            Some(b) => b.rules(),
+            None => from_machine.clone().unwrap_or_default(),
+        },
         outside: ws.held_for_muse(thread),
+        from_machine: from_machine.is_some_and(|r| !r.is_empty()),
     }
     .rules_before(&ws.settings.permissions.rules)
 }
@@ -106,6 +118,28 @@ pub(super) fn thread_rules(ws: &Workspace, thread: &str) -> Vec<permission_rules
 const EVERY_CALL_REASON: &str = "App Store Connect changes that publish or can't be undone";
 /// The same for what's paid for: Link's purchases, Shop's checkouts.
 const PAID_FOR_REASON: &str = "anything you'd pay for";
+
+/// A command the agent only described: a yes for longer could cover any other.
+const DESCRIBED_REASON: &str = "a command its agent only describes";
+
+/// What the agent says, in its name: "Gemini says: …".
+pub(super) fn agent_says(agent: &str, words: &str) -> String {
+    if words.trim().is_empty() {
+        return trek_i18n::t!("card-agent-says-nothing", agent = agent);
+    }
+    trek_i18n::t!("card-agent-says", agent = agent, words = words)
+}
+
+/// The line under a card's command: what its agent says it's for.
+pub fn about_line(agent: &str, request: &PendingPermission) -> Option<String> {
+    let about = request.call.as_ref()?.about.as_deref()?;
+    let one_line = about.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut words: String = one_line.chars().take(MAX_ABOUT).collect();
+    if words.len() < one_line.len() {
+        words.push('…');
+    }
+    (!words.is_empty()).then(|| trek_core::approval_text::shown(&agent_says(agent, &words)))
+}
 
 /// Why a card is asked every time, with no "Allow for session".
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,7 +308,7 @@ impl Workspace {
         self.live
             .get(id)
             .and_then(|l| l.permissions.iter().find(|p| p.request_id == request_id))
-            .is_none_or(|p| !a_rule_asks(self, id, p))
+            .is_none_or(|p| !only_described(p) && !a_rule_asks(self, id, p))
     }
 
     /// Why card `request_id` of `id` is asked every time, if it is.
@@ -305,6 +339,9 @@ impl Workspace {
         }
         if request.prompt.is_none() && self.asks_always_for_muse(id) {
             return Some(EveryTime::Trek(super::muse_control::THREAD_REASON));
+        }
+        if only_described(request) {
+            return Some(EveryTime::Trek(DESCRIBED_REASON));
         }
         let cwd = self.thread(id).and_then(|t| t.cwd.clone());
         let rules = &thread_rules(self, id);

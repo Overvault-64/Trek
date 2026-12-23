@@ -14,6 +14,9 @@
 # (each unless already set) and a refusal under 20 GB free where the build writes
 # (TREK_CARGO_MIN_FREE_GB; 0 turns it off; `./bin/agent-cli disk` says what to trim).
 #
+# In a target folder checkouts share (CARGO_TARGET_DIR set, outside CI), cargo is started through
+# script/lib/own-sources.py, so it never takes a crate another checkout built for this one's.
+#
 # macOS locks with lockf and Linux with flock. With neither (Git Bash on Windows) cargo runs as it
 # is, with none of the above: nothing is shared there.
 set -u
@@ -54,6 +57,12 @@ if [ -z "${CI:-}" ]; then
   esac
 fi
 
+# Started before cargo where the target folder is shared; nothing otherwise.
+own=$(cd "$(dirname "$0")" && pwd)/lib/own-sources.py
+if [ -n "${CI:-}" ] || [ -z "${CARGO_TARGET_DIR:-}" ] || [ ! -x "$own" ] || ! command -v python3 >/dev/null 2>&1; then
+  own=
+fi
+
 # True when this script runs inside a command that holds the lock: one of the processes above it is
 # the lockf or flock that took it (they start their command only once they have it).
 under_lock() {
@@ -83,16 +92,20 @@ holder() {
       sub(/^ *[0-9]+ +[0-9]+ +/, "", line)
       at = index(line, " " lock " ")
       if ((path[count] == "lockf" || path[count] == "flock") && at)
-        runs[$1] = substr(line, at + length(lock) + 2, 160)
+      {
+        run = substr(line, at + length(lock) + 2)
+        sub(/^.*own-sources[.]py /, "", run)
+        runs[$1] = substr(run, 1, 160)
+      }
     }
     END { for (pid in runs) if (pid in parent) { print "pid " pid ": " runs[pid]; exit } }'
 }
 
 if ! hold 0 true 2>/dev/null && under_lock; then
-  exec cargo "$@"
+  exec ${own:+"$own"} cargo "$@"
 fi
 
-hold "$WAIT" cargo "$@"
+hold "$WAIT" ${own:+"$own"} cargo "$@"
 status=$?
 if [ "$status" -eq 75 ]; then
   who=$(holder)

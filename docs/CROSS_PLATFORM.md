@@ -239,7 +239,8 @@ on every push:
   pull request head's **Live** status: *success* when the change touches no app code (the docs but
   `docs/parity/`, the site, the iPhone app, media, the brand files, the other workflows, a crate's
   tests), *pending*
-  ("waiting for the live label") when it does, and the checks' verdict once they ran on that head.
+  ("waiting for the live label") when it does, and the checks' verdict once they ran on that head
+  (*error*, "Cancelled or out of time", when nothing failed but not all of it ran: not a pass).
   Requiring the **Live** status on `main` (Settings › Branches) makes a missing or failed Live run
   block the merge of a pull request that touches app code, and nothing else.
 - **Every push to `main`** runs them, as before: main's run is the one that saves Live's caches.

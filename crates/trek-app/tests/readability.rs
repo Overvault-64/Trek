@@ -202,6 +202,34 @@ fn the_users_own_words_can_be_selected_as_answers_can() {
 }
 
 #[test]
+fn the_copy_key_copies_the_users_words_selected_from_the_composer() {
+    run(async |cx| {
+        let trek = open(cx);
+        let said = "mock:say Done.";
+        let id = trek.send(cx, said);
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.render(cx);
+        let draft = "half a thought";
+        trek.type_text(cx, draft);
+        trek.press(cx, "secondary-a");
+        trek.press(cx, "secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+            Some(draft)
+        );
+        // Leave the composer focused with no selection.
+        trek.press(cx, "right");
+
+        assert_eq!(select_message(&trek, cx, &id).0, said);
+        trek.press(cx, "secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+            Some(said)
+        );
+    });
+}
+
+#[test]
 fn the_right_button_copies_a_selection_or_a_link_and_opens_none() {
     run(async |cx| {
         let trek = open(cx);
@@ -597,6 +625,53 @@ fn the_last_line_clears_the_composer_and_jump_to_latest_sits_below_the_text() {
         trek.click(cx, "jump-to-latest");
         trek.render(cx);
         assert!(!trek.visible(cx, "jump-to-latest"));
+    });
+}
+
+#[test]
+fn sending_scrolls_to_the_end() {
+    run(async |cx| {
+        let trek = open(cx);
+        let (id, _) = long_answers(&trek, cx);
+        let view = trek.thread_view(cx);
+        view.update(cx, |v, cx| v.scroll_to_top(cx));
+        trek.render(cx);
+        assert!(trek.visible(cx, "jump-to-latest"));
+        trek.type_text(cx, "and then?");
+        trek.press(cx, "enter");
+        trek.wait_done(cx, &id, trek_core::RunState::Idle).await;
+        trek.render(cx);
+        assert!(!trek.visible(cx, "jump-to-latest"));
+        let sent = trek.item_ix(
+            cx,
+            &id,
+            |i| matches!(i, Item::User { text, .. } if text == "and then?"),
+        );
+        assert!(trek.visible(cx, ("user-msg", sent)));
+    });
+}
+
+#[test]
+fn sending_during_a_turn_keeps_the_place() {
+    run(async |cx| {
+        let trek = open(cx);
+        let (id, _) = long_answers(&trek, cx);
+        // A turn under way: it waits.
+        trek.send(cx, "mock:wait 600s");
+        let tid = id.clone();
+        trek.wait(cx, "the turn to run", move |ws| ws.turn_running(&tid))
+            .await;
+        let view = trek.thread_view(cx);
+        view.update(cx, |v, cx| v.scroll_to_top(cx));
+        trek.render(cx);
+        let first = trek.item_ix(cx, &id, |i| matches!(i, Item::Assistant { .. }));
+        assert!(trek.visible(cx, ("answer", first)));
+        assert!(trek.visible(cx, "jump-to-latest"));
+        trek.type_text(cx, "and then?");
+        trek.press(cx, "enter");
+        trek.render(cx);
+        assert!(trek.visible(cx, ("answer", first)), "still reading it");
+        assert!(trek.visible(cx, "jump-to-latest"));
     });
 }
 

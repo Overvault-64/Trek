@@ -569,6 +569,7 @@ impl Workspace {
         follow: FollowUp,
         cx: &mut Context<Self>,
     ) {
+        let was_running = self.turn_running_in(scope);
         match self.chats(scope).active_thread().map(str::to_string) {
             // The user's own typing, as from the main composer (`send_typed`): a secret's card
             // keeps it back, and sent to steer it declines an approval waiting on it.
@@ -580,7 +581,7 @@ impl Workspace {
             None if *scope == Scope::Side => self.send_side_draft(text, images, cx),
             None => self.send_ide_draft(text, images, cx),
         }
-        self.note_prompt_sent(scope);
+        self.note_prompt_sent(scope, was_running, cx);
     }
 
     /// The chat ⌘K's edits of `path` go to, while it's still there (an editor chat: one made

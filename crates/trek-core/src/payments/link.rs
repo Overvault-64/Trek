@@ -1,5 +1,5 @@
 //! Link (Stripe's agent wallet) through its own CLI, `link-cli`, which Trek runs itself and never
-//! hands to an agent (docs/connections-secrets-payments.md, "Phase 2: Link").
+//! hands to an agent.
 //!
 //! - **Installing.** Pinned by version and SHA-256 ([`VERSION`], [`asset_for`]), downloaded only
 //!   when the user presses Connect: the standalone binary from Stripe's GitHub release, or on an

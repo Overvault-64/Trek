@@ -1,8 +1,8 @@
-# The ground worker: Apple's apps, calendars and school feeds
+# The owner's day: Apple's apps, and calendars by their address
 
-Phase 3 of [the bot staff](bot-staff-plan.md). A bot can be given the owner's contacts, calendars,
-reminders, school deadlines, and a way to send a text. Each is a switch of its own in the bot's
-settings, off until the owner turns it on.
+A role on the bot staff (`.agents/skills/verify-trek/references/features/bots.md`, "Staff"). A
+bot can be given the owner's contacts, calendars, reminders, school deadlines, and a way to send a
+text. Each is a switch of its own in the bot's settings, off until the owner turns it on.
 
 ## What a bot can be given
 
@@ -17,7 +17,7 @@ settings, off until the owner turns it on.
 Google and Outlook calendars come through the connections Trek already has (Settings ›
 Connections), each account a connection of its own.
 
-An ordinary thread has none of these. Neither does the staff's lead (phase 2 gives it no
+An ordinary thread has none of these. Neither does the staff's lead (it's given no
 connection), nor a thread Meta's Muse holds (it has the safe set, docs/muse.md).
 
 ## What runs where
@@ -34,7 +34,7 @@ agent ── trek-mcp remote trek-calendar ──▶ Trek ──▶ Trek Bots.ap
   helper the request it captured before the card went up. Nothing is re-read from the agent.
 - **The helper**, `Trek.app/Contents/Helpers/Trek Bots.app`, holds the macOS permissions. Trek
   starts it for one request and it exits when it has answered, so it uses no memory between calls.
-- **School feeds** are fetched by Trek itself, on every system. No helper, no permission.
+- **Calendar feeds** are fetched by Trek itself, on every system. No helper, no permission.
 
 ### Why a separate helper
 
@@ -82,7 +82,7 @@ nothing here reads messages.
 
 Every text, invitation and calendar or reminder change waits on a card, **each time**, at every
 level, with no “for the session”. It's answered on the Mac or the paired phone, never in a chat
-app (D4).
+app.
 
 - **A text** shows the number or address it goes to, the name Contacts has for it (looked up by
   Trek, never the bot's word), whether it goes as iMessage or SMS, and the whole text. One person
@@ -101,14 +101,17 @@ A Google account is often in Apple's Calendar too. When a bot has both, that acc
 twice. When Trek can't tell whose account a Google or Outlook calendar in Apple's Calendar is, it's
 left out.
 
-## School
+## Calendar feeds
+
+**Calendar feeds** in a bot's Access (`trek-school`): a class's, a club's, any calendar with an
+address. The rules below were written for a school's, which has the most to lose.
 
 The owner pastes the calendar address their school's system gives out. It usually has a token in
 it, so it's kept in the Keychain, never shown to the bot. Trek fetches it over HTTPS, read-only,
 and reminds the owner of what's due a week, two days and the evening before.
 
 No bot hands in, completes or answers graded work. `trek_core::staff` refuses it by name and by
-place (schools' systems, and mail addressed to them); it's never a card. See D12.
+place (schools' systems, and mail addressed to them); it's never a card.
 
 ## Threats, and what stops each
 

@@ -437,9 +437,26 @@ nonisolated enum TrekSymbol {
     static let models = "lucide-box"
     /// An interactive page an agent made.
     static let artifact = "lucide-shapes"
-    /// The Auto access level: it finds its own way.
+    /// The access levels, as the Mac's `hand_icon` has them. Auto finds its own way.
+    static let supervised = "lucide-lock"
+    static let edits = "lucide-file-pen"
     static let auto = "lucide-route"
-    static let all = [study, bots, agents, skills, models, artifact, auto]
+    static let fullAccess = "lucide-lock-open"
+    /// Consult: other models asked before the agent acts.
+    static let consult = "lucide-messages-square"
+    /// A side chat: one bubble, where Consult is two.
+    static let sideChat = "lucide-message-square"
+    /// The agent says back what was asked before it starts.
+    static let restate = "lucide-message-square-quote"
+    static let plan = "lucide-list-checks"
+    /// A slash command.
+    static let command = "lucide-square-terminal"
+    static let compact = "lucide-chevrons-down-up"
+    /// Where a new thread works: the project's own folder, or a worktree of its own.
+    static let local = "lucide-laptop"
+    static let worktree = "lucide-git-branch-plus"
+    static let all = [study, bots, agents, skills, models, artifact, supervised, edits, auto, fullAccess, consult, sideChat, restate,
+                      plan, command, compact, local, worktree]
 
     /// What stands for an agent with no logo of its own: a model reached by key is a model, the
     /// rest are agents (the Mac's `agent_icon`).
@@ -481,9 +498,10 @@ enum AgentLogo {
         if key.hasPrefix("acp:") { id = String(key.dropFirst(4)) } else if key.hasPrefix("direct:") { id = String(key.dropFirst(7)) } else { id = key }
         let known: Set<String> = ["amp", "anthropic", "claude-code", "codex", "cursor", "deepseek", "devin", "droid", "figma", "gemini",
                                   "github-copilot", "google", "goose", "grok", "groq", "huggingface", "kimi", "lmstudio", "mistral", "ollama",
-                                  "openai", "opencode", "openrouter", "pi", "qwen-code", "xai"]
-        let aliases = ["phone:chatgpt": "openai", "gemini-cli": "gemini", "copilot": "github-copilot", "qwen": "qwen-code", "factory": "droid"]
-        let name = aliases[id] ?? id
+                                  "openai", "opencode", "openrouter", "pi", "qwen-code", "xai", "minimax", "kilo", "nanogpt"]
+        let aliases = ["phone:chatgpt": "openai", "kimi-code": "kimi", "opencode-go": "opencode", "ollama-cloud": "ollama", "antigravity": "gemini", "gemini-cli": "gemini", "copilot": "github-copilot", "qwen": "qwen-code", "factory": "droid"]
+        let base = AccountKey.base(id)
+        let name = aliases[base] ?? base
         return known.contains(name) ? name : nil
     }
 }

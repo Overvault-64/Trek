@@ -21,6 +21,9 @@ pub const RECHECK: Duration = Duration::from_secs(4);
 const WATCH_FOR: Duration = Duration::from_secs(20 * 60);
 /// How long after the terminal ended it's still asked (its last read is on its way).
 const AFTER_EXIT: Duration = Duration::from_secs(30);
+/// How long a sign-in handed to a terminal counts as open when its command isn't seen to end; then
+/// it can be opened again.
+pub const OPEN_FOR: Duration = Duration::from_secs(120);
 /// How long Settings keeps saying "Signed in".
 pub const SAID_FOR: Duration = Duration::from_secs(10 * 60);
 
@@ -32,6 +35,16 @@ pub struct LoginWatch {
     since: Instant,
     /// When the terminal ended, if it has.
     ended: Option<Instant>,
+}
+
+/// A sign-in that was handed to a terminal, from Settings, onboarding or a phone.
+#[derive(Debug)]
+pub(super) struct LoginOpened {
+    at: Instant,
+    /// What was last known of it: signed in or not, where it has been read, and whether it was
+    /// found ready.
+    signed_in: Option<bool>,
+    ready: bool,
 }
 
 /// An agent that's signed in now, after Trek opened its login terminal.
@@ -55,9 +68,96 @@ impl SignedIn {
 }
 
 impl Workspace {
+    /// The sign-in of `key` (an agent's, or an account's id) was handed to a terminal, from
+    /// Settings or from a phone: it counts as open for a while (`login_open`).
+    pub fn login_opened(&mut self, key: &str, cx: &mut gpui_kit::Context<Self>) {
+        let (signed_in, ready) = self.login_known(key);
+        self.logins_opened.insert(
+            key.to_string(),
+            LoginOpened {
+                at: Instant::now(),
+                signed_in,
+                ready,
+            },
+        );
+        cx.notify();
+        // Drawn again once it stops counting.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OPEN_FOR).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    /// Whether the sign-in of `key` was opened a moment ago and `command`, where it's given,
+    /// hasn't been seen to end since (`setup_ended`), however it ended.
+    pub fn login_open(&self, key: &str, command: Option<&str>) -> bool {
+        self.logins_opened.get(key).is_some_and(|opened| {
+            opened.at.elapsed() < OPEN_FOR
+                && command
+                    .and_then(|c| self.setup_ended.get(c.trim()))
+                    .is_none_or(|end| *end < opened.at)
+        })
+    }
+
+    /// The sign-in of `key` isn't waited on any more: it ended, or never opened. All of them
+    /// without one.
+    pub fn login_over(&mut self, key: Option<&str>) {
+        match key {
+            Some(key) => drop(self.logins_opened.remove(key)),
+            None => self.logins_opened.clear(),
+        }
+    }
+
+    /// Whether `key` (an agent's, or an account's id) is signed in, where that has been read, and
+    /// whether the agent was found ready.
+    fn login_known(&self, key: &str) -> (Option<bool>, bool) {
+        if let Some(status) = self.accounts.status.get(key) {
+            return (Some(status.logged_in || status.account.is_some()), false);
+        }
+        let ready = self
+            .agents
+            .iter()
+            .any(|a| a.agent.key() == key && a.availability == Availability::Ready);
+        (self.agent_signed_in(key), ready)
+    }
+
+    /// Forgets each opened sign-in once its agent or account is signed in, so that it can be
+    /// opened again if the login goes later. Looked at whenever the workspace changes: a scan, a
+    /// probe, a usage reading and a browser sign-in can each be the one to find it.
+    pub(super) fn forget_logins_that_worked(&mut self, cx: &mut gpui_kit::Context<Self>) {
+        cx.observe_self(|ws, _| {
+            let mut opened = std::mem::take(&mut ws.logins_opened);
+            opened.retain(|key, was| {
+                let (signed_in, ready) = ws.login_known(key);
+                let worked = match signed_in {
+                    Some(now) => now && was.signed_in != Some(true),
+                    // Not read since: being asked again isn't an answer, being found ready is.
+                    None => ready && !was.ready,
+                };
+                was.signed_in = signed_in.or(was.signed_in);
+                was.ready = ready;
+                !worked
+            });
+            ws.logins_opened = opened;
+        })
+        .detach();
+    }
+
     /// Whether the agent keyed `key` is signed in as far as Trek knows (the same reading as
     /// Settings › Agents' account line): `None` before it's been read.
     pub fn agent_signed_in(&self, key: &str) -> Option<bool> {
+        // Claude Code and Codex are asked whether they're signed in when they're looked for
+        // (`detect`): a "no" there is the agent's own word, and newer than an account read
+        // before its login went.
+        if matches!(AgentId::from_key(key), AgentId::ClaudeCode | AgentId::Codex)
+            && self
+                .agents
+                .iter()
+                .any(|a| a.agent.key() == key && a.availability == Availability::NeedsLogin)
+        {
+            return Some(false);
+        }
         let status = self.agent_status.get(key);
         match (status, self.acp_info.get(key)) {
             (Some(st), _) => Some(st.logged_in || st.account.is_some()),
@@ -96,6 +196,8 @@ impl Workspace {
             cx.notify();
             return;
         }
+        // Open wherever it was started from: onboarding's counts too.
+        self.login_opened(&key, cx);
         let running = self.login_watch.contains_key(&key);
         self.login_watch.insert(
             key.clone(),
@@ -166,11 +268,165 @@ impl Workspace {
                 self.usage_fetched.remove(key);
                 self.detect_agents(cx);
             }
-            AgentId::ClaudeCode => self.recheck_status(agent, cx),
+            // Whether it's signed in is part of finding it too, asked of it alone here; its
+            // account is read again for Settings.
+            AgentId::ClaudeCode => {
+                self.reread_claude_sign_in(cx);
+                self.recheck_status(agent, cx);
+            }
             // OpenCode, Droid and the ACP agents say it when asked to start a session; what they
             // said before the login (another account's models) isn't kept.
             _ => self.reprobe_acp_agent(key, cx),
         }
+    }
+
+    /// Ask the Claude Code Trek found whether it's signed in (`detect::claude_signed_in`), and
+    /// mark it ready or not by what it says, without looking for every other agent again.
+    fn reread_claude_sign_in(&mut self, cx: &mut gpui_kit::Context<Self>) {
+        if !trek_core::paths::real_agents() {
+            return;
+        }
+        // A scan under way may have asked before the sign-in ended, and would land after this
+        // answer: it goes again once it's done instead, and that answer is the newer.
+        if self.detecting {
+            self.detect_agents(cx);
+            return;
+        }
+        let Some(path) = self
+            .agents
+            .iter()
+            .find(|a| a.agent == AgentId::ClaudeCode)
+            .and_then(|a| a.path.clone())
+        else {
+            // Not found when last looked: it may have just been installed.
+            self.detect_agents(cx);
+            return;
+        };
+        let (tx, rx) = async_channel::bounded(1);
+        trek_core::runtime().spawn(async move {
+            let _ = tx
+                .send(trek_core::detect::claude_signed_in(&path).await)
+                .await;
+        });
+        let task = cx.spawn(async move |this, cx| {
+            if let Ok(said) = rx.recv().await {
+                let _ = this.update(cx, |this, cx| this.claude_said_sign_in(said, cx));
+            }
+        });
+        self.keep(task);
+    }
+
+    /// What Claude Code said of its sign-in (`None`: it couldn't be told, taken as signed in, as
+    /// when it's looked for).
+    pub(super) fn claude_said_sign_in(
+        &mut self,
+        said: Option<bool>,
+        cx: &mut gpui_kit::Context<Self>,
+    ) {
+        let Some(found) = self.agents.iter_mut().find(|a| {
+            a.agent == AgentId::ClaudeCode && a.availability != Availability::NotInstalled
+        }) else {
+            return;
+        };
+        found.availability = if said == Some(false) {
+            Availability::NeedsLogin
+        } else {
+            Availability::Ready
+        };
+        self.claude_on_added_accounts();
+        cx.notify();
+    }
+
+    /// Claude Code is asked about the user's normal login alone (`detect::claude_signed_in`). With
+    /// an account added beside it, a "no" doesn't mean Claude Code can't answer: it stays ready,
+    /// and a thread on a login that's gone says so itself.
+    pub(super) fn claude_on_added_accounts(&mut self) {
+        if !self.has_accounts(&AgentId::ClaudeCode) {
+            return;
+        }
+        for found in &mut self.agents {
+            if found.agent == AgentId::ClaudeCode && found.availability == Availability::NeedsLogin
+            {
+                found.availability = Availability::Ready;
+            }
+        }
+    }
+
+    /// A failed turn's **Sign in**: the agent's own sign-in, in a terminal as Settings runs it,
+    /// and watched until it's signed in (`setup_started`), which a toast then says. The isolated
+    /// app and tests sign in to nothing: they only say what would run.
+    pub fn sign_in_again(&mut self, agent: &AgentId, cx: &mut gpui_kit::Context<Self>) {
+        let Some(setup) = trek_core::catalog::agent_setup(&agent.key()) else {
+            return;
+        };
+        if trek_core::paths::isolated() || cfg!(any(test, feature = "test-support")) {
+            cx.emit(WorkspaceEvent::Toast {
+                message: format!(
+                    "The isolated app signs in to nothing: Trek would run {} in a terminal.",
+                    setup.login
+                ),
+                undo: None,
+            });
+            return;
+        }
+        cx.emit(WorkspaceEvent::RunInTerminal {
+            command: setup.login.to_string(),
+            cwd: None,
+        });
+        cx.notify();
+    }
+
+    /// Screenshots of a failed sign-in (`sign-in-demo`): a thread on `agent` whose first turn
+    /// failed as a signed-out Claude Code's or Codex's does, opened. Nothing is sent to an agent.
+    #[cfg(feature = "shots")]
+    pub fn sign_in_demo(
+        &mut self,
+        agent: &AgentId,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> anyhow::Result<()> {
+        use trek_core::store::Item;
+        let said = match agent {
+            AgentId::ClaudeCode => "Not logged in · Please run /login",
+            AgentId::Codex => "You're not signed in. Run codex login to sign in.",
+            other => anyhow::bail!(
+                "sign-in-demo start|done|claude-code|codex, not {}",
+                other.key()
+            ),
+        };
+        let mut prefs = self.draft_prefs.clone();
+        prefs.agent = agent.clone();
+        prefs.model = None;
+        prefs.worktree = false;
+        prefs.plan = false;
+        let first = "Why does the parser test fail?".to_string();
+        let thread = self
+            .make_thread(
+                None,
+                prefs,
+                &first,
+                false,
+                |t| t.title = "Parser test".into(),
+                cx,
+            )
+            .map_err(|e| anyhow::anyhow!("sign-in-demo: {e:?}"))?;
+        let at = Some(self.now());
+        let live = self.live.entry(thread.clone()).or_default();
+        live.items = trek_core::transcript::Transcript::unsaved(vec![
+            Item::User {
+                text: first,
+                images: vec![],
+                at,
+                resume: None,
+                aside: false,
+            },
+            Item::Error {
+                text: format!("{said}\n\n{}", sign_in_hint(&agent.display_name())),
+            },
+        ]);
+        live.loaded = true;
+        self.navigate(super::Route::Thread(thread), cx);
+        cx.notify();
+        Ok(())
     }
 
     /// A Trek command finished in a terminal: when it was an agent's sign-in, that agent is read
@@ -204,8 +460,9 @@ impl Workspace {
         Some(done.words(&AgentId::from_key(key).display_name()))
     }
 
-    /// A Claude Code or Codex error that says the login is gone says where to sign in again, and
-    /// what Trek knows of the agent is read again, so Settings offers its Sign in.
+    /// A Claude Code or Codex error that says the login is gone says where to sign in again (the
+    /// thread shows a Sign in button in place of that line: `offers_sign_in`), and what Trek
+    /// knows of the agent is read again, so Settings and the new-thread screen offer its sign-in.
     pub(super) fn screen_sign_in(
         &mut self,
         id: &str,
@@ -271,9 +528,57 @@ pub fn sign_in_hint(name: &str) -> String {
     format!("Sign in to {name} again in Settings › Agents & Subscriptions.")
 }
 
+/// Whether a failed turn of `agent`'s with this error offers **Sign in**: it's Claude Code or
+/// Codex, and the error says its login is gone.
+pub fn offers_sign_in(agent: &AgentId, error: &str) -> bool {
+    matches!(agent, AgentId::ClaudeCode | AgentId::Codex) && signed_out(error)
+}
+
+/// The error as shown above its **Sign in** button: without the line that says where Trek signs
+/// the agent in, which the button does. The line stays in what's kept, for where there's no
+/// button (the phone, a bot).
+pub fn without_hint(error: &str, name: &str) -> String {
+    let hint = sign_in_hint(name);
+    error
+        .strip_suffix(hint.as_str())
+        .map(|rest| rest.trim_end().to_string())
+        .unwrap_or_else(|| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{sign_in_hint, signed_out};
+    use super::{offers_sign_in, sign_in_hint, signed_out, without_hint};
+    use trek_core::AgentId;
+
+    /// A Claude Code or Codex turn that failed on its login offers Sign in, and the line that
+    /// sends the user to Settings isn't shown above the button that does it; other agents and
+    /// other failures keep their words as they are.
+    #[test]
+    fn a_failed_sign_in_offers_the_button_in_place_of_the_hint() {
+        let said = format!(
+            "Not logged in · Please run /login\n\n{}",
+            sign_in_hint("Claude Code")
+        );
+        assert!(offers_sign_in(&AgentId::ClaudeCode, &said));
+        assert!(offers_sign_in(
+            &AgentId::Codex,
+            "You're not signed in. Run codex login to sign in."
+        ));
+        assert!(!offers_sign_in(&AgentId::ClaudeCode, "Usage limit reached"));
+        assert!(!offers_sign_in(&AgentId::OpenCode, &said));
+        assert!(!offers_sign_in(
+            &AgentId::Direct("openrouter".into()),
+            &said
+        ));
+        assert_eq!(
+            without_hint(&said, "Claude Code"),
+            "Not logged in · Please run /login"
+        );
+        assert_eq!(
+            without_hint("Invalid API key · Please run /login", "Claude Code"),
+            "Invalid API key · Please run /login"
+        );
+    }
 
     /// Claude Code's and Codex's own ways of saying the login has gone are read as such; other
     /// failures aren't.

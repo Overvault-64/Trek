@@ -483,6 +483,10 @@ impl Connection {
     }
 }
 
+/// How an agent picks the effort for work it hands out: by the job, since its own was picked for
+/// another one.
+const EFFORT: &str = "Pick it for this job, not from your own: low for lookups and mechanical edits, medium for most work, high or xhigh for hard debugging, design or careful review. Default: this thread's.";
+
 /// The orchestration tools: `(name, description, input schema)`, as `trek-mcp orchestrate`
 /// lists them. Trek checks the arguments itself (`trek-mcp` passes them on as they are).
 pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
@@ -490,8 +494,14 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
     vec![
         (
             "list_models",
-            "The agents, models and reasoning efforts Trek can run now, for delegate_task: every provider the user set up in Trek, not only yours. Also how deep this thread is among sub-agents and how many it may run at once.",
-            json!({ "type": "object", "properties": {} }),
+            "The agents, models and reasoning efforts Trek can run now, for delegate_task: every provider the user set up in Trek, not only yours. An agent with many models shows a few and how many `more` it has: `agent` or `find` lists them. Also how deep this thread is among sub-agents and how many it may run at once.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "agent": { "type": "string", "description": "Only this agent's, by key or name." },
+                    "find": { "type": "string", "description": "Only models with these words in their id or name." }
+                }
+            }),
         ),
         (
             "delegate_task",
@@ -503,10 +513,10 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
                     "prompt": { "type": "string", "description": "The complete task for the sub-agent." },
                     "agent": { "type": "string", "description": "Agent key from list_models, e.g. \"codex\" or \"claude-code\". Defaults to this thread's agent." },
                     "model": { "type": "string", "description": "Model id or name from list_models. Defaults to this thread's model (the agent's own default when the sub-agent is another agent)." },
-                    "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Reasoning effort; clamped to what the model supports. Defaults to this thread's effort." },
+                    "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": EFFORT },
                     "mode": { "type": "string", "enum": ["advise", "implement"], "description": "advise: read-only review or research (default). implement: may change files." },
                     "wait": { "type": "boolean", "description": "Wait for the result (true) or return at once and be woken with it (false, the default)." },
-                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait before returning \"running\" (default 600; some agents' tool calls can't wait that long, and get \"running\" sooner). The sub-agent keeps going either way." }
+                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait before returning \"running\" (default 600; some agents' tool calls can't wait that long, and get \"running\" sooner). The sub-agent keeps going." }
                 },
                 "required": ["title", "prompt"]
             }),
@@ -523,8 +533,8 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "The sub-agent's id, as delegate_task returned it." },
-                    "wait": { "type": "boolean", "description": "Wait for it to finish (true) or answer at once (false, the default)." },
-                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait before returning \"running\" (default 600). The sub-agent keeps going either way." }
+                    "wait": { "type": "boolean", "description": "Wait for it to finish. Default false: answer at once." },
+                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait before returning \"running\" (default 600). The sub-agent keeps going." }
                 },
                 "required": ["id"]
             }),
@@ -544,8 +554,9 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
                     "title": { "type": "string", "description": "A few words naming it in the sidebar, e.g. \"Migrate the billing tests\". Defaults to one written from the prompt." },
                     "agent": { "type": "string", "description": "Agent key from list_models. Defaults to this thread's agent." },
                     "model": { "type": "string", "description": "Model id or name from list_models. Defaults to this thread's model (the agent's own default when it's another agent)." },
-                    "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Reasoning effort; clamped to what the model supports. Defaults to this thread's effort." },
-                    "project": { "type": "string", "description": "Another project Trek knows, by name or folder path (list_threads lists them). Defaults to this thread's project." },
+                    "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": EFFORT },
+                    "project": { "type": "string", "description": "Another project Trek knows, by name or folder path (list_threads with projects lists them). Defaults to this thread's project." },
+                    "machine": { "type": "string", "description": "Run it on another computer paired with Trek, by name or id (from list_threads); project, worktree, agent and model are then that computer's." },
                     "worktree": { "type": "boolean", "description": "Run it in a new git worktree of its own (on a new branch), so its changes stay apart from this checkout's. Default false: it works in the project's folder." },
                     "notify": { "type": "boolean", "description": "Wake you with a message when it finishes, fails or needs the user (true, the default), and again after each send_to_thread. false: follow it yourself with thread_status / read_thread." }
                 },
@@ -569,12 +580,20 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "list_threads",
-            "The threads you started (start_thread) or handed off to (handoff), with how each is doing, and the projects Trek knows (for start_thread's project).",
-            json!({ "type": "object", "properties": {} }),
+            "The threads you started (start_thread) or handed off to (handoff), and your running sub-agents (`sub_agent`: follow those with task_status). Working ones first, then waiting on the user, paused, interrupted or failed in the last day and the latest finished; `counts` has all, by status; `machines`, the computers paired with Trek.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "status": { "type": "string", "enum": ["live", "working", "waiting", "paused", "interrupted", "failed", "finished", "all"], "description": "Only these. live, the default, is as above." },
+                    "find": { "type": "string", "description": "Any, however old, with these words in the title or branch." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "At most this many (default 30). Set, it fills up with finished ones." },
+                    "projects": { "type": "boolean", "description": "Also the projects Trek knows, on each computer, for start_thread." }
+                }
+            }),
         ),
         (
             "thread_status",
-            "How a thread you started is doing: working, waiting_for_approval (on the user), paused (at a usage limit), finished or failed; and a preview of its last answer.",
+            "How a thread you started is doing: working, waiting_for_approval (on the user), paused (at a usage limit), interrupted (cut off when Trek closed), finished or failed; and a preview of its last answer.",
             json!({ "type": "object", "properties": { "id": { "type": "string", "description": "The thread's id, as start_thread or handoff returned it." } }, "required": ["id"] }),
         ),
         (
@@ -584,8 +603,8 @@ pub fn tools() -> Vec<(&'static str, &'static str, Value)> {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "The thread's id, as start_thread or handoff returned it." },
-                    "wait": { "type": "boolean", "description": "Wait for it to finish (true) or answer at once (false, the default)." },
-                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait (default 600). The thread keeps going either way." }
+                    "wait": { "type": "boolean", "description": "Wait for it to finish. Default false: answer at once." },
+                    "timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 1800, "description": "With wait=true, how long to wait (default 600). The thread keeps going." }
                 },
                 "required": ["id"]
             }),
@@ -825,6 +844,10 @@ mod tests {
             schema("start_thread")["properties"]
                 .get("project")
                 .is_some()
+        );
+        assert_eq!(
+            schema("start_thread")["properties"]["machine"]["type"],
+            "string"
         );
         assert_eq!(schema("handoff")["required"], json!(["brief"]));
         for name in ["thread_status", "read_thread"] {

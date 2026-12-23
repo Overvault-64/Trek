@@ -4,8 +4,8 @@
 //! owner gave it.
 //!
 //! Trek reminds the owner itself of what's due: a week, two days and the evening before
-//! (docs/bot-staff-plan.md, section 5). The words on a reminder are the feed's, shown to the
-//! owner and to no agent.
+//! (docs/ground-worker.md, "Calendar feeds"). The words on a reminder are the feed's, shown to the owner
+//! and to no agent.
 
 use super::ics;
 use chrono::{Duration, Local, NaiveTime, TimeZone};

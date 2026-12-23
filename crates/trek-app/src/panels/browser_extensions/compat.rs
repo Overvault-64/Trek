@@ -103,6 +103,9 @@ pub struct Plan {
 /// The shim's place for `manifest`'s background (see the module's notes), with the shim at the
 /// folder's root for its pages, and Trek's channel among its permissions.
 pub fn plan(manifest: &Value) -> Plan {
+    if !manifest.is_object() {
+        return Plan::default();
+    }
     let mut plan = background_plan(manifest);
     if !plan.files.iter().any(|(f, _)| f == SHIM_FILE) {
         plan.files.push((SHIM_FILE.to_string(), SHIM.to_string()));

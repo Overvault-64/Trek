@@ -9,11 +9,18 @@
 //! thread runs with its starter's access level at most, and chains of them are capped
 //! (`lineage::MAX_DEPTH`, `MAX_RUNNING`, `MAX_PER_REQUEST`, `MAX_HANDOFFS_IN_A_ROW`).
 
+mod from_machines;
+mod on_machines;
+
+pub(crate) use from_machines::{MachineStart, sent_from_another_computer};
+
 use super::follow_ups::When;
+use super::orchestrate::TaskState;
 use super::{Prefs, Route, UndoAction, Workspace, WorkspaceEvent};
 use crate::ipc::{Call, Reply};
 use gpui_kit::Context;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use trek_core::google::{self, Driver};
 use trek_core::lineage::{
     self, Link, MAX_DEPTH, MAX_HANDOFFS_IN_A_ROW, MAX_PER_REQUEST, MAX_RUNNING,
@@ -36,6 +43,8 @@ pub enum ThreadState {
     NeedsApproval,
     /// Stopped at a usage limit until it resets.
     Paused,
+    /// Cut off by a quit or a crash, and not picked up since.
+    Interrupted,
     Finished,
     Failed,
 }
@@ -44,12 +53,35 @@ pub enum ThreadState {
 /// the folder back, or runs it in the project's folder, from the thread itself.
 const WORKTREE_GONE: &str = "Its worktree folder is gone (removed, as after its branch merged), so it can't run again until the user restores it from the thread.";
 
+/// What a thread's starter was last told of it (`Workspace::awaited`), and its state's key.
+const INTERRUPTED: &str = "interrupted";
+const PAUSED: &str = "paused";
+/// News only: it goes on after a pause its starter was told of.
+const CARRIED_ON: &str = "carried_on";
+
+/// Whether `r` says a quit cut its thread off.
+pub(super) fn says_cut_off(r: &Report) -> bool {
+    r.thread.as_deref() == Some(INTERRUPTED)
+}
+
+/// How long a thread that goes on after a usage limit has to stay at it before its starter hears:
+/// one that meets the limit again straight away didn't.
+const CARRIES_ON_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Which threads `list_threads` was asked for.
+#[derive(Clone, Copy)]
+enum Listed {
+    All,
+    In(ThreadState),
+}
+
 impl ThreadState {
     pub fn key(self) -> &'static str {
         match self {
             ThreadState::Working => "working",
             ThreadState::NeedsApproval => "waiting_for_approval",
             ThreadState::Paused => "paused",
+            ThreadState::Interrupted => INTERRUPTED,
             ThreadState::Finished => "finished",
             ThreadState::Failed => "failed",
         }
@@ -60,6 +92,7 @@ impl ThreadState {
             ThreadState::Working => "Working",
             ThreadState::NeedsApproval => "Needs your approval",
             ThreadState::Paused => "Paused at a usage limit",
+            ThreadState::Interrupted => "Interrupted",
             ThreadState::Finished => "Finished",
             ThreadState::Failed => "Failed",
         }
@@ -83,7 +116,13 @@ impl Workspace {
                 .filter(|s| !s.is_empty())
         };
         let id = text("id").unwrap_or_default().to_string();
+        let remote = crate::machines::is_remote(&id);
         Some(match call.method.as_str() {
+            // On another computer paired with Trek: its answer comes once the machine's does.
+            "start_thread" if text("machine").is_some() => {
+                let machine = text("machine").unwrap_or_default();
+                return self.start_on_machine_for(call, machine, cx);
+            }
             "start_thread" => self.start_agent_thread(caller, &call.params, cx).map(|id| {
                 let mut v = self.thread_json(&id, false);
                 v["note"] = json!("It's in the user's sidebar and runs on its own. Follow it with thread_status or read_thread (wait true to wait for it); send it more with send_to_thread.");
@@ -94,11 +133,22 @@ impl Workspace {
                 v["note"] = json!("Handed off: the new thread has your brief and carries the work on. End your turn now, without doing more here.");
                 v
             }),
-            "list_threads" => Ok(self.list_threads(caller)),
+            "list_threads" => self.list_threads(caller, &call.params),
+            "thread_status" if remote => return self.machine_read(call, &id, false, cx),
             "thread_status" => self.thread_status(caller, &id),
             "read_thread" => {
                 let wait = call.params.get("wait").and_then(Value::as_bool) == Some(true);
-                if wait && self.follows(caller, &id).is_ok() && self.thread_state(&id) == ThreadState::Working {
+                // Not on a machine that can't be reached: it's answered with how it was last heard of.
+                let reachable = !remote || self.machines.reachable_row(&id).is_some();
+                if wait
+                    && reachable
+                    && self.follows(caller, &id).is_ok()
+                    && self.thread_state(&id) == ThreadState::Working
+                {
+                    // A machine's thread: its transcript comes along, for the answer at the end.
+                    if remote {
+                        self.follow_machine_thread_quietly(&id, cx);
+                    }
                     let waiters = self.thread_waiters.entry(id.clone()).or_default();
                     // Calls given up on since (their connections closed) wait no more.
                     waiters.retain(|w| !w.is_closed());
@@ -107,12 +157,18 @@ impl Workspace {
                     let _ = call.reply.try_send(Reply::WaitingOnThread(id, wait));
                     return None;
                 }
+                if remote {
+                    return self.machine_read(call, &id, true, cx);
+                }
                 let read = self.read_thread(caller, &id);
                 // Read now, its news needn't wake the agent later.
                 if read.is_ok() && self.thread_state(&id) != ThreadState::Working {
                     self.heard(caller, &id);
                 }
                 read
+            }
+            "send_to_thread" if remote => {
+                return self.send_on_machine_for(call, &id, text("prompt"), text("when"), cx);
             }
             "send_to_thread" => {
                 self.send_to_thread(caller, &id, text("prompt"), text("when"), cx)
@@ -134,13 +190,42 @@ impl Workspace {
 
     /// How many levels of agent-started threads (or sub-agents) `id` sits under.
     pub fn lineage_depth(&self, id: &str) -> usize {
-        lineage::depth(id, |t| {
+        let up = |t: &str| {
             let t = self
                 .thread(t)
                 .cloned()
                 .or_else(|| self.store.thread(t).ok().flatten())?;
             t.started_by.or(t.parent_id)
-        })
+        };
+        let here = lineage::depth(id, &up);
+        let from_machines = &self.machines.agents.from_machines;
+        if from_machines.is_empty() {
+            return here;
+        }
+        // A chain an agent on another computer started goes on from how deep it was there: its
+        // top, or the thread that top was handed off from (a handoff starts no deeper).
+        let mut top = id.to_string();
+        for _ in 0..=here {
+            match up(&top) {
+                Some(p) => top = p,
+                None => break,
+            }
+        }
+        for _ in 0..=16 {
+            if let Some(start) = self.machine_start_of(&top) {
+                return here + start.depth;
+            }
+            let before = self
+                .thread(&top)
+                .cloned()
+                .or_else(|| self.store.thread(&top).ok().flatten())
+                .and_then(|t| t.continued_from);
+            match before {
+                Some(p) => top = p,
+                None => break,
+            }
+        }
+        here
     }
 
     /// `caller` as a thread whose agent may start threads of the user's own: one the user can
@@ -162,16 +247,18 @@ impl Workspace {
     }
 
     /// Threads `caller`'s agent started (and their continuations), oldest first.
+    /// Those on other computers paired with Trek too (`on_machines`).
     pub fn started_threads(&self, caller: &str) -> Vec<&Thread> {
         let mut out: Vec<&Thread> = self
             .threads
             .iter()
+            .chain(self.machines.list.iter().flat_map(|m| m.threads.iter()))
             .filter(|t| {
                 t.started_by.as_deref() == Some(caller)
                     || t.continued_from.as_deref() == Some(caller)
             })
             .collect();
-        out.sort_by_key(|t| t.created_at);
+        out.sort_by_key(|t| self.started_at(t));
         out
     }
 
@@ -224,6 +311,49 @@ impl Workspace {
         n
     }
 
+    /// `caller`, if its agent may start another thread now: not too deep a chain of them, not
+    /// too many at work, nor started since the user's last message (here and on other computers
+    /// alike, starts a machine hasn't answered yet included).
+    fn start_caps(&self, caller: &str) -> Result<Thread, String> {
+        let parent = self.may_spawn(caller, "start threads")?;
+        let depth = self.lineage_depth(caller);
+        if depth >= MAX_DEPTH {
+            return Err(format!(
+                "This thread is {depth} levels down a chain of threads that agents started, and Trek allows no deeper: do this part yourself, or leave it for the user."
+            ));
+        }
+        let asked = self.starting(caller);
+        let running = asked
+            + self
+                .started_threads(caller)
+                .into_iter()
+                .filter(|t| {
+                    t.started_by.as_deref() == Some(caller)
+                        && self.thread_state(&t.id) == ThreadState::Working
+                })
+                .count();
+        if running >= MAX_RUNNING {
+            return Err(format!(
+                "This thread already has {running} threads it started at work, the most Trek allows at once. Wait for one to finish (read_thread with wait true), then start the next."
+            ));
+        }
+        let since = self.last_asked(caller);
+        let started = asked
+            + self
+                .started_threads(caller)
+                .into_iter()
+                .filter(|t| {
+                    t.continued_from.is_none() && since.is_none_or(|s| self.started_at(t) >= s)
+                })
+                .count();
+        if started >= MAX_PER_REQUEST {
+            return Err(format!(
+                "You've started {MAX_PER_REQUEST} threads since the user's last message, the most Trek allows. Report what you have and let the user decide what's next."
+            ));
+        }
+        Ok(parent)
+    }
+
     /// Start a thread of the user's own for `caller`'s agent, as `params` ask (`start_thread`).
     /// Returns its id.
     pub fn start_agent_thread(
@@ -232,37 +362,7 @@ impl Workspace {
         params: &Value,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        let parent = self.may_spawn(caller, "start threads")?;
-        let depth = self.lineage_depth(caller);
-        if depth >= MAX_DEPTH {
-            return Err(format!(
-                "This thread is {depth} levels down a chain of threads that agents started, and Trek allows no deeper: do this part yourself, or leave it for the user."
-            ));
-        }
-        let running = self
-            .started_threads(caller)
-            .into_iter()
-            .filter(|t| {
-                t.started_by.as_deref() == Some(caller)
-                    && self.thread_state(&t.id) == ThreadState::Working
-            })
-            .count();
-        if running >= MAX_RUNNING {
-            return Err(format!(
-                "This thread already has {running} threads it started at work, the most Trek allows at once. Wait for one to finish (read_thread with wait true), then start the next."
-            ));
-        }
-        let since = self.last_asked(caller);
-        let started = self
-            .started_threads(caller)
-            .into_iter()
-            .filter(|t| t.continued_from.is_none() && since.is_none_or(|s| t.created_at >= s))
-            .count();
-        if started >= MAX_PER_REQUEST {
-            return Err(format!(
-                "You've started {MAX_PER_REQUEST} threads since the user's last message, the most Trek allows. Report what you have and let the user decide what's next."
-            ));
-        }
+        let parent = self.start_caps(caller)?;
         let text = |k: &str| {
             params
                 .get(k)
@@ -356,7 +456,7 @@ impl Workspace {
             cx,
         );
         if notify {
-            self.awaited.insert(id.clone());
+            self.await_thread(&id);
         }
         let first = Queued::sent_by(self.sender(caller), prompt);
         self.deliver(&id, first, None, false, cx);
@@ -554,6 +654,9 @@ impl Workspace {
 
     /// `id`, if `caller`'s agent may follow it: a thread it started, or handed off to.
     fn follows(&self, caller: &str, id: &str) -> Result<&Thread, String> {
+        if crate::machines::is_remote(id) {
+            return self.follows_on_machine(caller, id);
+        }
         let known = self
             .thread(id)
             .cloned()
@@ -563,7 +666,7 @@ impl Workspace {
         });
         if id.is_empty() || !ours {
             return Err(format!(
-                "This thread didn't start a thread “{id}”. Use the id start_thread or handoff returned (list_threads lists them)."
+                "This thread didn't start a thread “{id}”. Use the id start_thread or handoff returned (list_threads finds them)."
             ));
         }
         self.thread(id)
@@ -572,6 +675,10 @@ impl Workspace {
 
     /// Where thread `id` stands.
     pub fn thread_state(&self, id: &str) -> ThreadState {
+        // One an agent here started on another computer: as its row says there.
+        if crate::machines::is_remote(id) && self.agent_started_there(id) {
+            return self.machine_thread_state(id);
+        }
         let Some(t) = self.thread(id) else {
             return ThreadState::Finished;
         };
@@ -599,7 +706,153 @@ impl Workspace {
         if t.run_state == RunState::Failed {
             return ThreadState::Failed;
         }
+        // Left as it is by the user, it still didn't finish.
+        if self.left_cut_off(id) || self.interrupted_offer(id).is_some_and(|o| o.open()) {
+            return ThreadState::Interrupted;
+        }
         ThreadState::Finished
+    }
+
+    /// The agent that started `id` waits to hear how its work goes, over a restart too.
+    pub(super) fn await_thread(&mut self, id: &str) {
+        self.awaited.entry(id.to_string()).or_insert(None);
+        if let Err(e) = self.store.await_thread(id) {
+            tracing::warn!("keep that {id} is awaited: {e:#}");
+        }
+    }
+
+    pub(super) fn stop_awaiting(&mut self, id: &str) {
+        if self.awaited.remove(id).is_some()
+            && let Err(e) = self.store.stop_awaiting(id)
+        {
+            tracing::warn!("stop awaiting {id}: {e:#}");
+        }
+    }
+
+    fn set_told(&mut self, id: &str, told: Option<&str>) {
+        let Some(t) = self.awaited.get_mut(id) else {
+            return;
+        };
+        *t = told.map(str::to_string);
+        if let Err(e) = self.store.told_of_awaited(id, told) {
+            tracing::warn!("keep what was told of {id}: {e:#}");
+        }
+    }
+
+    fn told(&self, id: &str) -> Option<&str> {
+        self.awaited.get(id)?.as_deref()
+    }
+
+    /// At launch, before `restore_wakes`: the threads agents wait to hear of, as the last run left
+    /// them. For each the quit cut off, a report of that is held for its starter, in place of any
+    /// older news it hadn't heard; once, however often Trek starts before it's picked up.
+    pub(super) fn restore_awaited(&mut self) {
+        let awaited = self.store.awaited_threads().unwrap_or_else(|e| {
+            tracing::warn!("read awaited threads: {e:#}");
+            vec![]
+        });
+        for (id, told) in awaited {
+            // One on another computer has no row until that computer is heard from.
+            let remote = crate::machines::is_remote(&id);
+            let known = match remote {
+                true => self.machines.started_here(&id),
+                false => self.thread(&id).is_some(),
+            };
+            // What's kept for one that's saved here and can't be read stays.
+            if !known && !remote && !self.store.may_forget(&id) {
+                continue;
+            }
+            if !known {
+                let _ = self.store.stop_awaiting(&id);
+            } else {
+                self.awaited.insert(id, told);
+            }
+        }
+        let cut = self.store.interrupted_turns().unwrap_or_default();
+        for id in cut.into_iter().map(|t| t.thread) {
+            if !self.awaited.contains_key(&id) || self.told(&id) == Some(INTERRUPTED) {
+                continue;
+            }
+            let Some((parent, report)) = self.news_of(&id, INTERRUPTED) else {
+                continue;
+            };
+            match self.store.hold_report(&parent, &report) {
+                Ok(()) => self.set_told(&id, Some(INTERRUPTED)),
+                Err(e) => tracing::warn!("keep the thread's report: {e:#}"),
+            }
+        }
+    }
+
+    /// A turn of `id` starts. News that it was cut off is old then, if its starter hasn't heard
+    /// it. After a pause it was told of, it hears that the thread carries on, once it has.
+    pub(super) fn awaited_goes_on(&mut self, id: &str, cx: &mut Context<Self>) {
+        match self.told(id) {
+            // Only a command (`/compact`): it's as cut off as it was.
+            Some(INTERRUPTED)
+                if self.left_cut_off(id)
+                    || self.interrupted_offer(id).is_some_and(|o| o.open()) => {}
+            Some(INTERRUPTED) => {
+                self.set_told(id, None);
+                self.drop_news(id, INTERRUPTED);
+            }
+            Some(PAUSED) => {
+                let id = id.to_string();
+                let check = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(CARRIES_ON_AFTER).await;
+                    let _ = this.update(cx, |ws, cx| ws.carried_on(&id, cx));
+                });
+                self.keep(check);
+            }
+            Some(_) => self.set_told(id, None),
+            None => {}
+        }
+    }
+
+    fn carried_on(&mut self, id: &str, cx: &mut Context<Self>) {
+        let state = self.thread_state(id);
+        if self.told(id) != Some(PAUSED) || state == ThreadState::Paused {
+            return;
+        }
+        self.set_told(id, None);
+        // It never heard of the pause: neither is news.
+        if !self.drop_news(id, PAUSED) && state == ThreadState::Working {
+            self.wake_starter(id, CARRIED_ON, cx);
+        }
+    }
+
+    /// Whether what `r` says of a thread still holds, as it's about to be told. How work ended
+    /// always does.
+    pub(super) fn still_news(&self, r: &Report) -> bool {
+        // On another computer not heard from yet: nothing says it's over.
+        if crate::machines::is_remote(&r.id) && self.machines.row_any(&r.id).is_none() {
+            return true;
+        }
+        let state = || self.thread_state(&r.id);
+        match r.thread.as_deref() {
+            Some("waiting_for_approval") => state() == ThreadState::NeedsApproval,
+            Some(INTERRUPTED) => state() == ThreadState::Interrupted,
+            // One whose limit reset with nobody resuming it stopped there all the same.
+            Some(PAUSED) => self.thread(&r.id).is_some() && state() != ThreadState::Working,
+            Some(CARRIED_ON) => state() == ThreadState::Working,
+            _ => true,
+        }
+    }
+
+    /// Drop the news that `id` is in `state` if its starter hasn't heard it. Whether there was any.
+    fn drop_news(&mut self, id: &str, state: &str) -> bool {
+        let Some(parent) = self.thread(id).and_then(|t| t.started_by.clone()) else {
+            return false;
+        };
+        let held = [&self.wakes, &self.parked].into_iter().any(|line| {
+            line.get(&parent).is_some_and(|w| {
+                w.iter()
+                    .any(|r| r.id == id && r.thread.as_deref() == Some(state))
+            })
+        });
+        if held {
+            self.heard(&parent, id);
+        }
+        held
     }
 
     /// `id`'s last answer: what it said in its last turn, or why that failed.
@@ -649,9 +902,10 @@ impl Workspace {
         {
             v["continued_in"] = json!(next.id);
         }
-        if let Some(a) = self
-            .thread_answer(id)
-            .filter(|_| answer && state != ThreadState::Working)
+        // Its history is read only for an answer that's wanted: it can be thousands of items.
+        if let Some(a) = (answer && state != ThreadState::Working)
+            .then(|| self.thread_answer(id))
+            .flatten()
         {
             v["answer"] = json!(orch::cap(
                 &a,
@@ -659,52 +913,206 @@ impl Workspace {
                 "Open the thread for the rest."
             ));
         }
-        if state != ThreadState::Working && super::worktree_missing(t) {
-            v["note"] = json!(WORKTREE_GONE);
-        }
-        let waiting = self.messages_waiting(id);
-        if waiting > 0 {
-            v["messages_waiting"] = json!(waiting);
-        }
-        if self.left_from_agents(id) > 0 && v.get("note").is_none() {
+        self.add_waits(t, state, &mut v);
+        if state == ThreadState::Paused && self.limit_has_reset(id) && v.get("note").is_none() {
             v["note"] = json!(
-                "Messages from agents wait there with no turn to go into: they go with the user's next message, when the user sends them, or with your next one."
+                "Its usage limit has reset. It stays stopped until the user resumes it or you message it (send_to_thread)."
             );
+        }
+        if crate::machines::is_remote(id) {
+            self.machine_json(id, &mut v);
         }
         v
     }
 
-    pub fn list_threads(&self, caller: &str) -> Value {
-        let threads: Vec<Value> = self
+    /// Adds to `v` what holds thread `t` up: its folder gone, messages waiting.
+    fn add_waits(&self, t: &Thread, state: ThreadState, v: &mut Value) {
+        let waiting = self.messages_waiting(&t.id);
+        if waiting > 0 {
+            v["messages_waiting"] = json!(waiting);
+        }
+        if state != ThreadState::Working && super::worktree_missing(t) {
+            v["note"] = json!(WORKTREE_GONE);
+        } else if self.left_from_agents(&t.id) > 0 {
+            v["note"] = json!(
+                "Messages from agents wait there with no turn to go into: they go with the user's next message, when the user sends them, or with your next one."
+            );
+        }
+    }
+
+    /// What every row of `list_threads` says: which it is, how it stands and since when.
+    fn row(&self, t: &Thread, state: ThreadState) -> Value {
+        let ended = matches!(state, ThreadState::Finished | ThreadState::Failed);
+        json!({
+            "id": t.id,
+            "title": t.title,
+            "status": state.key(),
+            "model": self.model_label(t),
+            (if ended { "ended" } else { "since" }): trek_time::relative(t.updated_at),
+        })
+    }
+
+    /// A thread as `list_threads` lists it: enough to pick one. `thread_status` has the rest.
+    /// Never reads a history: a thread that has led others for weeks has hundreds of them.
+    fn thread_row(&self, t: &Thread, state: ThreadState, caller: &str) -> Value {
+        let mut v = self.row(t, state);
+        if t.continued_from.as_deref() == Some(caller) {
+            v["relation"] = json!("handed_off_to");
+        }
+        if let Some(next) = self
+            .threads
+            .iter()
+            .find(|n| n.continued_from.as_deref() == Some(t.id.as_str()))
+        {
+            v["continued_in"] = json!(next.id);
+        }
+        let home = self.thread(caller).and_then(|c| self.project_dir(c));
+        if let Some(p) = self.project_dir(t).filter(|p| home.as_ref() != Some(p)) {
+            v["project"] = json!(trek_core::paths::tildify(&p));
+        }
+        if let Some(w) = &t.worktree {
+            v["worktree_branch"] = json!(w.branch);
+        }
+        self.add_waits(t, state, &mut v);
+        if crate::machines::is_remote(&t.id) {
+            self.machine_json(&t.id, &mut v);
+        }
+        v
+    }
+
+    /// What `caller`'s agent has going (`list_threads`): its threads and running sub-agents, those
+    /// at work first, then those waiting on the user, paused, cut off or failed lately, and the last few that
+    /// finished. The others are counted, and listed when it asks (`status`, `find`, `limit`).
+    pub fn list_threads(&self, caller: &str, asked: &Value) -> Result<Value, String> {
+        let find = (asked.get("find").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|f| !f.is_empty());
+        let limit = (asked.get("limit").and_then(Value::as_u64))
+            .map(|n| (n as usize).clamp(1, lineage::LIST_MOST));
+        // `None`: what's going on now.
+        let want = match asked.get("status").and_then(Value::as_str).map(str::trim) {
+            None | Some("") => find.map(|_| Listed::All),
+            Some("live") => None,
+            Some("all") => Some(Listed::All),
+            Some("working") => Some(Listed::In(ThreadState::Working)),
+            Some("waiting" | "waiting_for_approval") => {
+                Some(Listed::In(ThreadState::NeedsApproval))
+            }
+            Some("paused") => Some(Listed::In(ThreadState::Paused)),
+            Some("interrupted") => Some(Listed::In(ThreadState::Interrupted)),
+            Some("failed") => Some(Listed::In(ThreadState::Failed)),
+            Some("finished") => Some(Listed::In(ThreadState::Finished)),
+            Some(other) => {
+                return Err(format!(
+                    "No status “{other}”: live (the default), working, waiting, paused, interrupted, failed, finished or all."
+                ));
+            }
+        };
+
+        // Each with its state, those at work first and the latest first among each.
+        let mut started: Vec<(ThreadState, &Thread)> = self
             .started_threads(caller)
             .into_iter()
-            .map(|t| {
-                let mut v = self.thread_json(&t.id, false);
-                v["relation"] = json!(if t.continued_from.as_deref() == Some(caller) {
-                    "handed_off_to"
-                } else {
-                    "started"
-                });
+            .map(|t| (self.thread_state(&t.id), t))
+            .collect();
+        let count = |state| started.iter().filter(|(s, _)| *s == state).count();
+        let counts = json!({
+            "working": count(ThreadState::Working),
+            "waiting": count(ThreadState::NeedsApproval),
+            "paused": count(ThreadState::Paused),
+            "interrupted": count(ThreadState::Interrupted),
+            "failed": count(ThreadState::Failed),
+            "finished": count(ThreadState::Finished),
+        });
+        let at_work = started
+            .iter()
+            .filter(|(s, t)| *s == ThreadState::Working && t.started_by.as_deref() == Some(caller))
+            .count();
+        started.extend(self.running_children(caller).into_iter().map(|t| {
+            let state = match self.task_state(&t.id) {
+                TaskState::NeedsYou => ThreadState::NeedsApproval,
+                _ => ThreadState::Working,
+            };
+            (state, t)
+        }));
+        // One that ended with messages still waiting in it isn't done with: it waits on the user
+        // too.
+        let held: HashSet<&str> = started
+            .iter()
+            .filter(|(s, t)| {
+                matches!(
+                    s,
+                    ThreadState::Finished | ThreadState::Failed | ThreadState::Interrupted
+                ) && self.messages_waiting(&t.id) > 0
+            })
+            .map(|(_, t)| t.id.as_str())
+            .collect();
+        started.sort_by_key(|(state, t)| {
+            let place = match state {
+                _ if held.contains(t.id.as_str()) => 1,
+                ThreadState::Working => 0,
+                ThreadState::NeedsApproval => 1,
+                ThreadState::Paused => 2,
+                ThreadState::Interrupted => 3,
+                ThreadState::Failed => 4,
+                ThreadState::Finished => 5,
+            };
+            (place, std::cmp::Reverse((t.updated_at, t.created_at)))
+        });
+
+        let lately = trek_core::store::now_ms() - lineage::FAILED_LATELY_MS;
+        let named = |t: &Thread| {
+            let branch = t.worktree.as_ref().map_or("", |w| w.branch.as_str());
+            find.is_none_or(|f| lineage::matches(f, &[&t.title, branch]))
+        };
+        let mut shown: Vec<&(ThreadState, &Thread)> = started
+            .iter()
+            .filter(|(_, t)| named(t))
+            .filter(|(state, t)| match want {
+                Some(Listed::All) => true,
+                Some(Listed::In(s)) => *state == s,
+                None => match state {
+                    _ if held.contains(t.id.as_str()) => true,
+                    ThreadState::Finished => false,
+                    ThreadState::Failed | ThreadState::Interrupted => t.updated_at >= lately,
+                    _ => true,
+                },
+            })
+            .collect();
+        if want.is_none() {
+            // The latest to finish come after, up to the number it asked for.
+            let room = limit.map_or(lineage::LIST_FINISHED, |n| n.saturating_sub(shown.len()));
+            shown.extend(
+                started
+                    .iter()
+                    .filter(|(state, t)| {
+                        *state == ThreadState::Finished && !held.contains(t.id.as_str()) && named(t)
+                    })
+                    .take(room),
+            );
+        }
+        let found = shown.len();
+        shown.truncate(limit.unwrap_or(lineage::LIST_USUAL));
+        let threads: Vec<Value> = shown
+            .iter()
+            .map(|(state, t)| {
+                if t.parent_id.as_deref() != Some(caller) {
+                    return self.thread_row(t, *state, caller);
+                }
+                let mut v = self.row(t, *state);
+                v["sub_agent"] = json!(true);
                 v
             })
             .collect();
+        let listed = threads.len();
+
         let me = self.thread(caller);
         let depth = self.lineage_depth(caller);
-        let running = self
-            .started_threads(caller)
-            .into_iter()
-            .filter(|t| {
-                t.started_by.as_deref() == Some(caller)
-                    && self.thread_state(&t.id) == ThreadState::Working
-            })
-            .count();
-        let projects: Vec<Value> = self
-            .workspace_projects()
-            .iter()
-            .map(|p| json!({ "name": p.name, "path": trek_core::paths::tildify(&p.path) }))
-            .collect();
-        json!({
+        let mut v = json!({
             "threads": threads,
+            "counts": counts,
+            // Opens one in Trek (`deep_link`): an agent can show it to the user.
+            "link": "trek://thread/<id>",
             "this_thread": {
                 "id": caller,
                 "started_by": me.and_then(|t| t.started_by.clone()),
@@ -712,17 +1120,47 @@ impl Workspace {
                 "depth": depth,
                 "max_depth": MAX_DEPTH,
                 "can_start_threads": depth < MAX_DEPTH && me.is_some_and(|t| t.parent_id.is_none() && t.side_of.is_none()),
-                "working": running,
+                "working": at_work,
                 "max_working": MAX_RUNNING,
             },
-            "projects": projects,
-        })
+        });
+        // Asked for by status or words: how many more fit. Otherwise: how many there are besides.
+        let rest = match want {
+            Some(_) => found - listed,
+            None => started.iter().filter(|(_, t)| named(t)).count() - listed,
+        };
+        if rest > 0 {
+            v["not_listed"] = json!(rest);
+            v["note"] = json!(match want {
+                Some(_) if listed == lineage::LIST_MOST => "More match: narrow it with find.",
+                Some(_) => "More match: raise limit, or narrow it with find.",
+                None => "The others ended earlier or didn't fit: status, find or limit lists them.",
+            });
+        }
+        // Other computers paired with Trek (`machine`); the projects of those online come with
+        // this one's.
+        let (machines, theirs) = self.machines_json();
+        if !machines.is_empty() {
+            v["machines"] = json!(machines);
+        }
+        if asked.get("projects").and_then(Value::as_bool) == Some(true) {
+            let mut projects: Vec<Value> = self
+                .workspace_projects()
+                .iter()
+                .map(|p| json!({ "name": p.name, "path": trek_core::paths::tildify(&p.path) }))
+                .collect();
+            projects.extend(theirs);
+            v["projects"] = json!(projects);
+        }
+        Ok(v)
     }
 
     pub fn thread_status(&self, caller: &str, id: &str) -> Result<Value, String> {
         self.follows(caller, id)?;
         let mut v = self.thread_json(id, false);
-        v["messages_waiting"] = json!(self.messages_waiting(id));
+        if v.get("messages_waiting").is_none() {
+            v["messages_waiting"] = json!(self.messages_waiting(id));
+        }
         if self.user_stopped(id) {
             v["stopped_by_user"] = json!(true);
         }
@@ -739,6 +1177,8 @@ impl Workspace {
                         _ => None,
                     })
                 });
+                // On a machine, what its row says it does now when its transcript doesn't.
+                let step = step.or_else(|| self.machine_step(id));
                 if let Some(s) = step {
                     v["latest_step"] = json!(s);
                 }
@@ -755,7 +1195,9 @@ impl Workspace {
     pub fn read_thread(&self, caller: &str, id: &str) -> Result<Value, String> {
         self.follows(caller, id)?;
         let mut v = self.thread_json(id, true);
-        if self.thread_state(id) == ThreadState::Working {
+        // On a machine out of reach, no wait would end sooner: its note says so (`machine_json`).
+        let offline = crate::machines::is_remote(id) && self.machines.reachable_row(id).is_none();
+        if self.thread_state(id) == ThreadState::Working && !offline {
             v["note"] =
                 json!("Still working. Call read_thread with wait true to wait for its answer.");
         }
@@ -802,7 +1244,7 @@ impl Workspace {
         }
         // The agent that sent it hears how this goes, as it heard of the thread's first work.
         if t.notify_starter {
-            self.awaited.insert(id.to_string());
+            self.await_thread(id);
         }
         let message = Queued::sent_by(self.sender(caller), prompt);
         let delivery = self.send_from_agent(id, message, when, cx);
@@ -836,64 +1278,90 @@ impl Workspace {
         // Its answer reached the agent in a call, or the user stopped it: no message needed.
         let finished = matches!(state, ThreadState::Finished | ThreadState::Failed);
         if heard || interrupted {
+            // Older news of it, still on its way, is over too.
+            if let Some(parent) = self.thread(id).and_then(|t| t.started_by.clone()) {
+                self.heard(&parent, id);
+            }
             if finished || interrupted {
-                self.awaited.remove(id);
+                self.stop_awaiting(id);
+            } else if self.at_usage_limit(id) {
+                self.set_told(id, Some(PAUSED));
+            } else if crate::machines::is_remote(id) && state != ThreadState::Paused {
+                self.set_told(id, Some(state.key()));
             }
             return;
         }
-        if !self.awaited.contains(id)
-            || !matches!(
-                state,
-                ThreadState::Finished | ThreadState::Failed | ThreadState::NeedsApproval
-            )
-        {
+        if !self.awaited.contains_key(id) {
             return;
         }
-        // Done with this stretch of work: the next wake-up waits for the next send_to_thread.
-        if finished {
-            self.awaited.remove(id);
+        match state {
+            // Waiting for the connection isn't news: it goes on by itself. Nor is the same limit
+            // met again.
+            ThreadState::Paused => {
+                if self.told(id) != Some(PAUSED) && self.at_usage_limit(id) {
+                    self.wake_starter(id, PAUSED, cx);
+                    self.set_told(id, Some(PAUSED));
+                }
+            }
+            ThreadState::Finished | ThreadState::Failed | ThreadState::NeedsApproval => {
+                self.wake_starter(id, state.key(), cx);
+                // Done with this stretch of work: the next wake-up waits for the next
+                // send_to_thread. Its report is held first, so a crash here loses nothing.
+                if finished {
+                    self.stop_awaiting(id);
+                } else if crate::machines::is_remote(id) {
+                    // Heard of again after a restart, it's news only if it has moved since.
+                    self.set_told(id, Some(state.key()));
+                }
+            }
+            // One here was told of at launch (`restore_awaited`). It's still awaited: taken up
+            // again, how that goes is news too.
+            ThreadState::Interrupted if crate::machines::is_remote(id) => {
+                self.wake_starter(id, INTERRUPTED, cx);
+                self.set_told(id, Some(INTERRUPTED));
+            }
+            ThreadState::Working | ThreadState::Interrupted => {}
         }
-        self.wake_starter(id, state, cx);
     }
 
-    /// Wake the agent that started `id` with how it stands (`state`): in line with its
-    /// sub-agents' reports (`gather_wakes`), kept in the store until it hears it. Not for a
-    /// handoff's thread, not for a starter that's gone or isn't the user's own thread, and not
-    /// past `MAX_PER_REQUEST` such wake-ups since the user's last message there.
-    fn wake_starter(&mut self, id: &str, state: ThreadState, cx: &mut Context<Self>) {
-        let Some(t) = self.thread(id).cloned() else {
-            return;
-        };
-        let Some(parent) = t
-            .started_by
-            .clone()
-            .filter(|_| t.notify_starter && t.continued_from.is_none())
-        else {
-            return;
-        };
+    /// News of `id` for the agent that started it, being in `state` (a `ThreadState::key`, or
+    /// `CARRIED_ON`), and that agent's thread. Not for a handoff's thread here (the thread it
+    /// continues is done; one on another computer is followed in its place, `machine_handoffs`),
+    /// nor for a starter that's gone or isn't the user's own thread.
+    fn news_of(&self, id: &str, state: &str) -> Option<(String, Report)> {
+        let t = self.thread(id)?;
+        let parent = t.started_by.clone().filter(|_| {
+            t.notify_starter && (t.continued_from.is_none() || crate::machines::is_remote(id))
+        })?;
         if self
             .thread(&parent)
             .is_none_or(|p| p.archived_at.is_some() || p.parent_id.is_some() || p.side_of.is_some())
         {
-            return;
+            return None;
         }
-        let pending = self.wakes.get(&parent).map_or(0, |w| {
-            w.iter()
-                .filter(|r| r.thread.is_some() && r.id != id)
-                .count()
-        });
-        if self.thread_wakes_since_asked(&parent) + pending >= MAX_PER_REQUEST {
-            tracing::info!(
-                "not waking {parent} for thread {id}: {MAX_PER_REQUEST} wake-ups since the user's last message"
-            );
-            return;
-        }
-        let outcome = match state {
-            ThreadState::Failed => Outcome::Failed(
+        // A thread on another computer says which: "Opus 5.5 on Studio PC".
+        let model = match self.machines.name_of(id) {
+            Some(name) => format!("{} on {name}", self.model_label(t)),
+            None => self.model_label(t),
+        };
+        let report = Report {
+            id: id.to_string(),
+            title: t.title.clone(),
+            model,
+            outcome: self.wake_outcome(id, state),
+            thread: Some(state.into()),
+        };
+        Some((parent, report))
+    }
+
+    /// What a thread's wake-up says of it, being in `state`.
+    fn wake_outcome(&self, id: &str, state: &str) -> Outcome {
+        match state {
+            "failed" => Outcome::Failed(
                 self.thread_answer(id)
                     .unwrap_or_else(|| "It stopped without saying why.".into()),
             ),
-            ThreadState::NeedsApproval => {
+            "waiting_for_approval" => {
                 let asked = self
                     .live
                     .get(id)
@@ -904,44 +1372,128 @@ impl Workspace {
                         } else {
                             format!("{}: {}", p.title, p.detail)
                         }
-                    });
+                    })
+                    // A machine's thread whose card isn't drawn here: what its row says it asks.
+                    .or_else(|| self.machines.needs_text(id).map(str::to_string));
                 Outcome::Done(asked.unwrap_or_else(|| "a request".into()))
             }
+            PAUSED => Outcome::Done(
+                self.limit_resets_at(id)
+                    .map(|at| {
+                        let when = crate::time::reset_clock(at, self.now());
+                        format!(", which resets {when}")
+                    })
+                    .unwrap_or_default(),
+            ),
+            CARRIED_ON => Outcome::Done(String::new()),
+            INTERRUPTED => Outcome::Done(
+                self.thread_answer(id)
+                    .unwrap_or_else(|| "(Nothing yet.)".into()),
+            ),
             _ => Outcome::Done(
                 self.thread_answer(id)
                     .unwrap_or_else(|| "(It finished without saying anything.)".into()),
             ),
+        }
+    }
+
+    /// When the usage limit `id` is paused at resets, if that's known.
+    fn limit_resets_at(&self, id: &str) -> Option<i64> {
+        match self.machines.row_any(id) {
+            Some(r) => r.pause.as_ref()?.resets_at,
+            None => self.pause(id)?.resets_at,
+        }
+    }
+
+    /// Whether the limit `id` is paused at has reset, with nobody resuming it.
+    fn limit_has_reset(&self, id: &str) -> bool {
+        match self.machines.row_any(id) {
+            Some(r) => r.pause.as_ref().is_some_and(|p| p.cleared),
+            None => self.pause(id).is_some_and(|p| p.cleared),
+        }
+    }
+
+    /// Whether `id` is paused at a usage limit, rather than waiting for the connection.
+    fn at_usage_limit(&self, id: &str) -> bool {
+        if self.thread_state(id) != ThreadState::Paused {
+            return false;
+        }
+        match self.machines.row_any(id) {
+            Some(r) => on_machines::at_limit(r),
+            None => self.pause(id).is_some_and(|p| !p.offline),
+        }
+    }
+
+    /// Wake the agent that started `id` with how it stands (`news_of`): in line with its
+    /// sub-agents' reports (`gather_wakes`), kept in the store until it hears it. Past
+    /// `MAX_PER_REQUEST` such wake-ups since the user's last message there, or while that thread
+    /// waits for the user itself (a quit cut it off), or for what happened on another computer
+    /// while Trek was closed here, the news is kept for after their next one,
+    /// and the transcript says so.
+    fn wake_starter(&mut self, id: &str, state: &str, cx: &mut Context<Self>) {
+        self.wake_starter_with(id, state, None, cx);
+    }
+
+    /// `wake_starter`, telling `said` rather than what `state` does.
+    pub(super) fn wake_starter_with(
+        &mut self,
+        id: &str,
+        state: &str,
+        said: Option<Outcome>,
+        cx: &mut Context<Self>,
+    ) {
+        let away = self.machines.agents.away.remove(id);
+        let Some((parent, mut report)) = self.news_of(id, state) else {
+            return;
         };
-        let report = Report {
-            id: id.to_string(),
-            title: t.title.clone(),
-            model: self.model_label(&t),
-            outcome,
-            thread: Some(state.key().into()),
-        };
+        if let Some(said) = said {
+            report.outcome = said;
+        }
         if let Err(e) = self.store.hold_report(&parent, &report) {
             tracing::warn!("keep the thread's report: {e:#}");
         }
         // The latest news of a thread replaces any still on its way.
-        let line = self.wakes.entry(parent.clone()).or_default();
-        line.retain(|r| r.id != id);
-        line.push(report);
+        for line in [&mut self.wakes, &mut self.parked] {
+            if let Some(w) = line.get_mut(&parent) {
+                w.retain(|r| r.id != id);
+            }
+        }
+        let capped = self.capped(&parent);
+        // Its offer dismissed, its transcript still promises the news for later.
+        let left = self.interrupted_offer(&parent).is_some_and(|o| o.open())
+            || self.promised_later(&parent)
+            // It happened while Trek was closed: nothing runs by itself for that, as with what a
+            // restart finds here (`restore_wakes`).
+            || (away && !self.settings.general.resume_interrupted && !self.turn_running(&parent));
+        if capped || left {
+            self.parked.entry(parent.clone()).or_default().push(report);
+            self.say_news_kept(&parent, capped, cx);
+            // With nothing left to hear now, it no longer counts as at work.
+            self.wakes.retain(|_, w| !w.is_empty());
+            cx.notify();
+            return;
+        }
+        self.wakes.entry(parent.clone()).or_default().push(report);
         self.gather_wakes(&parent, cx);
     }
 
-    /// Wake-ups about threads it started that `id`'s agent has had since the user last wrote there.
+    /// `id`'s agent has been woken with news of its threads as often as Trek allows since the user
+    /// last wrote there: two agents that keep setting each other off stop here.
+    pub(super) fn capped(&self, id: &str) -> bool {
+        self.thread_wakes_since_asked(id) >= MAX_PER_REQUEST
+    }
+
+    /// Messages with news of threads it started that `id`'s agent has had since the user last
+    /// wrote there.
     fn thread_wakes_since_asked(&self, id: &str) -> usize {
-        let Some(live) = self.live.get(id) else {
-            return 0;
+        let items = match self.live.get(id).filter(|l| l.loaded) {
+            Some(l) => l.items.to_vec(),
+            None => self.store.items(id).unwrap_or_default(),
         };
         let mut n = 0;
-        for i in live.items.iter().rev() {
+        for i in items.iter().rev() {
             match i {
-                Item::User { text, .. } if orch::is_thread_wake(text) => {
-                    n += text
-                        .matches(&format!("{}Thread “", orch::WAKE_PREFIX))
-                        .count()
-                }
+                Item::User { text, .. } if orch::is_thread_wake(text) => n += 1,
                 Item::User {
                     text, aside: false, ..
                 } if !orch::is_wake(text) => break,

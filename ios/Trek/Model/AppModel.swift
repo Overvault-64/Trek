@@ -161,6 +161,8 @@ final class AppModel {
     /// How many items a thread opens with; earlier ones come a page at a time as the user scrolls up.
     static let firstPage = 60
     static let earlierPage = 200
+    /// The most a host sends at once.
+    static let bridgePage = 500
     @ObservationIgnored private var cacheSaves: Set<String> = []
     /// The Live Activity.
     @ObservationIgnored let activities = TurnActivities()
@@ -193,6 +195,9 @@ final class AppModel {
     @ObservationIgnored var offDisk: Set<String> = []
     /// The thread screens up, the one in view last (a side chat's sheet is over its thread's).
     @ObservationIgnored private(set) var screens: [String] = []
+    /// The views on each of those screens: an iPad window made narrow or wide draws the thread in
+    /// a new view, and the old one goes after the new one is up.
+    @ObservationIgnored private var views: [String: Set<UUID>] = [:]
     /// The app is in front (not in the background, nor under the app switcher).
     @ObservationIgnored var sceneActive = true
     /// When the Mac is told a thread has been seen.
@@ -295,7 +300,7 @@ final class AppModel {
         if forceDemo {
             forgetDemoTranscripts()
             attach(HostLink(paired: .demo, backend: MockHost()))
-            if Launch.demoPC { attach(HostLink(paired: .demoPC, backend: MockHost(name: "T-Book", id: "demo-pc", platform: "windows"))) }
+            if Launch.demoPC { attach(HostLink(paired: .demoPC, backend: MockHost(name: "Studio PC", id: "demo-pc", platform: "windows"))) }
             mode = .demo
         } else if UserDefaults.standard.bool(forKey: "demoMode") {
             startDemo()
@@ -333,11 +338,18 @@ final class AppModel {
 
     /// This iPhone's own machine (`PhoneHost`): always there outside the demo, so the app opens
     /// on threads, not on pairing.
-    func attachPhone() {
+    /// `phone`: tests give their own.
+    func attachPhone(_ make: () -> PhoneHost = { PhoneHost() }) {
         guard link(id: PhoneHost.hostId) == nil else { return }
-        let phone = PhoneHost()
+        let phone = make()
         // Read as each turn starts: Plus bought mid-thread counts from the next message.
         phone.tools = { [weak self] in self?.phoneTools ?? [] }
+        phone.hasUnsent = { [weak self, weak phone] bare in
+            guard let self, let phone else { return }
+            // A thread with no composer yet takes them as it's opened (`composer`).
+            let tid = "\(PhoneHost.hostId):\(bare)"
+            if let c = composers[tid] { takeUnsent(tid, bare, from: phone, into: c) }
+        }
         attach(HostLink(paired: .phone, backend: phone))
         if Launch.demoComputer { attach(HostLink(paired: .demo, backend: MockHost())) }
         mode = .live
@@ -575,6 +587,7 @@ final class AppModel {
         stores = stores.filter { !link.owns($0.key) }
         holders = holders.filter { !link.owns($0.key) }
         screens.removeAll { link.owns($0) }
+        views = views.filter { !link.owns($0.key) }
         // Their text is kept on disk (a machine paired again finds it); photos and files aren't.
         for (id, c) in composers where link.owns(id) { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = composers.filter { !link.owns($0.key) }
@@ -645,6 +658,7 @@ final class AppModel {
         stores = [:]
         holders = [:]
         screens = []
+        views = [:]
         for c in composers.values { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = [:]
         sending = [:]
@@ -793,7 +807,7 @@ final class AppModel {
              .gitDiff(let re, _), .gitBranches(let re, _), .commands(let re, _, _), .settings(let re, _),
              .searchResults(let re, _), .attachment(let re, _), .backgroundOutput(let re, _), .icon(let re, _),
              .noteAsset(let re, _), .noteImage(let re, _), .noteFileChunk(let re, _), .media(let re, _), .contextCard(let re, _),
-             .turnPreview(let re, _), .uploadProgress(let re, _), .sideChat(let re, _), .subAgent(let re, _),
+             .turnPreview(let re, _), .toolOutput(let re, _), .uploadProgress(let re, _), .sideChat(let re, _), .subAgent(let re, _),
              .switchPreview(let re, _), .rules(let re, _), .ruleTest(let re, _), .bots(let re, _), .botCheck(let re, _),
              .connections(let re, _), .connectionCatalog(let re, _), .phoneSignIn(let re, _):
             link.reply(re, message)
@@ -862,7 +876,7 @@ final class AppModel {
              .attachment(let tid, _, _, _, _), .backgroundOutput(let tid, _), .stopBackground(let tid, _),
              .cardAction(let tid, _, _), .media(let tid, _, _, _, _, _), .contextCard(let tid), .turnPreview(let tid, _, _),
              .sendConsult(let tid, _, _, _, _, _), .sideChat(let tid, _, _), .subAgent(let tid, _),
-             .subAgentAction(let tid, _, _, _):
+             .subAgentAction(let tid, _, _, _), .toolOutput(let tid, _), .turnDiff(let tid, _, _):
             return t(tid)
         case .setPrefs(let tid, _, _, _, _, _), .holdSwitch(let tid, _, _), .switchPreview(let tid), .alwaysAllow(let tid, _, _):
             return t(tid)
@@ -929,6 +943,8 @@ final class AppModel {
             return .media(threadId: b(tid), path: path, maxPx: px, offset: offset, length: length, long: long)
         case .contextCard(let tid): return .contextCard(threadId: b(tid))
         case .turnPreview(let tid, let iid, let a): return .turnPreview(threadId: b(tid), itemId: iid, action: a)
+        case .toolOutput(let tid, let call): return .toolOutput(threadId: b(tid), callId: call)
+        case .turnDiff(let tid, let iid, let path): return .turnDiff(threadId: b(tid), itemId: iid, path: path)
         case .sendConsult(let tid, let text, let mode, let images, let consult, let files):
             return .sendConsult(threadId: b(tid), text: text, mode: mode, images: images, consult: consult, files: files)
         case .turnAction(let tid, let iid, let a, let mo, let rf):
@@ -1034,6 +1050,7 @@ final class AppModel {
         let s = ThreadStore(id: tid, host: link(for: tid)?.id ?? "demo", summary: thread(tid))
         s.onChange = { [weak self, weak s] in if let s { self?.scheduleCacheSave(s) } }
         s.onArrived = { [weak self, weak s] in if let s { self?.itemsArrived(s) } }
+        s.onGap = { [weak self, weak s] in if let s { self?.bridgeGap(s) } }
         stores[tid] = s
         return s
     }
@@ -1044,8 +1061,9 @@ final class AppModel {
     /// Opens a thread's transcript: what the cache has shows at once, and the host sends what's
     /// newer (or the last page, when it's the first time). `holder`: who wants it (the thread's
     /// own screen unless said); it stays open until each has let go (`unsubscribe`).
-    func subscribe(_ tid: String, as holder: String = AppModel.onScreen) {
+    func subscribe(_ tid: String, as holder: String = AppModel.onScreen, view: UUID? = nil) {
         holders[tid, default: []].insert(holder)
+        if let view { views[tid, default: []].insert(view) }
         if holder == Self.onScreen {
             // Its screen is the one in view now, over any that was (a side chat over its thread).
             screens.removeAll { $0 == tid }
@@ -1100,7 +1118,12 @@ final class AppModel {
     }
 
     /// `holder` is done with `tid`'s transcript; the last one to let go closes it.
-    func unsubscribe(_ tid: String, as holder: String = AppModel.onScreen) {
+    func unsubscribe(_ tid: String, as holder: String = AppModel.onScreen, view: UUID? = nil) {
+        if let view {
+            views[tid]?.remove(view)
+            guard views[tid]?.isEmpty ?? true else { return }
+            views[tid] = nil
+        }
         holders[tid]?.remove(holder)
         if holder == Self.onScreen {
             let was = screens.last
@@ -1117,6 +1140,37 @@ final class AppModel {
         saveCache(s)
         s.trim(to: TranscriptCache.keepItems)
         link(for: tid)?.backend.send(.unsubscribe(threadId: s.bareId), id: nil)
+    }
+
+    /// How long after a thread's list has gone another may still take over from it.
+    @ObservationIgnored var listTakesOver: Duration = .seconds(1)
+
+    /// The list that showed `s` is gone. When none has taken over a moment later (an iPad window
+    /// made narrow draws the thread in a new one), it was left: opened again, it's at the latest,
+    /// with its last page.
+    func listGone(_ s: ThreadStore) {
+        Task {
+            try? await Task.sleep(for: listTakesOver)
+            guard s.list == nil else { return }
+            s.place = nil
+            if !s.subscribed { s.trim(to: TranscriptCache.keepItems) }
+        }
+    }
+
+    /// The pages between what's being read and the transcript's last page, one after another.
+    private func bridgeGap(_ s: ThreadStore) {
+        guard let gap = s.gap else { return }
+        guard let before = gap.before else { return s.closeGap() }
+        protocolLog.info("transcript \(s.id, privacy: .public): someone is reading further up: the pages before \(before, privacy: .public) first")
+        request(.transcriptBefore(threadId: s.id, before: before, limit: Self.bridgePage)) { [weak self, weak s] reply in
+            guard let s else { return }
+            switch reply {
+            case .transcriptPage(_, _, let items, let more):
+                if s.bridge(items, more: more, number: gap.number) { self?.bridgeGap(s) }
+            case .error(_, let code, _) where code == .notSent || code == .dropped: s.dropGap(number: gap.number)
+            default: if s.gap?.number == gap.number { s.closeGap() }
+            }
+        }
     }
 
     /// The page before the earliest item loaded, when there is one.
@@ -1783,7 +1837,7 @@ struct PairedMac: Codable {
     }
     /// The demo's Windows machine (`-TrekDemoPC`).
     static var demoPC: PairedMac {
-        var p = PairedMac(address: "", token: "", hostName: "T-Book", hostId: "demo-pc", transport: .plain)
+        var p = PairedMac(address: "", token: "", hostName: "Studio PC", hostId: "demo-pc", transport: .plain)
         p.platform = "windows"
         return p
     }

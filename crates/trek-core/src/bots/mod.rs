@@ -67,17 +67,72 @@ pub struct Role {
     pub name: &'static str,
     pub pal: u8,
     pub instructions: &'static str,
+    /// When it runs by itself, as New bot starts it (`Schedule::parse`), and what it does then.
+    pub schedule: &'static str,
+    pub routine: &'static str,
+    /// First things to ask it, offered in its empty chat. One that ends in a space is the start
+    /// of an ask, for the owner to finish.
+    pub asks: &'static [&'static str],
+    pub uses: Uses,
 }
 
-/// The roles New bot offers; the last, Your own, starts blank.
+/// What a role needs to be given before it can do its work: New bot shows the switches for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Uses {
+    Nothing,
+    /// One of the owner's mailboxes.
+    Mail,
+    /// The CV, the GitHub profile and the job search (`crate::desk`).
+    Career,
+}
+
+/// The roles New bot offers; the last, Your own, starts blank. Each is a place to start from:
+/// all of it can be changed, and nothing it needs is given without the owner's switch.
 pub const ROLES: &[Role] = &[
     Role {
-        key: "docs",
-        title: "Docs and notes",
-        blurb: "Keeps the README, changelog and release notes up to date.",
-        name: "Quill",
-        pal: 6,
-        instructions: "Write plainly and briefly, in the user's voice. Ask before publishing anything outside the project.",
+        key: "brief",
+        title: "Morning check",
+        blurb: "Each morning, lists what needs you across your projects.",
+        name: "Maple",
+        pal: 8,
+        instructions: "Each morning, list what needs the user across their projects, most urgent first, with the thread or pull request for each.",
+        schedule: "daily 08:30",
+        routine: "List what needs me today, most urgent first.",
+        asks: &[
+            "List what needs me today, most urgent first.",
+            "What did I leave half done?",
+        ],
+        uses: Uses::Nothing,
+    },
+    Role {
+        key: "weekly",
+        title: "Weekly summary",
+        blurb: "Every Friday, says what got done and what's still open.",
+        name: "Linden",
+        pal: 2,
+        instructions: "Sum up the user's week from their threads and projects: what got done, what's still open, and what to start with next. Ten lines at most.",
+        schedule: "every friday 16:00",
+        routine: "Sum up my week: what got done, what's still open, and what to start with on Monday.",
+        asks: &[
+            "Sum up my week so far.",
+            "What's still open from last week?",
+        ],
+        uses: Uses::Nothing,
+    },
+    Role {
+        key: "inbox",
+        title: "Inbox helper",
+        blurb: "Starts when an email you're waiting for comes in, and drafts your reply.",
+        name: "Briar",
+        pal: 4,
+        instructions: "Say what an email is about and what it needs from the user, in a few lines. Then draft a reply in their voice. Never send one, and say what you weren't sure of.",
+        schedule: "",
+        routine: "",
+        asks: &[
+            "Draft a reply to this email: ",
+            "Write a short, kind no to ",
+        ],
+        uses: Uses::Mail,
     },
     Role {
         key: "researcher",
@@ -86,6 +141,28 @@ pub const ROLES: &[Role] = &[
         name: "Wren",
         pal: 5,
         instructions: "Find out what's asked from good sources. Answer in a few bullets, each with its source, and say what you couldn't confirm.",
+        schedule: "",
+        routine: "",
+        asks: &[
+            "Find three good sources on ",
+            "Check whether this is true: ",
+        ],
+        uses: Uses::Nothing,
+    },
+    Role {
+        key: "docs",
+        title: "Docs and notes",
+        blurb: "Keeps the README, changelog and release notes up to date.",
+        name: "Quill",
+        pal: 6,
+        instructions: "Write plainly and briefly, in the user's voice. Ask before publishing anything outside the project.",
+        schedule: "",
+        routine: "",
+        asks: &[
+            "Turn these notes into release notes: ",
+            "Make this shorter and plainer: ",
+        ],
+        uses: Uses::Nothing,
     },
     Role {
         key: "reviewer",
@@ -94,6 +171,10 @@ pub const ROLES: &[Role] = &[
         name: "Flint",
         pal: 7,
         instructions: "Review what you're given for real bugs first, then clarity. Quote the line, say why it's wrong and what to do. Don't change code unless asked.",
+        schedule: "",
+        routine: "",
+        asks: &["Review this pull request: ", "Look for bugs in this code: "],
+        uses: Uses::Nothing,
     },
     Role {
         key: "issues",
@@ -102,6 +183,13 @@ pub const ROLES: &[Role] = &[
         name: "Juniper",
         pal: 4,
         instructions: "Label new issues, try to reproduce each one, and draft a reply. Ask before posting anything.",
+        schedule: "",
+        routine: "",
+        asks: &[
+            "Try to reproduce this issue: ",
+            "Draft a reply to this issue: ",
+        ],
+        uses: Uses::Nothing,
     },
     Role {
         key: "release",
@@ -110,14 +198,13 @@ pub const ROLES: &[Role] = &[
         name: "Cairn",
         pal: 2,
         instructions: "Check what changed since the last run: merged work, open pull requests, failing checks. Say it in five bullets or fewer.",
-    },
-    Role {
-        key: "brief",
-        title: "Morning check",
-        blurb: "Each morning, lists what needs you across your projects.",
-        name: "Maple",
-        pal: 8,
-        instructions: "Each morning, list what needs the user across their projects, most urgent first, with the thread or pull request for each.",
+        schedule: "weekdays 09:00",
+        routine: "What was merged since the last run, what's open, and what's failing?",
+        asks: &[
+            "What was merged since the last run, what's open, and what's failing?",
+            "Write the release notes for ",
+        ],
+        uses: Uses::Nothing,
     },
     Role {
         key: partner::KEY,
@@ -128,6 +215,22 @@ pub const ROLES: &[Role] = &[
         // Written when it's picked: they name where the guide and the study folder are
         // (`partner::instructions`).
         instructions: "",
+        schedule: "",
+        routine: "",
+        asks: &["Quiz me on ", "Explain this to me: "],
+        uses: Uses::Nothing,
+    },
+    Role {
+        key: "career",
+        title: "Career",
+        blurb: "Drafts from your CV, keeps your profiles current and looks for jobs. You send and apply.",
+        name: "Rowan",
+        pal: 5,
+        instructions: "Help the user with their work and career: their CV, their profiles, letters, and finding jobs that fit. Draft everything for them to check.",
+        schedule: "",
+        routine: "",
+        asks: &["What's weak in my CV?", "Draft a cover letter for "],
+        uses: Uses::Career,
     },
     Role {
         key: "own",
@@ -136,12 +239,45 @@ pub const ROLES: &[Role] = &[
         name: "Pebble",
         pal: 3,
         instructions: "",
+        schedule: "",
+        routine: "",
+        asks: &[],
+        uses: Uses::Nothing,
     },
 ];
+
+/// The roles that need no switch of their own: what's offered where there's nowhere to show one
+/// (the phone, Muse).
+pub fn plain_roles() -> impl Iterator<Item = &'static Role> {
+    ROLES.iter().filter(|r| r.uses == Uses::Nothing)
+}
+
+/// What a bot in the role titled `title` may be asked first. None for one the owner wrote.
+pub fn first_asks(title: &str) -> &'static [&'static str] {
+    ROLES
+        .iter()
+        .find(|r| r.title.eq_ignore_ascii_case(title.trim()))
+        .map_or(&[], |r| r.asks)
+}
 
 /// The role `key` names (`Role::key`).
 pub fn role(key: &str) -> Option<&'static Role> {
     ROLES.iter().find(|r| r.key == key)
+}
+
+/// Names for a second bot of a kind, and the next.
+const SPARE_NAMES: [&str; 16] = [
+    "Hazel", "Clover", "Birch", "Fern", "Robin", "Aspen", "Moss", "Heather", "Alder", "Lark",
+    "Thistle", "Reed", "Olive", "Finch", "Basil", "Tansy",
+];
+
+/// The name a new bot of `role`'s is offered with: the role's own, or one that isn't `taken`. Once
+/// every name is, the role's own again.
+pub fn free_name(role: &Role, taken: &[&str]) -> &'static str {
+    std::iter::once(role.name)
+        .chain(SPARE_NAMES)
+        .find(|n| !(taken.iter()).any(|t| t.trim().eq_ignore_ascii_case(n)))
+        .unwrap_or(role.name)
 }
 
 /// Where a bot lives.
@@ -935,9 +1071,19 @@ mod tests {
             assert!(!r.name.is_empty() && !r.title.is_empty() && r.blurb.ends_with('.'));
             assert!((1..=PALS).contains(&r.pal), "{}", r.key);
             assert!(r.instructions.is_empty() || r.instructions.ends_with('.'));
+            assert_eq!(r.schedule.is_empty(), r.routine.is_empty(), "{}", r.key);
+            assert!(r.schedule.is_empty() || Schedule::parse(r.schedule).is_ok());
         }
-        assert_eq!(role("docs").map(|r| r.name), Some("Quill"));
+        let docs = role("docs").expect("a role");
+        assert_eq!(docs.name, "Quill");
+        // A second one goes by another name, which no kind starts with.
+        assert_eq!(free_name(docs, &["Wren"]), "Quill");
+        assert_eq!(free_name(docs, &["quill "]), "Hazel");
+        assert_eq!(free_name(docs, &["Quill", "Hazel"]), "Clover");
+        assert!(!ROLES.iter().any(|r| SPARE_NAMES.contains(&r.name)));
         assert!(role("nope").is_none());
+        assert_eq!(ROLES.last().map(|r| r.key), Some("own"));
+        assert!(plain_roles().all(|r| !matches!(r.key, "inbox" | "career")));
     }
 
     #[test]

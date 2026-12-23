@@ -33,8 +33,10 @@ use trek_core::orchestrate as orch;
 use trek_core::store::{Item, ToolStatus};
 
 mod permission_cards;
+mod said;
 use permission_cards::{AlwaysAllow, CardKeys, key_cap};
 pub use permission_cards::{CardKey, CardReach, CardRead, CardShown, KEY_GUARD};
+pub(crate) use said::first_part;
 
 /// How long a message a search result led to stays tinted (it holds, then fades).
 const FLASH: std::time::Duration = std::time::Duration::from_millis(2200);
@@ -46,10 +48,13 @@ const FLASH: std::time::Duration = std::time::Duration::from_millis(2200);
 /// thoughts are dropped at the end of a turn.
 #[derive(Clone)]
 enum Row {
+    /// A message of the user's, or one part of a long one that's open (`said`).
     User {
         ix: usize,
         key: SharedString,
         open: bool,
+        part: usize,
+        last: bool,
     },
     /// End of a response: copy the whole answer, when it finished, how long it took.
     TurnEnd {
@@ -63,9 +68,11 @@ enum Row {
         part: usize,
         last: bool,
     },
+    /// `toggles`: the key a click opens and closes, its group's for a lone thought.
     Reasoning {
         ix: usize,
         key: SharedString,
+        toggles: SharedString,
         open: bool,
     },
     Tool {
@@ -256,7 +263,11 @@ enum Raw {
 /// parts when it's one of a long answer's.
 fn flashes(rows: &[Row], at: usize, ix: usize) -> bool {
     at == ix
-        || matches!((rows.get(at), rows.get(ix)), (Some(Row::Assistant { ix: a, .. }), Some(Row::Assistant { ix: b, .. })) if a == b)
+        || matches!(
+            (rows.get(at), rows.get(ix)),
+            (Some(Row::Assistant { ix: a, .. }), Some(Row::Assistant { ix: b, .. }))
+                | (Some(Row::User { ix: a, .. }), Some(Row::User { ix: b, .. })) if a == b
+        )
 }
 
 /// A link reference definition: `[label]: destination`, not a footnote's.
@@ -304,9 +315,15 @@ fn html_block_end(line: &str) -> Option<&'static str> {
     (!lower[from..].contains(end)).then_some(end)
 }
 
-/// `rows` (one per answer) with each long answer drawn as its parts, one row each, and
-/// `item_row` (rows by item, as built) following them: an item maps to its first part.
-fn split_long_answers(rows: Vec<Row>, item_row: Vec<usize>, items: &[Item]) -> Rows {
+/// `rows` (one per message) with each long answer drawn as its parts, one row each, and
+/// `item_row` (rows by item, as built) following them: an item maps to its first part. An open
+/// message of the user's is drawn in as many as `message_rows` says, by its item and key.
+fn split_long_messages(
+    rows: Vec<Row>,
+    item_row: Vec<usize>,
+    items: &[Item],
+    message_rows: impl Fn(usize, &str) -> usize,
+) -> Rows {
     let mut out = Vec::with_capacity(rows.len());
     // Where each row as built went: rows after a split answer move down by its extra parts.
     let mut moved = Vec::with_capacity(rows.len() + 1);
@@ -324,6 +341,24 @@ fn split_long_answers(rows: Vec<Row>, item_row: Vec<usize>, items: &[Item]) -> R
                 out.extend((0..parts).map(|part| Row::Assistant {
                     ix: *ix,
                     key: key.clone(),
+                    part,
+                    last: part + 1 == parts,
+                }));
+            }
+            (
+                Row::User {
+                    ix,
+                    key,
+                    open: true,
+                    ..
+                },
+                _,
+            ) => {
+                let parts = message_rows(*ix, key);
+                out.extend((0..parts).map(|part| Row::User {
+                    ix: *ix,
+                    key: key.clone(),
+                    open: true,
                     part,
                     last: part + 1 == parts,
                 }));
@@ -353,7 +388,7 @@ pub fn part_of<'a>(text: &'a str, cuts: &[usize], n: usize) -> Option<&'a str> {
 /// A message's line height, in its font's sizes.
 const MESSAGE_LINE: f32 = 1.5;
 
-/// The lines of a long message of the user's on show until "Show more".
+/// The lines of a long message of the user's on show until "Show all".
 const CLAMPED_LINES: f32 = 10.;
 
 /// The key of part `n` of item `key`'s document: the item's own for the first, so an answer that
@@ -480,6 +515,10 @@ pub struct ThreadView {
     md: Documents,
     /// How many times the transcript has been drawn (`Markdown::drawn`).
     draws: u64,
+    /// The thread's agent was at work when this last looked.
+    working: bool,
+    /// `picture_size::news` as of the last frame.
+    picture_news: usize,
     /// Items (by id) opened by the user: long messages, thoughts, tool groups, tool output.
     expanded: HashSet<String>,
     /// What a thread off screen kept: documents, expansion, scroll. Cycling back to it restores
@@ -516,10 +555,15 @@ pub struct ThreadView {
     /// the transcript: a taller card shrinks the transcript, so that measure would chase itself.
     room: std::rc::Rc<std::cell::Cell<Pixels>>,
     expanded_gen: u64,
+    /// What the thread's long messages say, by item id (`said`).
+    said: std::cell::RefCell<HashMap<String, Rc<said::Said>>>,
     /// The last `Workspace::reveal` request handled.
     revealed: u64,
     /// The row a reveal scrolled to, tinted for a moment: (row, request).
     flash: Option<(usize, u64)>,
+    /// Where in a long message the match a search led to is, until that's drawn and scrolled to:
+    /// (row, byte of its text).
+    found: Option<(usize, usize)>,
     /// Clears `flash` once its fade is over (a row scrolled back into view would replay it).
     _flash_timer: Option<Task<()>>,
     /// (transcript, UI) font sizes the rows were measured at; a change remeasures every row.
@@ -835,6 +879,9 @@ impl ThreadView {
                     {
                         this.card_changed_in(item, cx)
                     }
+                    WorkspaceEvent::PromptSent(scope) if *scope == this.scope => {
+                        this.scroller.update(cx, |s, cx| s.scroll_to_end(cx))
+                    }
                     _ => {}
                 },
             ),
@@ -846,7 +893,10 @@ impl ThreadView {
             cx.observe_global::<crate::speech::Speech>(|_, cx| cx.notify()),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.active = window.is_window_active() || crate::mascot::force_active();
-                if this.flash.is_some() {
+                if window.is_window_active() {
+                    crate::picture_size::look_again();
+                }
+                if this.flash.is_some() || window.is_window_active() {
                     cx.notify();
                 }
             }),
@@ -863,6 +913,8 @@ impl ThreadView {
             replaced: 0,
             md: Documents::new(MD_BUDGET, MD_CAP),
             draws: 0,
+            working: false,
+            picture_news: crate::picture_size::news(),
             expanded: HashSet::new(),
             stashed: HashMap::new(),
             stash_order: Default::default(),
@@ -877,8 +929,10 @@ impl ThreadView {
             card_tail: Default::default(),
             room: Default::default(),
             expanded_gen: 0,
+            said: Default::default(),
             revealed: 0,
             flash: None,
+            found: None,
             heard_turn: None,
             study_trail: None,
             _flash_timer: None,
@@ -911,6 +965,8 @@ impl ThreadView {
     /// Park the thread leaving the screen: its parsed documents, expansion, measured rows and
     /// scroll position go into `stashed` (the few most recent), so cycling back doesn't rebuild.
     fn park(&mut self, cx: &mut Context<Self>) {
+        self.said.borrow_mut().clear();
+        self.found = None;
         let Some(old) = self.current.clone() else {
             return;
         };
@@ -1022,6 +1078,7 @@ impl ThreadView {
         // restored thread's documents diff and re-measure like a thread still on screen.
         let mut restored = false;
         if switched {
+            crate::picture_size::look_again();
             self.park(cx);
             restored = id.as_ref().is_some_and(|id| self.restore(id, cx));
         }
@@ -1069,6 +1126,8 @@ impl ThreadView {
                 .and_then(|t| ws.thread_project_tint(t, cx)),
         };
         let end = shown.end;
+        let working = (id.as_ref().and_then(|id| ws.thread(id)))
+            .is_some_and(|t| t.run_state == trek_core::RunState::Working);
         // Text added to messages already streaming moves no row: the rows built for the last
         // revision stand for this one (building them reads every item, and this runs for each
         // batch of tokens).
@@ -1153,6 +1212,11 @@ impl ThreadView {
                     .update(cx, |s, cx| _ = s.remeasure_items(0..count, cx));
             }
         }
+        // What the turn wrote after the answer named it is there now.
+        if std::mem::replace(&mut self.working, working) && !working {
+            crate::picture_size::look_again();
+            cx.notify();
+        }
         if switched {
             self.current = id;
             self.confirm = None;
@@ -1171,9 +1235,11 @@ impl ThreadView {
         // A thread on another machine was rewritten there (a rewind, an edit) since this last
         // looked: its item ids are positions, so the ones kept here may name other items now.
         // Nothing stays open on their strength, and no confirmation waits to act on one.
+        let mut folded = false;
         if replaced != self.replaced {
             self.replaced = replaced;
             if !switched {
+                folded = self.expanded.iter().next().is_some();
                 self.confirm = None;
                 self.expanded.clear();
                 self.expanded_gen += 1;
@@ -1313,6 +1379,8 @@ impl ThreadView {
             // more where rows went: what's left at the end may have regrouped).
             if new_count > 0 {
                 let from = new_count.saturating_sub(if new_count < old { 6 } else { 2 });
+                // What was open anywhere folded: a message's parts went from the middle.
+                let from = if folded { 0 } else { from };
                 let _ = s.remeasure_items(from..new_count, cx);
             }
             if follow {
@@ -1537,6 +1605,39 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// Pictures whose size came since the last frame are drawn at it in this one: what's read
+    /// further down stays where it is on screen (at the thread's end, the end does), and rows out
+    /// of view are measured again. A wheel or a flick goes on from there; what a drag of the
+    /// scroll bar stands for would move, so it all waits until that ends.
+    fn make_room_for_pictures(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let list = self.scroller.read(cx).list_state().clone();
+        let dragged = list.is_scrollbar_dragging();
+        let by = crate::md::grown(list.viewport_bounds(), dragged, window, cx);
+        let mut top = list.logical_scroll_top();
+        if by != px(0.) && !list.is_following_tail() && top.item_ix < list.item_count() {
+            // Measured again, so that the offset is kept within its new height, not the old one.
+            list.remeasure_items(top.item_ix..top.item_ix + 1);
+            top.offset_in_item = (top.offset_in_item + by).max(px(0.));
+            list.scroll_to(top);
+        }
+        let news = crate::picture_size::news();
+        if dragged || std::mem::replace(&mut self.picture_news, news) == news {
+            return;
+        }
+        let rows = self.rows(cx);
+        let ws = self.workspace.read(cx);
+        let Some(live) = self.current.as_ref().and_then(|id| ws.live.get(id)) else {
+            return;
+        };
+        let named = |row: &Row| matches!(live.items.get(row.item()), Some(Item::Assistant { text }) if text.contains("!["));
+        let rows: Vec<usize> = (rows.rows.iter().enumerate())
+            .filter(|(_, row)| named(row))
+            .map(|(ix, _)| ix)
+            .collect();
+        rows.into_iter()
+            .for_each(|row| list.remeasure_items(row..row + 1));
+    }
+
     /// The markdown document for part `part` of item `key` (at `ix`; a long answer is drawn in
     /// parts, anything else whole), built the first time its row is drawn.
     fn markdown(
@@ -1586,14 +1687,19 @@ impl ThreadView {
 
     /// Scroll to the message `Workspace::reveal` asks for, once its thread is on screen and loaded.
     /// Search results open in the main window; a thread window on the same thread keeps its place.
+    /// What was asked of one view (`Workspace::reveal_in`) is that view's alone.
     fn reveal(&mut self, cx: &mut Context<Self>) {
-        if !self.scope.in_main_window() {
-            return;
-        }
         let ws = self.workspace.read(cx);
         let Some(r) = ws.reveal.clone().filter(|r| r.seq > self.revealed) else {
             return;
         };
+        let asked = match &r.scope {
+            Some(scope) => *scope == self.scope,
+            None => self.scope.in_main_window(),
+        };
+        if !asked {
+            return;
+        }
         // Asked for another thread: the user has moved on before it loaded.
         if self.current.as_ref() != Some(&r.thread) {
             self.revealed = r.seq;
@@ -1611,12 +1717,18 @@ impl ThreadView {
             .filter(|ix| matches!(live.items.get(*ix), Some(Item::User { .. })))
             .and_then(|ix| live.item_ids().get(ix).cloned());
         self.revealed = r.seq;
-        if let Some(key) = open {
-            if self.expanded.insert(key) {
-                self.expanded_gen += 1;
+        self.found = None;
+        if let Some((ix, key)) = item.zip(open) {
+            if !self.expanded.contains(&key) {
+                self.open_message(ix, &key, true, cx);
             }
+            self.found = r
+                .hit
+                .as_ref()
+                .and_then(|hit| self.found_at(ix, &key, hit, cx));
         }
-        let Some(row) = item.and_then(|ix| self.rows(cx).row_of(ix)) else {
+        let found = self.found.map(|(row, _)| row);
+        let Some(row) = found.or_else(|| self.rows(cx).row_of(item?)) else {
             return;
         };
         self.flash = Some((row, r.seq));
@@ -1626,6 +1738,7 @@ impl ThreadView {
             let _ = this.update(cx, |this, cx| {
                 if this.flash.is_some_and(|(_, s)| s == seq) {
                     this.flash = None;
+                    this.found = None;
                     cx.notify();
                 }
             });
@@ -1682,7 +1795,11 @@ impl ThreadView {
             .map(|slot| match slot {
                 Slot::Group(members) => {
                     let ix = members[0];
-                    let key: SharedString = ids[ix].clone().into();
+                    // Its own key, not its first member's: each opens and closes alone. A lone
+                    // thought opens and closes with it, as the group would only name it twice;
+                    // what joins them later finds the group as it was.
+                    let group: SharedString = format!("group:{}", ids[ix]).into();
+                    let lone = members.len() == 1;
                     let mut kinds = Vec::with_capacity(members.len());
                     let mut running = false;
                     let trouble =
@@ -1733,10 +1850,13 @@ impl ThreadView {
                                 // (the working bar above the composer is the one "working" indicator).
                                 _ => {
                                     kinds.push(ToolKind::Thought);
+                                    let key: SharedString = key.clone().into();
+                                    let toggles = if lone { &group } else { &key }.clone();
                                     Row::Reasoning {
                                         ix,
-                                        key: key.clone().into(),
-                                        open: self.expanded.contains(key),
+                                        open: self.expanded.contains(toggles.as_ref()),
+                                        toggles,
+                                        key,
                                     }
                                 }
                             }
@@ -1748,8 +1868,8 @@ impl ThreadView {
                         .collect();
                     Row::ToolGroup {
                         ix,
-                        open: self.expanded.contains(key.as_ref()),
-                        key,
+                        open: self.expanded.contains(group.as_ref()),
+                        key: group,
                         summary: summarize(&tool_kinds).into(),
                         trouble: trouble.map(Into::into),
                         kind: tool_kinds.last().copied().unwrap_or(ToolKind::Thought),
@@ -1769,6 +1889,8 @@ impl ThreadView {
                             ix,
                             key: key.clone().into(),
                             open: self.expanded.contains(key),
+                            part: 0,
+                            last: true,
                         },
                         Item::Tool { id, .. } if trek_core::lineage::of_row(id).is_some() => {
                             Row::Lineage { ix }
@@ -1809,7 +1931,9 @@ impl ThreadView {
                 }
             })
             .collect();
-        split_long_answers(rows, item_row, &live.items)
+        split_long_messages(rows, item_row, &live.items, |ix, key| {
+            self.message_rows(ix, key, cx)
+        })
     }
 
     /// Everything the agent said between the user's message before `ix` and `ix`.
@@ -1923,6 +2047,9 @@ impl ThreadView {
             output,
             status,
             lines,
+            there,
+            elsewhere,
+            cut,
         } = t;
         let theme = cx.theme();
         let kind = tool_kind(&title);
@@ -1943,19 +2070,20 @@ impl ThreadView {
             ToolStatus::Failed | ToolStatus::Denied | ToolStatus::Interrupted => {
                 Icon::new(IconName::CircleX)
                     .xsmall()
-                    .text_color(palette::red(cx))
+                    .text_color(crate::activity::cross_color(status, cx))
                     .into_any_element()
             }
         };
         let has_output = !output.is_empty();
         // A finished `watch_video` row has the video and its frames under it.
-        let watched =
-            (trek_core::media::is_watch_call(&title) && status == ToolStatus::Done).then(|| {
-                crate::video::WatchedVideo {
-                    output: output.clone(),
-                    ix,
-                }
-            });
+        let watched = (trek_core::media::is_watch_call(&title) && status == ToolStatus::Done)
+            .then(|| crate::video::WatchedVideo {
+                output: output.clone(),
+                ix,
+                there,
+            })
+            // Another machine's manifest isn't here: with nothing said of it, there's no card.
+            .filter(|w| !elsewhere || w.there.is_some());
         let subagent = title == "Subagent";
         // Trek's own orchestration tools read as what they did; their arguments are noise.
         let ours = orch::tool_label(&title).or_else(|| orch::spawn_failed_label(&title));
@@ -2045,6 +2173,18 @@ impl ThreadView {
                     })
                     .child(status_el),
             )
+            .when_some(cut.filter(|_| open && has_output), |el, cut| {
+                el.child(
+                    div()
+                        .id(("tool-cut", ix))
+                        .test_support()
+                        .mt_1()
+                        .ml_8()
+                        .text_size(to_rems(text::META))
+                        .text_color(theme.muted_foreground)
+                        .child(cut),
+                )
+            })
             .when(open && has_output, |el| {
                 el.child(
                     div()
@@ -2084,6 +2224,7 @@ impl ThreadView {
                 ix,
                 key,
                 open: true,
+                ..
             }
             | Row::SubAgent {
                 ix,
@@ -2112,7 +2253,17 @@ impl ThreadView {
                 .update(cx, |ws, cx| ws.load_turn_changes(&at.thread, *ix, cx)),
             _ => None,
         };
-        Self::draw_row(row, row_ix, flash, view, at, md, children, changes, cx)
+        // Another machine's call opened, its output here only the end of it: the rest is asked for.
+        let cut = match &row {
+            Row::Tool { ix, open: true, .. } | Row::SubAgent { ix, open: true, .. }
+                if crate::machines::is_remote(&at.thread) =>
+            {
+                at.workspace
+                    .update(cx, |ws, cx| ws.machine_output_note(&at.thread, *ix, cx))
+            }
+            _ => None,
+        };
+        Self::draw_row(row, row_ix, flash, view, at, md, children, changes, cut, cx)
     }
 
     /// The row itself, once `render_row` has its nested rows: apart from it because this
@@ -2130,6 +2281,7 @@ impl ThreadView {
         md: Option<Entity<TextViewState>>,
         children: Vec<AnyElement>,
         changes: Option<std::sync::Arc<trek_core::changes::TurnChanges>>,
+        cut: Option<String>,
         cx: &App,
     ) -> AnyElement {
         // An answer's row draws its document, not the item's text: that isn't copied each frame
@@ -2149,6 +2301,19 @@ impl ThreadView {
                 (_, Item::Reasoning { .. }) | (Row::ToolGroup { .. }, _) => Item::Reasoning {
                     text: String::new(),
                 },
+                // A message of the user's reads its words where they are, and draws a part.
+                (
+                    Row::User { .. },
+                    Item::User {
+                        images, at, aside, ..
+                    },
+                ) => Item::User {
+                    text: String::new(),
+                    images: images.clone(),
+                    at: *at,
+                    resume: None,
+                    aside: *aside,
+                },
                 (_, i) => i.clone(),
             })
         else {
@@ -2159,10 +2324,10 @@ impl ThreadView {
         let tint = theme.foreground.opacity(0.07);
         let animate = at.animate;
         let width = at.column;
-        // The parts of a long answer flash together, one band down them: it reaches past a part's
-        // edge only where the answer starts or ends.
+        // The parts of a long message flash together, one band down them: it reaches past a part's
+        // edge only where the message starts or ends.
         let (reaches_up, reaches_down) = match &row {
-            Row::Assistant { part, last, .. } => (*part == 0, *last),
+            Row::Assistant { part, last, .. } | Row::User { part, last, .. } => (*part == 0, *last),
             _ => (true, true),
         };
         let column = |el: Div| {
@@ -2409,33 +2574,30 @@ impl ThreadView {
         };
         match (row, item) {
             (
-                Row::User { ix, key, open },
+                Row::User {
+                    ix,
+                    key,
+                    open,
+                    part,
+                    last,
+                },
                 Item::User {
-                    text: full,
                     images,
                     at: sent,
                     aside,
                     ..
                 },
             ) => {
-                // Muse's message is only its words, said to be Muse's: nothing in it is read as
-                // what the composer adds to the user's.
-                let muse = trek_core::bots::muse_control::said_by_muse(&full);
-                let own = muse.is_none();
-                // A message sent with consultants shows as written, with who it consults under it.
-                let (said, consult) = match &muse {
-                    Some(said) => (said.as_str(), None),
-                    None => orch::split_consult(&full),
+                let full = match live.and_then(|l| l.items.get(ix)) {
+                    Some(Item::User { text, .. }) => text.as_str(),
+                    _ => "",
                 };
-                let (said, restated) = match own {
-                    true => trek_core::restate::split_restate(said),
-                    false => (said, false),
+                let Some(message) = view.upgrade().map(|v| v.read(cx).said(ix, &key, cx)) else {
+                    return div().into_any_element();
                 };
-                // What the editor's AI side bar added to it (its context chips, Ask mode) stays off.
-                let said = match own {
-                    true => crate::ide::ai::context::split(said).said,
-                    false => said,
-                };
+                let said = message.words(full);
+                let own = message.muse.is_none();
+                let (consult, restated) = (message.consult.as_ref(), message.restated);
                 let consulting = consult.map(|c| {
                     let ws = at.workspace.read(cx);
                     let name = |k: &orch::Consultant| {
@@ -2487,25 +2649,24 @@ impl ThreadView {
                 // Videos attached to it (`@path`) play under it. Files sent with it (mentioned
                 // after its words, as the composer sends them) are chips under it rather than
                 // paths in it: the bubble has the words.
-                let (videos, (words, sent_files)) = match own {
+                // Of a thread on another machine they're there: its own item says which it has,
+                // and nothing is looked for here.
+                let sent_there = at.sent_there(ix, if own { said } else { "" }, cx);
+                let (videos, (words, sent_files)) = match own && sent_there.is_none() {
                     true => (
-                        trek_core::media::mentioned_videos(said, at.cwd.as_deref()),
+                        message.videos.clone(),
                         trek_core::media::split_attached(said, std::path::Path::exists),
                     ),
                     false => (vec![], (said, vec![])),
+                };
+                let words = match &sent_there {
+                    Some(s) if own => s.words,
+                    _ => words,
                 };
                 let sent_files: Vec<std::path::PathBuf> = sent_files
                     .into_iter()
                     .filter(|f| !videos.contains(f))
                     .collect();
-                // Line ends as Windows writes them (a paste on a PC, a thread that runs on one)
-                // are one break each: GPUI splits lines at `\n` alone, so a `\r` left in would be
-                // shaped as part of its line.
-                let text = if words.contains('\r') {
-                    SharedString::from(words.replace("\r\n", "\n").replace('\r', "\n"))
-                } else {
-                    SharedString::from(words.to_string())
-                };
                 // A Trek theme may set the user's words as a line, flush with the answers, after
                 // a mark of its own, rather than in a bubble.
                 let look = crate::themes::look(cx);
@@ -2513,22 +2674,79 @@ impl ThreadView {
                 let user_mark = look.user_mark.clone();
                 // A study session's first message shows what the learner asked for and what came
                 // with it, not the instructions Trek wrote the tutor.
-                let intro = own.then(|| trek_core::study::intro(said)).flatten();
+                let intro = (own && !message.plain)
+                    .then(|| trek_core::study::intro(said))
+                    .flatten();
                 // What a question card sent reads as the card's answer, typeset (its options
                 // carry the tutor's maths).
-                let card_sent = (own && intro.is_none())
-                    .then(|| trek_core::study::submission(&words))
+                let card_sent = (own && !message.plain && intro.is_none())
+                    .then(|| trek_core::study::submission(&said::one_break_each(words)))
                     .flatten();
                 let long = intro.is_none()
                     && card_sent.is_none()
-                    && (text.len() > 700 || text.lines().count() > 10);
-                let has_text = !text.trim().is_empty() || intro.is_some();
+                    && (words.len() > 700 || words.lines().nth(10).is_some());
+                let has_text = !words.trim().is_empty() || intro.is_some();
+                // Folded, only its first lines are laid out; open and very long, only the parts
+                // in view, each in a row of its own.
+                let whole = part == 0 && last;
+                let (text, goes_on) = match (long, open, whole) {
+                    (true, false, _) => (said::one_break_each(said::first_part(words)), false),
+                    (_, _, true) => (said::one_break_each(words), false),
+                    _ => said::message_part(words, message.cuts(full), part),
+                };
+                // The ids of a part's own elements; the first's are the message's.
+                let nth = |id: &'static str| match part {
+                    0 => ElementId::from((id, ix)),
+                    _ => ElementId::NamedInteger(
+                        format!("{id}-part").into(),
+                        ((ix as u64) << 20) | part as u64,
+                    ),
+                };
                 // Selectable as the answers are, in one selection with them.
-                let user_text =
-                    gpui_kit::base::SelectableText::new(("user-text-run", ix), text.clone())
-                        .selection_color(cx.theme().selection);
-                // Copy takes the message as sent, files and all.
-                let copy_text = SharedString::from(said.to_string());
+                let user_text = gpui_kit::base::SelectableText::new(nth("user-text-run"), text)
+                    .continues(goes_on)
+                    .selection_color(cx.theme().selection);
+                let found = view.upgrade().and_then(|v| v.read(cx).found);
+                let user_text = match found.filter(|(row, _)| *row == row_ix) {
+                    Some((row, at)) => {
+                        let view = view.clone();
+                        user_text.on_placed(at, move |down, cx| {
+                            cx.defer(move |cx| {
+                                _ = view.update(cx, |this, cx| this.show_found(row, down, cx));
+                            });
+                        })
+                    }
+                    None => user_text,
+                };
+                let fold = |id: &'static str| {
+                    let (view, key) = (view.clone(), key.clone());
+                    let label = if open { "Show less" } else { "Show all" };
+                    div()
+                        .id((id, ix))
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .test_support()
+                        .text_size(to_rems(text::META))
+                        .text_color(theme.muted_foreground)
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(theme.foreground))
+                        .child(label)
+                        .on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| this.toggle_message(ix, &key, cx));
+                        })
+                };
+                // The message as it was sent, read when it's copied or edited: a long one isn't
+                // copied for every frame that draws its buttons.
+                let as_sent = {
+                    let (ws, thread, item) = (at.workspace.clone(), at.thread.clone(), key.clone());
+                    move |cx: &App| {
+                        let items = &ws.read(cx).live.get(&thread)?.items;
+                        match items.get(items.position(&item)?)? {
+                            Item::User { text, .. } => Some(text.clone()),
+                            _ => None,
+                        }
+                    }
+                };
                 let rewinding = asking
                     .as_ref()
                     .is_some_and(|(a, ask)| *a == *key && *ask == Ask::Rewind);
@@ -2540,18 +2758,18 @@ impl ThreadView {
                     key.to_string(),
                 );
                 let edit = {
-                    let (ws, thread, scope, item, text) = (
+                    let (ws, thread, scope, item, as_sent) = (
                         ws.clone(),
                         thread.clone(),
                         scope.clone(),
                         item.clone(),
-                        match muse.is_some() {
-                            true => trek_core::bots::muse_control::to_compose(&full).into(),
-                            false => full.clone(),
-                        },
+                        as_sent.clone(),
                     );
                     let images: Vec<std::path::PathBuf> =
                         images.iter().map(std::path::PathBuf::from).collect();
+                    let there = sent_there
+                        .as_ref()
+                        .map(|s| (s.there.clone(), s.message.pictures.clone()));
                     action(
                         ("edit-user", ix),
                         Icon::new(crate::assets::Lucide::Pencil),
@@ -2562,14 +2780,22 @@ impl ThreadView {
                         },
                     )
                     .disabled(busy)
-                    .on_click(move |_, _, cx| {
-                        let (thread, scope, item, text, images) = (
-                            thread.clone(),
-                            scope.clone(),
-                            item.clone(),
-                            text.clone(),
-                            images.clone(),
-                        );
+                    .on_click(move |_, window, cx| {
+                        let Some(sent) = as_sent(cx) else {
+                            return;
+                        };
+                        // Muse's own goes back as words for the user to send.
+                        let text = trek_core::bots::muse_control::to_compose(&sent);
+                        let (thread, scope, item, mut images) =
+                            (thread.clone(), scope.clone(), item.clone(), images.clone());
+                        // On another machine, its pictures come along from their copies here.
+                        if let Some((there, pictures)) = &there {
+                            let missing;
+                            (images, missing) = crate::there::for_composer(there, pictures, cx);
+                            if let Some(missing) = missing {
+                                crate::toast::push(window, missing, cx);
+                            }
+                        }
                         ws.update(cx, |_, cx| {
                             cx.emit(WorkspaceEvent::ComposeIn {
                                 scope,
@@ -2634,17 +2860,24 @@ impl ThreadView {
                                     .icon(Icon::new(IconName::Copy).text_color(muted))
                                     .tooltip("Copy message")
                                     .on_click(move |_, window, cx| {
+                                        // All of it, files and all, however much is on show.
+                                        let Some(sent) = as_sent(cx) else {
+                                            return;
+                                        };
                                         cx.write_to_clipboard(ClipboardItem::new_string(
-                                            copy_text.to_string(),
+                                            said::copied(&sent),
                                         ));
                                         crate::toast::push(window, "Copied", cx);
                                     }),
                             ),
                     );
+                // What stands over the words is on the first part's row, what stands under them
+                // on the last's.
+                let first = part == 0;
                 column(
                     div().w_full().child(
                         v_flex()
-                            .id(("user-msg", ix))
+                            .id(nth("user-msg"))
                             // A screen reader reads each message as a group named for who sent it.
                             .role(Role::Group)
                             .aria_label(if own { "You" } else { "Muse" })
@@ -2658,77 +2891,65 @@ impl ThreadView {
                                     el.items_end()
                                 }
                             })
-                            .pt_4()
+                            .when(first, |el| el.pt_4())
                             .gap(px(4.))
-                            .when(!own, |el| {
+                            .when(first && !own, |el| {
                                 el.child(crate::bots::from_muse(at.workspace.read(cx), ix, cx))
                             })
-                            .when(!images.is_empty(), |el| {
-                                // A click previews them here, from that one.
-                                let all: Vec<std::path::PathBuf> =
-                                    images.iter().map(std::path::PathBuf::from).collect();
-                                el.child(h_flex().gap_2().flex_wrap().justify_end().children(
-                                    images.into_iter().enumerate().map(|(i, p)| {
-                                        let all = all.clone();
-                                        let path = std::path::PathBuf::from(&p);
-                                        // In its own proportions: an image left to size itself here draws at
-                                        // its full size, cropped to its corner.
-                                        div()
-                                            .id(("user-img", ix * 100 + i))
-                                            .test_support()
-                                            .relative()
-                                            .h(px(120.))
-                                            .w(crate::image_preview::tile_width(
-                                                &path,
-                                                px(120.),
-                                                px(64.),
-                                                px(220.),
-                                            ))
-                                            .rounded(px(fluent::surface(radius::CARD)))
-                                            .overflow_hidden()
-                                            .border_1()
-                                            .border_color(theme.border)
-                                            .cursor_pointer()
-                                            .hover(|s| {
-                                                s.border_color(theme.foreground.opacity(0.35))
-                                            })
-                                            .child(
-                                                crate::pictures::picture(
-                                                    &path,
-                                                    crate::pictures::Fit::Tile,
-                                                )
-                                                .size_full()
-                                                .object_fit(ObjectFit::Cover),
+                            .map(|el| match &sent_there {
+                                Some(s) => el.when(first && !s.message.pictures.is_empty(), |el| {
+                                    el.child(crate::there::Pictures {
+                                        there: s.there.clone(),
+                                        ix,
+                                        pictures: s.message.pictures.clone(),
+                                    })
+                                }),
+                                None => el.when(first && !images.is_empty(), |el| {
+                                    // A click previews them here, from that one.
+                                    let all: Vec<std::path::PathBuf> =
+                                        images.iter().map(std::path::PathBuf::from).collect();
+                                    el.child(h_flex().gap_2().flex_wrap().justify_end().children(
+                                        all.iter().enumerate().map(|(i, path)| {
+                                            crate::image_preview::message_tile(
+                                                ix * 100 + i,
+                                                path,
+                                                &all,
+                                                i,
+                                                cx,
                                             )
-                                            .child(crate::image_preview::thumb(path))
-                                            .on_click(move |_, window, cx| {
-                                                crate::image_preview::open(
-                                                    all.clone(),
-                                                    i,
-                                                    window,
-                                                    cx,
-                                                )
-                                            })
-                                    }),
-                                ))
+                                        }),
+                                    ))
+                                }),
                             })
                             .when(has_text, |el| {
                                 el.child(
                                     v_flex()
                                         .map(|el| {
                                             if line {
-                                                el.max_w_full().py(px(2.))
+                                                el.max_w_full()
+                                                    .when(first, |el| el.pt(px(2.)))
+                                                    .when(last, |el| el.pb(px(2.)))
                                             } else {
+                                                let corner = px(fluent::surface(radius::CARD));
                                                 el.max_w(relative(0.78))
+                                                    // Its parts are one bubble: as wide as each
+                                                    // other, whatever their lines are.
+                                                    .when(!whole, |el| el.w_full())
                                                     .px(px(16.))
-                                                    .py(px(10.))
-                                                    .rounded(px(fluent::surface(radius::CARD)))
+                                                    .when(first, |el| {
+                                                        el.pt(px(10.)).rounded_t(corner)
+                                                    })
+                                                    .when(last, |el| {
+                                                        el.pb(px(10.)).rounded_b(corner)
+                                                    })
                                                     .bg(theme.secondary)
                                             }
                                         })
                                         .gap_1()
                                         .when(fluent::WINDOWS && !line, |el| {
-                                            el.border_1()
+                                            el.border_x_1()
+                                                .when(first, |el| el.border_t_1())
+                                                .when(last, |el| el.border_b_1())
                                                 .border_color(fluent::stroke(theme.border, cx))
                                         })
                                         .text_size(text_size)
@@ -2737,6 +2958,8 @@ impl ThreadView {
                                         .when_some(crate::themes::conversation_font(cx), |el, f| {
                                             el.font_family(f)
                                         })
+                                        // Far from its end, a very long one folds from its top too.
+                                        .when(first && !last, |el| el.child(fold("user-less")))
                                         .map(|el| match (&intro, &card_sent) {
                                             (Some(intro), _) => {
                                                 el.child(crate::study::intro_bubble(intro, cx))
@@ -2756,12 +2979,13 @@ impl ThreadView {
                                                                 .flex_none()
                                                                 .text_color(palette::accent(cx))
                                                                 .font_weight(FontWeight::SEMIBOLD)
+                                                                .when(!first, |el| el.invisible())
                                                                 .child(mark),
                                                         )
                                                     })
                                                     .child(
                                                         div()
-                                                            .id(("user-text", ix))
+                                                            .id(nth("user-text"))
                                                             .test_support()
                                                             .flex_1()
                                                             .min_w_0()
@@ -2778,26 +3002,10 @@ impl ThreadView {
                                                     ),
                                             ),
                                         })
-                                        .when(long, |el| {
-                                            el.child(
-                                                div()
-                                                    .id(("user-more", ix))
-                                                    .test_support()
-                                                    .text_size(to_rems(text::META))
-                                                    .text_color(theme.muted_foreground)
-                                                    .cursor_pointer()
-                                                    .hover(|s| s.text_color(theme.foreground))
-                                                    .child(if open {
-                                                        "Show less"
-                                                    } else {
-                                                        "Show more"
-                                                    })
-                                                    .on_click(toggle(key.clone())),
-                                            )
-                                        }),
+                                        .when(long && last, |el| el.child(fold("user-more"))),
                                 )
                             })
-                            .when(!sent_files.is_empty(), |el| {
+                            .when(last && !sent_files.is_empty(), |el| {
                                 el.child(
                                     h_flex()
                                         .max_w(relative(0.78))
@@ -2815,10 +3023,13 @@ impl ThreadView {
                                         )),
                                 )
                             })
-                            .when(!videos.is_empty(), |el| {
+                            .when(last && !videos.is_empty(), |el| {
                                 el.child(crate::video::AttachedVideos { paths: videos, ix })
                             })
-                            .when_some(consulting, |el, (agents, line)| {
+                            .when_some(sent_there.filter(|_| last), |el, sent| {
+                                el.children(sent.element(ix, cx))
+                            })
+                            .when_some(consulting.filter(|_| last), |el, (agents, line)| {
                                 el.child(
                                     h_flex()
                                         .id(("consulting", ix))
@@ -2837,7 +3048,7 @@ impl ThreadView {
                                         .child(div().min_w_0().truncate().child(line)),
                                 )
                             })
-                            .when(restated, |el| {
+                            .when(last && restated, |el| {
                                 el.child(
                                     h_flex()
                                         .id(("restating", ix))
@@ -2852,7 +3063,7 @@ impl ThreadView {
                                         .child("Asked to restate it first"),
                                 )
                             })
-                            .child(meta),
+                            .when(last, |el| el.child(meta)),
                     ),
                 )
                 .into_any_element()
@@ -2894,10 +3105,14 @@ impl ThreadView {
                     .map_or(0, |b| b + 1);
                 let turn = &items[from.min(ix)..ix.min(items.len())];
                 // Did the turn run the project's verification CLI, and did its last run pass?
-                let verdict = at
-                    .verify_probe
-                    .as_ref()
-                    .and_then(|p| trek_core::verification::verdict(turn, p));
+                let verdict = match at.there(ix, cx) {
+                    // On another machine, it says.
+                    Some(there) => live.and_then(|l| l.machine.verified.get(&there.item).cloned()),
+                    None => at
+                        .verify_probe
+                        .as_ref()
+                        .and_then(|p| trek_core::verification::verdict(turn, p)),
+                };
                 let verified = verdict.map(|v| {
                     let color = if v.passed {
                         palette::emerald(cx)
@@ -3029,7 +3244,9 @@ impl ThreadView {
                             });
                         }) as std::rc::Rc<dyn Fn(bool, &mut App)>
                     };
-                    // The diff shows in the Git tool, which only the main window has.
+                    // The diff shows in the Git tool, which only the main window has; another
+                    // machine is asked for it.
+                    let elsewhere = crate::machines::is_remote(&at.thread);
                     let view_diff = (c.counted == trek_core::changes::Counted::Checkpoints
                         && at.scope.in_main_window())
                     .then(|| {
@@ -3062,21 +3279,27 @@ impl ThreadView {
                     let root = c.root.clone();
                     let actions = crate::changes_card::Actions {
                         view_diff,
-                        reveal: std::rc::Rc::new(
-                            move |f: &trek_core::changes::FileChange,
-                                  _: &mut Window,
-                                  cx: &mut App| {
-                                let path = root.join(&f.path);
-                                match path.exists() {
-                                    true => cx.reveal_path(&path),
-                                    false => {
-                                        if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
-                                            cx.open_with_system(dir);
+                        reveal: (!elsewhere).then(|| {
+                            std::rc::Rc::new(
+                                move |f: &trek_core::changes::FileChange,
+                                      _: &mut Window,
+                                      cx: &mut App| {
+                                    let path = root.join(&f.path);
+                                    match path.exists() {
+                                        true => cx.reveal_path(&path),
+                                        false => {
+                                            if let Some(dir) = path.parent().filter(|d| d.is_dir())
+                                            {
+                                                cx.open_with_system(dir);
+                                            }
                                         }
                                     }
-                                }
-                            },
-                        ),
+                                },
+                            )
+                                as std::rc::Rc<
+                                    dyn Fn(&trek_core::changes::FileChange, &mut Window, &mut App),
+                                >
+                        }),
                         undo,
                         show_more,
                     };
@@ -3164,7 +3387,7 @@ impl ThreadView {
                         div().id(("answer-text", ix)).test_support().child(
                             crate::md::answer(
                                 &md,
-                                at.cwd.clone(),
+                                at.place(ix, cx),
                                 at.folder,
                                 text_size,
                                 last && at.streaming == Some(ix),
@@ -3191,7 +3414,7 @@ impl ThreadView {
                         .child(
                             crate::md::answer(
                                 &md,
-                                at.cwd.clone(),
+                                at.place(ix, cx),
                                 at.folder,
                                 text_size,
                                 last && at.streaming == Some(ix),
@@ -3208,7 +3431,12 @@ impl ThreadView {
                 .into_any_element(),
                 None => div().into_any_element(),
             },
-            (Row::Reasoning { ix, key, open }, _) => column(
+            (
+                Row::Reasoning {
+                    ix, toggles, open, ..
+                },
+                _,
+            ) => column(
                 v_flex()
                     .py_1()
                     .child(
@@ -3228,7 +3456,7 @@ impl ThreadView {
                                 .xsmall(),
                             )
                             .child(div().child("Thought"))
-                            .on_click(toggle(key.clone())),
+                            .on_click(toggle(toggles)),
                     )
                     .when_some(md.filter(|_| open), |el, md| {
                         el.child(
@@ -3240,7 +3468,7 @@ impl ThreadView {
                                 .border_color(theme.border)
                                 .child(crate::md::thought(
                                     &md,
-                                    at.cwd.clone(),
+                                    at.place(ix, cx),
                                     at.folder,
                                     text_size * 0.93,
                                     cx,
@@ -3307,6 +3535,12 @@ impl ThreadView {
                         output,
                         status,
                         lines,
+                        there: at.there(ix, cx).and_then(|there| {
+                            let watch = live?.machine.watched.get(&tool_id)?.clone();
+                            Some((there, watch))
+                        }),
+                        elsewhere: crate::machines::is_remote(&at.thread),
+                        cut,
                     },
                     view,
                     row_ix,
@@ -3579,6 +3813,18 @@ impl ThreadView {
                                     .child(p),
                             )
                         })
+                        .when_some(cut.filter(|_| open && has_result), |el, cut| {
+                            el.child(
+                                div()
+                                    .id(("subagent-cut", ix))
+                                    .test_support()
+                                    .pl(px(32.))
+                                    .pr(px(28.))
+                                    .text_size(to_rems(text::META))
+                                    .text_color(muted)
+                                    .child(cut),
+                            )
+                        })
                         .when_some(md.filter(|_| open && has_result), |el, md| {
                             el.child(
                                 div()
@@ -3589,7 +3835,7 @@ impl ThreadView {
                                     .border_color(theme.foreground.opacity(0.07))
                                     .child(crate::md::view(
                                         &md,
-                                        at.cwd.clone(),
+                                        at.place(ix, cx),
                                         at.folder,
                                         text_size * 0.93,
                                         cx,
@@ -3649,23 +3895,26 @@ impl ThreadView {
                 // An interrupted turn can be taken back or tried again from here.
                 let turn = ends_turn
                     && live.is_some_and(|l| trek_core::rewind::turn_start(&l.items, ix).is_some());
-                let setup = notice_fix(text.as_str()).map(|(label, command)| {
-                    let v = view.clone();
-                    Button::new(("notice-fix", ix))
-                        .small()
-                        .outline()
-                        .label(label)
-                        .on_click(move |_, _, cx| {
-                            let _ = v.update(cx, |this, cx| {
-                                this.workspace.update(cx, |_, cx| {
-                                    cx.emit(WorkspaceEvent::RunInTerminal {
-                                        command: command.into(),
-                                        cwd: None,
+                let setup = notice_fix(text.as_str())
+                    // It sets up the machine the thread runs on.
+                    .filter(|_| !crate::machines::is_remote(&at.thread))
+                    .map(|(label, command)| {
+                        let v = view.clone();
+                        Button::new(("notice-fix", ix))
+                            .small()
+                            .outline()
+                            .label(label)
+                            .on_click(move |_, _, cx| {
+                                let _ = v.update(cx, |this, cx| {
+                                    this.workspace.update(cx, |_, cx| {
+                                        cx.emit(WorkspaceEvent::RunInTerminal {
+                                            command: command.into(),
+                                            cwd: None,
+                                        })
                                     })
-                                })
-                            });
-                        })
-                });
+                                });
+                            })
+                    });
                 column(
                     h_flex()
                         .group("turn-end")
@@ -3694,6 +3943,30 @@ impl ThreadView {
                 let turn =
                     live.is_some_and(|l| trek_core::rewind::turn_start(&l.items, ix).is_some());
                 let copy_text = text.clone();
+                // The agent's login is gone: the thread's last word offers its sign-in, in place
+                // of the line that sends the user to Settings for it. Not once it's signed in
+                // again (from Settings, say), nor on an account added beside the normal login,
+                // which this sign-in wouldn't reach: Settings has that one's.
+                let sign_in = (live.is_some_and(|l| l.items.len() == ix + 1)
+                    && (at.workspace.read(cx).thread(&at.thread))
+                        .is_none_or(|t| t.account.is_none())
+                    && crate::workspace::offers_sign_in(&at.agent, &text)
+                    && at.workspace.read(cx).agent_signed_in(&at.agent.key()) != Some(true))
+                .then(|| at.agent.clone());
+                let text = match &sign_in {
+                    Some(agent) => crate::workspace::without_hint(&text, &agent.display_name()),
+                    None => text.to_string(),
+                };
+                let sign_in = sign_in.map(|agent| {
+                    let ws = at.workspace.clone();
+                    Button::new(("error-sign-in", ix))
+                        .small()
+                        .primary()
+                        .label(format!("Sign in to {}", agent.display_name()))
+                        .on_click(move |_, _, cx| {
+                            ws.update(cx, |ws, cx| ws.sign_in_again(&agent, cx))
+                        })
+                });
                 column(
                     v_flex()
                         .group("turn-end")
@@ -3722,6 +3995,9 @@ impl ThreadView {
                         .child(
                             h_flex()
                                 .gap(px(2.))
+                                .when_some(sign_in, |el, button| {
+                                    el.child(div().pr(px(6.)).child(button))
+                                })
                                 .child(
                                     Button::new(("copy-error", ix))
                                         .ghost()
@@ -3867,7 +4143,11 @@ impl ThreadView {
                         Icon::new(crate::assets::Lucide::ArrowLeftRight)
                     }
                 };
+                let elsewhere = crate::workspace::sent_from_another_computer(&link.thread);
                 let tip = match (link.open, link.link) {
+                    (false, Link::StartedBy) if elsewhere => {
+                        "An agent on another computer paired with Trek started this one"
+                    }
                     (false, _) => "That thread was archived or deleted",
                     (true, Link::Started) => "A thread this one's agent started: open it",
                     (true, Link::ContinuedIn) => "This work went on in a new thread: open it",
@@ -3880,7 +4160,7 @@ impl ThreadView {
                         let dot = match state {
                             ThreadState::Working => palette::working(cx),
                             ThreadState::NeedsApproval => palette::needs_you(cx),
-                            ThreadState::Paused => palette::caution(cx),
+                            ThreadState::Paused | ThreadState::Interrupted => palette::caution(cx),
                             ThreadState::Finished => palette::emerald(cx),
                             ThreadState::Failed => palette::red(cx),
                         };
@@ -4010,24 +4290,39 @@ impl ThreadView {
                 let thread = at.thread.clone();
                 let ws = at.workspace.clone();
                 let row = row_id.clone();
-                let merge = (card.url.is_some() || card.number.is_some()).then(|| {
+                // On another machine the card's buttons are the ones it offers, pressed there.
+                let elsewhere = crate::machines::is_remote(&thread);
+                let offers = |action| {
+                    !elsewhere
+                        || at
+                            .workspace
+                            .read(cx)
+                            .machine_card_offers(&thread, &row, action)
+                };
+                let merge = (card.url.is_some() || card.number.is_some())
+                    && offers(trek_remote::CardActionKind::Merge);
+                let merge = merge.then(|| {
                     let (ws, thread, row) = (ws.clone(), thread.clone(), row.clone());
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
                         ws.update(cx, |ws, cx| ws.pr_merge(&thread, &row, None, cx));
                     }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
                 });
-                let resolve = {
+                let resolve = offers(trek_remote::CardActionKind::Resolve).then(|| {
                     let (ws, thread, row) = (ws.clone(), thread.clone(), row.clone());
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
                         ws.update(cx, |ws, cx| ws.pr_resolve(&thread, &row, cx));
                     }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
-                };
+                });
                 let open = card.url.clone().map(|url| {
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
                         cx.open_url(&url);
                     }) as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
                 });
-                let rerun = crate::pr_card::rerun_id(&card).map(|_| {
+                let rerun = match elsewhere {
+                    true => offers(trek_remote::CardActionKind::Rerun),
+                    false => !crate::pr_card::rerun_runs(&card).is_empty(),
+                };
+                let rerun = rerun.then(|| {
                     let (ws, thread, row) = (ws.clone(), thread.clone(), row.clone());
                     std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
                         ws.update(cx, |ws, cx| ws.pr_rerun(&thread, &row, cx));
@@ -4053,7 +4348,7 @@ impl ThreadView {
                 }
                 let actions = crate::pr_card::Actions {
                     merge,
-                    resolve: Some(resolve),
+                    resolve,
                     open,
                     rerun,
                     notes,
@@ -4072,8 +4367,11 @@ impl ThreadView {
                     id: row_id, detail, ..
                 },
             ) => match crate::paper_card::read(&row_id, &detail) {
-                Some(card) => column(div().w_full().child(crate::paper_card::card(ix, &card, cx)))
-                    .into_any_element(),
+                Some(card) => column(div().w_full().map(|el| match at.there(ix, cx) {
+                    Some(there) => el.child(crate::there::Paper { there, ix, card }),
+                    None => el.child(crate::paper_card::card(ix, &card, cx)),
+                }))
+                .into_any_element(),
                 None => div().into_any_element(),
             },
             // The transcript changed under the row (it's rebuilt on the next render).
@@ -4763,6 +5061,7 @@ impl ThreadView {
         }
         let md = self.plan_md.as_ref().map(|(_, m, _)| m.clone());
         let cwd = self.workspace.read(cx).cwd_in(&self.scope);
+        let place = crate::there::place(&id, &format!("plan:{request_id}"), cwd);
         let folder = self
             .workspace
             .read(cx)
@@ -4799,7 +5098,7 @@ impl ThreadView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .children(md.map(|m| crate::md::view(&m, cwd, folder, px(13.5), cx))),
+                    .children(md.map(|m| crate::md::view(&m, place, folder, px(13.5), cx))),
             )
             .child(
                 h_flex()
@@ -5021,6 +5320,7 @@ impl ThreadView {
                 });
             }
             let hint = move |key: crate::keys::Id, cx: &App| keyed.then(|| key_cap(key, cx));
+            let about = crate::workspace::permission_requests::about_line(&agent, &p);
             // A purchase's card: Deny, or approve with the user's presence; never for the session.
             let purchase_card = crate::workspace::purchase::is_card(&p.request_id);
             // A checkout to open: Deny or open it; the paying is on the shop's page.
@@ -5123,6 +5423,16 @@ impl ThreadView {
                                                 }),
                                         )
                                     },
+                                )
+                            })
+                            .when_some(about, |el, about| {
+                                el.child(
+                                    div()
+                                        .id("permission-about")
+                                        .test_support()
+                                        .text_size(to_rems(text::META))
+                                        .text_color(theme.muted_foreground)
+                                        .child(about),
                                 )
                             })
                             .when_some(asked_by.clone(), |el, why| {
@@ -5332,6 +5642,11 @@ struct ToolRow {
     output: String,
     status: ToolStatus,
     lines: Option<(u32, u32)>,
+    /// The thread runs on another machine, and what that said a `watch_video` call saw.
+    elsewhere: bool,
+    there: Option<(crate::there::There, trek_remote::WatchedVideo)>,
+    /// `output` is only the end of what it printed: the line that says so.
+    cut: Option<String>,
 }
 
 fn toggle_row(
@@ -5731,6 +6046,15 @@ fn review_open() -> bool {
     *OPEN
 }
 
+/// What a message of a thread on another machine carries (`RowContext::sent_there`).
+struct SentThere<'a> {
+    there: crate::there::There,
+    /// Its text without the files it ends with.
+    words: &'a str,
+    files: Vec<crate::machines::parts::Attached>,
+    message: crate::machines::parts::Message,
+}
+
 /// What every row of one render shares.
 struct RowContext {
     workspace: Entity<Workspace>,
@@ -5769,7 +6093,111 @@ struct RowContext {
     study: bool,
 }
 
+impl SentThere<'_> {
+    /// Its files, as chips, and its videos, under the message.
+    fn element(self, ix: usize, cx: &App) -> Vec<AnyElement> {
+        use crate::machines::parts::Attached;
+        let mut out = vec![];
+        if !self.files.is_empty() {
+            let machine = self.there.machine(cx);
+            let chips = self.files.iter().enumerate().map(|(i, f)| {
+                let id = ("user-file", ix * 100 + i);
+                match f {
+                    Attached::Here(path) => crate::attachments::sent_file_chip(id, path, cx),
+                    Attached::There(path) => {
+                        crate::there::sent_file(id, std::path::Path::new(path), &machine, cx)
+                    }
+                }
+            });
+            out.push(
+                h_flex()
+                    .max_w(relative(0.78))
+                    .gap(px(6.))
+                    .flex_wrap()
+                    .justify_end()
+                    .children(chips)
+                    .into_any_element(),
+            );
+        }
+        if !self.message.videos.is_empty() {
+            let videos = crate::there::Videos {
+                there: self.there,
+                ix,
+                videos: self.message.videos,
+            };
+            out.push(videos.into_any_element());
+        }
+        out
+    }
+}
+
 impl RowContext {
+    /// The item at `ix`, when the thread runs on another machine: its files are there.
+    fn there(&self, ix: usize, cx: &App) -> Option<crate::there::There> {
+        if !crate::machines::is_remote(&self.thread) {
+            return None;
+        }
+        let live = self.workspace.read(cx).live.get(&self.thread);
+        Some(crate::there::There {
+            thread: self.thread.clone(),
+            item: live
+                .and_then(|l| l.items.id_at(ix))
+                .unwrap_or_default()
+                .to_string(),
+        })
+    }
+
+    /// Where the files the item at `ix` names are.
+    fn place(&self, ix: usize, cx: &App) -> crate::there::Place {
+        match self.there(ix, cx) {
+            Some(there) => crate::there::Place::There(there),
+            None => crate::there::Place::Here(self.cwd.clone()),
+        }
+    }
+
+    /// The pictures and videos of the message at `ix`, and the files it ends with, when the
+    /// thread runs on another machine; and what of `said` is its words.
+    fn sent_there<'a>(&self, ix: usize, said: &'a str, cx: &App) -> Option<SentThere<'a>> {
+        use crate::machines::parts::Attached;
+        let there = self.there(ix, cx)?;
+        let ws = self.workspace.read(cx);
+        let message = ws
+            .live
+            .get(&self.thread)
+            .and_then(|l| l.machine.messages.get(&there.item))
+            .cloned()
+            .unwrap_or_default();
+        let sent = crate::machines::split_id(&self.thread)
+            .and_then(|(host, _)| ws.machines.get(host))
+            .map(|m| &m.entry.sent[..])
+            .unwrap_or_default();
+        let (words, files) = trek_core::media::split_attached_by(said, |raw| {
+            crate::there::names_file(said, raw, sent).then(|| raw.into())
+        });
+        let video = |f: &std::path::Path| {
+            message.videos.iter().any(|v| match v {
+                Attached::Here(path) => path == f,
+                Attached::There(path) => std::path::Path::new(path) == f,
+            })
+        };
+        Some(SentThere {
+            words,
+            files: files
+                .into_iter()
+                .filter(|f| !video(f))
+                .map(|f| {
+                    let here = sent.iter().any(|c| std::path::Path::new(&c.here) == f);
+                    match here {
+                        true => Attached::Here(f),
+                        false => Attached::There(f.to_string_lossy().into_owned()),
+                    }
+                })
+                .collect(),
+            message,
+            there,
+        })
+    }
+
     /// A row on screen changes by itself this often: the transcript is drawn again for it, while
     /// it's in sight.
     fn redraw_every(&self, every: Duration) {
@@ -5787,6 +6215,7 @@ impl Render for ThreadView {
             "ThreadView"
         });
         self.draws += 1;
+        self.make_room_for_pictures(window, cx);
         // The rows about to be drawn say how soon they want it again.
         self.drawn = true;
         self.redraw.set(None);
@@ -5794,7 +6223,8 @@ impl Render for ThreadView {
             let view = cx.entity().downgrade();
             canvas(
                 |_, _, _| {},
-                move |_, _, _, cx| {
+                move |_, _, window, cx| {
+                    crate::md::laid_out(window, cx);
                     let _ = view.update(cx, |this, cx| this.keep_ticking(cx));
                 },
             )
@@ -5846,6 +6276,10 @@ impl Render for ThreadView {
         let ws = self.workspace.read(cx);
         let t = ws.thread(&thread);
         let streaming = ws.live.get(&thread).and_then(|l| l.streaming);
+        let cwd = ws
+            .cwd_in(&self.scope)
+            // A thread on another machine runs in a folder there.
+            .filter(|_| !crate::machines::is_remote(&thread));
         let at = RowContext {
             workspace: self.workspace.clone(),
             scope: self.scope.clone(),
@@ -5858,16 +6292,16 @@ impl Render for ThreadView {
                 .live
                 .get(&thread)
                 .and_then(|l| l.items.iter().rposition(trek_core::rewind::ends_turn)),
-            in_repo: crate::system::lately::in_repo(t.and_then(|t| t.cwd.as_deref())),
+            in_repo: crate::system::lately::in_repo(t.and_then(|t| t.cwd.as_deref()), cx),
             worktree_missing: t
                 .and_then(|t| t.worktree.as_ref())
-                .is_some_and(crate::system::lately::worktree_missing),
+                .is_some_and(|w| crate::system::lately::worktree_missing(w, cx)),
             thread,
             text_size: px(ws.settings.appearance.transcript_font_size()),
             line: window
                 .pixel_snap(px(ws.settings.appearance.transcript_font_size()) * MESSAGE_LINE),
             column: ws.column(),
-            cwd: ws.cwd_in(&self.scope),
+            cwd,
             folder: t.and_then(|t| ws.thread_project_tint(t, cx)),
             animate: self.animate(window, cx),
             pulse: self.animate(window, cx),
@@ -6117,6 +6551,12 @@ impl ThreadView {
     pub fn scroll_to_row(&mut self, row: usize, cx: &mut Context<Self>) {
         self.scroller
             .update(cx, |s, cx| _ = s.scroll_to_item(row, cx));
+    }
+
+    /// The transcript's list, to scroll it as its bar does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn list(&self, cx: &App) -> gpui_kit::ListState {
+        self.scroller.read(cx).list_state().clone()
     }
 
     /// Scroll the transcript to its first row, as a reader going back up would.
@@ -6371,7 +6811,7 @@ impl ThreadView {
 mod tests {
     use super::{
         PART_MIN, Row, SPLIT_FROM, Slot, answer_parts, handoff_name, layout, notice_fix, part_of,
-        row_of, split_long_answers,
+        row_of, split_long_messages,
     };
 
     /// Codex's notice that its Windows sandbox needs setting up carries the way to do it: run
@@ -6720,12 +7160,14 @@ mod tests {
                         ix: *ix,
                         key: key("u"),
                         open: false,
+                        part: 0,
+                        last: true,
                     },
                     _ => unreachable!(),
                 }
             })
             .collect();
-        let rows = split_long_answers(rows, item_row, &items);
+        let rows = split_long_messages(rows, item_row, &items, |_, _| 1);
         let parts = answer_parts(&long).len() + 1;
         assert!(parts > 1);
         assert_eq!(rows.split, [(1, parts)]);

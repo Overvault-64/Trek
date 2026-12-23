@@ -84,6 +84,8 @@ struct Cue {
     pointer: Option<f32>,
     /// The portrait is large, where a small move is easier to see.
     large: bool,
+    /// One of a row that stands together (the empty page): it glances less often and for longer.
+    calm: bool,
 }
 
 /// How it looks at one moment.
@@ -117,8 +119,8 @@ fn scramble(a: u32, b: u32) -> u32 {
 }
 
 /// Idle eyes at `t`, and how long until they change: a blink in every few seconds (now and then
-/// two), and some glances to a side.
-fn eyes(t: f32, seed: u32) -> (Pose, f32) {
+/// two), and some glances to a side. `calm`: the glances are rarer and held longer.
+fn eyes(t: f32, seed: u32, calm: bool) -> (Pose, f32) {
     const STRETCH: f32 = 16. * CALM;
     const SHUT: f32 = 0.13;
     let slot = (t / STRETCH).floor();
@@ -126,19 +128,34 @@ fn eyes(t: f32, seed: u32) -> (Pose, f32) {
     let h = scramble(slot as u32, seed);
     // Each starts on a beat, where a breath draws the portrait anyway.
     let beats = |bits: u32, n: u32| (h >> bits & 0xff) % n;
-    let blink = beats(0, 10) as f32 * CALM;
+    // In beats: how many of four stretches have a glance, and how long it holds.
+    let (often, hold) = if calm {
+        (0, 4 + beats(16, 3))
+    } else {
+        (1, 1 + beats(16, 3))
+    };
+    let glance = h >> 26 & 3 <= often;
+    let blink = if calm {
+        // In a row standing calm the blinks are all there is to see. On the beat, and early in
+        // the stretch, two or three of the row would shut their eyes in the same frame: so each
+        // falls somewhere inside its beat, anywhere in a stretch with no glance to leave room for.
+        let within = (scramble(h, 5) & 0xff) as f32 / 256. * 0.9;
+        (beats(0, if glance { 7 } else { 15 }) as f32 + within) * CALM
+    } else {
+        beats(0, 10) as f32 * CALM
+    };
     let mut script = vec![(blink, blink + SHUT, Pose::Blink)];
     if h >> 24 & 3 == 0 {
         script.push((blink + 0.29, blink + 0.29 + SHUT, Pose::Blink));
     }
-    if h >> 26 & 3 <= 1 {
+    if glance {
         let side = if h >> 28 & 1 == 0 {
             Pose::Left
         } else {
             Pose::Right
         };
         let from = blink + (2 + beats(8, 2)) as f32 * CALM;
-        let to = from + (1 + beats(16, 3)) as f32 * CALM;
+        let to = from + hold as f32 * CALM;
         script.push((from, to, side));
     }
     for (from, to, pose) in script {
@@ -191,7 +208,7 @@ fn act(c: &Cue, t: f32, seed: u32) -> (Look, Next) {
             Mood::Resting if c.pointer.is_none() => Pose::Asleep,
             _ if c.pointer.is_none() && c.quiet > drowsy => Pose::Asleep,
             _ => {
-                let (own, until) = eyes(t, seed);
+                let (own, until) = eyes(t, seed, c.calm);
                 next.within = until;
                 match c.pointer {
                     _ if own == Pose::Blink => own,
@@ -364,6 +381,7 @@ impl Live {
             quiet: since(self.stirred),
             pointer,
             large: self.size > 60.,
+            calm: self.fill,
         };
         let t = clock_secs();
         let (mut look, mut next) = act(&cue, t, self.character.seed());
@@ -549,18 +567,6 @@ pub(super) fn portrait(a: &Avatar, size: f32, mood: Mood, unread: usize) -> AnyE
     }
 }
 
-/// Character `n` in a box that moves by itself.
-pub(super) fn in_box(n: u8, size: f32) -> AnyElement {
-    Portrait {
-        character: Character::of(n),
-        size,
-        fill: true,
-        mood: Mood::Idle,
-        unread: 0,
-    }
-    .into_any_element()
-}
-
 /// A character standing still, for the small ones beside words.
 pub(super) fn still(n: u8, size: f32) -> AnyElement {
     canvas(
@@ -588,6 +594,7 @@ mod tests {
         quiet: 10.,
         pointer: None,
         large: false,
+        calm: false,
     };
 
     fn pose(cue: Cue) -> Pose {
@@ -694,7 +701,7 @@ mod tests {
         for seed in 0..16 {
             let (mut t, mut blinks, mut glances) = (0., vec![], 0);
             while t < 300. {
-                let (pose, until) = eyes(t, seed);
+                let (pose, until) = eyes(t, seed, false);
                 assert!(until > 0. && until <= 6.4, "{t} {until}");
                 match pose {
                     Pose::Blink => {
@@ -714,6 +721,53 @@ mod tests {
                 .collect();
             assert!(gaps.iter().collect::<std::collections::HashSet<_>>().len() > 10);
         }
+    }
+
+    #[test]
+    fn a_row_standing_together_glances_seldom_and_holds_it() {
+        for seed in 0..16 {
+            let (mut t, mut glances, mut blinks) = (0., 0, 0);
+            while t < 600. {
+                let (pose, until) = eyes(t, seed, true);
+                assert!(until > 0. && until <= 6.4, "{t} {until}");
+                match pose {
+                    Pose::Left | Pose::Right => {
+                        // From where it starts: `until` is what's left of it.
+                        assert!(until > 1.5 && until < 2.5, "{until}");
+                        glances += 1;
+                    }
+                    Pose::Blink => blinks += 1,
+                    _ => {}
+                }
+                t += until + 0.001;
+            }
+            // About one stretch in four, where a row by itself has one in two.
+            assert!((8..=40).contains(&glances), "{glances}");
+            assert!(blinks > 80, "{blinks}");
+        }
+    }
+
+    #[test]
+    fn a_row_standing_together_does_not_blink_in_step() {
+        // When each of a row of eight next shuts its eyes, stretch by stretch.
+        let (mut together, mut pairs) = (0, 0);
+        for slot in 0..400 {
+            let from = slot as f32 * 6.4;
+            let starts: Vec<f32> = (1..=8)
+                .map(|seed| {
+                    let (pose, until) = eyes(from + 0.01, seed, true);
+                    if pose == Pose::Blink { 0. } else { until }
+                })
+                .collect();
+            for (i, a) in starts.iter().enumerate() {
+                for b in &starts[i + 1..] {
+                    pairs += 1;
+                    together += usize::from((a - b).abs() < 1. / 60.);
+                }
+            }
+        }
+        // On the beat it was one pair in seven.
+        assert!(together * 100 < pairs, "{together} of {pairs}");
     }
 
     #[test]

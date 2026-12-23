@@ -1,0 +1,10 @@
+# Codex at work in a third project until the cue `ios`, then a question of its own.
+say I'll port one screen at a time and keep each old screen until the new one matches it.
+read Atlas/Settings/SettingsViewController.swift
+edit Atlas/Settings/SettingsView.swift +142 -0
+edit Atlas/Settings/AccountView.swift +88 -0
+run swiftlint Atlas/Settings => 0 violations in 6 files
+hold @CUE@/ios
+say Two screens are ported. The next one needs something iOS 16 doesn't have.
+ask iOS 16 | Keep iOS 16? | Keep it :: I build that screen twice, once for each. | Drop it :: One screen. The app then needs iOS 17.
+say Going with “{answer}”.

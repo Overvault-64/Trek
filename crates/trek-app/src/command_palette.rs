@@ -37,7 +37,7 @@ const TITLE_LEAD: usize = 32;
 #[derive(Debug, Clone, PartialEq)]
 enum Action {
     OpenThread(String),
-    OpenMessage(String, ItemRef),
+    OpenMessage(SearchHit),
     NewThreadIn(PathBuf),
     ProjectSettings(String),
     NewThread,
@@ -366,7 +366,7 @@ const FOLDER_HINT: usize = 30;
 /// `path` cut to its last folders, to fit in about `max` characters: projects side by side in one
 /// parent differ only at the end. A last folder that's too long on its own is kept whole. Cut
 /// at `/` or, in a Windows path (`~\Code\trek`), at `\`, and joined with the one it has.
-fn path_tail(path: &str, max: usize) -> String {
+pub(crate) fn path_tail(path: &str, max: usize) -> String {
     if path.chars().count() <= max {
         return path.to_string();
     }
@@ -755,12 +755,12 @@ impl CommandPalette {
                 };
                 let mut e = match ItemRef::of_hit(h) {
                     // A message: the thread's title, and the excerpt under it.
-                    Some(at) => {
+                    Some(_) => {
                         let mut e = Entry::new(
                             Group::Threads,
                             Glyph::Agent(t.agent.clone()),
                             one_line(&t.title),
-                            Action::OpenMessage(t.id.clone(), at),
+                            Action::OpenMessage((*h).clone()),
                         );
                         let (snippet, ranges) = ui::lead_to_match(&h.snippet, &h.ranges, 32);
                         e.snippet = Some((snippet.into(), ranges));
@@ -1436,13 +1436,13 @@ impl CommandPalette {
             let mut e = Entry::new(
                 c,
                 icon(crate::settings_view::page_icon(page)),
-                format!("Settings: {}", page.label()),
+                trek_i18n::t!("settings-palette-page", page = page.title()),
                 Action::Settings(page),
             );
             if page == SettingsPage::General {
                 e = e.hint(keys::hint(Id::OpenSettings));
             }
-            add(e, &crate::settings_view::page_blurb(page));
+            add(e, &settings_search(page));
         }
         add(
             Entry::new(
@@ -1663,7 +1663,7 @@ impl CommandPalette {
         match entry.action {
             Action::OpenThread(id) if beside => ws.update(cx, |ws, cx| ws.open_beside(&id, cx)),
             Action::OpenThread(id) => ws.update(cx, |ws, cx| ws.open_thread_here(&id, cx)),
-            Action::OpenMessage(id, at) => ws.update(cx, |ws, cx| ws.open_thread_at(&id, at, cx)),
+            Action::OpenMessage(hit) => ws.update(cx, |ws, cx| ws.open_hit(&hit, cx)),
             Action::NewThreadIn(path) => ws.update(cx, |ws, cx| {
                 ws.navigate(
                     Route::Draft {
@@ -2134,6 +2134,18 @@ impl Render for CommandPalette {
     }
 }
 
+/// What a Settings page is found by: its name and description in the language shown, and in
+/// English.
+fn settings_search(page: SettingsPage) -> String {
+    format!(
+        "{} {} {} {}",
+        trek_i18n::english_text("settings-title"),
+        page.label(),
+        crate::settings_view::page_blurb(page),
+        crate::settings_view::page_blurb_in_english(page)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -2218,6 +2230,22 @@ mod tests {
         assert_eq!(ranked("x", &[("Xb", ""), ("Xa", "")]), ["Xb", "Xa"]);
     }
 
+    /// Shown in German, a page is still found by its English name and description.
+    #[test]
+    fn a_settings_page_is_found_in_either_language() {
+        trek_i18n::test::preview(true);
+        trek_i18n::set(trek_i18n::by_code("de").unwrap());
+        let page = super::SettingsPage::Appearance;
+        let label = trek_i18n::t!("settings-palette-page", page = page.title());
+        assert_eq!(label, "Einstellungen: Darstellung");
+        let search = super::settings_search(page);
+        for query in ["darstellung", "appearance", "settings", "theme"] {
+            assert!(score(query, &label, &search).is_some(), "{query}");
+        }
+        trek_i18n::set(trek_i18n::english());
+        trek_i18n::test::preview(false);
+    }
+
     #[test]
     fn settings_lists_every_page_in_page_order() {
         let labels: Vec<String> = crate::settings_view::all_pages()
@@ -2249,6 +2277,11 @@ mod tests {
 
     #[test]
     fn folder_hints_keep_their_last_folders() {
+        // A long path starts with its ellipsis, then a separator: "…/repositories", never
+        // "/…repositories".
+        let cut = path_tail("/Users/someone/Developer/clones/repositories", 30);
+        assert_eq!(cut, "…/clones/repositories");
+        assert!(!cut.starts_with("/…"));
         assert_eq!(path_tail("~/Code/trek", 30), "~/Code/trek");
         assert_eq!(
             path_tail("~/Documents/Documents - Toby's MacBook Air/Direct", 30),

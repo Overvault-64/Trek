@@ -18,6 +18,8 @@ python3 script/site/ask/build.py && python3 script/site/stamp.py site
   `platforms`, `licence`, `price`), the page's date (`checked`: the day its facts were last checked
   against the other product's pages, shown on the page and used as its `lastmod`), the Trek version it was checked with (`checked_version`, shown beside that date; change it only when the page is checked again) and its Article
   markup (`about`: `Name = https://…` pairs).
+- `content/pages/docs.html` is the getting-started page. Its steps follow the README's Install and
+  the app's own words: read it again when either changes.
 - Guides and feature pages are `content/guides/<slug>.html` and `content/features/<slug>.html`:
   a JSON first line, then the body as HTML (see `pages.py`). A guide shows the manual way first, then
   Trek. Their `faq` is shown on the page and is also its FAQPage markup; `sources` lists the outside
@@ -30,7 +32,10 @@ python3 script/site/ask/build.py && python3 script/site/stamp.py site
 
 ## Where the captures come from
 
-The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated test app, never drawn or edited:
+The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated test app, never drawn. One
+thing in them is retouched: the test window is never in front, so macOS draws its three title-bar
+buttons grey, and `script/site/lights.py` puts an active window's buttons there (`scene.sh web`
+runs it; it needs Pillow, so set `TREK_SITE_PYTHON` if `python3` lacks it).
 
 - For the explorable window, stage the mock replies in the isolated shots build using
   the projects from `script/site/make_repo.py`. Before capturing, give each mock thread
@@ -42,17 +47,34 @@ The WebP files in `site/assets/img/ask/` are real captures of Trek's isolated te
   `@1x` copies. Crop `approval` at (0,163) to 1260×212 and `subagents` at (364,84) to
   894×302 points. For `phone-*`, resize Trek to 576×1000 and capture the 359×487 chat at
   (209,35). The review, PR and terminal stills come from `script/site/masters.sh`.
+- The home page's pictures (`job-*`, `side-job-*`, `phone-job-*` and `detail-job-*`) come from one
+  scene. `script/site/scene.sh` stages it, plays it through and cuts the pictures (its header lists
+  the commands). What the agents say and do there is written in `script/site/scenes/*.scene`, which
+  the scripted agent plays line by line (`mock:scene <file>`), so new demo work needs no change to
+  the app. A sub-agent's title carries its identity the same way a thread's does:
+  `site:codex:<title>`, or `site:claude=claude-opus-5-5:<title>` to name the model (one the test
+  app's list doesn't have is shown as written, so `site:claude=Haiku 5.5:<title>`). The page the
+  agent opens in the Browser is `scenes/sign-in.html`.
+- The first screen's window (`FIRST` in `tour.py`) is four states of that scene in order. A phone
+  shows the sidebar first, then the chat at 576×1000, where it is 359 points wide. The ringed
+  controls (`SPOTS`) are in points from each picture's top left.
+- The middle of the home page (`PARTS` in `tour.py`) is one window with a tab for each part; a
+  phone shows a crop of each. `LATER` holds what a part gains with a later release: a sentence
+  and the picture that shows it (`job-far`, from `scene.sh far`). They show only once the latest
+  release, which `build.py` reads when it builds the site, is the version in `since` or a newer
+  one. An empty `since` keeps them off the page.
 - `worktree-paper.webp`, `worktree-night.webp` (and `@1x`): the "New thread runs in" menu, from the
   isolated app (`trek-dev start`, a demo Git project with three changed files, `control type x`,
   `control key "backspace shift-enter shift-enter shift-enter shift-enter shift-enter"` so the empty
   draft is tall enough that nothing sits under the menu, `control click env-place`, then
   `screenshot main` in each theme), cut 506x268 at (1014, 500); see `worktree-origin.json`.
 
-- `detail-*` are lossless 2x crops of the isolated app in Paper and Night. Use
+- `detail-*` are 2x crops of the isolated app in Paper and Night, lossless but for Connections. Use
   `trek-dev start --size 1180x760`, a billing-api fixture made with `script/site/make_repo.py`,
   and the demo dress from `masters.sh`. For Consult, select Claude Code and add Codex in Advise mode.
   Capture the unsent composer at 720×720 and the scripted Codex reply at 576×720. The browser shows the fixture's local invoice reference, picker and
   empty response, captured with `screenshot main --real` to include the native web view.
   The Local and New worktree menus use a 920×720 window, the migration before and after Allow
   uses 640×700 and Settings → Tools uses 646×720. Crop in points multiplied by two.
+  `detail-connections-*` is cut 649×310 at (488,168) from `w-connections-*`, so each row keeps its buttons.
   The control coordinates in `tour.py` are in logical points from each crop's top left.

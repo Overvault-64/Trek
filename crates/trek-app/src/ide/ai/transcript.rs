@@ -19,7 +19,7 @@
 use super::cards;
 use super::context;
 use super::restore::{self, Files};
-use crate::activity::{Place, ToolKind, op, phrase, placement, tool_kind};
+use crate::activity::{Place, ToolKind, cross_color, op, phrase, placement, tool_kind};
 use crate::fluent;
 use crate::palette;
 use crate::scale::{radius, text};
@@ -424,6 +424,10 @@ impl AiTranscript {
                     | WorkspaceEvent::ReviewChanged { id }
                         if this.current.as_ref() == Some(id) =>
                     {
+                        cx.notify()
+                    }
+                    WorkspaceEvent::PromptSent(scope) if *scope == this.scope => {
+                        this.scroll.scroll_to_bottom();
                         cx.notify()
                     }
                     _ => {}
@@ -1495,6 +1499,7 @@ impl AiTranscript {
                     &agent,
                     &p.title,
                     &p.detail,
+                    crate::workspace::permission_requests::about_line(&agent, &p),
                     asked_by,
                     seen,
                     cx,
@@ -1829,9 +1834,14 @@ impl Render for AiTranscript {
                     muse,
                     open,
                 } => {
-                    let long = text.lines().count() > 8 || text.len() > 600;
+                    let long = text.len() > 600 || text.lines().nth(8).is_some();
                     let group = SharedString::from(format!("ai-user-{n}"));
                     let copy = text.clone();
+                    // Folded, only what shows is laid out, however long the rest is.
+                    let shown = match long && !open {
+                        true => crate::thread_view::first_part(&text).to_string(),
+                        false => text,
+                    };
                     let (k_restore, k_edit, k_more) = (key.clone(), key.clone(), key.clone());
                     let action = |id: &'static str, icon: Icon, label: &'static str| {
                         h_flex()
@@ -1873,7 +1883,7 @@ impl Render for AiTranscript {
                         )
                         // Cut by height, as the thread view cuts a long message (a line clamp left the
                         // paragraphs past its lines on show, unwrapped).
-                        .child(div().text_size(ui).line_height(relative(1.45)).text_color(theme.foreground).when(long && !open, |el| el.max_h(user_line * 8.).overflow_hidden()).child(text))
+                        .child(div().text_size(ui).line_height(relative(1.45)).text_color(theme.foreground).when(long && !open, |el| el.max_h(user_line * 8.).overflow_hidden()).child(shown))
                         .when(long, |el| {
                             el.child(
                                 div()
@@ -1881,7 +1891,7 @@ impl Render for AiTranscript {
                                     .text_size(px(text::META))
                                     .text_color(muted)
                                     .cursor_pointer()
-                                    .child(if open { "Show less" } else { "Show more" })
+                                    .child(if open { "Show less" } else { "Show all" })
                                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&k_more, cx))),
                             )
                         })
@@ -2083,7 +2093,7 @@ impl Render for AiTranscript {
                                             el.child(
                                                 Icon::new(IconName::CircleX)
                                                     .size(px(11.))
-                                                    .text_color(palette::red(cx)),
+                                                    .text_color(cross_color(status, cx)),
                                             )
                                         })
                                 })),
@@ -2141,7 +2151,7 @@ impl Render for AiTranscript {
                         ToolStatus::Failed | ToolStatus::Denied | ToolStatus::Interrupted => {
                             Icon::new(IconName::CircleX)
                                 .size(px(11.))
-                                .text_color(palette::red(cx))
+                                .text_color(cross_color(status, cx))
                                 .into_any_element()
                         }
                     };

@@ -78,7 +78,7 @@ struct ContextBreakdown: View {
                 model.threadAction(threadID, .compact, done: "Compacting")
             } label: {
                 HStack(spacing: 6) {
-                    if running { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.down.right.and.arrow.up.left") }
+                    if running { ProgressView().controlSize(.mini) } else { Image(symbol: TrekSymbol.compact) }
                     Text(running ? "Compacting…" : "Compact now")
                 }
                 .font(.ui(.subheadline).weight(.medium))
@@ -87,8 +87,7 @@ struct ContextBreakdown: View {
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 36)
             }
-            .buttonStyle(.bordered)
-            .tint(Trek.foreground)
+            .buttonStyle(.content)
             .disabled(busy || running)
             .accessibilityHint(busy ? "Waits for the turn to finish" : "Asks the agent to summarise the conversation so far")
             if busy {

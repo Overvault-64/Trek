@@ -22,6 +22,7 @@ Start with the [README](../README.md) for what Trek is and how to install it.
 | [Bot replies](bot-replies.md) | How a Grok Bot routine's answer gets back to Trek, through a relay of the user's own |
 | [Muse and Trek](muse.md) | How Meta's Muse uses Trek: setting it up, what it can do, the threat model, the keys and the protocol |
 | [Other machines](MULTI-MACHINE.md) | Starting and following a thread on another computer |
+| [Secrets](SECRETS.md) | How an agent uses a password, key or token by reference: the card, grants, the audit log and scrubbing |
 
 ## Records
 

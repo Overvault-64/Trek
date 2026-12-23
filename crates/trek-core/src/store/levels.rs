@@ -73,11 +73,12 @@ impl Store {
             )?;
             let mut rows = st.query([])?;
             while let Some(r) = rows.next()? {
-                out.set(
-                    &r.get::<_, String>(0)?,
-                    enum_from(&r.get::<_, String>(1)?),
-                    r.get(2)?,
-                );
+                // One that can't be read is in no list, and gets no level from being here.
+                if let (Ok(id), Ok(level), Ok(held)) =
+                    (r.get::<_, String>(0), r.get::<_, String>(1), r.get(2))
+                {
+                    out.set(&id, enum_from(&level), held);
+                }
             }
             Ok(())
         })?;
@@ -96,7 +97,7 @@ impl Store {
         // A thread that's gone has no say.
         let there: HashSet<String> = self.with(|c| {
             let mut st = c.prepare("SELECT id FROM threads")?;
-            st.query_map([], |r| r.get(0))?.collect()
+            whole(st.query_map([], |r| r.get(0))?, "a thread's id")
         })?;
         for set in [&mut allowed.auto, &mut allowed.full, &mut allowed.muse] {
             set.retain(|id| there.contains(id));

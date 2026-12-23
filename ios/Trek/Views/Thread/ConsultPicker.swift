@@ -161,8 +161,7 @@ struct ConsultLine: View {
         .foregroundStyle(Trek.muted)
         .padding(.leading, 10)
         .padding(.trailing, 2)
-        .background(Trek.surface, in: Capsule())
-        .overlay(Capsule().strokeBorder(Trek.border, lineWidth: 0.5))
+        .glassPill(pressed: false)
     }
 
     private var agents: [AgentOption] { model.link(for: threadID)?.agents ?? [] }

@@ -1970,6 +1970,10 @@ async fn call<H: RemoteHost>(
             host.git_status(target).await.map(ServerMessage::GitStatus)
         }
         ClientMessage::GitDiff(req) => host.git_diff(req).await.map(ServerMessage::GitDiff),
+        ClientMessage::TurnDiff(req) => host.turn_diff(req).await.map(ServerMessage::GitDiff),
+        ClientMessage::ToolOutput(req) => {
+            host.tool_output(req).await.map(ServerMessage::ToolOutput)
+        }
         ClientMessage::GitCommit(req) => host.git_commit(req).await.map(|()| ack(None)),
         ClientMessage::GitPush(target) => host.git_push(target).await.map(|()| ack(None)),
         ClientMessage::GitBranches(target) => host
@@ -2081,6 +2085,19 @@ async fn call<H: RemoteHost>(
         ClientMessage::BotCheck(req) => host.bot_check(req).await.map(ServerMessage::BotCheck),
         ClientMessage::BotAdd(req) => host.bot_add(req).await.map(ServerMessage::Bots),
         ClientMessage::BotHire(req) => host.bot_hire(req).await.map(ServerMessage::Bots),
+        ClientMessage::BotChat(req) => host.bot_chat(req).await.map(ServerMessage::BotChat),
+        ClientMessage::BotSend(req) => {
+            (host.bot_send(req).await).map(|(thread_id, open)| ServerMessage::Ack {
+                thread_id,
+                open,
+                text: None,
+                project_id: None,
+            })
+        }
+        ClientMessage::BotSeen(req) => host.bot_seen(req).await.map(|()| ack(None)),
+        ClientMessage::BotPage { bot_id } => {
+            host.bot_page(bot_id).await.map(ServerMessage::BotPage)
+        }
         ClientMessage::Connections => host.connections().await.map(ServerMessage::Connections),
         ClientMessage::ConnectionCatalog => host
             .connection_catalog()
@@ -2094,6 +2111,9 @@ async fn call<H: RemoteHost>(
             .phone_sign_in(req)
             .await
             .map(ServerMessage::PhoneSignIn),
+        ClientMessage::AgentThread(req) => host.agent_thread(req).await.map(|id| ack(Some(id))),
+        ClientMessage::AgentSend(req) => host.agent_send(req).await.map(ServerMessage::AgentSent),
+        ClientMessage::AgentSignIn { agent } => host.agent_sign_in(agent).await.map(|()| ack(None)),
         other => Err(HostError::bad_request(format!(
             "Unexpected \"{}\"",
             other.kind()
@@ -2442,14 +2462,14 @@ fn transcript_message(
     }
 }
 
-/// The last `limit` items (those standing on their own: a turn's changed files go with the turn
-/// end they follow) and every open request; and whether any were left out.
+/// The last `limit` items (those standing on their own: a turn's changed files and answered
+/// requests go with the item they follow) and every open request; and whether any were left out.
 fn last_items(items: Vec<Item>, limit: Option<u32>) -> (Vec<Item>, bool) {
     let Some(limit) = limit else {
         return (items, false);
     };
     let (requests, mut rest): (Vec<Item>, Vec<Item>) =
-        items.into_iter().partition(|i| i.body.is_request());
+        items.into_iter().partition(|i| i.body.is_open_request());
     let mut kept = 0;
     let mut start = rest.len();
     for (ix, item) in rest.iter().enumerate().rev() {

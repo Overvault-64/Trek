@@ -1,6 +1,8 @@
 //! What a model is asked: the thread's newest messages, cut to what a small model takes and
-//! with everything Trek redacts taken out, then either "the person's next message" or the
-//! sentence being typed to finish.
+//! with everything Trek redacts taken out, then the sentence being typed, to finish the word the
+//! caret is in. Only that word is kept of the answer (`tidy`): replayed over real messages, a
+//! small model finishing a word was right about six times in seven, and its guesses at the words
+//! after one, or at a whole next message, hardly ever.
 
 /// One message of the thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +17,7 @@ pub struct Turn {
 pub struct Request {
     /// The thread's messages, oldest first. Only the newest few are read.
     pub turns: Vec<Turn>,
-    /// What's typed so far, up to the caret. Blank: a whole next message is wanted.
+    /// What's typed so far, up to the caret.
     pub typed: String,
 }
 
@@ -24,7 +26,8 @@ pub struct Request {
 pub struct Asked {
     pub instructions: String,
     pub prompt: String,
-    /// The most the model may write. A prediction is a sentence, and a long one is slow.
+    /// The most the model may write: what's typed of the sentence, which it repeats, and a few
+    /// words more. A long answer is slow.
     pub max_tokens: u32,
 }
 
@@ -40,16 +43,9 @@ const BEFORE: usize = 400;
 /// The longest sentence that's finished for the user: past it they aren't pausing for a word.
 const MAX_STEM: usize = 300;
 
-const NEXT: &str = "You predict the next message a person will send in a chat with their coding assistant. Reply with that message only, written as the person would type it: one short sentence in the language they write in, no quotation marks, no explanation. It should follow from the conversation, such as a follow-up request or an answer to the assistant's question.";
-
 const FINISH: &str = "You are the autocomplete of a chat box. A person is typing a message to their coding assistant and has stopped mid-sentence. Reply with the finished message on one line: repeat the unfinished message exactly as typed, then add the few words that finish the sentence the way this person would, in the language they write in. Never answer the message, never add a second sentence, no quotation marks.\n\nExample\nUnfinished message: can you also add a\nFinished message: can you also add a test for the empty case?\n\nExample\nUnfinished message: why does the bui\nFinished message: why does the build fail on Windows?";
 
 impl Request {
-    /// Nothing is typed: a whole next message is wanted.
-    pub fn wants_next(&self) -> bool {
-        self.typed.trim().is_empty()
-    }
-
     /// Where the sentence being typed starts in `typed`: after the last line break, and after
     /// the last sentence that ended (`.`, `?` or `!` with a space after it).
     fn stem_start(&self) -> usize {
@@ -79,23 +75,11 @@ impl Request {
     }
 }
 
-/// What to ask a model for `request`. `None` when there's nothing to go on, or when what's typed
-/// isn't something to finish: a command, a finished sentence, too little, too much, or text with
-/// a secret in it.
+/// What to ask a model for `request`. `None` unless the caret is in a word (three letters of it
+/// typed or more) of a sentence to finish: not for an empty prompt, the space after a word, a
+/// command, too little, too much, or text with a secret in it.
 pub fn ask(request: &Request) -> Option<Asked> {
     let context = conversation(&request.turns);
-    if request.wants_next() {
-        // Only once the agent has answered: its words are what the next message follows from.
-        let last = request.turns.last()?;
-        if last.user || last.text.trim().is_empty() {
-            return None;
-        }
-        return Some(Asked {
-            instructions: NEXT.into(),
-            prompt: format!("{context}The person's next message:"),
-            max_tokens: 60,
-        });
-    }
     let stem = request.stem().trim_end();
     let words = stem.split_whitespace().count();
     // With a conversation behind it a first word is enough to go on; without one, two.
@@ -104,6 +88,8 @@ pub fn ask(request: &Request) -> Option<Asked> {
         || stem.len() > MAX_STEM
         || request.typed.trim_start().starts_with('/')
         || stem.ends_with(['.', '?', '!', ':', ';'])
+        || crate::nearby::word_typed(&request.typed)
+            .is_none_or(|(_, word)| word.chars().count() < crate::nearby::WORD_TYPED)
     {
         return None;
     }
@@ -121,7 +107,9 @@ pub fn ask(request: &Request) -> Option<Asked> {
     Some(Asked {
         instructions: FINISH.into(),
         prompt: format!("{context}{before}Unfinished message: {stem}\nFinished message:"),
-        max_tokens: 40,
+        // It repeats the sentence first, then the word's end: about four bytes a token in English,
+        // and at most a token a character in a script of three-byte letters.
+        max_tokens: (stem.len() / 3 + 12) as u32,
     })
 }
 
@@ -231,24 +219,25 @@ mod tests {
     }
 
     #[test]
-    fn a_next_message_is_asked_for_only_after_the_agent_answered() {
+    fn nothing_is_asked_for_an_empty_prompt_or_after_a_word() {
+        let convo = || vec![user("fix the login test"), agent("Done. Shall I push it?")];
         assert_eq!(ask(&Request::default()), None);
-        assert_eq!(ask(&typed(vec![user("fix the login test")], "")), None);
-        assert_eq!(ask(&typed(vec![user("hi"), agent("  ")], "  ")), None);
-        let asked = ask(&typed(
-            vec![user("fix the login test"), agent("Done. Shall I push it?")],
-            "",
-        ))
-        .expect("asked");
+        assert_eq!(ask(&typed(convo(), "")), None);
+        assert_eq!(ask(&typed(convo(), "  ")), None);
+        // A word typed and the space after it: what comes next is anyone's guess.
+        assert_eq!(ask(&typed(convo(), "yes and run the ")), None);
+        // In a word: its end is asked for.
         assert!(
-            asked
-                .instructions
-                .starts_with("You predict the next message")
+            ask(&typed(convo(), "yes and run the te")).is_none(),
+            "two letters"
         );
+        let asked = ask(&typed(convo(), "yes and run the tes")).expect("asked");
         assert_eq!(
             asked.prompt,
-            "The conversation so far, for context:\n\nPerson: fix the login test\n\nAssistant: Done. Shall I push it?\n\nThe person's next message:"
+            "The conversation so far, for context:\n\nPerson: fix the login test\n\nAssistant: Done. Shall I push it?\n\nUnfinished message: yes and run the tes\nFinished message:"
         );
+        // Room for the sentence repeated and the word's end.
+        assert_eq!(asked.max_tokens, 18);
     }
 
     #[test]
@@ -262,11 +251,11 @@ mod tests {
         // Only the sentence being typed is to be finished; the rest of the message is context.
         let asked = ask(&typed(
             vec![user("fix it"), agent("Fixed.")],
-            "That works.\nThanks! Now can you also ",
+            "That works.\nThanks! Now can you also wri",
         ))
         .expect("asked");
         assert!(asked.prompt.ends_with(
-            "Earlier in the same message: That works. Thanks!\n\nUnfinished message: Now can you also\nFinished message:"
+            "Earlier in the same message: That works. Thanks!\n\nUnfinished message: Now can you also wri\nFinished message:"
         ));
     }
 
@@ -286,6 +275,7 @@ mod tests {
         }
         // One word is too little with no conversation to read it against, and enough with one.
         assert_eq!(ask(&typed(vec![], "write")), None);
+        assert_eq!(ask(&typed(convo(), "wr")), None);
         assert!(ask(&typed(convo(), "write")).is_some());
         // A sentence that long isn't waiting for a word.
         let long = "word ".repeat(80);
@@ -302,7 +292,7 @@ mod tests {
                 user(&format!("my key is {key}, use it")),
                 agent(&format!("Set. {password} is in .env too. Anything else?")),
             ],
-            "",
+            "now dep",
         ))
         .expect("asked");
         assert!(!asked.prompt.contains(&key), "{}", asked.prompt);
@@ -317,7 +307,7 @@ mod tests {
         trek_core::session_secrets::remember("DEPLOY_PIN", "pineapple-4471");
         let asked = ask(&typed(
             vec![user("deploy"), agent("Deployed with pineapple-4471. Next?")],
-            "",
+            "and check",
         ))
         .expect("asked");
         assert!(!asked.prompt.contains("pineapple-4471"), "{}", asked.prompt);
@@ -330,7 +320,7 @@ mod tests {
             turns.push(user(&format!("question {i}")));
             turns.push(agent(&format!("answer {i}")));
         }
-        let asked = ask(&typed(turns, "")).expect("asked");
+        let asked = ask(&typed(turns, "and wri")).expect("asked");
         assert!(asked.prompt.contains("answer 19"));
         assert!(asked.prompt.contains("question 17"));
         assert!(!asked.prompt.contains("answer 16"), "{}", asked.prompt);
@@ -341,7 +331,7 @@ mod tests {
             "middle ".repeat(300),
             "more ".repeat(100)
         );
-        let asked = ask(&typed(vec![user("go"), agent(&long)], "")).expect("asked");
+        let asked = ask(&typed(vec![user("go"), agent(&long)], "the fir")).expect("asked");
         assert!(asked.prompt.contains("Assistant: Start of it."));
         assert!(asked.prompt.contains(" … "));
         assert!(asked.prompt.contains("Which one do you want?"));
@@ -359,7 +349,7 @@ mod tests {
                 text: "lorem ipsum ".repeat(500),
             })
             .collect();
-        let asked = ask(&typed(turns, "")).expect("asked");
+        let asked = ask(&typed(turns, "lor")).expect("asked");
         assert!(asked.prompt.chars().count() < BUDGET + 1_200);
     }
 }

@@ -1,4 +1,5 @@
-//! Payment connections (docs/connections-secrets-payments.md, "Payments" and "Phase 2: Link").
+//! Payment connections: Link and Shop (the verify-trek skill's feature reference,
+//! `skills-mcp-and-computer-use.md`, "Link" and "Shop").
 //!
 //! The rules, enforced here and in the workspace rather than left to an agent's instructions:
 //!

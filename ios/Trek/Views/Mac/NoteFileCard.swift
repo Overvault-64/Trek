@@ -246,8 +246,9 @@ struct NoteFileCard: View {
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 52, height: 52)
+                // Over a picture: the clear glass, with the dimming under it that keeps the mark legible.
                 .background(.black.opacity(0.35), in: Circle())
-                .glassEffect(.regular, in: .circle)
+                .glassEffect(.clear, in: .circle)
         } else {
             Image(systemName: "film").font(.system(size: 24)).foregroundStyle(.white.opacity(0.6))
         }

@@ -116,7 +116,10 @@ impl Provider {
 
     /// When they were last checked against the source (YYYY-MM-DD).
     pub fn checked(&self) -> &'static str {
-        "2026-10-03"
+        match self {
+            Provider::Anthropic => "2026-12-21",
+            _ => "2026-10-03",
+        }
     }
 }
 
@@ -171,7 +174,11 @@ impl Price {
 
     /// The rates one request is billed at: by its prompt's size, and its speed.
     pub fn rates_for(&self, tokens: &TokenUsage, fast: bool) -> Rates {
-        let prompt = tokens.input + tokens.cache_read + tokens.cache_write;
+        let prompt = TokenUsage {
+            output: 0,
+            ..*tokens
+        }
+        .total();
         let rates = match self.long {
             Some((from, long)) if prompt >= from => long,
             _ => self.rates,
@@ -196,9 +203,25 @@ const OPENAI_LONG: u64 = 272_001;
 const GEMINI_LONG: u64 = 200_001;
 /// xAI's: prompts of 200K tokens and more.
 const XAI_LONG: u64 = 200_000;
+/// Claude Haiku 5.5's: prompts over 100K tokens.
+const HAIKU_LONG: u64 = 100_001;
 
 pub static PRICES: &[Price] = &[
-    // Anthropic. No long-context premium on current models: the 1M window is priced as one.
+    // Anthropic. The 1M window is priced as one, but for Haiku 5.5's.
+    Price::new(
+        "claude-fable-5-2",
+        "Claude Fable 5.2",
+        Anthropic,
+        Rates::anthropic(8.0, 0.20, 40.0),
+    )
+    .fast(2.0),
+    Price::new(
+        "claude-mythos-5-2",
+        "Claude Mythos 5.2",
+        Anthropic,
+        Rates::anthropic(8.0, 0.20, 40.0),
+    )
+    .fast(2.0),
     Price::new(
         "claude-fable-5-1",
         "Claude Fable 5.1",
@@ -223,6 +246,13 @@ pub static PRICES: &[Price] = &[
         Anthropic,
         Rates::anthropic(10.0, 1.0, 50.0),
     ),
+    Price::new(
+        "claude-opus-5-6",
+        "Claude Opus 5.6",
+        Anthropic,
+        Rates::anthropic(4.0, 0.20, 20.0),
+    )
+    .fast(2.0),
     Price::new(
         "claude-opus-5-5",
         "Claude Opus 5.5",
@@ -275,10 +305,16 @@ pub static PRICES: &[Price] = &[
         Rates::anthropic(15.0, 1.50, 75.0),
     ),
     Price::new(
+        "claude-sonnet-5-6",
+        "Claude Sonnet 5.6",
+        Anthropic,
+        Rates::anthropic(2.0, 0.10, 10.0),
+    ),
+    Price::new(
         "claude-sonnet-5-5",
         "Claude Sonnet 5.5",
         Anthropic,
-        Rates::anthropic(2.0, 0.20, 10.0),
+        Rates::anthropic(2.0, 0.10, 10.0),
     ),
     Price::new(
         "claude-sonnet-5",
@@ -304,6 +340,13 @@ pub static PRICES: &[Price] = &[
         Anthropic,
         Rates::anthropic(3.0, 0.30, 15.0),
     ),
+    Price::new(
+        "claude-haiku-5-5",
+        "Claude Haiku 5.5",
+        Anthropic,
+        Rates::anthropic(0.10, 0.01, 0.50),
+    )
+    .long(HAIKU_LONG, Rates::anthropic(0.50, 0.05, 2.50)),
     Price::new(
         "claude-haiku-4-5",
         "Claude Haiku 4.5",
@@ -706,6 +749,13 @@ fn find(key: &str, agent: &AgentId, day: NaiveDate) -> Option<&'static Price> {
     // A model on this Mac costs nothing per token, whatever it's called.
     if let AgentId::Direct(p) = agent
         && crate::catalog::direct_provider(p).is_some_and(|p| p.local)
+    {
+        return None;
+    }
+    // A custom endpoint's prices aren't known: a gateway may bill what it likes for a model of
+    // the same name, so it's neither priced nor counted under the model's name.
+    if let AgentId::Direct(p) = agent
+        && crate::custom_endpoint::is_custom_id(p)
     {
         return None;
     }

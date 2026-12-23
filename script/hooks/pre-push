@@ -1,17 +1,19 @@
 #!/bin/sh
-# Pre-push: the checks CI fails fastest on, in well under a minute when the build is warm, so a push
-# doesn't bounce on them. Install once per clone:
+# Pre-push: the checks that compile nothing and answer in seconds (rustfmt, the site's stamps), so
+# a push doesn't bounce on them and never waits for a build. CI runs everything else on the pull
+# request. Install once per clone:
 #
 #     git config core.hooksPath script/hooks
 #
-# Skip for one push with `git push --no-verify`. TREK_PRE_PUSH_FULL=1 adds what CI's Clippy job
-# and its test builds enforce (bug lints, warnings as errors): a few minutes when cold. Windows-only
-# cfg mistakes (dead code behind `cfg(target_os = "macos")`) can't be caught on a Mac: CI's
-# Windows jobs still own those.
+# Skip for one push with `git push --no-verify`. TREK_PRE_PUSH_FULL=1 adds what compiles: the word
+# table and prompt budget tests, and what CI's Clippy job and its test builds enforce (bug lints,
+# warnings as errors). That is minutes when cold, and on a machine several agents share it waits
+# for the build lock behind every other build, so it is for a push you want sure of before CI
+# says so. Windows-only cfg mistakes (dead code behind `cfg(target_os = "macos")`) can't be caught
+# on a Mac: CI's Windows jobs still own those.
 #
-# Everything that compiles goes through script/cargo-locked: one build at a time on a machine
-# several agents share. When another build keeps the lock for a minute the push stops with exit 75
-# and says who has it: push again.
+# What compiles goes through script/cargo-locked: one build at a time. When another build keeps
+# the lock for a minute the full push stops with exit 75 and says who has it: push again.
 #
 # A push that only deletes branches or tags has nothing to check, and returns at once.
 set -e
@@ -45,14 +47,12 @@ cargo fmt --all -- --check
 say "the site's links carry the hash of what they point to"
 python3 script/site/stamp.py site --check
 
-say "no Mac wording outside the word table (trek-words)"
-locked test -q -p trek-words >/dev/null
-
-say "prompt budgets (what Trek adds to every request)"
-locked test -q -p trek-app --lib -- prompt_budget >/dev/null
-locked test -q -p trek-mcp --bin trek-mcp -- prompt_budget >/dev/null
-
 if [ -n "${TREK_PRE_PUSH_FULL:-}" ]; then
+  say "no Mac wording outside the word table (trek-words)"
+  locked test -q -p trek-words >/dev/null
+  say "prompt budgets (what Trek adds to every request)"
+  locked test -q -p trek-app --lib -- prompt_budget >/dev/null
+  locked test -q -p trek-mcp --bin trek-mcp -- prompt_budget >/dev/null
   say "clippy, as CI runs it (bug lints only)"
   locked clippy -q -p trek-app --all-targets --locked -- -A clippy::all -D clippy::correctness -D clippy::suspicious
   locked clippy -q --workspace --lib --bins --locked -- -A clippy::all -D clippy::correctness -D clippy::suspicious

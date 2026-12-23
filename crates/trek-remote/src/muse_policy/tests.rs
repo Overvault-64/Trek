@@ -705,6 +705,26 @@ fn bots_and_connections_are_turned_off_freely_and_on_by_the_person() {
     assert_eq!(message_to_bot(HELD), Class::Everyday);
     assert_eq!(message_to_bot(ABOVE), Class::Tap);
     assert_eq!(message_to_bot(MUSE), Class::Never);
+    let seen = BotSeenRequest::default();
+    let chat = BotChatRequest::default();
+    for req in [
+        ask!(BotChat { req: chat }),
+        ask!(BotSeen { req: seen }),
+        ask!(BotPage {
+            bot_id: "b1".into()
+        }),
+    ] {
+        assert_eq!(ruling(&req, HELD).class, Class::Tap);
+        assert_eq!(ruling(&req, MUSE).class, Class::Never);
+    }
+    for (facts, want) in [
+        (HELD, Class::Everyday),
+        (ABOVE, Class::Tap),
+        (MUSE, Class::Never),
+    ] {
+        let req = BotSendRequest::default();
+        assert_eq!(class(ask!(BotSend { req: req }), facts), want);
+    }
     let hire = BotHireRequest {
         role_key: String::new(),
         name: "Quill".into(),
@@ -848,6 +868,15 @@ fn a_sign_in_on_the_phone_is_never_muses() {
     ] {
         assert_eq!(class(ask!(PhoneSignIn { req: req }), HELD), Class::Never);
     }
+}
+
+/// Nor may it start an agent's sign-in on the computer.
+#[test]
+fn an_agents_sign_in_is_never_muses() {
+    let ask = ask!(AgentSignIn {
+        agent: "claude-code".into()
+    });
+    assert_eq!(class(ask, HELD), Class::Never);
 }
 
 #[test]

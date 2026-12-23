@@ -440,7 +440,7 @@ impl PageHost {
             Request::StorageGet => {
                 let plugin = plugin.clone();
                 self.answer_later(id, window, cx, move || {
-                    Ok(Value::Object(trek_core::plugins::storage(&plugin)))
+                    trek_core::plugins::storage(&plugin).map(Value::Object)
                 });
             }
             Request::StorageSet(value) => {

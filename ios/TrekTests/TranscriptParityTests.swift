@@ -82,6 +82,8 @@ struct WakeNoteTests {
         #expect(WakeNote.summary(two) == "2 sub-agents reported back")
         let thread = "[Trek] Thread “Speed up the tests” (Sonnet 5.5, thread t-9) finished:\n\nDone.\n\nCall read_thread for its full answer."
         #expect(WakeNote.summary(thread) == "Thread “Speed up the tests” finished")
+        let cut = "[Trek] Thread “Speed up the tests” (Sonnet 5.5, thread t-9) was interrupted before it finished: Halfway there."
+        #expect(WakeNote.summary(cut) == "Thread “Speed up the tests” was interrupted")
         #expect(!WakeNote.isWake("A message about [Trek] "))
     }
 
@@ -217,7 +219,7 @@ struct AnswerMediaTests {
 
     /// 0.4.73: an iCloud Drive picture (spaces, `com~apple~CloudDocs`, `(shipped)`) was text.
     @Test func aPathWithSpacesIsReadWhole() {
-        let icloud = "/Users/tobias/Library/Mobile Documents/com~apple~CloudDocs/Trek bot characters/A wood (shipped).png"
+        let icloud = "/Users/sam/Library/Mobile Documents/com~apple~CloudDocs/Trip photos/A wood (shipped).png"
         #expect(MediaLink.images("![Wooden toys](\(icloud))")?.map(\.path) == [icloud])
         #expect(MediaLink.images("![Wooden toys](\(icloud) \"Toys\")")?.map(\.path) == [icloud])
         #expect(MediaLink.images("![a](</a/b c.png>)")?.map(\.path) == ["/a/b c.png"])
@@ -292,6 +294,9 @@ struct ComposerChipsTests {
     @Test func theLimitBarSaysWhen() {
         let now = Date(timeIntervalSince1970: 1_000)
         #expect(LimitBar.detail(LimitPause(resetsAt: nil), now: now) == "Reset time unknown")
+        let reset = LimitPause(resetsAt: nil, cleared: true)
+        #expect(LimitBar.title(reset) == "Usage limit reset" && LimitBar.detail(reset, now: now) == "Ready to go on")
+        #expect(LimitBar.title(LimitPause()) == "Usage limit reached")
         let at = Int64(1_000 + 2 * 3600) * 1000
         #expect(LimitBar.detail(LimitPause(resetsAt: at, resume: true), now: now).hasPrefix("Resumes at "))
         #expect(LimitBar.detail(LimitPause(resetsAt: at), now: now).hasPrefix("Resets "))

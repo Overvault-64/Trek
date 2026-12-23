@@ -23,6 +23,7 @@ use std::time::Duration;
 use trek_core::RunState;
 use trek_core::settings::FollowUp;
 use trek_core::store::{Item, Store, Thread, ToolStatus, now_ms};
+use trek_remote as tr;
 
 /// How many times a project that asked for it sends a PR's failures by itself.
 pub const AUTO_TRIES: u32 = 2;
@@ -207,6 +208,16 @@ impl ChecksOffer {
         }
     }
 
+    /// On the Inbox row, where the line is cut at its end and "Send to agent" takes room beside
+    /// it: the check's name first, as that's what matters ("clippy failed").
+    pub fn inbox_words(&self) -> String {
+        if self.stopped {
+            "CI still failing".to_string()
+        } else {
+            format!("{} failed", self.names())
+        }
+    }
+
     /// Above the composer, beside "CI failed".
     pub fn detail(&self) -> String {
         let pr = self.number.map(|n| format!("#{n}: ")).unwrap_or_default();
@@ -257,8 +268,11 @@ impl PrChecks {
     pub fn load(store: &Store) -> Self {
         let mut this = Self::default();
         for (thread, _, data) in store.pr_checks().unwrap_or_default() {
-            if let Ok(w) = serde_json::from_str::<Watched>(&data) {
-                this.watched.entry(thread).or_default().push(w);
+            match serde_json::from_str::<Watched>(&data) {
+                Ok(w) => this.watched.entry(thread).or_default().push(w),
+                Err(_) => {
+                    tracing::warn!("checks {thread} waits on can't be read, and are left out")
+                }
             }
         }
         this
@@ -414,8 +428,8 @@ fn rate_floor(text: &str) -> Option<i64> {
         .filter_map(|kind| {
             let r = &v["resources"][kind];
             let (limit, left) = (r["limit"].as_u64()?, r["remaining"].as_u64()?);
-            (limit > 0 && left * 100 < limit * RATE_FLOOR_PERCENT)
-                .then(|| r["reset"].as_i64().unwrap_or(0) * 1000)
+            (limit > 0 && left.saturating_mul(100) < limit.saturating_mul(RATE_FLOOR_PERCENT))
+                .then(|| trek_core::types::ms_of_secs(r["reset"].as_i64().unwrap_or(0)))
         })
         .max()
 }
@@ -579,10 +593,12 @@ pub fn failure_report(card: &Card, gh_path: Option<&Path>) -> Option<Vec<FailedC
     }
     let view: View = serde_json::from_slice(&out.stdout).ok()?;
     let mut failed = vec![];
-    for j in &view.checks {
-        let Some(check) = pr_card::check(j).filter(|c| c.state == CheckState::Fail) else {
+    let run_cancelled = pr_card::cancelled::ask_gh(gh_path, &dir);
+    let checks = pr_card::cancelled::checks(&pr, &view.checks, &run_cancelled);
+    for (check, j) in checks {
+        if check.state != CheckState::Fail {
             continue;
-        };
+        }
         let url = j.url().map(str::to_string);
         let log = (failed.len() < LOGS_MAX)
             .then_some(url.as_deref())
@@ -779,7 +795,46 @@ impl Workspace {
 
     /// What `id`'s row and composer say, while it's listed.
     pub fn pr_checks_offer(&self, id: &str) -> Option<ChecksOffer> {
-        self.pr_checks.offer(id)
+        self.pr_checks
+            .offer(id)
+            .or_else(|| self.machine_checks(id).map(|(offer, _)| offer))
+    }
+
+    /// What the machine of thread `id` says of a failing pull request the thread opened there, and
+    /// whether its own composer's bar is up. That machine watches it, and sends or dismisses it.
+    fn machine_checks(&self, id: &str) -> Option<(ChecksOffer, bool)> {
+        let checks = self.machines.reachable_row(id)?.checks.as_ref()?;
+        // The bar opens it.
+        let web = checks.url.starts_with("https://") || checks.url.starts_with("http://");
+        if !web || !self.machines.serves(id, tr::feature::FAILED_CHECKS) {
+            return None;
+        }
+        let offer = ChecksOffer {
+            url: checks.url.clone(),
+            number: checks.number,
+            failing: checks.failing.clone(),
+            stopped: checks.stopped,
+            sending: checks.sending,
+        };
+        Some((offer, checks.bar))
+    }
+
+    /// Send to agent or Dismiss, pressed here for a thread on another machine.
+    fn machine_checks_do(
+        &mut self,
+        id: &str,
+        what: &'static str,
+        action: tr::ThreadAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.machine_request(
+            id,
+            what,
+            |thread_id| {
+                tr::ClientMessage::ThreadAction(tr::ThreadActionRequest { thread_id, action })
+            },
+            cx,
+        );
     }
 
     /// A pull request `t` opened is failing and it's idle: it needs the user, in the sidebar's
@@ -792,6 +847,9 @@ impl Workspace {
     /// Whether `id`'s composer shows what's failing. Not while it's at work or asking: it may be on
     /// it already, and what it's asking comes first.
     pub fn pr_checks_bar_up(&self, id: &str) -> bool {
+        if let Some((_, bar)) = self.machine_checks(id) {
+            return bar;
+        }
         self.pr_checks.offer(id).is_some()
             && self
                 .thread(id)
@@ -800,7 +858,7 @@ impl Workspace {
 
     /// `url` is the pull request `id` is offering to send (its card's button).
     pub fn pr_checks_offered(&self, id: &str, url: Option<&str>) -> bool {
-        match (url, self.pr_checks.offer(id)) {
+        match (url, self.pr_checks_offer(id)) {
             (Some(url), Some(offer)) => offer.url == url && !offer.sending,
             _ => false,
         }
@@ -808,6 +866,10 @@ impl Workspace {
 
     /// The user's "Send to agent".
     pub fn pr_checks_send(&mut self, id: &str, cx: &mut Context<Self>) {
+        if crate::machines::is_remote(id) {
+            let send = tr::ThreadAction::SendFailedChecks;
+            return self.machine_checks_do(id, "send what failed", send, cx);
+        }
         let Some(offer) = self.pr_checks.offer(id) else {
             return;
         };
@@ -843,10 +905,11 @@ impl Workspace {
                 cx.notify();
                 let failed = match report {
                     Some(failed) if failed.is_empty() => {
-                        // Passing by now (a re-run): what the row says catches up with the next look.
+                        // Passing, running again or cancelled by now: what the row says catches up
+                        // with the next look.
                         if !auto {
                             cx.emit(WorkspaceEvent::Toast {
-                                message: "Those checks pass now.".into(),
+                                message: "None of those checks is failing now.".into(),
                                 undo: None,
                             });
                         }
@@ -882,6 +945,10 @@ impl Workspace {
 
     /// The user's "Dismiss": this failure stays quiet until a new commit fails, or another check.
     pub fn pr_checks_dismiss(&mut self, id: &str, cx: &mut Context<Self>) {
+        if crate::machines::is_remote(id) {
+            let dismiss = tr::ThreadAction::DismissFailedChecks;
+            return self.machine_checks_do(id, "dismiss it", dismiss, cx);
+        }
         let Some(offer) = self.pr_checks.offer(id) else {
             return;
         };
@@ -1186,6 +1253,7 @@ mod tests {
         Check {
             name: name.into(),
             state,
+            ..Default::default()
         }
     }
 
@@ -1296,6 +1364,21 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_checks_offer_nothing_and_are_never_sent_by_themselves() {
+        let stopped = Check {
+            cancelled: true,
+            ..check("CI result", CheckState::Skipped)
+        };
+        let w = watched("a", vec![check("lint", CheckState::Pass), stopped.clone()]);
+        assert!(!w.open());
+        assert_eq!(w.auto_step(true, true), AutoStep::Nothing);
+        // Beside a real failure, only that one is named.
+        let w = watched("a", vec![check("test", CheckState::Fail), stopped]);
+        assert!(w.open());
+        assert_eq!(pr_card::failing(&w.card), ["test"]);
+    }
+
+    #[test]
     fn sending_by_itself_is_opt_in_waits_for_every_check_and_stops_at_two_tries() {
         let fail = vec![check("test", CheckState::Fail)];
         let mut w = watched("a", fail.clone());
@@ -1355,6 +1438,7 @@ mod tests {
         offer.failing.push("test (macos)".into());
         offer.failing.push("test (windows)".into());
         assert_eq!(offer.row_words(), "CI failed: clippy and 2 more");
+        assert_eq!(offer.inbox_words(), "clippy and 2 more failed");
         offer.failing.truncate(1);
         offer.stopped = true;
         assert_eq!(offer.row_words(), "CI still failing");

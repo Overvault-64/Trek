@@ -1,4 +1,4 @@
-//! What a Trek bot is given of its owner's professional presence (docs/pr-desk.md), end to end
+//! What the Career template gives a Trek bot of its owner's (docs/career.md), end to end
 //! through the workspace and Trek's channel, with a made-up GitHub, made-up pages and a mail
 //! server of the test's own: each part is in a bot's session only when it was given, what others
 //! wrote arrives quoted, a draft says what its sources don't, and a pull request or an unknown
@@ -961,7 +961,7 @@ fn new_mail_is_read_only_where_the_bot_has_the_mailbox() {
         let wren = make(&trek, cx, "Wren");
         let members = [&bot, &wren].map(|id| Member {
             bot: id.clone(),
-            role: "PR".into(),
+            role: "Writing".into(),
         });
         trek.update(cx, |ws, cx| ws.staff_set(&bot, members.to_vec(), cx))
             .expect("a staff");

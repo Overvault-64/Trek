@@ -1,6 +1,10 @@
 //! Geometry for the visualizations, kept apart from drawing so it can be tested: "nice" axis
 //! scales, squarified treemaps, layered flow diagrams and timeline lanes.
 
+/// Under it a number is drawn as zero: a tick's step, or one over the range, would be too small or
+/// too large to hold.
+const LEAST: f64 = 1e-290;
+
 /// A linear axis rounded out to "nice" 1-2-5 steps.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scale {
@@ -14,10 +18,11 @@ impl Scale {
     /// axis: around zero when it is zero, else from zero to it.
     pub fn nice(min: f64, max: f64, target: usize) -> Scale {
         let (mut min, mut max) = (min.min(max), max.max(min));
-        if (max - min).abs() < f64::EPSILON {
-            if max == 0.0 {
-                max = 1.0;
-            } else if max > 0.0 {
+        let most = min.abs().max(max.abs());
+        if most < LEAST {
+            (min, max) = (0.0, 1.0);
+        } else if max - min <= most * 1e-14 {
+            if max > 0.0 {
                 min = 0.0;
             } else {
                 max = 0.0;
@@ -40,8 +45,11 @@ impl Scale {
 
     /// Where `value` falls on the axis, 0 at `lo` to 1 at `hi`.
     pub fn frac(&self, value: f64) -> f32 {
-        let span = (self.hi - self.lo).max(f64::EPSILON);
-        ((value - self.lo) / span) as f32
+        if self.hi > self.lo {
+            ((value - self.lo) / (self.hi - self.lo)) as f32
+        } else {
+            0.0
+        }
     }
 }
 
@@ -82,10 +90,10 @@ pub fn squarify(weights: &[f64], bounds: Rect) -> Vec<Rect> {
     if total <= 0.0 || bounds.w <= 0.0 || bounds.h <= 0.0 {
         return out;
     }
-    let scale = (bounds.w * bounds.h) as f64 / total;
+    let whole = (bounds.w * bounds.h) as f64;
     let mut order: Vec<usize> = (0..weights.len()).filter(|i| weights[*i] > 0.0).collect();
     order.sort_by(|a, b| weights[*b].total_cmp(&weights[*a]));
-    let area = |i: usize| (weights[i] * scale) as f32;
+    let area = |i: usize| (weights[i] / total * whole) as f32;
     // The worst aspect ratio in a row of `sum` total area along a side of `side`.
     let worst = |row: &[usize], side: f32| -> f32 {
         let sum: f32 = row.iter().map(|i| area(*i)).sum();
@@ -398,6 +406,130 @@ pub fn flow_layout(nodes: usize, edges: &[(usize, usize)], groups: &[Option<usiz
     }
 }
 
+/// `want` moved as little as keeps its members `gap` apart and between `lo` and `hi`: where names
+/// stand beside what they name. In the order given; when they can't all fit they overlap evenly.
+pub fn spread(want: &[f32], gap: f32, lo: f32, hi: f32) -> Vec<f32> {
+    let n = want.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let gap = if n > 1 {
+        gap.min((hi - lo).max(0.) / (n - 1) as f32)
+    } else {
+        gap
+    };
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|a, b| want[*a].total_cmp(&want[*b]).then(a.cmp(b)));
+    // Runs of names that touch move as one, to the mean of where they'd stand (each measured as
+    // though it were the first of its run).
+    let mut runs: Vec<(f32, usize)> = Vec::new();
+    for i in &order {
+        let mut run = (want[*i], 1);
+        while let Some((at, count)) = runs.last().copied() {
+            if at + count as f32 * gap <= run.0 {
+                break;
+            }
+            runs.pop();
+            let joined = count + run.1;
+            let sum = at * count as f32 + (run.0 - count as f32 * gap) * run.1 as f32;
+            run = (sum / joined as f32, joined);
+        }
+        runs.push(run);
+    }
+    let mut placed: Vec<f32> = runs
+        .iter()
+        .flat_map(|(at, count)| (0..*count).map(move |k| at + k as f32 * gap))
+        .collect();
+    for k in 0..n {
+        let floor = if k == 0 { lo } else { placed[k - 1] + gap };
+        placed[k] = placed[k].max(floor);
+    }
+    for k in (0..n).rev() {
+        let ceiling = if k + 1 == n { hi } else { placed[k + 1] - gap };
+        placed[k] = placed[k].min(ceiling);
+    }
+    let mut out = vec![0.; n];
+    for (k, i) in order.iter().enumerate() {
+        out[*i] = placed[k];
+    }
+    out
+}
+
+/// Words on a line down from `from` to `to` (both across), out of rank `rank`, `wide` when whole.
+pub struct LineWords {
+    pub rank: usize,
+    pub from: f32,
+    pub to: f32,
+    pub wide: f32,
+}
+
+/// Where each of `words` stands on its line, as (across, how far down, how wide): on the first of
+/// `rows` (each a share of the way down) where it's clear of the ones before it, else where the
+/// most of it shows.
+pub fn on_lines(words: &[LineWords], rows: &[f32]) -> Vec<(f32, f32, f32)> {
+    /// Between two that stand side by side.
+    const APART: f32 = 6.;
+    let mut placed: Vec<(f32, f32, f32)> = Vec::new();
+    for word in words {
+        let mut best = (0., 0., f32::MIN);
+        for row in rows {
+            let x = word.from + (word.to - word.from) * across(*row);
+            let room = (placed.iter().zip(words))
+                .filter(|((_, down, _), other)| down == row && other.rank == word.rank)
+                .map(|((at, _, wide), _)| ((at - x).abs() - APART) * 2. - wide)
+                .fold(word.wide, f32::min);
+            if room > best.2 {
+                best = (x, *row, room);
+            }
+            if room >= word.wide {
+                break;
+            }
+        }
+        placed.push((best.0, best.1, best.2.max(28.)));
+    }
+    placed
+}
+
+/// How far across a flow's line is once it's `down` of the way (it leaves and arrives upright: a
+/// cubic with its handles half way).
+fn across(down: f32) -> f32 {
+    let (mut lo, mut hi) = (0f32, 1f32);
+    for _ in 0..16 {
+        let t = (lo + hi) / 2.;
+        if 1.5 * t * (1. - t) + t * t * t < down {
+            lo = t;
+        } else {
+            hi = t;
+        }
+    }
+    lo * lo * (3. - 2. * lo)
+}
+
+/// Each value's share of a turn: every part that is there takes at least a sliver that shows, and
+/// the others give it up between them.
+pub fn slices(values: &[f64]) -> Vec<f32> {
+    const LEAST: f64 = 0.008;
+    let total: f64 = values.iter().filter(|v| **v > 0.).sum();
+    if total <= 0. {
+        return vec![0.; values.len()];
+    }
+    let small = |v: f64| v > 0. && v / total < LEAST;
+    let slivers = values.iter().filter(|v| small(**v)).count() as f64 * LEAST;
+    let rest: f64 = values.iter().filter(|v| **v > 0. && !small(**v)).sum();
+    values
+        .iter()
+        .map(|v| {
+            if *v <= 0. {
+                0.
+            } else if small(*v) {
+                LEAST as f32
+            } else {
+                (v / rest * (1. - slivers)) as f32
+            }
+        })
+        .collect()
+}
+
 /// Rows for spans `(start, end)` so that none overlap within a row: each takes the first row
 /// free by its start. `gap` keeps touching spans apart.
 pub fn pack(spans: &[(f64, f64)], gap: f64) -> Vec<usize> {
@@ -443,6 +575,30 @@ mod tests {
         assert_eq!(Scale::nice(0.0, 0.0, 4).hi, 1.0);
         assert_eq!(Scale::nice(5.0, 5.0, 4).lo, 0.0);
         assert_eq!(Scale::nice(-5.0, -5.0, 4).hi, 0.0);
+        // The smallest numbers there are, alone and beside large ones.
+        for values in [
+            [1e-300, 2e-300],
+            [5e-324, 5e-324],
+            [1e-323, 2e-323],
+            [1e-300, 1e15],
+            [-5e-324, -2e-323],
+            [-1e-300, 1e-300],
+            [-1e15, -1e-300],
+            [100.0, 100.00000000000003],
+        ] {
+            for target in [1, 3, 4, 6] {
+                let s = Scale::nice(values[0], values[1], target);
+                let ticks = s.ticks();
+                assert!(s.step > 0.0 && s.hi > s.lo, "{values:?}: {s:?}");
+                assert!((2..=12).contains(&ticks.len()), "{values:?}: {ticks:?}");
+                assert!(ticks.iter().all(|t| t.is_finite()), "{values:?}");
+                for v in values {
+                    assert!((-1e-6..=1.0 + 1e-6).contains(&s.frac(v)), "{v}: {s:?}");
+                }
+            }
+        }
+        let small = Scale::nice(0.0, 2e-200, 3);
+        assert!(small.frac(2e-200) > 0.6 && small.frac(1e-200) > 0.3);
         // Ticks don't drift into -0 or 0.30000000000000004.
         assert!(
             Scale::nice(0.0, 0.9, 3)
@@ -487,6 +643,11 @@ mod tests {
             }
         }
         assert_eq!(squarify(&[1.0], bounds), vec![bounds]);
+        let tiny = squarify(&[2e-323, 1e-323], bounds);
+        assert!(
+            (tiny[0].w * tiny[0].h - 16.0).abs() < 1e-3,
+            "their shares are the same: {tiny:?}"
+        );
     }
 
     #[test]
@@ -551,5 +712,53 @@ mod tests {
         );
         assert_eq!(rows, vec![0, 1, 0, 1, 2]);
         assert_eq!(pack(&[(0.0, 1.0), (1.0, 2.0)], 0.0), vec![0, 0]);
+    }
+
+    #[test]
+    fn names_at_the_ends_of_lines_keep_apart() {
+        // Far enough apart already: where they wanted to be.
+        assert_eq!(spread(&[10., 50., 90.], 20., 0., 100.), [10., 50., 90.]);
+        // Two at one place part evenly, and the order given is the order returned.
+        assert_eq!(spread(&[50., 50.], 20., 0., 100.), [40., 60.]);
+        assert_eq!(spread(&[90., 10.], 20., 0., 100.), [90., 10.]);
+        // At an edge they stack inward, and none leaves.
+        let at = spread(&[100., 99., 98.], 20., 0., 100.);
+        assert_eq!(at, [100., 80., 60.]);
+        // No room for all: evenly, inside.
+        assert_eq!(spread(&[5., 5., 5.], 80., 0., 100.), [0., 50., 100.]);
+        assert!(spread(&[], 20., 0., 100.).is_empty());
+    }
+
+    #[test]
+    fn a_sliver_still_shows_and_the_turn_is_whole() {
+        let turns = slices(&[4181., 3., 12., 0.]);
+        assert!(turns[1] >= 0.008 && turns[2] >= 0.008 && turns[3] == 0.);
+        assert!((turns.iter().sum::<f32>() - 1.).abs() < 1e-4);
+        assert_eq!(slices(&[1., 1.]), [0.5, 0.5]);
+        assert_eq!(slices(&[0., 0.]), [0., 0.]);
+        assert_eq!(slices(&[7.]), [1.]);
+    }
+
+    #[test]
+    fn words_on_crossing_lines_stand_clear_of_each_other() {
+        assert!((across(0.5) - 0.5).abs() < 0.001);
+        assert!(across(0.2) < 0.15 && across(0.8) > 0.85);
+        // Two boxes over two, each with a line to both.
+        let words: Vec<LineWords> = [(100., 100.), (100., 300.), (300., 100.), (300., 300.)]
+            .map(|(from, to)| LineWords {
+                rank: 0,
+                from,
+                to,
+                wide: 90.,
+            })
+            .into();
+        assert!(on_lines(&words, &[0.5]).iter().any(|w| w.2 < 90.));
+        let placed = on_lines(&words, &[0.5, 0.2, 0.8]);
+        assert!(placed.iter().all(|w| w.2 >= 90.), "{placed:?}");
+        for (i, a) in placed.iter().enumerate() {
+            for b in &placed[..i] {
+                assert!(a.1 != b.1 || (a.0 - b.0).abs() >= 90., "{placed:?}");
+            }
+        }
     }
 }

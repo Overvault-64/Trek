@@ -1,5 +1,5 @@
 //! What one of Trek's own bots may do: an access level of its own, the connections it's given,
-//! and permission rules for it alone (docs/bot-staff-plan.md, Phase 1).
+//! and permission rules for it alone.
 //!
 //! A bot's threads used to start from the composer's current settings, Full access included,
 //! with every MCP server the agent loads (on Claude Code, every claude.ai connector on the
@@ -8,7 +8,7 @@
 //! - its level is its own, `Ask` unless the owner picks another, and never Full access;
 //! - it gets only what it's given ([`Grant`]): Trek's own tools by name, and the owner's
 //!   connections from Settings › Connections, one account at a time or every account of a kind
-//!   (several Gmail accounts, say: decision D5), each through Trek, which reads every call
+//!   (several Gmail accounts, say), each through Trek, which reads every call
 //!   (`crate::staff::classify`): sending, submitting, deleting, spending and sharing wait on the
 //!   owner's card every time, and a tool Trek can't read is blocked;
 //! - the agent's own servers (Claude Code's claude.ai connectors and its config, Codex's) are
@@ -53,8 +53,8 @@ pub const TREK_TOOLS: [(&str, &str); 14] = [
     (crate::ground::CALENDAR, "Calendar"),
     (crate::ground::REMINDERS, "Reminders"),
     (crate::ground::MESSAGES, "Send texts"),
-    (crate::ground::SCHOOL, "School"),
-    // The owner's professional presence (docs/pr-desk.md), each on its own.
+    (crate::ground::SCHOOL, "Calendar feeds"),
+    // The Career template's (docs/career.md), each on its own.
     (crate::desk::CV, "CV and drafts"),
     (crate::desk::PROFILE, "GitHub profile"),
     (crate::desk::JOBS, "Job search"),

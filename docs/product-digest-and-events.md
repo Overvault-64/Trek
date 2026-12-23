@@ -1,14 +1,15 @@
 # The product digest, and events that start work
 
-Phases 5 and 6 of [the bot staff](bot-staff-plan.md). Two ways work reaches the staff without the
-owner typing it: a digest of how their product is doing, on a schedule, and an event a bot was
-told to watch for. Everything here is off until the owner turns it on.
+Two ways work reaches the bot staff (`.agents/skills/verify-trek/references/features/bots.md`,
+"Staff") without the owner typing it: a digest of how their product is doing, on a schedule, and an
+event a bot was told to watch for. Everything here is off until the owner turns it on.
 
-## Phase 5: the product digest
+## The product digest
 
 A routine of Trek's own, not a bot. On its schedule (or with **Make one now**) it reads the sources
 that are on, writes a short digest and hands it to whoever on the staff has the role
-*Marketing & R&D*, as a task over the staff's bus.
+*Product digest*, as a task over the staff's bus. (A staff from before that role had this name goes
+on as it was.)
 
 | Source | What's read | Where from |
 | --- | --- | --- |
@@ -87,18 +88,19 @@ of its answer and puts them at the top of Staff as drafts that need the owner: t
 
 - Trek never posts, replies, likes or follows. **Open** opens a page in the browser; for X, Bluesky
   and Threads with the text filled in, as their share links do.
-- The address is Trek's, from a list of places it knows. A draft that answers a post may name it;
+- Where a post would go is the owner's to say; the bot asks once if it doesn't know. The address
+  its button opens is Trek's, from a list of places it knows; for any other there's Copy alone. A draft that answers a post may name it;
   Trek rebuilds that address from its parts and drops anything that isn't a post on that place.
 - A draft is shown as plain text. Twenty wait at most, five from one answer.
 
-### The chief of staff's tasks to the marketing lead (decision D13)
+### The chief of staff's tasks to the marketing lead
 
-Phase 2 already carries them: the chief hands the task to Trek, Trek checks it, the owner allows it,
+The staff already carries them: the chief hands the task to Trek, Trek checks it, the owner allows it,
 and the routine gets it as `kind: task` with a signed way back. What was missing was the way back
 for a post, which is drafts. The old webhook the two used directly can be turned off; that's done at
 grok.com by its owner.
 
-## Phase 6: events that start work
+## Events that start work
 
 A bot can start by itself when something happens. Each is a switch in the bot's settings, under
 **Starts by itself**, off until it's turned on, and reads as a sentence: *An error in **kite** has
@@ -107,9 +109,22 @@ happened more than **50** times. Then Quill does this: …* The sentence after i
 | Event | Matches when | Read from | Offered to a bot with |
 | --- | --- | --- | --- |
 | An error happens too often | An open error in one Sentry project has happened more times than the owner picked | Sentry's `search_issues`, the digest's own call | That Sentry connection |
-| A recruiter writes | The sender's name or address, or the subject, looks like one, by rules; lists of jobs and newsletters don't | One Gmail inbox the owner names: who wrote, the subject and when | That mailbox |
-| Something is due within 48 hours | Something due at school, a reminder with a date, or an event called a deadline | School feeds, Apple's Reminders and Calendar | Any of those |
-| Two things are at the same time | Two timed things in the next 7 days overlap, neither declined nor in a calendar the owner only follows | Apple's Calendar and school feeds | Either of those |
+| An email you're waiting for | It fits the rule the owner picked (below) | One Gmail inbox the owner names: who wrote, the subject and when | That mailbox |
+| Something is due within 48 hours | Something due at school, a reminder with a date, or an event called a deadline | Calendar feeds, Apple's Reminders and Calendar | Any of those |
+| Two things are at the same time | Two timed things in the next 7 days overlap, neither declined nor in a calendar the owner only follows | Apple's Calendar and calendar feeds | Either of those |
+
+Which emails count is one of these (`events::Rule`), read from the sender and the subject alone:
+
+| Rule | Matches when |
+| --- | --- |
+| From someone or about something I name | The sender is one of the people the owner named (an address, a domain, or the name they write under), or the subject has one of the words they named. With neither filled in, nothing is read. |
+| It looks like a bill, or an invitation | The subject says so; newsletters don't count |
+| It looks like a recruiter's | The sender or the subject does; lists of jobs and newsletters don't. Offered to a bot made from the Career template (docs/career.md), and to one that uses it already. |
+
+The last was the only one once. It's still saved under that name (`recruiter`), so a bot from then
+goes on as it was. The others are saved apart (`email`), where an older Trek doesn't look: it reads
+the file, and that bot just doesn't start on an email there. Changing the names keeps what came since
+the last look; changing the rule or the inbox starts from now.
 
 ### What runs where
 

@@ -40,6 +40,7 @@ const NUMERIC: &[&str] = &[
     "clicks",
     "scroll_amount",
     "lines",
+    "limit",
 ];
 
 /// Keys whose value is always true or false: `"true"` and `"false"` there are those.
@@ -52,6 +53,7 @@ const BOOLEAN: &[&str] = &[
     "interactive_only",
     "menu_bar",
     "transcript",
+    "projects",
 ];
 
 /// For each tool, a key and the names agents use for it instead.

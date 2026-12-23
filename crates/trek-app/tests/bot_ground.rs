@@ -597,7 +597,7 @@ fn the_lead_reaches_none_of_it() {
         give(&trek, cx, &wren, &[CALENDAR]);
         let members = [&maple, &wren].map(|id| Member {
             bot: id.clone(),
-            role: "Ground worker".into(),
+            role: "Everyday tasks".into(),
         });
         let r = trek.update(cx, |ws, cx| {
             ws.staff_set(&maple, members.to_vec(), cx).expect("a staff");
@@ -673,7 +673,7 @@ fn a_school_calendar_is_read_quoted_and_reminds_once() {
         let why = call(&trek, cx, &thread, SCHOOL, "list_deadlines", json!({}))
             .await
             .unwrap_err();
-        assert!(why.contains("No school calendar is set up"), "{why}");
+        assert!(why.contains("No calendar is set up"), "{why}");
 
         let told: Arc<Mutex<Vec<Result<(), String>>>> = Default::default();
         let add = |trek: &Trek, cx: &mut TestAppContext, address: &str| {

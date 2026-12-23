@@ -1,43 +1,50 @@
-import AuthenticationServices
 import SwiftUI
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
 
 /// Settings › This iPhone: the models threads on this phone can use, simplest first. The user's
-/// ChatGPT plan, then what runs on the phone itself (Apple's model, and ones from Hugging Face),
-/// then the services they've set up with a key or a server of their own.
+/// subscriptions, then what runs on the phone itself (Apple's model, and ones from Hugging Face),
+/// then API keys and servers of their own.
 struct PhoneModelsView: View {
     @Environment(AppModel.self) private var model
-    @State private var keys: Set<String> = Set(PhoneCatalog.providers.map(\.id).filter(PhoneKeys.has))
     @State private var servers = CustomServers.all()
     private var store: LocalModelStore { .shared }
     private var chatGPT: ChatGPTAccounts { .shared }
 
-    private var ready: [PhoneProviderInfo] { PhoneCatalog.providers.filter { keys.contains($0.id) } }
+    private var book: PhoneAccountBook { .shared }
+
+    private func setUp(_ list: [PhoneProviderInfo]) -> [PhoneProviderInfo] { list.filter { !book.of($0.id).isEmpty } }
 
     var body: some View {
         List {
-            if chatGPT.all.isEmpty {
-                ChatGPTSection()
-            } else {
-                Section {
+            if chatGPT.all.isEmpty { ChatGPTSection() }
+            Section {
+                if !chatGPT.all.isEmpty {
                     NavigationLink {
                         ChatGPTView()
                     } label: {
-                        ModelSourceRow(key: PhoneAgents.chatGPT, name: "ChatGPT", words: chatGPTWords, ready: chatGPT.active != nil)
+                        ModelSourceRow(key: PhoneAgents.chatGPT, name: "ChatGPT", words: chatGPTWords,
+                                       ready: chatGPT.active.map { !book.out.contains(PhoneAgents.chatGPT($0.id)) } ?? false)
                     }
                     .accessibilityIdentifier("chatgpt")
-                } header: {
-                    Text("Your subscription")
-                } footer: {
-                    Text(PlusFeature.chatGPTSplit).font(.ui(.footnote))
                 }
+                ForEach(setUp(PhoneCatalog.subscriptions)) { service($0) }
+                NavigationLink {
+                    SubscriptionsView()
+                } label: {
+                    AddRow(symbol: "plus.circle", name: "Add a subscription", words: "Claude, Gemini, Grok, Copilot, Kimi, Mistral and more")
+                }
+                .accessibilityIdentifier("add-subscription")
+            } header: {
+                Text(chatGPT.all.isEmpty ? "Other subscriptions" : "Your subscriptions")
+            } footer: {
+                if !chatGPT.all.isEmpty { Text("ChatGPT: \(PlusFeature.chatGPTSplit)").font(.ui(.footnote)) }
             }
 
             Section {
                 if let onDevice = OnDeviceStatus.current {
-                    let row = ModelSourceRow(key: PhoneAgents.onDevice, name: "Apple Intelligence", words: onDevice.words, ready: onDevice == .ready)
+                    let row = ModelSourceRow(key: PhoneAgents.onDevice, name: "Apple Intelligence", words: onDevice.words, ready: model.allows(.newThreads) && onDevice == .ready)
                     if model.allows(.newThreads) {
                         row
                     } else {
@@ -54,7 +61,7 @@ struct PhoneModelsView: View {
                     LocalModelsView()
                 } label: {
                     ModelSourceRow(key: PhoneAgents.local, name: "Models from Hugging Face", words: localWords,
-                                   ready: LocalModels.all.contains { store.state($0) == .ready })
+                                   ready: !locked && LocalModels.all.contains { store.state($0) == .ready })
                         .marksPlus(locked)
                 }
                 .accessibilityIdentifier("local-models")
@@ -66,29 +73,21 @@ struct PhoneModelsView: View {
             }
 
             Section {
-                ForEach(ready) { p in
-                    NavigationLink {
-                        ProviderKeyView(provider: p, saved: true)
-                    } label: {
-                        ModelSourceRow(key: p.id, name: p.name, words: savedWords(p), ready: true)
-                            .marksPlus(locked)
-                    }
-                    .accessibilityIdentifier("provider-\(p.id)")
-                }
+                ForEach(setUp(PhoneCatalog.keyed)) { service($0) }
                 ForEach(servers) { s in
                     NavigationLink {
                         CustomServerView(server: s)
                     } label: {
-                        ModelSourceRow(key: s.logo ?? s.agentKey, name: s.name, words: serverWords(s), ready: !s.models.isEmpty)
+                        ModelSourceRow(key: s.logo ?? s.agentKey, name: s.name, words: serverWords(s), ready: !locked && !s.models.isEmpty)
                             .marksPlus(locked)
                     }
                     .accessibilityIdentifier("server-\(s.name)")
                 }
-                if ready.count < PhoneCatalog.providers.count {
+                if setUp(PhoneCatalog.keyed).count < PhoneCatalog.keyed.count {
                     NavigationLink {
                         ProvidersView()
                     } label: {
-                        AddRow(symbol: "key", name: "Add a provider", words: "Claude, GPT, Gemini and more, with an API key")
+                        AddRow(symbol: "key", name: "Add an API key", words: "Anthropic, OpenAI, Google and more")
                             .marksPlus(locked)
                     }
                     .accessibilityIdentifier("add-provider")
@@ -101,7 +100,7 @@ struct PhoneModelsView: View {
                 }
                 .accessibilityIdentifier("add-server")
             } header: {
-                Text("Other services")
+                Text("API keys and servers")
             } footer: {
                 Text("Messages go from this \(ThisDevice.noun) straight to the service you pick, never through Trek. A provider bills your own account with it.")
                     .font(.ui(.footnote))
@@ -121,8 +120,18 @@ struct PhoneModelsView: View {
     }
 
     private func read() {
-        keys = Set(PhoneCatalog.providers.map(\.id).filter(PhoneKeys.has))
+        book.reload()
         servers = CustomServers.all()
+    }
+
+    private func service(_ p: PhoneProviderInfo) -> some View {
+        NavigationLink {
+            ServiceView(provider: p)
+        } label: {
+            ModelSourceRow(key: p.id, name: p.name, words: words(p), ready: !locked && book.ready(p))
+                .marksPlus(locked)
+        }
+        .accessibilityIdentifier("provider-\(p.id)")
     }
 
     /// Without Plus: everything is shown, and what comes with it is marked.
@@ -133,7 +142,9 @@ struct PhoneModelsView: View {
             if chatGPT.all.contains(where: \.ready) { return "Choose the account to use" }
             return chatGPT.all.contains(where: \.signedIn) ? "Plan use is off" : "Sign in again to use your plan"
         }
-        return chatGPT.limited ? "Usage limit reached" : "Using your plan · \(chatGPT.label(a))"
+        if book.out.contains(PhoneAgents.chatGPT(a.id)) { return "Usage limit reached · \(chatGPT.label(a))" }
+        let n = chatGPT.all.filter(\.ready).count
+        return "Using your plan · \(n > 1 ? "\(n) accounts" : chatGPT.label(a))"
     }
 
     private var localWords: String {
@@ -143,10 +154,15 @@ struct PhoneModelsView: View {
         return "\(ready.count) downloaded · \(LocalModels.size(store.totalSize))"
     }
 
-    private func savedWords(_ p: PhoneProviderInfo) -> String {
-        let n = PhoneModelLists.models(for: p).count
-        let synced = PhoneKeys.isSynced(p.id) ? " · iCloud Keychain" : ""
-        return (n > 0 ? "\(n) model\(n == 1 ? "" : "s")" : "Key saved") + synced
+    /// "Work · 12 models", "2 accounts · 12 models", "Usage limit reached · Work".
+    private func words(_ p: PhoneProviderInfo) -> String {
+        let mine = book.of(p.id)
+        guard let a = mine.first(where: { !$0.ended }) else { return "Sign in again to use it" }
+        let who = mine.count > 1 ? "\(mine.count) accounts" : book.title(a)
+        if mine.count == 1, book.refused(a) { return "\(p.name) refused this \(p.noun)" }
+        if book.out.contains(a.agentKey) { return "Usage limit reached · \(mine.count > 1 ? book.title(a) : who)" }
+        let n = PhoneModelLists.models(for: p, account: a.name).count
+        return n > 0 ? "\(who) · \(n) model\(n == 1 ? "" : "s")" : "\(who) · No models yet"
     }
 
     private func serverWords(_ s: CustomServer) -> String {
@@ -156,7 +172,7 @@ struct PhoneModelsView: View {
 }
 
 /// A place models come from: its logo, name, how it stands, and a tick when it's ready.
-private struct ModelSourceRow: View {
+struct ModelSourceRow: View {
     var key: String
     var name: String
     var words: String
@@ -200,303 +216,33 @@ private struct AddRow: View {
     }
 }
 
-/// Settings › This iPhone › Add a provider: the ones not set up yet, and what each is for.
+/// Settings › This iPhone › Add an API key: the services billed by what's used, and what each is for.
 struct ProvidersView: View {
-    @State private var keys: Set<String> = Set(PhoneCatalog.providers.map(\.id).filter(PhoneKeys.has))
+    private var book: PhoneAccountBook { .shared }
 
     var body: some View {
         List {
             Section {
-                ForEach(PhoneCatalog.providers) { p in
+                ForEach(PhoneCatalog.keyed) { p in
+                    let added = !book.of(p.id).isEmpty
                     NavigationLink {
-                        ProviderKeyView(provider: p, saved: keys.contains(p.id))
+                        ServiceView(provider: p)
                     } label: {
-                        ModelSourceRow(key: p.id, name: p.name, words: keys.contains(p.id) ? "Set up" : p.blurb, ready: keys.contains(p.id))
+                        ModelSourceRow(key: p.id, name: p.name, words: added ? "Set up" : p.blurb, ready: book.ready(p))
                     }
                     .accessibilityIdentifier("provider-\(p.id)")
                 }
             } footer: {
-                Text("An API key is a long code you make on the provider's site and paste here. What you use is billed to your account there. OpenRouter and Hugging Face also let you sign in, with no key to copy.")
+                Text("An API key is a long code you make on the provider's site and paste here. What you use is billed to your account there.")
                     .font(.ui(.footnote))
             }
         }
         .scrollContentBackground(.hidden)
         .readableMargins()
         .background(Trek.grouped)
-        .navigationTitle("Add a provider")
+        .navigationTitle("Add an API key")
         .navigationBarTitleDisplayMode(.inline)
-        .onReceive(NotificationCenter.default.publisher(for: PhoneKeys.changed)) { _ in read() }
-        .onAppear(perform: read)
-    }
-
-    private func read() { keys = Set(PhoneCatalog.providers.map(\.id).filter(PhoneKeys.has)) }
-}
-
-/// One provider's key: paste it (or sign in, for OpenRouter and Hugging Face), choose whether it syncs with
-/// iCloud Keychain, see that it works, remove it.
-struct ProviderKeyView: View {
-    var provider: PhoneProviderInfo
-    @State var saved: Bool
-    @State private var key = ""
-    @State private var sync = false
-    @State private var synced = false
-    @State private var check: PhoneKeyCheck?
-    @State private var checking = false
-    @State private var saveFailed = false
-    @State private var removeFailed = false
-    @State private var signInError: String?
-    @State private var signingIn = false
-    @FocusState private var editing: Bool
-    @Environment(\.webAuthenticationSession) private var webAuth
-    @Environment(AppModel.self) private var model
-    /// Whose Hugging Face sign-in is in use; nil with a pasted token.
-    @State private var account: String?
-
-    private var isHub: Bool { provider.id == HuggingFace.id }
-    /// What the provider calls what's pasted.
-    private var noun: String { isHub ? "token" : "key" }
-
-    var body: some View {
-        List {
-            Section {
-                HStack(spacing: 14) {
-                    AgentGlyph(key: provider.id, size: 40)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(provider.name).font(.ui(.title3).weight(.semibold))
-                        Text(provider.blurb).font(.ui(.subheadline)).foregroundStyle(Trek.muted)
-                    }
-                }
-                .padding(.vertical, 4)
-                // Said before anything is pasted, not when it's saved.
-                if !saved, !model.allows(.deviceModels) {
-                    PlusRow(feature: .deviceModels, words: signsIn ? "Signing in or adding a \(noun) comes with Trek Plus" : "Adding a key comes with Trek Plus")
-                }
-            }
-
-            if saved {
-                Section {
-                    Label(savedLine, systemImage: account == nil ? "key.fill" : "person.crop.circle.badge.checkmark")
-                        .foregroundStyle(Trek.foreground)
-                    if let check { checkRow(check) }
-                    if account == nil {
-                        Toggle("Sync with iCloud Keychain", isOn: Binding(get: { synced }, set: { on in
-                            if PhoneKeys.setSynced(on, for: provider.id) { synced = on }
-                        }))
-                    }
-                    Button {
-                        runCheck()
-                    } label: {
-                        HStack {
-                            Text(account == nil ? "Check the \(noun) and its models" : "Check its models")
-                            if checking { Spacer(); ProgressView() }
-                        }
-                    }
-                    .disabled(checking)
-                    if isHub { Link("See your usage", destination: HuggingFace.usage) }
-                    Button(account == nil ? "Remove \(noun)" : "Sign out", role: .destructive) {
-                        guard isHub ? HuggingFace.signOut() : PhoneKeys.remove(provider.id) else {
-                            removeFailed = true
-                            return
-                        }
-                        PhoneModelLists.forget(provider.id)
-                        saved = false
-                        account = nil
-                        check = nil
-                        checking = false
-                        removeFailed = false
-                    }
-                    if removeFailed {
-                        Label("The Keychain kept the \(noun). Try again.", systemImage: "exclamationmark.triangle.fill")
-                            .font(.ui(.footnote)).foregroundStyle(Trek.failed)
-                    }
-                } footer: {
-                    Text(synced
-                         ? "Synced, end-to-end encrypted, to your other Apple devices signed in to iCloud Keychain. Never sent to a paired computer or to Trek."
-                         : "Kept on this \(ThisDevice.noun) only: not synced, not in backups, never sent to a paired computer or to Trek.")
-                        .font(.ui(.footnote))
-                }
-            } else {
-                if signsIn {
-                    Section {
-                        Button {
-                            if isHub { signInToHub() } else { signIn() }
-                        } label: {
-                            HStack {
-                                Label("Sign in with \(provider.name)", systemImage: "person.crop.circle.badge.checkmark")
-                                    .font(.ui(.body).weight(.semibold))
-                                if signingIn { Spacer(); ProgressView() }
-                            }
-                        }
-                        .disabled(signingIn)
-                        .accessibilityIdentifier("\(provider.id)-sign-in")
-                        if let signInError {
-                            Label(signInError, systemImage: "exclamationmark.triangle.fill")
-                                .font(.ui(.footnote)).foregroundStyle(Trek.failed)
-                        }
-                    } footer: {
-                        Text(isHub
-                             ? "Approve Trek on Hugging Face's page. Models run on your account's included credits, then at Hugging Face's prices. Nothing to copy."
-                             : "Approve Trek in OpenRouter's page and it hands this \(ThisDevice.noun) a key on your account, paid from your OpenRouter credits. Nothing to copy.")
-                            .font(.ui(.footnote))
-                    }
-                }
-                Section {
-                    SecureField(provider.keyPrompt, text: $key)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .textContentType(.password)
-                        .focused($editing)
-                        .onSubmit(save)
-                        .accessibilityIdentifier("api-key")
-                    Toggle("Sync with iCloud Keychain", isOn: $sync)
-                    Button("Save \(noun)", action: save)
-                        .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
-                    if saveFailed {
-                        Label("The Keychain didn't take the \(noun). Try again.", systemImage: "exclamationmark.triangle.fill")
-                            .font(.ui(.footnote)).foregroundStyle(Trek.failed)
-                    }
-                    if let url = URL(string: provider.keysPage) {
-                        Link("Get a \(noun) at \(url.host() ?? provider.keysPage)", destination: url)
-                    }
-                } header: {
-                    Text(signsIn ? "Or paste a \(noun)" : "API key")
-                } footer: {
-                    Text(sync
-                         ? "Synced, end-to-end encrypted, to your other Apple devices with iCloud Keychain."
-                         : "Kept on this \(ThisDevice.noun)'s Keychain only: not synced, not backed up. Never sent to a paired computer or to Trek.")
-                        .font(.ui(.footnote))
-                }
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .readableMargins()
-        .background(Trek.grouped)
-        .navigationTitle(provider.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            saved = PhoneKeys.has(provider.id)
-            synced = saved && PhoneKeys.isSynced(provider.id)
-            account = isHub ? HuggingFace.account?.name : nil
-        }
-    }
-
-    /// The providers that hand over a key, or a token, from a page of theirs.
-    private var signsIn: Bool { isHub || provider.id == "openrouter" }
-
-    private var savedLine: String {
-        let n = PhoneModelLists.models(for: provider).count
-        if let account { return "Signed in as \(account)" + (n > 0 ? " · \(n) model\(n == 1 ? "" : "s")" : "") }
-        let noun = noun.prefix(1).uppercased() + noun.dropFirst()
-        return n > 0 ? "\(noun) saved · \(n) model\(n == 1 ? "" : "s") in the model menu" : "\(noun) saved"
-    }
-
-    @ViewBuilder private func checkRow(_ check: PhoneKeyCheck) -> some View {
-        switch check {
-        case .works(let n):
-            Label("It works\(n > 0 ? ": \(n) model\(n == 1 ? "" : "s")" : "")", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(Trek.done)
-        case .refused(let why):
-            Label(why, systemImage: "xmark.octagon.fill").foregroundStyle(Trek.failed)
-        case .unchecked(let why):
-            Label(why, systemImage: "wifi.exclamationmark").foregroundStyle(Trek.muted)
-        }
-    }
-
-    private func save() {
-        guard !key.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        // Adding a key is Plus: the paywall, and what was typed stays in the field.
-        guard model.allows(.deviceModels) else { return model.askForPlus(.deviceModels) }
-        saved = PhoneKeys.save(key, for: provider.id, synced: sync)
-        saveFailed = !saved
-        guard saved else { return }
-        synced = sync
-        key = ""
-        editing = false
-        runCheck()
-    }
-
-    private func runCheck() {
-        guard let key = PhoneKeys.key(provider.id) else { return }
-        checking = true
-        let id = provider.id
-        Task {
-            defer { checking = false }
-            var key = key
-            // A sign-in's token is renewed first when it's due: then that one is the saved key.
-            if id == HuggingFace.id {
-                do { key = try await HuggingFace.token() ?? key } catch {
-                    check = .unchecked(error.localizedDescription)
-                    return
-                }
-            }
-            // The answer counts only while this is still the saved key: one about a key removed or
-            // replaced meanwhile is dropped, its list with it.
-            let current: @Sendable () -> Bool = { [key] in PhoneKeys.key(id) == key }
-            let result = await PhoneKeyCheck.run(provider, key: key, keep: current)
-            guard current() else { return }
-            check = result
-            // A new model list: the model menu changes.
-            NotificationCenter.default.post(name: PhoneKeys.changed, object: provider.id)
-        }
-    }
-
-    private func signIn() {
-        guard model.allows(.deviceModels) else { return model.askForPlus(.deviceModels) }
-        let request: OpenRouterSignIn.Request
-        do {
-            request = try OpenRouterSignIn.begin()
-        } catch {
-            signInError = error.localizedDescription
-            return
-        }
-        signingIn = true
-        signInError = nil
-        Task {
-            defer { signingIn = false }
-            do {
-                let callback = try await webAuth.authenticate(using: request.url, callbackURLScheme: OpenRouterSignIn.callbackScheme)
-                switch OpenRouterSignIn.code(from: callback, state: request.state) {
-                case .failure(let e): signInError = e.message
-                case .success(let code):
-                    let key = try await OpenRouterSignIn.key(code: code, verifier: request.verifier)
-                    saved = PhoneKeys.save(key, for: provider.id, synced: sync)
-                    synced = sync
-                    if saved { runCheck() } else { signInError = "The Keychain didn't take the key. Try again." }
-                }
-            } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
-                // Closed by the user: nothing to say.
-            } catch {
-                signInError = error.localizedDescription
-            }
-        }
-    }
-}
-
-extension ProviderKeyView {
-    fileprivate func signInToHub() {
-        guard model.allows(.deviceModels) else { return model.askForPlus(.deviceModels) }
-        signingIn = true
-        signInError = nil
-        let web = webAuth
-        Task {
-            defer { signingIn = false }
-            do {
-                var attempt = try HuggingFace.Attempt()
-                let callback = try await LoopbackSignIn.run(web: web, path: HuggingFace.callbackPath, state: attempt.state) { port in
-                    attempt.redirect = "http://127.0.0.1:\(port)\(HuggingFace.callbackPath)"
-                    return attempt.url()
-                }
-                try await HuggingFace.finish(attempt, callback: callback)
-                saved = true
-                synced = false
-                account = HuggingFace.account?.name
-                runCheck()
-            } catch is CancellationError {
-                // Closed by the user: nothing to say.
-            } catch {
-                signInError = error.localizedDescription
-            }
-        }
+        .onAppear { book.reload() }
     }
 }
 

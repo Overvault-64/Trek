@@ -4,10 +4,10 @@ use gpui::SharedString;
 use markdown::{
     ParseOptions,
     mdast::{self, Node},
-    unist::Point,
+    unist::{Point, Position},
 };
 
-use super::lenient_links;
+use super::{depth, lenient_links};
 use crate::text::{
     document::ParsedDocument,
     markdown_ext::MarkdownParseContext,
@@ -37,9 +37,7 @@ pub(crate) fn parse(source: &str, cx: &mut NodeContext) -> Result<ParsedDocument
 /// in the URLs it found; one the parser didn't take as a link's (it sat in code, say) is read
 /// again unmasked.
 pub fn parse_lenient(source: &str, options: &ParseOptions) -> Result<Node, SharedString> {
-    let parse = |text: &str| {
-        markdown::to_mdast(text, options).map_err(|e| SharedString::from(e.to_string()))
-    };
+    let parse = |text: &str| to_mdast(text, options).map_err(|e| SharedString::from(e.to_string()));
     let mut skip = vec![];
     // Each pass skips at least one more destination, so this ends.
     loop {
@@ -62,11 +60,48 @@ pub fn parse_lenient(source: &str, options: &ParseOptions) -> Result<Node, Share
     }
 }
 
+/// Trek: the parser's tree, or the text as it is where the parser panics. It runs as the window
+/// handles a message, and a panic can't leave a Windows window procedure: it ended the app. The
+/// panics known are fixed (see "Trek:" in vendor/markdown); this is for one that isn't.
+fn to_mdast(text: &str, options: &ParseOptions) -> Result<Node, markdown::message::Message> {
+    let mut root = or_plain(text, || markdown::to_mdast(text, options))?;
+    // Before anything walks the tree: every walk from here on recurses.
+    depth::limit_markdown(&mut root);
+    Ok(root)
+}
+
+/// What `parse` makes of `text`, or `text` as one plain paragraph if it panics.
+pub fn or_plain<E>(text: &str, parse: impl FnOnce() -> Result<Node, E>) -> Result<Node, E> {
+    trek_caught::caught(parse).unwrap_or_else(|_| Ok(plain(text)))
+}
+
+/// `text` as one paragraph with no markup.
+fn plain(text: &str) -> Node {
+    let last_line = text.rsplit('\n').next().unwrap_or_default();
+    let position = Some(Position {
+        start: Point::new(1, 1, 0),
+        end: Point::new(
+            text.matches('\n').count() + 1,
+            last_line.chars().count() + 1,
+            text.len(),
+        ),
+    });
+    let words = Node::Text(mdast::Text {
+        value: text.into(),
+        position: position.clone(),
+    });
+    Node::Root(mdast::Root {
+        children: vec![Node::Paragraph(mdast::Paragraph {
+            children: vec![words],
+            position: position.clone(),
+        })],
+        position,
+    })
+}
+
 /// Put the whitespace back in each link's and image's URL that holds a masked destination.
 fn unmask_urls(node: &mut Node, regions: &[lenient_links::Masked], claimed: &mut [bool]) {
-    let span = node
-        .position()
-        .map(|p| p.start.offset..p.end.offset);
+    let span = node.position().map(|p| p.start.offset..p.end.offset);
     let after_children = node
         .children()
         .and_then(|c| c.last())
@@ -148,7 +183,7 @@ fn reparse_as_prose(node: &Node, source: &str, options: &ParseOptions) -> Option
     if !may_hold_inline_markup(literal) {
         return None;
     }
-    let Ok(Node::Root(mut root)) = markdown::to_mdast(literal, options) else {
+    let Ok(Node::Root(mut root)) = to_mdast(literal, options) else {
         return None;
     };
     let [Node::Paragraph(paragraph)] = root.children.as_mut_slice() else {
@@ -256,12 +291,20 @@ fn inline_html_mark(name: &str, tag: &str) -> Option<TextMark> {
         // Trek: coloured text and highlights, as notes write them:
         // `<span style="color: #e5484d">`, `<font color="red">`, `<mark style="background: …">`.
         "span" | "font" => {
-            let color = tag_attr(tag, "color").or_else(|| tag_style(tag, "color")).and_then(|v| super::html::parse_mark_color(&v));
-            let background = tag_style(tag, "background-color").or_else(|| tag_style(tag, "background")).and_then(|v| super::html::parse_mark_color(&v));
+            let color = tag_attr(tag, "color")
+                .or_else(|| tag_style(tag, "color"))
+                .and_then(|v| super::html::parse_mark_color(&v));
+            let background = tag_style(tag, "background-color")
+                .or_else(|| tag_style(tag, "background"))
+                .and_then(|v| super::html::parse_mark_color(&v));
             if color.is_none() && background.is_none() {
                 return None;
             }
-            TextMark { color, highlight: background, ..Default::default() }
+            TextMark {
+                color,
+                highlight: background,
+                ..Default::default()
+            }
         }
         "mark" => {
             let background = tag_attr(tag, "color")
@@ -269,7 +312,11 @@ fn inline_html_mark(name: &str, tag: &str) -> Option<TextMark> {
                 .or_else(|| tag_style(tag, "background"))
                 .and_then(|v| super::html::parse_mark_color(&v))
                 .unwrap_or_else(|| gpui::hsla(50. / 360., 0.95, 0.6, 0.35));
-            TextMark { highlight: Some(background), color: tag_style(tag, "color").and_then(|v| super::html::parse_mark_color(&v)), ..Default::default() }
+            TextMark {
+                highlight: Some(background),
+                color: tag_style(tag, "color").and_then(|v| super::html::parse_mark_color(&v)),
+                ..Default::default()
+            }
         }
         _ => return None,
     })
@@ -299,7 +346,9 @@ fn tag_attr(tag: &str, name: &str) -> Option<String> {
             };
             let end = match quote {
                 Some(q) => body.find(q)?,
-                None => body.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(body.len()),
+                None => body
+                    .find(|c: char| c.is_whitespace() || c == '>')
+                    .unwrap_or(body.len()),
             };
             return Some(body[..end].trim().to_string());
         }
@@ -433,7 +482,14 @@ fn merge_children_with_mark(
     let mut merged_marks = Vec::new();
     let mut merged_source_segments = Vec::new();
 
-    for group in inline_groups(children) {
+    // Trek: tags left as they are past the limit carry no text, so only their marks are lost.
+    cx.mark_depth += 1;
+    let groups = if cx.mark_depth > depth::MAX_NODES {
+        children.iter().map(InlineGroup::Node).collect()
+    } else {
+        inline_groups(children)
+    };
+    for group in groups {
         let mut child_paragraph = Paragraph::default();
         let child_text = match group {
             InlineGroup::Node(child) => parse_paragraph(source, &mut child_paragraph, child, cx),
@@ -494,6 +550,7 @@ fn merge_children_with_mark(
             }
         }
     }
+    cx.mark_depth -= 1;
 
     push_merged(
         paragraph,
@@ -1007,11 +1064,12 @@ fn ast_to_document(source: &str, root: mdast::Node, cx: &mut NodeContext) -> Par
         _ => panic!("expected root node"),
     };
 
-    let blocks = root
+    let mut blocks: Vec<BlockNode> = root
         .children
         .into_iter()
         .flat_map(|c| ast_to_nodes(source, c, cx))
         .collect();
+    depth::limit_blocks(&mut blocks);
     ParsedDocument {
         source: source.to_string().into(),
         blocks: Arc::new(blocks),

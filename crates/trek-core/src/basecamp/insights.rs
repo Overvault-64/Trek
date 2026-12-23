@@ -478,6 +478,9 @@ pub struct Picked {
     pub usd: f64,
     pub turns: usize,
     pub n: u64,
+    /// How long the agent waited on the user in the window, in all, and its longest wait (ms).
+    pub waited_ms: i64,
+    pub longest_wait_ms: i64,
     /// For the failed turns: why each failed, most often first, with how many times
     /// (`with_reasons`).
     pub reasons: Vec<(String, usize)>,
@@ -615,6 +618,8 @@ pub fn pick<Tz: TimeZone>(
             usd: thread_usd(t, &window, &mut prices),
             turns: s.turns(),
             n,
+            waited_ms: s.waited_ms,
+            longest_wait_ms: s.longest_wait_ms,
             reasons: vec![],
         });
     }

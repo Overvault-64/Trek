@@ -10,6 +10,9 @@ use std::{
     sync::{Arc, LazyLock, OnceLock},
 };
 
+mod guard;
+pub use guard::{check_dashes, read_svg};
+
 #[cfg(target_os = "macos")]
 const EMOJI_FONT_FAMILIES: &[&str] = &["Apple Color Emoji", ".AppleColorEmojiUI"];
 
@@ -94,14 +97,6 @@ pub struct SvgRenderer {
     usvg_options: Arc<usvg::Options<'static>>,
 }
 
-/// A parsed SVG document that can be rasterized at any scale.
-///
-/// Produced by [`SvgRenderer::parse_svg`] and rasterized by
-/// [`SvgRenderer::render_parsed`]. Parsing resolves fonts and converts text
-/// to paths, so callers that need to rasterize the same SVG at multiple
-/// scales should retain this value to avoid re-paying the parse cost.
-pub struct ParsedSvg(usvg::Tree);
-
 /// The size in which to rasterize the SVG.
 #[derive(Clone, Copy)]
 pub enum SvgSize {
@@ -178,6 +173,18 @@ impl SvgRenderer {
                 select_font: font_resolver,
                 select_fallback: fallback_selection,
             },
+            // Trek: an SVG inside this one is held to the same limits, and a file it names isn't
+            // opened (a picture from the web could name `/dev/zero`).
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: Box::new({
+                    let read = usvg::ImageHrefResolver::default_data_resolver();
+                    move |mime, data, options| {
+                        let safe = guard::inner_is_safe(&data);
+                        safe.then(|| read(mime, data, options)).flatten()
+                    }
+                }),
+                resolve_string: Box::new(|_, _| None),
+            },
             ..Default::default()
         };
         Self {
@@ -186,26 +193,14 @@ impl SvgRenderer {
         }
     }
 
-    /// Parses SVG data into a [`ParsedSvg`] that can be rasterized at any scale.
-    pub fn parse_svg(&self, bytes: &[u8]) -> Result<ParsedSvg, usvg::Error> {
-        usvg::Tree::from_data(bytes, &self.usvg_options).map(ParsedSvg)
-    }
-
-    /// Rasterizes a previously parsed SVG into an image buffer.
-    pub fn render_parsed(
+    /// Renders the given bytes into an image buffer.
+    pub fn render_single_frame(
         &self,
-        svg: &ParsedSvg,
-        size: impl Into<SvgSize>,
+        bytes: &[u8],
+        scale_factor: f32,
     ) -> Result<Arc<RenderImage>, usvg::Error> {
-        let (size, image_scale_factor) = match size.into() {
-            SvgSize::Size(size) => (SvgSize::Size(size), 1.0),
-            SvgSize::ExactSize(size) => (SvgSize::ExactSize(size), 1.0),
-            SvgSize::ScaleFactor(scale_factor) => (
-                SvgSize::ScaleFactor(scale_factor * SMOOTH_SVG_SCALE_FACTOR),
-                SMOOTH_SVG_SCALE_FACTOR,
-            ),
-        };
-        let pixmap = rasterize_tree(&svg.0, size)?;
+        let size = SvgSize::ScaleFactor(scale_factor * SMOOTH_SVG_SCALE_FACTOR);
+        let pixmap = self.render_pixmap(bytes, size)?;
         let mut buffer =
             image::ImageBuffer::from_raw(pixmap.width(), pixmap.height(), pixmap.take()).unwrap();
 
@@ -214,18 +209,8 @@ impl SvgRenderer {
         }
 
         let mut image = RenderImage::new(SmallVec::from_const([Frame::new(buffer)]));
-        image.scale_factor = image_scale_factor;
+        image.scale_factor = SMOOTH_SVG_SCALE_FACTOR;
         Ok(Arc::new(image))
-    }
-
-    /// Renders the given bytes into an image buffer.
-    pub fn render_single_frame(
-        &self,
-        bytes: &[u8],
-        scale_factor: f32,
-    ) -> Result<Arc<RenderImage>, usvg::Error> {
-        let svg = self.parse_svg(bytes)?;
-        self.render_parsed(&svg, scale_factor)
     }
 
     pub(crate) fn render_alpha_mask(
@@ -262,8 +247,10 @@ impl SvgRenderer {
     }
 
     fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, usvg::Error> {
-        let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
-        rasterize_tree(&tree, size)
+        read_svg(bytes, |svg| {
+            let tree = usvg::Tree::from_str(svg, &self.usvg_options)?;
+            rasterize_tree(&tree, size)
+        })
     }
 }
 
@@ -271,6 +258,9 @@ fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Erro
     // Cap the size of the rendered pixmap to avoid texture allocation panics
     // Related issue: #56466
     const MAX_SIZE: f32 = 8192.0;
+
+    // Trek: a dash pattern far finer than a pixel takes seconds.
+    guard::check_dashes(tree)?;
 
     let svg_size = tree.size();
     let (mut width, mut height) = match size {
@@ -362,32 +352,25 @@ mod tests {
         include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
     const LILEX_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/lilex/Lilex-Regular.ttf");
 
-    #[test]
-    fn renders_parsed_svg_at_requested_size() -> Result<()> {
-        let renderer = SvgRenderer::new(Arc::new(()));
-        let svg = renderer.parse_svg(
-            br#"<svg xmlns="http://www.w3.org/2000/svg" width="24pt" height="12pt"></svg>"#,
-        )?;
-        let requested_size = Size::new(DevicePixels(24), DevicePixels(12));
-        let image = renderer.render_parsed(&svg, SvgSize::ExactSize(requested_size))?;
-
-        assert_eq!(image.size(0), requested_size);
-        Ok(())
+    /// The size a 24 by 12 picture is drawn at when asked for `size`.
+    fn drawn_at(size: SvgSize) -> (u32, u32) {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24pt" height="12pt"></svg>"#;
+        let pixmap = SvgRenderer::new(Arc::new(()))
+            .render_pixmap(svg, size)
+            .unwrap();
+        (pixmap.width(), pixmap.height())
     }
 
     #[test]
-    fn preserves_aspect_ratio_for_width_constrained_size() -> Result<()> {
-        let renderer = SvgRenderer::new(Arc::new(()));
-        let svg = renderer.parse_svg(
-            br#"<svg xmlns="http://www.w3.org/2000/svg" width="24pt" height="12pt"></svg>"#,
-        )?;
-        let image = renderer.render_parsed(
-            &svg,
-            SvgSize::Size(Size::new(DevicePixels(24), DevicePixels(24))),
-        )?;
+    fn renders_svg_at_requested_size() {
+        let size = Size::new(DevicePixels(24), DevicePixels(12));
+        assert_eq!(drawn_at(SvgSize::ExactSize(size)), (24, 12));
+    }
 
-        assert_eq!(image.size(0), Size::new(DevicePixels(24), DevicePixels(12)));
-        Ok(())
+    #[test]
+    fn preserves_aspect_ratio_for_width_constrained_size() {
+        let size = Size::new(DevicePixels(24), DevicePixels(24));
+        assert_eq!(drawn_at(SvgSize::Size(size)), (24, 12));
     }
 
     fn db_with_bundled_fonts() -> Database {

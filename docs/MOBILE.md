@@ -283,6 +283,11 @@ listed, so an older Mac (no list) simply doesn't show them. The protocol version
 | `server_answer` | a row's `server` while a remote server asks the person something, and `answer` with a `server` response (0.4.82; see "What a server asks") |
 | `bots`, `connections` | the Mac's Bots and Connections (see "Bots and Connections" below) |
 | `phone_sign_in` | `phone_sign_in`: a connection's sign-in finished on the phone (see "Signing in to a connection on the phone"). Announced only over TLS, and not to the web remote |
+| `agent_threads` | `agent_thread` and `agent_send`: threads another Trek's agents start and message here (0.4.84; see "Threads another computer's agents start") |
+| `turn_diff` | `turn_diff`: what a turn did to one of its files (0.4.84; see "The rest of a turn") |
+| `tool_output` | `tool_output`: a call's output whole, when its row has only the end of it (0.4.84; see "The rest of a turn") |
+| `agent_sign_in` | `agent_sign_in`: an agent's own sign-in opened on this computer, asked for from a phone (see "Signing in to an agent from the phone") |
+| `bot_chats` | `bot_chat`, `bot_send`, `bot_seen`, `bot_page`, and what each bot of `bots` says beside its state: Bots as chats (0.4.84; see "Bots as chats") |
 | `study` | `new_thread.study` (`learn`, `practice`, `quiz`, `solve`…): a study session started as the Mac's Study screen starts one, in the learner's study folder (`project_id`, `worktree`, `access` and `plan` don't apply). Its question cards arrive in answers as `trek-html` pages (`<meta name="trek-bare">`) whose `trek.send` posts the answer as the user's next message; the phone hands each the replies sent after it (`trek.replies`) so an answered card shows its answer again |
 
 `use_reset` to `icon`, and `card_actions` to `consult`, `uploads`, `side_chat` and `sub_agent_view`, are described under "Keeping up with the
@@ -371,7 +376,8 @@ Thread details, each optional and left out when there's nothing to say (older Ma
 - `pause`: the thread is paused at a usage limit, as the limit bar over its composer shows it:
   `{"resets_at":1791030000000,"resume":false,"wrapped":false}`. `resets_at` (ms, `null` when
   unknown), `resume` (it carries on by itself at the reset: "Resume at reset" was chosen), `wrapped`
-  (the agent wrapped up ahead of the limit: "Wrapped up before the limit"). Left out when it isn't
+  (the agent wrapped up ahead of the limit: "Wrapped up before the limit"), `cleared` (sent only when
+  true: the limit reset ahead of time, and `try_again`, shown as "Resume", goes on). Left out when it isn't
   paused. Its buttons are `limit_actions`, below.
 - `offline_wait`: the network failed the thread's turn and Trek is trying again by itself:
   `{"retries_at":1791030000000}` (ms, when it tries next). The offline bar, with "Try now" and
@@ -390,6 +396,12 @@ Thread details, each optional and left out when there's nothing to say (older Ma
 - `cut_short` (`{"state","how","waiting","asked","why"}`): its last turn was cut off when Trek closed
   and that isn't dealt with yet, as the Mac's bar over its composer says it. `state` is `offered`,
   `resuming` or `failed`; `how` says how its agent comes back. Gone once the agent is back at it.
+- `interrupted`: its last turn was stopped before it finished (the person pressed Stop) and it
+  hasn't taken another; left out otherwise. Another Trek whose agent started the thread tells
+  that agent it was interrupted, not that it finished.
+- `cut_left`: its last turn was cut off when Trek closed, the person dismissed the offer to resume it
+  (`cut_short` is gone), and it hasn't gone on since; left out otherwise. A row that leads to it
+  says "Interrupted", not "Finished". `interrupted` comes with it, for a Trek that doesn't know it.
 - `busy_in_background`: its turn is over but it still waits on what it started (its sub-agents,
   its agent's own in the background, their reports on the way), so the Mac's sidebar keeps it at
   work, "Waiting". The Mac always sends it, `false` too; a row without it is from an older Mac,
@@ -558,10 +570,15 @@ higher seq), `at` (ms or null) and `kind`:
 
 - `tool`: `command` · `read` · `edit` · `search` · `web` · `agent` · `other` (from the row title,
   like the desktop's `tool_kind`). `status`: `running` · `done` · `failed` · `denied`. `output` is
-  truncated by the Mac to its last 4 KiB. `added`/`removed`: line counts for file changes.
+  truncated by the Mac to its last 4 KiB; `output_len` is then the whole's length in bytes (0.4.84;
+  left out when `output` is all of it). `added`/`removed`: line counts for file changes.
+  `interrupted: true` goes with `failed` for a call that was cut off (0.4.84).
 - `approval.state`: `pending` · `allowed` · `allowed_for_session` · `denied` · `resolved` (the agent
   moved on by itself). `question.state`: `pending` · `answered` · `resolved`, with `answers` once
-  answered. `plan.state`: `pending` · `approved` · `rejected` · `resolved`.
+  answered. `plan.state`: `pending` · `approved` · `rejected` · `resolved`. One answered, on the
+  Mac or from a device, says how and stays where it was asked, in a transcript read again too
+  (0.4.84), until Trek quits on the Mac (32 a thread at most); an answer to a secret question goes as
+  dots. The phone keeps what it answered itself when a page comes without it.
 - `user.images`: the number of attached images (phase 2 sends thumbnails).
 - `user.videos`: the videos the message attaches (`@clip.mov`, as the Mac's composer sends a
   file), absolute paths on the Mac that exist; the Mac plays them under the message. Fetched with
@@ -585,9 +602,14 @@ higher seq), `at` (ms or null) and `kind`:
   came from; first in its transcript). `title` and `agent` are the thread's now (its title when
   it was made, once it's gone); `state` (`working` · `needs_approval` · `paused` · `finished` ·
   `failed`) only for `started` and `continued_in`, as it was when the item was sent: the phone
-  reads the thread's own row when it has it, which is live. `open: false`: it was archived or
+  reads the thread's own row when it has it, which is live. `interrupted: true` goes with
+  `finished` for one a quit or a crash cut off that nobody has picked up since. `open: false`: it was archived or
   deleted. Macs before this sent these as a `handoff` or `notice` with the title quoted; older
   phones leave `thread_link` out, as any kind they don't know (that text couldn't open anything).
+- `notice.paper` (Trek 0.4.84): the notice stands for a Paper card, and this is the card: `file`,
+  `file_id` and `page` (what "Open in Paper" opens), `frames` (`id`, `name`, `width`, `height`,
+  `shot`: a picture on the Mac, fetched with `media`; at most 24), `loading`, `problem`,
+  `created_ms`. A client that doesn't draw it shows the notice's `text`.
 - `card`: a live card for work the agent pushed out, as the Mac's transcript draws it
   (`pr_card.rs`): a pull request it opened, watches or merges (`kind: "pr"`), a workflow run it
   watches (`run`), a release (`release`). It is sent again under the same id whenever it moves on
@@ -596,7 +618,9 @@ higher seq), `at` (ms or null) and `kind`:
   in its thread (a PR's url, `release-<version>`, a run's id) and is what `card_action` names.
   `phase`: `creating` · `open` · `checking` · `conflicted` · `ready` · `merging` · `merged` ·
   `closed` · `releasing` · `published` · `passed` · `failed`; checks' and jobs' `state`: `queued` ·
-  `running` · `pass` · `fail` · `skipped`. Times are ms (0 or missing: not known yet): the phone
+  `running` · `pass` · `fail` · `skipped`; a check that was cancelled is `skipped` with
+  `cancelled: true` (another Trek reads it; the phone goes by `step`). Times are ms (0 or missing:
+  not known yet): the phone
   keeps a running job's and run's clock going between updates. `actions` lists the buttons the
   card shows on the Mac right now (`merge` · `resolve` · `rerun`). Every field may be missing;
   unknown kinds, phases and states read as `other`/`skipped`. Macs before this sent a card as a
@@ -605,7 +629,7 @@ higher seq), `at` (ms or null) and `kind`:
 
 ```json
 {"id":"i40","seq":90,"at":null,"kind":"card","card":{"key":"https://github.com/o/r/pull/128","kind":"pr","phase":"conflicted","title":"Refresh sessions in the auth middleware","number":128,"url":"https://github.com/o/r/pull/128","head":"feat/session-refresh","base":"main","commits":3,"history":[{"title":"Add session refresh tests","oid":"d29f50a","author":"tobias","committed_ms":1791020000000}],"added":128,"removed":36,"checks":[{"name":"clippy","state":"pass"}],"conflicts":["src/middleware.ts","src/auth.ts"],"created_ms":1791019700000,"phase_at_ms":1791020000000,"actions":["resolve"]}}
-{"id":"i41","seq":91,"at":null,"kind":"card","card":{"key":"run-39779843418","kind":"run","phase":"checking","title":"CI","number":39779843418,"url":"https://github.com/o/r/actions/runs/39779843418","head":"main","subject":"Side chat","event":"push","stages":[{"label":"Clippy","state":"pass","started_ms":1791020000000,"ended_ms":1791020250000},{"label":"Test (Windows)","state":"running","started_ms":1791020000000}],"started_ms":1791020000000}}
+{"id":"i41","seq":91,"at":null,"kind":"card","card":{"key":"run-1234567890","kind":"run","phase":"checking","title":"CI","number":1234567890,"url":"https://github.com/o/r/actions/runs/1234567890","head":"main","subject":"Side chat","event":"push","stages":[{"label":"Clippy","state":"pass","started_ms":1791020000000,"ended_ms":1791020250000},{"label":"Test (Windows)","state":"running","started_ms":1791020000000}],"started_ms":1791020000000}}
 ```
 
 ### Actions (phone → Mac)
@@ -1022,8 +1046,11 @@ that button any more (it moved on meanwhile). The phone asks before it merges.
 {"type":"card_action","id":"8","thread_id":"t","key":"https://github.com/o/r/pull/128","action":"merge"}   → ack
 ```
 
-**`update_phone`** (Updating the iPhone app): the app is signed with a free Apple ID, so it can't
-update itself; the Mac builds it and installs it over USB or Wi-Fi (`ios/scripts/phone-update.sh`).
+**`update_phone`** (Updating the iPhone app): only for an app built from source; one from the App
+Store or TestFlight updates there and never asks. Signed with a free Apple ID, it can't update
+itself; the Mac builds it and installs it over USB or Wi-Fi (`ios/scripts/phone-update.sh`). The
+Mac's Settings offer that only where it's in use: the updater's LaunchAgent is installed, or a
+build was put on an iPhone from that Mac.
 The snapshot's `release` is the newest Trek the Mac knows of: a stable release its updater found
 and hasn't installed yet (it does when Trek quits), else its own version, with the first line of
 the release notes when the Mac has them (an older Mac has no `release`: the phone compares with
@@ -1044,7 +1071,9 @@ snapshot: "release":{"version":"0.4.28","note":"Phone: an Update now button"}
 
 **`media`**: a file one of the thread's items names, as the Mac's transcript shows it: an image
 or file an answer links (`![…](target)`, `[…](target)`), a video a message attaches
-(`user.videos`), or what `watch_video` saw (`tool.watch`'s `video` and frames). `path` is absolute
+(`user.videos`), what `watch_video` saw (`tool.watch`'s `video` and frames), a Paper card's
+pictures (`notice.paper`), or a picture an answer names in code (`` `out/shot.png` ``, only with
+`max_px`: made anew, never the file's bytes). `path` is absolute
 or relative to the thread's folder, as the link writes it (`file://` and `%20` as the Mac reads
 links). Any other file is refused, however it's spelled (`..`, a symlink, `/etc/hosts`): `not_found`
 "That file isn't part of this thread". An image (png, jpeg, gif, webp, heic, tiff, bmp, by
@@ -1275,6 +1304,38 @@ doesn't list `machine_files` (it says which Trek is needed); pictures alone go t
 {"type":"new_thread","id":"32","project_id":"p","agent":"claude-code","text":"what happens in this clip? @\"/Users/t/Library/Application Support/dev.trek.Trek/uploads/Sam's MacBook Pro 2026-11-20 at 10.15.30 724640981761510973.mov\"","files":["4e0f…"]}   → ack
 ```
 
+**Threads another computer's agents start** (feature `agent_threads`, Trek 0.4.84). An agent on
+another Trek paired as a machine starts a thread here with its `start_thread` tool, follows it as
+that Trek follows any thread here (its row, `subscribe`) and sends it more with `send_to_thread`.
+`agent_thread` is `new_thread`'s fields (its `images`, `files` and `study` don't apply), a `title`
+for the sidebar and `from`: the asking agent's thread there, its title, the computer's name and
+`depth`, how many levels down a chain of threads agents started the new one sits there (its chain
+goes on here under the same cap; past it, `bad_request`), and `rules`: the asking computer's
+permission rules that ask or refuse (`{"kind","pattern","action"}` as Settings › Permissions has
+them, `kind` `command`, `edit`, `fetch` or `tool`, `action` `ask` or `deny`; left out when there are
+none). They hold for the thread besides this Mac's own, and for whatever it starts, hands off to or
+asks of sub-agents, so a command refused there is refused here too. The thread starts as one of
+this Mac's own agents starts one, its first message under a "Started by “<title>” on <computer>" row,
+kept from Muse; answered with `ack` and its `thread_id`. Refused (`conflict`, saying where to turn
+it on) unless the person here turned on "Agents may start threads here" (Settings › Phone &
+Machines, off until they do) and this Mac's agents have Trek's thread tools (Settings › Tools);
+(`bad_request`) for Full access while it's locked here, a `worktree` in a project that isn't a git
+repository, a rule it can't read, and an agent another agent may not drive (Google's on a personal
+plan); `not_found` for an agent, model or project this Mac doesn't have. `agent_send` is a message from such an agent to a
+thread here, `when` as its `send_to_thread` says (`now`, `after_turn`, `stop_first`): unlike `send`,
+it never answers a card the person owes, so a thread waiting on an approval, a question, a plan or a
+secret refuses it (`conflict`), as does this Mac while "Agents may start threads here" is off. Answered with `agent_sent`: what became of it (`delivery`:
+`joined_turn`, `waits_for_turn_end`, `stopped_then_sent`, `started_turn`, `waits_for_user`,
+`waits_for_limit_reset` or `waits_until_ready`) and the same in words (`note`). A Trek that doesn't
+list `agent_threads` is sent neither: the agent is told which Trek is needed, and nothing goes.
+
+```json
+{"type":"agent_thread","id":"40","project_id":"p","agent":"claude-code","model":"claude-opus-5-5","text":"Build the Windows installer and say what fails.","worktree":false,"effort":"high","access":"auto","title":"Windows build","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro","depth":1},"rules":[{"kind":"command","pattern":"terraform apply","action":"deny"}]}
+  → {"type":"ack","re":"40","thread_id":"01JA…"}
+{"type":"agent_send","id":"41","thread_id":"01JA…","text":"Skip the docs for now.","from":{"thread":"01J9…","title":"Ship the installer","computer":"Sam's MacBook Pro"},"when":"after_turn"}
+  → {"type":"agent_sent","re":"41","thread_id":"01JA…","delivery":"waits_for_turn_end","note":"It's working: your message waits for its turn to end."}
+```
+
 **`side_chat`**: the Mac's Side Chat from the phone, a quick question beside a thread in a session
 of its own, which the thread's agent doesn't hear (the phone's `/side`, a sheet over the thread). A
 side chat is a thread no list holds. Without `text`, the request finds the newest side chat beside
@@ -1327,7 +1388,8 @@ a phone may ignore both. The Mac also re-sends a sub-agent's item whenever where
 
 **`failed_checks`**: the Mac's failing-checks bar. While a pull request a thread opened has
 failing checks nobody has dealt with, its row carries `checks`: the PR's `url` and `number`, the
-`failing` checks by name, `bar` while the Mac shows the bar over the composer (the thread is idle or
+`failing` checks by name (one that was cancelled, or only sums up a cancelled run, isn't among
+them; the card says "5 checks were cancelled" in its `step` and has it as `skipped`), `bar` while the Mac shows the bar over the composer (the thread is idle or
 its turn failed: at work or asking, it may be on it already), `stopped` once sending by itself has
 used up its two tries ("CI still failing"), `sending` while the log is being read ("Reading the
 log…"), and `auto` when the thread's project sends failing checks by itself. While the thread is
@@ -1436,6 +1498,26 @@ file with no change there.
   → {"type":"git_status","re":"13","is_repo":true,"branch":"main","ahead":0,"behind":0,"has_upstream":false,"files":[{"path":"README.md","status":"modified","added":1,"removed":0},{"path":"new.txt","status":"untracked","added":2,"removed":0}],"can_switch":true,"viewed":["README.md"]}
 ```
 
+#### The rest of a turn
+
+What an item leaves out, asked for when someone looks at it (0.4.84). Both only read, and answer
+from what the Mac recorded.
+
+**`turn_diff`**: what one turn did to one file, whatever happened to it since: the diff between the
+turn's two checkpoints, cut as `git_diff`'s is. `item_id` is the turn's `changes` item, and `path`
+one of the files it lists; any other is `not_found`. The answer is a `git_diff`. Without the
+feature the phone shows the folder's `git_diff` as it is now.
+
+**`tool_output`**: the output of the call `call_id` in the thread (or in one of the agent's own
+sub-agents), its last 256 KiB at most. `total` is the whole's length in bytes.
+
+```json
+{"type":"turn_diff","id":"8","thread_id":"t","item_id":"c12","path":"src/a.rs"}
+  → {"type":"git_diff","re":"8","path":"src/a.rs","diff":"diff --git …","truncated":false}
+{"type":"tool_output","id":"9","thread_id":"t","call_id":"call_7"}
+  → {"type":"tool_output","re":"9","thread_id":"t","call_id":"call_7","output":"…","total":7812}
+```
+
 **`bots`**: the Mac's sidebar › Bots. `bots` lists each bot with how it stands (`state`
 `connected` · `working` · `needs_you` · `paused` · `needs_key` · `signed_out` · `error`, and the
 Mac's `words`), where it lives (`platform`), its picture (`avatar`, an `icon` hash), and what can be
@@ -1461,6 +1543,38 @@ other action on Muse is refused with `bad_request`. Its page opens Muse itself a
 ```json
 {"type":"bot_action","id":"14","action":"turn_off","bot_id":"m1"}
   → {"type":"bots","re":"14","bots":[],"platforms":[…],"muse":{"id":"m1","name":"Muse","state":"off","words":"Off","activity":[{"at":1765600000000,"text":"List threads: allowed"}]}}
+```
+
+#### Bots as chats
+
+With `bot_chats` each bot of `bots` also says, where it's known: `last` (`text` on one line, `at`,
+`mine`, or the `name` of someone else in the chat), `unread`, `thread_id` (Trek's own bots: the thread its chat opens on; never one that
+answers someone in a chat app), `about_thread_id` (another thread of its that needs the user or is
+at work), `look` (`character`, `dressed`, `wears`, and a `mood`: `idle` · `thinking` · `working` ·
+`alert` · `happy` · `sad` · `resting`; missing when it has a picture of its own), `lead`,
+`schedule` in words, `next_run`, `doing` (the step it's at, or what it needs) and `since`. An app
+that doesn't know them reads the row as before; from an older Trek they're missing.
+
+One of Trek's own bots talks in threads: `send` to its `thread_id`. `bot_send` writes its first
+message (the `ack` has the new `thread_id`), and to every bot on another platform. `bot_chat` is a
+page of a conversation with one of those: `before` a message's `id`, `limit` 50 and at most 100,
+each text at most 16 KB (`cut` when there was more). `conversation` is a key the computer made for
+the chat, good until Trek quits, since a platform's own id can be a person's: `not_found` means ask
+again without one. A chat app's bot is written to only with a `conversation`, as it lands on
+someone's phone.
+
+An `error` to `bot_send` means nothing was sent and nothing was kept: the words stay in the box.
+After an `ack`, a message that didn't go is in `unsent` of `bot_chat`, with why, until `bot_seen`
+names it in `taken`; with eight of them in a chat, no more are sent there. `bot_seen` also marks the chat as
+seen. `bot_page` is a bot's page to read: `threads`, what it `did`, its schedule and `routine`,
+what it `may` do, and its `memory`. Nothing is pushed: an open screen asks again.
+
+```json
+{"type":"bot_chat","id":"2","bot_id":"b7"}
+  → {"type":"bot_chat","re":"2","bot_id":"b7","conversation":"5f1c…","messages":[{"id":"1766400000000-0","from":"person","name":"Ana","text":"Thanks","at":1766400000000}]}
+{"type":"bot_send","id":"3","bot_id":"b7","conversation":"5f1c…","text":"And yesterday?"}   → ack
+{"type":"bot_seen","id":"4","bot_id":"b7","conversation":"5f1c…","taken":["u1"]}   → ack
+{"type":"bot_page","id":"5","bot_id":"b1"}   → bot_page
 ```
 
 **`connections`**: Settings › Connections, the MCP servers Trek's agents can use. `connections`
@@ -1525,6 +1639,20 @@ attempt that's over is refused.
 {"type":"phone_sign_in","id":"9","step":"cancel","attempt":12}         → connections, no page
 ```
 
+**Signing in to an agent from the phone** (`agent_sign_in`). Some subscriptions work only in their
+maker's own app, which runs here. The phone's Settings › This iPhone › Add a subscription lists them
+and asks this computer to open that app's sign-in, as Settings › Agents › Sign in does: the agent's
+own page in the browser, or its command in Trek's terminal. The person finishes it here.
+
+```json
+{"type":"agent_sign_in","id":"10","agent":"claude-code"}   → ack: it's open, or it's signed in already
+```
+
+`bad_request` when the agent isn't installed here, `conflict` when it's turned off, its sign-in is open
+in a terminal already, or Trek's window couldn't be opened for that terminal, all in words to show. A
+sign-in in the browser starts over when it's asked for again: its page may have been closed. Nothing about the sign-in is sent to the phone: once it's done the agent joins the snapshot's
+`agents`. Never by Muse.
+
 Secrets the user types (`bot_check`, `set_key`, `add`, `set_values`, `set_client`) are sent only
 over an encrypted link, are never held to send later, and are stored on the Mac alone: the phone
 keeps none of it, and the Mac's logs print `Secret` values as `<secret>`.
@@ -1577,7 +1705,7 @@ pub trait RemoteHost: Send + Sync + 'static {
     fn set_prefs, thread_action, usage, basecamp, notes, note, create_note, save_note, delete_note,
        git_status, git_diff, git_commit, git_push, git_branches, git_switch, worktree_merge,
        worktree_remove, commands, settings, set_settings, turn_action, …, media, context_card,
-       turn_preview, upload_part, side_chat
+       turn_preview, turn_diff, tool_output, upload_part, side_chat
     // Defaults built on `transcript`:
     fn transcript_for(&self, thread_id, after_seq, limit)   // what `subscribe` calls
     fn transcript_before(&self, thread_id, before, limit)   // a page, cut from the whole transcript
@@ -1849,7 +1977,7 @@ its own layout; *reduced*: it shows less; *missing*: it shows nothing, or raw te
 | File and path chips in answers (`md::link_path`) | reduced | `InlineMarkdown.swift` | Drawn, but a tap doesn't open the file. |
 | Reasoning, "Thought" (Row::Reasoning) | same | Transcript ToolRow | Markdown, in the group. |
 | Tool group summary (Row::ToolGroup) | same | Transcript ToolGroupView | |
-| Tool row: chips, status, output (Row::Tool) | reduced | Transcript ToolRow | File chips with lines, and the Mac's status mark at the end (spinner, tick, red cross); output is the last 4 KiB. |
+| Tool row: chips, status, output (Row::Tool) | reduced | Transcript ToolRow | File chips with lines, and the Mac's status mark at the end (spinner, tick, red cross; grey when it was cut off). Output is the last 4 KiB, with a line that says so, and "Show all" fetches up to 256 KiB. |
 | `watch_video` row with player and frames (`video::WatchedVideo`) | same | `Thread/MediaViews.swift` WatchedVideoView | `tool.watch`: the video card and the frames the model saw, each opening full screen. |
 | Sub-agent row: live state, answer as markdown (Row::SubAgent) | reduced | ToolRow, `Thread/SubAgentsCard.swift` | In the transcript an "Agent" step with 4 KiB of raw output; live state in the footer card. |
 | Notice row (Row::Notice) | same | ThreadView `.notice` | Its inline Markdown is drawn (bold, `code`), where the Mac drops the marks. |

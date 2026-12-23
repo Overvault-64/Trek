@@ -29,6 +29,8 @@ struct Applied {
     icon_windows: Vec<AnyWindowHandle>,
     /// A pending second try at the icon, when a window couldn't take it yet.
     icon_retry: Option<Task<()>>,
+    /// The language choice last followed (`None` until the first sync).
+    language: Option<Option<String>>,
 }
 
 /// Watch the workspace and keep the system in step. The check is a few comparisons per notify,
@@ -47,6 +49,7 @@ pub fn init(workspace: Entity<Workspace>, cx: &mut App) {
         app_icon: None,
         icon_windows: Vec::new(),
         icon_retry: None,
+        language: None,
     };
     follow_reduce_motion(&workspace, cx);
     sync(&workspace, &mut applied, cx);
@@ -180,6 +183,18 @@ fn sync(workspace: &Entity<Workspace>, applied: &mut Applied, cx: &mut App) {
         applied.zoom = zoom;
         applied.zoom_windows = all;
         crate::zoom::apply(zoom, cx);
+    }
+    // The language Trek's words are in (Settings › General › Language): every window draws in it
+    // from the next frame, and the menu bar is built again in it.
+    // Asked only when the choice changes: the system's languages are read once per choice.
+    let language = workspace.read(cx).settings.general.language.clone();
+    if applied.language.as_ref() != Some(&language) {
+        let changed = crate::i18n::apply(language.as_deref());
+        applied.language = Some(language);
+        if changed {
+            cx.set_menus(crate::menus());
+            cx.refresh_windows();
+        }
     }
     // The user's shortcuts (Settings › Keyboard Shortcuts) in the keymap and the menus.
     if crate::keys::set_changes(&workspace.read(cx).settings.keys) {
@@ -831,13 +846,18 @@ pub fn display_if_hidden(window: &Window) {
 pub fn display_if_hidden(_: &Window) {}
 
 /// What the disk said of a path a moment ago, for the views that ask each time they draw: a
-/// worktree's folder, a project's `.git`, a path named in an answer. A stat a frame adds up
-/// while text streams, and stalls the window on a slow or networked disk. Answers are kept for
-/// two seconds (not at all in tests, which change the disk and look again at once).
+/// worktree's folder, a project's `.git`, a path named in an answer. It's asked on a thread of its
+/// own, as one on a disk that has gone away can take half a minute to answer: until it does, what's
+/// drawn is what was last known (`None`: nothing yet), and the windows are drawn again if that was
+/// wrong. Answers are kept for two seconds (not at all in tests, which change the disk and look
+/// again at once, and so wait for each answer).
 pub mod lately {
-    use std::cell::RefCell;
-    use std::collections::HashMap;
+    use gpui_kit::App;
+    use std::cell::{Cell, RefCell};
+    use std::collections::{HashMap, HashSet, VecDeque};
     use std::path::{Path, PathBuf};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+    use std::sync::{LazyLock, Mutex, MutexGuard};
     use std::time::{Duration, Instant};
 
     const KEPT: Duration = Duration::from_secs(if cfg!(any(test, feature = "test-support")) {
@@ -845,53 +865,190 @@ pub mod lately {
     } else {
         2
     });
+    /// How long the first answer about a path is waited for: a disk that's there takes far less.
+    const WAIT: Duration = Duration::from_millis(25);
+    #[cfg(any(test, feature = "test-support"))]
+    const IN_TESTS: Duration = Duration::from_secs(10);
+    /// How many threads ask at once.
+    const THREADS: usize = 8;
 
     #[derive(Clone, Copy, PartialEq, Eq, Hash)]
     enum Asked {
-        Exists,
         IsDir,
         InRepo,
     }
 
-    thread_local! {
-        static ANSWERS: RefCell<HashMap<(Asked, PathBuf), (Instant, bool)>> = RefCell::default();
+    type Question = (Asked, PathBuf);
+    type Answer = Result<bool, std::io::ErrorKind>;
+    type Job = Box<dyn FnOnce() + Send>;
+
+    #[derive(Default)]
+    struct Said {
+        last: Option<Answer>,
+        asked: Option<Instant>,
+        coming: Option<Receiver<Answer>>,
     }
 
-    fn answer(asked: Asked, path: &Path, ask: impl FnOnce() -> bool) -> bool {
-        ANSWERS.with(|a| {
-            let mut a = a.borrow_mut();
-            let now = Instant::now();
-            if let Some((at, yes)) = a.get(&(asked, path.to_path_buf())) {
-                if now.duration_since(*at) < KEPT {
-                    return *yes;
+    thread_local! {
+        static KEEP: Cell<Duration> = const { Cell::new(KEPT) };
+        static SAID: RefCell<HashMap<Question, Said>> = RefCell::default();
+        /// The places whose last answer didn't come in time: nothing there is waited for.
+        static LATE: RefCell<HashSet<PathBuf>> = RefCell::default();
+        static WAITS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// What's to be asked, by where: a thread at each asks one thing after another, so a disk that
+    /// has gone away holds up its own.
+    static JOBS: LazyLock<Mutex<HashMap<PathBuf, VecDeque<Job>>>> = LazyLock::new(Default::default);
+
+    fn jobs() -> MutexGuard<'static, HashMap<PathBuf, VecDeque<Job>>> {
+        JOBS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The disk `path` is on, as far as its name tells (`/Volumes/<disk>/<folder>`).
+    fn place(path: &Path) -> PathBuf {
+        path.components().take(4).collect()
+    }
+
+    fn in_background(path: &Path, job: Job) {
+        let place = place(path);
+        let mut all = jobs();
+        if let Some(queue) = all.get_mut(&place) {
+            return queue.push_back(job);
+        }
+        if all.len() >= THREADS {
+            let shortest = all.values_mut().min_by_key(|queue| queue.len());
+            return shortest.expect("there are some").push_back(job);
+        }
+        all.insert(place.clone(), [job].into());
+        let at = place.clone();
+        let work = move || loop {
+            let mut all = jobs();
+            let Some(job) = all.get_mut(&at).and_then(VecDeque::pop_front) else {
+                all.remove(&at);
+                return;
+            };
+            drop(all);
+            job();
+        };
+        if std::thread::Builder::new().spawn(work).is_err() {
+            all.remove(&place);
+        }
+    }
+
+    /// Take in the answer to `q`, if it comes within `wait`: whether it's another than the last.
+    fn came(q: &Question, wait: Duration) -> Option<bool> {
+        SAID.with_borrow_mut(|all| {
+            let Some(said) = all.get_mut(q) else {
+                return Some(false);
+            };
+            let got = match said.coming.as_ref().map(|c| c.recv_timeout(wait)) {
+                Some(Err(RecvTimeoutError::Timeout)) => {
+                    if !wait.is_zero() {
+                        WAITS.set(WAITS.get() + 1);
+                        LATE.with_borrow_mut(|late| late.insert(place(&q.1)));
+                    }
+                    return None;
                 }
-            }
-            // Paths come and go with the threads on screen: start over rather than grow.
-            if a.len() > 2000 {
-                a.clear();
-            }
-            let yes = ask();
-            a.insert((asked, path.to_path_buf()), (now, yes));
-            yes
+                got => got.and_then(Result::ok),
+            };
+            said.coming = None;
+            LATE.with_borrow_mut(|late| late.remove(&place(&q.1)));
+            Some(got.is_some_and(|got| said.last.replace(got) != Some(got)))
         })
     }
 
-    pub fn exists(path: &Path) -> bool {
-        answer(Asked::Exists, path, || path.exists())
+    fn answer(asked: Asked, path: &Path, cx: &App) -> Option<Answer> {
+        let q = (asked, path.to_path_buf());
+        let (tx, rx) = channel();
+        let (known, due) = SAID.with_borrow_mut(|all| {
+            // Paths come and go with the threads on screen: start over rather than grow.
+            if all.len() > 2000 {
+                all.clear();
+            }
+            let said = all.entry(q.clone()).or_default();
+            let fresh = said.asked.is_some_and(|at| at.elapsed() < KEEP.get());
+            let due = said.coming.is_none() && !fresh;
+            if due {
+                (said.asked, said.coming) = (Some(Instant::now()), Some(rx));
+            }
+            (said.last.is_some(), due)
+        });
+        if due {
+            let (bell, rung) = tokio::sync::oneshot::channel();
+            let at = q.1.clone();
+            let job = move || {
+                let said = trek_caught::caught(|| look(asked, &at));
+                let _ = tx.send(said.unwrap_or(Err(std::io::ErrorKind::Other)));
+                let _ = bell.send(());
+            };
+            in_background(path, Box::new(job));
+            let hurried = known || LATE.with_borrow(|late| late.contains(&place(path)));
+            let wait = if hurried { Duration::ZERO } else { WAIT };
+            // Tests wait for every answer, but one that's held back as long as the app does.
+            #[cfg(any(test, feature = "test-support"))]
+            let wait = match crate::picture_size::held::is(path) {
+                true => wait.min(Duration::from_millis(25)),
+                false => IN_TESTS,
+            };
+            if came(&q, wait).is_none() {
+                let q = q.clone();
+                cx.spawn(async move |cx| {
+                    let _ = rung.await;
+                    if came(&q, Duration::ZERO) == Some(true) {
+                        cx.update(|cx| cx.refresh_windows());
+                    }
+                })
+                .detach();
+            }
+        }
+        SAID.with_borrow(|all| all.get(&q)?.last)
     }
 
-    pub fn is_dir(path: &Path) -> bool {
-        answer(Asked::IsDir, path, || path.is_dir())
+    fn look(asked: Asked, path: &Path) -> Answer {
+        #[cfg(any(test, feature = "test-support"))]
+        crate::picture_size::held::wait(path);
+        match asked {
+            Asked::IsDir => path.metadata().map(|m| m.is_dir()).map_err(|e| e.kind()),
+            Asked::InRepo => Ok(crate::workspace::in_repo(Some(path))),
+        }
     }
 
-    /// `workspace::in_repo`, for a view.
-    pub fn in_repo(cwd: Option<&Path>) -> bool {
-        cwd.is_some_and(|c| answer(Asked::InRepo, c, || crate::workspace::in_repo(Some(c))))
+    /// Ask again for whatever is drawn next: a file may have been written since.
+    pub fn forget() {
+        SAID.with_borrow_mut(|all| all.values_mut().for_each(|said| said.asked = None));
     }
 
-    /// `Worktree::is_missing`, for a view.
-    pub fn worktree_missing(w: &trek_core::worktree::Worktree) -> bool {
-        !exists(&w.path.join(".git"))
+    /// For a test of what is asked again, and when.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn keep_for(long: Duration) {
+        KEEP.set(long);
+    }
+
+    /// For a test: how often drawing waited in vain, and how many questions are in line where
+    /// `path` is.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn held_up(path: &Path) -> (usize, usize) {
+        let in_line = jobs().get(&place(path)).map_or(0, VecDeque::len);
+        (WAITS.get(), in_line)
+    }
+
+    pub fn exists(path: &Path, cx: &App) -> bool {
+        is_dir(path, cx).is_some_and(|a| a.is_ok())
+    }
+
+    pub fn is_dir(path: &Path, cx: &App) -> Option<Answer> {
+        answer(Asked::IsDir, path, cx)
+    }
+
+    /// `workspace::in_repo`, for a view: it is until the disk says it isn't.
+    pub fn in_repo(cwd: Option<&Path>, cx: &App) -> bool {
+        cwd.is_some_and(|c| answer(Asked::InRepo, c, cx) != Some(Ok(false)))
+    }
+
+    /// `Worktree::is_missing`, for a view: it isn't until the disk says so.
+    pub fn worktree_missing(w: &trek_core::worktree::Worktree, cx: &App) -> bool {
+        is_dir(&w.path.join(".git"), cx).is_some_and(|a| a.is_err())
     }
 }
 

@@ -68,6 +68,10 @@ pub fn reset_ahead(resets_at: Option<i64>, now: i64, tries: u32) -> Option<i64> 
     })
 }
 
+/// How full a window may be (percent) for a reading to show that a limit met since has reset.
+/// Nearer the limit it may only be a reading that lags behind, or the turn that wrapped up early.
+pub const RESET_BELOW: f32 = 90.0;
+
 /// What a resume sends when the user queued nothing of their own.
 pub const CONTINUE: &str = "Continue where you left off.";
 
@@ -152,9 +156,21 @@ pub struct Pause {
     /// again in place of "continue".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unheard: Option<Unheard>,
+    /// Offline: messages that waited behind the failed turn, oldest first. The agent goes on to
+    /// them by itself if it can. Each is kept here until it's in its session for good
+    /// (`AgentEvent::Kept`), and goes again, after `unheard`, if it never is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub behind: Vec<Unheard>,
     /// Offline: how many times in this outage the provider's server answered that it can't.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub served: u32,
+    /// The agent's usage, read since, shows the limit reset ahead of time, and no resume was
+    /// asked for: the thread can go on whenever the user says. `resets_at` is gone then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleared: bool,
+    /// Cleared: when the limit was to reset. The pause ends then by itself, as it would have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifts_at: Option<i64>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -180,7 +196,10 @@ impl Pause {
             wrapped: false,
             offline: false,
             unheard: None,
+            behind: vec![],
             served: 0,
+            cleared: false,
+            lifts_at: None,
         }
     }
 
@@ -201,12 +220,27 @@ impl Pause {
 
     /// When the pause is over: at its resume, or (nothing scheduled) once the limit has reset.
     pub fn ends_at(&self) -> Option<i64> {
-        self.resume_at().or(self.resets_at)
+        self.resume_at().or(self.resets_at).or(self.lifts_at)
     }
 
     /// The limit has reset by `now` (a pause with no reset time lasts until the user acts).
     pub fn is_over(&self, now: i64) -> bool {
         self.ends_at().is_some_and(|at| at <= now)
+    }
+
+    /// Whether a usage reading asked for at `asked` is news of this limit: asked for after it was
+    /// hit, and, where resumes met the limit again though a reading showed room, a while after.
+    pub fn outdated_by(&self, asked: i64) -> bool {
+        asked > self.news_from()
+    }
+
+    /// Only a usage reading asked for after this is news of the limit (`outdated_by`).
+    pub fn news_from(&self) -> i64 {
+        let wait = match self.tries {
+            0 => 0,
+            n => late_retry(n - 1),
+        };
+        self.since + wait
     }
 
     /// What goes out at the resume, in order: what was queued (what agents sent as one message,
@@ -217,6 +251,29 @@ impl Pause {
         } else {
             crate::queue::together(self.queued.clone())
         }
+    }
+
+    /// What goes again of what the agent was sent before, oldest first, taken out.
+    pub fn take_unsent(&mut self) -> Vec<Unheard> {
+        let first = self.unheard.take();
+        first.into_iter().chain(self.behind.drain(..)).collect()
+    }
+
+    /// `messages` go again, in the order they were sent.
+    pub fn send_again(&mut self, mut messages: Vec<Unheard>) {
+        messages.sort_by_key(|m| m.order);
+        let mut messages = messages.into_iter();
+        self.unheard = messages.next();
+        self.behind = messages.collect();
+    }
+
+    /// The agent has the message it calls `text` for good: it doesn't go again.
+    pub fn kept(&mut self, text: &str) {
+        let mut messages = self.take_unsent();
+        if let Some(ix) = messages.iter().position(|m| m.is(text)) {
+            messages.remove(ix);
+        }
+        self.send_again(messages);
     }
 
     /// The same limit hit again: the newer report wins, but the user's choices and messages stay.
@@ -264,6 +321,35 @@ mod tests {
         assert_eq!(next_end([&unknown]), None);
     }
 
+    /// What's to go again is dropped message by message, as the agent has each for good: of two in
+    /// the same words, the first first. It's saved with the pause; 0.4.83 kept one at most, and
+    /// what it saved still opens.
+    #[test]
+    fn a_pause_keeps_what_the_agent_may_not_have() {
+        let old = r#"{"message":"API Error: Connection dropped","resets_at":90,"scope":{"kind":"other"},"since":5,"resume":true,"tries":2,"offline":true,"unheard":{"said":[{"text":"continue"}],"sent":{"text":"[Trek: a note.]\ncontinue","images":["/tmp/a.png"]}}}"#;
+        let mut p: Pause = serde_json::from_str(old).unwrap();
+        assert!(p.behind.is_empty());
+        assert_eq!(serde_json::to_string(&p).unwrap(), old);
+
+        let first = p.take_unsent().remove(0);
+        assert_eq!(first.said[0].text, "continue");
+        let message = |text: &str, image: &str| {
+            let q = Queued::new(text, vec![image.into()]);
+            Unheard::new(vec![q.clone()], q)
+        };
+        let behind = [message("continue", "b.png"), message("continue", "c.png")];
+        let [second, third] = behind.clone();
+        p.send_again(vec![third, second, first]);
+        let mut p: Pause = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        p.kept("Something else");
+        p.kept(" continue\n");
+        assert_eq!(p.behind, [behind[1].clone()], "it's the second that's kept");
+        assert!(p.unheard.is_some(), "the first had a note with it");
+        p.kept("[Trek: a note.]\ncontinue");
+        assert_eq!(p.take_unsent(), [behind[1].clone()]);
+        assert!(p.unheard.is_none() && p.behind.is_empty());
+    }
+
     #[test]
     fn a_reset_already_past_is_tried_again_in_a_while() {
         assert_eq!(reset_ahead(Some(10_000), 5_000, 3), Some(10_000));
@@ -289,6 +375,17 @@ mod tests {
             .push(Queued::new("second", vec!["/tmp/a.png".into()]));
         let texts: Vec<String> = p.messages().into_iter().map(|q| q.text).collect();
         assert_eq!(texts, ["first", "second"]);
+    }
+
+    #[test]
+    fn a_reading_counts_when_asked_for_after_the_limit() {
+        let mut p = pause(Some(10_000_000), true);
+        p.since = 1_000;
+        assert!(!p.outdated_by(999) && !p.outdated_by(1_000) && p.outdated_by(1_001));
+        // A resume that met the limit again: readings showed room that wasn't there.
+        p.tries = 1;
+        assert!(!p.outdated_by(1_001) && p.outdated_by(1_001 + LATE_RESET_RETRY_MS));
+        assert!(!serde_json::to_string(&p).unwrap().contains("cleared"));
     }
 
     #[test]

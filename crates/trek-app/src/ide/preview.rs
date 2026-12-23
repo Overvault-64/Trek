@@ -242,7 +242,7 @@ fn probe(path: &Path, kind: Kind) -> std::io::Result<Probe> {
     }
     // Not the remembered size: the file may have been rewritten since it was last open here.
     let pixels = if kind == Kind::Image {
-        crate::image_preview::pixels_now(path)
+        crate::picture_size::pixels_now(path)
     } else {
         None
     };

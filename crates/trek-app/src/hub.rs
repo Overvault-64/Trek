@@ -232,6 +232,14 @@ fn subject(ws: &Workspace, scope: &Scope) -> Option<Subject> {
 enum Source {
     /// A file: attached, mentioned, read or edited (`verb` says which, last first).
     File { path: PathBuf, verb: &'static str },
+    /// A file on the machine the thread runs on, by its path there: never looked for on this
+    /// disk, where something else may be at it.
+    There { path: String, verb: &'static str },
+    /// The `number`th picture of a message, on the machine.
+    Picture {
+        there: crate::there::There,
+        number: String,
+    },
     /// A page the agent fetched.
     Link { url: String },
 }
@@ -240,6 +248,9 @@ impl Source {
     fn key(&self) -> String {
         match self {
             Source::File { path, .. } => path.display().to_string(),
+            // Apart from a file here at the same path.
+            Source::There { path, .. } => format!("there {path}"),
+            Source::Picture { there, number } => format!("{} {number}", there.item),
             Source::Link { url } => url.clone(),
         }
     }
@@ -288,7 +299,7 @@ struct HubAgent {
     state: TaskState,
 }
 
-fn model(ws: &Workspace, scope: &Scope) -> Option<Model> {
+fn model(ws: &Workspace, scope: &Scope, cx: &App) -> Option<Model> {
     let Subject { thread, folder } = subject(ws, scope)?;
     let chat = folder.as_deref().is_some_and(trek_core::paths::is_chat_dir);
     // A thread knows its project (a worktree's folder isn't the project's).
@@ -313,7 +324,7 @@ fn model(ws: &Workspace, scope: &Scope) -> Option<Model> {
     // A worktree thread's actions run on its own copy of the code, where its changes are.
     let run_dir = worktree
         .as_ref()
-        .filter(|w| !crate::system::lately::worktree_missing(w))
+        .filter(|w| !crate::system::lately::worktree_missing(w, cx))
         .map(|w| w.path.clone())
         .or_else(|| root.clone())
         .filter(|_| !study);
@@ -509,7 +520,11 @@ fn kept_sources(
         {
             return s.clone();
         }
-        let s: Rc<[Source]> = sources(&live.items, cwd).into();
+        let s: Rc<[Source]> = match crate::machines::is_remote(thread) {
+            true => sources_there(thread, live),
+            false => sources(&live.items, cwd),
+        }
+        .into();
         kept.retain(|(id, ..)| id != thread);
         if kept.len() >= 4 {
             kept.remove(0);
@@ -600,13 +615,8 @@ fn sources(items: &[Item], cwd: Option<&Path>) -> Vec<Source> {
                         }
                     }
                     ToolKind::Fetch => {
-                        if let Some(url) = detail
-                            .split_whitespace()
-                            .find(|w| w.starts_with("https://") || w.starts_with("http://"))
-                        {
-                            push(Source::Link {
-                                url: url.to_string(),
-                            });
+                        if let Some(url) = fetched_page(detail) {
+                            push(Source::Link { url });
                         }
                     }
                     _ => {}
@@ -616,6 +626,90 @@ fn sources(items: &[Item], cwd: Option<&Path>) -> Vec<Source> {
         }
     }
     out
+}
+
+/// `sources` of a thread on another machine: this computer's own files are those it sent, and the
+/// rest are the machine's.
+fn sources_there(thread: &str, live: &crate::workspace::LiveThread) -> Vec<Source> {
+    use crate::activity::{ToolKind, tool_kind};
+    use crate::machines::parts::Attached;
+    #[cfg(any(test, feature = "test-support"))]
+    WORKED_OUT.with(|n| n.set(n.get() + 1));
+    let mut out: Vec<Source> = vec![];
+    let mut seen = std::collections::HashSet::new();
+    let mut push = |s: Source| {
+        if seen.insert(s.key()) {
+            out.push(s);
+        }
+    };
+    for (ix, item) in live.items.iter().enumerate().rev() {
+        match item {
+            Item::User { aside: false, .. } => {
+                let Some(item) = live.items.id_at(ix) else {
+                    continue;
+                };
+                let Some(message) = live.machine.messages.get(item) else {
+                    continue;
+                };
+                for picture in message.pictures.iter().rev() {
+                    push(match picture {
+                        Attached::Here(path) => Source::File {
+                            path: path.clone(),
+                            verb: "Attached",
+                        },
+                        Attached::There(number) => Source::Picture {
+                            there: crate::there::There {
+                                thread: thread.to_string(),
+                                item: item.to_string(),
+                            },
+                            number: number.clone(),
+                        },
+                    });
+                }
+                for path in message.files.iter().rev() {
+                    push(Source::File {
+                        path: path.clone(),
+                        verb: "Mentioned",
+                    });
+                }
+            }
+            Item::Tool {
+                title,
+                detail,
+                status,
+                ..
+            } if !status.fell_short() => match tool_kind(title) {
+                kind @ (ToolKind::Read | ToolKind::Edit) => {
+                    let verb = match kind {
+                        ToolKind::Edit => "Edited",
+                        _ => "Read",
+                    };
+                    for path in detail.split(", ").map(str::trim).filter(|p| !p.is_empty()) {
+                        push(Source::There {
+                            path: path.to_string(),
+                            verb,
+                        });
+                    }
+                }
+                ToolKind::Fetch => {
+                    if let Some(url) = fetched_page(detail) {
+                        push(Source::Link { url });
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The web page a fetch names.
+fn fetched_page(detail: &str) -> Option<String> {
+    detail
+        .split_whitespace()
+        .find(|w| w.starts_with("https://") || w.starts_with("http://"))
+        .map(str::to_string)
 }
 
 /// Threads `t` came from or started, and the agents it was handed between, in that order.
@@ -976,7 +1070,7 @@ fn card(
     _window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let Some(m) = model(ws.read(cx), scope) else {
+    let Some(m) = model(ws.read(cx), scope, cx) else {
         return div().into_any_element();
     };
     let theme = cx.theme().clone();
@@ -1626,6 +1720,21 @@ fn card(
                         s.clone(),
                     )
                 }
+                Source::There { path, verb } => (
+                    match *verb {
+                        "Edited" => Lucide::Pencil,
+                        _ => Lucide::FileText,
+                    },
+                    crate::machines::media::file_name(path),
+                    verb.to_string(),
+                    s.clone(),
+                ),
+                Source::Picture { number, .. } => (
+                    Lucide::Image,
+                    format!("Image {}", number.parse().unwrap_or(0) + 1),
+                    "Attached".to_string(),
+                    s.clone(),
+                ),
                 Source::Link { url } => (
                     Lucide::Globe,
                     url.split("://")
@@ -1637,7 +1746,14 @@ fn card(
                     s.clone(),
                 ),
             };
-            let tip = s.key();
+            let machine = &m.machine;
+            let tip = match s {
+                Source::There { path, .. } => format!("On {machine}: {path}"),
+                Source::Picture { .. } => format!("On {machine}"),
+                _ => s.key(),
+            };
+            // A file of the machine's is only said to be there: nothing here opens it.
+            let opens = !matches!(s, Source::There { .. });
             list = list.child(
                 look::row(("hub-source", i), false, cx)
                     .test_support()
@@ -1645,9 +1761,11 @@ fn card(
                     .child(label(name))
                     .child(trailing(detail, cx))
                     .tip(tip.clone())
-                    .on_click(move |_, window, cx| {
-                        close(&pop, window, cx);
-                        open_source(&s2, window, cx);
+                    .when(opens, |el| {
+                        el.on_click(move |_, window, cx| {
+                            close(&pop, window, cx);
+                            open_source(&s2, window, cx);
+                        })
                     }),
             );
         }
@@ -1750,6 +1868,8 @@ fn open_source(s: &Source, window: &mut Window, cx: &mut App) {
             crate::image_preview::open(vec![path.clone()], 0, window, cx)
         }
         Source::File { path, .. } => cx.open_with_system(path),
+        Source::There { .. } => {}
+        Source::Picture { there, number } => crate::there::open_attached(there, number, window, cx),
         Source::Link { url } => cx.open_url(url),
     }
 }
@@ -1761,6 +1881,61 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
     use trek_core::store::{Item, ToolStatus};
+
+    /// A machine's tool names a path this computer has too: it's listed as the machine's, which
+    /// nothing here opens.
+    #[test]
+    fn a_machines_files_are_never_this_computers() {
+        let call = |id: &str, title: &str, detail: &str| {
+            let item = Item::Tool {
+                id: id.into(),
+                title: title.into(),
+                detail: detail.into(),
+                output: String::new(),
+                status: ToolStatus::Done,
+            };
+            (id.to_string(), item)
+        };
+        let own = std::env::current_exe().unwrap().display().to_string();
+        let mut live = crate::workspace::LiveThread::default();
+        live.items = trek_core::transcript::Transcript::stored(vec![
+            call("i0", "Read", &own),
+            call("i1", "Edit", "src/a.rs"),
+            (
+                "i2".into(),
+                Item::User {
+                    text: format!("see @{own}"),
+                    images: vec![],
+                    at: None,
+                    resume: None,
+                    aside: false,
+                },
+            ),
+        ]);
+        // A file sent from here is this computer's, whatever is at its path there.
+        let sent = crate::machines::parts::Message {
+            files: vec![own.clone().into()],
+            ..Default::default()
+        };
+        live.machine.messages.insert("i2".into(), sent);
+        assert_eq!(
+            kept_sources("machine:h:t", None, &live)[..],
+            [
+                Source::File {
+                    path: own.clone().into(),
+                    verb: "Mentioned"
+                },
+                Source::There {
+                    path: "src/a.rs".into(),
+                    verb: "Edited"
+                },
+                Source::There {
+                    path: own,
+                    verb: "Read"
+                },
+            ]
+        );
+    }
 
     #[test]
     fn the_pull_row_says_what_the_branch_can_do() {

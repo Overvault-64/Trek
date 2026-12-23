@@ -108,3 +108,27 @@ Rejected:
 - Still to check on a device: what the haptics feel like (the simulator has no Taptic Engine),
   and the toast and image-viewer gestures under a real finger at 120 Hz (`gestures`' touch
   checklist).
+
+## Glass
+
+`Design/Glass.swift` holds the material's rules, from Apple's guidance for Liquid Glass:
+
+- **What floats is glass, what's read isn't.** The composer, its chips, the strips and bars stacked
+  on it, the jump to the latest and the toasts are glass. Cards in a list, plans, empty states and
+  request cards are content: `contentCard` and `.buttonStyle(.content)`, so glass never lies on
+  glass.
+- **Something shows through it.** `glassFoot` lets the conversation run on under the composer, with
+  the system's own scroll edge and half of the page's colour over the rows, so nothing between two
+  pieces of glass reads as text. SwiftUI gives its scroll views that edge; the transcript is a
+  UIKit list, so it names itself through `footList`. The title has the same edge and a fuller
+  ground (`TitleGround`): it is words on the page. Both grounds turn solid with Reduce
+  Transparency, Increase Contrast and Low Power Mode.
+- **One shape family.** Panels over the composer have its corner (`GlassLook.corner`), and round
+  buttons share the centre of the corner they sit in.
+- **One spring.** `Animation.glass(motion)` moves every change of shape, so a change can be caught
+  half way. Chips and buttons that open a sheet are what the sheet grows out of
+  (`growsSheet` / `grows(from:)`).
+- **One text at a time.** A panel's words are gone in 0.09 s (`GlassLook.leave`), and the
+  conversation and the chips come back only after that, so two texts are never read through each
+  other. With Reduce Motion the conversation waits as long, then is back in one step.
+- **Colour means something.** Glass is clear unless it says a state: a failure's rim, plan mode on.

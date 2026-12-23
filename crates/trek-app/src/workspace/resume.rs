@@ -89,6 +89,9 @@ impl Workspace {
             vec![]
         });
         for turn in turns {
+            if self.thread(&turn.thread).is_none() && !self.store.may_forget(&turn.thread) {
+                continue;
+            }
             if self.thread(&turn.thread).is_none() {
                 let _ = self.store.drop_interrupted(&turn.thread);
                 continue;
@@ -100,6 +103,13 @@ impl Workspace {
                     state: ResumeState::Offered,
                 },
             );
+        }
+        for id in self.store.left_cut_off().unwrap_or_default() {
+            if self.thread(&id).is_some() {
+                self.left_cut_off.insert(id);
+            } else if self.store.may_forget(&id) {
+                let _ = self.store.cut_off_over(&id);
+            }
         }
         self.resume_at_launch(cx);
     }
@@ -282,9 +292,15 @@ impl Workspace {
         }
     }
 
-    /// The user is leaving `id` as it is: it stays stopped.
+    /// The user is leaving `id` as it is: it stays stopped. What its agent may never have had is
+    /// theirs again.
     pub fn dismiss_interrupted(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.forget_interrupted(id);
+        self.leave_interrupted(id);
+        if let Some(u) = self.live.get_mut(id).and_then(|l| l.carry.take()) {
+            let lost = self.lost(u.said);
+            self.hand_back(id, lost, cx);
+            self.unsent_changed();
+        }
         cx.notify();
     }
 
@@ -292,13 +308,39 @@ impl Workspace {
     pub fn dismiss_all_interrupted(&mut self, cx: &mut Context<Self>) {
         let notice = self.interrupted_notice();
         for id in notice.working.iter().chain(&notice.waiting) {
-            self.forget_interrupted(id);
+            self.dismiss_interrupted(id, cx);
         }
         cx.notify();
     }
 
+    /// `id`'s offer goes, and it stays as the quit left it: what it says of itself is still that
+    /// it was cut off, until it goes on.
+    fn leave_interrupted(&mut self, id: &str) {
+        if self.interrupted.remove(id).is_none() {
+            return;
+        }
+        self.left_cut_off.insert(id.to_string());
+        if let Err(e) = self.store.leave_cut_off(id) {
+            tracing::warn!("leave {id} cut off: {e:#}");
+        }
+    }
+
+    /// Whether `id`'s last turn was cut off when Trek closed, and the user left it so.
+    pub fn left_cut_off(&self, id: &str) -> bool {
+        self.left_cut_off.contains(id)
+    }
+
+    fn cut_off_over(&mut self, id: &str) {
+        if self.left_cut_off.remove(id)
+            && let Err(e) = self.store.cut_off_over(id)
+        {
+            tracing::warn!("{id} goes on: {e:#}");
+        }
+    }
+
     /// The offer's over, whatever became of it.
     pub(super) fn forget_interrupted(&mut self, id: &str) {
+        self.cut_off_over(id);
         if self.interrupted.remove(id).is_some()
             && let Err(e) = self.store.drop_interrupted(id)
         {
@@ -314,6 +356,7 @@ impl Workspace {
         if text.trim_start().starts_with('/') {
             return text;
         }
+        self.cut_off_over(id);
         let Some(offer) = self.interrupted.get_mut(id) else {
             return text;
         };
@@ -390,6 +433,7 @@ impl Workspace {
         {
             if live.turn_started.is_some() && live.turn_started == live.stop_asked {
                 live.turn_started = None;
+                live.forget_sent();
                 live.close_turn(false);
                 live.streaming = None;
                 live.reasoning = None;
@@ -412,6 +456,7 @@ impl Workspace {
             {
                 tracing::warn!("settle stopped turn of {id}: {e:#}");
             }
+            self.stop_awaiting(&id);
         }
         for id in out {
             let top_level = self.thread(&id).is_some_and(|t| t.parent_id.is_none());

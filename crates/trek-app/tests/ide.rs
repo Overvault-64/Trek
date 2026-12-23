@@ -7,6 +7,7 @@ mod common;
 use common::{REAL_TIME_LIMIT, Trek, open, run};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext};
+use trek_agents::AgentEvent;
 use trek_app::ide::IdeWorkbench;
 use trek_app::workspace::{IdeTab, Mode, Route, Scope};
 use trek_core::RunState;
@@ -763,6 +764,106 @@ fn ai_send(trek: &Trek, cx: &mut TestAppContext, text: &str, key: &str) -> Strin
         .expect("the chat has a thread")
 }
 
+#[test]
+fn sending_from_the_chat_scrolls_it_to_the_end() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.editor_chat(cx);
+        trek.update(cx, |ws, cx| ws.set_mode(Mode::Editor, cx));
+        trek.update(cx, |ws, cx| ws.ide_open_thread(&id, cx));
+        let text =
+            "Startup parses the flags, loads the settings, then opens the window. ".repeat(20);
+        for n in 0..6 {
+            let events = vec![
+                AgentEvent::TextDone(format!("Answer {n}. {text}")),
+                AgentEvent::TurnComplete { error: None },
+            ];
+            trek.update(cx, |ws, cx| ws.apply_events(&id, events, cx));
+        }
+        trek.render(cx);
+        let panel = trek.bounds(cx, "ai-transcript").expect("the chat");
+        let wheel = gpui_kit::ScrollWheelEvent {
+            position: panel.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(9000.),
+            )),
+            ..Default::default()
+        };
+        trek.window(cx, |window, cx| {
+            _ = window.dispatch_event(gpui_kit::InputEvent::to_platform_input(wheel), cx)
+        });
+        trek.render(cx);
+        let row = |trek: &Trek, cx: &mut TestAppContext, starts: &str| {
+            let n = ai_rows(trek, cx)
+                .iter()
+                .rposition(|r| r.starts_with(starts))
+                .expect(starts);
+            let kind = if starts == "user" {
+                "ai-user"
+            } else {
+                "ai-answer"
+            };
+            trek.bounds(cx, (kind, n))
+        };
+        assert!(row(&trek, cx, "assistant").is_none(), "scrolled up");
+        ai_send(&trek, cx, "and then?", "enter");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.render(cx);
+        let sent = row(&trek, cx, "user").expect("the message sent");
+        assert!(sent.bottom() <= panel.bottom());
+    });
+}
+
+#[test]
+fn sending_from_the_chat_during_a_turn_keeps_the_place() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.editor_chat(cx);
+        trek.update(cx, |ws, cx| ws.set_mode(Mode::Editor, cx));
+        trek.update(cx, |ws, cx| ws.ide_open_thread(&id, cx));
+        let text =
+            "Startup parses the flags, loads the settings, then opens the window. ".repeat(20);
+        for n in 0..6 {
+            let events = vec![
+                AgentEvent::TextDone(format!("Answer {n}. {text}")),
+                AgentEvent::TurnComplete { error: None },
+            ];
+            trek.update(cx, |ws, cx| ws.apply_events(&id, events, cx));
+        }
+        // A turn under way: it waits.
+        ai_send(&trek, cx, "mock:wait 600s", "enter");
+        let tid = id.clone();
+        trek.wait(cx, "the turn to run", move |ws| ws.turn_running(&tid))
+            .await;
+        trek.render(cx);
+        let panel = trek.bounds(cx, "ai-transcript").expect("the chat");
+        let wheel = gpui_kit::ScrollWheelEvent {
+            position: panel.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(9000.),
+            )),
+            ..Default::default()
+        };
+        trek.window(cx, |window, cx| {
+            _ = window.dispatch_event(gpui_kit::InputEvent::to_platform_input(wheel), cx)
+        });
+        trek.render(cx);
+        let last = |trek: &Trek, cx: &mut TestAppContext| {
+            let n = ai_rows(trek, cx)
+                .iter()
+                .rposition(|r| r.starts_with("assistant"))
+                .expect("an answer");
+            trek.bounds(cx, ("ai-answer", n))
+        };
+        assert!(last(&trek, cx).is_none(), "scrolled up");
+        ai_send(&trek, cx, "and then?", "enter");
+        trek.render(cx);
+        assert!(last(&trek, cx).is_none(), "still where it was");
+    });
+}
+
 /// The user's messages in `id`, as sent.
 fn sent(trek: &Trek, cx: &TestAppContext, id: &str) -> Vec<String> {
     trek.items(cx, id)
@@ -1138,6 +1239,32 @@ fn keep_and_undo_review_an_agents_changes_file_by_file() {
             "# Notes\n\n- Note 1\n",
             "a clean buffer reloads"
         );
+    });
+}
+
+#[test]
+fn a_review_fills_in_once_a_late_checkpoint_is_in() {
+    run(async |cx| {
+        let trek = open(cx);
+        make_repo(&trek);
+        editor_on_draft(&trek, cx);
+        let id = ai_send(&trek, cx, "explain the startup", "enter");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.wait(cx, "nothing to review", |ws| {
+            ws.live[&id].git_jobs_idle() && ws.review(&id).is_none()
+        })
+        .await;
+        // The checkpoint the next turn starts from is heard of only after it ends.
+        let hold = trek.update(cx, |ws, _| ws.live.get_mut(&id).unwrap().hold_git());
+        ai_send(&trek, cx, "mock:write one.md", "enter");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        assert!(trek.read(cx, |ws, _| ws.review(&id).is_some()));
+        assert!(pending(&trek, cx, &id).is_empty());
+        drop(hold);
+        trek.wait(cx, "one.md pending", |ws| ws.pending_files(&id).len() == 1)
+            .await;
+        trek.render(cx);
+        assert!(trek.visible(cx, "ai-pending"), "the pending bar");
     });
 }
 

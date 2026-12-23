@@ -214,41 +214,41 @@ Trek drives each vendor's own CLI, so your subscriptions work as they do in the 
   <tr>
     <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/claude-code.png"><img src="crates/trek-assets/assets/logos/light/claude-code.png" width="36" height="36" alt=""></picture><br><sub>Claude Code</sub></td>
     <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/codex.png"><img src="crates/trek-assets/assets/logos/light/codex.png" width="36" height="36" alt=""></picture><br><sub>Codex</sub></td>
-    <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/opencode.png"><img src="crates/trek-assets/assets/logos/light/opencode.png" width="36" height="36" alt=""></picture><br><sub>OpenCode</sub></td>
-    <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/cursor.png"><img src="crates/trek-assets/assets/logos/light/cursor.png" width="36" height="36" alt=""></picture><br><sub>Cursor</sub></td>
-    <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/github-copilot.png"><img src="crates/trek-assets/assets/logos/light/github-copilot.png" width="36" height="36" alt=""></picture><br><sub>GitHub Copilot</sub></td>
+    <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/opencode.svg"><img src="crates/trek-assets/assets/logos/light/opencode.svg" width="36" height="36" alt=""></picture><br><sub>OpenCode</sub></td>
+    <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/cursor.svg"><img src="crates/trek-assets/assets/logos/light/cursor.svg" width="36" height="36" alt=""></picture><br><sub>Cursor</sub></td>
+    <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/github-copilot.svg"><img src="crates/trek-assets/assets/logos/light/github-copilot.svg" width="36" height="36" alt=""></picture><br><sub>GitHub Copilot</sub></td>
     <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/droid.png"><img src="crates/trek-assets/assets/logos/light/droid.png" width="36" height="36" alt=""></picture><br><sub>Droid</sub></td>
-    <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/kimi.png"><img src="crates/trek-assets/assets/logos/light/kimi.png" width="36" height="36" alt=""></picture><br><sub>Kimi</sub></td>
+    <td align="center" width="14%"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/kimi.svg"><img src="crates/trek-assets/assets/logos/light/kimi.svg" width="36" height="36" alt=""></picture><br><sub>Kimi</sub></td>
   </tr>
   <tr>
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/qwen-code.png"><img src="crates/trek-assets/assets/logos/light/qwen-code.png" width="36" height="36" alt=""></picture><br><sub>Qwen Code</sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/grok.png"><img src="crates/trek-assets/assets/logos/light/grok.png" width="36" height="36" alt=""></picture><br><sub>Grok</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/grok.svg"><img src="crates/trek-assets/assets/logos/light/grok.svg" width="36" height="36" alt=""></picture><br><sub>Grok</sub></td>
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/devin.png"><img src="crates/trek-assets/assets/logos/light/devin.png" width="36" height="36" alt=""></picture><br><sub>Devin</sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/goose.png"><img src="crates/trek-assets/assets/logos/light/goose.png" width="36" height="36" alt=""></picture><br><sub>Goose</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/goose.svg"><img src="crates/trek-assets/assets/logos/light/goose.svg" width="36" height="36" alt=""></picture><br><sub>Goose</sub></td>
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/amp.png"><img src="crates/trek-assets/assets/logos/light/amp.png" width="36" height="36" alt=""></picture><br><sub>Amp</sub></td>
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/pi.png"><img src="crates/trek-assets/assets/logos/light/pi.png" width="36" height="36" alt=""></picture><br><sub>Pi</sub></td>
     <td align="center"><sub>+ any agent that speaks <a href="https://agentclientprotocol.com">ACP</a></sub></td>
   </tr>
   <tr><th colspan="7" align="left">API keys and local models</th></tr>
   <tr>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/anthropic.png"><img src="crates/trek-assets/assets/logos/light/anthropic.png" width="36" height="36" alt=""></picture><br><sub>Anthropic</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/anthropic.svg"><img src="crates/trek-assets/assets/logos/light/anthropic.svg" width="36" height="36" alt=""></picture><br><sub>Anthropic</sub></td>
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/openai.png"><img src="crates/trek-assets/assets/logos/light/openai.png" width="36" height="36" alt=""></picture><br><sub>OpenAI</sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/gemini.png"><img src="crates/trek-assets/assets/logos/light/gemini.png" width="36" height="36" alt=""></picture><br><sub>Gemini</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/gemini.svg"><img src="crates/trek-assets/assets/logos/light/gemini.svg" width="36" height="36" alt=""></picture><br><sub>Gemini</sub></td>
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/openrouter.png"><img src="crates/trek-assets/assets/logos/light/openrouter.png" width="36" height="36" alt=""></picture><br><sub>OpenRouter</sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/deepseek.png"><img src="crates/trek-assets/assets/logos/light/deepseek.png" width="36" height="36" alt=""></picture><br><sub>DeepSeek</sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/xai.png"><img src="crates/trek-assets/assets/logos/light/xai.png" width="36" height="36" alt=""></picture><br><sub>xAI</sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/mistral.png"><img src="crates/trek-assets/assets/logos/light/mistral.png" width="36" height="36" alt=""></picture><br><sub>Mistral</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/deepseek.svg"><img src="crates/trek-assets/assets/logos/light/deepseek.svg" width="36" height="36" alt=""></picture><br><sub>DeepSeek</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/xai.svg"><img src="crates/trek-assets/assets/logos/light/xai.svg" width="36" height="36" alt=""></picture><br><sub>xAI</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/mistral.svg"><img src="crates/trek-assets/assets/logos/light/mistral.svg" width="36" height="36" alt=""></picture><br><sub>Mistral</sub></td>
   </tr>
   <tr>
     <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/groq.png"><img src="crates/trek-assets/assets/logos/light/groq.png" width="36" height="36" alt=""></picture><br><sub>Groq</sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/ollama.png"><img src="crates/trek-assets/assets/logos/light/ollama.png" width="36" height="36" alt=""></picture><br><sub>Ollama</sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/lmstudio.png"><img src="crates/trek-assets/assets/logos/light/lmstudio.png" width="36" height="36" alt=""></picture><br><sub>LM Studio</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/ollama.svg"><img src="crates/trek-assets/assets/logos/light/ollama.svg" width="36" height="36" alt=""></picture><br><sub>Ollama</sub></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="crates/trek-assets/assets/logos/dark/lmstudio.svg"><img src="crates/trek-assets/assets/logos/light/lmstudio.svg" width="36" height="36" alt=""></picture><br><sub>LM Studio</sub></td>
     <td align="center"><sub>llama.cpp<br>MLX</sub></td>
-    <td align="center" colspan="3"></td>
+    <td align="center" colspan="3"><sub>Any OpenAI-compatible endpoint</sub></td>
   </tr>
 </table>
 
-<sub>API and local models get Trek's own tools (read, edit, write, run) behind the same approval gates.</sub>
+<sub>API and local models get Trek's own tools (read, edit, write, run) behind the same approval gates. A gateway, LiteLLM, vLLM or a model server on another computer is one more provider: add its address in Settings › Models ([docs/CUSTOM_ENDPOINTS.md](docs/CUSTOM_ENDPOINTS.md)).</sub>
 
 ## Built with
 
@@ -342,7 +342,7 @@ macOS needs full Xcode (GPUI compiles Metal shaders); Windows needs Visual Studi
 git clone https://github.com/dokyit/Trek && cd Trek
 cargo run -p trek-app        # debug build
 cargo test --workspace       # what CI runs
-git config core.hooksPath script/hooks   # pre-push: rustfmt, the word table, the prompt budgets
+git config core.hooksPath script/hooks   # pre-push: rustfmt and the site's stamps (TREK_PRE_PUSH_FULL=1 adds what compiles)
 ```
 
 On Xcode 26+, a missing Metal compiler is one command away: `xcodebuild -downloadComponent MetalToolchain`. App bundles, the mock agent and environment variables: [CONTRIBUTING.md](CONTRIBUTING.md).

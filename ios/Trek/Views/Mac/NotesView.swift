@@ -63,7 +63,7 @@ struct NotesView: View {
                             Text("It opens here, to read or write.")
                         } actions: {
                             Button("New note", systemImage: "square.and.pencil", action: newNote)
-                                .buttonStyle(.glass)
+                                .buttonStyle(.content)
                                 .disabled(link?.connection != .connected)
                         }
                         .background(Trek.background)
@@ -119,7 +119,7 @@ struct NotesView: View {
                                 Text("\(link.name) isn't answering. Your notes are on it.")
                             } actions: {
                                 Button("Try again") { model.retryNow(link); model.loadNotes(on: link) }
-                                    .buttonStyle(.glass)
+                                    .buttonStyle(.content)
                             }
                         } else {
                             ProgressView()
@@ -131,7 +131,7 @@ struct NotesView: View {
                             Text("Jot something down here or in Notes on your Mac.")
                         } actions: {
                             Button("New note", systemImage: "square.and.pencil", action: newNote)
-                                .buttonStyle(.glass)
+                                .buttonStyle(.content)
                         }
                     } else {
                         ContentUnavailableView.search(text: query)
@@ -639,12 +639,12 @@ private struct ConflictSheet: View {
                 Button(action: keepMine) {
                     Text("Keep mine").fontWeight(.semibold).foregroundStyle(Trek.background).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.contentProminent)
                 .tint(Trek.foreground)
                 Button(action: takeTheirs) {
                     Text("Use the Mac's version").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.content)
             }
             .controlSize(.large)
             Text("Keep mine saves this \(ThisDevice.noun)'s version over the Mac's.")

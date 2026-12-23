@@ -1,6 +1,9 @@
-//! The composer's predicted next message: grey text after the caret that guesses what the user
-//! is about to write. With nothing typed it's a whole next message, from the conversation; while
-//! typing it's the rest of the sentence.
+//! The composer's prediction: grey text after the caret with the end of the word being typed,
+//! shown only where it's likely right. The conversation's own words come first
+//! ([`from_conversation`]): the end of the one word of it that starts as typed. Else a small
+//! model finishes the word. Nothing is offered for an empty prompt or after a space: replayed
+//! over real messages, a small model's guess at a next message or at the words after one was
+//! hardly ever right in full.
 //!
 //! What a model is asked is in [`ask`], and what's kept of its answer in [`suggestion`]; both are
 //! the same whichever model answers. The models: Apple's on-device one through a Swift helper
@@ -9,9 +12,11 @@
 
 pub mod apple;
 pub mod local;
+mod nearby;
 mod prompt;
 mod tidy;
 
+pub use nearby::from_conversation;
 pub use prompt::{Asked, Request, Turn, ask, redact};
 pub use tidy::suggestion;
 
@@ -55,10 +60,14 @@ pub trait Predict: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cancelled;
 
-/// The text to draw after the caret for `request`, from `model`. `Ok(None)`: nothing worth
-/// showing (nothing to go on, the model failed, or its answer didn't fit what's typed).
-/// `Err(Cancelled)`: the model never answered this request, which says nothing about it.
+/// The text to draw after the caret for `request`: from the conversation's own words, else from
+/// `model`. `Ok(None)`: nothing worth showing (nothing to go on, the model failed, or its answer
+/// didn't fit what's typed). `Err(Cancelled)`: the model never answered this request, which says
+/// nothing about it.
 pub async fn suggest(model: &dyn Predict, request: &Request) -> Result<Option<String>, Cancelled> {
+    if let Some(said) = from_conversation(request) {
+        return Ok(Some(said));
+    }
     let Some(asked) = ask(request) else {
         return Ok(None);
     };
@@ -125,19 +134,47 @@ mod tests {
             assert!(
                 asked
                     .prompt
-                    .contains("Unfinished message: can you also add")
+                    .contains("Unfinished message: can you also add a fallb")
             );
-            Some("\"can you also add a test for the empty case?\"\n\nSure!".into())
+            Some("\"can you also add a fallback for the empty case?\"\n\nSure!".into())
         });
         let request = Request {
             turns: vec![],
-            typed: "can you also add".into(),
+            typed: "can you also add a fallb".into(),
+        };
+        assert_eq!(suggest(&model, &request).await, Ok(Some("ack".into())));
+        assert_eq!(model.asked().len(), 1);
+    }
+
+    /// A word the conversation settles is finished without asking a model. After a space nothing
+    /// is offered, even where the conversation has those words and goes on after them.
+    #[tokio::test]
+    async fn the_conversation_comes_first_and_nothing_is_offered_after_a_space() {
+        let model = Scripted::new(|_| Some("unused".into()));
+        let request = |typed: &str| Request {
+            turns: vec![
+                Turn {
+                    user: true,
+                    text: "why is the badge missing".into(),
+                },
+                Turn {
+                    user: false,
+                    text: "The draft indicator is draw_dot in the composer.".into(),
+                },
+            ],
+            typed: typed.into(),
         };
         assert_eq!(
-            suggest(&model, &request).await,
-            Ok(Some(" a test for the empty case?".into()))
+            suggest(&model, &request("so the draft indi")).await,
+            Ok(Some("cator".into()))
         );
-        assert_eq!(model.asked().len(), 1);
+        assert_eq!(
+            suggest(&model, &request("so the draft indicator is ")).await,
+            Ok(None)
+        );
+        assert_eq!(suggest(&model, &request("and what about ")).await, Ok(None));
+        assert_eq!(suggest(&model, &request("")).await, Ok(None));
+        assert!(model.asked().is_empty());
     }
 
     #[tokio::test]
@@ -153,7 +190,7 @@ mod tests {
         let model = Scripted::new(|_| None);
         let request = Request {
             turns: vec![],
-            typed: "write a function that".into(),
+            typed: "write a function tha".into(),
         };
         assert_eq!(suggest(&model, &request).await, Ok(None));
     }
@@ -165,7 +202,7 @@ mod tests {
         let model = Scripted::answering(|_| Err(Failure::Cancelled));
         let request = Request {
             turns: vec![],
-            typed: "write a function that".into(),
+            typed: "write a function tha".into(),
         };
         assert_eq!(suggest(&model, &request).await, Err(Cancelled));
         let refused = Scripted::answering(|_| Err(Failure::Refused));

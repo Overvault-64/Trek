@@ -1,12 +1,13 @@
 /* trekdesktop.com: everything the page does with script. All of it is extra: without this file the
-   page reads the same, the download keys still switch (they are radio buttons), and every link
-   still goes to the latest release.
+   page reads the same, every system's downloads and commands are listed, and every link still
+   goes to the latest release.
 
    1. The download card: picks the visitor's system, keeps every card on the page on the same key,
       slides the thumb, copies commands, points each file at the latest release once GitHub's API
       answers (version and sizes come from there, never from the page), and on a phone offers to
       send the page to a computer.
-   2. Explore native desktop captures and their controls.
+   2. The first screen's window plays one thread from at work to done; further down, the native
+      desktop captures and their controls can be explored.
    3. Optional transitions respect reduced motion. */
 (() => {
   "use strict";
@@ -53,12 +54,12 @@
     const forced = (new URLSearchParams(location.search).get("os") || "").toLowerCase();
     if (forced.startsWith("win")) return { key: "win", build: "win-setup" };
     if (forced === "linux") return { key: "linux", build: "linux-appimage" };
-    if (forced.startsWith("mac")) return { key: "mac", build: "mac-arm" };
     if (forced === "cli") return { key: "cli", build: null };
     const ua = navigator.userAgent || "";
     const data = navigator.userAgentData;
     const platform = (data && data.platform) || navigator.platform || "";
     const touchMac = /Mac/i.test(platform) && navigator.maxTouchPoints > 1;
+    if (forced.startsWith("mac") && (touchMac || !/Mac/i.test(platform))) return { key: "mac", build: "mac-arm" };
     if ((data && data.mobile) || /iPhone|iPad|iPod|Android/i.test(ua) || touchMac) return { key: "mac", build: null, mobile: true };
     if (/Win/i.test(platform) || /Windows/i.test(ua)) return { key: "win", build: "win-setup" };
     if (/Mac/i.test(platform) || /Macintosh/i.test(ua)) {
@@ -110,7 +111,7 @@
     }
   }
 
-  function paint(rel) {
+  function paint(rel, settled) {
     const assets = (rel && rel.assets) || {};
     const href = (k) => (assets[k] && assets[k].url) || FALLBACK[k] || LATEST;
     for (const a of all("[data-build]")) {
@@ -118,27 +119,28 @@
       a.href = href(k);
       if (a.hasAttribute("data-primary")) {
         const s = a.closest(".get-pane").querySelector("[data-size]");
-        if (s) s.textContent = assets[k] && assets[k].size ? `· ${mb(assets[k].size)}` : "";
+        if (s) {
+          s.textContent = assets[k] && assets[k].size ? `· ${mb(assets[k].size)}` : "";
+          // The release was asked for and gave no size: its room is given back.
+          s.toggleAttribute("data-none", Boolean(settled) && !s.textContent);
+        }
       }
       if (a.hasAttribute("data-optional")) a.hidden = !assets[k];
     }
   }
 
-  // Keep all commands readable without script. With script the opening shows
-  // one at a time, in the space occupied by the native installer.
+  // The opening shows one command at a time. The menu is in the page from the start, so nothing
+  // moves when this runs.
   const commands = document.querySelector("#get .get-cmds");
   if (commands) {
-    const methods = ["Homebrew", "npm", "Shell", "PowerShell"];
     const rows = all("li", commands);
-    const menu = document.createElement("select");
-    menu.setAttribute("aria-label", "Install method");
-    methods.forEach((name, index) => menu.add(new Option(name, String(index))));
+    const menu = commands.previousElementSibling;
     const display = () => rows.forEach((row, i) => { row.hidden = i !== menu.selectedIndex; });
     menu.onchange = display;
     const platform = navigator.userAgentData?.platform || navigator.platform || "";
     menu.selectedIndex = /Win/i.test(platform) ? 3 : /Linux|X11/i.test(platform) ? 2 : 0;
-    commands.before(menu);
     display();
+    commands.classList.add("is-set");
   }
 
   const sets = all("[data-get]");
@@ -160,10 +162,17 @@
   }
 
   // Saying yes: a download, a copied command or a sent link clears the one thing that waited.
-  function yes() {
-    for (const el of all("[data-wait]")) el.textContent = "Ready to install";
+  function yes(word = "Ready to install") {
+    for (const el of all("[data-wait]")) el.textContent = word;
     for (const el of all(".ask-card")) el.classList.add("is-done");
     for (const el of all("[data-inbox-n]")) el.textContent = "0";
+  }
+
+  // Where the browser refuses the clipboard, the command is left selected.
+  async function copy(b) {
+    try { await navigator.clipboard.writeText(b.dataset.copy); return true; } catch (_) { /* refused */ }
+    getSelection().selectAllChildren(b.parentElement.querySelector("code"));
+    try { return document.execCommand("copy"); } catch (_) { return false; }
   }
 
   for (const set of sets) {
@@ -175,15 +184,14 @@
       if (e.target.closest("a[data-build]")) { yes(); return; }
       const b = e.target.closest(".copy");
       if (!b) return;
-      try {
-        await navigator.clipboard.writeText(b.dataset.copy);
-        b.classList.add("is-done");
-        if (said) said.textContent = "Copied";
-        yes();
-        setTimeout(() => { b.classList.remove("is-done"); if (said) said.textContent = ""; }, 1600);
-      } catch (_) {
-        if (said) said.textContent = "Couldn’t copy. Select the text instead.";
-      }
+      const done = await copy(b);
+      // Said beside the button, and to a screen reader.
+      b.dataset.said = done ? "Copied" : "Not copied";
+      if (said) said.textContent = done ? "Copied" : "Couldn’t copy. The command is selected.";
+      b.classList.toggle("is-done", done);
+      if (done) yes();
+      clearTimeout(b.timer);
+      b.timer = setTimeout(() => { b.classList.remove("is-done"); delete b.dataset.said; if (said) said.textContent = ""; }, 2000);
     });
     thumb(set);
   }
@@ -198,9 +206,17 @@
       b.addEventListener("click", async () => {
         const url = location.origin + location.pathname;
         try {
-          if (navigator.share) { await navigator.share({ title: document.title, url }); yes(); }
-          else { await navigator.clipboard.writeText(url); b.querySelector("span").textContent = "Link copied"; if (said) said.textContent = "Link copied"; yes(); }
+          if (navigator.share) { await navigator.share({ title: document.title, url }); yes("Sent"); }
+          else { await navigator.clipboard.writeText(url); b.querySelector("span").textContent = "Link copied"; if (said) said.textContent = "Link copied"; yes("Link copied"); }
         } catch (_) { /* closed without sharing */ }
+      });
+      // Everything else in the card is one tap away.
+      const more = set.querySelector("[data-more]");
+      if (!more) continue;
+      more.hidden = false;
+      more.addEventListener("click", () => {
+        more.setAttribute("aria-expanded", String(set.classList.toggle("is-open")));
+        thumb(set);
       });
     }
   }
@@ -213,7 +229,7 @@
     for (const set of sets) set.classList.add("is-set");
     if (who.mobile) phone();
     paint(null);
-    latest().then((rel) => { if (rel) paint(rel); });
+    latest().then((rel) => paint(rel, true));
   });
 
   // Call attention to the control once, as it becomes visible. Never
@@ -257,7 +273,7 @@
       const rect = opening.getBoundingClientRect();
       const range = document.createRange();
       lines = [];
-      for (const el of all(".intro h1, .intro > p, .get-meta, .get-os, .mobile-download, .views", opening)) {
+      for (const el of all(".intro h1, .intro > p, .get-meta, .get-os, .mobile-download, .first-rail", opening)) {
         range.selectNodeContents(el);
         for (const box of range.getClientRects()) {
           lines.push({ left: box.left - rect.left, right: box.right - rect.left,
@@ -377,6 +393,76 @@
     });
   }
 
+  /* ---- 2. the first screen's window ---- */
+  // Four captures of one thread: at work, waiting in the Inbox, open with its question, done. The
+  // page is written on the second, the one that waits. With motion it starts on the first and the
+  // thread arrives once; after that only the visitor moves it on.
+  for (const first of all(".first")) {
+    const screen = first.querySelector(".screen");
+    const shots = all("picture[data-step]", screen);
+    const spots = all("[data-at]", screen);
+    const dots = all("[data-go]", first);
+    const says = all("[data-say]", first);
+    const act = first.querySelector(".first-do");
+    const status = first.querySelector("[role=status]");
+    const narrow = matchMedia("(max-width: 640px)");
+    const last = shots.length - 1;
+    let step = 1, arrive;
+    function place() {
+      const [w, h] = narrow.matches ? [359, 487] : [1360, 850];
+      for (const spot of spots) {
+        const [x, y, bw, bh] = (narrow.matches ? spot.dataset.boxPhone : spot.dataset.box).split(",").map(Number);
+        Object.assign(spot.style, { left: `${100 * x / w}%`, top: `${100 * y / h}%`, width: `${100 * bw / w}%`, height: `${100 * bh / h}%` });
+      }
+    }
+    function go(n, said = false) {
+      clearTimeout(arrive);
+      step = n;
+      first.dataset.step = String(n);
+      for (const shot of shots) shot.setAttribute("aria-hidden", String(Number(shot.dataset.step) !== n));
+      for (const spot of spots) spot.hidden = Number(spot.dataset.at) !== n;
+      dots.forEach((dot, i) => {
+        dot.parentElement.classList.toggle("is-past", i < n);
+        if (i === n) dot.setAttribute("aria-current", "step"); else dot.removeAttribute("aria-current");
+      });
+      for (const say of says) say.hidden = Number(say.dataset.say) !== n;
+      act.textContent = says[n].dataset.do;
+      if (said) status.textContent = says[n].textContent;
+      // On a phone the thread's question can open under the edge of the screen.
+      const spot = said && spots.find((s) => !s.hidden);
+      if (spot) requestAnimationFrame(() => {
+        const box = spot.getBoundingClientRect();
+        if (box.bottom > innerHeight - 12 || box.top < 12) spot.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+      });
+    }
+    const next = () => go(step === last ? 0 : step + 1, true);
+    act.addEventListener("click", () => {
+      const again = step === last;
+      next();
+      // Replay starts at work and the thread arrives again; with reduced motion the key moves it on.
+      if (again && !calm) arrive = setTimeout(() => go(1, true), 1600);
+    });
+    for (const spot of spots) spot.addEventListener("click", next);
+    for (const dot of dots) dot.addEventListener("click", () => go(Number(dot.dataset.go), true));
+    narrow.addEventListener("change", place);
+    place();
+    if (calm) go(1);
+    else {
+      go(0);
+      // The thread arrives once the window has been in view for a moment.
+      // (enough of it that the Inbox shows: it sits lower in the phone's picture).
+      const start = () => { arrive = setTimeout(() => { if (step === 0) go(1); }, 2400); };
+      if ("IntersectionObserver" in window) {
+        new IntersectionObserver((es, io) => {
+          if (!es.some((e) => e.intersectionRatio >= (narrow.matches ? 0.55 : 0.36))) return;
+          io.disconnect();
+          start();
+        }, { threshold: [0.36, 0.55] }).observe(screen);
+      } else start();
+    }
+    first.classList.add("is-live");
+  }
+
   for (const summary of all(".workspace summary")) {
     summary.onclick = e => {
       if (summary.parentElement.open) e.preventDefault();
@@ -392,7 +478,6 @@
   }
   for (const app of all(".explorer")) {
     const screen = app.querySelector(".screen");
-    const viewport = app.querySelector(".viewport");
     const views = all("[data-view]", app);
     const theme = app.querySelector(".theme");
     const narrow = matchMedia("(max-width:640px)");
@@ -411,18 +496,15 @@
     const rows = all("picture[data-shot]", screen).filter(p => p.dataset.shot !== "applied");
     const tabs = {tour:[277,189], changes:[469,176], split:[648,206]};
     const billing = {migrate:[277,181], working:[461,187]};
-    const offsets = {split:0, tour:365, changes:365, working:365, migrate:895, applied:365};
-    function frame(name) {
-      viewport.scrollLeft = !narrow.matches && viewport.clientWidth < 800 ? offsets[name] : 0;
-      viewport.scrollTop = 0;
-    }
     function spot(name, x, y, width, height, label) {
       const button = document.createElement("button");
       button.type = "button";
       button.setAttribute("aria-label", label);
-      const unit = (n, size) => narrow.matches ? 100 * n / size + "%" : n + "px";
+      // A share of the capture, which is drawn as wide as the page has room for.
+      const [w, h] = narrow.matches ? [359, 487] : [1360, 850];
+      const unit = (n, size) => 100 * n / size + "%";
       Object.assign(button.style, {
-        left: unit(x, 359), top: unit(y, 487), width: unit(width, 359), height: unit(height, 487)
+        left: unit(x, w), top: unit(y, h), width: unit(width, w), height: unit(height, h)
       });
       button.onclick = () => select(name, button.matches(":focus-visible"));
       screen.append(button);
@@ -443,7 +525,6 @@
       } else {
         desktopControls(name, waiting);
       }
-      frame(name);
       if (keyboard) views.find(b => b.dataset.view === (name === "applied" ? "migrate" : name))?.focus({preventScroll:true});
     }
     function desktopControls(name, waiting) {
@@ -477,7 +558,6 @@
       };
     }
     select("split");
-    new ResizeObserver(() => frame(app.dataset.current)).observe(viewport);
   }
 
   for (const stage of all(".stage")) {
@@ -506,6 +586,22 @@
   }
 
   /* ---- 3. the page ---- */
+  // Code or a table that scrolls sideways can be reached and scrolled from the keyboard, for as
+  // long as there is something to scroll.
+  if ("ResizeObserver" in window) {
+    const sizes = new ResizeObserver((entries) => {
+      for (const { target: el } of entries) {
+        const scrolls = el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible";
+        if (scrolls === el.hasAttribute("tabindex")) continue;
+        if (scrolls) {
+          el.tabIndex = 0;
+          el.setAttribute("role", "group");
+          el.setAttribute("aria-label", el.matches("pre") ? "Code, scrolls sideways" : "Table, scrolls sideways");
+        } else for (const name of ["tabindex", "role", "aria-label"]) el.removeAttribute(name);
+      }
+    });
+    for (const el of all(".prose pre, .table, .table-scroll, .mx-hub")) sizes.observe(el);
+  }
   // A change of system theme repaints at once: nothing fades through a mix of both. Turning
   // transitions off also cuts short any that the change has already started.
   let retheme = 0;

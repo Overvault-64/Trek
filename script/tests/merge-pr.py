@@ -183,6 +183,7 @@ class FakeGh:
         self.live = [{'id': 200 + i, 'status': 'completed', 'conclusion': 'success', 'created_at': f'2026-11-28T0{i}:00:00Z'}
                      for i in range(len(live))]
         self.live_jobs = {200 + i: jobs for i, jobs in enumerate(live)}
+        self.ci_jobs = {}
         self.merged = None
         # What GitHub answers each time it's asked; the last answer repeats.
         self.mergeable = [('MERGEABLE', 'CLEAN')]
@@ -208,7 +209,7 @@ class FakeGh:
         return self.ci if workflow == 'ci.yml' else self.live
 
     def jobs(self, run_id):
-        return self.live_jobs[run_id]
+        return self.live_jobs[run_id] if run_id in self.live_jobs else self.ci_jobs.get(run_id, [])
 
 
 class MergePr(unittest.TestCase):
@@ -272,6 +273,20 @@ class MergePr(unittest.TestCase):
         jobs = [dict(j, conclusion='failure') for j in LIVE_OK]
         self.assertTrue(self.verdict(FakeGh(['crates/trek-app/src/lib.rs'], live=[jobs, LIVE_OK])))
 
+    def test_a_cancelled_ci_or_live_run_is_refused(self):
+        app = ['crates/trek-app/src/lib.rs']
+        # The run ends "failure" when its summary job still ran, "cancelled" when nothing did.
+        for ended in ('cancelled', 'failure'):
+            ok, why = merge.verdict(7, FakeGh(app, ci=(('completed', ended),), live=[LIVE_OK]), ROOT, delay=0)
+            self.assertFalse(ok, ended)
+            self.assertTrue(any(f'ended {ended}' in line for line in why), why)
+        # Live, all three platforms cancelled or only one: its status ("Cancelled") isn't asked.
+        for stopped in (merge.LIVE_JOBS, merge.LIVE_JOBS[:1]):
+            jobs = [dict(j, conclusion='cancelled') if j['name'] in stopped else j for j in LIVE_OK]
+            ok, why = merge.verdict(7, FakeGh(app, live=[jobs + [{'name': 'Live result', 'conclusion': 'failure'}]]), ROOT, delay=0)
+            self.assertFalse(ok, stopped)
+            self.assertTrue(any('no Live run passed' in line for line in why), why)
+
     def test_a_docs_change_needs_no_live_run(self):
         self.assertTrue(self.verdict(FakeGh(['docs/CI.md'])))
         self.assertTrue(self.verdict(FakeGh(['docs/CI.md'], ci=())))
@@ -306,6 +321,35 @@ class MergePr(unittest.TestCase):
             self.assertFalse(self.verdict(gh), order)
         # No CI run at all on an app change.
         self.assertFalse(self.verdict(FakeGh(['crates/trek-app/src/lib.rs'], ci=(), live=[LIVE_OK])))
+
+    def test_a_linux_only_run_is_never_proof_for_a_merge(self):
+        # The label on the pull request: refused whatever the run says.
+        gh = self.passed()
+        gh.pr_data['labels'] = [{'name': 'live'}, {'name': 'ci:linux'}]
+        ok, why = merge.verdict(7, gh, ROOT, delay=0)
+        self.assertFalse(ok)
+        self.assertTrue(any('Linux only' in line and 'never proof' in line for line in why), why)
+        # A draft with the label hears both reasons (so a dry run on a draft names the label).
+        gh = self.passed()
+        gh.pr_data['labels'] = [{'name': 'ci:linux'}]
+        gh.pr_data['draft'] = True
+        ok, why = merge.verdict(7, gh, ROOT, delay=0)
+        self.assertFalse(ok)
+        self.assertTrue(any('draft' in line for line in why) and any('ci:linux' in line for line in why), why)
+        # Another label alone changes nothing.
+        gh = self.passed()
+        gh.pr_data['labels'] = [{'name': 'live'}]
+        self.assertTrue(self.verdict(gh))
+        # The label taken off but the newest run on the head still the Linux-only one.
+        gh = self.passed()
+        gh.ci_jobs[100] = [{'name': 'Plan', 'conclusion': 'success'}, {'name': 'CI result (Linux only)', 'conclusion': 'success'}]
+        ok, why = merge.verdict(7, gh, ROOT, delay=0)
+        self.assertFalse(ok)
+        self.assertTrue(any('Linux-only run' in line for line in why), why)
+        # A full run's summing-up job is named "CI result".
+        gh = self.passed()
+        gh.ci_jobs[100] = [{'name': 'Plan', 'conclusion': 'success'}, {'name': 'CI result', 'conclusion': 'success'}]
+        self.assertTrue(self.verdict(gh))
 
     def test_a_draft_or_closed_pull_request_does_not_merge(self):
         gh = FakeGh(['docs/CI.md'])

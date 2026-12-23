@@ -47,7 +47,7 @@ struct SharingSheet: View {
                     } label: {
                         Text("Allow").fontWeight(.semibold).foregroundStyle(Trek.background).frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.contentProminent)
                     .tint(Trek.foreground)
                     .controlSize(.extraLarge)
                     Button {
@@ -55,7 +55,7 @@ struct SharingSheet: View {
                     } label: {
                         Text("Not now").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.content)
                     .controlSize(.extraLarge)
                 }
                 .padding(.top, 4)

@@ -13,6 +13,12 @@ below: the workspace manifest and lock, the toolchain, vendor/, .github/, a buil
 config), a file outside the crates that no crate names and that isn't known to be read by none
 (UNREAD), or when the pull request carries the label `ci:full`.
 
+A pull request labelled `ci:linux` (and not `ci:full`, which wins) is planned for Linux only: the same
+crates (what its files belong to, and what depends on them), but only the Linux jobs: tests,
+clippy, doc tests, the script tests and the checks that need no build. No macOS, no Windows. Its
+scope is `linux`, which no merge or release takes as proof (script/ci-gate.py, script/merge-pr).
+Without the label nothing changes.
+
 A platform is left out only when every changed file of the crates is provably compiled without
 it: a file is a module whose `mod` line (or an enclosing module's) is gated by a `#[cfg(...)]`
 naming target_os / windows / unix that is false there. Anything the check can't follow (a
@@ -22,7 +28,7 @@ Without --files, the changed files are `git diff --name-only HEAD^1 HEAD`: for a
 merge commit (refs/pull/N/merge) that is exactly what the pull request brings to its base.
 Without --metadata it runs `cargo metadata --no-deps`. Results go to $GITHUB_OUTPUT (and stdout):
 
-  full      true / false            scope    full / partial (the release gate reads it)
+  full      true / false            scope    full / partial / linux (the release gate reads it)
   packages  affected crates, space separated       app      trek-app affected
   selected  `-p` options for the affected crates      others   the same without trek-app ('' when none)
   macos, windows, linux      that platform runs     scripts  the script tests run
@@ -40,6 +46,7 @@ import sys
 APP = 'trek-app'
 PLATFORMS = ('macos', 'windows', 'linux')
 LABEL_FULL = 'ci:full'
+LABEL_LINUX = 'ci:linux'
 
 # Changes that can affect every crate: the full suite.
 FULL_EXACT = {'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rust-toolchain', 'clippy.toml',
@@ -60,6 +67,8 @@ WALKERS = {
     'trek-palette': ('crates/trek-app/src/', 'crates/trek-line-breakdown/src/', 'crates/trek-motion/src/'),
     # The gate count reads every crate's source; the ledger and its pages are its own.
     'trek-parity': ('crates/', 'docs/parity/', 'docs/PARITY.md'),
+    # The catalog checks read every crate's source for the keys it asks for (`t!`).
+    'trek-i18n': ('crates/',),
 }
 # The files that leave their crate to read others with `CARGO_MANIFEST_DIR` and `..`, and what
 # catches them: 'walker' (in WALKERS above) or 'named' (the whole path is in a string, which the
@@ -69,6 +78,7 @@ WALKER_FILES = {
     'crates/trek-parity/src/bin/parity-live.rs': 'walker',
     'crates/trek-parity/tests/parity.rs': 'walker',
     'crates/trek-parity/tests/google_sign_in_files.rs': 'walker',
+    'crates/trek-i18n/tests/catalog.rs': 'walker',
     'crates/trek-words/src/lib.rs': 'named',
     'crates/trek-agents/src/opencode.rs': 'named',
     'crates/trek-app/src/winsys.rs': 'named',
@@ -431,6 +441,10 @@ def plan(files, ws, event, labels=()):
         result['packages'] = ws.closure(touched) | read_by
         if not result['packages']:
             result['platforms'] = set()
+    # A Linux-only run (never proof for a merge or a release): the crates above, on Linux alone.
+    if event == 'pull_request' and LABEL_LINUX in labels and LABEL_FULL not in labels:
+        result['linux_only'] = True
+        result['platforms'] = {'linux'} if result['packages'] else set()
     return result
 
 
@@ -438,9 +452,11 @@ def outputs(result):
     pk = sorted(result['packages'])
     others = [p for p in pk if p != APP]
     plat = result['platforms']
+    linux_only = result.get('linux_only', False)
     out = {
-        'full': str(result['full']).lower(),
-        'scope': 'full' if result['full'] else 'partial',
+        # A Linux-only run is neither: `full` stays false so no job does more than Linux's share.
+        'full': str(result['full'] and not linux_only).lower(),
+        'scope': 'linux' if linux_only else 'full' if result['full'] else 'partial',
         'packages': ' '.join(pk),
         'app': str(APP in pk).lower(),
         'selected': ' '.join(f'-p {p}' for p in pk),
@@ -464,6 +480,21 @@ def changed_files(cwd=None):
     out = subprocess.run(['git', 'diff', '--name-only', '--no-renames', 'HEAD^1', 'HEAD'],
                          check=True, capture_output=True, text=True, cwd=cwd).stdout
     return [l for l in out.splitlines() if l]
+
+
+def current_labels():
+    """The labels the pull request has now, from the API (`gh api`); none when it can't be asked."""
+    repo, path = os.environ.get('GITHUB_REPOSITORY'), os.environ.get('GITHUB_EVENT_PATH')
+    if not (repo and path and os.environ.get('GH_TOKEN')):
+        return []
+    try:
+        with open(path, encoding='utf-8') as f:
+            number = json.load(f)['pull_request']['number']
+        out = subprocess.run(['gh', 'api', f'repos/{repo}/pulls/{number}', '--jq', '[.labels[].name]'],
+                             check=True, capture_output=True, text=True, timeout=60).stdout
+        return [str(x) for x in json.loads(out)]
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+        return []
 
 
 def main(argv):
@@ -494,10 +525,16 @@ def main(argv):
     elif os.environ.get('GITHUB_EVENT_PATH') and a.event == 'pull_request':
         with open(os.environ['GITHUB_EVENT_PATH'], encoding='utf-8') as f:
             labels = [l['name'] for l in json.load(f).get('pull_request', {}).get('labels', [])]
+    # A pull request's labels as they are now (the event carries those of the moment it was made: a
+    # label given just after `gh pr create`, or before a push, is only here).
+    if a.labels is None and a.event == 'pull_request':
+        labels = sorted(set(labels) | set(current_labels()))
     ws = Workspace(meta, root)
     result = plan(files, ws, a.event, labels)
     out = outputs(result)
     report = [f"{len(files)} changed files; scope {out['scope']}"]
+    if out['scope'] == 'linux':
+        report.append(f'  Linux only ({LABEL_LINUX}): not proof for a merge or a release')
     report += [f'  full: {r}' for r in result['reasons'][:10]]
     report.append(f"  crates: {out['packages'] or 'none'}")
     report.append(f"  platforms: {', '.join(p for p in PLATFORMS if out[p] == 'true') or 'none'}")

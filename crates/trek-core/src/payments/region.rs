@@ -1,6 +1,5 @@
 //! Where this computer says it is, for Link's row: agent payments are for US and Canadian
-//! customers, and outside them the row is hidden (the owner's decision 6), unless a Link session
-//! is already kept.
+//! customers, and outside them the row is hidden, unless a Link session is already kept.
 //!
 //! - macOS: the system region (`AppleLocale`, `en_US` → `US`).
 //! - Windows: the user's home location (`HKCU\Control Panel\International\Geo\Name`, the value

@@ -114,17 +114,8 @@ the agent can.
   system browser: `trek_agents::mcp_oauth`.
 - Microsoft 365 (Outlook and the rest) needs none of this: Softeria's server signs in with its
   own registered public client by device code.
-
-## Consent screen and verification (state on 16 December 2026)
-
-- Audience: External, **In production, unverified**. Until verification passes, Google shows
-  "Google hasn't verified this app" (people choose Advanced, then "Go to Trek") and caps the
-  app at **100 users for its lifetime**. One is used (the developer account's own test).
-- Branding: verified and published (name "Trek", homepage, privacy and terms on
-  trekdesktop.com, domain verified in Search Console through Cloudflare).
-- Scopes: the table below, and nothing else. The Data Access page of the project has to list
-  exactly what the app asks for, so a change in `mcp_catalog` is a change there too (a test holds
-  the catalogue's list still).
+- The project's consent screen lists exactly the scopes below, so a change in `mcp_catalog` is a
+  change there too (a test holds the catalogue's list still).
 
 ## The scopes, and why nothing narrower works
 
@@ -157,51 +148,3 @@ Three things to know:
 
 Until 0.4.82 Trek asked for `gmail.readonly`, `gmail.compose`, `calendar.events.readonly` and
 `calendar.events.freebusy` as well, and for Drive's two with each of Docs, Sheets and Slides.
-
-## What Google still requires
-
-1. **A demo video on YouTube** for the one OAuth client: the whole consent screen with every
-   scope readable (and the unverified warning), each scope in full use in Trek, and after each
-   write the change in the user's Google account itself. The Data Access form won't save without
-   its link.
-2. **The privacy policy's Google section live** at trekdesktop.com/privacy/#google-and-microsoft-accounts
-   (the Limited Use statement). It deploys with the site from main.
-3. For the **restricted** scopes (Gmail, `drive.readonly`): a yearly **CASA** security assessment
-   (Tier 2, by an authorised lab) after Google's review, before restricted access is approved.
-   Dropping those scopes (Gmail entirely, Drive to `drive.file`) would avoid CASA; sensitive
-   scopes alone need only the review.
-
-## Justifications for the form
-
-Each is at most 1,000 characters there. Features chosen: Drive "Drive productivity"; Gmail "Email productivity".
-
-**Sensitive (Calendar, Docs, Sheets, Slides).** Trek is a desktop app where a person works with AI
-agents on their own computer. Each Google app is turned on by itself and asks only for its own
-scopes; requests go to Google's own Workspace MCP servers. calendar.events: an agent reads the
-week and creates, moves and deletes events when the user asks. calendar.events.readonly and
-freebusy can't change an event. documents, spreadsheets, presentations: an agent reads and edits
-an existing file the user names. The .readonly scopes can't edit, and drive.file doesn't reach
-files the user already has. Google's reference lists one of these for every tool used. No Google
-data passes through a server of Trek's: tokens stay in the system's credential store, requests go
-from the user's computer to Google, and what is read goes to the AI agent the user chose to run.
-Trek doesn't use Google data to train AI models.
-
-**Drive.** Trek is a desktop app where a person works with AI agents on their own computer. When
-the user turns on Drive, an agent can find and read the files they ask about ("summarise the
-design doc in my Drive") through Google's own Drive MCP server. drive.readonly is needed because
-these are files the user already has, found by what's in them: drive.file reaches only files made
-or opened with Trek, and drive.metadata.readonly reads no contents. New files are saved with
-drive.file; the full drive scope is not requested, and Docs, Sheets and Slides no longer ask for
-Drive. No Google data passes through a server of Trek's: tokens stay in the system's credential
-store, requests go from the user's computer to Google, and what is read goes to the AI agent the
-user chose to run. Trek doesn't use Google data to train AI models.
-
-**Gmail.** Trek is a desktop app where a person works with AI agents on their own computer. When
-the user turns on Gmail, an agent can find and read mail, draft, send, label, archive and bin it
-when asked, through Google's own Gmail MCP server. gmail.modify is now the only Gmail scope.
-gmail.readonly can't draft, send or label; gmail.compose can't search mail or label it; gmail.send
-only sends; gmail.labels can't label a message. The newer split scopes would need gmail.messages
-or gmail.messages.delete, which allow permanent deletion; gmail.modify doesn't. No Google data
-passes through a server of Trek's: tokens stay in the system's credential store, requests go from
-the user's computer to Google, and what is read goes to the AI agent the user chose to run. Trek
-doesn't use Google data to train AI models.

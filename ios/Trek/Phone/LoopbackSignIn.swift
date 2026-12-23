@@ -15,12 +15,16 @@ enum LoopbackSignIn {
     struct PortTaken: Error {}
 
     /// The system's own browser sheet.
-    static func browser(_ web: WebAuthenticationSession) -> Browser {
-        { page, scheme in _ = try await web.authenticate(using: page, callbackURLScheme: scheme) }
+    /// `fresh`: with nobody signed in to anything in it, to sign in to another account than the
+    /// one the browser remembers.
+    static func browser(_ web: WebAuthenticationSession, fresh: Bool = false) -> Browser {
+        { page, scheme in
+            _ = try await web.authenticate(using: page, callbackURLScheme: scheme, preferredBrowserSession: fresh ? .ephemeral : nil)
+        }
     }
 
-    static func run(web: WebAuthenticationSession, path: String, state: String, url: (_ port: UInt16) -> URL) async throws -> URL {
-        try await run(in: browser(web), path: path, state: state, url: url)
+    static func run(web: WebAuthenticationSession, fresh: Bool = false, path: String, state: String, url: (_ port: UInt16) -> URL) async throws -> URL {
+        try await run(in: browser(web, fresh: fresh), path: path, state: state, url: url)
     }
 
     /// Opens the page `url` makes for the listener's port and waits for the callback at `path`

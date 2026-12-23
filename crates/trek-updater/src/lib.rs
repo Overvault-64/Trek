@@ -575,6 +575,35 @@ fn from_steadier_channel(version: &str, channel: Channel) -> Option<String> {
     Some(format!(" It's {kind}: there's no newer {own}."))
 }
 
+/// What an up-to-date build from a less settled channel than `channel` (a nightly on Stable)
+/// says: where its next update comes from, which isn't its own channel.
+fn other_channels_build(build: &semver::Version, channel: Channel) -> String {
+    let rank = |c: Channel| match c {
+        Channel::Stable => 0,
+        Channel::Beta => 1,
+        Channel::Nightly => 2,
+    };
+    let from = changelog::channel_of(build);
+    if rank(from) <= rank(channel) {
+        return String::new();
+    }
+    let (kind, picked, next) = (
+        match from {
+            Channel::Nightly => "a nightly",
+            _ => "a beta",
+        },
+        match channel {
+            Channel::Stable => "Stable",
+            _ => "Beta",
+        },
+        match channel {
+            Channel::Stable => "stable release",
+            _ => "beta or stable release",
+        },
+    );
+    format!(" It's {kind} build: on {picked}, its next update is the next {next}.")
+}
+
 /// What "up to date" covers on `channel`: the channels it gets releases from.
 fn up_to_date_on(channel: Channel) -> &'static str {
     match channel {
@@ -652,9 +681,10 @@ pub fn describe_update(
         },
         UpdateStatus::UpToDate => view(
             format!(
-                "Trek {} is up to date.{}",
+                "Trek {} is up to date.{}{}",
                 trek_core::VERSION,
-                up_to_date_on(channel)
+                up_to_date_on(channel),
+                other_channels_build(&trek_core::update::current_version(), channel)
             ),
             Some(UpdateAction::Check),
         ),
@@ -696,6 +726,36 @@ pub fn describe_update(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_nightly_on_stable_says_its_next_update_is_a_stable_release() {
+        let v = |s: &str| semver::Version::parse(s).unwrap();
+        let nightly = v("0.4.82-nightly.20261220");
+        assert_eq!(
+            super::other_channels_build(&nightly, Channel::Stable),
+            " It's a nightly build: on Stable, its next update is the next stable release."
+        );
+        assert_eq!(
+            super::other_channels_build(&nightly, Channel::Beta),
+            " It's a nightly build: on Beta, its next update is the next beta or stable release."
+        );
+        assert_eq!(
+            super::other_channels_build(&v("0.4.82-beta.5"), Channel::Stable),
+            " It's a beta build: on Stable, its next update is the next stable release."
+        );
+        for (build, channel) in [
+            ("0.4.82-nightly.20261220", Channel::Nightly),
+            ("0.4.82", Channel::Nightly),
+            ("0.4.82", Channel::Stable),
+            ("0.4.82-beta.5", Channel::Beta),
+        ] {
+            assert_eq!(
+                super::other_channels_build(&v(build), channel),
+                "",
+                "{build} on {channel:?}"
+            );
+        }
+    }
+
     use super::*;
     use trek_core::update::Artifact;
     use trek_shortcuts::Report;

@@ -29,6 +29,8 @@ pub const DATA_DIR_NAME: &str = "plugin-data";
 pub const MANIFEST: &str = "plugin.toml";
 /// What the user chose, in the plugins folder.
 pub const STATE_FILE: &str = "state.toml";
+/// Whose files these are, for the user, where one can't be read whole (`unread_file`).
+const YOURS: &str = "your plugins";
 /// Held while a writer reads, changes and writes `state.toml` (`State::update`). A dot file, so
 /// the folder's fingerprint doesn't see it.
 pub const LOCK_FILE: &str = ".state.toml.lock";
@@ -1194,6 +1196,12 @@ impl State {
             .write(true)
             .open(dir.join(LOCK_FILE))?;
         lock.lock()?;
+        let path = dir.join(STATE_FILE);
+        if let Some(bytes) = crate::unread_file::open(&path, YOURS)
+            && toml::from_slice::<State>(&bytes).is_err()
+        {
+            crate::unread_file::keep(&path, &bytes, YOURS);
+        }
         let mut state = State::read(dir);
         let out = f(&mut state);
         state.write(dir)?;
@@ -1208,6 +1216,7 @@ impl State {
         if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
             return Ok(());
         }
+        crate::unread_file::may_save(&path)?;
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!(".{STATE_FILE}.tmp"));
         std::fs::write(&tmp, text)?;
@@ -1371,9 +1380,7 @@ pub fn log(id: &str, line: &str) {
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT)
         && let Ok(text) = std::fs::read_to_string(&path)
     {
-        let keep = &text[text.len().saturating_sub(LOG_LIMIT as usize / 2)..];
-        let keep = keep.split_once('\n').map_or(keep, |(_, rest)| rest);
-        let _ = std::fs::write(&path, keep);
+        let _ = std::fs::write(&path, last_lines(&text, LOG_LIMIT as usize / 2));
     }
     let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
     let line: String = line.chars().take(2000).collect();
@@ -1387,6 +1394,13 @@ pub fn log(id: &str, line: &str) {
     }
 }
 
+/// The whole lines in the last `keep` bytes of `text` (all of those bytes when they hold no line's
+/// start), whatever script it's in.
+fn last_lines(text: &str, keep: usize) -> &str {
+    let end = &text[text.ceil_char_boundary(text.len().saturating_sub(keep))..];
+    end.split_once('\n').map_or(end, |(_, rest)| rest)
+}
+
 /// The last `n` lines of plugin `id`'s log.
 pub fn log_tail(id: &str, n: usize) -> Vec<String> {
     let text = std::fs::read_to_string(data_dir(id).join("log.txt")).unwrap_or_default();
@@ -1394,12 +1408,13 @@ pub fn log_tail(id: &str, n: usize) -> Vec<String> {
     lines[lines.len().saturating_sub(n)..].to_vec()
 }
 
-/// Plugin `id`'s own storage, a JSON object.
-pub fn storage(id: &str) -> serde_json::Map<String, Value> {
-    std::fs::read_to_string(data_dir(id).join("storage.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+/// Plugin `id`'s own storage, a JSON object. An error where it's there and can't be read: an empty
+/// one would tell the plugin that it's new.
+pub fn storage(id: &str) -> Result<serde_json::Map<String, Value>, String> {
+    let path = data_dir(id).join("storage.json");
+    let kept = crate::unread_file::read(&path, YOURS);
+    crate::unread_file::may_save(&path).map_err(|e| e.to_string())?;
+    Ok(kept)
 }
 
 /// Keep `value` as plugin `id`'s storage; refused past `STORAGE_LIMIT`.
@@ -1413,8 +1428,10 @@ pub fn set_storage(id: &str, value: &serde_json::Map<String, Value>) -> Result<(
         ));
     }
     let dir = data_dir(id);
+    let path = dir.join("storage.json");
+    crate::unread_file::may_save(&path).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("storage.json"), text).map_err(|e| e.to_string())
+    trek_private::write(&path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1437,6 +1454,21 @@ mod tests {
         assert!(meets(&req("^0.4"), &v("0.4.76-beta.2")));
         assert!(meets(&req(">=0.4.55"), &v("0.4.76")));
         assert_eq!(trek_release().pre, semver::Prerelease::EMPTY);
+    }
+
+    /// A plugin's log is cut back at a line, or between two letters, in any script.
+    #[test]
+    fn a_long_log_is_cut_back_in_any_script() {
+        for letter in ["a", "ü", "本", "🏠"] {
+            let one = letter.repeat(40);
+            for keep in 0..200 {
+                assert!(one.ends_with(last_lines(&one, keep)));
+                assert!(last_lines(&one, keep).len() <= keep);
+            }
+            let lines = format!("{one}\n{one}\nlast");
+            assert_eq!(last_lines(&lines, one.len() + 6), format!("{one}\nlast"));
+        }
+        assert_eq!(last_lines("", 10), "");
     }
 
     /// Trek and `trek plugin` change the choices at once (an agent enabling the plugin it just
@@ -1884,6 +1916,11 @@ run = "reset"
         assert!(!stopped.running(&nosy.manifest) && stopped.replace.is_empty());
         stopped.write(&root).unwrap();
         assert_eq!(State::read(&root), stopped);
+        // Choices that can't be read are still there after the next change.
+        std::fs::write(root.join(STATE_FILE), "[plugins.nosy]\non = tr").unwrap();
+        State::update(&root, |s| s.stop("nosy", "x")).unwrap();
+        let kept = std::fs::read_to_string(root.join("state.unread.toml")).unwrap();
+        assert_eq!(kept, "[plugins.nosy]\non = tr");
         let _ = std::fs::remove_dir_all(root);
     }
 

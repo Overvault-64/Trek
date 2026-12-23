@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Trek
 
 /// A provider that answers from a script, and keeps what it was asked.
@@ -310,6 +311,157 @@ struct PhoneHostTests {
         #expect(texts == ["one", "Answer 1", "two", "Answer 2", "three", "Answer 3"], "the first answer wasn't cut off")
     }
 
+    /// The card over the composer: what waits is in the thread's row, and can be changed, taken
+    /// back or sent at once, as on a computer.
+    @Test func whatWaitsIsInTheRowAndCanBeChangedTakenBackOrSentNow() async throws {
+        let gate = GateProvider()
+        let h = Harness()
+        h.host.provider = { _ in gate }
+        h.host.send(.newThread(projectId: "", agent: agent.key, model: nil, text: "one", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("writing") { h.rows.contains { $0.activity == "Writing" } }
+        let tid = try #require(h.rows.last?.id)
+        func waiting() -> [String]? { h.rows.last { $0.id == tid }?.queued?.map(\.text) }
+        func refused(_ id: String) -> Bool { h.heard.contains { if case .error(id, .conflict, _) = $0 { true } else { false } } }
+        let png = ImageUpload(mime: "image/png", data: Data([1, 2, 3]).base64EncodedString())
+        for text in ["two", "three", "four"] {
+            h.host.send(.send(threadId: tid, text: text, mode: .queue, images: text == "three" ? [png] : []), id: text)
+        }
+        try await h.until("all wait") { waiting() == ["two", "three", "four"] }
+        #expect(h.rows.last?.queued?.map(\.images) == [nil, 1, nil])
+        h.host.wake()
+        try await h.until("the list has them too") { h.snapshotRows.first?.queued?.count == 3 }
+
+        h.host.send(.queueAction(threadId: tid, index: 1, reset: false, text: "three", edit: "3"), id: "edit")
+        try await h.until("changed") { waiting() == ["two", "3", "four"] }
+        h.host.send(.queueAction(threadId: tid, index: 0, reset: false, text: "two", edit: nil), id: "take")
+        try await h.until("taken back") { waiting() == ["3", "four"] }
+        #expect(h.heard.contains { if case .ack("take", _, _, let text) = $0 { text == "two" } else { false } }, "its words go to the composer")
+        // The list moved on since the card was drawn: another message isn't taken in its place.
+        h.host.send(.queueAction(threadId: tid, index: 0, reset: false, text: "two", edit: nil), id: "late")
+        h.host.send(.queueSend(threadId: tid, index: 5, text: "four"), id: "none")
+        try await h.until("refused") { refused("late") && refused("none") }
+
+        h.host.send(.queueSend(threadId: tid, index: 1, text: "four"), id: "now")
+        try await h.until("four is asked") { gate.calls == 2 && waiting() == ["3"] }
+        gate.open.removeFirst()
+        gate.release()
+        try await h.until("the last is asked") { gate.calls == 3 && waiting() == nil }
+        gate.release()
+        try await h.until("idle") { h.rows.last { $0.id == tid }?.runState == .idle }
+        let asked = try await h.transcript(tid).compactMap { if case .user(let t, _, _) = $0.body { t } else { nil } }
+        #expect(asked == ["one", "four", "3"])
+    }
+
+    // MARK: What waited is never lost
+
+    /// A phone whose own thread "one" is being answered while "two", "three" (with a photo) and a
+    /// photo alone wait: the model over it, the thread, its folder and what it was asked.
+    private func waitingThread() async throws -> (model: AppModel, tid: String, root: URL, gate: GateProvider) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("waits-\(UUID().uuidString)/PhoneThreads")
+        let gate = GateProvider()
+        let model = phone(at: root, drafts: DraftStore(url: nil), gate)
+        let host = try #require(model.links.first?.backend)
+        host.send(.newThread(projectId: "", agent: agent.key, model: nil, text: "one", worktree: false,
+                             effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await until("writing") { model.threads.first?.activity == "Writing" }
+        let tid = try #require(model.threads.first?.id)
+        let bare = String(tid.dropFirst("phone:".count))
+        let photo = try #require(PickedPhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }).upload)
+        host.send(.send(threadId: bare, text: "two", mode: .queue, images: []), id: "2")
+        host.send(.send(threadId: bare, text: "three", mode: .queue, images: [photo]), id: "3")
+        host.send(.send(threadId: bare, text: PickedPhoto.caption(1), mode: .queue, images: [photo]), id: "4")
+        try await until("all wait") { model.threads.first?.queued?.count == 3 }
+        return (model, tid, root, gate)
+    }
+
+    private func phone(at root: URL, drafts: DraftStore, _ gate: GateProvider) -> AppModel {
+        let model = AppModel(drafts: drafts)
+        model.attachPhone {
+            let host = PhoneHost(store: PhoneStore(root: root))
+            host.provider = { _ in gate }
+            host.agents = { [agent] }
+            host.streamInterval = 0
+            return host
+        }
+        return model
+    }
+
+    private func until(_ what: String, _ ok: () -> Bool) async throws {
+        for _ in 0..<200 {
+            if ok() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("never: \(what)")
+    }
+
+    @Test func stopPutsWhatWaitedInTheComposerAheadOfWhatsTyped() async throws {
+        let (model, tid, _, gate) = try await waitingThread()
+        let composer = model.composer(tid)
+        composer.put("typed since")
+        model.interrupt(tid)
+        try await until("stopped") { model.threads.first?.runState == .idle }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(composer.draft == "two\n\nthree\n\ntyped since", "in order, and no words of Trek's for the photo alone")
+        #expect(composer.photos.count == 2)
+        #expect(model.drafts.text(tid) == composer.draft)
+        #expect(model.threads.first?.queued == nil && gate.calls == 1, "none of it was sent")
+    }
+
+    @Test func whatWaitedWhenTrekEndedIsInTheComposerAtTheNextStart() async throws {
+        let (_, tid, root, _) = try await waitingThread()
+        // Ended there and then: nothing is told to stop.
+        let kept = root.deletingLastPathComponent().appendingPathComponent("drafts.json")
+        let gate = GateProvider()
+        let next = phone(at: root, drafts: DraftStore(url: kept), gate)
+        try await until("listed") { next.threads.first?.id == tid }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(gate.calls == 0 && next.threads.first?.queued == nil, "it never goes by itself")
+        // Ended again before the thread was opened: still there.
+        let third = phone(at: root, drafts: DraftStore(url: kept), gate)
+        try await until("listed again") { third.threads.first?.id == tid }
+        #expect(third.composer(tid).draft == "two\n\nthree")
+        #expect(third.composer(tid).photos.count == 2)
+        // The composer has it, on disk too: it isn't added a second time.
+        let fourth = phone(at: root, drafts: DraftStore(url: kept), gate)
+        try await until("listed once more") { fourth.threads.first?.id == tid }
+        #expect(fourth.composer(tid).draft == "two\n\nthree" && gate.calls == 0)
+    }
+
+    @Test func aWaitingMessageTakenBackBringsItsPhotos() async throws {
+        let (model, tid, _, _) = try await waitingThread()
+        let composer = model.composer(tid)
+        var words: [String] = []
+        let three = try #require(model.threads.first?.queued?[1])
+        model.queueAction(tid, index: 1, three) { words.append($0) }
+        try await until("back") { words == ["three"] && composer.photos.count == 1 }
+        let alone = try #require(model.threads.first?.queued?[1])
+        model.queueAction(tid, index: 1, alone) { words.append($0) }
+        try await until("the photo alone") { composer.photos.count == 2 && model.threads.first?.queued?.map(\.text) == ["two"] }
+        #expect(words == ["three"], "no words of Trek's for the photo alone")
+    }
+
+    @Test func deletingTheThreadDeletesWhatWaited() async throws {
+        let (model, tid, root, gate) = try await waitingThread()
+        model.threadAction(tid, .delete(confirmed: true))
+        try await until("gone") { model.threads.isEmpty }
+        gate.release()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        #expect(model.drafts.text(tid) == nil && gate.calls == 1)
+    }
+
+    @Test func aThreadSavedBeforeWaitingMessagesWereKeptStillReads() throws {
+        let row = ThreadSummary(id: "p-1", title: "Old", project: nil, agent: agent.ref, model: nil, modelLabel: nil, runState: .idle, needs: nil,
+                                section: .inbox, unseen: false, pinned: false, branch: nil, worktree: false, activity: nil,
+                                workingSince: nil, updatedAt: 1, additions: 0, deletions: 0, effort: nil)
+        var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(PhoneThread(summary: row))) as? [String: Any])
+        json["waiting"] = nil
+        json["unsent"] = nil
+        let read = try JSONDecoder().decode(PhoneThread.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(read.summary.title == "Old" && read.waiting.isEmpty && read.unsent.isEmpty)
+    }
+
     @Test func aNewThreadKeepsItsEffortAndOnlyTheAgentAskedFor() async throws {
         let h = Harness()
         h.host.send(.newThread(projectId: "", agent: agent.key, model: nil, text: "hi", worktree: false,
@@ -334,6 +486,107 @@ struct PhoneHostTests {
         #expect(h.provider.asked.isEmpty)
     }
 
+    /// Sends `text` and waits for the turn to end.
+    private func say(_ text: String, to tid: String, _ h: Harness) async throws {
+        let before = h.provider.asked.count
+        h.heard.removeAll()
+        h.host.send(.send(threadId: tid, text: text, mode: nil, images: []), id: text)
+        try await h.until("answer to \(text)") { h.provider.asked.count > before && h.rows.last { $0.id == tid }?.runState == .idle }
+    }
+
+    @Test func aStoppedAnswerIsToldToTheModelAndLeftOutIfItHappensAgain() async throws {
+        let stop: [PhoneEvent] = [.text("Well"), .declined("Stopped."), .done(raw: nil, input: 1, output: 1, refused: true)]
+        let fine: [PhoneEvent] = [.text("Sure."), .done(raw: #"[{"type":"text","text":"Sure."}]"#, input: 1, output: 1, refused: false)]
+        let provider = ScriptedProvider([])
+        provider.rounds = [stop, stop, fine, stop, fine, stop, fine]
+        let h = Harness(provider: provider)
+        let tid = try await h.start("one")
+        #expect(try await h.transcript(tid).contains { if case .notice("Stopped.") = $0.body { true } else { false } })
+
+        // The next message carries the note, after what the stopped answer had said. Stopped again:
+        // once more, without the first stopped turn.
+        try await say("two", to: tid, h)
+        #expect(provider.asked.count == 3)
+        #expect(provider.asked[1].map(\.text) == ["one", "Well", AnthropicStream.declinedNote + "\n\ntwo"])
+        #expect(provider.asked[2].map(\.text) == ["two"])
+
+        // An answer came since, so this stop is that message's own.
+        try await say("three", to: tid, h)
+        #expect(provider.asked.count == 4)
+        try await say("four", to: tid, h)
+        #expect(provider.asked[4].map(\.text) == ["two", "Sure.", "three", "Well", AnthropicStream.declinedNote + "\n\nfour"])
+
+        // Another model gets the question as it was asked.
+        try await say("five", to: tid, h)
+        h.host.send(.setPrefs(threadId: tid, agent: nil, model: "claude-sonnet-5-6", effort: nil, access: nil, plan: nil), id: "p")
+        try await say("again", to: tid, h)
+        #expect(provider.asked[6].map(\.text) == ["two", "Sure.", "three", "Well", AnthropicStream.declinedNote + "\n\nfour", "Sure.", "five\n\nagain"])
+        #expect(try await Harness(root: h.root).snapshot().count == 1, "it reads back")
+    }
+
+    /// The work done before a stop isn't thrown away for a second one: only a message that got
+    /// nowhere is left out.
+    @Test func workDoneBeforeAStopStaysWhenTheNextIsStoppedToo() async throws {
+        let stop: [PhoneEvent] = [.text("Well"), .declined("Stopped."), .done(raw: nil, input: 1, output: 1, refused: true)]
+        let fine: [PhoneEvent] = [.text("Sure."), .done(raw: #"[{"type":"text","text":"Sure."}]"#, input: 1, output: 1, refused: false)]
+        func call(_ id: String) -> [PhoneEvent] {
+            [.toolCall(PhoneToolCall(id: id, name: "web_fetch", arguments: #"{"url":"https://swift.org"}"#)),
+             .done(raw: #"[{"type":"tool_use","id":"\#(id)","name":"web_fetch","input":{"url":"https://swift.org"}}]"#, input: 1, output: 1, refused: false)]
+        }
+        let provider = ScriptedProvider([])
+        provider.rounds = [call("c1"), stop, stop, stop, fine, stop, call("c2"), stop, stop, fine]
+        let h = Harness(provider: provider)
+        h.host.toolRunner = { c, _ in ("found by \(c.id)", false) }
+        func outputs(_ n: Int) -> String { provider.asked[n].map { "\($0)" }.joined(separator: "\n") }
+        func told(_ words: String, _ tid: String) async throws -> Bool {
+            try await h.transcript(tid).contains { if case .notice(words) = $0.body { true } else { false } }
+        }
+        let again = "Stopped." + AnthropicStream.declinedAgain
+
+        let tid = try await h.start("one")
+        #expect(try await !told(again, tid))
+        try await say("two", to: tid, h)
+        #expect(provider.asked.count == 3, "not asked again")
+        #expect(try await told(again, tid), "it says the work is still there")
+        // The one after leaves out "two", which got nowhere, and still has the work.
+        try await say("three", to: tid, h)
+        #expect(provider.asked.count == 5)
+        #expect(outputs(3).contains("two") && !outputs(4).contains("two"))
+        #expect(outputs(4).contains("found by c1") && outputs(4).contains("one"))
+
+        // A round answered since the last stop: that one isn't why this one was stopped.
+        try await say("four", to: tid, h)
+        try await say("five", to: tid, h)
+        #expect(provider.asked.count == 8)
+        try await say("six", to: tid, h)
+        #expect(provider.asked.count == 9)
+        #expect(outputs(8).contains("four") && outputs(8).contains("found by c2"))
+
+        // Another model has the work, and isn't told of either stop.
+        h.host.send(.setPrefs(threadId: tid, agent: nil, model: "claude-sonnet-5-6", effort: nil, access: nil, plan: nil), id: "p")
+        try await say("seven", to: tid, h)
+        #expect(outputs(9).contains("found by c2") && outputs(9).contains("six"))
+        #expect(provider.asked[9].last.map { !$0.text.contains(AnthropicStream.declinedNote) } == true)
+    }
+
+    /// Claude refuses its own thinking once anything before it changed, so the date can't.
+    @Test func aLaterDayIsSaidInItsMessageNotInTheInstructions() throws {
+        let day: Int64 = 86_400_000, start: Int64 = 1_760_000_000_000
+        let h = Harness()
+        var t = PhoneThread(summary: ThreadSummary(id: "t", title: "T", project: nil, agent: agent.ref, model: "claude-opus-5-6",
+                                                   modelLabel: nil, runState: .idle, needs: nil, section: .inbox, unseen: false, pinned: false,
+                                                   branch: nil, worktree: false, activity: nil, workingSince: nil, updatedAt: 0, additions: 0,
+                                                   deletions: 0, effort: nil))
+        t.items = [TItem(id: "i1", seq: 1, at: start, body: .user(text: "a", images: 0)),
+                   TItem(id: "i2", seq: 2, at: start, body: .assistant(text: "b", streaming: false)),
+                   TItem(id: "i3", seq: 3, at: start + 2 * day, body: .user(text: "c", images: 0)),
+                   TItem(id: "i4", seq: 4, at: start + 2 * day, body: .assistant(text: "d", streaming: false)),
+                   TItem(id: "i5", seq: 5, at: start + 2 * day, body: .user(text: "e", images: 0))]
+        let later = PhoneHost.day(PhoneHost.date(start + 2 * day))
+        #expect(h.host.conversation(t).map(\.text) == ["a", "b", "(Sent on \(later).)\n\nc", "d", "e"])
+        #expect(PhoneHost.system(tools: [], since: PhoneHost.began(t)).contains(PhoneHost.day(PhoneHost.date(start))))
+    }
+
     @Test func aStoppedHostWritesNothingMore() async throws {
         let h = Harness()
         let tid = try await h.start("hi")
@@ -345,7 +598,7 @@ struct PhoneHostTests {
 
     @Test func whatThePhoneCantDoIsntOffered() {
         // Its welcome lists only what it serves, so git, basecamp, uploads and the rest aren't drawn.
-        #expect(PhoneHost.features == ["delete"])
+        #expect(PhoneHost.features == ["delete", "limit_actions", "continue_on_account", "queue_action", "queue_send"])
     }
 }
 
@@ -368,6 +621,78 @@ struct AnthropicWireTests {
         #expect(blocks == [["type": "thinking", "thinking": "Hmm", "signature": "sig"], ["type": "text", "text": "Hi"]])
     }
 
+    /// Feeds a whole answer to a new stream.
+    private func events(_ lines: [String]) throws -> [PhoneEvent] {
+        var s = AnthropicStream()
+        return try lines.flatMap { try s.take(event: "", data: Data($0.utf8)) }
+    }
+
+    @Test func aStoppedAnswerSaysWhyAndItsCallsDontRun() throws {
+        let out = try events([
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+            #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"First,"}}"#,
+            #"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"web_fetch","input":{}}}"#,
+            #"{"type":"content_block_stop","index":1}"#,
+            #"{"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"category":"bio","explanation":null}}}"#,
+            #"{"type":"message_stop"}"#,
+        ])
+        #expect(!out.contains { if case .toolCall = $0 { true } else { false } })
+        guard case .declined(let why) = out.dropLast().last, case .done(nil, _, _, true) = out.last else { Issue.record("events: \(out)"); return }
+        #expect(why.contains("biology"))
+        #expect(AnthropicStream.declined(nil).hasPrefix("Claude's safety check stopped this answer."))
+    }
+
+    @Test func whereAnotherModelTookOverTheFirstOnesCallsStayOut() throws {
+        let out = try events([
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+            #"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":"So"}}"#,
+            #"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t1","name":"web_fetch","input":{}}}"#,
+            #"{"type":"content_block_stop","index":2}"#,
+            #"{"type":"content_block_start","index":3,"content_block":{"type":"fallback","from":{"model":"claude-opus-5-6"},"to":{"model":"claude-opus-4-8"}}}"#,
+            #"{"type":"content_block_start","index":4,"content_block":{"type":"tool_use","id":"t2","name":"web_fetch","input":{}}}"#,
+            #"{"type":"content_block_stop","index":4}"#,
+            #"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#,
+            #"{"type":"message_stop"}"#,
+        ])
+        #expect(out.compactMap { if case .toolCall(let c) = $0 { c.id } else { nil } } == ["t2"])
+        #expect(out.compactMap { if case .notice(let n) = $0 { n } else { nil } } == ["Opus 5.6's safety check stopped its answer, so Opus 4.8 is answering instead."])
+        guard case .done(let raw?, _, _, false) = out.last else { Issue.record("no end: \(out)"); return }
+        let kept = try #require(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [[String: Any]])
+        #expect(kept.map { $0["type"] as? String } == ["text", "fallback", "tool_use"])
+    }
+
+    @Test func aCallCutOffByTheLengthLimitDoesntRun() throws {
+        let out = try events([
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"web_fetch","input":{}}}"#,
+            #"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"url\": \"htt"}}"#,
+            #"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#,
+            #"{"type":"message_stop"}"#,
+        ])
+        #expect(!out.contains { if case .toolCall = $0 { true } else { false } })
+        guard case .notice = out.first, case .done(nil, _, _, false) = out.last else { Issue.record("events: \(out)"); return }
+    }
+
+    @Test func eachStretchOfThinkingIsAParagraph() throws {
+        let out = try events([
+            #"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+            #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Reading."}}"#,
+            #"{"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}"#,
+            #"{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":""}}"#,
+            #"{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"Now "}}"#,
+            #"{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"writing."}}"#,
+        ])
+        #expect(out.map { if case .reasoning(let t) = $0 { t } else { "?" } }.joined() == "Reading.\n\nNow writing.")
+    }
+
+    @Test func newThreadsStartOnOpusAtMediumEffort() {
+        let agent = PhoneAgents.anthropicAgent()
+        #expect(agent.defaultModel == "claude-opus-5-6" && ModelNaming.defaultModel(agent)?.label == "Opus 5.6")
+        func usual(_ id: String) -> String? { PhoneHost.effort(nil, of: agent.models.first { $0.id == id }) }
+        #expect(usual("claude-opus-5-6") == "medium" && usual("claude-fable-5-2") == "high")
+        #expect(PhoneHost.effort("max", of: agent.models.first) == "max")
+        #expect(PhoneHost.effort(nil, of: ModelOption(id: "gpt-5.6-sol", label: "Sol", efforts: ["low", "high"])) == "high")
+    }
+
     @Test func anOverloadedStreamSaysSo() {
         var s = AnthropicStream()
         #expect(throws: PhoneProviderError.self) {
@@ -381,8 +706,11 @@ struct AnthropicWireTests {
                         PhoneMessage(role: .user, text: "more")]
         let body = AnthropicProvider.body(model: "claude-opus-5-5", effort: nil, system: "Be brief.", messages: messages)
         #expect(body["model"] as? String == "claude-opus-5-5")
-        #expect((body["thinking"] as? [String: String]) == ["type": "adaptive", "display": "summarized"])
-        #expect((body["output_config"] as? [String: String]) == ["effort": "high"])
+        var thinking = try #require(body["thinking"] as? [String: Any])
+        #expect((thinking.removeValue(forKey: "block_binding") as? [String: String]) == ["prefix_mismatch_behavior": "drop_block"])
+        #expect((thinking as? [String: String]) == ["type": "adaptive", "display": "summarized"])
+        #expect((body["output_config"] as? [String: String]) == ["effort": "medium"])
+        #expect(body["max_tokens"] as? Int == 128_000)
         #expect(body["fallbacks"] as? String == "default")
         #expect(body["tools"] == nil)
         let msgs = try #require(body["messages"] as? [[String: Any]])
@@ -686,5 +1014,184 @@ struct PhoneSharingTests {
         obj["rounds"] = nil
         let t = try JSONDecoder().decode(PhoneThread.self, from: JSONSerialization.data(withJSONObject: obj))
         #expect(t.summary.id == tid && t.calls.isEmpty && t.rounds.isEmpty && !t.items.isEmpty)
+    }
+
+    // MARK: Several accounts
+
+    /// Accounts of this test's own: limits are kept for the whole app.
+    private struct Two {
+        let work: AgentOption, own: AgentOption
+        init() {
+            let service = "direct:test-\(UUID().uuidString.prefix(8).lowercased())"
+            work = AgentOption(key: service, name: "Service", defaultModel: "m1", models: [ModelOption(id: "m1", label: "M1")], account: "Work")
+            own = AgentOption(key: "\(service)#b", name: "Service", defaultModel: "m0",
+                              models: [ModelOption(id: "m0", label: "M0"), ModelOption(id: "m1", label: "M1")], account: "Own")
+        }
+    }
+
+    /// A host with two accounts of one service: the first at its limit, the second with room.
+    private func twoAccounts() async throws -> (Harness, String, ScriptedProvider, Two) {
+        let two = Two()
+        let h = Harness(provider: ScriptedProvider([.text("Half an ans")], failure: PhoneLimitReached(words: "Usage limit reached.", resets: Date().addingTimeInterval(3600))))
+        let roomy = ScriptedProvider([.text("Done."), .done(raw: nil, input: 5, output: 2, refused: false)])
+        h.host.agents = { [two] in [two.work, two.own] }
+        h.host.mayShare = { _ in true }
+        h.host.provider = { [provider = h.provider, two] in $0 == two.own.key ? roomy : provider }
+        h.host.send(.newThread(projectId: "", agent: two.work.key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("paused") { h.rows.last?.pause != nil }
+        return (h, try #require(h.rows.last?.id), roomy, two)
+    }
+
+    @Test func anAccountAtItsLimitPausesTheThreadAndStaysOnItUntilTheUserSays() async throws {
+        let (h, tid, roomy, two) = try await twoAccounts()
+        let row = try #require(h.rows.last { $0.id == tid })
+        #expect(row.runState == .idle && row.needs?.kind == .limit && row.pause?.resetsAt != nil)
+        #expect(row.pause?.otherAccount == OtherAccount(account: two.own.key, label: "Own"))
+        #expect(row.agent.key == two.work.key && roomy.asked.isEmpty, "nothing moves to another plan by itself")
+        #expect(PhoneLimits.isOut(two.work.key) && !PhoneLimits.isOut(two.own.key))
+        #expect(try await h.transcript(tid).contains { if case .limit("Usage limit reached.", _) = $0.body { true } else { false } })
+
+        h.host.send(.threadAction(threadId: tid, action: .continueOnAccount(two.own.key)), id: "c")
+        try await h.until("answered") { h.rows.last { $0.id == tid }?.agent.key == two.own.key && h.rows.last { $0.id == tid }?.runState == .idle && !roomy.asked.isEmpty }
+        let after = try #require(h.rows.last { $0.id == tid })
+        #expect(after.pause == nil && after.needs == nil && after.model == "m1", "the same model, where that account has it")
+        #expect(roomy.asked[0].map(\.role) == [.user, .assistant, .user], "the half answer goes along, and is carried on with")
+        #expect(try await h.transcript(tid).contains { if case .notice("Continued on Own") = $0.body { true } else { false } })
+        PhoneLimits.clear(two.work.key)
+        PhoneTally.forget(two.own.key)
+    }
+
+    @Test func tryAgainRunsTheSameTurnOnTheSameAccount() async throws {
+        let (h, tid, roomy, two) = try await twoAccounts()
+        h.host.provider = { _ in roomy }
+        h.host.send(.threadAction(threadId: tid, action: .tryAgain), id: "t")
+        try await h.until("answered") { h.rows.last { $0.id == tid }?.pause == nil && h.rows.last { $0.id == tid }?.runState == .idle }
+        #expect(h.rows.last { $0.id == tid }?.agent.key == two.work.key && !PhoneLimits.isOut(two.work.key), "an answer lets the account go")
+        #expect(try await h.transcript(tid).filter { if case .user = $0.body { true } else { false } }.count == 1)
+        PhoneTally.forget(two.work.key)
+    }
+
+    @Test func anAccountThatsGoneOrOfAnotherServiceIsntContinuedOn() async throws {
+        let (h, tid, roomy, two) = try await twoAccounts()
+        for (n, account) in ["\(two.work.key)#gone", "direct:another", nil].enumerated() {
+            h.host.send(.threadAction(threadId: tid, action: .continueOnAccount(account)), id: "x\(n)")
+            try await h.until("refused") { h.heard.contains { if case .error("x\(n)", _, _) = $0 { true } else { false } } }
+        }
+        #expect(h.rows.last { $0.id == tid }?.agent.key == two.work.key && roomy.asked.isEmpty)
+        PhoneLimits.clear(two.work.key)
+    }
+
+    /// The thread was moved to an account with room before the first one's limit came.
+    @Test func aLimitOfTheAccountAThreadWasMovedFromDoesntPauseIt() async throws {
+        let two = Two(), h = Harness(), gate = LimitGate()
+        let roomy = ScriptedProvider([.text("Done."), .done(raw: nil, input: 5, output: 2, refused: false)])
+        h.host.agents = { [two] in [two.work, two.own] }
+        h.host.mayShare = { _ in true }
+        h.host.provider = { [two] in $0 == two.own.key ? roomy as PhoneProvider : gate }
+        h.host.send(.newThread(projectId: "", agent: two.work.key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("asked") { gate.waiting != nil && h.rows.last != nil }
+        let tid = try #require(h.rows.last?.id)
+        h.host.send(.setPrefs(threadId: tid, agent: two.own.key, model: nil, effort: nil, access: nil, plan: nil), id: "p")
+        try await h.until("moved") { h.rows.last { $0.id == tid }?.agent.key == two.own.key }
+        h.host.send(.send(threadId: tid, text: "and this", mode: .queue, images: []), id: "q")
+        gate.waiting?.finish(throwing: PhoneLimitReached(words: "Usage limit reached."))
+        try await h.until("answered") { !roomy.asked.isEmpty && h.rows.last { $0.id == tid }?.runState == .idle }
+        #expect(h.rows.last { $0.id == tid }?.pause == nil && roomy.asked[0].last?.text.contains("and this") == true)
+        #expect(PhoneLimits.isOut(two.work.key) && !PhoneLimits.isOut(two.own.key))
+        for a in [two.work, two.own] {
+            PhoneLimits.clear(a.key)
+            PhoneTally.forget(a.key)
+        }
+    }
+
+    /// The account a thread was on was removed: another of the same service isn't used in its place.
+    @Test func aThreadWhoseAccountIsGoneAsksWhichToCarryOnWith() async throws {
+        let two = Two(), h = Harness()
+        h.host.agents = { [two] in [two.work, two.own] }
+        h.host.mayShare = { _ in true }
+        h.host.send(.newThread(projectId: "", agent: two.work.key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("answered") { h.rows.last?.runState == .idle }
+        let tid = try #require(h.rows.last?.id), asked = h.provider.asked.count
+        h.host.agents = { [two] in [two.own] }
+        h.host.provider = { [provider = h.provider, two] in $0 == two.own.key ? provider : nil }
+        h.host.send(.send(threadId: tid, text: "more", mode: nil, images: []), id: "s")
+        try await h.until("failed") { h.rows.last { $0.id == tid }?.runState == .failed }
+        #expect(h.provider.asked.count == asked && h.rows.last { $0.id == tid }?.agent.key == two.work.key)
+        #expect(try await h.transcript(tid).contains { if case .error(let e) = $0.body { e.contains("Pick another in the model menu") } else { false } })
+        h.host.send(.setPrefs(threadId: tid, agent: two.own.key, model: nil, effort: nil, access: nil, plan: nil), id: "p")
+        h.host.send(.send(threadId: tid, text: "more", mode: nil, images: []), id: "s2")
+        try await h.until("answered") { h.provider.asked.count == asked + 1 }
+        for a in [two.work, two.own] { PhoneTally.forget(a.key) }
+    }
+
+    /// Signed out as a tool ran: the turn asks nothing more with that account.
+    @Test func aTurnStopsWhenItsAccountIsSignedOut() async throws {
+        let provider = ScriptedProvider([])
+        provider.rounds = [
+            [.toolCall(PhoneToolCall(id: "t1", name: "web_fetch", arguments: #"{"url":"https://swift.org"}"#)), .done(raw: nil, input: 1, output: 1, refused: false)],
+            [.text("Read it."), .done(raw: nil, input: 1, output: 1, refused: false)],
+        ]
+        let h = Harness(provider: provider)
+        h.host.tools = { PhoneTools.all }
+        h.host.toolRunner = { [weak h] _, _ in
+            h?.host.provider = { _ in nil }
+            return ("a page", false)
+        }
+        h.host.send(.newThread(projectId: "", agent: agent.key, model: "claude-sonnet-5-5", text: "read it", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("stopped") { h.rows.last?.runState == .failed }
+        #expect(provider.asked.count == 1)
+    }
+
+    /// Threads from before ChatGPT could have several accounts stay on the one they've been on.
+    @Test func earlierChatGPTThreadsAreOnTheAccountTheyRanOn() async throws {
+        let h = Harness(), key = PhoneAgents.chatGPT
+        h.host.agents = { [AgentOption(key: key, name: "ChatGPT", defaultModel: "m1", models: [ModelOption(id: "m1", label: "M1")])] }
+        h.host.mayShare = { _ in true }
+        h.host.pinned = { $0 }
+        h.host.send(.newThread(projectId: "", agent: key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("answered") { h.rows.last?.runState == .idle }
+        let tid = try #require(h.rows.last?.id)
+        let now = PhoneAgents.chatGPT("a")
+        h.host.pinned = { $0 == key ? now : $0 }
+        NotificationCenter.default.post(name: PhoneKeys.changed, object: nil)
+        try await h.until("on \(now)") { h.snapshotRows.first { $0.id == tid }?.agent.key == now }
+        PhoneTally.forget(key)
+    }
+
+    /// Two messages sent while it answered, one a photo alone: neither is lost, nor sent again.
+    @Test func whatWaitsAtALimitIsAnsweredWhenTheUserCarriesOn() async throws {
+        let two = Two(), h = Harness(), gate = LimitGate()
+        let roomy = ScriptedProvider([.text("Done."), .done(raw: nil, input: 5, output: 2, refused: false)])
+        h.host.agents = { [two] in [two.work, two.own] }
+        h.host.mayShare = { _ in true }
+        h.host.provider = { [two] in $0 == two.own.key ? roomy as PhoneProvider : gate }
+        h.host.send(.newThread(projectId: "", agent: two.work.key, model: "m1", text: "hi", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("asked") { gate.waiting != nil && h.rows.last != nil }
+        let tid = try #require(h.rows.last?.id)
+        h.host.send(.send(threadId: tid, text: "and this", mode: .queue, images: []), id: "q1")
+        h.host.send(.send(threadId: tid, text: "", mode: .queue, images: [ImageUpload(mime: "image/png", data: Data([1, 2]).base64EncodedString())]), id: "q2")
+        gate.waiting?.finish(throwing: PhoneLimitReached(words: "Usage limit reached."))
+        try await h.until("paused") { h.rows.last { $0.id == tid }?.pause != nil }
+        h.host.send(.threadAction(threadId: tid, action: .continueOnAccount(two.own.key)), id: "c")
+        try await h.until("answered") { !roomy.asked.isEmpty && h.rows.last { $0.id == tid }?.runState == .idle }
+        #expect(roomy.asked.count == 1 && roomy.asked[0].last?.text.contains("and this") == true && roomy.asked[0].last?.pictures.count == 1)
+        for a in [two.work, two.own] {
+            PhoneLimits.clear(a.key)
+            PhoneTally.forget(a.key)
+        }
+    }
+}
+
+/// Answers nothing until the test says how it ends.
+private final class LimitGate: PhoneProvider, @unchecked Sendable {
+    var waiting: AsyncThrowingStream<PhoneEvent, Error>.Continuation?
+    func answer(model: String, effort: String?, system: String, messages: [PhoneMessage]) -> AsyncThrowingStream<PhoneEvent, Error> {
+        AsyncThrowingStream { self.waiting = $0 }
     }
 }

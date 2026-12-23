@@ -146,7 +146,7 @@ fn message(m: &Value, bot_id: Option<&str>) -> Option<Message> {
             Author::Person(name)
         },
         text,
-        at: m["date"].as_i64().unwrap_or_default() * 1000,
+        at: crate::types::ms_of_secs(m["date"].as_i64().unwrap_or_default()),
         attachments,
     })
 }

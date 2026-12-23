@@ -130,7 +130,7 @@ nonisolated enum ThreadLinkKind: String, LenientEnum {
 nonisolated enum LinkedThreadState: String, LenientEnum {
     case working
     case needsApproval = "needs_approval"
-    case paused, finished, failed
+    case paused, interrupted, finished, failed
     static var fallback: LinkedThreadState { .finished }
 
     /// As its thread's row says it now.
@@ -146,7 +146,7 @@ nonisolated enum LinkedThreadState: String, LenientEnum {
             case .working: self = .working
             case .needsYou: self = .needsApproval
             case .failed: self = .failed
-            case .idle: self = .finished
+            case .idle: self = t.cutShort == nil && t.cutLeft != true ? .finished : .interrupted
             }
         }
     }
@@ -156,6 +156,7 @@ nonisolated enum LinkedThreadState: String, LenientEnum {
         case .working: "Working"
         case .needsApproval: "Needs your approval"
         case .paused: "Paused at a usage limit"
+        case .interrupted: "Interrupted"
         case .finished: "Finished"
         case .failed: "Failed"
         }
@@ -167,7 +168,7 @@ extension LinkedThreadState {
         switch self {
         case .working: Trek.working
         case .needsApproval: Trek.needsYou
-        case .paused: Trek.caution
+        case .paused, .interrupted: Trek.caution
         case .finished: Trek.done
         case .failed: Trek.failed
         }

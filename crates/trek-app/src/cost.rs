@@ -640,7 +640,7 @@ mod tests {
                 Row {
                     kind: "Cache read",
                     tokens: "182K".into(),
-                    rate: Some("$0.20/M".into())
+                    rate: Some("$0.10/M".into())
                 },
                 Row {
                     kind: "Output",
@@ -655,7 +655,7 @@ mod tests {
             b.sources,
             vec![
                 "Claude Code prices its own usage".to_string(),
-                "Anthropic prices as of Oct 3, 2026 · platform.claude.com".to_string(),
+                "Anthropic prices as of Dec 21, 2026 · platform.claude.com".to_string(),
                 "OpenAI prices as of Oct 3, 2026 · developers.openai.com".to_string(),
             ]
         );
@@ -664,7 +664,7 @@ mod tests {
             text.starts_with("≈ $1.53 at API prices\nIncluded in your Claude Max plan."),
             "{text}"
         );
-        assert!(text.contains("- Cache read: 182K × $0.20/M"));
+        assert!(text.contains("- Cache read: 182K × $0.10/M"));
     }
 
     #[test]

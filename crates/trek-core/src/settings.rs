@@ -162,6 +162,10 @@ pub struct Mobile {
     /// browser, over UDP at the same port (an iPhone or iPad is pointed to the iPhone app: see
     /// docs/MOBILE.md, "Who it's for"). On with the phone server.
     pub web: bool,
+    /// Agents on other computers paired with this one may start threads here and send them
+    /// messages (`start_thread` with `machine`). Off until the user turns it on, on this
+    /// computer: pairing a computer doesn't let its agents in.
+    pub agent_threads: bool,
 }
 
 impl Default for Mobile {
@@ -178,6 +182,7 @@ impl Default for Mobile {
             session_approvals: false,
             phone_rules: false,
             web: true,
+            agent_threads: false,
         }
     }
 }
@@ -1250,8 +1255,8 @@ pub struct Payments {
     /// Trek's limits for Link; they count only with their seal (`payments::limits`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_limits: Option<crate::payments::limits::Limits>,
-    /// The ask rules Trek added to Settings › Permissions for Link's CLI (decision 4), so it
-    /// takes away only its own when Link is disconnected.
+    /// The ask rules Trek added to Settings › Permissions for Link's CLI, so it takes away only its
+    /// own when Link is disconnected.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub link_rules: Vec<String>,
     /// Agents get Trek's Shop tools (`trek-shop`): they build a checkout, the user pays on the
@@ -1415,6 +1420,10 @@ pub struct Usage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
+    /// The language Trek's own words are shown in, by its tag (`de`, `pt-BR`; `trek_i18n`).
+    /// Unset: the system's, as far as Trek has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     /// `AgentId::key()` of the default agent.
     pub default_agent: String,
     pub default_model: Option<String>,
@@ -1424,6 +1433,9 @@ pub struct General {
     pub follow_up: FollowUp,
     /// Send with ⌘↩ instead of ↩.
     pub send_with_cmd_enter: bool,
+    /// Ending a dictated message with "send it" sends it (`trek_dictate::written`). Off, those
+    /// words are written into the message like any others.
+    pub voice_send: bool,
     /// Give new threads a short title with a small, fast model after the first message.
     pub auto_title: bool,
     /// The composer predicts the next message: grey text after the caret that Tab takes. Unset
@@ -1486,6 +1498,9 @@ pub struct General {
     /// Trek's own loop counts a Claude model's window as no larger. 0: left to the agent. A
     /// value the user set for Claude Code themselves (its variable or its settings) wins.
     pub compact_claude_at: u64,
+    /// The folder the last clone went into: the next one starts there (`paths::clone_into`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clone_into: Option<String>,
 }
 
 /// Where Claude models compact unless the user chose otherwise: long before a 1M window fills,
@@ -1502,12 +1517,14 @@ impl General {
 impl Default for General {
     fn default() -> Self {
         Self {
+            language: None,
             default_agent: "claude-code".into(),
             default_model: None,
-            default_effort: Effort::High,
+            default_effort: Effort::Medium,
             hand_holding: HandHolding::AutoAcceptEdits,
             follow_up: FollowUp::Steer,
             send_with_cmd_enter: false,
+            voice_send: true,
             auto_title: true,
             predict_next: None,
             predict_model: None,
@@ -1524,6 +1541,7 @@ impl Default for General {
             interactive_artifacts: true,
             artifact_hosts: vec![],
             compact_claude_at: COMPACT_CLAUDE_AT,
+            clone_into: None,
         }
     }
 }
@@ -1737,8 +1755,6 @@ pub struct Inbox {
     /// Settle finished threads after this many idle days (0 = never).
     pub auto_settle_days: u32,
     pub auto_settle_on_merge: bool,
-    pub project_grouping: ProjectGrouping,
-    pub show_working_shelf: bool,
 }
 
 impl Default for Inbox {
@@ -1746,17 +1762,8 @@ impl Default for Inbox {
         Self {
             auto_settle_days: 3,
             auto_settle_on_merge: true,
-            project_grouping: ProjectGrouping::Repository,
-            show_working_shelf: true,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProjectGrouping {
-    Repository,
-    Folder,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -1820,7 +1827,9 @@ pub struct Updates {
 impl Default for Updates {
     fn default() -> Self {
         Self {
-            channel: Channel::Stable,
+            // The build's own: a nightly installed on a computer new to Trek stays on Nightly,
+            // rather than moving to the next stable release at its first check.
+            channel: crate::changelog::channel_of(&crate::update::current_version()),
             auto_check: true,
             auto_download: true,
             feed_url: crate::update::OFFICIAL_FEED.into(),
@@ -1936,11 +1945,19 @@ impl Onboarding {
     }
 }
 
+/// A server that speaks OpenAI's Chat Completions, added in Settings › Models
+/// (`custom_endpoint`). Its key, when it has one, is in the platform's secret store under `id`,
+/// never in this file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CustomEndpoint {
+    /// `custom-` and eight hex digits: the provider id, and the name of its key and model list.
     pub id: String,
     pub name: String,
+    /// As `custom_endpoint::normalize` gives it.
     pub base_url: String,
+    /// Model ids typed by hand, for a server that doesn't list its own (or lists too few).
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
 impl Settings {
@@ -2282,9 +2299,9 @@ pub mod secrets {
     use crate::keychain::{self, Lookup};
 
     pub fn set_api_key(provider: &str, key: &str) -> anyhow::Result<()> {
-        // An API key stays with the build that saved it, never in the store every build reads.
+        // A provider's name never takes a connection's.
         anyhow::ensure!(
-            !keychain::follows_builds(provider),
+            !keychain::is_mcp(provider),
             "{provider} isn't a provider's name"
         );
         keychain::write(provider, key)?;
@@ -2414,8 +2431,8 @@ pub mod secrets {
         let _ = keychain::delete(&oauth_client_account(vendor));
     }
 
-    /// Whether the last read of `server`'s sign-in found a part of it locked: an earlier build of
-    /// Trek saved it, before sign-ins were kept for every build (see `keychain`).
+    /// Whether the last read of `server`'s sign-in found a part of it locked: a build of Trek
+    /// signed some other way saved it (see `keychain`).
     pub fn mcp_sign_in_locked(server: &str) -> bool {
         keychain::locked().iter().any(|a| {
             a == &mcp_sign_in_account(server, 0)
@@ -2424,7 +2441,7 @@ pub mod secrets {
     }
 
     /// Unlock `server`'s sign-in, part by part (macOS asks for each locked one): only for the
-    /// user's Allow access, off the main thread. Each part is kept for every build from then on.
+    /// user's Allow access, off the main thread. Each part is Trek's own to read from then on.
     /// Whether it reads whole now.
     pub fn unlock_mcp_sign_in(server: &str) -> bool {
         let Some(head) = keychain::unlock(&mcp_sign_in_account(server, 0)).found() else {
@@ -2530,6 +2547,16 @@ pub mod secrets {
 
 #[cfg(test)]
 mod tests {
+    /// A new install updates on the channel its build came from; a file that names a channel
+    /// keeps it.
+    #[test]
+    fn a_new_install_stays_on_its_builds_channel() {
+        let own = crate::changelog::channel_of(&crate::update::current_version());
+        assert_eq!(super::Updates::default().channel, own);
+        let chosen: Settings = toml::from_str("[updates]\nchannel = \"beta\"\n").unwrap();
+        assert_eq!(chosen.updates.channel, super::Channel::Beta);
+    }
+
     /// Every settings file saved before the tray was the default says `stay_in_tray = false`,
     /// chosen or not: Trek is kept in the tray all the same, until it's turned off under its new name.
     #[test]
@@ -2641,6 +2668,26 @@ keep_in_tray = false
         let partial: Settings = toml::from_str("[general]\nhand_holding = \"auto\"\n").unwrap();
         assert_eq!(partial.general.hand_holding, HandHolding::Auto);
         assert_eq!(partial.inbox.auto_settle_days, 3);
+    }
+
+    #[test]
+    fn a_file_that_still_has_the_removed_inbox_keys_loads() {
+        // `project_grouping` and `show_working_shelf` were saved but never read (#358). A file
+        // written with them loads with no problem and keeps the rest of its [inbox]; like any
+        // key this build has no setting for, they stay in the file on a save.
+        let (mut s, problem) = Settings::parse(
+            "[inbox]\nauto_settle_days = 7\nauto_settle_on_merge = false\nproject_grouping = \"folder\"\nshow_working_shelf = false\n",
+        );
+        assert!(problem.is_none(), "{problem:?}");
+        assert_eq!(s.inbox.auto_settle_days, 7);
+        assert!(!s.inbox.auto_settle_on_merge);
+        s.inbox.auto_settle_days = 1;
+        let back: toml::Table = toml::from_str(&s.to_toml().unwrap()).unwrap();
+        assert_eq!(back["inbox"]["auto_settle_days"].as_integer(), Some(1));
+        assert_eq!(back["inbox"]["project_grouping"].as_str(), Some("folder"));
+        // A new file never writes them.
+        let fresh = Settings::default().to_toml().unwrap();
+        assert!(!fresh.contains("project_grouping") && !fresh.contains("show_working_shelf"));
     }
 
     #[test]
@@ -3008,29 +3055,47 @@ keep_in_tray = false
         );
     }
 
-    /// The bug of 0.4.78: updated from the nightly to stable, Trek had lost every MCP sign-in.
-    /// One saved by a build reads whole in the next (an update, a switch of channel, back again).
+    /// A sign-in 0.4.79 to 0.4.82 kept, in parts, reads whole after the update, and from then on
+    /// from Trek's own store, part by part.
     #[test]
-    fn a_sign_in_survives_an_update_and_a_switch_of_channel() {
+    fn a_sign_in_an_older_build_kept_reads_whole_after_the_update() {
         let long = format!(
             "{{\"access\":\"{}\",\"refresh\":\"r-1\"}}",
             "a".repeat(3000)
         );
+        // Saved as those builds saved it: in parts, the same as now.
         secrets::set_mcp_sign_in("survives", &long).unwrap();
-        for _ in 0..3 {
-            crate::keychain::simulate_new_build("mcp-oauth:survives");
+        let head = crate::keychain::read(&secrets::mcp_sign_in_account("survives", 0)).found();
+        let parts: usize = head.unwrap().split_once('\n').unwrap().0.parse().unwrap();
+        assert!(parts > 1);
+        // Every part read, then gone from Trek's own store, then all in the older one at once.
+        let saved: Vec<(String, String)> = (0..parts)
+            .map(|n| secrets::mcp_sign_in_account("survives", n))
+            .map(|a| (a.clone(), crate::keychain::read(&a).found().unwrap()))
+            .collect();
+        for (account, _) in &saved {
+            crate::keychain::delete(account).unwrap();
+        }
+        for (account, part) in &saved {
+            crate::keychain::plant_shared(account, part);
+        }
+        for _ in 0..2 {
             assert_eq!(
                 secrets::mcp_sign_in("survives").as_deref(),
                 Some(long.as_str())
             );
             assert!(!secrets::mcp_sign_in_locked("survives"));
         }
+        for n in 0..parts {
+            let account = secrets::mcp_sign_in_account("survives", n);
+            assert!(!crate::keychain::in_older_store(&account), "part {n} moved");
+        }
         secrets::delete_mcp_sign_in("survives");
         assert_eq!(secrets::mcp_sign_in("survives"), None);
     }
 
-    /// One an older build saved for itself (0.4.78 and before) is locked: Connections says so
-    /// and Allow access moves it over, part by part, never to be asked for again.
+    /// One a build signed some other way saved for itself (0.4.78 and before) is locked:
+    /// Connections says so, and Allow access makes it Trek's own, part by part.
     #[test]
     fn a_sign_in_an_older_build_saved_is_offered_to_allow_and_then_kept() {
         let mut server = McpServerConfig::http("older", "https://mcp.example.com/mcp", vec![]);
@@ -3044,8 +3109,9 @@ keep_in_tray = false
         let whole = r#"{"access":"a-1","refresh":"r-1"}"#;
         assert_eq!(secrets::mcp_sign_in("older").as_deref(), Some(whole));
         assert!(server.locked_secrets().is_empty());
-        crate::keychain::simulate_new_build("mcp-oauth:older");
+        // Read quietly from then on.
         assert_eq!(secrets::mcp_sign_in("older").as_deref(), Some(whole));
+        assert!(server.locked_secrets().is_empty());
     }
 
     /// A sign-in is kept in parts small enough for Windows' Credential Manager, follows a
@@ -3305,6 +3371,15 @@ keep_in_tray = false
         assert!(!s.tools.computer_use);
         let s: Settings = toml::from_str("[tools]\ncomputer_use = true\n").unwrap();
         assert!(s.tools.computer_use);
+    }
+
+    #[test]
+    fn spoken_sending_is_on_unless_turned_off() {
+        assert!(Settings::default().general.voice_send);
+        let s: Settings = toml::from_str("[general]\nsend_with_cmd_enter = true\n").unwrap();
+        assert!(s.general.voice_send, "a settings file from before it");
+        let s: Settings = toml::from_str("[general]\nvoice_send = false\n").unwrap();
+        assert!(!s.general.voice_send);
     }
 
     #[test]

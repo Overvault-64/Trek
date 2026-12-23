@@ -307,6 +307,78 @@ turn, permission, queue, sub-agent, git job or phone watching it, and whose rows
 keep its `LiveThread` with `loaded` false so `ensure_loaded` brings it back as it does a thread
 never opened.
 
+## Dictation
+
+Taken on 2026-12-21 on the same Mac at a load average of 6 to 16 ("after" again on 2026-12-22, at 35 to 110), with 115 recordings: 43 openly licensed ones
+of people reading and talking, and 72 lines spoken by the system's voices (accents, noise, speed, hesitation,
+corrections, file and function names, spoken commands). "Before" is `SFSpeechRecognizer` as Trek used it;
+"after" is what `dictate_bench` runs: the helper, `fuse.rs` and `written.rs`. No microphone was opened, so how
+long the microphone itself takes to start isn't in here.
+
+| What | Before | After |
+|---|---|---|
+| Words wrong, people | 14.6 % | 6.7 % |
+| Words wrong, spoken lines against what was meant | 19.2 % | 4.7 % |
+| Names written as the project does (36) | 12 | 34 |
+| Lines exactly as meant (72) | 3 | 47 |
+| First words after speech starts, median / 90th percentile | 0.74 / 0.97 s | 0.74 / 0.99 s |
+| ✓ to the final text, median / 90th percentile | 0.03 / 0.13 s | 0.09 / 0.21 s |
+
+The first words come no sooner: Apple's recognizers wait about as long for their first guess, old and new. The
+helper is started when the pointer reaches the mic (0.3 to 0.9 s) and sound from the first moment is kept for it.
+
+```sh
+script/cargo-locked build --release -p trek-dictate --example dictate_bench
+<target>/release/examples/dictate_bench <cases.json> <names.txt> <out.jsonl>   # trek-dictate-helper beside it
+```
+
+## Reopening an idle session
+
+To give memory back, Trek ends an agent's process after 90 seconds of quiet and starts it again, on the same session, with
+the next message (`crates/trek-app/src/idle_sessions.rs`). The first token of a message to a reopened session takes about
+twice as long as one to a session that is still running. This is where that time goes, measured with real Claude Code
+(2.1.353, Opus 5.5) on the machine Trek is built on, which was busy with other builds: load averages from 13 to 56 on 10
+cores, so absolute times are worse than a quiet machine's.
+
+```sh
+cargo run -p trek-agents --example reopen_latency -- 5 --model claude-opus-5-5
+cargo run -p trek-agents --example reopen_latency -- 5 --trek-mcp <path to the trek-mcp binary>   # with Trek's tool servers
+```
+
+It starts a session, sends a message, sends another while the process lives, ends the process as the idle stop does, and
+then sends a message to a new process on the same session (`--resume`), once at once and once after the process has had
+8 seconds to start. The time is from sending the message to the first streamed text. The example uses real Claude Code on
+the login of whoever runs it: four one-word turns a round.
+
+| First text after a message, median of 5 (range) | ms |
+|---|---|
+| To the live session | 867 (740–1,023) |
+| To a reopened session, sent as soon as it starts | 1,375 (1,282–2,229) |
+| To a reopened session started 8 s before | 781 (595–884) |
+
+In the app (isolated build, composer, `TREK_PERF=1`; each "reopened" followed 105 s of quiet) the live session answered in
+a median 806 ms (665–1,019, 5 messages) and the reopened one in 1,518 ms (1,278–1,842, 3 messages), a new session in
+2,290 ms (1). The reopened time
+is the live time plus the time Claude Code takes to start and read the session back, 0.5 to 0.8 s here, and it is spent
+before the message is read: the `Started` event of a reopened session came 460 to 1,150 ms after the message, against
+under 100 ms for a live one. Once the process is up, a reopened session answers as fast as a live one.
+
+The example, which has none of Trek's own work around the process, shows the same half second (it starts a session with
+low effort; the app uses high). So little of the wait is Trek's: what it does before the process starts (the folder, the
+tool servers' settings, the transcript log) is not visible in these runs, and six of Trek's tool servers made no
+difference beyond the noise (the session was up 230 to 1,120 ms after the message with them, 450 to 900 without, on Haiku
+under load). Starting the process when the user begins to type (`Workspace::warm_thread`, from the composer
+once two characters are typed, except in a slash command or an edit) takes it out of the wait for anyone who types
+for as long as the process takes to start, 0.5 to 1.2 s here, before sending (a test,
+`typing_keeps_a_session_and_starts_one_that_went` in `crates/trek-app/tests/lifecycle.rs`, holds that). A message that
+arrives with no typing before it (a pasted one, a bot's) still pays it; the first dictated words count as typing. Memory at rest is what the idle stop
+is for, so a process is not kept for a thread that has only been looked at.
+
+An earlier benchmark with real Claude Code saw a median 6.6 s to the first token after a reopen against 3.1 s for a live
+session. These runs did not reach those times, live or reopened; the ratio, 1.6 here and 1.9 in the app, is close to
+their 2.1. The size of the
+difference depends on how long the Claude Code process takes to start on the machine, which a busy one stretches.
+
 ## What didn't need changing
 
 - **Idle timers.** A hidden Trek has nothing that ticks for nothing: in 20 seconds of `sample` its threads spent nearly all their

@@ -279,6 +279,50 @@ fn a_card_shows_the_group_in_the_transcript_until_it_is_answered() {
 }
 
 #[test]
+fn a_lone_thoughts_open_group_stays_open_as_a_call_joins_it() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.quiet_thread(cx);
+        let ask = AgentEvent::PermissionRequest {
+            request_id: "ask".into(),
+            title: "Run command".into(),
+            detail: "make deploy".into(),
+            prompt: None,
+            call: None,
+        };
+        // A call with no row of its own ends the thought, and the card takes the bar's place:
+        // the thought is in the transcript.
+        feed(
+            &trek,
+            cx,
+            &id,
+            vec![
+                AgentEvent::ReasoningDelta("Deploy first.".into()),
+                start("t0", "mcp__trek-orchestrate__delegate_task", ""),
+                ask,
+            ],
+        );
+        assert_eq!(trek.rows(cx).len(), 1, "{:?}", trek.rows(cx));
+        trek.click(cx, ("tool-group", 0usize));
+        assert_eq!(trek.rows(cx)[1..], ["  thought"]);
+        feed(
+            &trek,
+            cx,
+            &id,
+            vec![
+                AgentEvent::PermissionResolved {
+                    request_id: "ask".into(),
+                },
+                start("t1", "Run command", "make deploy"),
+                done("t1"),
+                AgentEvent::TurnComplete { error: None },
+            ],
+        );
+        assert_eq!(trek.rows(cx)[1..3], ["  thought", "  tool"]);
+    });
+}
+
+#[test]
 fn the_mock_explores_live_for_every_window() {
     run(async |cx| {
         let trek = open(cx);

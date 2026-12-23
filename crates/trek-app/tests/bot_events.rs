@@ -1,8 +1,9 @@
-//! Bots that start work by themselves (docs/product-digest-and-events.md, "Phase 6"), end to end
-//! through the workspace, with stand-ins for Sentry, a mailbox, this Mac's calendar and a school
-//! feed. What happened starts one piece of work, ever: over sleep, a restart, a flood and no
-//! network. The attacks are here too: a title that gives orders, a limit reached or a pause in
-//! the middle, a grant taken away while it's read, and a bot that was never given any of it.
+//! Bots that start work by themselves (docs/product-digest-and-events.md, "Events that start
+//! work"), end to end through the workspace, with stand-ins for Sentry, a mailbox, this Mac's
+//! calendar and a school feed. What happened starts one piece of work, ever: over sleep, a restart,
+//! a flood and no network. The attacks are here too: a title that gives orders, a limit reached or
+//! a pause in the middle, a grant taken away while it's read, and a bot that was never given any of
+//! it.
 
 mod common;
 
@@ -17,7 +18,7 @@ use trek_app::workspace::desk::stand_in_mail;
 use trek_app::workspace::ground::stand_in_feeds;
 use trek_apple::{AccountKind, Event, Permission, Permissions, Reminder};
 use trek_core::bots::access::Access;
-use trek_core::bots::events::{Events, On};
+use trek_core::bots::events::{Events, On, Rule};
 use trek_core::bots::{Control, fake, store};
 use trek_core::ground::{CALENDAR, REMINDERS, SCHOOL};
 use trek_core::permission_rules::{PermissionRule, RuleAction, RuleKind};
@@ -140,6 +141,7 @@ fn set_up(cx: &mut TestAppContext, given: &[&str]) -> (Trek, World, String) {
         for on in On::ALL {
             ws.bot_event_ask(&quill, on, "mock:say Done.", cx);
         }
+        ws.bot_event_names(&quill, "alder.example", "", cx);
     });
     (trek, world, quill)
 }
@@ -283,7 +285,7 @@ fn nothing_is_read_until_its_turned_on_and_only_what_the_bot_was_given() {
         assert!(!events(&trek, cx, &quill).watch(On::Error).on);
 
         give(&trek, cx, &quill, &[SENTRY, "gmail"]);
-        assert_eq!(offered(cx), [On::Error, On::Recruiter]);
+        assert_eq!(offered(cx), [On::Error, On::Email]);
         look(&trek, cx, 0).await;
         look(&trek, cx, DAY).await;
         assert_eq!(world.calls(), 0);
@@ -300,7 +302,7 @@ fn nothing_is_read_until_its_turned_on_and_only_what_the_bot_was_given() {
         });
         let members = [quill.clone(), wren].map(|bot| Member {
             bot,
-            role: "PR".into(),
+            role: "Writing".into(),
         });
         trek.update(cx, |ws, cx| ws.staff_set(&quill, members.to_vec(), cx))
             .expect("a staff");
@@ -352,7 +354,7 @@ fn five_hundred_errors_are_one_piece_of_work() {
     run(async |cx| {
         let (trek, world, quill) = set_up(cx, &[SENTRY, "gmail"]);
         switch(&trek, cx, &quill, On::Error).await;
-        switch(&trek, cx, &quill, On::Recruiter).await;
+        switch(&trek, cx, &quill, On::Email).await;
         world.set(|w| {
             w.errors = (0..500).map(|i| error(i, 80, "Boom")).collect();
             w.letters = vec![letter("m1", "talent@alder.example", "Hello")];
@@ -527,7 +529,7 @@ fn a_pause_and_a_limit_stop_it() {
         });
         let members = [&wren, &quill].map(|id| Member {
             bot: id.clone(),
-            role: "PR".into(),
+            role: "Writing".into(),
         });
         trek.update(cx, |ws, cx| ws.staff_set(&wren, members.to_vec(), cx))
             .expect("a staff");
@@ -646,7 +648,7 @@ fn a_pause_of_the_staff_stops_the_others_events_too() {
         let members: Vec<Member> = (staff.iter())
             .map(|b| Member {
                 bot: b.clone(),
-                role: "PR".into(),
+                role: "Writing".into(),
             })
             .collect();
         trek.update(cx, |ws, cx| ws.staff_set(&staff[0], members, cx))
@@ -678,7 +680,7 @@ fn yesterdays_limit_holds_nobody_today() {
         });
         let members = [&wren, &quill].map(|id| Member {
             bot: id.clone(),
-            role: "PR".into(),
+            role: "Writing".into(),
         });
         trek.update(cx, |ws, cx| ws.staff_set(&wren, members.to_vec(), cx))
             .expect("a staff");
@@ -952,7 +954,7 @@ fn a_limit_stops_the_next_one_too_and_one_of_the_staffs_at_everyones() {
         give(&trek, cx, &wren, &[SENTRY]);
         let members = [&tern, &wren].map(|id| Member {
             bot: id.clone(),
-            role: "PR".into(),
+            role: "Writing".into(),
         });
         trek.update(cx, |ws, cx| ws.staff_set(&tern, members.to_vec(), cx))
             .expect("a staff");
@@ -1002,7 +1004,7 @@ fn a_grant_taken_away_stops_it_at_once() {
     run(async |cx| {
         let (trek, world, quill) = set_up(cx, &[SENTRY, "gmail"]);
         switch(&trek, cx, &quill, On::Error).await;
-        switch(&trek, cx, &quill, On::Recruiter).await;
+        switch(&trek, cx, &quill, On::Email).await;
         world.set(|w| {
             w.errors = vec![error(1, 80, "Boom")];
             w.letters = vec![letter("m1", "talent@alder.example", "Hello")];
@@ -1042,7 +1044,7 @@ fn a_connection_switched_off_and_on_while_its_read_starts_nothing() {
     let _one = alone();
     run(async |cx| {
         let (trek, world, quill) = set_up(cx, &["gmail"]);
-        switch(&trek, cx, &quill, On::Recruiter).await;
+        switch(&trek, cx, &quill, On::Email).await;
         world.set(|w| w.letters = vec![letter("m1", "talent@alder.example", "Hello")]);
         trek.update(cx, |ws, cx| {
             ws.events_tick(now_ms() + HOUR, cx);
@@ -1052,7 +1054,7 @@ fn a_connection_switched_off_and_on_while_its_read_starts_nothing() {
         });
         settle(&trek, cx).await;
         assert!(threads(&trek, cx, &quill).is_empty());
-        let w = events(&trek, cx, &quill).watch(On::Recruiter);
+        let w = events(&trek, cx, &quill).watch(On::Email);
         assert!(w.on && w.looked.is_none(), "it starts afresh");
     });
 }
@@ -1067,19 +1069,19 @@ fn a_removed_mailbox_is_gone_from_a_switch_thats_off() {
         access.set_kind("gmail", true);
         trek.update(cx, |ws, cx| {
             ws.bot_set_access(&quill, access, cx);
-            ws.bot_event_switch(&quill, On::Recruiter, true, cx);
+            ws.bot_event_switch(&quill, On::Email, true, cx);
             ws.bot_event_mailbox(&quill, "gmail", cx);
-            ws.bot_event_switch(&quill, On::Recruiter, false, cx);
+            ws.bot_event_switch(&quill, On::Email, false, cx);
             ws.bots_forget_connection("gmail");
         });
         let kept = store::load().into_iter().find(|b| b.id == quill).unwrap();
-        let w = kept.trek.unwrap().events.unwrap().watch(On::Recruiter);
+        let w = kept.trek.unwrap().events.unwrap().watch(On::Email);
         assert!(!w.on && w.mailbox.is_none());
     });
 }
 
 #[test]
-fn a_recruiters_email_starts_it_from_the_mailbox_the_owner_named() {
+fn an_email_from_whom_the_owner_named_starts_it_from_that_inbox() {
     let _one = alone();
     run(async |cx| {
         let (trek, world, quill) = set_up(cx, &["gmail", "gmail-2"]);
@@ -1087,14 +1089,14 @@ fn a_recruiters_email_starts_it_from_the_mailbox_the_owner_named() {
         let mut old = letter("m0", "talent@alder.example", "Hello");
         old["date"] = json!((chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339());
         world.set(|w| w.letters = vec![old]);
-        switch(&trek, cx, &quill, On::Recruiter).await;
+        switch(&trek, cx, &quill, On::Email).await;
         // Of two, none is picked by itself, so none is read.
         look(&trek, cx, HOUR).await;
         assert_eq!(world.calls(), 0);
         trek.update(cx, |ws, cx| {
             // Not one of its own.
             ws.bot_event_mailbox(&quill, "gmail-9", cx);
-            assert!(ws.bot_events(&quill).watch(On::Recruiter).mailbox.is_none());
+            assert!(ws.bot_events(&quill).watch(On::Email).mailbox.is_none());
             ws.bot_event_mailbox(&quill, "gmail-2", cx);
         });
         settle(&trek, cx).await;
@@ -1127,6 +1129,165 @@ fn a_recruiters_email_starts_it_from_the_mailbox_the_owner_named() {
     });
 }
 
+/// With nobody named, no inbox is read; a ready-made rule needs no names.
+#[test]
+fn an_inbox_is_read_once_its_said_which_emails_count() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &["gmail"]);
+        trek.update(cx, |ws, cx| ws.bot_event_names(&quill, " , ", "", cx));
+        switch(&trek, cx, &quill, On::Email).await;
+        look(&trek, cx, HOUR).await;
+        assert_eq!(world.calls(), 0);
+
+        // Recruiters are for a bot with the Career template, not for any.
+        let rules = |cx: &TestAppContext| trek.read(cx, |ws, _| ws.bot_event_rules(&quill));
+        assert_eq!(rules(cx), [Rule::Named, Rule::Bill, Rule::Invitation]);
+        trek.update(cx, |ws, cx| {
+            ws.bot_event_rule(&quill, Rule::Recruiter, cx);
+            assert_eq!(ws.bot_events(&quill).watch(On::Email).rule, Rule::Named);
+            ws.bot_event_rule(&quill, Rule::Bill, cx);
+        });
+        settle(&trek, cx).await;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        world.set(|w| {
+            w.letters = vec![
+                letter("m1", "maya@alder.example", "Hello"),
+                letter("m2", "billing@tern.example", "Your invoice for June"),
+            ]
+        });
+        look(&trek, cx, 2 * HOUR).await;
+        let started = threads(&trek, cx, &quill);
+        assert_eq!(started.len(), 1);
+        let said = told(&trek, cx, &started[0]).await;
+        assert!(said.contains("looks like a bill") && said.contains("(message m2)"));
+        assert!(!said.contains("maya@alder.example"), "{said}");
+
+        // Taken off again, a bot that had something of the template still finds it there.
+        trek.update(cx, |ws, cx| {
+            for given in [&["gmail", "trek-cv"][..], &["gmail"]] {
+                ws.bot_set_access(&quill, access(given), cx);
+            }
+        });
+        assert!(rules(cx).contains(&Rule::Recruiter));
+    });
+}
+
+/// An email that's there when another name is added isn't lost, though the inbox is read again.
+#[test]
+fn naming_someone_else_doesnt_lose_the_email_that_was_waiting() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &["gmail"]);
+        switch(&trek, cx, &quill, On::Email).await;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        world.set(|w| w.letters = vec![letter("m1", "maya@alder.example", "Hello")]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        trek.update(cx, |ws, cx| {
+            ws.bot_event_names(&quill, "alder.example, tern.example", "", cx)
+        });
+        settle(&trek, cx).await;
+        look(&trek, cx, HOUR).await;
+        let started = threads(&trek, cx, &quill);
+        assert_eq!(started.len(), 1);
+        assert!(told(&trek, cx, &started[0]).await.contains("(message m1)"));
+    });
+}
+
+/// New bot's Inbox helper starts once it's made, or says what's missing.
+#[test]
+fn an_inbox_helper_is_made_with_the_inbox_it_looks_in() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, _, quill) = set_up(cx, &[]);
+        trek.update(cx, |ws, cx| {
+            ws.navigate(trek_app::workspace::Route::Bots, cx);
+            ws.select_bot(Some(quill.clone()), cx);
+        });
+        trek.render(cx);
+        trek.click(cx, "bot-add");
+        trek.render(cx);
+        trek.click(cx, "hire-role-inbox");
+        trek.render(cx);
+        let down = |cx: &mut TestAppContext| {
+            use gpui_kit::test::TestWindowExt as _;
+            use gpui_kit::{ScrollDelta, point, px};
+            trek.window(cx, |window, cx| {
+                window.scroll(
+                    "bots-hire",
+                    ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+                    cx,
+                )
+            });
+            trek.render(cx);
+        };
+        down(cx);
+        trek.click(cx, "event-people");
+        trek.type_text(cx, "Maya Orr <maya@alder.example>");
+        trek.click(cx, "hire-go");
+        trek.render(cx);
+        let bots = |cx: &TestAppContext| trek.read(cx, |ws, _| ws.bots.bots.clone());
+        assert_eq!(bots(cx).len(), 1, "it has no inbox to look in");
+
+        // The second is instead of the first.
+        trek.click(cx, ("hire-use", 0usize));
+        trek.render(cx);
+        trek.click(cx, ("hire-use", 1usize));
+        trek.render(cx);
+        down(cx);
+        trek.click(cx, "hire-go");
+        settle(&trek, cx).await;
+        let made = bots(cx).pop().unwrap();
+        assert_eq!(bots(cx).len(), 2);
+        let w = events(&trek, cx, &made.id).watch(On::Email);
+        assert!(w.ready(On::Email), "{w:?}");
+        assert_eq!(w.people, ["maya@alder.example"]);
+        assert_eq!(w.mailbox.as_deref(), Some("gmail-2"));
+    });
+}
+
+/// A bot saved when recruiters were all an inbox was watched for goes on as it was.
+#[test]
+fn a_bot_from_before_still_starts_on_a_recruiters_email() {
+    let _one = alone();
+    run(async |cx| {
+        let (trek, world, quill) = set_up(cx, &["gmail", "trek-cv"]);
+        let file = store::dir().join("bots.json");
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let trek_bot = &mut saved["bots"][0]["trek"];
+        // What came since isn't in it.
+        trek_bot.as_object_mut().unwrap().remove("career");
+        trek_bot["events"] = json!({
+            "watches": { "recruiter": {
+                "on": true, "ask": "mock:say Done.", "mailbox": "gmail", "from": now_ms() - HOUR,
+            } },
+            "most": 4,
+        });
+        std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let kept = store::load();
+        assert!(kept[0].trek.as_ref().unwrap().has_career());
+        trek.update(cx, |ws, _| ws.bots.bots = kept);
+        world.set(|w| {
+            w.letters = vec![
+                letter("m1", "robin@example.com", "Dinner on Friday"),
+                letter("m2", "maya@talent.tern.example", "Hello"),
+            ]
+        });
+        look(&trek, cx, HOUR).await;
+        let started = threads(&trek, cx, &quill);
+        assert_eq!(started.len(), 1);
+        let said = told(&trek, cx, &started[0]).await;
+        assert!(said.contains("looks like a recruiter's") && said.contains("(message m2)"));
+        assert!(!said.contains("Dinner"), "{said}");
+        // And an older Trek finds it where it left it.
+        let now: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(
+            now["bots"][0]["trek"]["events"]["watches"]["recruiter"]["mailbox"],
+            "gmail"
+        );
+    });
+}
+
 /// A mailbox nobody signed in to is none of the bot's, though it was given it: an event neither
 /// offers it nor reads it, and one signed out of is read no more.
 #[test]
@@ -1143,7 +1304,7 @@ fn an_event_never_reads_a_mailbox_nobody_signed_in_to() {
         };
         let offered = |cx: &TestAppContext| {
             trek.read(cx, |ws, _| {
-                ws.bot_events_offered(&quill).contains(&On::Recruiter)
+                ws.bot_events_offered(&quill).contains(&On::Email)
             })
         };
         signed_in(cx, "gmail", false);
@@ -1152,9 +1313,9 @@ fn an_event_never_reads_a_mailbox_nobody_signed_in_to() {
 
         signed_in(cx, "gmail", true);
         assert!(offered(cx));
-        switch(&trek, cx, &quill, On::Recruiter).await;
+        switch(&trek, cx, &quill, On::Email).await;
         trek.update(cx, |ws, cx| ws.bot_event_mailbox(&quill, "gmail-2", cx));
-        let watch = |cx: &TestAppContext| events(&trek, cx, &quill).watch(On::Recruiter);
+        let watch = |cx: &TestAppContext| events(&trek, cx, &quill).watch(On::Email);
         assert_eq!(watch(cx).mailbox.as_deref(), Some("gmail"));
         world.set(|w| w.letters = vec![letter("m1", "talent@alder.example", "Hello")]);
         look(&trek, cx, HOUR).await;
@@ -1189,11 +1350,11 @@ fn another_account_is_another_mailbox_and_stays_off_till_its_turned_on() {
         };
         let pick = |cx: &mut TestAppContext| {
             trek.update(cx, |ws, cx| {
-                ws.bot_event_switch(&quill, On::Recruiter, true, cx);
+                ws.bot_event_switch(&quill, On::Email, true, cx);
                 ws.bot_event_mailbox(&quill, "gmail", cx);
             })
         };
-        let watch = |cx: &TestAppContext| events(&trek, cx, &quill).watch(On::Recruiter);
+        let watch = |cx: &TestAppContext| events(&trek, cx, &quill).watch(On::Email);
         signed_in(cx, "robin@example.com");
         pick(cx);
         settle(&trek, cx).await;

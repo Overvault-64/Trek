@@ -998,10 +998,10 @@ mod tests {
     bundleID=[ NULL ]
     bundle path="/usr/sbin/universalaccessd"
     pid = 683 token=[sess=100021 pid=683 uid:501,501,501 g:20,20 pV:1664] !signalled type="BackgroundOnly" flavor=3 Version=[ NULL ]  fileType="????" creator="????" Arch=ARM64
-123) "Touchline 27" ASN:0x0-0x1a9aa99: (in front)
-    bundleID="local.tobias.Touchline27"
-    bundle path="/Users/tobias/Applications/Touchline 27.app"
-    executable path="/Users/tobias/Applications/Touchline 27.app/Contents/MacOS/FM26MacEditor"
+123) "Sketchpad 27" ASN:0x0-0x1a9aa99: (in front)
+    bundleID="local.me.Sketchpad27"
+    bundle path="/Users/me/Applications/Sketchpad 27.app"
+    executable path="/Users/me/Applications/Sketchpad 27.app/Contents/MacOS/SketchpadEditor"
     pid = 42521 token=[sess=100021 pid=42521 uid:501,501,501 g:20,20 pV:2790489] type="Foreground" flavor=3 Version="4" fileType="APPL" creator="????" Arch=ARM64
     coalition: 57984  { 42521 42523 42580 42582 }
 124) "Raycast" ASN:0x0-0x1a9ea9d:
@@ -1013,9 +1013,9 @@ mod tests {
             parse_lsappinfo_list(out),
             vec![
                 RunningApp {
-                    name: "Touchline 27".into(),
-                    bundle_id: Some("local.tobias.Touchline27".into()),
-                    path: Some("/Users/tobias/Applications/Touchline 27.app".into()),
+                    name: "Sketchpad 27".into(),
+                    bundle_id: Some("local.me.Sketchpad27".into()),
+                    path: Some("/Users/me/Applications/Sketchpad 27.app".into()),
                     pid: 42521,
                 },
                 RunningApp {
@@ -1030,7 +1030,7 @@ mod tests {
         assert!(
             looks_like_bundle_id("com.apple.TextEdit") && !looks_like_bundle_id("TextEdit.app")
         );
-        assert!(!looks_like_bundle_id("Touchline 27") && !looks_like_bundle_id("Notes"));
+        assert!(!looks_like_bundle_id("Sketchpad 27") && !looks_like_bundle_id("Notes"));
     }
 
     #[test]

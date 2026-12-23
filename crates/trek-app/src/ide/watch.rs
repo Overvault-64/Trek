@@ -246,10 +246,10 @@ impl IdeWorkbench {
                         // A panic on the dispatch queue would abort the app: a batch that can't be
                         // sorted is let through whole instead (rules read again next time).
                         let all = paths.clone();
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        trek_caught::caught(|| {
                             let ignores = guard.get_or_insert_with(|| Ignores::new(&given));
                             sort(paths, &real, &given, ignores)
-                        }))
+                        })
                         .unwrap_or_else(|_| {
                             *guard = None;
                             Batch {

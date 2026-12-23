@@ -13,7 +13,7 @@ struct AnswerField: View {
                 SecureField("Type a secret answer", text: $text)
                     .textContentType(.password)
             } else {
-                TextField(secret ? "Type a secret answer" : "Or type an answer", text: $text)
+                TextField(text: $text, prompt: .hint(secret ? "Type a secret answer" : "Or type an answer")) { Text(secret ? "Type a secret answer" : "Or type an answer") }
                     .textInputAutocapitalization(secret ? .never : nil)
                     .autocorrectionDisabled(secret)
             }

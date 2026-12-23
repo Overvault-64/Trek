@@ -5,6 +5,7 @@
 //!   ready-then-eof         "ready" on stdout, then read stdin to its end and exit 0
 //!   echo <text…>           args joined by spaces on stdout, with a newline
 //!   print <text…>          the same without the newline
+//!   say-exit <code> <text…> `print`, then exit with `code` (a CLI that answers and fails)
 //!   stderr <text…>         the same on stderr
 //!   exit [<code>]          exit with `code` (0 when absent or not a number); later args ignored
 //!   upper                  stdin, upper-cased, on stdout (a formatter for tests)
@@ -76,6 +77,12 @@ pub fn run() -> i32 {
             print!("{}", args.collect::<Vec<_>>().join(" "));
             std::io::stdout().flush().unwrap();
             0
+        }
+        Some("say-exit") => {
+            let code = args.next().and_then(|c| c.parse().ok()).unwrap_or(1);
+            print!("{}", args.collect::<Vec<_>>().join(" "));
+            std::io::stdout().flush().unwrap();
+            code
         }
         Some("stderr") => {
             eprintln!("{}", args.collect::<Vec<_>>().join(" "));
@@ -193,7 +200,8 @@ fn copied_as(name: &str) -> Option<std::path::PathBuf> {
 
 /// A made-up `gh` answering from files in `dir`, its own folder: `pr view` prints `view.json`,
 /// `run view` `log.txt` (`run.json` asked with `--json`, when there is one), `run list`
-/// `runs.json`, `api rate_limit` `rate.json`, and every call is noted in `calls`
+/// `runs.json`, `api rate_limit` `rate.json`, a job's notes
+/// (`api .../annotations`) `notes.txt`, and every call is noted in `calls`
 /// (its arguments joined by spaces). With `offline` there, it fails as `gh` does with no
 /// connection.
 fn fake_gh(dir: &std::path::Path, args: &[String]) -> i32 {
@@ -218,6 +226,7 @@ fn fake_gh(dir: &std::path::Path, args: &[String]) -> i32 {
         (Some("run"), Some("view")) => "log.txt",
         (Some("run"), Some("list")) => "runs.json",
         (Some("api"), Some("rate_limit")) => "rate.json",
+        (Some("api"), Some(path)) if path.ends_with("/annotations") => "notes.txt",
         _ => return 0,
     };
     let mut out = std::io::stdout().lock();

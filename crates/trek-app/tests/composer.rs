@@ -38,6 +38,52 @@ fn drafts_stay_with_their_thread() {
     });
 }
 
+/// Undo takes back what was typed for a thread across a visit to another.
+#[test]
+fn undo_takes_back_what_was_typed_before_a_thread_switch() {
+    run(async |cx| {
+        let trek = open(cx);
+        let a = trek.quiet_thread(cx);
+        trek.type_text(cx, "for A");
+        let b = trek.quiet_thread(cx);
+        trek.type_text(cx, "for B");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(a), cx));
+        assert_eq!(trek.composer_text(cx), "for A");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(b), cx));
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "", "B keeps its own history");
+    });
+}
+
+#[test]
+fn leaving_an_empty_draft_discards_its_history() {
+    run(async |cx| {
+        let trek = open(cx);
+        let a = trek.quiet_thread(cx);
+        trek.type_text(cx, "discard me");
+        trek.press(cx, "secondary-a");
+        trek.press(cx, "backspace");
+        assert_eq!(trek.composer_text(cx), "");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "discard me");
+        trek.press(
+            cx,
+            if cfg!(target_os = "macos") {
+                "cmd-shift-z"
+            } else {
+                "ctrl-y"
+            },
+        );
+        assert_eq!(trek.composer_text(cx), "");
+        trek.quiet_thread(cx);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(a), cx));
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "");
+    });
+}
+
 /// A message a rewind puts back lands in its own thread's composer and doesn't follow the user
 /// to another thread.
 #[test]
@@ -425,6 +471,69 @@ fn a_pick_with_the_caret_gone_from_the_token_replaces_nothing() {
     });
 }
 
+/// In a paragraph the prompt wraps, Home and End go to the ends of the line shown, a second press
+/// on to the paragraph's; Up on the first line goes to the start and sets the column there, so
+/// Down lands at the start of the next line, not back where Up began.
+#[test]
+fn home_end_and_the_arrows_follow_the_lines_shown() {
+    run(async |cx| {
+        let trek = open(cx);
+        let said = "the quick brown fox jumps over the lazy dog ".repeat(12);
+        let said = said.trim_end();
+        trek.type_text(cx, said);
+        trek.render(cx);
+        let caret = |trek: &Trek, cx: &gpui_kit::TestAppContext| trek.composer_caret(cx);
+        assert_eq!(caret(&trek, cx), said.len());
+
+        trek.press(cx, "home");
+        let last_line = caret(&trek, cx);
+        assert!(0 < last_line && last_line < said.len(), "{last_line}");
+        trek.press(cx, "home");
+        assert_eq!(caret(&trek, cx), 0, "a second Home: the paragraph's start");
+
+        trek.press(cx, "end");
+        let first_line = caret(&trek, cx);
+        assert!(0 < first_line && first_line < said.len(), "{first_line}");
+        trek.press(cx, "end");
+        assert_eq!(
+            caret(&trek, cx),
+            said.len(),
+            "a second End: the paragraph's end"
+        );
+
+        trek.press(cx, "home");
+        trek.press(cx, "home");
+        assert_eq!(caret(&trek, cx), 0);
+        for _ in 0..5 {
+            trek.press(cx, "right");
+        }
+        trek.press(cx, "up");
+        assert_eq!(caret(&trek, cx), 0);
+        trek.press(cx, "down");
+        let second_line = caret(&trek, cx);
+        assert!(second_line > 5, "{second_line}");
+        // From the start of a line shown, Home goes on to the paragraph's; from inside it, it
+        // would stop at the line's.
+        trek.press(cx, "home");
+        assert_eq!(
+            caret(&trek, cx),
+            0,
+            "Down landed at {second_line}, not at the start of the line"
+        );
+
+        // The end of a line shown is the same offset as the start of the next: Down keeps the
+        // column of the end, where the caret is drawn.
+        trek.press(cx, "end");
+        assert_eq!(caret(&trek, cx), first_line);
+        trek.press(cx, "down");
+        let below_the_end = caret(&trek, cx);
+        assert!(
+            below_the_end > first_line + first_line / 2,
+            "Down from the end of the line, at {first_line}, landed at {below_the_end}"
+        );
+    });
+}
+
 /// A picker with no rows has nothing for Enter to pick: `echo $HOME` or `thanks @bob` sends.
 #[test]
 fn enter_sends_when_the_picker_has_no_rows() {
@@ -725,7 +834,7 @@ fn confirming_dictation_commits_the_text() {
         assert_eq!(voice_phase(&trek, cx), Phase::Idle);
         assert_eq!(
             trek.composer_text(cx),
-            "Note: make the buttons bigger, but keep the padding."
+            "Note: Make the buttons bigger, but keep the padding."
         );
         assert!(
             trek.visible(cx, "send") && !trek.visible(cx, "voice-row"),
@@ -734,7 +843,7 @@ fn confirming_dictation_commits_the_text() {
         trek.type_text(cx, " Thanks");
         assert_eq!(
             trek.composer_text(cx),
-            "Note: make the buttons bigger, but keep the padding. Thanks",
+            "Note: Make the buttons bigger, but keep the padding. Thanks",
             "the caret is after the words"
         );
 
@@ -747,7 +856,7 @@ fn confirming_dictation_commits_the_text() {
         assert_eq!(voice_phase(&trek, cx), Phase::Finishing);
         cx.executor().advance_clock(GRACE);
         trek.render(cx);
-        assert_eq!(trek.composer_text(cx), "all right");
+        assert_eq!(trek.composer_text(cx), "All right");
         assert_eq!(voice_phase(&trek, cx), Phase::Idle);
     });
 }
@@ -816,6 +925,24 @@ fn waveform_levels_rise_fast_and_fall_slowly() {
         levels.push(0.5);
     }
     assert_eq!(levels.bars().len(), KEPT, "the history is capped");
+    // A quiet voice, an ordinary one and a loud one look it, and a fan is the room, not speech.
+    let peak = |room: f32, voice: f32| {
+        let mut l = Levels::default();
+        for i in 0..200 {
+            l.push(if i % 10 < 5 { voice } else { room });
+        }
+        l.bars().rev().take(20).fold(0., f32::max)
+    };
+    let (soft, usual, loud) = (peak(0.05, 0.3), peak(0.05, 0.5), peak(0.05, 0.85));
+    assert!(soft > 0.3 && soft < 0.5, "{soft}");
+    assert!(usual > soft + 0.15 && usual < loud - 0.15, "{usual}");
+    assert!(loud > 0.85, "{loud}");
+    let mut fan = Levels::default();
+    for _ in 0..600 {
+        fan.push(0.3);
+    }
+    let last = fan.bars().last().unwrap();
+    assert!(last < 0.15, "a steady hum settles to dots: {last}");
     assert_eq!(loudness_db(-160.), 0.);
     assert_eq!(loudness_db(0.), 1.);
     assert_eq!(loudness_db(f32::NEG_INFINITY), 0.);
@@ -882,7 +1009,8 @@ fn the_voice_toolbar_moves_through_its_states() {
         v.step(Event::GraceOver),
         Effect {
             end: true,
-            commit: Some("there you".into()),
+            commit: Some("There you".into()),
+            heard: Some("there you".into()),
             ..Default::default()
         }
     );
@@ -939,7 +1067,7 @@ fn the_voice_toolbar_moves_through_its_states() {
     v.step(started(true));
     v.step(Event::Partial("half a thought".into()));
     let e = v.step(Event::Background);
-    assert_eq!((e.end, e.commit.as_deref()), (true, Some("half a thought")));
+    assert_eq!((e.end, e.commit.as_deref()), (true, Some("Half a thought")));
     assert!(e.toast.is_some_and(|t| t.contains("background")));
     v.step(Event::Mic);
     v.step(started(true));
@@ -959,7 +1087,8 @@ fn the_voice_toolbar_moves_through_its_states() {
         v.step(Event::Failed("No speech detected".into())),
         Effect {
             end: true,
-            commit: Some("ship it".into()),
+            commit: Some("Ship it".into()),
+            heard: Some("ship it".into()),
             ..Default::default()
         }
     );
@@ -977,7 +1106,8 @@ fn the_voice_toolbar_moves_through_its_states() {
         v.step(Event::Final("from the file".into())),
         Effect {
             end: true,
-            commit: Some("from the file".into()),
+            commit: Some("From the file.".into()),
+            heard: Some("from the file".into()),
             ..Default::default()
         }
     );
@@ -1049,8 +1179,8 @@ fn the_voice_toolbar_moves_through_its_states() {
         value: "ab".into(),
         cursor: 1,
     });
-    v.step(Event::Partial(" x ".into()));
-    assert_eq!(v.preview(), ("a x b".to_string(), 2..3));
+    v.step(Event::Partial(" the ".into()));
+    assert_eq!(v.preview(), ("a the b".to_string(), 2..5));
 }
 
 /// Every toast's message, in order.
@@ -1085,11 +1215,11 @@ fn the_mic_opens_a_take_and_puts_in_what_it_heard() {
         trek.render(cx);
         assert_eq!(
             voice_preview(&trek, cx),
-            ("Note: make the buttons".to_string(), 6..22)
+            ("Note: Make the buttons".to_string(), 6..22)
         );
         dictation.hear(Heard::Partial("make the buttons bigger".into()));
         trek.render(cx);
-        assert_eq!(voice_preview(&trek, cx).0, "Note: make the buttons bigger");
+        assert_eq!(voice_preview(&trek, cx).0, "Note: Make the buttons bigger");
         assert_eq!(trek.composer_text(cx), "Note:", "nothing typed until ✓");
 
         trek.click(cx, "voice-confirm");
@@ -1178,6 +1308,362 @@ fn a_long_take_keeps_every_sentence_across_pauses() {
             "✕ drops the whole take"
         );
         assert!(!dictation.mic_open());
+    });
+}
+
+/// What goes in is what was said as it would be written, and undo brings the words back as they
+/// were heard, then takes them out.
+#[test]
+fn undo_brings_back_the_words_as_they_were_heard() {
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        trek.type_text(cx, "Note:");
+        trek.click(cx, "dictate");
+        let heard = "Um, make it red. Scratch that. Make it blue.";
+        dictation.hear(Heard::Partial(heard.into()));
+        trek.render(cx);
+        assert_eq!(voice_preview(&trek, cx).0, "Note: Make it blue.");
+        trek.click(cx, "voice-confirm");
+        dictation.hear(Heard::Final(heard.into()));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Note: Make it blue.");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), format!("Note: {heard}"));
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "Note:");
+    });
+}
+
+/// `text` as Apple's recognizers are heard, each `|` a pause of 0.7 s.
+fn paused(text: &str) -> trek_app::dictate::said::Said {
+    let mut said = trek_app::dictate::said::Said::default();
+    let mut pauses = Vec::new();
+    for (i, part) in text.split(" | ").enumerate() {
+        if i > 0 {
+            said.text.push(' ');
+            pauses.push((said.text.len(), 0.7));
+        }
+        said.text.push_str(part);
+    }
+    said.pauses = Some(pauses);
+    said
+}
+
+/// Say `text` with the mic's own button and be quiet: a take that asks to be sent ends by itself.
+fn say(
+    trek: &Trek,
+    cx: &mut gpui_kit::TestAppContext,
+    dictation: &trek_app::dictate::fake::Fake,
+    text: &str,
+) {
+    use trek_app::composer::voice::{Phase, TICK};
+    use trek_app::dictate::Heard;
+    let quiet = |cx: &mut gpui_kit::TestAppContext| {
+        for _ in 0..40 {
+            cx.executor().advance_clock(TICK);
+            cx.run_until_parked();
+        }
+    };
+    trek.click(cx, "dictate");
+    dictation.hear(Heard::Partial(paused(text)));
+    trek.render(cx);
+    // Still talking: nothing happens.
+    dictation.set_level(0.8);
+    quiet(cx);
+    assert_eq!(voice_phase(trek, cx), Phase::Listening);
+    dictation.set_level(0.);
+    quiet(cx);
+}
+
+/// The user's messages in a thread.
+fn sent(trek: &Trek, cx: &gpui_kit::TestAppContext, id: &str) -> Vec<String> {
+    trek.items(cx, id)
+        .into_iter()
+        .filter_map(|i| match i {
+            trek_core::store::Item::User { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// "Send it" after a finished sentence and a pause sends the message to the thread it was said
+/// in: the take ends once it's quiet, the text goes in, and it's sent after a wait in which esc,
+/// typing, or a click in the text keeps it.
+#[test]
+fn send_it_sends_after_a_wait_that_can_be_stopped() {
+    use trek_app::composer::voice::{Phase, SENDING};
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        in_front(&trek, cx);
+        let id = trek.quiet_thread(cx);
+        let ask = |cx: &mut gpui_kit::TestAppContext| {
+            say(&trek, cx, &dictation, "Fix the test. | Send it.");
+            assert_eq!(voice_preview(&trek, cx).0, "Fix the test.");
+            assert_eq!(
+                voice_phase(&trek, cx),
+                Phase::Finishing,
+                "it ends by itself"
+            );
+            dictation.hear(Heard::Final(paused("Fix the test. | Send it.")));
+            trek.render(cx);
+            assert_eq!(voice_phase(&trek, cx), Phase::Sending);
+            assert_eq!(trek.composer_text(cx), "Fix the test.");
+            assert!(!dictation.mic_open());
+        };
+        let empty = |cx: &mut gpui_kit::TestAppContext| {
+            for _ in 0..8 {
+                trek.press(cx, "secondary-z");
+            }
+            assert_eq!(trek.composer_text(cx), "");
+        };
+        ask(cx);
+        trek.press(cx, "escape");
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test.", "esc keeps it");
+        empty(cx);
+
+        ask(cx);
+        trek.type_text(cx, " Thanks");
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test. Thanks");
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle, "so does typing");
+        empty(cx);
+
+        ask(cx);
+        trek.click(cx, "composer-text");
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle, "so does a click");
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test.");
+        empty(cx);
+        assert!(sent(&trek, cx, &id).is_empty());
+
+        ask(cx);
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+        assert_eq!(trek.composer_text(cx), "", "it went");
+        assert_eq!(trek.thread_id(cx), id);
+        assert_eq!(sent(&trek, cx, &id), ["Fix the test."]);
+    });
+}
+
+/// Another thread, or the window behind others, while the wait runs: nothing goes anywhere, and
+/// the words stay where they were said.
+#[test]
+fn send_it_sends_nothing_once_nobody_is_looking() {
+    use trek_app::composer::voice::{Phase, SENDING};
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        in_front(&trek, cx);
+        let said = "Fix the test. | Send it.";
+        let behind = |cx: &mut gpui_kit::TestAppContext| {
+            gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
+            cx.run_until_parked();
+        };
+
+        let a = trek.quiet_thread(cx);
+        say(&trek, cx, &dictation, said);
+        dictation.hear(Heard::Final(paused(said)));
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Sending);
+        let b = trek.quiet_thread(cx);
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert!(sent(&trek, cx, &a).is_empty() && sent(&trek, cx, &b).is_empty());
+        assert_eq!(trek.composer_text(cx), "", "nothing follows into another");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(a.clone()), cx));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test.");
+
+        // Hidden during the wait.
+        let c = trek.quiet_thread(cx);
+        say(&trek, cx, &dictation, said);
+        dictation.hear(Heard::Final(paused(said)));
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Sending);
+        behind(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test.");
+        assert!(sent(&trek, cx, &c).is_empty());
+
+        // Hidden while the text settled, and back before it had: no wait even starts.
+        in_front(&trek, cx);
+        let d = trek.quiet_thread(cx);
+        say(&trek, cx, &dictation, said);
+        assert_eq!(voice_phase(&trek, cx), Phase::Finishing);
+        behind(cx);
+        in_front(&trek, cx);
+        dictation.hear(Heard::Final(paused(said)));
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Fix the test.");
+        assert!(sent(&trek, cx, &d).is_empty());
+    });
+}
+
+/// Sending an older message that's being changed takes the conversation back to it: only a press
+/// does that. And what's typed counts: "but don't" holds back what's said after it.
+#[test]
+fn send_it_is_words_where_sending_would_surprise() {
+    use trek_app::composer::voice::{Phase, SENDING};
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        in_front(&trek, cx);
+        let id = trek.quiet_thread(cx);
+        let composer = cx.read(|cx| trek.root.read(cx).composer.clone());
+        trek.window(cx, |window, cx| {
+            composer.update(cx, |c, cx| {
+                c.compose(&id, "Old words.", &[], Some("u1".into()), window, cx)
+            })
+        });
+        let finish = |cx: &mut gpui_kit::TestAppContext, said: &str| {
+            trek.click(cx, "voice-confirm");
+            dictation.hear(Heard::Final(paused(said)));
+            trek.render(cx);
+            assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+            cx.executor().advance_clock(SENDING);
+            trek.render(cx);
+            assert!(sent(&trek, cx, &id).is_empty());
+        };
+        let said = "Fix the test. | Send it.";
+        say(&trek, cx, &dictation, said);
+        finish(cx, said);
+        assert_eq!(trek.composer_text(cx), "Old words. Fix the test. Send it.");
+        trek.press(cx, "escape");
+
+        trek.type_text(cx, "Write the mail but don't");
+        let said = "Post it. | Send it.";
+        say(&trek, cx, &dictation, said);
+        finish(cx, said);
+        assert_eq!(
+            trek.composer_text(cx),
+            "Write the mail but don't Post it. Send it."
+        );
+    });
+}
+
+/// A take of only "send it" sends what's typed.
+#[test]
+fn send_it_alone_sends_what_is_typed() {
+    use trek_app::composer::voice::{Phase, SENDING};
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        in_front(&trek, cx);
+        let id = trek.quiet_thread(cx);
+        // Nothing to send: those are words.
+        trek.click(cx, "dictate");
+        dictation.hear(Heard::Final("Send it.".into()));
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Idle);
+        assert_eq!(trek.composer_text(cx), "Send it.");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "");
+
+        trek.type_text(cx, "fix the test");
+        trek.click(cx, "dictate");
+        dictation.hear(Heard::Final("Send it.".into()));
+        trek.render(cx);
+        assert_eq!(voice_phase(&trek, cx), Phase::Sending);
+        assert_eq!(trek.composer_text(cx), "fix the test");
+        cx.executor().advance_clock(SENDING);
+        trek.render(cx);
+        assert_eq!(sent(&trek, cx, &id), ["fix the test"]);
+    });
+}
+
+/// What's typed stays when words are said with some of it selected, and undo gives back exactly
+/// what was there.
+#[test]
+fn dictating_with_a_selection_keeps_what_is_typed() {
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        for (select, raw, written) in [
+            (
+                "secondary-a",
+                "one two Um, and a half.",
+                "one two and a half.",
+            ),
+            (
+                "shift-left",
+                "one tw Um, and a half. o",
+                "one tw and a half o",
+            ),
+        ] {
+            trek.type_text(cx, "one two");
+            trek.press(cx, select);
+            trek.click(cx, "dictate");
+            dictation.hear(Heard::Final("Um, and a half.".into()));
+            trek.render(cx);
+            assert_eq!(trek.composer_text(cx), written);
+            trek.press(cx, "secondary-z");
+            assert_eq!(trek.composer_text(cx), raw);
+            trek.press(cx, "secondary-z");
+            assert_eq!(trek.composer_text(cx), "one two");
+            trek.press(cx, "secondary-a");
+            trek.press(cx, "backspace");
+        }
+    });
+}
+
+/// "Scratch that" can leave nothing of a take: undo still brings back what was said.
+#[test]
+fn a_take_scratched_to_nothing_can_be_undone() {
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        trek.type_text(cx, "Note:");
+        trek.click(cx, "dictate");
+        dictation.hear(Heard::Final(paused("Make it red. | Scratch that.")));
+        trek.render(cx);
+        assert_eq!(trek.composer_text(cx), "Note:");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "Note: Make it red. Scratch that.");
+        trek.press(cx, "secondary-z");
+        assert_eq!(trek.composer_text(cx), "Note:");
+    });
+}
+
+/// Dictation is told the project's names, and writes them as the project does.
+#[test]
+fn dictation_writes_the_projects_names() {
+    use trek_app::dictate::{Heard, fake};
+    run(async |cx| {
+        let dictation = fake::install();
+        let trek = open(cx);
+        trek.type_text(cx, "About `ensure_permission`:");
+        trek.click(cx, "dictate");
+        let names = dictation.names();
+        assert!(names.exact("ensure_permission").is_some());
+        assert!(names.exact("usage").is_some(), "slash commands");
+        dictation.hear(Heard::Final(
+            "The ensure permission function is slow.".into(),
+        ));
+        trek.render(cx);
+        assert_eq!(
+            trek.composer_text(cx),
+            "About `ensure_permission`: The ensure_permission function is slow."
+        );
     });
 }
 
@@ -1399,7 +1885,7 @@ fn a_take_waiting_for_its_speech_model_shows_the_download() {
         assert!(!trek.visible(cx, "voice-preparing"));
         dictation.hear(Heard::Partial("make it so".into()));
         trek.render(cx);
-        assert_eq!(voice_preview(&trek, cx).0, "Note: make it so");
+        assert_eq!(voice_preview(&trek, cx).0, "Note: Make it so");
         assert_eq!(dictation.abandoned(), 1, "nothing more was given up");
     });
 }
@@ -2271,7 +2757,7 @@ fn a_new_line_carries_a_list_on() {
     });
 }
 
-// ---------- The predicted next message ----------
+// ---------- The prediction after the caret ----------
 
 /// Trek's window comes to the front: a model is asked only while someone is at the prompt.
 fn in_front(trek: &Trek, cx: &mut gpui_kit::TestAppContext) {
@@ -2296,22 +2782,15 @@ fn predicting(
     model
 }
 
-/// A model that finishes whatever sentence is being typed with " and show me the result", and
-/// says `next` when asked for a whole next message.
-fn finishing(
-    next: &'static str,
-) -> impl Fn(&trek_predict::Asked) -> Option<String> + Send + 'static {
+/// A model that finishes the word being typed with "ing", and goes on as a model does (" and
+/// show me the result", which isn't kept: only the word's end is).
+fn finishing() -> impl Fn(&trek_predict::Asked) -> Option<String> + Send + 'static {
     move |asked| {
-        Some(
-            match asked
-                .prompt
-                .rsplit_once("Unfinished message: ")
-                .and_then(|(_, typed)| typed.strip_suffix("\nFinished message:"))
-            {
-                Some(typed) => format!("{typed} and show me the result"),
-                None => next.to_string(),
-            },
-        )
+        let typed = asked
+            .prompt
+            .rsplit_once("Unfinished message: ")
+            .and_then(|(_, typed)| typed.strip_suffix("\nFinished message:"))?;
+        Some(format!("{typed}ing and show me the result"))
     }
 }
 
@@ -2348,34 +2827,23 @@ async fn settle(trek: &Trek, cx: &mut gpui_kit::TestAppContext) {
     .await;
 }
 
-/// The messages the user has sent in a thread.
-fn sent(trek: &Trek, cx: &gpui_kit::TestAppContext, id: &str) -> Vec<String> {
-    trek.items(cx, id)
-        .into_iter()
-        .filter_map(|i| match i {
-            trek_core::store::Item::User { text, .. } => Some(text),
-            _ => None,
-        })
-        .collect()
-}
-
-/// With nothing typed, once the agent's turn has ended, the prompt shows a whole next message
-/// in grey, written from the conversation. It's no part of the prompt's text until Tab takes
-/// it, and taking it sends nothing.
+/// Nothing is guessed for an empty prompt, even once the agent's turn has ended. A pause in a
+/// word brings its end in grey, written with the conversation in view. It's no part of the
+/// prompt's text until Tab takes it, and taking it sends nothing.
 #[test]
-fn a_next_message_is_predicted_when_the_turn_ends_and_tab_takes_it() {
+fn a_word_is_finished_after_a_pause_and_tab_takes_it() {
     run(async |cx| {
         let trek = open(cx);
-        let model = predicting(&trek, cx, finishing("now add a test for the empty case"));
+        let model = predicting(&trek, cx, finishing());
         let id = trek.send(cx, "Show a short answer");
-        // While the agent works there's nothing to predict.
-        assert_eq!(prediction(&trek, cx), None);
         trek.wait_done(cx, &id, trek_core::RunState::Idle).await;
-        assert_eq!(
-            predicted(&trek, cx).await,
-            "now add a test for the empty case"
-        );
-        assert_eq!(trek.composer_text(cx), "", "it isn't typed");
+        settle(&trek, cx).await;
+        assert_eq!(prediction(&trek, cx), None, "no guess at a next message");
+        assert_eq!(predictions_asked(&trek, cx), 0);
+
+        trek.type_text(cx, "now keep zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
+        assert_eq!(trek.composer_text(cx), "now keep zipp", "it isn't typed");
         let asked = model.asked();
         assert_eq!(asked.len(), 1);
         assert!(
@@ -2390,9 +2858,9 @@ fn a_next_message_is_predicted_when_the_turn_ends_and_tab_takes_it() {
         );
 
         trek.press(cx, "tab");
-        assert_eq!(trek.composer_text(cx), "now add a test for the empty case");
+        assert_eq!(trek.composer_text(cx), "now keep zipping");
         assert_eq!(prediction(&trek, cx), None);
-        // Nothing was sent, and nothing more is offered for the message just taken.
+        // Nothing was sent, and nothing more is offered for the word just taken.
         settle(&trek, cx).await;
         assert_eq!(sent(&trek, cx, &id), ["Show a short answer"]);
         assert_eq!(trek.read(cx, |ws, _| ws.turn_running(&id)), false);
@@ -2402,85 +2870,84 @@ fn a_next_message_is_predicted_when_the_turn_ends_and_tab_takes_it() {
         trek.press(cx, "enter");
         assert_eq!(
             sent(&trek, cx, &id),
-            ["Show a short answer", "now add a test for the empty case"]
+            ["Show a short answer", "now keep zipping"]
         );
     });
 }
 
-/// While typing, a pause brings the rest of the sentence. Typing what it says keeps it (and
-/// asks nothing again); typing anything else puts it away at once.
+/// While typing, a pause in a word brings its end. Typing what it says keeps it (and asks
+/// nothing again); typing anything else puts it away at once.
 #[test]
-fn a_pause_in_typing_finishes_the_sentence_and_typing_through_keeps_it() {
+fn a_pause_in_a_word_finishes_it_and_typing_through_keeps_it() {
     run(async |cx| {
         let trek = open(cx);
-        let model = predicting(&trek, cx, finishing("unused"));
+        let model = predicting(&trek, cx, finishing());
         trek.quiet_thread(cx);
         // Typed in three goes without a pause: one request, for all of it.
         trek.type_text(cx, "run");
         trek.type_text(cx, " the");
-        trek.type_text(cx, " tests");
+        trek.type_text(cx, " zipp");
         assert_eq!(prediction(&trek, cx), None, "not before the pause");
         assert_eq!(predictions_asked(&trek, cx), 0);
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         assert_eq!(predictions_asked(&trek, cx), 1);
         assert!(
             model.asked()[0]
                 .prompt
-                .ends_with("Unfinished message: run the tests\nFinished message:"),
+                .ends_with("Unfinished message: run the zipp\nFinished message:"),
             "{}",
             model.asked()[0].prompt
         );
-        assert_eq!(trek.composer_text(cx), "run the tests");
+        assert_eq!(trek.composer_text(cx), "run the zipp");
 
         // Typed through: it moves on past what was typed.
-        trek.type_text(cx, " and");
-        assert_eq!(
-            prediction(&trek, cx).as_deref(),
-            Some(" show me the result")
-        );
-        trek.type_text(cx, " s");
-        assert_eq!(prediction(&trek, cx).as_deref(), Some("how me the result"));
+        trek.type_text(cx, "i");
+        assert_eq!(prediction(&trek, cx).as_deref(), Some("ng"));
         settle(&trek, cx).await;
         assert_eq!(predictions_asked(&trek, cx), 1, "nothing asked again");
 
         // Anything else puts it away at once.
         trek.type_text(cx, "x");
         assert_eq!(prediction(&trek, cx), None);
-        assert_eq!(trek.composer_text(cx), "run the tests and sx");
+        assert_eq!(trek.composer_text(cx), "run the zippix");
     });
 }
 
-/// The next-word key takes a prediction a word at a time; with none up, it moves the caret as
-/// it always did.
+/// After a space no word is being typed, so nothing is offered: not even where the message has
+/// the same words earlier and goes on after them. The next word is finished once it's started.
 #[test]
-fn the_next_word_key_takes_a_prediction_word_by_word() {
+fn after_a_space_nothing_is_offered() {
     run(async |cx| {
         let trek = open(cx);
-        predicting(&trek, cx, finishing("unused"));
+        let model = predicting(&trek, cx, finishing());
+        trek.quiet_thread(cx);
+        trek.type_text(cx, "now run the zipp fast_tests and now run the zipp ");
+        settle(&trek, cx).await;
+        assert_eq!(prediction(&trek, cx), None);
+        trek.type_text(cx, "fas");
+        assert_eq!(predicted(&trek, cx).await, "t_tests");
+        // The message's own word: the model is asked for neither.
+        assert!(model.asked().is_empty());
+    });
+}
+
+/// The next-word key takes a prediction, as Tab does; with none up, it moves the caret as it
+/// always did.
+#[test]
+fn the_next_word_key_takes_a_prediction() {
+    run(async |cx| {
+        let trek = open(cx);
+        predicting(&trek, cx, finishing());
         trek.quiet_thread(cx);
         let next_word = if cfg!(target_os = "macos") {
             "alt-right"
         } else {
             "ctrl-right"
         };
-        trek.type_text(cx, "run the tests");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, "then keep zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         trek.press(cx, next_word);
-        assert_eq!(trek.composer_text(cx), "run the tests and");
-        assert_eq!(
-            prediction(&trek, cx).as_deref(),
-            Some(" show me the result")
-        );
-        trek.press(cx, next_word);
-        trek.press(cx, next_word);
-        assert_eq!(trek.composer_text(cx), "run the tests and show me");
-        assert_eq!(prediction(&trek, cx).as_deref(), Some(" the result"));
-        // Tab takes what's left.
-        trek.press(cx, "tab");
-        assert_eq!(
-            trek.composer_text(cx),
-            "run the tests and show me the result"
-        );
+        assert_eq!(trek.composer_text(cx), "then keep zipping");
         assert_eq!(prediction(&trek, cx), None);
 
         // With no prediction the key is the caret's: from the start, past the first word.
@@ -2493,11 +2960,8 @@ fn the_next_word_key_takes_a_prediction_word_by_word() {
         trek.press(cx, "left");
         assert_eq!(slash_completion(&trek, cx).2, 0);
         trek.press(cx, next_word);
-        assert_eq!(slash_completion(&trek, cx).2, 3);
-        assert_eq!(
-            trek.composer_text(cx),
-            "run the tests and show me the result"
-        );
+        assert_eq!(slash_completion(&trek, cx).2, 4);
+        assert_eq!(trek.composer_text(cx), "then keep zipping");
     });
 }
 
@@ -2507,27 +2971,27 @@ fn the_next_word_key_takes_a_prediction_word_by_word() {
 fn escape_puts_a_prediction_away_for_good() {
     run(async |cx| {
         let trek = open(cx);
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         trek.quiet_thread(cx);
-        trek.type_text(cx, "run the tests");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, "run the zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         trek.press(cx, "escape");
         assert_eq!(prediction(&trek, cx), None);
-        assert_eq!(trek.composer_text(cx), "run the tests");
+        assert_eq!(trek.composer_text(cx), "run the zipp");
         settle(&trek, cx).await;
         assert_eq!(prediction(&trek, cx), None);
         assert_eq!(predictions_asked(&trek, cx), 1);
         // More typing brings the next.
-        trek.type_text(cx, " twice");
-        assert_eq!(trek.composer_text(cx), "run the tests twice");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, " twice and zapp");
+        assert_eq!(trek.composer_text(cx), "run the zipp twice and zapp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         assert_eq!(predictions_asked(&trek, cx), 2);
         // Put away, Tab is the prompt's own again: nothing of the prediction comes with it.
         trek.press(cx, "escape");
         assert_eq!(prediction(&trek, cx), None);
         trek.press(cx, "tab");
         assert!(
-            !trek.composer_text(cx).contains("show me"),
+            !trek.composer_text(cx).contains("zapping"),
             "{:?}",
             trek.composer_text(cx)
         );
@@ -2540,7 +3004,7 @@ fn escape_puts_a_prediction_away_for_good() {
 fn predictions_keep_out_of_the_way_of_commands_pickers_and_arrows() {
     run(async |cx| {
         let trek = open(cx);
-        predicting(&trek, cx, finishing("then push it"));
+        predicting(&trek, cx, finishing());
         slash_commands_for_test(&trek, cx);
         // A command: its own completion, and Tab takes that.
         trek.type_text(cx, "/imp");
@@ -2573,17 +3037,17 @@ fn predictions_keep_out_of_the_way_of_commands_pickers_and_arrows() {
 
         // The arrows move the caret, prediction or not: nothing is taken, nothing sent.
         trek.press(cx, "backspace");
-        trek.type_text(cx, "the tests");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, "the zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         trek.press(cx, "up");
         trek.press(cx, "down");
-        assert_eq!(trek.composer_text(cx), "look at the tests");
+        assert_eq!(trek.composer_text(cx), "look at the zipp");
         // With the caret anywhere but the end there's nothing to take.
         trek.press(cx, "left");
         assert_eq!(prediction(&trek, cx), None);
         trek.press(cx, "tab");
         assert!(
-            !trek.composer_text(cx).contains("show me"),
+            !trek.composer_text(cx).contains("zipping"),
             "{:?}",
             trek.composer_text(cx)
         );
@@ -2596,10 +3060,10 @@ fn predictions_keep_out_of_the_way_of_commands_pickers_and_arrows() {
 fn an_input_method_composing_has_no_prediction() {
     run(async |cx| {
         let trek = open(cx);
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         trek.quiet_thread(cx);
-        trek.type_text(cx, "run the tests");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, "run the zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         let composer = cx.read(|cx| trek.root.read(cx).composer.clone());
         trek.window(cx, |window, cx| {
             composer.update(cx, |c, cx| c.compose_with_input_method("ni", window, cx))
@@ -2612,7 +3076,7 @@ fn an_input_method_composing_has_no_prediction() {
         // Tab is the input method's or the prompt's, never the prediction's.
         trek.press(cx, "tab");
         assert!(
-            !trek.composer_text(cx).contains("show me"),
+            !trek.composer_text(cx).contains("zipping"),
             "{:?}",
             trek.composer_text(cx)
         );
@@ -2625,10 +3089,10 @@ fn an_input_method_composing_has_no_prediction() {
 fn a_card_waiting_for_an_answer_has_no_prediction() {
     run(async |cx| {
         let trek = open(cx);
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         let id = trek.send(cx, "mock:permission");
         trek.wait_needs_you(cx, &id).await;
-        trek.type_text(cx, "run the tests");
+        trek.type_text(cx, "run the zipp");
         settle(&trek, cx).await;
         assert_eq!(prediction(&trek, cx), None);
         assert_eq!(predictions_asked(&trek, cx), 0);
@@ -2641,12 +3105,13 @@ fn a_card_waiting_for_an_answer_has_no_prediction() {
 fn secrets_are_kept_from_the_model_that_predicts() {
     run(async |cx| {
         let trek = open(cx);
-        let model = predicting(&trek, cx, finishing("then deploy it"));
+        let model = predicting(&trek, cx, finishing());
         // Made here, so no secret's shape is written in this file.
         let secret = format!("PASSWORD={}", "hunter2".repeat(2));
         let id = trek.send(cx, &format!("Show a short answer, the login is {secret}"));
         trek.wait_done(cx, &id, trek_core::RunState::Idle).await;
-        assert_eq!(predicted(&trek, cx).await, "then deploy it");
+        trek.type_text(cx, "now zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         let asked = model.asked();
         assert_eq!(asked.len(), 1);
         assert!(
@@ -2655,7 +3120,7 @@ fn secrets_are_kept_from_the_model_that_predicts() {
             asked[0].prompt
         );
         // Typed into the prompt: the model isn't asked.
-        trek.type_text(cx, &format!("log in with {secret} and"));
+        trek.type_text(cx, &format!(" and log in with {secret} and zapp"));
         settle(&trek, cx).await;
         assert_eq!(prediction(&trek, cx), None);
         assert_eq!(model.asked().len(), 1);
@@ -2736,14 +3201,14 @@ fn predictions_are_on_by_default_only_on_the_device() {
             ws.settings.general.predict_next = None;
             cx.notify();
         });
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         assert_eq!(
             trek.read(cx, |ws, _| ws.prediction_source()),
             Some(Source::OnDevice)
         );
         assert!(trek.read(cx, |ws, _| ws.predictions_on()));
-        trek.type_text(cx, " again");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, " and zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         trek.update(cx, |ws, cx| {
             ws.settings.general.predict_next = Some(false);
             cx.notify();
@@ -2767,7 +3232,7 @@ fn a_yes_to_predictions_covers_only_the_model_and_address_it_named() {
         trek.quiet_thread(cx);
         in_front(&trek, cx);
         // Whatever a server is asked, a stand-in hears it, so nothing is sent anywhere.
-        let server = std::sync::Arc::new(trek_predict::Scripted::new(finishing("unused")));
+        let server = std::sync::Arc::new(trek_predict::Scripted::new(finishing()));
         let heard = server.clone();
         // On before, for Apple's model (`Some(true)`, no model named), which isn't ready now:
         // Apple Intelligence off, its model downloading, or not looked at yet. Ollama runs, but
@@ -2825,8 +3290,8 @@ fn a_yes_to_predictions_covers_only_the_model_and_address_it_named() {
                 .as_deref(),
             Some("192.0.2.10:11434")
         );
-        trek.type_text(cx, " now");
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        trek.type_text(cx, " now zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         assert_eq!(server.asked().len(), 1);
 
         // Ollama moves to another address: that one had no yes.
@@ -2879,26 +3344,24 @@ fn a_yes_to_predictions_covers_only_the_model_and_address_it_named() {
     });
 }
 
-/// A model is asked only while someone is at the prompt. A turn that ends with Trek behind
-/// other windows asks nothing; coming back to it asks then.
+/// A model is asked only while someone is at the prompt. A word left half typed with Trek
+/// behind other windows asks nothing; coming back to it asks then.
 #[test]
 fn nothing_is_predicted_while_the_window_is_in_the_background() {
     run(async |cx| {
         let trek = open(cx);
-        let model = predicting(&trek, cx, finishing("now add a test for the empty case"));
+        let model = predicting(&trek, cx, finishing());
         let id = trek.send(cx, "Show a short answer");
-        gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
         trek.wait_done(cx, &id, trek_core::RunState::Idle).await;
+        gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
+        trek.type_text(cx, "now zipp");
         settle(&trek, cx).await;
         assert_eq!(prediction(&trek, cx), None);
         assert_eq!(predictions_asked(&trek, cx), 0);
         assert!(model.asked().is_empty());
 
         in_front(&trek, cx);
-        assert_eq!(
-            predicted(&trek, cx).await,
-            "now add a test for the empty case"
-        );
+        assert_eq!(predicted(&trek, cx).await, "ing");
         assert_eq!(predictions_asked(&trek, cx), 1);
     });
 }
@@ -2915,7 +3378,7 @@ fn a_cancelled_prediction_is_asked_again() {
             if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 return Err(trek_predict::Failure::Cancelled);
             }
-            Ok(finishing("unused")(asked).unwrap_or_default())
+            Ok(finishing()(asked).unwrap_or_default())
         }));
         let stand_in = model.clone();
         trek.update(cx, |ws, cx| {
@@ -2924,14 +3387,14 @@ fn a_cancelled_prediction_is_asked_again() {
         });
         in_front(&trek, cx);
         trek.quiet_thread(cx);
-        trek.type_text(cx, "run the tests");
+        trek.type_text(cx, "run the zipp");
         settle(&trek, cx).await;
         assert_eq!(predictions_asked(&trek, cx), 1);
         assert_eq!(prediction(&trek, cx), None);
         // Looked at again (the window comes back to the front): asked again, and answered.
         gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
         in_front(&trek, cx);
-        assert_eq!(predicted(&trek, cx).await, " and show me the result");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         assert_eq!(predictions_asked(&trek, cx), 2);
     });
 }
@@ -2951,7 +3414,7 @@ fn settings_say_where_predictions_are_written_or_why_not() {
             let said = shown::take();
             let at = said
                 .iter()
-                .position(|line| line == "Predict my next message")
+                .position(|line| line == "Predict what I'm typing")
                 .expect("the row");
             said[at + 1].clone()
         };
@@ -2959,7 +3422,7 @@ fn settings_say_where_predictions_are_written_or_why_not() {
             ws.navigate(Route::Settings(SettingsPage::General), cx)
         });
         let off = said(&trek, cx);
-        assert!(off.contains("Tab takes it"), "{off}");
+        assert!(off.contains("Tab or "), "{off}");
         assert!(off.contains("none can yet"), "{off}");
         assert!(off.contains("Ollama, LM Studio or llama.cpp"), "{off}");
         for excuse in ["coming soon", "not included", "not yet available", "sorry"] {
@@ -2967,7 +3430,7 @@ fn settings_say_where_predictions_are_written_or_why_not() {
         }
         assert!(!trek.visible(cx, "predict-model"));
 
-        predicting(&trek, cx, finishing("unused"));
+        predicting(&trek, cx, finishing());
         let on = said(&trek, cx);
         assert!(on.contains("Apple's on-device model writes it"), "{on}");
         assert!(on.contains("nothing leaves"), "{on}");

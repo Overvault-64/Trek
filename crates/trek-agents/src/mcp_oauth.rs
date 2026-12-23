@@ -443,7 +443,7 @@ fn now() -> u64 {
 }
 
 /// A fresh random string for PKCE's verifier and the `state`: 64 hex characters.
-fn random() -> Result<String, String> {
+pub(crate) fn random() -> Result<String, String> {
     trek_ipc::token().map_err(|e| format!("No random numbers from the system: {e}"))
 }
 
@@ -756,7 +756,7 @@ pub async fn begin_with(
 }
 
 /// A port of this computer's for the browser to come back to, none of `avoid`.
-async fn open_port(avoid: &[u16]) -> Result<tokio::net::TcpListener, String> {
+pub(crate) async fn open_port(avoid: &[u16]) -> Result<tokio::net::TcpListener, String> {
     let why =
         |e: std::io::Error| format!("Couldn't open a port for the browser to come back to: {e}");
     // Those turned down stay open meanwhile, so each try is given another.
@@ -906,10 +906,10 @@ impl SignIn {
         let (listener, phone, state) = (self.listener, self.phone, &self.state);
         let came = async move {
             let Some(phone) = phone else {
-                return came_back(listener, state).await;
+                return came_back(listener, state, false).await;
             };
             let answer = tokio::select! {
-                here = came_back(listener, state) => return here,
+                here = came_back(listener, state, false) => return here,
                 // A phone has the page, and the port here is closed. While none does, or the way
                 // to one is gone, it's waited for here.
                 Ok(answer) = phone => answer,
@@ -968,8 +968,24 @@ impl SignIn {
     }
 }
 
+/// The code the browser brings back to `listener` with this sign-in's `state` (another sign-in
+/// that isn't OAuth discovery's, OpenRouter's own: `free_start`), or why it brought none. A
+/// return with no state and no code is a no: OpenRouter sends no state back then.
+pub(crate) async fn code_from_browser(
+    listener: tokio::net::TcpListener,
+    state: &str,
+) -> Result<String, String> {
+    came_back(listener, state, true).await.map(|came| came.code)
+}
+
 /// The browser's request to the callback that carries this sign-in's `state`.
-async fn came_back(listener: tokio::net::TcpListener, state: &str) -> Result<Came, String> {
+/// `no_state_on_no`: the provider sends no `state` back when the user says no (OpenRouter), so a
+/// return with neither a state nor a code is that no, not a stray visit.
+async fn came_back(
+    listener: tokio::net::TcpListener,
+    state: &str,
+    no_state_on_no: bool,
+) -> Result<Came, String> {
     loop {
         let (mut sock, _) = listener
             .accept()
@@ -993,16 +1009,28 @@ async fn came_back(listener: tokio::net::TcpListener, state: &str) -> Result<Cam
             .and_then(|l| l.strip_prefix("GET "))
             .and_then(|l| l.split_whitespace().next())
             .unwrap_or_default();
-        let query = url::Url::parse(&format!("http://127.0.0.1{target}"))
+        let returned = url::Url::parse(&format!("http://127.0.0.1{target}"))
             .ok()
-            .filter(|u| u.path() == CALLBACK)
+            .filter(|u| u.path() == CALLBACK);
+        let query = returned
+            .as_ref()
             .map(|u| query_of(u.query().unwrap_or_default()))
             .unwrap_or_default();
         let ours = query
             .get("state")
             .is_some_and(|s| trek_ipc::same_secret(s, state));
+        let declined = no_state_on_no
+            && returned.is_some()
+            && !query.contains_key("state")
+            && !query.contains_key("code");
         // Not ours: a favicon, a stray visit, another sign-in's return.
-        let answer = ours.then(|| answer_of(&query));
+        let answer = if ours {
+            Some(answer_of(&query))
+        } else if declined {
+            Some(Err("It was declined in the browser.".to_string()))
+        } else {
+            None
+        };
         let reply = match &answer {
             Some(Ok(_)) => page("Signed in", "You can close this tab and go back to Trek."),
             Some(Err(_)) => page("Not signed in", "Trek says why. You can close this tab."),

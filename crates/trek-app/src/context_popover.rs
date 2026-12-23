@@ -548,6 +548,8 @@ struct LimitRow {
     label: String,
     percent: f32,
     resets: String,
+    /// Where an even pace would have the window by now (`trek_agents::limits::pace`).
+    pace: Option<f32>,
     /// What fills the window when the agent breaks it down (the weekly's per-model shares, say).
     /// Empty where the agent doesn't say: the row then keeps its plain bar on hover.
     split: Vec<(String, f32)>,
@@ -555,10 +557,14 @@ struct LimitRow {
 
 /// The plan's usage limits, as the agent last reported them.
 struct Limits {
+    /// Whose they are, as the Usage card heads them: the agent, the account's label and the plan.
+    provider: Option<(AgentId, Option<String>, Option<String>)>,
     session: Option<LimitRow>,
     weekly: Option<LimitRow>,
     /// The thread is paused at a limit right now.
     paused: Option<String>,
+    /// And the limit hasn't reset since.
+    held: bool,
 }
 
 /// The card's numbers and segments, as [`Card::shown`] hands them to a phone.
@@ -766,7 +772,7 @@ impl Card {
             window,
             reserved,
             parts,
-            limits: Limits::of(ws, thread),
+            limits: Limits::of(ws, scope, thread),
             compact,
             agent: thread.map(|t| t.agent.clone()),
             running: id.is_some_and(|id| ws.turn_running(id)),
@@ -1159,7 +1165,7 @@ impl Card {
                     "{agent} can't compact on request. It does so by itself when it needs to."
                 } else if self.running {
                     "Stop the running turn to compact."
-                } else if self.limits.paused.is_some() {
+                } else if self.limits.held {
                     "The thread is paused at a usage limit."
                 } else {
                     "Has {agent} summarize the conversation so far and go on from that."
@@ -1173,10 +1179,7 @@ impl Card {
                 );
                 (
                     "Compact now",
-                    !(self.no_thread
-                        || self.cant_compact
-                        || self.running
-                        || self.limits.paused.is_some()),
+                    !(self.no_thread || self.cant_compact || self.running || self.limits.held),
                     Some(SharedString::from(why)),
                 )
             }
@@ -1311,7 +1314,7 @@ fn clock() -> f32 {
 
 /// Tabular figures, so numbers that change in place don't jitter. Only on numbers: on the
 /// labels they'd widen the "5" of "5-hour".
-fn figures() -> FontFeatures {
+pub(crate) fn figures() -> FontFeatures {
     FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
 }
 
@@ -1509,22 +1512,36 @@ fn flyout(part: &Part, cx: &App) -> AnyElement {
 }
 
 impl Limits {
-    fn of(ws: &Workspace, thread: Option<&Thread>) -> Limits {
+    fn of(ws: &Workspace, scope: &Scope, thread: Option<&Thread>) -> Limits {
         let Some(thread) = thread else {
             return Limits {
+                provider: None,
                 session: None,
                 weekly: None,
                 paused: None,
+                held: false,
             };
         };
         let now = ws.now();
-        let status = ws.usage_status(&thread.agent.key());
+        let chosen = ws.chosen_prefs_in(scope);
+        let status = match chosen.account.as_deref() {
+            Some(id) => ws.status_on(&chosen.agent, Some(id)),
+            None => ws.usage_status(&chosen.agent.key()),
+        };
         let limits: &[UsageLimit] = status.map_or(&[], |s| s.limits.as_slice());
+        let provider = status.map(|s| {
+            (
+                chosen.agent.clone(),
+                ws.account_label_for(scope, &chosen),
+                s.plan.clone(),
+            )
+        });
         let paused = ws.pause(&thread.id).map(|p| match p.resets_at {
             Some(at) => format!(
                 "Paused at a limit · resets {}",
                 crate::time::reset_clock(at, now)
             ),
+            None if p.cleared => "Paused · its limit has reset".to_string(),
             None => "Paused at a limit".to_string(),
         });
         let session = limits
@@ -1564,9 +1581,11 @@ impl Limits {
             w.split = models;
         }
         Limits {
+            provider,
             session,
             weekly,
             paused,
+            held: ws.held_back(&thread.id),
         }
     }
 
@@ -1590,6 +1609,18 @@ impl Limits {
                 .pt(px(13.5))
                 .pb(px(15.))
                 .gap(px(14.5))
+                .when_some(
+                    self.provider
+                        .clone()
+                        .filter(|_| self.session.is_some() || self.weekly.is_some()),
+                    |el, (agent, label, plan)| {
+                        el.child(
+                            crate::limit_bar::provider_header(&agent, label, plan, cx)
+                                .id("context-limit-provider")
+                                .test_support(),
+                        )
+                    },
+                )
                 .children(
                     self.session
                         .iter()
@@ -1630,6 +1661,7 @@ fn row(limit: &UsageLimit, now: i64, weekly: bool) -> LimitRow {
         .into(),
         percent: limit.percent,
         resets,
+        pace: trek_agents::limits::pace(limit, now),
         split: vec![],
     }
 }
@@ -1638,7 +1670,8 @@ fn row(limit: &UsageLimit, now: i64, weekly: bool) -> LimitRow {
 fn resets_in(ms: i64) -> String {
     let s = (ms / 1000).max(0);
     match s {
-        0..=59 => "under a minute".into(),
+        // Short, so it fits beside "Session limit 100%".
+        0..=59 => "<1 min".into(),
         60..=3_599 => format!("{} min", (s + 30) / 60),
         3_600..=86_399 => format!("{} hr {} min", s / 3_600, (s % 3_600) / 60),
         _ => format!("{} days", (s + 86_399) / 86_400),
@@ -1726,6 +1759,7 @@ fn limit_row(
     };
     let target = (row.percent / 100.).clamp(0., 1.);
     let bar = div()
+        .relative()
         .w_full()
         .h(px(6.))
         .rounded_full()
@@ -1755,6 +1789,14 @@ fn limit_row(
                     move |el, t| el.w(relative(target * t)),
                 )
                 .into_any_element()
+        })
+        // Over the fill, as on the Usage card's bars.
+        .when_some(row.pace.filter(|_| !expanded), |el, pace| {
+            el.child(crate::limit_bar::pace_mark(
+                format!("pace-{}", row.id),
+                pace,
+                cx,
+            ))
         });
     let id = row.id;
     v_flex()

@@ -5,6 +5,8 @@
 //! HandHolding permission gates (`execute_tool`, `edit`, `search`, `web`, `executor`).
 
 pub mod asked;
+mod claude_model;
+pub mod custom;
 pub mod edit;
 pub mod executor;
 pub mod failure;
@@ -17,6 +19,7 @@ pub mod web;
 use crate::rules::Ruling;
 use crate::{AgentEvent, Billing, Command, Decision, SessionConfig, load_image};
 use anyhow::{Context as _, Result, bail};
+use claude_model::{ClaudeModel, Thinking};
 use executor::{ExecutorGone, LocalExecutor, Ran, ToolExecutor};
 use failure::{FailureKind, RequestFailure};
 use futures::StreamExt;
@@ -761,15 +764,20 @@ pub async fn run_with(
     };
     let provider = match options.provider {
         Some(p) => p,
-        None => *direct_provider(provider_id)
-            .with_context(|| format!("unknown provider {provider_id}"))?,
+        None => match direct_provider(provider_id) {
+            Some(p) => *p,
+            None if trek_core::custom_endpoint::is_custom_id(provider_id) => bail!(
+                "This thread's endpoint was removed. Pick another model from the model menu to go on."
+            ),
+            None => bail!("unknown provider {provider_id}"),
+        },
     };
     let key = match &options.api_key {
         Some(given) => given.clone(),
         // Read quietly: a key an earlier copy of Trek saved is locked, and the way to it is
         // Settings (which says what macOS will ask), never a password prompt in the middle of
         // a send.
-        None => match secrets::api_key_lookup(provider.id) {
+        None => match secrets::api_key_lookup(&provider.key_account()) {
             trek_core::keychain::Lookup::Found(k) => Some(k),
             trek_core::keychain::Lookup::Locked if !provider.local => bail!(
                 "Your saved {} key is locked: an earlier copy of Trek saved it, and macOS only lets that copy read it. Open Settings → Models to allow access or paste it again.",
@@ -778,7 +786,7 @@ pub async fn run_with(
             _ => None,
         },
     };
-    if !provider.local && key.is_none() {
+    if provider.needs_key() && key.is_none() {
         bail!(
             "No API key for {}. Add one in Settings → Models.",
             provider.name
@@ -886,7 +894,27 @@ async fn send_turn(
 ) -> Result<TurnResponse> {
     match req.provider.wire {
         Wire::Anthropic => {
-            anthropic_turn(req, thread, partial, events, commands, kept, shutdown).await
+            let threaded = !thread.off;
+            let answer =
+                anthropic_turn(req, thread, partial, events, commands, kept, shutdown).await;
+            // On a thread the API may leave out the model that would have taken over. Asked once
+            // more with the whole conversation, unless some of the answer is on screen.
+            let alone = threaded
+                && partial.trim().is_empty()
+                && answer.as_ref().is_err_and(|e| {
+                    e.downcast_ref::<RequestFailure>()
+                        .is_some_and(|f| f.kind == FailureKind::Declined)
+                })
+                && thread.passed_over;
+            if !alone {
+                return answer;
+            }
+            let mut whole = thread.aside();
+            let answer =
+                anthropic_turn(req, &mut whole, partial, events, commands, kept, shutdown).await;
+            thread.answered = whole.answered;
+            thread.drop_unbound |= whole.drop_unbound;
+            answer
         }
         _ => openai_turn(req, quirks, partial, events, commands, kept, shutdown).await,
     }
@@ -902,6 +930,8 @@ const SUMMARY_MIN_WINDOW: u64 = 32_000;
 const MAX_CUT_OFFS: u32 = 3;
 
 const SUMMARY_PROMPT: &str = "Your context is nearly full and is about to be cleared. Write the notes you'll need to carry on without it. Don't call any tools. Cover the goal and any constraints the user gave; what is done, and which files changed; what you found out that the files won't show; what you were in the middle of and the exact next steps. Be specific: paths, names, commands, error messages. At most 400 words.";
+/// Ends notes the output limit cut off.
+const NOTES_CUT: &str = "\n\n(These notes were cut off here.)";
 const CUT_OFF_PROMPT: &str = "Your answer was cut off by the output limit. Continue from exactly where it stopped, without repeating anything.";
 const NUDGE_PROMPT: &str = "You ended your turn without calling a tool, but your last words say there's more to do. If there is, call the tool now. If the work is finished, say so in a sentence.";
 const REPORT_PROMPT: &str = "You've reached the limit of tool rounds for this answer. Don't call any more tools. Say briefly what you finished, what's left, and anything the user should know.";
@@ -943,7 +973,12 @@ async fn session(
     let mut effort = config.effort;
     let mut hand_holding = config.hand_holding;
     let mut allowed_for_session = HashSet::new();
-    let client = reqwest::Client::new();
+    // A custom endpoint's address is the user's: a redirect isn't followed, so a key goes where it was given.
+    let client = if provider.is_custom() {
+        custom::client(None)
+    } else {
+        reqwest::Client::new()
+    };
     // Keeps one conversation on one upstream where the router can: its prompt cache is there.
     let session_id = format!("trek-{}", next_id());
     events
@@ -1032,6 +1067,11 @@ async fn session(
     let mut used: Option<(u64, usize)> = None;
     // Where the model compacts, as last reported (`AgentEvent::CompactsAt`).
     let mut told_compacts_at: Option<Option<u64>> = None;
+    // The messages a safety check stopped with no answer since, and what was done for each, as
+    // places in `history`: while they're in it, later requests may be stopped for them too.
+    let mut declined: Vec<std::ops::Range<usize>> = Vec::new();
+    // The model that was asked then: another one isn't told of it, so it can answer.
+    let mut declined_model = String::new();
     let mut trail = Trail::default();
     // The files the request under way names that weren't there yet, looked for when the model
     // says it's done.
@@ -1068,6 +1108,13 @@ async fn session(
                     }
                     // Where this message starts in `history`: a request refused outright takes it
                     // back out, so the next message doesn't carry one that can never be sent.
+                    if !declined.is_empty() && declined_model != model {
+                        // The last one first: the places of those before it stay as they are.
+                        for turn in declined.drain(..).rev() {
+                            forget_declined(&mut history, turn.start);
+                        }
+                        used = None;
+                    }
                     let mut turn_start = history.len();
                     if !compacting {
                         let (message, skipped) =
@@ -1102,6 +1149,7 @@ async fn session(
                     let mut checked = config.read_only;
                     let mut overflowed = false;
                     let mut force_fresh = compacting;
+                    let mut notes_bare = false;
                     let mut refused_history = false;
                     let mut whole_output = false;
                     while turn_count < options.max_turns {
@@ -1126,6 +1174,8 @@ async fn session(
                         );
                         let compacts_at = (capped < window)
                             .then(|| capped.saturating_sub(crate::CLAUDE_COMPACT_RESERVE));
+                        // (An answer may still run past there: `full` is all it has.)
+                        let full = window;
                         let window = capped;
                         if told_compacts_at != Some(compacts_at) {
                             told_compacts_at = Some(compacts_at);
@@ -1173,13 +1223,14 @@ async fn session(
                                 observe(&|o| o.request_start(n));
                                 let sent = Instant::now();
                                 // Not for the screen: it's the model talking to itself.
-                                let (sink, _keep) = async_channel::unbounded();
-                                let mut own_thread = Thread {
-                                    off: true,
-                                    drop_unbound: thread.drop_unbound,
-                                    ..Thread::default()
-                                };
+                                let (sink, unseen) = async_channel::unbounded();
+                                let mut own_thread = thread.aside();
                                 let mut partial = String::new();
+                                // Claude's cache of the conversation, nearly a whole window of it,
+                                // answers only a request with the same effort and tool choice: the
+                                // tools are taken away only if it called one instead of writing.
+                                let claude = provider.wire == Wire::Anthropic;
+                                let notes_effort = if claude { effort } else { Effort::Off };
                                 let answer = send_turn(
                                     &TurnRequest {
                                         client: &client,
@@ -1188,12 +1239,16 @@ async fn session(
                                         url,
                                         key: key.as_deref(),
                                         model: &model,
-                                        effort: Effort::Off,
+                                        effort: notes_effort,
                                         system: &system,
                                         history: &asked,
                                         tools: &tools,
-                                        no_tools: true,
-                                        max_output: Some(4_000),
+                                        no_tools: !claude || notes_bare,
+                                        max_output: Some(notes_room(
+                                            claude,
+                                            notes_effort,
+                                            caps.as_ref(),
+                                        )),
                                         caps: caps.as_ref(),
                                         session_id: &session_id,
                                     },
@@ -1206,6 +1261,14 @@ async fn session(
                                     &mut shutdown,
                                 )
                                 .await;
+                                // What it cost is, though: a stopped try, and another model's.
+                                let mut told = false;
+                                while let Ok(e) = unseen.try_recv() {
+                                    if matches!(e, AgentEvent::Usage { .. }) {
+                                        told = true;
+                                        events.send(e).await?;
+                                    }
+                                }
                                 match &answer {
                                     Ok(resp) => {
                                         let (tokens, cost) = match &resp.usage {
@@ -1215,7 +1278,7 @@ async fn session(
                                         observe(&|o| {
                                             o.request_end(n, tokens, cost, sent.elapsed(), None)
                                         });
-                                        if let Some((tokens, cost)) = resp.usage {
+                                        if let Some((tokens, cost)) = resp.usage.filter(|_| !told) {
                                             events
                                                 .send(AgentEvent::Usage {
                                                     model: Some(model.clone()),
@@ -1224,9 +1287,25 @@ async fn session(
                                                 })
                                                 .await?;
                                         }
+                                        // Half the notes read as all of them.
+                                        let cut = resp.finish.as_deref() == Some("length");
+                                        let whole = resp.tool_calls.is_empty() && !cut;
+                                        // Another provider's were asked for bare already: the
+                                        // same request would be cut at the same place.
+                                        if claude && !whole && !notes_bare && !shutdown {
+                                            notes_bare = true;
+                                            continue;
+                                        }
                                         notes = Some(resp.text.trim().to_string())
                                             .filter(|t| !t.is_empty());
-                                        if notes.is_none() {
+                                        if cut && compacting && claude {
+                                            notes = None;
+                                            notes_failed =
+                                                Some("the model's notes were cut off".to_string());
+                                        } else if let Some(notes) = notes.as_mut().filter(|_| cut) {
+                                            // Better than none, as long as they say so.
+                                            notes.push_str(NOTES_CUT);
+                                        } else if notes.is_none() {
                                             notes_failed =
                                                 Some("the model wrote no notes".to_string());
                                         }
@@ -1288,6 +1367,7 @@ async fn session(
                                 .then(|| history.pop())
                                 .flatten();
                             history.clear();
+                            declined.clear();
                             // No thinking from before is left to drop.
                             thread.drop_unbound = false;
                             if !compacting {
@@ -1302,6 +1382,7 @@ async fn session(
                             }
                             used = None;
                             force_fresh = false;
+                            notes_bare = false;
                             if compacting {
                                 events
                                     .send(AgentEvent::Context {
@@ -1366,7 +1447,7 @@ async fn session(
                         }
                         turn_count += 1;
                         let max_output =
-                            output_limit(provider, caps.as_ref(), window, estimate, whole_output);
+                            output_limit(provider, caps.as_ref(), full, estimate, whole_output);
                         let (mut attempt, mut limit_seen) = (0u32, None);
                         let mut partial = String::new();
                         let result = loop {
@@ -1429,7 +1510,7 @@ async fn session(
                                 limit_seen = failed.limit.clone();
                             }
                             if !failed.is_retryable()
-                                || attempt >= failure::MAX_ATTEMPTS
+                                || attempt >= failed.attempts()
                                 || past_deadline()
                             {
                                 break result;
@@ -1443,7 +1524,7 @@ async fn session(
                                         clip_chars(failed.message.trim_end_matches('.'), 200),
                                         wait.as_secs().max(1),
                                         attempt + 1,
-                                        failure::MAX_ATTEMPTS
+                                        failed.attempts()
                                     )))
                                     .await?;
                             }
@@ -1463,9 +1544,7 @@ async fn session(
                             Ok(mut resp) => {
                                 let anthropic = resp.content.is_some();
                                 let cut_off = resp.finish.as_deref() == Some("length");
-                                let in_context = resp.usage.as_ref().map(|(t, _)| {
-                                    t.input + t.cache_read + t.cache_write + t.output
-                                });
+                                let in_context = resp.usage.as_ref().map(|(t, _)| t.total());
                                 if let Some(tokens) = in_context {
                                     events
                                         .send(AgentEvent::Context {
@@ -1482,14 +1561,9 @@ async fn session(
                                 if resp.text.trim().is_empty() && resp.tool_calls.is_empty() {
                                     let afford = |l: u64| quirks.afford.map_or(l, |a| l.min(a));
                                     let sent = max_output.map(afford);
-                                    let raised = output_limit(
-                                        provider,
-                                        caps.as_ref(),
-                                        window,
-                                        estimate,
-                                        true,
-                                    )
-                                    .map(afford);
+                                    let raised =
+                                        output_limit(provider, caps.as_ref(), full, estimate, true)
+                                            .map(afford);
                                     let can_raise =
                                         matches!((sent, raised), (Some(s), Some(r)) if r > s);
                                     let lower = lower_effort(
@@ -1566,6 +1640,7 @@ async fn session(
                                 ladder = EmptyLadder::default();
                                 lowered = None;
                                 empty_nudge = None;
+                                declined.clear();
                                 if !resp.text.trim().is_empty() {
                                     trail.said = resp.text.clone();
                                 }
@@ -2017,6 +2092,36 @@ async fn session(
                                         turn_count -= 1;
                                         continue;
                                     }
+                                    if failed.kind == FailureKind::Declined {
+                                        // The message before this one was stopped too, and may be
+                                        // why this one was: it comes out, and this one is sent
+                                        // once more without it. Work done for it stays.
+                                        let worked = declined
+                                            .last()
+                                            .is_some_and(|t| answered(&history[t.clone()]));
+                                        if let Some(turn) = declined.pop_if(|_| !worked) {
+                                            turn_start -= turn.len();
+                                            empty_nudge = empty_nudge.map(|n| n - turn.len());
+                                            history.drain(turn);
+                                            used = None;
+                                            events
+                                                .send(AgentEvent::Notice(
+                                                    "Claude's safety check stopped this answer too, so it's asked again without the message it stopped before. That message is out of the conversation from here on.".to_string(),
+                                                ))
+                                                .await?;
+                                            turn_count -= 1;
+                                            continue;
+                                        }
+                                        note_declined(&mut history, &partial);
+                                        declined.push(turn_start..history.len());
+                                        declined_model.clone_from(&model);
+                                        turn_error.get_or_insert_with(|| {
+                                            let more =
+                                                if worked { failure::DECLINED_AGAIN } else { "" };
+                                            format!("{}{more}", failed.message)
+                                        });
+                                        break;
+                                    }
                                 }
                                 // Only if the limit is why this ended: not a Stop while waiting one
                                 // out, and not a different failure after it.
@@ -2092,11 +2197,7 @@ async fn session(
                         let n = requests;
                         observe(&|o| o.request_start(n));
                         let sent = Instant::now();
-                        let mut own_thread = Thread {
-                            off: true,
-                            drop_unbound: thread.drop_unbound,
-                            ..Thread::default()
-                        };
+                        let mut own_thread = thread.aside();
                         let mut partial = String::new();
                         let answer = send_turn(
                             &TurnRequest {
@@ -2446,7 +2547,8 @@ fn apply_settings(
 }
 
 /// Reasoning is a model's own: another model can't read it, and providers refuse some of what they
-/// didn't sign.
+/// didn't sign. Claude's thinking blocks stay: a newer Claude reads an earlier one's, and the API
+/// leaves out, free, those the model asked can't read.
 fn strip_reasoning(history: &mut [Value]) {
     for message in history {
         if let Some(fields) = message.as_object_mut() {
@@ -2454,10 +2556,78 @@ fn strip_reasoning(history: &mut [Value]) {
             fields.remove("reasoning");
             fields.remove("reasoning_content");
         }
-        if let Some(blocks) = message["content"].as_array_mut() {
-            blocks.retain(|b| b["type"] != "thinking" && b["type"] != "redacted_thinking");
+    }
+}
+
+/// An answer the safety check stopped, kept in `history` as far as it went (`partial`), with
+/// Anthropic's note to the model about it. Its tool calls never ran, so they're left out.
+fn note_declined(history: &mut Vec<Value>, partial: &str) {
+    let note = json!({ "type": "text", "text": failure::DECLINED_NOTE });
+    if !partial.trim().is_empty() {
+        history.push(json!({ "role": "assistant", "content": partial }));
+        history.push(json!({ "role": "user", "content": [note] }));
+        return;
+    }
+    // Nothing of it to keep: the note ends the message it was an answer to.
+    match history.last_mut().filter(|m| m["role"] == "user") {
+        Some(message) => {
+            if let Some(text) = message["content"].as_str() {
+                message["content"] = json!([{ "type": "text", "text": text }]);
+            }
+            if let Some(blocks) = message["content"].as_array_mut() {
+                blocks.push(note);
+            }
+        }
+        None => history.push(json!({ "role": "user", "content": [note] })),
+    }
+}
+
+/// Whether the model answered in `turn`: a whole answer is blocks (the calls it made, whose
+/// results follow it), where one that was stopped is words alone.
+fn answered(turn: &[Value]) -> bool {
+    turn.iter()
+        .any(|m| m["role"] == "assistant" && m["content"].is_array())
+}
+
+/// Takes back what `note_declined` left in `history` for the message at `from`: the question stays,
+/// for another model to answer. Messages that failed for other reasons may have come after it.
+fn forget_declined(history: &mut Vec<Value>, from: usize) {
+    let noted = |m: &Value| {
+        let last = m["content"].as_array().and_then(|b| b.last());
+        last.is_some_and(|b| b["text"] == failure::DECLINED_NOTE)
+    };
+    let Some(at) = (from..history.len()).rev().find(|i| noted(&history[*i])) else {
+        return;
+    };
+    let Some(blocks) = history[at]["content"].as_array_mut() else {
+        return;
+    };
+    blocks.pop();
+    if blocks.is_empty() {
+        history.remove(at);
+        // What there was of the answer: words alone, where a whole one is blocks.
+        if at > from
+            && history[at - 1]["role"] == "assistant"
+            && history[at - 1]["content"].is_string()
+        {
+            history.remove(at - 1);
         }
     }
+}
+
+/// What an answer is sent back as: whole, but for what came before another model took over
+/// part way (`fallback`). Of that only its words stay (and the block saying where the change was):
+/// its thinking and tool calls belong to an answer that never finished.
+fn sent_back(blocks: Vec<Value>) -> Vec<Value> {
+    let Some(last) = blocks.iter().rposition(|b| b["type"] == "fallback") else {
+        return blocks;
+    };
+    blocks
+        .into_iter()
+        .enumerate()
+        .filter(|(i, b)| *i >= last || matches!(b["type"].as_str(), Some("text" | "fallback")))
+        .map(|(_, b)| b)
+        .collect()
 }
 
 /// `resp`'s assistant message on the OpenAI wire: `content` null without text, the calls as they
@@ -2864,6 +3034,9 @@ fn output_limit(
     const MOST: u64 = 64_000;
     const LEAST: u64 = 1_024;
     let model_max = caps.and_then(|c| c.max_output);
+    // A Claude model gets all it can write: thinking comes out of the same limit, only what's
+    // used is paid for, and an answer cut off mid call is work done twice.
+    let whole_output = whole_output || provider.wire == Wire::Anthropic;
     if provider.local || (model_max.is_none() && provider.id != "openrouter") {
         return None;
     }
@@ -2875,6 +3048,17 @@ fn output_limit(
     };
     let room = window.saturating_sub(estimate).saturating_sub(LEAST);
     Some(limit.min(room.max(LEAST)))
+}
+
+/// Most tokens for the notes written before a context is cleared, within what the model allows.
+/// Other providers refuse a limit above their own, so without a list to go by it stays small.
+fn notes_room(claude: bool, effort: Effort, caps: Option<&ModelCaps>) -> u64 {
+    let wanted = claude_model::notes_limit(effort);
+    match caps.and_then(|c| c.max_output) {
+        Some(max) => wanted.min(max),
+        None if claude => wanted,
+        None => 4_000,
+    }
 }
 
 /// What's done about an answer with no words and no calls in it, one rung at a time.
@@ -2951,31 +3135,20 @@ fn reasoning_sent(
     caps: Option<&ModelCaps>,
     quirks: &Quirks,
 ) -> Option<String> {
-    if provider.local {
+    // A server of the user's own, or one at an address they typed, isn't known to take a
+    // reasoning setting.
+    if provider.local || provider.is_custom() {
         return None;
     }
     match provider.wire {
-        Wire::Anthropic if model.starts_with("claude-haiku-4") => Some(
-            match effort {
-                e if e < Effort::Low => "off",
-                Effort::Low => "2048",
-                Effort::Medium => "8192",
-                _ => "16000",
-            }
-            .to_string(),
-        ),
-        Wire::Anthropic => Some(
-            effort
-                .clamp_to(&[
-                    Effort::Low,
-                    Effort::Medium,
-                    Effort::High,
-                    Effort::XHigh,
-                    Effort::Max,
-                ])
-                .as_str()
-                .to_string(),
-        ),
+        Wire::Anthropic => {
+            let claude = ClaudeModel::of(model);
+            Some(format!(
+                "{} {}",
+                claude.effort(effort).map_or("", |e| e.as_str()),
+                claude.budget(effort).unwrap_or(0)
+            ))
+        }
         _ if quirks.no_reasoning => None,
         _ if provider.id == "openrouter" => reasoning_level(effort, caps),
         _ => (effort != Effort::Off && caps.and_then(|c| c.reasoning) != Some(false)).then(|| {
@@ -4834,7 +5007,7 @@ fn anthropic_usage(v: &Value, usage: &mut TokenUsage, long_writes: &mut u64) {
         _ => return,
     };
     let set = |n: &Value, field: &mut u64| {
-        if let Some(n) = n.as_u64() {
+        if let Some(n) = TokenUsage::count(n) {
             *field = n;
         }
     };
@@ -4854,20 +5027,13 @@ fn anthropic_usage(v: &Value, usage: &mut TokenUsage, long_writes: &mut u64) {
 /// that leave reasoning out of `completion_tokens` still count it in `total_tokens`).
 fn openai_usage(v: &Value) -> Option<(TokenUsage, Option<f64>)> {
     let u = v.get("usage").filter(|u| u.is_object())?;
-    let prompt = u["prompt_tokens"].as_u64().unwrap_or(0);
+    let n = |v: &Value| TokenUsage::count(v).unwrap_or(0);
+    let prompt = n(&u["prompt_tokens"]);
     let details = &u["prompt_tokens_details"];
-    let cached = details["cached_tokens"].as_u64().unwrap_or(0).min(prompt);
-    let written = details["cache_write_tokens"]
-        .as_u64()
-        .unwrap_or(0)
-        .min(prompt - cached);
-    let completion = u["completion_tokens"].as_u64().unwrap_or(0);
-    let output = completion.max(
-        u["total_tokens"]
-            .as_u64()
-            .unwrap_or(0)
-            .saturating_sub(prompt),
-    );
+    let cached = n(&details["cached_tokens"]).min(prompt);
+    let written = n(&details["cache_write_tokens"]).min(prompt - cached);
+    let completion = n(&u["completion_tokens"]);
+    let output = completion.max(n(&u["total_tokens"]).saturating_sub(prompt));
     let t = TokenUsage {
         input: prompt - cached - written,
         output,
@@ -5031,7 +5197,7 @@ async fn send_request(
                     let here = e
                         .url()
                         .and_then(|u| u.host_str())
-                        .is_some_and(|h| h == "localhost" || h == "127.0.0.1" || h == "[::1]");
+                        .is_some_and(trek_core::custom_endpoint::is_private_host);
                     if e.is_connect() && here {
                         return RequestFailure {
                             kind: FailureKind::Fatal,
@@ -5091,6 +5257,12 @@ struct Thread {
     /// change means a new thread.
     fixed: u64,
     last_use: Option<Instant>,
+    /// When the last answer finished, thread or no thread.
+    answered: Option<Instant>,
+    /// A request came after the 5-minute cache had run out but within the hour a longer one
+    /// keeps: from then on the conversation is cached for an hour (`paused`). A write that lasts
+    /// an hour costs more, so a session that never waits doesn't pay for it. Part of `fixed`.
+    long_cache: bool,
     /// No threads this session: another endpoint than Anthropic's, the kill switch, or the API
     /// refused them.
     off: bool,
@@ -5099,6 +5271,8 @@ struct Thread {
     /// (`thinking.block_binding`), as the history still holds whatever changed. Part of `fixed`,
     /// like the rest of `thinking`.
     drop_unbound: bool,
+    /// The last answer was stopped for a reason another model may answer, and none was asked.
+    passed_over: bool,
 }
 
 /// A thread expires 5 minutes after its last request; a little under, so a request sent right
@@ -5130,6 +5304,25 @@ enum ThreadRequest {
 }
 
 impl Thread {
+    /// For a request beside the conversation (its notes, a report): no thread, the rest the same.
+    fn aside(&self) -> Thread {
+        Thread {
+            off: true,
+            drop_unbound: self.drop_unbound,
+            long_cache: self.long_cache,
+            ..Thread::default()
+        }
+    }
+
+    /// Notes how long it has been since the last answer, before the next request.
+    fn paused(&mut self, now: Instant) {
+        const CACHE: std::ops::Range<Duration> =
+            Duration::from_secs(5 * 60)..Duration::from_secs(60 * 60);
+        self.long_cache |= self
+            .answered
+            .is_some_and(|at| CACHE.contains(&now.saturating_duration_since(at)));
+    }
+
     /// The request to make now: a continue while the server holds this conversation as it is
     /// here, under the same fixed fields, with something new to send.
     fn request(&self, fixed: u64, history: &[Value], now: Instant) -> ThreadRequest {
@@ -5183,12 +5376,14 @@ fn fixed_fields(
     system: &str,
     tools: &[Value],
     drop_unbound: bool,
+    long_cache: bool,
 ) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     model.hash(&mut hasher);
     effort.as_str().hash(&mut hasher);
     drop_unbound.hash(&mut hasher);
+    long_cache.hash(&mut hasher);
     system.hash(&mut hasher);
     // The same text as `Value::Array(tools.to_vec()).to_string()`, without copying the tools.
     serde_json::to_string(tools)
@@ -5204,7 +5399,13 @@ fn anthropic_body(
     history: &[Value],
     tools: &[Value],
     thread: &ThreadRequest,
+    long_cache: bool,
 ) -> Value {
+    let cached = if long_cache {
+        json!({ "type": "ephemeral", "ttl": "1h" })
+    } else {
+        json!({ "type": "ephemeral" })
+    };
     // Prompt caching: the tools and system prompt (the first breakpoint covers both: tools come
     // first), and the conversation up to its last message, so each request in a run of tool
     // calls reads the one before it from the cache. On a thread the top-level `cache_control`
@@ -5212,7 +5413,7 @@ fn anthropic_body(
     // and a continue request leaves the system prompt and tools out: the server has them.
     let mut tools = anthropic_tools(tools);
     if let Some(last) = tools.last_mut() {
-        last["cache_control"] = json!({ "type": "ephemeral" });
+        last["cache_control"] = cached.clone();
     }
     let mut messages = match thread {
         ThreadRequest::Continue { held, .. } => history[(*held).min(history.len())..].to_vec(),
@@ -5231,52 +5432,109 @@ fn anthropic_body(
         .and_then(|last| last["content"].as_array_mut())
         .and_then(|blocks| blocks.last_mut());
     if let (ThreadRequest::None, Some(block)) = (thread, last_block) {
-        block["cache_control"] = json!({ "type": "ephemeral" });
+        block["cache_control"] = cached.clone();
     }
+    let claude = ClaudeModel::of(model);
     let mut body = json!({
         "model": model,
-        "max_tokens": 64000,
+        "max_tokens": claude.max_output,
         "stream": true,
         "messages": messages,
     });
     if !matches!(thread, ThreadRequest::Continue { .. }) {
         body["system"] =
-            json!([{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }]);
+            json!([{ "type": "text", "text": system, "cache_control": cached.clone() }]);
         body["tools"] = Value::Array(tools);
     }
     match thread {
         ThreadRequest::None => {}
         ThreadRequest::Create => {
             body["thread"] = json!({ "type": "create" });
-            body["cache_control"] = json!({ "type": "ephemeral" });
+            body["cache_control"] = cached;
         }
         ThreadRequest::Continue { previous, .. } => {
             body["thread"] = json!({ "type": "continue", "previous_message_id": previous });
-            body["cache_control"] = json!({ "type": "ephemeral" });
+            body["cache_control"] = cached;
         }
     }
-    if model.starts_with("claude-haiku-4") {
-        if effort >= Effort::Low {
-            let budget = match effort {
-                Effort::Low => 2048,
-                Effort::Medium => 8192,
-                _ => 16000,
-            };
-            body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
+    match claude.thinking {
+        Thinking::Budget => {
+            if let Some(budget) = claude.budget(effort) {
+                body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
+            }
         }
-    } else {
-        body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
-        let e = effort.clamp_to(&[
-            Effort::Low,
-            Effort::Medium,
-            Effort::High,
-            Effort::XHigh,
-            Effort::Max,
-        ]);
-        body["output_config"] = json!({ "effort": e.as_str() });
-        body["fallbacks"] = json!("default");
+        Thinking::Adaptive => {
+            body["thinking"] = json!({ "type": "adaptive", "display": "summarized" });
+            // A model with none to fall back on answers alone.
+            body["fallbacks"] = json!("default");
+        }
+    }
+    if let Some(effort) = claude.effort(effort) {
+        body["output_config"] = json!({ "effort": effort.as_str() });
     }
     body
+}
+
+/// Whether an answer stopped under `category` before it wrote anything is paid for all the same
+/// (platform.claude.com, "Refusals and fallback pricing").
+fn paid_unanswered(category: &Value) -> bool {
+    matches!(
+        category.as_str(),
+        Some("bio" | "frontier_llm" | "reasoning_extraction")
+    )
+}
+
+/// Whether the API has another model answer what `model` was stopped from under `category`: it has
+/// none for Haiku, for Sonnet 5.5 only under two of them, and never for the other categories
+/// ("Fallback models").
+fn another_may_answer(model: &str, category: &Value) -> bool {
+    let version = trek_core::catalog::claude_version(model);
+    match (version, category.as_str()) {
+        (Some((family, _)), _) if family == "haiku" => false,
+        (_, Some("cyber" | "frontier_llm")) => true,
+        (version, Some("cryptanalysis" | "bio")) => {
+            !version.is_some_and(|(family, v)| family == "sonnet" && v < (5, 6))
+        }
+        _ => false,
+    }
+}
+
+/// Of a request's `attempts` (`usage.iterations`), those stopped and paid for: the model, what it
+/// used and how much of that was written to the 1-hour cache. The last one is the answer, which
+/// the request's own usage covers. `why` is each handover's model and category.
+fn stopped_attempts(attempts: &[Value], why: &[(String, Value)]) -> Vec<(String, TokenUsage, u64)> {
+    let before = attempts.len().saturating_sub(1);
+    attempts[..before]
+        .iter()
+        .filter_map(|it| {
+            let count = |key: &str| TokenUsage::count(&it[key]).unwrap_or(0);
+            let tokens = TokenUsage {
+                input: count("input_tokens"),
+                output: count("output_tokens"),
+                cache_read: count("cache_read_input_tokens"),
+                cache_write: count("cache_creation_input_tokens"),
+            };
+            let long = TokenUsage::count(&it["cache_creation"]["ephemeral_1h_input_tokens"]);
+            let model = it["model"].as_str()?.to_string();
+            let paid = tokens.output > 0
+                || why
+                    .iter()
+                    .any(|(m, category)| *m == model && paid_unanswered(category));
+            paid.then_some((model, tokens, long.unwrap_or(0)))
+        })
+        .collect()
+}
+
+/// Another model took over from `from` part way: said, since the answer isn't from the one picked.
+fn fallback_notice(from: &str, to: &str) -> String {
+    let name = |id: &str| {
+        trek_core::catalog::claude_model_name(id).unwrap_or_else(|| "another model".to_string())
+    };
+    format!(
+        "{}'s safety check stopped its answer, so {} is answering instead.",
+        name(from),
+        name(to)
+    )
 }
 
 async fn anthropic_turn(
@@ -5290,23 +5548,42 @@ async fn anthropic_turn(
 ) -> Result<TurnResponse> {
     let (model, effort, system, history, tools) =
         (req.model, req.effort, req.system, req.history, req.tools);
-    let fixed_now = |drop_unbound| fixed_fields(model, effort, system, tools, drop_unbound);
+    thread.paused(Instant::now());
+    let long_cache = thread.long_cache;
+    let fixed_now =
+        |drop_unbound| fixed_fields(model, effort, system, tools, drop_unbound, long_cache);
     let mut fixed = fixed_now(thread.drop_unbound);
     let mut request = thread.request(fixed, history, Instant::now());
     // Once: a thread the server lost is replayed as a new one; a thread it refuses, left out.
     let mut retried = false;
     let resp = loop {
-        let mut body = anthropic_body(model, effort, system, history, tools, &request);
+        let mut body = anthropic_body(model, effort, system, history, tools, &request, long_cache);
         if req.no_tools {
             body["tool_choice"] = json!({ "type": "none" });
         }
         if let Some(limit) = req.max_output {
             body["max_tokens"] = json!(limit);
+            // A thinking budget has to leave room for the answer.
+            if body["thinking"]["budget_tokens"].as_u64() >= Some(limit) {
+                match limit / 2 {
+                    half @ 1024.. => body["thinking"]["budget_tokens"] = json!(half),
+                    _ => {
+                        body.as_object_mut().map(|b| b.remove("thinking"));
+                    }
+                }
+            }
         }
         // Only adaptive thinking takes `block_binding`; the budgeted kind runs no prefix check.
         let adaptive = body["thinking"]["type"] == "adaptive";
         let mut betas = Vec::new();
-        if body.get("fallbacks").is_some() {
+        // The block that marks where another model took over is only taken with the beta.
+        if body.get("fallbacks").is_some()
+            || history
+                .iter()
+                .filter_map(|m| m["content"].as_array())
+                .flatten()
+                .any(|b| b["type"] == "fallback")
+        {
             betas.push(FALLBACK_BETA);
         }
         if request != ThreadRequest::None {
@@ -5386,12 +5663,22 @@ async fn anthropic_turn(
     // A tool call's input, streamed as pieces of JSON, by block index.
     let mut inputs: HashMap<usize, String> = HashMap::new();
     let mut text = String::new();
+    // Where in `text` the words begin that are still to be closed with a `TextDone`.
+    let mut open = 0;
     let mut stop_reason = None;
+    let mut stop_details = Value::Null;
     let mut terminal = false;
     let mut usage = TokenUsage::default();
     let mut long_writes = 0;
     let mut id = None;
     let mut fell_back = false;
+    let mut why = Vec::new();
+    // What models that were stopped part way had written: billed too, each at its own price.
+    let mut stopped = Vec::new();
+    // The model answering: another one after a fallback.
+    let mut answering = None;
+    // The thinking block last shown, while nothing else has been said since.
+    let mut thought: Option<usize> = None;
     let streamed: Result<()> = async {
         let mut stream = resp.bytes_stream();
         let mut buf = Vec::new();
@@ -5433,8 +5720,32 @@ async fn anthropic_turn(
                 };
                 anthropic_usage(&v, &mut usage, &mut long_writes);
                 match v["type"].as_str() {
-                    Some("message_start") => id = v["message"]["id"].as_str().map(String::from),
-                    Some("content_block_start") => blocks.push(v["content_block"].clone()),
+                    Some("message_start") => {
+                        id = v["message"]["id"].as_str().map(String::from);
+                        answering = v["message"]["model"].as_str().map(String::from);
+                    }
+                    Some("content_block_start") => {
+                        // One that isn't an object still takes its place: deltas name it by number.
+                        let block = Some(&v["content_block"]).filter(|b| b.is_object());
+                        let block = block.cloned().unwrap_or_else(|| json!({}));
+                        if block["type"] == "fallback" {
+                            let to = block["to"]["model"].as_str().unwrap_or_default();
+                            let from = block["from"]["model"].as_str().unwrap_or(model);
+                            // What the first model said ends here, above the line saying so.
+                            if open < text.len() {
+                                events
+                                    .send(AgentEvent::TextDone(text[open..].into()))
+                                    .await?;
+                                open = text.len();
+                            }
+                            events
+                                .send(AgentEvent::Notice(fallback_notice(from, to)))
+                                .await?;
+                            why.push((from.to_string(), block["trigger"]["category"].clone()));
+                            answering = Some(to.to_string());
+                        }
+                        blocks.push(block);
+                    }
                     Some("content_block_delta") => {
                         let i = v["index"].as_u64().unwrap_or(0) as usize;
                         let d = &v["delta"];
@@ -5443,12 +5754,20 @@ async fn anthropic_turn(
                                 let t = d["text"].as_str().unwrap_or_default();
                                 text.push_str(t);
                                 append(&mut blocks, i, "text", t);
+                                thought = thought.filter(|_| t.is_empty());
                                 events.send(AgentEvent::TextDelta(t.into())).await?;
                             }
                             Some("thinking_delta") => {
                                 let t = d["thinking"].as_str().unwrap_or_default();
                                 append(&mut blocks, i, "thinking", t);
-                                events.send(AgentEvent::ReasoningDelta(t.into())).await?;
+                                // A note on progress is a block of its own after the reasoning,
+                                // so it reads as a paragraph of its own.
+                                let apart = !t.is_empty() && thought.is_some_and(|j| j != i);
+                                if !t.is_empty() {
+                                    thought = Some(i);
+                                }
+                                let shown = if apart { format!("\n\n{t}") } else { t.into() };
+                                events.send(AgentEvent::ReasoningDelta(shown)).await?;
                             }
                             Some("signature_delta") => append(
                                 &mut blocks,
@@ -5465,14 +5784,19 @@ async fn anthropic_turn(
                     }
                     Some("message_delta") => {
                         stop_reason = v["delta"]["stop_reason"].as_str().map(String::from);
+                        stop_details = v["delta"]["stop_details"].clone();
                         // A fallback model's answer: the thread keeps one model, so the
                         // server doesn't store it.
-                        fell_back |= v["usage"]["iterations"].as_array().is_some_and(|its| {
+                        let attempts = v["usage"]["iterations"].as_array();
+                        fell_back |= attempts.is_some_and(|its| {
                             its.iter().any(|it| {
                                 it["type"] == "fallback_message"
                                     || it.get("fallback_message").is_some()
                             })
                         });
+                        if fell_back {
+                            stopped = stopped_attempts(attempts.map_or(&[], Vec::as_slice), &why);
+                        }
                     }
                     Some("message_stop") => terminal = true,
                     Some("error") => return Err(failure::classify_stream_error(&v["error"]).into()),
@@ -5488,25 +5812,52 @@ async fn anthropic_turn(
     if let Err(e) = streamed {
         thread.forget();
         partial.clone_from(&text);
-        if !text.is_empty() && !is_stop(&e) {
-            events.send(AgentEvent::TextDone(text.clone())).await?;
+        if open < text.len() && !is_stop(&e) {
+            events
+                .send(AgentEvent::TextDone(text[open..].into()))
+                .await?;
         }
         return Err(e);
     }
     if !terminal {
         thread.forget();
         partial.clone_from(&text);
-        if !text.is_empty() {
-            events.send(AgentEvent::TextDone(text.clone())).await?;
+        if open < text.len() {
+            events
+                .send(AgentEvent::TextDone(text[open..].into()))
+                .await?;
         }
         return Err(
             RequestFailure::transient("The connection closed before the answer finished").into(),
         );
     }
-    let mut reported = None;
-    if !usage.is_empty() {
+    thread.answered = Some(Instant::now());
+    for (model, tokens, long_writes) in stopped {
         let cost = trek_core::pricing::request(
-            model,
+            &model,
+            &AgentId::Direct("anthropic".into()),
+            &tokens,
+            long_writes,
+            false,
+        );
+        events
+            .send(AgentEvent::Usage {
+                model: Some(model),
+                tokens,
+                cost,
+            })
+            .await?;
+    }
+    let refused = stop_reason.as_deref() == Some("refusal");
+    let free = refused && usage.output == 0 && !paid_unanswered(&stop_details["category"]);
+    let mut reported = None;
+    if !usage.is_empty() && !free {
+        // Counted, and priced, as the model that answered.
+        let answered_by = answering
+            .filter(|m| fell_back && !m.is_empty())
+            .unwrap_or_else(|| model.to_string());
+        let cost = trek_core::pricing::request(
+            &answered_by,
             &AgentId::Direct("anthropic".into()),
             &usage,
             long_writes,
@@ -5515,26 +5866,50 @@ async fn anthropic_turn(
         reported = Some((usage, cost));
         events
             .send(AgentEvent::Usage {
-                model: Some(model.to_string()),
+                model: Some(answered_by),
                 tokens: usage,
                 cost,
             })
             .await?;
     }
-    if stop_reason.as_deref() == Some("refusal") {
+    if refused {
         // The server may hold the refused turn, which a continue can't take back.
         thread.forget();
+        thread.passed_over = !fell_back && another_may_answer(model, &stop_details["category"]);
+        partial.clone_from(&text);
+        if open < text.len() {
+            events
+                .send(AgentEvent::TextDone(text[open..].into()))
+                .await?;
+        }
+        return Err(failure::declined(&stop_details).into());
+    }
+    if stop_reason.as_deref() == Some("schema_enforcement_failed") {
+        // Nothing of it is kept or run, and it may be in the server's copy.
+        thread.forget();
+        if open < text.len() {
+            events
+                .send(AgentEvent::TextDone(text[open..].into()))
+                .await?;
+        }
         return Err(RequestFailure {
-            kind: FailureKind::Fatal,
-            message: "The model declined this request.".to_string(),
+            kind: FailureKind::Unfit,
+            message: "The model's answer didn't fit the form it was asked for".to_string(),
             retry_after: None,
             limit: None,
         }
         .into());
     }
-    events.send(AgentEvent::TextDone(text.clone())).await?;
+    events
+        .send(AgentEvent::TextDone(text[open..].into()))
+        .await?;
     let mut tool_calls = Vec::new();
-    for (i, block) in blocks.iter_mut().enumerate() {
+    // Calls from before another model took over were never finished with.
+    let from = blocks
+        .iter()
+        .rposition(|b| b["type"] == "fallback")
+        .unwrap_or(0);
+    for (i, block) in blocks.iter_mut().enumerate().skip(from) {
         if block["type"] != "tool_use" {
             continue;
         }
@@ -5556,7 +5931,7 @@ async fn anthropic_turn(
     if req.no_tools {
         tool_calls.clear();
     }
-    let answer = json!({ "role": "assistant", "content": blocks });
+    let answer = json!({ "role": "assistant", "content": sent_back(blocks) });
     if request != ThreadRequest::None {
         // Not stored: a fallback model's answer, or one `max_tokens` cut off mid tool call.
         match id {
@@ -5635,6 +6010,8 @@ fn error_message(text: &str) -> String {
     }
 }
 
+/// The most of a body kept to read as one finished reply (`custom::whole_reply`), in bytes.
+const WHOLE_REPLY_MAX: usize = 4_000_000;
 /// How long a provider may take to start answering. A cold local model or a queued route is slow,
 /// not broken.
 const HEADERS_WAIT: Duration = Duration::from_secs(300);
@@ -5927,12 +6304,14 @@ fn openai_body(req: &TurnRequest<'_>, quirks: &Quirks) -> Value {
             body["tool_choice"] = json!("none");
         }
     }
+    // Not a custom endpoint, whose server may turn down a field it doesn't know, as Mistral does;
+    // usage it sends anyway is still counted.
     let reports_usage =
         REPORTS_USAGE.contains(&req.provider.id) || direct_provider(req.provider.id).is_none();
     if reports_usage && !quirks.no_stream_options {
         body["stream_options"] = json!({ "include_usage": true });
     }
-    if !req.provider.local && !quirks.no_reasoning {
+    if !req.provider.local && !req.provider.is_custom() && !quirks.no_reasoning {
         if openrouter {
             // OpenRouter's unified switch; a raw `reasoning_effort` only reaches providers
             // that take it themselves, others ignore or reject it.
@@ -5988,11 +6367,14 @@ fn openai_post(req: &TurnRequest<'_>, body: &Value) -> reqwest::RequestBuilder {
     post
 }
 
+/// The most tool calls one answer can hold.
+const MAX_CALLS_IN_ANSWER: usize = 1024;
+
 /// OpenRouter's reasoning deltas put back together: a part arrives in pieces carrying its `index`,
 /// and the whole is what must be echoed, unchanged in type and order.
 fn merge_reasoning_details(parts: Vec<Value>) -> Vec<Value> {
     let mut merged: Vec<Value> = Vec::new();
-    for part in parts {
+    for part in parts.into_iter().filter(Value::is_object) {
         let same = match part.get("index") {
             Some(index) => merged
                 .iter()
@@ -6062,12 +6444,37 @@ async fn openai_turn(
         if tries < 6 && quirks.adapt(status.as_u16(), &message, &mut body) {
             if had_tools && quirks.no_tools {
                 events
-                    .send(AgentEvent::Notice(
-                        "This model can't use tools, so it can only answer in words.".to_string(),
-                    ))
+                    .send(AgentEvent::Notice(failure::no_tools_notice(&message)))
                     .await?;
             }
             continue;
+        }
+        // A custom endpoint can be wrong in ways a provider's own never is: its address, its
+        // models, its key. Those are said in a line that says what to do.
+        if req.provider.is_custom()
+            && let Some(line) = custom::refusal(
+                req.provider,
+                req.url,
+                model,
+                req.key.is_some(),
+                status.as_u16(),
+                &message,
+                headers
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok()),
+            )
+        {
+            return Err(RequestFailure {
+                kind: if matches!(status.as_u16(), 400 | 422) {
+                    FailureKind::Refused
+                } else {
+                    FailureKind::Fatal
+                },
+                message: line,
+                retry_after: None,
+                limit: None,
+            }
+            .into());
         }
         return Err(request_error(
             status,
@@ -6085,6 +6492,9 @@ async fn openai_turn(
     let streamed: Result<()> = async {
         let mut stream = resp.bytes_stream();
         let mut buf = Vec::new();
+        // What came before any event, for a server that ignores `stream: true`.
+        let mut saw_event = false;
+        let mut raw: Vec<u8> = Vec::new();
         let idle = tokio::time::sleep(STREAM_IDLE);
         tokio::pin!(idle);
         let mut ended = false;
@@ -6094,6 +6504,9 @@ async fn openai_turn(
                     match chunk {
                         Some(Ok(bytes)) => {
                             buf.extend_from_slice(&bytes);
+                            if req.provider.is_custom() && !saw_event && raw.len() < WHOLE_REPLY_MAX {
+                                raw.extend_from_slice(&bytes);
+                            }
                             let quiet = if terminal { AFTER_FINISH } else { STREAM_IDLE };
                             idle.as_mut().reset(tokio::time::Instant::now() + quiet);
                         }
@@ -6123,6 +6536,7 @@ async fn openai_turn(
                 cmd = commands.recv() => keep_command(cmd, kept, shutdown)?,
             }
             for data in sse_events(&mut buf) {
+                saw_event = true;
                 if data == "[DONE]" {
                     terminal = true;
                     break 'stream;
@@ -6185,6 +6599,10 @@ async fn openai_turn(
                             .and_then(|i| i.as_u64())
                             .map(|i| i as usize)
                             .unwrap_or(pos);
+                        // No answer has this many: a number that makes no sense isn't a size.
+                        if idx >= MAX_CALLS_IN_ANSWER {
+                            continue;
+                        }
                         if call.get("index").is_none() {
                             let id = call.get("id").and_then(|i| i.as_str()).unwrap_or_default();
                             if !id.is_empty()
@@ -6225,6 +6643,56 @@ async fn openai_turn(
             }
             if ended {
                 break;
+            }
+        }
+        // No event at all, and a body: a server that doesn't stream answers with the finished
+        // reply in one piece. Read it as the stream would have been.
+        if req.provider.is_custom() && !saw_event && !raw.is_empty() {
+            let first = raw.iter().find(|b| !b.is_ascii_whitespace()).copied();
+            if matches!(first, Some(b'{')) {
+                match custom::whole_reply(&raw) {
+                    custom::Whole::Reply(reply) => {
+                        if let Some(error) = &reply.error {
+                            return Err(failure::classify_stream_error(error).into());
+                        }
+                        if let Some(r) = reply.reasoning.clone() {
+                            events.send(AgentEvent::ReasoningDelta(r)).await?;
+                        }
+                        if !reply.text.is_empty() {
+                            events
+                                .send(AgentEvent::TextDelta(reply.text.clone()))
+                                .await?;
+                        }
+                        text = reply.text;
+                        tool_calls = reply.tool_calls;
+                        finish = reply.finish.or(Some("stop".into()));
+                        usage = reply.usage.or(usage);
+                        terminal = true;
+                    }
+                    custom::Whole::Other(head) => {
+                        return Err(RequestFailure {
+                            kind: FailureKind::Fatal,
+                            message: custom::not_a_chat_reply(req.provider, &head),
+                            retry_after: None,
+                            limit: None,
+                        }
+                        .into());
+                    }
+                }
+            } else if !matches!(first, Some(b':')) {
+                // A web page, or words, where the API should be (a comment line is a keep-alive).
+                let head = String::from_utf8_lossy(&raw[..raw.len().min(200)])
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let head: String = head.chars().take(60).collect();
+                return Err(RequestFailure {
+                    kind: FailureKind::Fatal,
+                    message: custom::not_a_chat_reply(req.provider, &head),
+                    retry_after: None,
+                    limit: None,
+                }
+                .into());
             }
         }
         Ok(())
@@ -6359,16 +6827,20 @@ pub async fn direct_provider_models(
 ) -> Result<Vec<ModelInfo>> {
     let provider =
         direct_provider(provider_id).with_context(|| format!("unknown provider {provider_id}"))?;
-    let key = api_key.or_else(|| secrets::api_key(provider.id));
+    let key = api_key.or_else(|| secrets::api_key(&provider.key_account()));
 
-    if !provider.local && provider.id != "openrouter" && key.is_none() {
+    if provider.needs_key() && provider.id != "openrouter" && key.is_none() {
         return Ok(vec![]);
     }
 
     // OpenRouter's list is a large download.
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()?;
+    let client = if provider.is_custom() {
+        custom::client(Some(Duration::from_secs(30)))
+    } else {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()?
+    };
 
     if provider.id == "ollama" {
         let url = provider.url().trim_end_matches("/v1").to_string() + "/api/tags";
@@ -6397,7 +6869,7 @@ pub async fn direct_provider_models(
     }
 
     if provider.wire == Wire::Anthropic {
-        let mut req = client.get("https://api.anthropic.com/v1/models");
+        let mut req = client.get("https://api.anthropic.com/v1/models?limit=1000");
         if let Some(ref k) = key {
             req = anthropic_auth(
                 req,
@@ -6477,7 +6949,11 @@ async fn check_api_key_at(
     };
     let base = base.unwrap_or(provider.base_url).trim_end_matches('/');
     let req = if provider.wire == Wire::Anthropic {
-        anthropic_auth(client.get(format!("{base}/v1/models")), key, workspace)
+        anthropic_auth(
+            client.get(format!("{base}/v1/models?limit=1000")),
+            key,
+            workspace,
+        )
     } else if provider.id == "openrouter" {
         client.get(format!("{base}/auth/key")).bearer_auth(key)
     } else {
@@ -6536,9 +7012,22 @@ fn model_caps(m: &Value) -> Option<ModelCaps> {
             .collect(),
         images: m["architecture"]["input_modalities"]
             .as_array()
-            .map(|a| a.iter().any(|v| v == "image")),
+            .map(|a| a.iter().any(|v| v == "image"))
+            .or_else(|| m["capabilities"]["image_input"]["supported"].as_bool()),
     };
     (caps != ModelCaps::default()).then_some(caps)
+}
+
+/// The efforts Anthropic's model list says a model takes. One that takes none but has a thinking
+/// budget is offered what Trek turns into one (`ClaudeModel::budget`).
+fn listed_efforts(m: &Value) -> Vec<Effort> {
+    let capabilities = &m["capabilities"];
+    let takes = |e: &Effort| capabilities["effort"][e.as_str()]["supported"] == true;
+    let efforts: Vec<Effort> = Effort::ALL.into_iter().filter(takes).collect();
+    if efforts.is_empty() && capabilities["thinking"]["types"]["enabled"]["supported"] == true {
+        return vec![Effort::Off, Effort::Low, Effort::Medium, Effort::High];
+    }
+    efforts
 }
 
 pub(crate) fn parse_direct_models(v: &Value) -> Vec<ModelInfo> {
@@ -6562,15 +7051,20 @@ pub(crate) fn parse_direct_models(v: &Value) -> Vec<ModelInfo> {
             models.push(ModelInfo {
                 id,
                 name,
-                efforts: vec![],
+                efforts: listed_efforts(m),
                 tier: models.len().min(255) as u8,
                 fast: None,
-                // OpenRouter and most OpenAI-style lists, Anthropic's, Gemini's.
-                context: ["context_length", "max_input_tokens", "inputTokenLimit"]
-                    .iter()
-                    .find_map(|k| m[*k].as_u64())
-                    .or_else(|| m["top_provider"]["context_length"].as_u64())
-                    .filter(|n| *n > 0),
+                // OpenRouter and most OpenAI-style lists, Anthropic's, Gemini's, vLLM's.
+                context: [
+                    "context_length",
+                    "max_input_tokens",
+                    "inputTokenLimit",
+                    "max_model_len",
+                ]
+                .iter()
+                .find_map(|k| m[*k].as_u64())
+                .or_else(|| m["top_provider"]["context_length"].as_u64())
+                .filter(|n| *n > 0),
                 caps,
             });
         }
@@ -6617,9 +7111,19 @@ fn cached_direct_models_stamp(provider_id: &str) -> Option<std::time::SystemTime
         .ok()
 }
 
+/// Drop the list kept for `provider_id`: its endpoint was removed or moved.
+pub fn forget_direct_models(provider_id: &str) {
+    if let Some(file) = cached_direct_models_file(provider_id) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
 pub fn load_all_cached_direct_models() -> HashMap<String, Vec<ModelInfo>> {
     let mut map = HashMap::new();
-    for provider in trek_core::catalog::DIRECT_PROVIDERS {
+    for provider in trek_core::catalog::DIRECT_PROVIDERS
+        .iter()
+        .chain(trek_core::custom_endpoint::providers())
+    {
         let models = cached_direct_models(provider.id);
         if !models.is_empty() {
             map.insert(provider.id.to_string(), models);
@@ -6929,7 +7433,7 @@ mod tests {
             KeyCheck::Works(0)
         );
         let head = head.await.unwrap();
-        assert!(head.starts_with("get /v1/models "), "{head}");
+        assert!(head.starts_with("get /v1/models?limit=1000 "), "{head}");
         assert!(head.contains("x-api-key: sk-ant"), "{head}");
         assert!(!head.contains("anthropic-workspace-id"), "{head}");
 
@@ -7784,6 +8288,7 @@ mod tests {
             &[],
             &direct_tools(),
             &ThreadRequest::None,
+            false,
         );
         let names: Vec<&str> = body["tools"]
             .as_array()
@@ -7829,6 +8334,7 @@ mod tests {
             &history,
             &[],
             &ThreadRequest::None,
+            false,
         );
         assert_eq!(
             body["messages"][0]["content"],
@@ -7851,6 +8357,7 @@ mod tests {
             &history[..1],
             &[],
             &ThreadRequest::None,
+            false,
         );
         assert_eq!(
             body["messages"][0]["content"],
@@ -7963,8 +8470,14 @@ mod tests {
                     stalled.push(socket);
                     continue;
                 }
+                // A server that doesn't stream answers a finished reply as JSON (or, wrongly, a page).
+                let kind = match body.trim_start().chars().next() {
+                    Some('{') if status == 200 => "application/json",
+                    Some('<') if status == 200 => "text/html",
+                    _ => "text/event-stream",
+                };
                 let response = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
                     body.len()
                 );
                 socket.write_all(response.as_bytes()).await.unwrap();
@@ -8083,7 +8596,11 @@ mod tests {
                     config,
                     provider,
                     &url,
-                    Some("key".into()),
+                    // The key a test gives (`Some(None)`: none), else a stand-in.
+                    options
+                        .api_key
+                        .clone()
+                        .unwrap_or_else(|| Some("key".into())),
                     options,
                     commands_rx,
                     events_tx,
@@ -9142,9 +9659,632 @@ mod tests {
                 m
             })
             .collect();
-        strip_reasoning(&mut unsigned);
+        for m in &mut unsigned {
+            if let Some(blocks) = m["content"].as_array_mut() {
+                blocks.retain(|b| b["type"] != "thinking");
+            }
+        }
         assert!(elide_old_outputs(&mut unsigned, WINDOW, "m"));
         s.finish().await;
+    }
+
+    /// An Anthropic answer that says `text` (or nothing), then ends as `delta` says.
+    fn anthropic_ending(text: &str, delta: Value) -> (u16, String) {
+        let mut events = vec![
+            json!({ "type": "message_start", "message": { "id": "msg_x", "usage": { "input_tokens": 5, "output_tokens": 1 } } }),
+        ];
+        if !text.is_empty() {
+            events.extend([
+                json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
+                json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } }),
+                json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "tool_use", "id": "toolu_cut", "name": "bash", "input": {} } }),
+            ]);
+        }
+        events.extend([
+            json!({ "type": "message_delta", "delta": delta, "usage": { "output_tokens": 3 } }),
+            json!({ "type": "message_stop" }),
+        ]);
+        (
+            200,
+            events.iter().map(|e| format!("data: {e}\n\n")).collect(),
+        )
+    }
+
+    fn refusal(text: &str, category: Value) -> (u16, String) {
+        anthropic_ending(
+            text,
+            json!({ "stop_reason": "refusal", "stop_details": { "type": "refusal", "category": category, "explanation": null } }),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_stopped_answer_is_told_plainly_and_the_model_hears_of_it() {
+        let s = TestSession::start_with(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                refusal("First, the ", json!("cyber")),
+                anthropic_stream("msg_2", ANTHROPIC_TEXT),
+            ],
+            threaded(),
+            false,
+        )
+        .await;
+        s.prompt("one").await;
+        let said = s
+            .until(|e| match e {
+                AgentEvent::TextDone(t) => Some(t.clone()),
+                _ => None,
+            })
+            .await;
+        assert_eq!(said, "First, the ", "what was on screen stays");
+        let error = s.turn_complete().await.unwrap();
+        assert!(
+            error.contains("safety check") && error.contains("cybersecurity"),
+            "{error}"
+        );
+        s.prompt("two").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(s.bodies.lock().unwrap().len(), 2, "its call never ran");
+        let next = s.body(1);
+        assert_eq!(next["thread"], json!({ "type": "create" }));
+        let messages = without_breakpoints(&next["messages"]);
+        let text = |t: &str| json!([{ "type": "text", "text": t }]);
+        assert_eq!(
+            messages,
+            json!([
+                { "role": "user", "content": text("one") },
+                { "role": "assistant", "content": text("First, the ") },
+                { "role": "user", "content": text(failure::DECLINED_NOTE) },
+                { "role": "user", "content": text("two") },
+            ])
+        );
+        s.finish().await;
+    }
+
+    #[tokio::test]
+    async fn a_message_stopped_before_comes_out_when_the_next_is_stopped_for_it() {
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                (200, ANTHROPIC_TEXT.into()),
+                refusal("", Value::Null),
+                refusal("", Value::Null),
+                (200, ANTHROPIC_TEXT.into()),
+                refusal("", Value::Null),
+            ],
+        )
+        .await;
+        s.prompt("hello").await;
+        assert_eq!(s.turn_complete().await, None);
+        s.prompt("one").await;
+        assert!(
+            s.turn_complete()
+                .await
+                .is_some_and(|e| e.contains("safety check"))
+        );
+        s.prompt("two").await;
+        let (notes, error) = s.notes_until_complete().await;
+        assert_eq!(error, None);
+        assert!(
+            notes.iter().any(|n| n.contains("out of the conversation")),
+            "{notes:?}"
+        );
+        // With nothing of the answer to keep, the note ends the message it answered.
+        let second = s.body(2)["messages"].clone();
+        assert_eq!(second[2]["content"][0]["text"], "one");
+        assert_eq!(second[2]["content"][1]["text"], failure::DECLINED_NOTE);
+        assert_eq!(second[3]["content"][0]["text"], "two");
+        let third = without_breakpoints(&s.body(3)["messages"]);
+        assert_eq!(third.as_array().unwrap().len(), 3, "{third:#}");
+        assert_eq!(third[0], without_breakpoints(&second[0]));
+        assert_eq!(third[2]["content"][0]["text"], "two");
+        // An answer came since, so a later stop is that message's own.
+        s.prompt("three").await;
+        assert!(s.turn_complete().await.is_some());
+        assert_eq!(s.bodies.lock().unwrap().len(), 5);
+        s.finish().await;
+    }
+
+    /// The work done before a stop isn't thrown away for a second one: only a message that got
+    /// nowhere comes out.
+    #[tokio::test]
+    async fn work_done_before_a_stop_stays_when_the_next_is_stopped_too() {
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                (200, ANTHROPIC_TOOL_USE.into()),
+                refusal("", Value::Null),
+                refusal("", Value::Null),
+                refusal("", Value::Null),
+                (200, ANTHROPIC_TEXT.into()),
+            ],
+        )
+        .await;
+        std::fs::write(s.cwd.join("notes.txt"), "hello from notes").unwrap();
+        s.prompt("read it").await;
+        s.tool_finished().await;
+        let first = s.turn_complete().await.unwrap();
+        assert!(!first.contains(failure::DECLINED_AGAIN), "{first}");
+        s.prompt("go on").await;
+        let second = s.turn_complete().await.unwrap();
+        assert!(second.ends_with(failure::DECLINED_AGAIN), "{second}");
+        assert_eq!(s.bodies.lock().unwrap().len(), 3, "not asked again");
+        // The one after leaves out "go on", which got nowhere, and still has the work.
+        s.prompt("carry on").await;
+        assert_eq!(s.turn_complete().await, None);
+        let sent = |n: usize| without_breakpoints(&s.body(n)["messages"]);
+        let (before, after) = (sent(3), sent(4));
+        assert!(before.to_string().contains("go on"));
+        assert!(!after.to_string().contains("go on"), "{after:#}");
+        assert!(after.to_string().contains("hello from notes"), "{after:#}");
+        let start = |v: &Value| v.as_array().unwrap()[..3].to_vec();
+        assert_eq!(start(&after), start(&before), "nothing before it changed");
+        s.finish().await;
+    }
+
+    /// Two stops in a row, then another model: it's told of neither, and has the work.
+    #[tokio::test]
+    async fn another_model_carries_on_from_the_work_after_two_stops() {
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                (200, ANTHROPIC_TOOL_USE.into()),
+                refusal("So far, ", Value::Null),
+                refusal("", Value::Null),
+                (200, ANTHROPIC_TEXT.into()),
+            ],
+        )
+        .await;
+        std::fs::write(s.cwd.join("notes.txt"), "hello from notes").unwrap();
+        s.prompt("read it").await;
+        s.tool_finished().await;
+        assert!(s.turn_complete().await.is_some());
+        s.prompt("go on").await;
+        assert!(s.turn_complete().await.is_some());
+        s.send(Command::SetModel {
+            model: "claude-opus-5-5".into(),
+            effort: Effort::Medium,
+        })
+        .await;
+        s.prompt("try again").await;
+        assert_eq!(s.turn_complete().await, None);
+        let sent = s.body(3)["messages"].to_string();
+        assert!(!sent.contains("safety classifier") && !sent.contains("So far, "));
+        assert!(sent.contains("hello from notes") && sent.contains("go on"));
+        s.finish().await;
+    }
+
+    /// Another model gets the question as it was asked, not a note telling it to leave it alone.
+    #[tokio::test]
+    async fn another_model_isnt_told_of_a_stopped_answer() {
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                refusal("First, the ", json!("bio")),
+                (200, ANTHROPIC_TEXT.into()),
+                refusal("", json!("bio")),
+                (200, ANTHROPIC_TEXT.into()),
+            ],
+        )
+        .await;
+        for (n, model) in [(1, "claude-sonnet-5-6"), (3, "claude-opus-5-5")] {
+            s.prompt("one").await;
+            assert!(s.turn_complete().await.is_some());
+            s.send(Command::SetModel {
+                model: model.into(),
+                effort: Effort::Medium,
+            })
+            .await;
+            s.prompt("try again").await;
+            assert_eq!(s.turn_complete().await, None);
+            let asked = s.body(n);
+            let messages = asked["messages"].as_array().unwrap();
+            let end: Vec<&Value> = messages[messages.len() - 2..]
+                .iter()
+                .map(|m| &m["content"][0]["text"])
+                .collect();
+            assert_eq!(end, ["one", "try again"]);
+            let all = asked.to_string();
+            assert!(!all.contains("safety classifier") && !all.contains("First, the"));
+        }
+        s.finish().await;
+    }
+
+    /// The API may pass over the model that would answer instead when a thread is held.
+    #[tokio::test]
+    async fn an_answer_stopped_on_a_thread_is_asked_for_once_without_one() {
+        let s = TestSession::start_with(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                refusal("", json!("cyber")),
+                (200, ANTHROPIC_TEXT.into()),
+                refusal("", json!("cyber")),
+                refusal("", json!("cyber")),
+            ],
+            threaded(),
+            false,
+        )
+        .await;
+        s.prompt("one").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(s.body(0)["thread"]["type"], "create");
+        assert!(s.body(1).get("thread").is_none());
+        assert_eq!(
+            without_breakpoints(&s.body(1)["messages"]),
+            without_breakpoints(&s.body(0)["messages"])
+        );
+        s.prompt("two").await;
+        assert!(s.turn_complete().await.is_some());
+        assert_eq!(s.bodies.lock().unwrap().len(), 4);
+        s.finish().await;
+    }
+
+    #[test]
+    fn a_stopped_try_is_counted_when_its_paid_for() {
+        let attempts = json!([
+            { "type": "message", "model": "claude-opus-5-6", "input_tokens": 9, "output_tokens": 0,
+              "cache_creation": { "ephemeral_1h_input_tokens": 4 } },
+            { "type": "fallback_message", "model": "claude-opus-5", "input_tokens": 9, "output_tokens": 2 },
+        ]);
+        let counted = |category: Value| {
+            stopped_attempts(
+                attempts.as_array().unwrap(),
+                &[("claude-opus-5-6".to_string(), category)],
+            )
+        };
+        assert!(counted(json!("cyber")).is_empty() && counted(Value::Null).is_empty());
+        let bio = counted(json!("bio"));
+        assert_eq!((bio.len(), bio[0].1.input, bio[0].2), (1, 9, 4));
+    }
+
+    /// Asking again costs the whole conversation, so only where another model can take it.
+    #[test]
+    fn only_some_stopped_answers_have_another_model_to_go_to() {
+        let may = |model, category| another_may_answer(model, &json!(category));
+        assert!(may("claude-opus-5-6", "cyber") && may("claude-sonnet-5-6", "bio"));
+        assert!(may("claude-sonnet-5-6", "cryptanalysis") && may("claude-sonnet-5-5", "cyber"));
+        assert!(may("claude-sonnet-5-5", "frontier_llm") && may("claude-opus-5-5", "bio"));
+        assert!(!may("claude-sonnet-5-5", "bio") && !may("claude-sonnet-5-5", "cryptanalysis"));
+        assert!(!may("claude-haiku-5-5", "cyber"));
+        assert!(!may("claude-opus-5-6", "reasoning_extraction"));
+        assert!(!another_may_answer("claude-opus-5-6", &Value::Null));
+    }
+
+    #[test]
+    fn a_stopped_message_is_found_behind_later_ones() {
+        let ask = |t: &str| json!({ "role": "user", "content": [{ "type": "text", "text": t }] });
+        let mut history = vec![ask("zero"), ask("one")];
+        note_declined(&mut history, "First, the");
+        history.push(ask("two"));
+        forget_declined(&mut history, 1);
+        assert_eq!(history, [ask("zero"), ask("one"), ask("two")]);
+        note_declined(&mut history, "");
+        history.push(ask("three"));
+        forget_declined(&mut history, 2);
+        assert_eq!(history, [ask("zero"), ask("one"), ask("two"), ask("three")]);
+    }
+
+    #[tokio::test]
+    async fn notes_cut_off_are_asked_for_again_and_never_pass_for_whole() {
+        let cut = |text| anthropic_ending(text, json!({ "stop_reason": "max_tokens" }));
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                (200, ANTHROPIC_TEXT.into()),
+                cut("The goal is"),
+                cut("The goal is"),
+                (200, ANTHROPIC_TEXT.into()),
+            ],
+        )
+        .await;
+        s.prompt("hi").await;
+        assert_eq!(s.turn_complete().await, None);
+        s.prompt("/compact").await;
+        let error = s.turn_complete().await.unwrap();
+        assert!(error.contains("The conversation is as it was"), "{error}");
+        s.prompt("go on").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(s.body(3)["messages"].as_array().unwrap().len(), 3);
+        s.finish().await;
+    }
+
+    #[tokio::test]
+    async fn another_models_answer_goes_back_without_the_first_ones_calls() {
+        let events = [
+            json!({ "type": "message_start", "message": { "id": "msg_1", "model": "claude-opus-5-6", "usage": { "input_tokens": 10_000, "output_tokens": 1 } } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "", "signature": "s1" } }),
+            json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "text", "text": "" } }),
+            json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "text_delta", "text": "Before." } }),
+            json!({ "type": "content_block_start", "index": 2, "content_block": { "type": "tool_use", "id": "toolu_old", "name": "bash", "input": {} } }),
+            json!({ "type": "content_block_start", "index": 3, "content_block": { "type": "fallback", "from": { "model": "claude-opus-5-6" }, "to": { "model": "claude-opus-5" } } }),
+            json!({ "type": "content_block_start", "index": 4, "content_block": { "type": "thinking", "thinking": "", "signature": "s2" } }),
+            json!({ "type": "content_block_start", "index": 5, "content_block": { "type": "text", "text": "" } }),
+            json!({ "type": "content_block_delta", "index": 5, "delta": { "type": "text_delta", "text": "After." } }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 0, "iterations": [
+                { "type": "message", "model": "claude-opus-5-6", "input_tokens": 10_000, "output_tokens": 9 },
+                { "type": "fallback_message", "model": "claude-opus-5" },
+            ] } }),
+            json!({ "type": "message_stop" }),
+        ];
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                (
+                    200,
+                    events.iter().map(|e| format!("data: {e}\n\n")).collect(),
+                ),
+                (200, ANTHROPIC_TEXT.into()),
+            ],
+        )
+        .await;
+        s.send(Command::SetModel {
+            model: "claude-opus-5-6".into(),
+            effort: Effort::Medium,
+        })
+        .await;
+        s.prompt("go").await;
+        let (mut seen, mut used) = (Vec::new(), Vec::new());
+        s.until(|e| {
+            match e {
+                AgentEvent::TextDone(t) | AgentEvent::Notice(t) => seen.push(t.clone()),
+                AgentEvent::Usage { model, cost, .. } => {
+                    used.push((model.clone().unwrap(), cost.map(|c| c.usd).unwrap()));
+                }
+                _ => {}
+            }
+            matches!(e, AgentEvent::TurnComplete { .. }).then_some(())
+        })
+        .await;
+        assert_eq!(seen[0], "Before.");
+        assert!(
+            seen[1].contains("Opus 5.6") && seen[1].contains("so Opus 5 is"),
+            "{seen:?}"
+        );
+        assert_eq!(seen[2], "After.");
+        // Each at its own price, what was stopped part way too.
+        assert_eq!(used.len(), 2, "{used:?}");
+        assert_eq!(used[0].0, "claude-opus-5-6");
+        assert!(used[0].1 > 0.0);
+        assert_eq!(used[1].0, "claude-opus-5");
+        assert!((used[1].1 - 0.05).abs() < 1e-9, "{used:?}");
+        // To a model with nothing to fall back on too, the block that marks the change goes with
+        // the beta that lets it.
+        s.send(Command::SetModel {
+            model: "claude-haiku-4-5".into(),
+            effort: Effort::Medium,
+        })
+        .await;
+        s.prompt("more").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(s.bodies.lock().unwrap().len(), 2, "the old call never ran");
+        let kinds: Vec<String> = s.body(1)["messages"][1]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["type"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(kinds, ["text", "fallback", "thinking", "text"]);
+        assert!(s.body(1).get("fallbacks").is_none());
+        assert_eq!(s.betas(1), [FALLBACK_BETA]);
+        s.finish().await;
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_doesnt_fit_its_form_is_asked_again_a_few_times() {
+        let unfit = || {
+            anthropic_ending(
+                "Half",
+                json!({ "stop_reason": "schema_enforcement_failed", "stop_details": null }),
+            )
+        };
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                unfit(),
+                (200, ANTHROPIC_TEXT.into()),
+                unfit(),
+                unfit(),
+                unfit(),
+            ],
+        )
+        .await;
+        s.prompt("one").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert_eq!(
+            s.body(1)["messages"],
+            s.body(0)["messages"],
+            "none of it kept"
+        );
+        s.prompt("two").await;
+        assert!(s.turn_complete().await.is_some_and(|e| e.contains("fit")));
+        assert_eq!(s.bodies.lock().unwrap().len(), 5);
+        s.finish().await;
+    }
+
+    #[tokio::test]
+    async fn claudes_notes_are_asked_for_as_its_cache_has_the_conversation() {
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![
+                (200, ANTHROPIC_TEXT.into()),
+                (200, ANTHROPIC_TOOL_USE.into()),
+                (200, ANTHROPIC_TEXT.into()),
+            ],
+        )
+        .await;
+        s.send(Command::SetModel {
+            model: "claude-opus-5-6".into(),
+            effort: Effort::XHigh,
+        })
+        .await;
+        s.prompt("hi").await;
+        assert_eq!(s.turn_complete().await, None);
+        s.prompt("/compact").await;
+        assert_eq!(s.turn_complete().await, None);
+        let (turn, notes, again) = (s.body(0), s.body(1), s.body(2));
+        assert_eq!(turn["max_tokens"], 128_000);
+        assert_eq!(notes["max_tokens"], 64_000);
+        for part in ["system", "tools", "thinking", "output_config"] {
+            assert_eq!(notes[part], turn[part], "{part}");
+        }
+        assert!(notes.get("tool_choice").is_none(), "{notes}");
+        // It called a tool instead of writing: asked again with none to call.
+        assert_eq!(again["tool_choice"]["type"], "none");
+        assert_eq!(again["messages"], notes["messages"]);
+        s.finish().await;
+    }
+
+    #[tokio::test]
+    async fn a_note_on_progress_is_a_paragraph_of_its_own() {
+        let think = |i: usize, t: &str| {
+            [
+                json!({ "type": "content_block_start", "index": i, "content_block": { "type": "thinking", "thinking": "", "signature": "" } }),
+                json!({ "type": "content_block_delta", "index": i, "delta": { "type": "thinking_delta", "thinking": "" } }),
+                json!({ "type": "content_block_delta", "index": i, "delta": { "type": "thinking_delta", "thinking": t } }),
+            ]
+        };
+        let mut body: String = (think(0, "Weighing it up.").iter())
+            .chain(&think(1, "Reading the parser."))
+            .map(|e| format!("data: {e}\n\n"))
+            .collect();
+        body.push_str(&ANTHROPIC_TEXT.replace("\"index\":0", "\"index\":2"));
+        let s = TestSession::start(
+            "anthropic",
+            HandHolding::FullAccess,
+            vec![(200, body), (200, ANTHROPIC_TEXT.into())],
+        )
+        .await;
+        s.prompt("go").await;
+        let mut shown = String::new();
+        s.until(|e| {
+            if let AgentEvent::ReasoningDelta(t) = e {
+                shown.push_str(t);
+            }
+            matches!(e, AgentEvent::TurnComplete { .. }).then_some(())
+        })
+        .await;
+        assert_eq!(shown, "Weighing it up.\n\nReading the parser.");
+        s.prompt("more").await;
+        assert_eq!(s.turn_complete().await, None);
+        let sent = s.body(1)["messages"][1]["content"].clone();
+        assert_eq!(
+            sent[1]["thinking"], "Reading the parser.",
+            "sent as it came"
+        );
+        s.finish().await;
+    }
+
+    #[test]
+    fn a_session_that_waits_is_cached_for_an_hour() {
+        let start = Instant::now();
+        let after = |mins: u64| start + Duration::from_secs(mins * 60);
+        let waited = |mins: u64| {
+            let mut thread = Thread {
+                answered: Some(start),
+                ..Thread::default()
+            };
+            thread.paused(after(mins));
+            thread.long_cache
+        };
+        assert!(!waited(1), "the 5-minute cache still has it");
+        assert!(waited(12));
+        assert!(!waited(90), "an hour's cache would have run out too");
+        // Once it has, it stays so, and what's asked beside the conversation reads the same cache.
+        let mut thread = Thread {
+            answered: Some(start),
+            ..Thread::default()
+        };
+        thread.paused(after(12));
+        thread.paused(after(1));
+        assert!(thread.long_cache && thread.aside().long_cache);
+
+        let history = [json!({ "role": "user", "content": "hi" })];
+        let body = |request: &ThreadRequest, long| {
+            anthropic_body(
+                "claude-opus-5-6",
+                Effort::Medium,
+                "sys",
+                &history,
+                &direct_tools(),
+                request,
+                long,
+            )
+        };
+        let hour = json!({ "type": "ephemeral", "ttl": "1h" });
+        let alone = body(&ThreadRequest::None, true);
+        assert_eq!(alone["system"][0]["cache_control"], hour);
+        assert_eq!(alone["messages"][0]["content"][0]["cache_control"], hour);
+        let last = direct_tools().len() - 1;
+        assert_eq!(alone["tools"][last]["cache_control"], hour);
+        assert_eq!(body(&ThreadRequest::Create, true)["cache_control"], hour);
+        let short = body(&ThreadRequest::Create, false);
+        assert!(!short.to_string().contains("ttl"), "{short}");
+        let fixed = |long| fixed_fields("m", Effort::Low, "sys", &[], false, long);
+        assert_ne!(fixed(true), fixed(false), "a thread keeps one of them");
+    }
+
+    #[test]
+    fn requests_ask_each_claude_for_what_it_takes() {
+        let body = |model: &str, effort| {
+            anthropic_body(model, effort, "sys", &[], &[], &ThreadRequest::None, false)
+        };
+        let newest = body("claude-opus-5-6", Effort::XHigh);
+        assert_eq!(newest["thinking"]["type"], "adaptive");
+        assert_eq!(newest["output_config"]["effort"], "xhigh");
+        assert_eq!(newest["max_tokens"], 128_000);
+        let four_six = body("claude-sonnet-4-6", Effort::XHigh);
+        assert_eq!(four_six["output_config"]["effort"], "high");
+        let opus_4_5 = body("claude-opus-4-5", Effort::Medium);
+        assert_eq!(opus_4_5["thinking"]["type"], "enabled");
+        assert_eq!(opus_4_5["output_config"]["effort"], "medium");
+        let haiku_4_5 = body("claude-haiku-4-5", Effort::Medium);
+        assert_eq!(haiku_4_5["thinking"]["budget_tokens"], 8192);
+        assert_eq!(haiku_4_5["max_tokens"], 64_000);
+        assert!(haiku_4_5.get("output_config").is_none());
+    }
+
+    #[test]
+    fn anthropics_list_says_which_efforts_a_model_takes() {
+        let yes = json!({ "supported": true });
+        let no = json!({ "supported": false });
+        let models = parse_direct_models(&json!({ "data": [
+            {
+                "id": "claude-opus-5-6", "display_name": "Claude Opus 5.6",
+                "max_input_tokens": 1_000_000, "max_tokens": 128_000,
+                "capabilities": {
+                    "effort": { "supported": true, "low": yes, "medium": yes, "high": yes, "xhigh": yes, "max": yes },
+                    "image_input": yes,
+                    "thinking": { "supported": true, "types": { "adaptive": yes, "enabled": no } },
+                },
+            },
+            {
+                "id": "claude-sonnet-4-6",
+                "capabilities": { "effort": { "supported": true, "low": yes, "medium": yes, "high": yes, "xhigh": null, "max": yes } },
+            },
+            {
+                "id": "claude-haiku-4-5",
+                "capabilities": {
+                    "effort": { "supported": false, "low": no, "medium": no, "high": no, "max": no },
+                    "thinking": { "supported": true, "types": { "adaptive": no, "enabled": yes } },
+                },
+            },
+        ] }));
+        use Effort::*;
+        assert_eq!(models[0].efforts, [Low, Medium, High, XHigh, Max]);
+        let caps = models[0].caps.as_ref().unwrap();
+        assert_eq!((caps.max_output, caps.images), (Some(128_000), Some(true)));
+        assert_eq!(models[1].efforts, [Low, Medium, High, Max]);
+        assert_eq!(models[2].efforts, [Off, Low, Medium, High]);
     }
 
     fn unbound_thinking() -> (u16, String) {
@@ -9274,6 +10414,7 @@ mod tests {
             &history,
             &direct_tools(),
             &ThreadRequest::Create,
+            false,
         );
         assert_eq!(create["thread"], json!({ "type": "create" }));
         assert_eq!(create["cache_control"], json!({ "type": "ephemeral" }));
@@ -9296,6 +10437,7 @@ mod tests {
                 previous: "msg_9".into(),
                 held: 2,
             },
+            false,
         );
         assert_eq!(
             go_on["thread"],
@@ -10530,7 +11672,7 @@ mod tests {
         );
         assert_eq!(
             trek_core::catalog::context_window("claude-opus-5-5"),
-            200_000
+            1_000_000
         );
         let models = parse_direct_models(&json!({ "data": [
             { "id": "deepseek/deepseek-v4-flash", "context_length": 1_048_576 },
@@ -11142,6 +12284,263 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         );
         assert_eq!(messages.len(), 2, "{messages:#?}");
         s.finish().await;
+    }
+
+    /// Registers the custom endpoints these tests use as providers (what Settings does with the
+    /// ones the user adds), once for the whole process.
+    fn custom_endpoints_for_tests() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let endpoint = |id: &str| trek_core::settings::CustomEndpoint {
+                id: id.into(),
+                name: "Work gateway".into(),
+                base_url: "https://llm.example.com/v1".into(),
+                models: vec![],
+            };
+            trek_core::custom_endpoint::sync(&[endpoint("custom-stub")]);
+        });
+    }
+
+    /// A custom endpoint is asked as any OpenAI-compatible server is: streamed, with tools and the
+    /// key as a bearer token, and with no reasoning setting or usage option it may not know.
+    #[tokio::test]
+    async fn a_custom_endpoint_is_asked_like_any_openai_server() {
+        custom_endpoints_for_tests();
+        let s = TestSession::start_configured(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![
+                openai_tool_call("call_1", "bash", json!({ "command": "echo hi" })),
+                openai_text("done"),
+            ],
+            DirectOptions::default(),
+            |c| c.effort = Effort::High,
+        )
+        .await;
+        s.prompt("go").await;
+        assert_eq!(s.turn_complete().await, None);
+        let first = s.body(0);
+        assert_eq!(first["stream"], true);
+        assert!(first["tools"].as_array().is_some_and(|t| !t.is_empty()));
+        assert!(first.get("reasoning_effort").is_none(), "{first}");
+        assert!(first.get("stream_options").is_none(), "{first}");
+        assert!(s.heads.lock().unwrap()[0].contains("authorization: bearer key"));
+        let second = s.body(1);
+        assert!(
+            second["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["role"] == "tool"),
+            "{second}"
+        );
+        s.finish().await;
+    }
+
+    /// Many OpenAI-compatible servers take no key: none is asked for, and none is sent.
+    #[tokio::test]
+    async fn a_custom_endpoint_needs_no_key() {
+        custom_endpoints_for_tests();
+        let provider = direct_provider("custom-stub").unwrap();
+        assert!(!provider.needs_key() && provider.is_custom());
+        assert!(direct_provider("openai").unwrap().needs_key());
+        let options = DirectOptions {
+            api_key: Some(None),
+            ..DirectOptions::default()
+        };
+        let s = TestSession::start_with(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![openai_text("hello")],
+            options,
+            false,
+        )
+        .await;
+        s.prompt("hi").await;
+        assert_eq!(s.turn_complete().await, None);
+        assert!(!s.heads.lock().unwrap()[0].contains("authorization:"));
+        s.finish().await;
+    }
+
+    /// A server that doesn't stream, or ignores `stream: true`, answers with the finished reply in
+    /// one piece: its words and its tool calls are read as the stream would have given them.
+    #[tokio::test]
+    async fn a_reply_in_one_piece_is_taken_as_the_answer() {
+        custom_endpoints_for_tests();
+        let whole = json!({
+            "choices": [{
+                "message": {
+                    "content": "Running it.",
+                    "tool_calls": [{ "id": "call_1", "type": "function", "function": { "name": "bash", "arguments": "{\"command\":\"echo hi\"}" } }]
+                },
+                "finish_reason": "tool_calls"
+            }],
+            "usage": { "prompt_tokens": 20, "completion_tokens": 5 }
+        });
+        let s = TestSession::start(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![(200, whole.to_string()), openai_text("It printed hi.")],
+        )
+        .await;
+        s.prompt("go").await;
+        let said = s
+            .until(|e| match e {
+                AgentEvent::TextDone(t) if !t.is_empty() => Some(t.clone()),
+                _ => None,
+            })
+            .await;
+        assert_eq!(said, "Running it.");
+        assert_eq!(s.turn_complete().await, None);
+        let second = s.body(1);
+        let messages = second["messages"].as_array().unwrap();
+        assert_tool_calls_answered(messages);
+        assert!(messages.iter().any(|m| m["role"] == "tool"), "{second}");
+        s.finish().await;
+    }
+
+    /// What a custom endpoint gets wrong is said in a line that says what to do, once: none of it
+    /// is worth asking again.
+    #[tokio::test]
+    async fn what_a_custom_endpoint_gets_wrong_is_said_in_one_line() {
+        custom_endpoints_for_tests();
+        let nothing = DirectOptions {
+            api_key: Some(None),
+            ..DirectOptions::default()
+        };
+        let page = "<html><body>Welcome to nginx!</body></html>".to_string();
+        let model_gone =
+            json!({ "error": { "message": "The model `m` does not exist" } }).to_string();
+        let cases: Vec<(Vec<(u16, String)>, DirectOptions, &str)> = vec![
+            (
+                vec![(200, page)],
+                DirectOptions::default(),
+                "Work gateway answered, but not with a chat reply",
+            ),
+            (
+                vec![(404, "404 page not found".into())],
+                DirectOptions::default(),
+                "has no chat endpoint at",
+            ),
+            (
+                vec![(404, model_gone)],
+                DirectOptions::default(),
+                "has no model called m",
+            ),
+            (
+                vec![(401, "Unauthorized".into())],
+                nothing,
+                "Work gateway wants a key",
+            ),
+            (
+                vec![(401, "Unauthorized".into())],
+                DirectOptions::default(),
+                "Work gateway refused this key",
+            ),
+        ];
+        for (responses, options, says) in cases {
+            let s = TestSession::start_with(
+                "custom-stub",
+                HandHolding::FullAccess,
+                responses,
+                options,
+                false,
+            )
+            .await;
+            s.prompt("go").await;
+            let error = s.turn_complete().await.expect("the turn fails");
+            assert!(error.contains(says), "{says}: {error}");
+            assert!(!error.contains('\n'), "one line: {error}");
+            assert_eq!(s.bodies.lock().unwrap().len(), 1, "{says}: asked again");
+            s.finish().await;
+        }
+    }
+
+    /// vLLM without its tool settings turns a request with tools down; the next goes without
+    /// them, and the notice names the two settings.
+    #[tokio::test]
+    async fn a_server_not_set_up_for_tools_is_asked_without_them_and_says_how() {
+        custom_endpoints_for_tests();
+        let vllm = json!({ "error": { "message": "\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set" } })
+            .to_string();
+        let s = TestSession::start_with(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![(400, vllm), openai_text("in words")],
+            DirectOptions::default(),
+            false,
+        )
+        .await;
+        s.prompt("go").await;
+        let (notes, error) = s.notes_until_complete().await;
+        assert_eq!(error, None);
+        assert!(
+            notes.iter().any(
+                |n| n.contains("--enable-auto-tool-choice") && n.contains("--tool-call-parser")
+            ),
+            "{notes:?}"
+        );
+        assert!(s.body(0)["tools"].is_array());
+        assert!(s.body(1).get("tools").is_none(), "{}", s.body(1));
+        s.finish().await;
+    }
+
+    /// LiteLLM puts the model group at the end of every error: one about something else is not
+    /// taken for a model that isn't there.
+    #[tokio::test]
+    async fn an_error_that_names_the_model_group_is_not_a_missing_model() {
+        custom_endpoints_for_tests();
+        let other = json!({ "error": { "message": "tools.0.function.parameters: invalid schema\nReceived Model Group=m\nAvailable Model Group Fallbacks=None" } })
+            .to_string();
+        let s = TestSession::start_with(
+            "custom-stub",
+            HandHolding::FullAccess,
+            vec![(400, other)],
+            DirectOptions::default(),
+            false,
+        )
+        .await;
+        s.prompt("go").await;
+        let error = s.turn_complete().await.expect("the turn fails");
+        assert!(!error.contains("has no model called"), "{error}");
+        assert!(error.contains("invalid schema"), "{error}");
+        s.finish().await;
+    }
+
+    /// A thread whose endpoint was removed says so, rather than "unknown provider".
+    #[tokio::test]
+    async fn a_removed_endpoint_says_to_pick_another_model() {
+        custom_endpoints_for_tests();
+        let (commands, commands_rx) = async_channel::unbounded();
+        let (events_tx, _events) = async_channel::unbounded();
+        drop(commands);
+        let config = SessionConfig {
+            agent: AgentId::Direct("custom-gone".into()),
+            cwd: std::env::temp_dir(),
+            model: Some("m".into()),
+            effort: Effort::Off,
+            hand_holding: HandHolding::FullAccess,
+            plan: false,
+            read_only: false,
+            resume: None,
+            resume_at: None,
+            fork: false,
+            recap: None,
+            fast: None,
+            mcp_servers: vec![],
+            instructions: None,
+            read_dirs: vec![],
+            claude_extra_tools: false,
+            compact_claude_at: None,
+            script: false,
+            transcript: None,
+            bot: None,
+        };
+        let error = run(config, commands_rx, events_tx).await.unwrap_err();
+        assert!(
+            error.to_string().contains("endpoint was removed"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
@@ -13562,6 +14961,201 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         assert!(skipped[0].contains("can't see images"), "{skipped:?}");
     }
 
+    /// A server that counts wrong: what it says is added up all the same.
+    #[test]
+    fn a_count_no_turn_could_use_is_kept_small_enough_to_add_up() {
+        let most = u64::MAX;
+        let details = json!({ "cached_tokens": 5, "cache_write_tokens": 1 });
+        let usage = json!({ "prompt_tokens": most, "completion_tokens": most,
+            "total_tokens": most, "prompt_tokens_details": details });
+        let (mut t, _) = openai_usage(&json!({ "usage": usage })).unwrap();
+        assert_eq!((t.cache_read, t.cache_write), (5, 1));
+        assert_eq!(t.total(), 2 * t.output);
+        t.add(&TokenUsage { input: most, ..t });
+        assert_eq!(t.total(), most);
+        let start = json!({ "type": "message_start", "message": { "usage": {
+            "input_tokens": most, "cache_read_input_tokens": most } } });
+        let (mut t, mut long) = (TokenUsage::default(), 0);
+        anthropic_usage(&start, &mut t, &mut long);
+        assert_eq!(t.total(), 2 * t.input);
+    }
+
+    /// A server that answers every request with the text put in `body`.
+    async fn odd_server(body: std::sync::Arc<std::sync::Mutex<String>>) -> String {
+        use tokio::io::AsyncWriteExt as _;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                read_request_head(&mut socket).await;
+                let body = body.lock().unwrap().clone();
+                let head =
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close";
+                let answer = format!("{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+                let _ = socket.write_all(answer.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        url
+    }
+
+    /// Whatever a model's server sends, the turn ends with an answer or an error, and so does the
+    /// next one, which sends that answer back (`TREK_ODD_SEED`, `TREK_ODD_SECONDS`: see
+    /// crates/trek-app/tests/odd_texts.rs).
+    #[tokio::test]
+    async fn any_stream_ends_in_an_answer_or_an_error() {
+        use trek_test_fixtures::odd::Odd;
+        let openai = [
+            json!({ "choices": [{ "delta": { "content": "one ", "reasoning_details": [
+                { "type": "reasoning.text", "index": 0, "text": "a", "signature": "s" }, { "summary": "b" }] } }] }),
+            json!({ "choices": [{ "delta": { "reasoning_content": "why", "content": [{ "type": "text", "text": "two" }] } }] }),
+            json!({ "choices": [{ "delta": { "tool_calls": [
+                { "index": 0, "id": "c1", "function": { "name": "read_file", "arguments": "{\"path\":" } },
+                { "index": 1, "id": "c2", "function": { "name": "bash", "arguments": { "command": "ls" } } }] } }] }),
+            json!({ "choices": [{ "delta": { "tool_calls": [{ "function": { "arguments": "\"a.rs\"}" } }] }, "finish_reason": "tool_calls" }] }),
+            json!({ "choices": [], "usage": { "prompt_tokens": 9, "completion_tokens": 3, "cost": 0.5,
+                "prompt_tokens_details": { "cached_tokens": 2, "cache_write_tokens": 1 } } }),
+            json!({ "error": { "message": "busy", "code": 503, "metadata": { "raw": "later" } } }),
+            json!({ "choices": [{ "message": { "content": "whole", "tool_calls": [
+                { "id": "c", "function": { "name": "bash", "arguments": "{}" } }] }, "finish_reason": "stop" }] }),
+        ];
+        let anthropic = [
+            json!({ "type": "message_start", "message": { "id": "m", "model": "m", "usage": { "input_tokens": 4, "cache_read_input_tokens": 1 } } }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "", "signature": "" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "so" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "signature_delta", "signature": "s" } }),
+            json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "text", "text": "" } }),
+            json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "text_delta", "text": "one" } }),
+            json!({ "type": "content_block_start", "index": 2, "content_block": { "type": "tool_use", "id": "t", "name": "bash", "input": {} } }),
+            json!({ "type": "content_block_delta", "index": 2, "delta": { "type": "input_json_delta", "partial_json": "{\"command\":\"ls\"}" } }),
+            json!({ "type": "content_block_start", "index": 3, "content_block": { "type": "fallback", "from": { "model": "a" }, "to": { "model": "b" } } }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" }, "usage": { "output_tokens": 7 } }),
+            json!({ "type": "message_stop" }),
+            json!({ "type": "error", "error": { "type": "overloaded_error", "message": "busy" } }),
+        ];
+        let set = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
+        let first = set("TREK_ODD_SEED").unwrap_or(1);
+        let until = set("TREK_ODD_SECONDS").map(|s| Instant::now() + Duration::from_secs(s));
+        let long = until.is_some();
+        if long {
+            // The panic's own message holds a piece of the text.
+            std::panic::set_hook(Box::new(|_| {}));
+        }
+        let body = std::sync::Arc::<std::sync::Mutex<String>>::default();
+        let url = odd_server(body.clone()).await;
+        let (client, tools) = (reqwest::Client::new(), direct_tools());
+        let (_tx, commands) = async_channel::unbounded();
+        for seed in first.. {
+            if until.map_or(seed >= first + 300, |t| Instant::now() >= t) {
+                println!("{} model streams read", seed - first);
+                break;
+            }
+            if let Some(folder) = std::env::var_os("TREK_ODD_AT") {
+                std::fs::write(Path::new(&folder).join("model streams"), seed.to_string()).unwrap();
+            }
+            let mut odd = Odd::new(seed);
+            let (wire, whole) = (odd.below(3), odd.below(8) == 0);
+            let frames: &[Value] = if wire == 2 { &anthropic } else { &openai };
+            let mut text = String::new();
+            let mut at = 0;
+            while at < frames.len() {
+                // Most in order, some left out, some twice.
+                let frame = if odd.below(4) == 0 {
+                    odd.json(&frames[at])
+                } else {
+                    frames[at].clone()
+                };
+                match (whole, odd.below(12)) {
+                    (true, _) => text = frame.to_string(),
+                    (_, 0) => {}
+                    (_, 1) => text += &format!("data: {frame}\r\n\r\ndata: {frame}\n\n"),
+                    _ => text += &format!("data: {frame}\n\n"),
+                }
+                at += 1 + odd.below(5) / 4;
+            }
+            if odd.below(4) == 0 {
+                text = odd.bent(
+                    &text,
+                    &[
+                        "data: ", "\n\n", "\r\n\r\n", "[DONE]", "{", "}", "\"", "null",
+                    ],
+                );
+            }
+            body.lock().unwrap().clone_from(&text);
+            let (client, url, tools, commands) =
+                (client.clone(), url.clone(), tools.clone(), commands.clone());
+            let turns = tokio::spawn(async move {
+                let (events, _rx) = async_channel::unbounded();
+                let (mut kept, mut shutdown) = (VecDeque::new(), false);
+                let mut history = vec![json!({ "role": "user", "content": "go" })];
+                let mut thread = Thread::default();
+                for _ in 0..2 {
+                    let answer = if wire == 2 {
+                        anthropic_turn(
+                            &client,
+                            &url,
+                            "key",
+                            "m",
+                            Effort::Off,
+                            "sys",
+                            &history,
+                            &tools,
+                            &mut thread,
+                            &events,
+                            &commands,
+                            &mut kept,
+                            &mut shutdown,
+                        )
+                        .await
+                    } else {
+                        // `local` reads a finished reply in one piece too.
+                        let agent = AgentId::Direct(["openrouter", "local"][wire].into());
+                        openai_turn(
+                            &client,
+                            &agent,
+                            &url,
+                            None,
+                            wire == 1,
+                            false,
+                            "m",
+                            Effort::Off,
+                            "sys",
+                            &history,
+                            &tools,
+                            &events,
+                            &commands,
+                            &mut kept,
+                            &mut shutdown,
+                        )
+                        .await
+                    };
+                    let Ok(mut answer) = answer else { return };
+                    prepare_calls(&mut answer.tool_calls, &tools, false);
+                    history.push(match answer.content.take() {
+                        Some(content) => json!({ "role": "assistant", "content": content }),
+                        None => assistant_tool_message(&answer),
+                    });
+                }
+            });
+            if turns.await.is_err() {
+                if long {
+                    println!("model streams failed at TREK_ODD_SEED={seed}");
+                    panic!();
+                }
+                panic!("model streams failed at TREK_ODD_SEED={seed}\n{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_of_reasoning_that_is_no_object_is_left_out() {
+        let kept = json!({ "text": "a" });
+        assert_eq!(
+            merge_reasoning_details(vec![json!(5), kept.clone(), json!("b")]),
+            [kept]
+        );
+    }
+
     #[test]
     fn reasoning_pieces_are_put_back_together() {
         let merged = merge_reasoning_details(vec![
@@ -13902,6 +15496,7 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
                 &history[..n],
                 &tools,
                 &ThreadRequest::None,
+                false,
             )
         };
         let (short, long) = (body(1), body(3));
@@ -13932,7 +15527,8 @@ print(`line 2: ${text}; lines: ${stdout.trim()}; exit ${exit_code}`);
         strip_reasoning(&mut history);
         assert!(history[0].get("reasoning_details").is_none());
         assert!(history[0].get("reasoning_content").is_none());
-        assert_eq!(history[1]["content"].as_array().unwrap().len(), 1);
+        // Claude's goes back whole: the next model reads what it can of it.
+        assert_eq!(history[1]["content"].as_array().unwrap().len(), 2);
     }
 
     #[tokio::test]

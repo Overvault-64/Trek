@@ -1,0 +1,9 @@
+[package]
+name = "trek-caught"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Part of the Trek app: panics Trek catches on purpose, which are no crash."
+
+# None: the vendored GPUI and every crate of Trek's can use it.
+[dependencies]

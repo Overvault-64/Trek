@@ -55,6 +55,8 @@ block2 = "0.6"
 trek-phone = { path = "../trek-phone" }
 # `trek-mcp predict-helper`: the helper for Apple's on-device model, compiled into the app bundle.
 trek-predict = { path = "../trek-predict" }
+# `trek-mcp dictate-helper`: the helper dictation listens through, compiled into the app bundle.
+trek-dictate = { path = "../trek-dictate" }
 # `trek-mcp mac-update`: Trek's own updater, for the installed app while Trek is closed.
 trek-core.workspace = true
 

@@ -220,8 +220,12 @@ impl Workspace {
     pub(super) fn restore_reviews(&mut self, cx: &mut Context<Self>) {
         for (id, data) in self.store.reviews().unwrap_or_default() {
             let Ok(saved) = serde_json::from_str::<Saved>(&data) else {
+                tracing::warn!("the review of {id} can't be read, and is left out");
                 continue;
             };
+            if self.thread(&id).is_none() && !self.store.may_forget(&id) {
+                continue;
+            }
             if self.thread(&id).is_none_or(|t| t.archived_at.is_some()) {
                 let _ = self.store.set_review(&id, None);
                 continue;
@@ -924,7 +928,7 @@ fn relative(path: &str, root: &Path) -> String {
 }
 
 /// `rel` as git writes paths: `/` between folders, whatever the platform's separator is.
-fn slashed(rel: &Path) -> String {
+pub(super) fn slashed(rel: &Path) -> String {
     with_slashes(&rel.to_string_lossy(), std::path::MAIN_SEPARATOR)
 }
 
@@ -1025,7 +1029,7 @@ fn below(path: &Path, top: &Path) -> Option<usize> {
 
 /// `path` without the `\\?\` prefix `canonicalize` puts on Windows paths (`\\?\C:\…`, or
 /// `\\?\UNC\server\share\…` for a share), which git's paths never carry.
-fn plain(path: &Path) -> PathBuf {
+pub(super) fn plain(path: &Path) -> PathBuf {
     let s = path.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         PathBuf::from(format!(r"\\{rest}"))

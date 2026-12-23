@@ -157,6 +157,13 @@ nonisolated extension RemoteCard {
     /// A run's name: its workflow's, once known.
     var runName: String { title.isEmpty ? "Workflow" : title }
 
+    /// Checks were cancelled and none failed ("5 checks were cancelled"): the Mac says it in the
+    /// step, and the checks themselves come as skipped.
+    var checksCancelled: Bool {
+        kind == .pr && phase == .open && !step.hasPrefix("Merge failed")
+            && (step.hasSuffix("check was cancelled") || step.hasSuffix("checks were cancelled"))
+    }
+
     /// Something is still under way (a spinner, the state word in grey).
     var busy: Bool {
         resolving || [.creating, .checking, .merging, .releasing].contains(phase) || (kind == .run && !phase.terminal)
@@ -184,6 +191,7 @@ nonisolated extension RemoteCard {
             if resolving { state = "Resolving" }
             else if phase == .conflicted, conflicts.count == 1 { state = "1 conflict" }
             else if phase == .conflicted, conflicts.count > 1 { state = "\(conflicts.count) conflicts" }
+            else if checksCancelled { state = "Checks cancelled" }
             else { state = phase.label }
         default:
             if [.failed, .closed].contains(phase), stages.contains(where: { $0.state == .fail }) { state = failedJobs }

@@ -88,6 +88,8 @@ const SERVER: &[&str] = &[
 /// Of an agent that crashed or never started answering.
 const CRASH: &[&str] = &[
     "exited unexpectedly",
+    // With the last it wrote to its log ("Claude Code exited: out of memory").
+    " exited: ",
     "didn't answer initialize",
     "did not answer initialize",
     "didn't answer thread/start",
@@ -371,6 +373,10 @@ mod tests {
     #[test]
     fn crashes_output_limits_and_stops_are_their_own() {
         assert_eq!(classify("Claude Code exited unexpectedly"), Failure::Crash);
+        assert_eq!(
+            classify("Claude Code exited: assertion failed"),
+            Failure::Crash
+        );
         assert_eq!(
             classify("OpenCode didn't answer initialize in 30s"),
             Failure::Crash

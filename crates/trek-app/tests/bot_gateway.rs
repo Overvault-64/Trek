@@ -489,6 +489,10 @@ fn an_approval_is_answered_from_the_chat_or_in_trek_whichever_comes_first() {
         trek.update(cx, |ws, cx| ws.gateway_watch(cx));
         said(&trek, cx, &s, "needs your OK in Trek").await;
         assert!(s.tg.last().unwrap().buttons.is_empty());
+        // Nor does /status say more than what kind of thing it asks.
+        s.tg.says(TOBY, "Toby", "/status");
+        said(&trek, cx, &s, "is waiting for your OK: Run command").await;
+        assert!(!s.tg.last().unwrap().text.contains("migrate.sh"));
     });
 }
 
@@ -718,7 +722,6 @@ fn removing_the_answering_bot_hands_its_chats_back_to_the_user() {
 /// writes arrives as plain lettered text.
 #[test]
 fn a_study_partner_tutors_from_the_phone_in_the_study_folder() {
-    use gpui_kit::test::TestWindowExt as _;
     use trek_app::workspace::Route;
     use trek_core::{skills, study};
     run(async |cx| {
@@ -727,17 +730,13 @@ fn a_study_partner_tutors_from_the_phone_in_the_study_folder() {
         trek.render(cx);
         trek.click(cx, "bots-empty-add");
         trek.click(cx, "hire-role-study");
-        // The form is under the roles.
-        trek.window(cx, |window, cx| {
-            window.scroll(
-                "bots-hire",
-                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
-                    gpui_kit::px(0.),
-                    gpui_kit::px(-3000.),
-                )),
-                cx,
-            )
-        });
+        // Longer than the window, the form still has Make on screen.
+        assert!(trek.visible(cx, "hire-go"));
+        // All of the form, however tall this system's text makes it.
+        cx.simulate_window_resize(
+            trek.window,
+            gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2400.)),
+        );
         trek.render(cx);
         assert!(trek.visible(cx, "hire-folder"), "it says where it works");
         trek.click(cx, "hire-go");

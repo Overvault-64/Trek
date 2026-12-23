@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use trek_core::AgentId;
-use trek_core::bots::{self, Avatar, Control, Platform, ROLES, Schedule, Status};
+use trek_core::bots::{self, Avatar, Control, Platform, Schedule, Status};
 use trek_core::mcp_accounts::{self, AppState, Family};
 use trek_core::mcp_catalog::{self, Access, Category};
 use trek_remote as tr;
@@ -81,7 +81,7 @@ pub(super) enum Picture {
 }
 
 /// What a bot without its key says on the phone.
-fn missing_key_words(platform: Platform) -> &'static str {
+pub(super) fn missing_key_words(platform: Platform) -> &'static str {
     match platform {
         Platform::Telegram => "Needs its bot token from @BotFather",
         Platform::Openai => "Needs its OpenAI API key",
@@ -152,7 +152,7 @@ fn wire_check(id: &str, c: &Check, ws: &Workspace) -> tr::BotCheck {
     }
 }
 
-fn bad(e: impl std::fmt::Display) -> tr::HostError {
+pub(super) fn bad(e: impl std::fmt::Display) -> tr::HostError {
     tr::HostError::bad_request(e.to_string())
 }
 
@@ -231,6 +231,7 @@ impl Workspace {
                             })
                         })
                         .flatten(),
+                    glance: self.bot_glance(b, status, &needing),
                 }
             })
             .collect();
@@ -255,8 +256,7 @@ impl Workspace {
                 names_bot: p != Platform::MausBot,
             })
             .collect();
-        let roles = ROLES
-            .iter()
+        let roles = bots::plain_roles()
             .map(|r| tr::BotRole {
                 key: r.key.to_string(),
                 title: r.title.to_string(),
@@ -595,6 +595,13 @@ impl Workspace {
             }
             project = Some(t.folder);
         }
+        // Its schedule isn't taken from the role: the phone says that left empty, the bot works
+        // when it's messaged. What it does when it runs is kept for when one is set.
+        if let Some(r) = role {
+            if routine.is_empty() {
+                routine = r.routine.to_string();
+            }
+        }
         let schedule = match schedule.is_empty() {
             true => None,
             false => Some(Schedule::parse(&schedule).map_err(bad)?),
@@ -625,6 +632,7 @@ impl Workspace {
             }),
             project,
             access: None,
+            career: false,
         };
         self.bot_add_trek(new, cx).map_err(bad)?;
         Ok(self.remote_bots(cx))

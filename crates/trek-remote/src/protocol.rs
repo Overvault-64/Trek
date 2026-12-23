@@ -6,12 +6,15 @@
 
 use serde::{Deserialize, Serialize};
 
+mod agent_threads;
+mod bot_chats;
 mod cards;
 mod composer_bars;
 mod from_here;
 mod integrations;
 mod look;
 mod machines;
+mod paper;
 mod parity;
 mod phone_sign_in;
 mod phone_update;
@@ -19,14 +22,18 @@ mod rules;
 mod side_chat;
 mod sub_agent_view;
 mod thread_parity;
+mod thread_truth;
 mod uploads;
 mod viewed;
+pub use agent_threads::*;
+pub use bot_chats::*;
 pub use cards::*;
 pub use composer_bars::*;
 pub use from_here::*;
 pub use integrations::*;
 pub use look::*;
 pub use machines::*;
+pub use paper::*;
 pub use parity::*;
 pub use phone_sign_in::*;
 pub use phone_update::*;
@@ -34,6 +41,7 @@ pub use rules::*;
 pub use side_chat::*;
 pub use sub_agent_view::*;
 pub use thread_parity::*;
+pub use thread_truth::*;
 pub use uploads::*;
 pub use viewed::*;
 
@@ -188,6 +196,10 @@ pub enum ClientMessage {
     GitStatus(GitTarget),
     /// One changed file's diff (answered with `git_diff`).
     GitDiff(GitDiffRequest),
+    /// What a turn did to one of its changed files (answered with `git_diff`).
+    TurnDiff(TurnDiffRequest),
+    /// A tool call's output, more of it than its item carries (answered with `tool_output`).
+    ToolOutput(ToolOutputRequest),
     /// Commit every change, with a message.
     GitCommit(GitCommitRequest),
     GitPush(GitTarget),
@@ -307,6 +319,17 @@ pub enum ClientMessage {
     BotAdd(BotAddRequest),
     /// Make one of Trek's own bots (answered with `bots`).
     BotHire(BotHireRequest),
+    // Bots as chats (`bot_chats.rs`; feature `bot_chats`).
+    /// A page of a conversation with another platform's bot (answered with `bot_chat`).
+    BotChat(BotChatRequest),
+    /// A message to a bot (answered with `ack`, and its thread for one of Trek's own).
+    BotSend(BotSendRequest),
+    /// The user is looking at a bot's chat (answered with `ack`).
+    BotSeen(BotSeenRequest),
+    /// A bot's page, to read (answered with `bot_page`).
+    BotPage {
+        bot_id: String,
+    },
     /// The user's MCP servers (answered with `connections`).
     Connections,
     /// Every listed server to add (answered with `connection_catalog`).
@@ -316,6 +339,17 @@ pub enum ClientMessage {
     /// Sign in to a connection on this phone (answered with `phone_sign_in`; feature
     /// `phone_sign_in`).
     PhoneSignIn(PhoneSignInRequest),
+    // Another Trek's agents (`agent_threads.rs`; feature `agent_threads`).
+    /// Start a thread for an agent on the computer that asks (answered with `ack {thread_id}`).
+    AgentThread(AgentThreadRequest),
+    /// A message from an agent on the computer that asks (answered with `agent_sent`).
+    AgentSend(AgentSendRequest),
+    /// Start an agent's own sign-in on this computer, where its page or terminal opens and where
+    /// what it gives stays (answered with `ack`; feature `agent_sign_in`).
+    AgentSignIn {
+        /// The agent's key (`claude-code`, `acp:cursor`…).
+        agent: String,
+    },
 }
 
 /// `web_push`. Neither field: only what's set now.
@@ -367,6 +401,8 @@ impl ClientMessage {
             Self::DeleteNote { .. } => "delete_note",
             Self::GitStatus(_) => "git_status",
             Self::GitDiff(_) => "git_diff",
+            Self::TurnDiff(_) => "turn_diff",
+            Self::ToolOutput(_) => "tool_output",
             Self::GitCommit(_) => "git_commit",
             Self::GitPush(_) => "git_push",
             Self::GitBranches(_) => "git_branches",
@@ -411,10 +447,17 @@ impl ClientMessage {
             Self::BotCheck(_) => "bot_check",
             Self::BotAdd(_) => "bot_add",
             Self::BotHire(_) => "bot_hire",
+            Self::BotChat(_) => "bot_chat",
+            Self::BotSend(_) => "bot_send",
+            Self::BotSeen(_) => "bot_seen",
+            Self::BotPage { .. } => "bot_page",
             Self::Connections => "connections",
             Self::ConnectionCatalog => "connection_catalog",
             Self::ConnectionAction(_) => "connection_action",
             Self::PhoneSignIn(_) => "phone_sign_in",
+            Self::AgentThread(_) => "agent_thread",
+            Self::AgentSend(_) => "agent_send",
+            Self::AgentSignIn { .. } => "agent_sign_in",
         }
     }
 }
@@ -430,6 +473,8 @@ impl ClientMessage {
                 | Self::Note { .. }
                 | Self::GitStatus(_)
                 | Self::GitDiff(_)
+                | Self::TurnDiff(_)
+                | Self::ToolOutput(_)
                 | Self::GitBranches(_)
                 | Self::Commands { .. }
                 | Self::Settings
@@ -448,6 +493,8 @@ impl ClientMessage {
                 | Self::Rules
                 | Self::RuleTest(_)
                 | Self::Bots
+                | Self::BotChat(_)
+                | Self::BotPage { .. }
                 | Self::Connections
                 | Self::ConnectionCatalog
         )
@@ -820,6 +867,22 @@ pub mod feature {
     /// `attachment`, `note_asset` and `media` take `long`: the part of a long picture to send
     /// ([`super::LongPicture`]).
     pub const LONG_PICTURES: &str = "long_pictures";
+    /// `agent_thread` and `agent_send` (answered with `agent_sent`): another Trek's agents start
+    /// threads here and message them, as its `start_thread` and `send_to_thread` do at home
+    /// (Trek 0.4.84, `agent_threads.rs`). A machine without it starts none: the other computer
+    /// says which Trek it needs ([`super::AGENT_THREADS_SINCE`]).
+    pub const AGENT_THREADS: &str = "agent_threads";
+    /// `agent_sign_in`: an agent's sign-in started on the computer from the phone, for the person
+    /// to finish there. Nothing of it but "started" comes back.
+    pub const AGENT_SIGN_IN: &str = "agent_sign_in";
+    /// `bot_chat`, `bot_send`, `bot_seen` and `bot_page`, and what a row of `bots` says beside its
+    /// state: Bots as chats (`bot_chats.rs`).
+    pub const BOT_CHATS: &str = "bot_chats";
+    /// `turn_diff`: what a turn did to one of its changed files (`thread_truth.rs`).
+    pub const TURN_DIFF: &str = "turn_diff";
+    /// `tool_output`, and a tool item's `output_len`: a call's output beyond the end its item
+    /// carries (`thread_truth.rs`).
+    pub const TOOL_OUTPUT: &str = "tool_output";
 
     /// Every feature above, for a Mac that serves them all.
     pub const ALL: &[&str] = &[
@@ -864,6 +927,11 @@ pub mod feature {
         SERVER_ANSWER,
         QUEUE_SEND,
         LONG_PICTURES,
+        AGENT_THREADS,
+        AGENT_SIGN_IN,
+        BOT_CHATS,
+        TURN_DIFF,
+        TOOL_OUTPUT,
     ];
 }
 
@@ -1224,8 +1292,10 @@ pub enum ServerMessage {
     Note { note: Note },
     /// The reply to `git_status`.
     GitStatus(GitStatus),
-    /// The reply to `git_diff`.
+    /// The reply to `git_diff` and `turn_diff`.
     GitDiff(GitDiff),
+    /// The reply to `tool_output`.
+    ToolOutput(ToolOutput),
     /// The reply to `git_branches`.
     GitBranches(GitBranches),
     /// The reply to `commands`.
@@ -1285,12 +1355,18 @@ pub enum ServerMessage {
     Bots(BotsList),
     /// The reply to `bot_check`.
     BotCheck(BotCheck),
+    /// The reply to `bot_chat`.
+    BotChat(BotChat),
+    /// The reply to `bot_page`.
+    BotPage(BotPage),
     /// The reply to `connections` and `connection_action`.
     Connections(ConnectionsList),
     /// The reply to `connection_catalog`.
     ConnectionCatalog(ConnectionCatalog),
     /// The reply to `phone_sign_in`.
     PhoneSignIn(PhoneSignIn),
+    /// The reply to `agent_send`.
+    AgentSent(AgentSent),
 }
 
 /// The reply to `search`: title matches first (best first), then message matches.
@@ -1525,6 +1601,14 @@ pub struct ThreadSummary {
     /// offer the Mac's sidebar and composer make (feature `resume_interrupted`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut_short: Option<CutShort>,
+    /// Its last turn was cut off when Trek closed, the offer to resume it was dismissed, and it
+    /// hasn't gone on since: it's still interrupted, not finished. `interrupted` is set with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_left: bool,
+    /// Its last turn was stopped (Stop, on the Mac or from a phone) and it hasn't taken another:
+    /// another computer whose agent started it tells that from a turn that finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
     /// A pull request it opened is failing, and that isn't dealt with yet: the Mac's
     /// failing-checks bar (feature `failed_checks`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1700,7 +1784,7 @@ pub struct AgentRef {
     pub key: String,
     pub name: String,
     /// The logo the Mac draws for it (`claude-code`, `codex`, `gemini`, `openai`…: its
-    /// `assets/logos/{dark,light}/<logo>.png`); `None` draws a neutral glyph.
+    /// `assets/logos/{dark,light}/<logo>.svg` (or `.png`)); `None` draws a neutral glyph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
     /// An agent without a `logo` that has an icon of its own (an added agent's registry icon),
@@ -1816,10 +1900,14 @@ pub struct TranscriptPage {
 
 impl Transcript {
     /// The page of up to `limit` items just before the item `before`, from a whole transcript:
-    /// open requests aside, and a turn's changed files counted with the item they follow. `None`
-    /// when there's no such item.
+    /// open requests aside, and what's attached (changed files, answered requests) counted with
+    /// the item it follows. `None` when there's no such item.
     pub fn page_before(&self, before: &str, limit: u32) -> Option<TranscriptPage> {
-        let items: Vec<&Item> = self.items.iter().filter(|i| !i.body.is_request()).collect();
+        let items: Vec<&Item> = self
+            .items
+            .iter()
+            .filter(|i| !i.body.is_open_request())
+            .collect();
         let end = items.iter().position(|i| i.id == before)?;
         let limit = limit.min(MAX_PAGE);
         let (mut kept, mut start) = (0, end);
@@ -1832,7 +1920,7 @@ impl Transcript {
             }
             start = ix;
         }
-        // Files whose turn end is on the next page go with it.
+        // What follows an item of the next page goes with it.
         while start < end && items[start].body.is_attached() {
             start += 1;
         }
@@ -1852,9 +1940,21 @@ impl ItemBody {
         )
     }
 
-    /// What follows another item rather than standing on its own: a turn's changed files.
+    /// A request that still waits for its answer. An answered one is part of the transcript, and
+    /// stays where it was asked.
+    pub fn is_open_request(&self) -> bool {
+        match self {
+            Self::Approval { state, .. } => *state == ApprovalState::Pending,
+            Self::Question { state, .. } => *state == QuestionState::Pending,
+            Self::Plan { state, .. } => *state == PlanState::Pending,
+            _ => false,
+        }
+    }
+
+    /// What follows another item rather than standing on its own: a turn's changed files, and a
+    /// request (the call or answer it came with is its own item).
     pub fn is_attached(&self) -> bool {
-        matches!(self, Self::Changes { .. })
+        matches!(self, Self::Changes { .. }) || self.is_request()
     }
 }
 
@@ -1917,6 +2017,14 @@ pub enum ItemBody {
         /// The row stands for a sub-agent: which, and how it opens (feature `sub_agent_view`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sub_agent: Option<SubAgentLink>,
+        /// `status` is `failed` only for want of a better word: the call was cut off (its turn
+        /// was stopped, or Trek closed) before it could end.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        interrupted: bool,
+        /// The whole output's length in bytes, when `output` is only its end: `tool_output`
+        /// gives more. Absent from a Mac before it, which says nothing of a cut.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_len: Option<u64>,
     },
     Approval {
         request_id: String,
@@ -1963,6 +2071,9 @@ pub enum ItemBody {
     },
     Notice {
         text: String,
+        /// The line stands for a card of what the turn made in Paper: what's on it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paper: Option<PaperShown>,
     },
     Error {
         text: String,
@@ -1995,6 +2106,10 @@ pub enum ItemBody {
         /// thread's own row is fresher, when the phone has it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<LinkedThreadState>,
+        /// `state` is `finished` only for want of a better word: a quit or a crash cut the thread
+        /// off, and nobody has picked it up.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        interrupted: bool,
         /// It's still in Trek (not archived or deleted): the row opens it.
         #[serde(default = "yes")]
         open: bool,
@@ -2787,10 +2902,15 @@ pub const MAX_TOOL_OUTPUT: usize = 4096;
 
 /// The last [`MAX_TOOL_OUTPUT`] bytes of `output`, cut at a char boundary.
 pub fn truncate_output(output: &str) -> &str {
-    if output.len() <= MAX_TOOL_OUTPUT {
+    last_bytes(output, MAX_TOOL_OUTPUT)
+}
+
+/// The last `most` bytes of `output`, or fewer: cut at a char boundary.
+pub fn last_bytes(output: &str, most: usize) -> &str {
+    if output.len() <= most {
         return output;
     }
-    let mut start = output.len() - MAX_TOOL_OUTPUT;
+    let mut start = output.len() - most;
     while !output.is_char_boundary(start) {
         start += 1;
     }

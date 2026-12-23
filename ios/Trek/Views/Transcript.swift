@@ -117,7 +117,7 @@ struct ToolGroupView: View {
     }
 
     private var failedCount: Int {
-        items.filter { if case .tool(let c) = $0.body { c.status == .failed } else { false } }.count
+        items.filter { if case .tool(let c) = $0.body { c.mark == .failed } else { false } }.count
     }
 
     var summary: String {
@@ -206,10 +206,10 @@ struct ToolRow: View {
 
     private var tint: Color {
         if case .tool(let c) = item.body {
-            switch c.status {
+            switch c.mark {
             case .failed, .denied: return Trek.failed
             case .running: return Trek.working
-            case .done: return Trek.muted
+            case .done, .interrupted: return Trek.muted
             }
         }
         return Trek.muted
@@ -225,20 +225,21 @@ struct ToolRow: View {
     }
 
     /// How the call went, at the row's end, as the Mac marks it: a spinner while it runs, a tick
-    /// once done, a red cross when it failed or was denied.
+    /// once done, a red cross when it failed or was denied, a grey one when it was cut off.
     @ViewBuilder
     private var statusMark: some View {
         if case .tool(let c) = item.body {
             Group {
-                switch c.status {
+                switch c.mark {
                 case .running: ProgressView().controlSize(.mini).tint(Trek.working)
                 case .done: Image(systemName: "checkmark").foregroundStyle(Trek.muted.opacity(0.7))
                 case .failed, .denied: Image(systemName: "xmark.circle").foregroundStyle(Trek.failed)
+                case .interrupted: Image(systemName: "xmark.circle").foregroundStyle(Trek.muted)
                 }
             }
             .font(.system(size: 11, weight: .semibold))
             .frame(width: 18, height: 18)
-            .accessibilityLabel(c.status == .running ? "Running" : c.status == .done ? "Done" : c.status == .denied ? "Denied" : "Failed")
+            .accessibilityLabel(c.mark.rawValue)
         }
     }
 
@@ -307,15 +308,61 @@ struct ToolRow: View {
                     SidewaysScroll {
                         Text(c.output)
                             .font(.code(size: 11.5, relativeTo: .caption))
-                            .foregroundStyle(c.status == .failed ? Trek.failed : Trek.muted)
+                            .foregroundStyle(c.mark == .failed ? Trek.failed : Trek.muted)
                             .padding(10)
                     }
                     .background(Trek.surface, in: RoundedRectangle(cornerRadius: Trek.corner(10), style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Trek.corner(10), style: .continuous).strokeBorder(Trek.border, lineWidth: 0.5))
+                    ToolOutputRest(call: c, threadID: threadID)
                 }
             }
         default:
             EmptyView()
+        }
+    }
+}
+
+/// Under output that is only its end: how much of it that is, and the rest when it's asked for.
+private struct ToolOutputRest: View {
+    var call: ToolCall
+    var threadID: String?
+    @Environment(AppModel.self) private var model
+    @State private var asking = false
+    @State private var whole: ToolOutput?
+    @State private var showing = false
+    @State private var why: String?
+
+    var body: some View {
+        // A thread run on this phone keeps its output whole.
+        if let threadID, let link = model.link(for: threadID), !link.isPhone,
+           let note = call.outputNote(served: link.serves(.toolOutput), on: link.name) {
+            HStack(spacing: 8) {
+                Text(why.map { "\(note) \($0)" } ?? note).foregroundStyle(Trek.muted)
+                if asking {
+                    ProgressView().controlSize(.mini)
+                } else if call.hasMoreOutput(served: link.serves(.toolOutput)) {
+                    Button("Show all") { ask(threadID) }.foregroundStyle(Trek.foreground)
+                }
+            }
+            .font(.ui(.caption))
+            .sheet(isPresented: $showing) {
+                if let whole { LongTextSheet(title: "Output", text: whole.output, note: whole.note) }
+            }
+        }
+    }
+
+    private func ask(_ threadID: String) {
+        if whole != nil { return showing = true }
+        asking = true
+        why = nil
+        Task {
+            switch await model.toolOutput(threadID, call: call.callId) {
+            case .success(let out):
+                whole = out
+                showing = true
+            case .failure(let e): why = e.text
+            }
+            asking = false
         }
     }
 }
@@ -326,7 +373,7 @@ struct ResolvedRequestRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: symbol).foregroundStyle(color)
+            Image(symbol: symbol).foregroundStyle(color)
             RichText(markdown: text, size: 15, style: .subheadline).lineLimit(2)
         }
         .font(.ui(.subheadline))
@@ -337,7 +384,7 @@ struct ResolvedRequestRow: View {
         switch item.body {
         case .approval(let a): a.state == .denied ? "xmark.circle" : "checkmark.circle"
         case .question: "questionmark.bubble"
-        case .plan(let p): p.state == .rejected ? "arrow.uturn.left.circle" : "checklist"
+        case .plan(let p): p.state == .rejected ? "arrow.uturn.left.circle" : TrekSymbol.plan
         default: "circle"
         }
     }

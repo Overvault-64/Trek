@@ -120,7 +120,7 @@ four-backtick fence holding a three-backtick one, a picture on the line after te
 has one from earlier, or `-TrekOpen t-worktree -TrekSideAsk "What does the job prune?"` to ask
 one as `/side …` does; `image`: a message's first picture full screen, e.g. `-TrekOpen t-offline`),
 `t-weather` (its agent asks for a secret, under an invented name; with `-TrekDemoWithout secret_answer` its
-Mac is too old to take one from here, and with `-TrekDemoPC YES` the one on T-Book is over an unencrypted link),
+Mac is too old to take one from here, and with `-TrekDemoPC YES` the one on the demo PC is over an unencrypted link),
 `t-huts` (a connection asks before it sends a mail; `-TrekDemoServerAsk always|form|off` for choices it keeps,
 a general form, or a Mac that takes no "always" from a phone), `-TrekDemoSubAsk risky|question|plan|secret` (what the sub-agent of `t-profile` asks, pinned in its
 parent's thread: an approval unless said), `-TrekAppearance light|dark`, `-TrekTextSize small|large|xxLarge`,
@@ -148,7 +148,11 @@ one page), `-TrekSheet sharing` (the question asked before the first message goe
 the paired Mac), `-TrekLink '<trek://pair… link>'` (open the pairing confirmation for it).
 `ios/scripts/chatgpt-standin.py` stands in for OpenAI's sign-in and Responses API, and for a model
 server of the user's own, so ChatGPT and "Add your own server" can be driven with no account and
-nobody's usage (its header has the three commands; debug builds take `-TrekChatGPTServer`). Build
+nobody's usage (its header has the three commands; debug builds take `-TrekChatGPTServer`).
+`ios/scripts/providers-standin.py` does the same for the other services signed in to or used with a
+plan's key (`-TrekProviderServer`), limits and usage included. `-TrekTab subscriptions` opens Add a
+subscription; with `-TrekDemoComputer YES` a pretend computer is paired beside the phone, and
+`-TrekDemoWithout agent_sign_in` makes it an older Trek. Build
 signed (the default), or the Simulator's Keychain refuses the sign-in.
 
 `ios/scripts/screenshots.sh` rebuilds and captures the demo set in `ios/screenshots/`;
@@ -315,7 +319,8 @@ limitation in `docs/MOBILE.md`); scanning pins the whole thing. See `docs/MOBILE
   for a day). Update now asks the Mac to run the same build and install at once
   (`phone-update.sh --asked`), with its progress on the phone; the install closes Trek there and
   the Mac opens it again. Settings › Phone & Machines on the Mac shows the iPhone's version, how
-  the last update went and an "Update phone now" button.
+  the last update went and an "Update phone now" button, where this updater is in use (its
+  LaunchAgent is there, or it put a build on an iPhone); elsewhere it links to the App Store.
 - **Installing without Xcode:** building still needs Xcode (the iOS SDK, and its free signing),
   but putting the built app on the phone doesn't. Both scripts install with
   `trek-mcp phone-device install` when they find a trek-mcp that has it
@@ -328,6 +333,7 @@ limitation in `docs/MOBILE.md`); scanning pins the whole thing. See `docs/MOBILE
   and App Store profiles (`scripts/asc-profiles.mjs`), and uploads it with Trek's App Store Connect
   API key (its defaults; `TEAM`, `TREK_ASC_KEY_ID`, `TREK_ASC_ISSUER_ID`, `TREK_ASC_KEY_PATH`
   override them); `UPLOAD=0` signs an `.ipa` without uploading. The one-time steps on the web (agreements,
-  bundle ids, the app record, the key) are in [`docs/APP_STORE.md`](docs/APP_STORE.md).
+  bundle ids, the app record, the key) are the account holder's; what the store build needs is in
+  [`docs/APP_STORE.md`](docs/APP_STORE.md).
   `ios/scripts/appstore-screenshots.sh` captures the store screenshots (iPhone 6.9", iPad 13")
   from the demo into `ios/screenshots/appstore/`.

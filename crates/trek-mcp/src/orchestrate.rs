@@ -100,10 +100,10 @@ fn call(
         keep(handle);
     }
     let result = conn.call(name, args)?;
-    // Trek answers with JSON; agents read it best as indented text.
+    // Trek answers with JSON, passed on in one line: indenting a list costs its reader a fifth more.
     let text = match &result {
         Value::String(s) => s.clone(),
-        other => serde_json::to_string_pretty(other).unwrap_or_else(|_| other.to_string()),
+        other => other.to_string(),
     };
     Ok(vec![rpc::text(text)])
 }
@@ -332,7 +332,7 @@ mod tests {
         };
         let out = tools.call("task_status", &json!({"id": "abc"})).unwrap();
         let text = out[0]["text"].as_str().unwrap();
-        assert!(text.contains("\"status\": \"done\""), "{text}");
+        assert!(text.contains(r#""status":"done""#), "{text}");
         server.join().unwrap();
         #[cfg(unix)]
         let _ = std::fs::remove_file(path);

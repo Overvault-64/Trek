@@ -4,10 +4,10 @@
 //! and how long it lasts:
 //!
 //! - **An hour**, or **until Trek quits**: kept in Trek's memory alone, gone when it quits.
-//! - **Always**: kept in settings, and only for one exact reference (the owner's decision 2: a
-//!   pattern takes an hour or until Trek quits, never always). It counts only with a seal beside
-//!   it, an HMAC-SHA256 under a key this install keeps in the Keychain (as plugin grants are,
-//!   `plugins::grant`), so a grant an agent writes into the settings file counts for nothing.
+//! - **Always**: kept in settings, and only for one exact reference (a pattern takes an hour or
+//!   until Trek quits, never always). It counts only with a seal beside it, an HMAC-SHA256 under a
+//!   key this install keeps in the Keychain (as plugin grants are, `plugins::grant`), so a grant an
+//!   agent writes into the settings file counts for nothing.
 //!
 //! A grant for filling a page (`Mode::Fill`) names where in `hosts`: [`fill_target`], a site and
 //! the kind of field. It covers that site and that kind alone, and never a page that isn't public
