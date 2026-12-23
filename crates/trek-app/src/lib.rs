@@ -25,6 +25,7 @@ pub mod cost;
 pub mod deep_link;
 pub mod diff_review;
 pub mod fluent;
+mod quotes;
 pub use trek_dictate as dictate;
 pub mod editor;
 pub mod feedback;
