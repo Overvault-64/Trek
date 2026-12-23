@@ -46,7 +46,7 @@ emulator, the computer is also reachable at `10.0.2.2`.
 | `ui/` | Compose screens and Trek's colours (docs/COLOUR.md) |
 | `demo/` | The demo: a pretend computer with made-up threads, answering as the real one does (`HostLink`) |
 
-The iPhone app (`ios/Trek`) is the reference: each screen here does what its Swift does.
+Use the iPhone app (`ios/Trek`) as the reference for screen layouts and behaviour.
 
 ## Shared parts
 
@@ -63,7 +63,8 @@ Use these rather than drawing your own, so every screen matches.
 | `FileChip`, `FileBadge`, `FolderIcon`, `FileTint` | `Steps.kt`: `FileChip`; `FileIcons.kt`: `FileBadge`, `FolderIcon`, `FileTint` |
 | Toasts, haptics | `Toasts.kt`: `Toasts`; `Chrome.kt`: `Haptics` |
 
-Icons are Lucide, as on the iPhone, converted to vector drawables (`res/drawable/lucide_*.xml`).
+The app uses Lucide icons (`res/drawable/lucide_*.xml`) and matching symbols drawn for Trek
+(`res/drawable/ic_*.xml`). See `NOTICE` for credits.
 File and folder icons are Catppuccin's, as on the iPhone (`res/drawable*/fi_*.xml`, Latte for light and
 Mocha for dark): `script/file-icons.py` imports them for every platform at once.
 
@@ -77,8 +78,7 @@ iPhone.
 
 ## The demo
 
-Welcome's "Try the demo" pairs a pretend computer (`demo/DemoHost.kt`) that answers every request
-as a real one does, so each screen has the iPhone demo's content without a computer. Its threads
+"Try the demo" connects to a simulated computer (`demo/DemoHost.kt`) with sample data. Its threads
 and transcripts are in `DemoData.kt`; what it reads back (usage, search, Basecamp, notes) is in
 `DemoReads.kt`. A new request: answer it in `DemoHost.request`, with its content in its own file
 beside these. The iPhone's demo (`ios/Trek/Demo`) is the source for the words.

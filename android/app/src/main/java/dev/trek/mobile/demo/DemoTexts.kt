@@ -234,36 +234,36 @@ The settings page after the change:
 internal const val WRAP_ANSWER = """---
 
 **Done**
-- **Onboarding is merged** (PR #117). It passed CI and the live checks on macOS, Windows and Linux. Measured on the same script before and after:
+- **Quick entry is merged** (PR #86). It passed the unit tests and the snapshot tests on iPhone, iPad and Apple Watch. Measured on the same walk before and after:
 
-| From first launch | Before | After |
+| From opening the app | Before | After |
 |---|---|---|
-| Screens to a ready composer | 10 | 2 |
-| Clicks to a ready composer | 9 | 1 |
-| Actions to a first answer | 11 | 3 |
-| Permission prompts on the way | one step listing 7 | 0 |
+| Screens to a blank note | 5 | 1 |
+| Taps to a blank note | 7 | 1 |
+| Taps to a saved sighting | 12 | 4 |
+| Permission prompts on the way | one screen listing 4 | 0 |
 
-![After: one click to a ready composer](/private/tmp/agent-501/-Users-demo-Library-Application-Support-dev-trek-Trek-worktrees-Trek-onboarding-a-composer-in-one/dfa05949-44c3-4132-afa5-f8d651758b2d/scratchpad/shots/after-02.png)
+![After: one tap to a blank note](/Users/sam/Library/Application Support/Fieldnotes/worktrees/fieldnotes-ios-quick-entry-in-one-tap/4b7d2c90-15ae-4f3b-9c68-a2e07d51f3c4/build/snapshots/iphone/after-02.png)
 
-- **Get started opens a thread** with the composer ready, on the best agent already signed in. With no agent signed in, a panel installs and signs in to Claude Code, or offers an API key, a local model or another agent instead. Set up first still walks the steps.
-- **Each permission is asked for when a feature first needs it,** with a one-line reason. The rest of setup is a checklist in Settings › Get Set Up.
-- **All six fixes from the benchmark are now merged:**
-  - VoiceOver;
-  - idle agents ending after 90 seconds;
-  - Browser tab sleep;
-  - design polish with the streaming CPU fix;
-  - Trek's own agent recovering from empty replies;
-  - onboarding.
-- **Release notes for 0.4.72 are drafted**, in the same style as the last ones:
-  `/private/tmp/agent-501/-Users-demo-Developer-Trek/67093110-58f4-4e94-bca8-42870f2520ff/scratchpad/notes-0.4.72.md`
+- **New note opens a blank page** with the keyboard up, in the notebook you used last. With no notebook made yet, a sheet offers to start one from a template, bring one in from a file, or keep the note loose until later. The full form is still there under More details.
+- **Each permission is asked for when a note first needs it,** with a one-line reason. The rest of setup is a checklist in Settings › Get Started.
+- **All six fixes from the beta feedback are now merged:**
+  - larger text;
+  - photos keeping their place in a note;
+  - maps saved for offline use;
+  - smoother scrolling with the photo memory fix;
+  - Fieldnotes' own backup recovering from empty files;
+  - quick entry.
+- **Release notes for 2.3 are drafted**, in the same style as the last ones:
+  `/Users/sam/Library/Application Support/Fieldnotes/worktrees/fieldnotes-ios-quick-entry-in-one-tap/docs/releases/notes-2.3.0.md`
 
 **Still to do**
-- **Release 0.4.72:** CI and the live checks are running on main now. When they pass, I'll start the release workflow, which takes about 45 minutes, and won't push to main while it runs.
-- **Your Trek updates itself after that.** A quick listen with VoiceOver on your own Trek would confirm the screen-reader work, which no one has heard speak yet.
+- **Release 2.3:** the full test run is going on main now. When it passes, I'll start the release build, which takes about 20 minutes, and won't push to main while it runs.
+- **Your beta updates itself after that.** A short walk with location turned on would confirm the offline maps, which no one has tried away from a desk yet.
 
 **Found**
-- **The real Claude Code install and sign-in was never run,** because it would have used your accounts. If `claude auth login` asks for a code to be pasted back, the panel stops and offers "Do it in a terminal".
-- **The "low contrast" fault on the Get started button wasn't real.** Measured from the pixels, it was already 7.64:1, and it's 7.51:1 now. The change is its size: as wide as the card row and 44 px tall."""
+- **Restoring a real backup was never run,** because it would have replaced your own notes. If `fieldnotes restore` asks which copy to keep, the app stops and offers "Choose in Files".
+- **The "low contrast" fault on the New note button wasn't real.** Measured from the pixels, it was already 7.64:1, and it's 7.51:1 now. The change is its size: as wide as the card row and 44 px tall."""
 
 /**
  * A crash report pasted whole: a message of a megabyte and more, with the underscores and

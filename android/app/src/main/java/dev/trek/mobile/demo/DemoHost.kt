@@ -770,7 +770,7 @@ class DemoHost(
         const val ID = "demo-mac"
         const val NAME = "Sam’s MacBook Pro"
         const val ADDRESS = "demo"
-        const val VERSION = "0.4.82"
+        const val VERSION = "0.3.2"
 
         /** A second demo computer, on Windows, with the same threads (`-TrekDemoPC` on the iPhone). */
         const val PC = "demo-pc"

@@ -8,7 +8,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,7 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -96,9 +94,9 @@ fun QueuedStrip(
     if (queued.isEmpty()) return
     val c = Trek.colors
     var editing by remember { mutableStateOf<Pair<Int, Queued>?>(null) }
-    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp)).testTag("queued-strip")) {
+    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(vertical = 4.dp).testTag("queued-strip")) {
         QueueRows.places(queued).forEachIndexed { n, (index, q) ->
-            if (n > 0) Box(Modifier.padding(start = 38.dp).fillMaxWidth().height(0.5.dp).background(c.border))
+            if (n > 0) Box(Modifier.padding(start = 40.dp, end = 14.dp).fillMaxWidth().height(0.5.dp).background(c.text.copy(alpha = 0.12f)))
             Row(
                 Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).testTag("queued"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -186,10 +184,6 @@ private fun EditQueued(q: Queued, onDismiss: () -> Unit, save: (String) -> Unit)
     }
 }
 
-/** The cards' chip: the page's own colour, a touch lifted at night, with a faint rim. */
-private val ChipFillLight = Color.White
-private val ChipFillDark = Color(0xFF131314)
-
 /**
  * Above the composer, as the computer's strip: what the agent left running in the background,
  * whether a turn runs or not. One row, a row per task once opened: a spinner, the command,
@@ -214,12 +208,11 @@ fun BackgroundStrip(
     var confirming by remember { mutableStateOf<BackgroundTask?>(null) }
     var open by remember { mutableStateOf<String?>(null) }
     val now = rememberNow()
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(22.dp)
     val rim = c.text.copy(alpha = if (c.dark) 0.12f else 0.085f)
     val shown = if (expanded) tasks else tasks.take(1)
     Column(
-        Modifier.fillMaxWidth().shadow(1.dp, shape, ambientColor = Color.Black.copy(alpha = 0.05f), spotColor = Color.Black.copy(alpha = 0.05f))
-            .clip(shape).background(if (c.dark) ChipFillDark else ChipFillLight).border(1.dp, rim, shape)
+        Modifier.fillMaxWidth().glass(shape)
             .animateContentSize().testTag("background-strip"),
     ) {
         shown.forEachIndexed { n, task ->

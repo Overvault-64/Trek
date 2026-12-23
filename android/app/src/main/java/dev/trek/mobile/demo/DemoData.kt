@@ -302,7 +302,7 @@ internal class DemoData(val now: Long) {
             // An answer written as agents write on the computer.
             t("t-markdown", "Keep the session cache across restarts", "p-trek", "claude-code", "claude-opus-5-5", "idle",
                 section = "inbox", branch = "perf/session-cache", worktree = true, ago = 6, add = 92, del = 14),
-            t("t-wrap", "Trek dev", "p-trek", "claude-code", "claude-opus-5-5", "idle", section = "inbox", branch = "main", ago = 2),
+            t("t-wrap", "Merge quick entry", "p-field", "claude-code", "claude-opus-5-5", "idle", section = "inbox", branch = "main", ago = 2),
             // Stopped at its agent's usage limit, with a message waiting for the reset.
             t("t-limit", "Port the docs search to Rust", "p-atlas", "claude-code", "claude-opus-5-5", "idle", section = "inbox",
                 branch = "feat/search-rs", ago = 4).copy(
@@ -538,7 +538,7 @@ internal class DemoData(val now: Long) {
         add(id, turnEnd(318, now - 6 * m))
 
         id = "t-wrap"
-        add(id, user("Merge onboarding, then tell me where the release stands.", now - 9 * m))
+        add(id, user("Merge the quick entry screen, then tell me where the release stands.", now - 9 * m))
         add(id, assistant(WRAP_ANSWER))
         add(id, turnEnd(1_412, now - 2 * m))
 

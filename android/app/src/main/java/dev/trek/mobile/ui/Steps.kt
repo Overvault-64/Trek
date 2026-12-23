@@ -514,14 +514,23 @@ fun ContextPill(context: ContextUse?, cost: Cost?, onClick: () -> Unit, modifier
                 color = if (context.percent >= 90) c.failed else c.text,
             )
         }
-        cost?.label?.takeIf { it.isNotEmpty() }?.let {
-            if (context != null) Text("·", style = TrekType.inter(13f, FontWeight.Medium), color = c.muted.copy(alpha = 0.7f))
-            Text(it, style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val label = cost?.label.orEmpty()
+        val cached = cost?.cached
+        val style = TrekType.inter(13f, FontWeight.Medium)
+        if (context != null && label.isNotEmpty()) Text("·", style = style, color = c.muted.copy(alpha = 0.7f))
+        val price: @Composable () -> Unit = {
+            if (label.isNotEmpty()) Text(label, style = style, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        cost?.cached?.let {
-            Text("·", style = TrekType.inter(13f, FontWeight.Medium), color = c.muted.copy(alpha = 0.7f))
-            Text(it, style = TrekType.inter(13f, FontWeight.Medium), color = c.muted, maxLines = 1)
-        }
+        if (cached.isNullOrEmpty()) price() else WideOrNarrow(
+            wide = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    price()
+                    if (label.isNotEmpty() || context != null) Text("·", style = style, color = c.muted.copy(alpha = 0.7f))
+                    Text(cached, style = style, color = c.muted, maxLines = 1)
+                }
+            },
+            narrow = price,
+        )
     }
 }
 
