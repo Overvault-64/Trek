@@ -622,6 +622,25 @@ struct BotChatsTests {
         #expect(model.botComposer("b7", on: link, conversation: "first").draft == "One more thing")
     }
 
+    @Test func theFirstSendCanGainAChatKeyBeforeItsRefusal() throws {
+        let (model, link, backend) = paired()
+        let feed = BotChatFeed(link: link, botId: "b7")
+        feed.ask(model)
+        try answer(link, backend, #"{"type":"bot_chat","bot_id":"b7","messages":[]}"#)
+        feed.send("First message", name: "Research", model)
+        let sent = try #require(backend.sent.last?.id)
+        let first = #"{"type":"bot_chat","bot_id":"b7","conversation":"first","messages":[]}"#
+        feed.ask(model)
+        try answer(link, backend, first)
+        feed.open("second", model)
+        try answer(link, backend, #"{"type":"bot_chat","bot_id":"b7","conversation":"second","messages":[]}"#)
+        link.reply(sent, try decode(#"{"type":"error","re":"x","code":"conflict","message":"Paused"}"#))
+        #expect(feed.undelivered.isEmpty)
+        feed.open("first", model)
+        try answer(link, backend, first)
+        #expect(feed.chat.pending.isEmpty && feed.undelivered.map(\.text) == ["First message"])
+    }
+
     @Test func aRepeatedMessageIsMatchedOnlyOnceAcrossChats() throws {
         let (model, link, backend) = paired()
         let feed = BotChatFeed(link: link, botId: "b7")

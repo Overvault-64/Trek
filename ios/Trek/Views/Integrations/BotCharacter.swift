@@ -135,6 +135,7 @@ struct BotFigure: View {
         .onChange(of: needs, initial: true) { hold() }
         .onChange(of: store.pictures[wanted] != nil) { settle() }
         .onChange(of: blinks, initial: true) { watch() }
+        .onChange(of: live) { _, moving in if !moving { waves = false } }
         .onChange(of: mood) { was, now in
             // It smiles when it turns happy in view, not for having been happy all along.
             if now == .happy, was != .happy, live {

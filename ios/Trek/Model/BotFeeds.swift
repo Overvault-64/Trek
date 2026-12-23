@@ -306,7 +306,6 @@ final class BotChatFeed {
     /// with why, and `refused` hears why too.
     func send(_ text: String, name: String, _ model: AppModel, refused: @escaping (String) -> Void = { _ in }) {
         let at = RemoteCard.nowMs()
-        let conversation = chat.conversation
         let copy = chat.sending(text, at: at)
         let asked = opened
         model.sendToBot(botId, name: name, conversation: chat.conversation, text: text, on: link) { [weak self] result in
@@ -316,15 +315,15 @@ final class BotChatFeed {
                 if asked == opened { ask(model, after: true) }
             case .failure(let no):
                 let failed = BotUnsent(id: "here-\(UUID().uuidString)", text: text, why: no.message, at: at)
-                if let conversation, conversation != chat.conversation {
-                    guard var box = away[conversation], let i = box.pending.firstIndex(where: { $0.id == copy }) else { return }
-                    box.pending.remove(at: i)
-                    box.stuck.append(failed)
-                    away[conversation] = box
+                guard chat.pending.contains(where: { $0.id == copy }) else {
+                    // Its chat may have gained a key after the send. Find the copy itself.
+                    // If a poll already matched it, there is no refusal to show.
+                    if let key = away.first(where: { $0.value.pending.contains { $0.id == copy } })?.key {
+                        away[key]?.pending.removeAll { $0.id == copy }
+                        away[key]?.stuck.append(failed)
+                    }
                     return
                 }
-                // A poll may already have matched this send, even if its reply timed out.
-                guard chat.pending.contains(where: { $0.id == copy }) else { return }
                 chat.drop(copy)
                 stuck.append(failed)
                 refused(no.message)
