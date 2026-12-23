@@ -105,10 +105,11 @@ struct BotPageSheet: View {
         let platform = feed.list?.platform(bot.platform)
         let detail = bot.detail.flatMap { $0.isEmpty ? nil : $0 }
         let about = bot.isTrekOwn ? [detail, "one of Trek’s own"] : [BotLine.lives(on: platform?.name ?? bot.platform), detail]
+        let portrait: CGFloat = large || sizeClass == .regular ? 84 : 100
         return VStack(spacing: 3) {
-            BotCharacter(bot, link: link, size: large ? 84 : 100, spoken: false, lively: true)
+            BotCharacter(bot, link: link, size: portrait, spoken: false, lively: true)
                 .opacity(bot.state == .paused ? 0.5 : 1)
-                .background(alignment: .bottom) { BotGround(width: large ? 92 : 110) }
+                .background(alignment: .bottom) { BotGround(width: portrait * 1.1) }
                 .accessibilityHidden(true)
             Text(bot.name)
                 .font(.ui(.title).weight(.bold))

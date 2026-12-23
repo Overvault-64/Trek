@@ -396,6 +396,7 @@ struct BotsEmpty: View {
                     .foregroundStyle(Trek.muted)
                     .multilineTextAlignment(.center)
                     .padding(.top, 10)
+                    .frame(maxWidth: 380)
                     .padding(.horizontal, 34)
                 Button(action: new) {
                     // Ember's own ink, as on Allow.
