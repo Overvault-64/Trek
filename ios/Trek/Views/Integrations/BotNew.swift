@@ -80,36 +80,45 @@ struct NewBotView: View {
     private var roles: some View {
         VStack(alignment: .leading, spacing: 4) {
             BotPageHeading("Start from")
-            let columns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2)
-            LazyVGrid(columns: columns, spacing: 10) {
-                ForEach(list.roles) { r in
-                    let picked = role?.key == r.key
-                    Button { pick(r) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(r.title)
-                                .font(.ui(.subheadline).weight(.semibold))
-                                .foregroundStyle(Trek.foreground)
-                            Text(r.blurb)
-                                .font(.ui(.footnote))
-                                .foregroundStyle(Trek.muted)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
-                        .background(Trek.surface, in: RoundedRectangle(cornerRadius: Trek.corner(14), style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: Trek.corner(14), style: .continuous)
-                                .strokeBorder(picked ? Trek.foreground : Trek.border, lineWidth: picked ? 1.5 : 0.5)
-                        }
-                        .contentShape(Rectangle())
+            let columns = typeSize.isAccessibilitySize ? 1 : 2
+            VStack(spacing: 10) {
+                ForEach(Array(stride(from: 0, to: list.roles.count, by: columns)), id: \.self) { start in
+                    HStack(spacing: 10) {
+                        ForEach(list.roles[start...].prefix(columns)) { r in starter(r) }
+                        if start + columns > list.roles.count { Color.clear }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(picked ? .isSelected : [])
+                    // Let the longest description set the height for both buttons.
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
+    }
+
+    private func starter(_ r: BotRole) -> some View {
+        let picked = role?.key == r.key
+        return Button { pick(r) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(r.title)
+                    .font(.ui(.subheadline).weight(.semibold))
+                    .foregroundStyle(Trek.foreground)
+                Text(r.blurb)
+                    .font(.ui(.footnote))
+                    .foregroundStyle(Trek.muted)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 64, maxHeight: .infinity, alignment: .topLeading)
+            .background(Trek.surface, in: RoundedRectangle(cornerRadius: Trek.corner(14), style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Trek.corner(14), style: .continuous)
+                    .strokeBorder(picked ? Trek.foreground : Trek.border, lineWidth: picked ? 1.5 : 0.5)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(picked ? .isSelected : [])
     }
 
     // MARK: What it does, and when

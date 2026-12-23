@@ -110,6 +110,7 @@ struct BotsHome: View {
         .scrollContentBackground(.hidden)
         .background(Trek.background)
         .readableMargins()
+        .fadesUnderBottomBars()
         // The computer went out of reach: the bots stay as they were last read, under its banner.
         .safeAreaBar(edge: .top, spacing: 0) {
             if link.away {

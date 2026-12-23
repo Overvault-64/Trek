@@ -284,6 +284,11 @@ struct BotChatsTests {
         #expect(DemoIntegrations.bots.contains { $0.look != nil } && DemoIntegrations.bots.contains { $0.last != nil })
         let page = DemoBotChats.page(of: try #require(DemoIntegrations.bots.first { $0.platform == "trek" }))
         #expect(page.may != nil && !page.memory.isEmpty)
+        let fern = try #require(DemoIntegrations.bots.first { $0.id == "bot-fern" })
+        let next = try #require(DemoBotChats.page(of: fern).nextRun)
+        let date = Date(timeIntervalSince1970: Double(next) / 1000)
+        let parts = Calendar.current.dateComponents([.weekday, .hour, .minute], from: date)
+        #expect(parts.weekday == 2 && parts.hour == 9 && parts.minute == 0)
         // Between them the demo's bots stand every way a row can.
         let states = Set(DemoIntegrations.bots.map(\.state))
         #expect(states.isSuperset(of: [.connected, .working, .needsYou, .needsKey, .paused, .error]))

@@ -184,11 +184,14 @@ enum DemoIntegrations {
     static var bots: [BotRow] = {
         let now = RemoteCard.nowMs()
         let (m, h): (Int64, Int64) = (60_000, 3_600_000)
+        let monday = Calendar.current.nextDate(after: .now, matching: DateComponents(hour: 9, minute: 0, weekday: 2),
+                                               matchingPolicy: .nextTime)
         let fern = BotRow(id: "bot-fern", name: "Fern", platform: "trek", detail: "Research", state: .working,
                           words: "Working", on: true, canPause: true,
                           last: BotLast(text: "I’ll read all three and line them up by seats, storage and price.", at: now - 4 * m),
                           threadId: "t-fern", look: BotLook(character: "frog", dressed: true, wears: "Glasses", mood: .working),
-                          schedule: "Mondays at 09:00", nextRun: now + 6 * 24 * h, doing: "Reading the third page", since: now - 4 * m)
+                          schedule: "Mondays at 09:00", nextRun: monday.map { Int64($0.timeIntervalSince1970 * 1000) },
+                          doing: "Reading the third page", since: now - 4 * m)
         switch botsWord {
         case "none": return []
         case "one": return [fern]

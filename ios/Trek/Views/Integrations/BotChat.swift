@@ -248,7 +248,7 @@ struct BotWorkingLine: View {
                     .lineLimit(2)
             }
         }
-        .padding(.leading, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
