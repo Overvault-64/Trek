@@ -20,7 +20,7 @@ use crate::time;
 use crate::ui::Tip as _;
 use crate::ui::{self, KeyboardReachable as _};
 use crate::workspace::attention::Why;
-use crate::workspace::{ItemRef, Route, SettingsPage, UpdateStatus, Workspace, WorkspaceEvent};
+use crate::workspace::{Route, SettingsPage, UpdateStatus, Workspace, WorkspaceEvent};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariants as _;
@@ -948,7 +948,9 @@ impl Sidebar {
         if let Some(why) = self.why.get(&t.id) {
             // Failing checks come with theirs too.
             if matches!(why, Why::Checks(_)) {
-                let sending = ws.pr_checks_offer(&t.id).is_some_and(|o| o.sending);
+                let offer = ws.pr_checks_offer(&t.id);
+                let sending = offer.as_ref().is_some_and(|o| o.sending);
+                let line = offer.map_or_else(|| why.words(), |o| o.inbox_words());
                 return (
                     Mark::Failed,
                     Some(
@@ -958,7 +960,7 @@ impl Sidebar {
                             .child(words(
                                 format!("inbox-checks-failed-{}", t.id),
                                 palette::failed(cx),
-                                why.words(),
+                                line,
                             ))
                             .when(!sending, |el| {
                                 el.child(action(
@@ -1060,11 +1062,10 @@ impl Sidebar {
             crate::thread_window::open(self.workspace.clone(), &id, cx);
             return;
         }
-        self.workspace
-            .update(cx, |ws, cx| match hit.as_ref().and_then(ItemRef::of_hit) {
-                Some(at) => ws.open_thread_at(&id, at, cx),
-                None => ws.navigate(Route::Thread(id), cx),
-            })
+        self.workspace.update(cx, |ws, cx| match &hit {
+            Some(hit) => ws.open_hit(hit, cx),
+            None => ws.navigate(Route::Thread(id), cx),
+        })
     }
 
     /// The matching words of a content hit, on one quiet line.
@@ -2505,7 +2506,7 @@ impl Sidebar {
         let labels: Vec<Option<String>> = rows.iter().map(|r| ws.usage_row_label(r)).collect();
         // The card keeps to the window, with every account's windows to show.
         let many = rows.iter().any(|r| r.account.is_some());
-        let bar = |pct: f32, pace: Option<f32>, cx: &App| {
+        let bar = |id: String, pct: f32, pace: Option<f32>, cx: &App| {
             let color = if pct >= 90. {
                 palette::red(cx)
             } else if pct >= 70. {
@@ -2526,7 +2527,8 @@ impl Sidebar {
                         .w(relative((pct / 100.).clamp(0.0, 1.0))),
                 )
                 .when_some(pace, |el, pace| {
-                    el.relative().child(crate::limit_bar::pace_mark(pace, cx))
+                    el.relative()
+                        .child(crate::limit_bar::pace_mark(id, pace, cx))
                 })
         };
         let muted = |text: String| {
@@ -2568,7 +2570,7 @@ impl Sidebar {
                     None => format!("usage-row-{}", agent.key()),
                 };
                 v_flex()
-                    .id(SharedString::from(row_id))
+                    .id(SharedString::from(row_id.clone()))
                     .test_support()
                     .gap(px(if many { 6. } else { 10. }))
                     .child(crate::limit_bar::provider_header(&agent, label, u.plan.clone(), cx))
@@ -2589,7 +2591,7 @@ impl Sidebar {
                                 .gap(px(8.))
                                 .text_size(to_rems(text::META))
                                 .child(div().flex_none().w(px(78.)).truncate().child(l.label.clone()))
-                                .child(div().flex_1().min_w_0().child(bar(l.percent, pace, cx)))
+                                .child(div().flex_1().min_w_0().child(bar(format!("pace-{row_id}-{}", l.label), l.percent, pace, cx)))
                                 .child(
                                     div()
                                         .flex_none()
@@ -2609,7 +2611,7 @@ impl Sidebar {
                                     .child(div().flex_1().child(l.label.clone()))
                                     .child(div().text_color(theme.muted_foreground).child(format!("{:.0}% left", (100. - l.percent).clamp(0., 100.)))),
                             )
-                            .child(bar(l.percent, pace, cx))
+                            .child(bar(format!("pace-{row_id}-{}", l.label), l.percent, pace, cx))
                             .when(!resets.is_empty(), |el| el.child(muted(format!("Resets {resets}"))))
                             .into_any_element()
                     }))

@@ -145,6 +145,86 @@ const BLOCKS: &[&str] = &[
     "    ", "\t",
 ];
 
+/// What a title is made of. Its lines are read on their own, and what's in it isn't a link.
+const TITLE: &[&str] = &[
+    "a",
+    " ",
+    "  ",
+    "\t",
+    "\n",
+    "\n",
+    " \n",
+    "\r\n",
+    "\n> ",
+    "\n  ",
+    "me@a.b",
+    "x@y",
+    "www.a.b",
+    "https://a.b/c",
+    "*b*",
+    "`c`",
+    "\\",
+    "\\\n",
+    "&amp;",
+    "$x$",
+    "[y](z)",
+    "<i>",
+    "|",
+    "~~s~~",
+    "é",
+    "本",
+    "!",
+];
+
+/// What a formula is made of: commands that take words, and line breaks where they're words too.
+const FORMULA: &[&str] = &[
+    "x",
+    "1",
+    "+",
+    " ",
+    "\n",
+    "\n",
+    "\r\n",
+    "\\",
+    "\\\n",
+    "\\\\",
+    "\\\\\n",
+    "{",
+    "}",
+    "^",
+    "_",
+    "&",
+    "^2",
+    "_{ij}",
+    "\\frac{a}{b}",
+    "\\frac",
+    "\\sqrt",
+    "\\sqrt[3]{x}",
+    "\\text{if\n so}",
+    "\\text{",
+    "\\mathrm{d\n}",
+    "\\operatorname{a\nb}",
+    "\\ref{eq\n1}",
+    "\\label{eq:1}",
+    "\\tag{",
+    "\\begin{aligned}\n",
+    "\\end{aligned}",
+    "\\begin{pmatrix}",
+    "\\end{pmatrix}",
+    "\\begin{no\nsuch}",
+    "\\left(",
+    "\\right)",
+    "\\left",
+    "\\sum_{i=1}^{n}",
+    "\\alpha",
+    "\\nosuch",
+    "\\,",
+    "%",
+    "é",
+    "本",
+    "👩‍👩‍👧",
+];
+
 impl Odd {
     /// The texts `seed` gives.
     pub fn new(seed: u64) -> Self {
@@ -265,10 +345,62 @@ impl Odd {
         t
     }
 
-    /// Marks, lines of blocks, or one of `docs` bent.
+    /// Links, pictures and definitions with titles of anything, over any lines.
+    pub fn titles(&mut self) -> String {
+        let mut t = String::new();
+        for _ in 0..1 + self.below(4) {
+            t += self.one(&["", "- ", "> ", "# ", "|a|\n|-|\n|", "1. ", "*", "\n\n"]);
+            t += self.one(&[
+                "[x](s ",
+                "![x](s ",
+                "[](<s t> ",
+                "[x]: s ",
+                "![me@a.b](me@a.b ",
+                "[^n]: [x](s ",
+            ]);
+            let (open, close) = [("\"", "\""), ("'", "'"), ("(", ")")][self.below(3)];
+            t += open;
+            for _ in 0..1 + self.below(7) {
+                t += self.one(TITLE);
+            }
+            t += close;
+            t += self.one(&[")", ")", " )", "\n)", "", ") tail \nmore"]);
+        }
+        t
+    }
+
+    /// Formulas in every kind of brackets they come in, in a line and on lines of their own.
+    pub fn formulas(&mut self) -> String {
+        let mut t = String::new();
+        for _ in 0..1 + self.below(3) {
+            t += self.one(&["", "so ", "- ", "> ", "|a|\n|-|\n|", "\n\n"]);
+            let (open, close) = [
+                ("$", "$"),
+                ("$", "$"),
+                ("$$", "$$"),
+                ("$$\n", "\n$$"),
+                ("\\(", "\\)"),
+                ("\\[", "\\]"),
+                ("```math\n", "\n```\n"),
+            ][self.below(7)];
+            t += open;
+            for _ in 0..1 + self.below(9) {
+                t += self.one(FORMULA);
+            }
+            if self.below(8) > 0 {
+                t += close;
+            }
+            t += self.one(&["", " ", ".", "\n", "\n\n"]);
+        }
+        t
+    }
+
+    /// Marks, lines of blocks, titles, formulas, or one of `docs` bent.
     pub fn text(&mut self, docs: &[&str], own: &[&str]) -> String {
-        match self.below(4) {
+        match self.below(6) {
             0 => self.lines(),
+            4 => self.titles(),
+            5 => self.formulas(),
             1 | 2 if !docs.is_empty() => {
                 let d = self.one(docs);
                 self.bent(d, own)

@@ -13,6 +13,14 @@
 //!   (`Command::ReadNow`).
 //! - Once the agent has read it (`AgentEvent::Read`) the row says so, then goes.
 //!
+//! An agent can begin a turn by itself just as the user writes (a sub-agent of its own reports
+//! back), so that Trek sends the message to begin one. The agent says that it waits
+//! (`AgentEvent::Waits`), and it's waited for as if it had been sent into that turn.
+//!
+//! Trek keeps what waits, whoever sent it and whether it has a row or not, until the agent has it
+//! for good (`LiveThread::waits_there`). `recover` sends it again if it never does, and `unsent`
+//! keeps it should Trek close first (`LiveThread::may_be_lost`).
+//!
 //! An agent that never says what it has read (`trek_agents::takes_messages_mid_turn`) may have a
 //! message as it's sent: it's only waited for behind what was running then.
 //!
@@ -25,6 +33,7 @@ use gpui_kit::Context;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use trek_agents::{Command, STEER_GRACE};
+use trek_core::limit::{Queued, Unheard};
 use trek_core::orchestrate as orch;
 use trek_core::store::{Item, ToolStatus};
 use trek_remote as tr;
@@ -44,9 +53,13 @@ const STEP_CHARS: usize = 48;
 pub struct Steer {
     text: String,
     images: usize,
+    /// The words it went to the agent in, which may have more around the user's.
+    sent_as: String,
     sent: Instant,
     /// The turn it was sent into (`LiveThread::turn_started`): it's read there or not at all.
     turn: Option<Instant>,
+    /// The agent has said that it waits.
+    told: bool,
     /// The calls it waits behind, for an agent that doesn't say what it has read.
     behind: Option<Vec<String>>,
     /// It has waited past the grace: it has a row.
@@ -54,6 +67,35 @@ pub struct Steer {
     /// Send now was pressed.
     now: Option<Instant>,
     read: Option<Instant>,
+}
+
+impl Steer {
+    /// The user's `message`, which goes to the agent as `sent`.
+    pub(super) fn new(message: &Queued, sent: &Queued, now: Instant) -> Self {
+        Steer {
+            text: message.text.trim().to_string(),
+            images: message.images.len(),
+            sent_as: sent.text.trim().to_string(),
+            sent: now,
+            turn: None,
+            told: false,
+            behind: None,
+            shown: false,
+            now: None,
+            read: None,
+        }
+    }
+}
+
+/// The unread one of `steers` that `text`, an agent's word on a message, is about.
+fn about(steers: &[Steer], text: &str) -> Option<usize> {
+    let unread = |s: &Steer| s.read.is_none();
+    (steers.iter())
+        .position(|s| unread(s) && (s.sent_as == text.trim() || s.text == text.trim()))
+        .or_else(|| {
+            // (A message of pictures alone has no words, which every text would hold.)
+            (steers.iter()).position(|s| unread(s) && !s.text.is_empty() && text.contains(&s.text))
+        })
 }
 
 impl LiveThread {
@@ -88,19 +130,150 @@ impl LiveThread {
 
     /// The agent has taken in a message sent mid-turn.
     pub(super) fn steer_read(&mut self, text: &str, now: Instant) {
-        let unread = |s: &Steer| s.read.is_none();
-        let ix = (self.steers.iter())
-            .position(|s| unread(s) && s.text == text.trim())
-            .or_else(|| {
-                // (A message of pictures alone has no words, which every text would hold.)
-                (self.steers.iter())
-                    .position(|s| unread(s) && !s.text.is_empty() && text.contains(&s.text))
-            });
-        let Some(ix) = ix else { return };
+        // For one that says no more of it than this, that's having it for good.
+        if !self.waits_there.iter().any(|m| m.is(text))
+            && let Some(ix) = self.sent_into.iter().position(|m| m.is(text))
+        {
+            self.sent_into.remove(ix);
+        }
+        let Some(ix) = about(&self.steers, text) else {
+            return;
+        };
         match self.steers[ix].shown {
             true => self.steers[ix].read = Some(now),
             false => drop(self.steers.remove(ix)),
         }
+    }
+
+    /// A turn begins with `message`, whose `row` is for should it have to wait.
+    pub(super) fn begins_with(&mut self, message: Unheard, row: Option<Steer>) {
+        self.steers_out = row.into_iter().collect();
+        self.sent_into.clear();
+        self.left.clear();
+        self.began = Some(message.clone());
+        self.unheard = Some(message);
+    }
+
+    /// What was just sent is `message`, sent before: it's made of the messages that was.
+    pub(super) fn said_again(&mut self, message: Unheard) {
+        // (The agent may have begun a turn by itself first.)
+        let into = self.sent_into.iter_mut().rfind(|m| m.sent == message.sent);
+        match into {
+            Some(m) => *m = message,
+            None => {
+                self.began = Some(message.clone());
+                self.unheard = Some(message);
+            }
+        }
+    }
+
+    /// A message waits in the turn the agent is on: it's kept until the agent has it for good. One
+    /// sent into the turn is waited for already. One sent to begin a turn, or sent as the turn
+    /// before ended, met one the agent began by itself: whether it's one of those, which has a row
+    /// from now on.
+    pub(super) fn message_waits(&mut self, text: &str) -> bool {
+        // Of two in the same words, the one that began the turn isn't the one that waits.
+        let message = match self.sent_into.iter().position(|m| m.is(text)) {
+            Some(ix) => Some(self.sent_into.remove(ix)),
+            None => {
+                let began = self.began.take_if(|m| m.is(text));
+                // The turn's output isn't for it.
+                self.unheard = self.unheard.take().filter(|_| began.is_none());
+                began
+            }
+        };
+        self.waits_there.extend(message);
+
+        // Only in the very words it was sent in: a short one's are in many others, another
+        // agent's among them.
+        let row = |s: &Steer| !s.told && s.sent_as == text.trim();
+        if let Some(s) = self.steers.iter_mut().find(|s| row(s)) {
+            s.told = true;
+            return false;
+        }
+        let out = self.steers_out.iter().rposition(row);
+        let (Some(turn), Some(ix)) = (self.turn_started, out) else {
+            return false;
+        };
+        self.steers.push(Steer {
+            turn: Some(turn),
+            told: true,
+            ..self.steers_out.remove(ix)
+        });
+        true
+    }
+
+    /// The agent has a message in its session for good: whatever becomes of its turn or its
+    /// process, that isn't sent again.
+    pub(super) fn message_kept(&mut self, text: &str) {
+        for messages in [&mut self.left, &mut self.waits_there] {
+            if let Some(ix) = messages.iter().position(|m| m.is(text)) {
+                messages.remove(ix);
+                return;
+            }
+        }
+        self.unheard.take_if(|m| m.is(text));
+        self.carry.take_if(|m| m.is(text));
+    }
+
+    /// The agent's process is gone. What was sent into its turn and it said nothing of, it may
+    /// never have had (`says`: it would have said). What's still held here goes to the next one.
+    pub(super) fn process_gone(&mut self, says: bool) {
+        let mut held: Vec<(&String, &Vec<PathBuf>)> = (self.held.iter())
+            .filter_map(|c| match c {
+                Command::Prompt { text, images } => Some((text, images)),
+                _ => None,
+            })
+            .collect();
+        let mut is_held = |m: &Unheard| {
+            let at = (held.iter()).position(|h| *h == (&m.sent.text, &m.sent.images));
+            at.map(|ix| held.remove(ix)).is_some()
+        };
+        let first = self.unheard.take_if(|m| is_held(m));
+        let (stay, gone): (Vec<_>, Vec<_>) =
+            (std::mem::take(&mut self.sent_into).into_iter()).partition(|m| is_held(m) || !says);
+        self.sent_into = first.into_iter().chain(stay).collect();
+        self.waits_there.extend(gone);
+    }
+
+    /// What the agent may not have, as far as it has said (`says`: it says what waits). Not what
+    /// it was sent into a turn that's over, if it's one that wouldn't say.
+    pub(super) fn may_be_lost(&self, says: bool) -> impl Iterator<Item = &Unheard> {
+        let running = self.turn_started.is_some();
+        (self.carry.iter())
+            .chain(self.unheard.iter().filter(move |_| running))
+            .chain(&self.waits_there)
+            .chain(self.sent_into.iter().filter(move |_| running || says))
+    }
+
+    /// Nothing the agent was sent goes again.
+    pub(super) fn forget_sent(&mut self) {
+        (self.began, self.unheard) = (None, None);
+        for messages in [&mut self.sent_into, &mut self.left, &mut self.waits_there] {
+            messages.clear();
+        }
+    }
+
+    /// Its turn is over, with `error` if it failed or was stopped.
+    pub(super) fn turn_over(&mut self, error: Option<&str>) {
+        self.began = None;
+        self.left.extend(self.unheard.take());
+        // Everything is answered, or the user wants none of it answered now.
+        if matches!(error, None | Some("Interrupted")) {
+            self.waits_there.clear();
+        }
+    }
+
+    /// Keeps the messages `keep` says to. Of the rest, those the agent hasn't read are put aside,
+    /// as it may say yet that one waits (`message_waits`). Whether any went.
+    fn keep_steers(&mut self, keep: impl Fn(&Steer) -> bool) -> bool {
+        let before = self.steers.len();
+        let (kept, gone): (Vec<_>, Vec<_>) =
+            (std::mem::take(&mut self.steers).into_iter()).partition(|s| keep(s));
+        self.steers = kept;
+        let unread = gone.into_iter().filter(|s| s.read.is_none());
+        (self.steers_out).extend(unread.map(|s| Steer { told: false, ..s }));
+        self.steers.len() != before
     }
 
     /// A message of the user's the agent hasn't read yet.
@@ -113,7 +286,7 @@ impl LiveThread {
     pub(super) fn steers_turn_begins(&mut self) -> bool {
         self._steers = None;
         let unread = self.steer_unread();
-        self.steers.clear();
+        self.keep_steers(|_| false);
         unread
     }
 
@@ -122,9 +295,7 @@ impl LiveThread {
     /// have begun since. Nothing reads them now, and nothing waits on them. Whether any went.
     fn steers_of_this_turn(&mut self) -> bool {
         let turn = self.turn_started.filter(|_| self.commands.is_some());
-        let before = self.steers.len();
-        self.steers.retain(|s| turn.is_some() && s.turn == turn);
-        self.steers.len() != before
+        self.keep_steers(|s| turn.is_some() && s.turn == turn)
     }
 }
 
@@ -165,12 +336,12 @@ fn clip(text: &str) -> String {
 }
 
 impl Workspace {
-    /// The user's message has gone into `id`'s running turn.
+    /// The user's message `text` has gone into `id`'s running turn, as `sent`.
     pub(super) fn steer_sent(
         &mut self,
         id: &str,
         text: &str,
-        images: &[PathBuf],
+        sent: &Queued,
         cx: &mut Context<Self>,
     ) {
         // A command of the agent's own runs as a turn of its own, after this one.
@@ -192,15 +363,11 @@ impl Workspace {
             return;
         }
         live.steers_of_this_turn();
+        let message = Queued::new(text, sent.images.clone());
         live.steers.push(Steer {
-            text: text.trim().to_string(),
-            images: images.len(),
-            sent: cx.background_executor().now(),
             turn: live.turn_started,
             behind,
-            shown: false,
-            now: None,
-            read: None,
+            ..Steer::new(&message, sent, cx.background_executor().now())
         });
         live.untold = true;
         self.watch_steers(id, cx);
@@ -220,7 +387,7 @@ impl Workspace {
         }
     }
 
-    fn watch_steers(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn watch_steers(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(live) = self.live.get_mut(id) else {
             return;
         };
@@ -405,20 +572,128 @@ mod tests {
     #[test]
     fn a_picture_alone_isnt_read_because_another_message_was() {
         let mut live = LiveThread::default();
+        let picture = Queued::new("", vec!["/tmp/a.png".into()]);
         live.steers.push(Steer {
-            text: String::new(),
-            images: 1,
-            sent: Instant::now(),
-            turn: None,
-            behind: None,
             shown: true,
-            now: None,
-            read: None,
+            ..Steer::new(&picture, &picture, Instant::now())
         });
         live.steer_read("/tmp/report.txt is the file", Instant::now());
         assert!(live.steer_unread());
         live.steer_read("", Instant::now());
         assert!(!live.steer_unread());
+    }
+
+    fn sent(text: &str, sent_as: &str) -> (Unheard, Steer) {
+        let (message, sent) = (Queued::new(text, vec![]), Queued::new(sent_as, vec![]));
+        let row = Steer::new(&message, &sent, Instant::now());
+        (Unheard::new(vec![message], sent), row)
+    }
+
+    /// The message a turn began with waits in it only if the agent says so of that very message.
+    /// The turn's output isn't for it then: it's kept until the agent has it for good.
+    #[test]
+    fn only_the_message_itself_is_said_to_wait() {
+        let mut live = LiveThread {
+            turn_started: Some(Instant::now()),
+            ..Default::default()
+        };
+        let (what, row) = sent("continue", "What an agent sent.\n\ncontinue");
+        let words = what.sent.text.clone();
+        live.begins_with(what.clone(), Some(row));
+        assert!(!live.message_waits("Don't continue with the first one."));
+        assert!(live.steers.is_empty() && live.waits_there.is_empty());
+        assert_eq!(live.unheard, Some(what.clone()));
+
+        assert!(live.message_waits(&words));
+        assert_eq!(live.steers[0].text, "continue", "in the user's own words");
+        assert_eq!(
+            (&live.unheard, &live.waits_there),
+            (&None, &vec![what.clone()])
+        );
+        assert!(!live.message_waits(&words), "once");
+
+        // Read, it's off the row. It goes again until the agent has it for good.
+        live.steer_read(&words, Instant::now());
+        assert!(live.steers.is_empty());
+        live.message_kept("continue");
+        assert_eq!(live.waits_there, [what]);
+        live.message_kept(&words);
+        assert!(live.waits_there.is_empty());
+    }
+
+    /// Two messages in the same words, behind one that's a part of both and began the turn: each
+    /// has its row, and each is told of by itself.
+    #[test]
+    fn messages_in_the_same_words_are_told_apart_by_their_order() {
+        let mut live = LiveThread {
+            turn_started: Some(Instant::now()),
+            ..Default::default()
+        };
+        let (first, row) = sent("continue", "continue");
+        live.begins_with(first.clone(), Some(row));
+        for note in ["one", "two"] {
+            let (mut message, row) = sent("continue", "continue");
+            message.said.push(Queued::new(note, vec![]));
+            live.sent_into.push(message);
+            live.steers.push(row);
+        }
+        assert!(!live.message_waits("continue") && !live.message_waits("continue"));
+        assert!(live.steers_out.len() == 1 && live.steers.iter().all(|s| s.told));
+        assert_eq!(live.unheard, Some(first.clone()), "that one doesn't wait");
+        let left = |live: &LiveThread| -> Vec<String> {
+            (live.waits_there.iter())
+                .map(|m| m.said[1].text.clone())
+                .collect()
+        };
+        assert_eq!(left(&live), ["one", "two"]);
+        live.steer_read("continue", Instant::now());
+        assert_eq!(live.steers.len(), 1);
+
+        // The turn fails, and the agent has the first and then the second for good.
+        live.turn_over(Some("The network"));
+        assert_eq!((&live.unheard, &live.left), (&None, &vec![first]));
+        live.message_kept("continue");
+        assert!(live.left.is_empty() && left(&live) == ["one", "two"]);
+        live.message_kept("continue");
+        assert_eq!(left(&live), ["two"]);
+
+        // Stopped, or answered, nothing goes again.
+        live.turn_over(Some("Interrupted"));
+        assert!(live.waits_there.is_empty());
+    }
+
+    /// An agent that says only what it has read (Codex): what it was sent into its turn is kept
+    /// until then. Its process gone, what's still held here goes from here, and nothing else does.
+    #[test]
+    fn what_an_agent_hasnt_said_it_read_may_be_lost() {
+        let texts = ["Look at the checks.", "one", "two", "three"];
+        let [first, rest @ ..] = texts.map(|text| sent(text, text).0);
+        let lost = |live: &LiveThread, says: bool| -> Vec<String> {
+            let lost = live.may_be_lost(says);
+            lost.map(|m| m.sent.text.clone()).collect()
+        };
+        let mut live = LiveThread {
+            turn_started: Some(Instant::now()),
+            ..Default::default()
+        };
+        live.begins_with(first, None);
+        live.sent_into = rest.to_vec();
+        assert_eq!(lost(&live, false), texts);
+        live.steer_read("one", Instant::now());
+        assert_eq!(lost(&live, false), [texts[0], "two", "three"]);
+
+        for text in [texts[0], "three"] {
+            live.held.push(Command::Prompt {
+                text: text.into(),
+                images: vec![],
+            });
+        }
+        live.process_gone(true);
+        live.turn_over(Some("exited"));
+        assert!(live.left.is_empty() && live.waits_there == rest[1..2]);
+        live.turn_started = None;
+        assert_eq!(lost(&live, true), ["two", texts[0], "three"]);
+        assert_eq!(lost(&live, false), ["two"], "it wouldn't say of the others");
     }
 
     #[test]
@@ -452,15 +727,13 @@ mod tests {
     #[test]
     fn a_message_of_a_turn_that_went_isnt_kept_for_the_next() {
         let began = Instant::now();
-        let steer = |text: &str, turn| Steer {
-            text: text.into(),
-            images: 0,
-            sent: began,
-            turn,
-            behind: None,
-            shown: true,
-            now: None,
-            read: None,
+        let steer = |text: &str, turn| {
+            let message = Queued::new(text, vec![]);
+            Steer {
+                turn,
+                shown: true,
+                ..Steer::new(&message, &message, began)
+            }
         };
         let (tx, _commands) = async_channel::unbounded();
         let mut live = LiveThread {

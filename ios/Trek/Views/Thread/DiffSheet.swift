@@ -5,18 +5,25 @@ import SwiftUI
 struct DiffSheet: View {
     var target: GitTarget
     var files: [ChangedFile]
+    /// The turn whose files these are, by its `changes` item; nil for the folder's.
+    var turn: String?
     @State private var path: [String]
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
-    init(target: GitTarget, files: [ChangedFile], opening: String? = nil) {
+    init(target: GitTarget, files: [ChangedFile], opening: String? = nil, turn: String? = nil) {
         self.target = target
         self.files = files
+        self.turn = turn
         _path = State(initialValue: opening.map { [$0] } ?? [])
     }
 
     /// Files are ticked viewed as on the Mac's Git panel (a Mac that serves `diff_viewed`).
-    private var marks: Bool { model.serves(.diffViewed, for: target) }
+    /// Not on a turn's own diffs: a tick is about the folder as it is now.
+    private var marks: Bool { ofTurn == nil && model.serves(.diffViewed, for: target) }
+    /// The turn, when its Mac shows what one did (`turn_diff`); an older one has only the folder's
+    /// git status to show diffs from.
+    private var ofTurn: String? { model.serves(.turnDiff, for: target) ? turn : nil }
     private var status: GitStatus? { model.gitStatus[target] }
 
     var body: some View {
@@ -52,7 +59,7 @@ struct DiffSheet: View {
                     }
                 } footer: {
                     Group {
-                        if let n = model.gitStatus[target]?.files.count, n != files.count {
+                        if ofTurn == nil, let n = model.gitStatus[target]?.files.count, n != files.count {
                             Text("Diffs come from the folder's git status as it is now: a file committed or changed back since has none.")
                         }
                     }
@@ -65,7 +72,7 @@ struct DiffSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { p in
                 DiffScreen(target: target, file: files.first { $0.path == p } ?? ChangedFile(path: p, status: .modified),
-                           files: files, go: { path = [$0] })
+                           turn: ofTurn, files: files, go: { path = [$0] })
                     .id(p)
             }
             .toolbar {
@@ -76,7 +83,7 @@ struct DiffSheet: View {
             }
         }
         .modifier(DiffCommenting(target: target))
-        .onAppear { model.loadGitStatus(target) }
+        .onAppear { if ofTurn == nil { model.loadGitStatus(target) } }
     }
 }
 
@@ -122,16 +129,18 @@ struct ChangedFileRow: View {
     }
 }
 
-/// One file's diff, as git has it in the folder now (`git_diff`).
+/// One file's diff: what `turn` did to it, or as git has it in the folder now (`git_diff`).
 struct DiffScreen: View {
     var target: GitTarget
     var file: ChangedFile
+    var turn: String? = nil
     /// The files around this one, to go through without going back to the list.
     var files: [ChangedFile] = []
     var go: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @State private var diff: GitDiff?
     @State private var gaveUp = false
+    @State private var why: String?
 
     private var status: GitStatus? { model.gitStatus[target] }
     /// The Mac serves a diff only for one of the folder's changed files.
@@ -151,7 +160,7 @@ struct DiffScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // Ticked viewed, as on the Mac: it comes back unviewed if the file changes again.
-            if model.serves(.diffViewed, for: target), inStatus {
+            if turn == nil, model.serves(.diffViewed, for: target), inStatus {
                 let viewed = status?.isViewed(file.path) == true
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -175,6 +184,14 @@ struct DiffScreen: View {
             }
         }
         .task(id: status != nil) {
+            if let turn, case .thread(let tid) = target {
+                guard file.binary != true, diff == nil else { return }
+                switch await model.turnDiff(tid, item: turn, path: file.path) {
+                case .success(let d): diff = d
+                case .failure(let e): why = e.text
+                }
+                return
+            }
             guard status != nil, inStatus, file.binary != true, diff == nil else { return }
             model.gitDiff(target, path: file.path) { diff = $0 }
             // An error comes as a toast; stop waiting after a while.
@@ -192,7 +209,9 @@ struct DiffScreen: View {
             if diff.truncated == true {
                 note("The diff is cut short here: it's longer than the Mac sends.", symbol: "scissors")
             }
-        } else if status != nil && !inStatus {
+        } else if let why {
+            note(why, symbol: "exclamationmark.triangle")
+        } else if turn == nil && status != nil && !inStatus {
             note("Git has no change to this file now: it was committed or changed back since.", symbol: "checkmark.circle")
         } else if gaveUp {
             note("Couldn't load the diff.", symbol: "exclamationmark.triangle")

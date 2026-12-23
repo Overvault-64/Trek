@@ -471,12 +471,12 @@ pub fn pace(l: &UsageLimit, now: i64) -> Option<f32> {
 fn window_ms(window: &str) -> Option<i64> {
     let (n, unit) = window.split_at(window.len().checked_sub(1)?);
     let n: i64 = n.parse().ok().filter(|n| *n > 0)?;
-    match unit {
-        "m" => Some(n * 60_000),
-        "h" => Some(n * 3_600_000),
-        "d" => Some(n * 86_400_000),
-        _ => None,
-    }
+    n.checked_mul(match unit {
+        "m" => 60_000,
+        "h" => 3_600_000,
+        "d" => 86_400_000,
+        _ => return None,
+    })
 }
 
 /// Which limit usage window `l` is: the account's 5-hour or weekly one, or a model's or

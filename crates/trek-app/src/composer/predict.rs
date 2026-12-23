@@ -1,7 +1,7 @@
 //! The prediction: grey text after the caret with what the user is likely about to write, and a
 //! small "Press Tab to accept" chip after it. After a short pause in typing it's the end of the
-//! word being typed, or a name or a command the conversation has next, and only when that's
-//! likely right (`trek_predict::suggest`); nothing for an empty prompt.
+//! word being typed, and only when that's likely right (`trek_predict::suggest`); nothing after
+//! a space or for an empty prompt.
 //!
 //! Tab takes all of it, the next-word key (⌥→ on a Mac) a word at a time. Typing what it says
 //! keeps it; anything else puts it away, and so does Esc. Nothing here sends a message. A

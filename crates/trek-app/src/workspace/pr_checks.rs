@@ -208,6 +208,16 @@ impl ChecksOffer {
         }
     }
 
+    /// On the Inbox row, where the line is cut at its end and "Send to agent" takes room beside
+    /// it: the check's name first, as that's what matters ("clippy failed").
+    pub fn inbox_words(&self) -> String {
+        if self.stopped {
+            "CI still failing".to_string()
+        } else {
+            format!("{} failed", self.names())
+        }
+    }
+
     /// Above the composer, beside "CI failed".
     pub fn detail(&self) -> String {
         let pr = self.number.map(|n| format!("#{n}: ")).unwrap_or_default();
@@ -418,8 +428,8 @@ fn rate_floor(text: &str) -> Option<i64> {
         .filter_map(|kind| {
             let r = &v["resources"][kind];
             let (limit, left) = (r["limit"].as_u64()?, r["remaining"].as_u64()?);
-            (limit > 0 && left * 100 < limit * RATE_FLOOR_PERCENT)
-                .then(|| r["reset"].as_i64().unwrap_or(0) * 1000)
+            (limit > 0 && left.saturating_mul(100) < limit.saturating_mul(RATE_FLOOR_PERCENT))
+                .then(|| trek_core::types::ms_of_secs(r["reset"].as_i64().unwrap_or(0)))
         })
         .max()
 }
@@ -1428,6 +1438,7 @@ mod tests {
         offer.failing.push("test (macos)".into());
         offer.failing.push("test (windows)".into());
         assert_eq!(offer.row_words(), "CI failed: clippy and 2 more");
+        assert_eq!(offer.inbox_words(), "clippy and 2 more failed");
         offer.failing.truncate(1);
         offer.stopped = true;
         assert_eq!(offer.row_words(), "CI still failing");

@@ -195,12 +195,12 @@ fn user_input(text: &str, images: &[PathBuf]) -> Value {
 /// reasoning tokens are dropped from context between turns.
 fn context_event(p: &Value) -> Option<AgentEvent> {
     let usage = &p["tokenUsage"];
-    let window = usage["modelContextWindow"].as_u64()?;
-    let last = &usage["last"];
-    let total = last["totalTokens"].as_u64().unwrap_or_else(|| {
-        last["inputTokens"].as_u64().unwrap_or(0) + last["outputTokens"].as_u64().unwrap_or(0)
-    });
-    let used = total.saturating_sub(last["reasoningOutputTokens"].as_u64().unwrap_or(0));
+    let count = trek_core::TokenUsage::count;
+    let window = count(&usage["modelContextWindow"])?;
+    let last = |k: &str| count(&usage["last"][k]);
+    let total = last("totalTokens")
+        .unwrap_or_else(|| last("inputTokens").unwrap_or(0) + last("outputTokens").unwrap_or(0));
+    let used = total.saturating_sub(last("reasoningOutputTokens").unwrap_or(0));
     Some(AgentEvent::Context { used, window })
 }
 
@@ -303,7 +303,7 @@ fn snapshot_reset(snapshot: &Value, id: Option<&str>) -> Option<(i64, crate::Lim
         .filter(|w| w["usedPercent"].as_f64().is_some_and(|p| p >= 100.))
         .filter_map(|w| {
             Some((
-                w["resetsAt"].as_i64()? * 1000,
+                trek_core::types::ms_of_secs(w["resetsAt"].as_i64()?),
                 w["windowDurationMins"].as_i64(),
             ))
         })
@@ -343,7 +343,7 @@ fn windows_used(snapshot: &Value, id: &str, model: Option<&str>) -> Vec<AgentEve
             Some(AgentEvent::LimitUsed {
                 scope,
                 percent,
-                resets_at: w["resetsAt"].as_i64().map(|s| s * 1000),
+                resets_at: w["resetsAt"].as_i64().map(trek_core::types::ms_of_secs),
             })
         })
         .collect()
@@ -368,23 +368,16 @@ fn unwrap_shell(cmd: &str) -> String {
     if let Some(script) = unwrap_windows_shell(cmd) {
         return script;
     }
-    for flag in [" -lc ", " -c "] {
-        let Some(i) = cmd.find(flag) else { continue };
-        if !matches!(cmd[..i].rsplit('/').next(), Some("sh" | "bash" | "zsh")) {
-            continue;
+    // Codex quotes the script as one word, in whatever mix of quotes it needs.
+    match trek_core::mcp::split_posix_words(cmd).as_deref() {
+        Ok([shell, flag, script])
+            if matches!(shell.rsplit('/').next(), Some("sh" | "bash" | "zsh"))
+                && matches!(flag.as_str(), "-lc" | "-c") =>
+        {
+            script.clone()
         }
-        let rest = cmd[i + flag.len()..].trim();
-        if rest.len() >= 2 && rest.starts_with('\'') && rest.ends_with('\'') {
-            return rest[1..rest.len() - 1]
-                .replace("'\\''", "'")
-                .replace("'\"'\"'", "'");
-        }
-        if rest.len() >= 2 && rest.starts_with('"') && rest.ends_with('"') {
-            return rest[1..rest.len() - 1].replace("\\\"", "\"");
-        }
-        return rest.to_string();
+        _ => cmd.to_string(),
     }
-    cmd.to_string()
 }
 
 /// What Codex puts ahead of a PowerShell script so its output comes back as UTF-8: not part of the
@@ -3379,6 +3372,15 @@ mod tests {
     fn shell_wrappers_are_unwrapped() {
         assert_eq!(unwrap_shell("/bin/zsh -lc 'touch a.txt'"), "touch a.txt");
         assert_eq!(unwrap_shell("/bin/zsh -lc ls"), "ls");
+        // Quoted piece by piece, as Codex does a script with both a `'` and a `$`.
+        assert_eq!(
+            unwrap_shell(r#"/bin/zsh -lc 'echo $A '"it's"' $B; git push'"#),
+            "echo $A it's $B; git push"
+        );
+        assert_eq!(
+            unwrap_shell(r#"/bin/zsh -lc 'git push $A '"it's""#),
+            "git push $A it's"
+        );
         assert_eq!(unwrap_shell("bash -c \"echo \\\"hi\\\"\""), "echo \"hi\"");
         assert_eq!(unwrap_shell("/bin/zsh -lc 'echo '\\''x'\\'''"), "echo 'x'");
         assert_eq!(unwrap_shell("ls -c foo"), "ls -c foo");

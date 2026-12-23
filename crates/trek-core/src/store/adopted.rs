@@ -3,7 +3,7 @@
 //! one, and sessions found in it later go to its repository's project rather than a project of
 //! their own.
 
-use super::{Store, Thread, lock, now_ms, project_in};
+use super::{Store, Thread, lock, now_ms, project_in, whole};
 use crate::worktree::Worktree;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -46,7 +46,7 @@ fn real_path(path: &Path) -> PathBuf {
 fn read_all(c: &Connection) -> rusqlite::Result<Vec<(AdoptedWorktree, PathBuf)>> {
     let mut st =
         c.prepare("SELECT path, real, app, project, branch, base FROM adopted_worktrees")?;
-    st.query_map([], |r| {
+    let rows = st.query_map([], |r| {
         Ok((
             AdoptedWorktree {
                 path: PathBuf::from(r.get::<_, String>(0)?),
@@ -57,8 +57,8 @@ fn read_all(c: &Connection) -> rusqlite::Result<Vec<(AdoptedWorktree, PathBuf)>>
             },
             PathBuf::from(r.get::<_, String>(1)?),
         ))
-    })?
-    .collect()
+    })?;
+    whole(rows, "a worktree")
 }
 
 /// The adopted worktree `cwd` is in, if any.
@@ -203,8 +203,7 @@ fn unfiled_in(c: &Connection, path: &Path) -> rusqlite::Result<Vec<Thread>> {
     ))?;
     let rows = st.query_map(params![beside(path), beside(&real)], Store::row_to_thread)?;
     let mut out = vec![];
-    for t in rows {
-        let t = t?;
+    for t in whole::<_, _, Vec<_>>(rows, "a thread")? {
         let inside = t.cwd.as_deref().is_some_and(|cwd| {
             cwd.starts_with(path) || cwd.starts_with(&real) || real_path(cwd).starts_with(&real)
         });

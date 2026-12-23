@@ -564,7 +564,7 @@ fn codex_reset_credits(r: &Value) -> Vec<ResetCredit> {
                     .unwrap_or("Usage limit reset")
                     .to_string(),
                 description: c["description"].as_str().map(String::from),
-                expires_at: c["expiresAt"].as_i64().map(|t| t * 1000),
+                expires_at: c["expiresAt"].as_i64().map(trek_core::types::ms_of_secs),
             })
         })
         .collect()
@@ -679,7 +679,7 @@ fn codex_limit(w: &Value, label: impl FnOnce(&str) -> String) -> Option<UsageLim
     Some(UsageLimit {
         label: label(&prefix),
         percent: w["usedPercent"].as_f64().unwrap_or(0.0) as f32,
-        resets_at: w["resetsAt"].as_i64().map(|s| s * 1000),
+        resets_at: w["resetsAt"].as_i64().map(trek_core::types::ms_of_secs),
         window,
     })
 }

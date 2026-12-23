@@ -2093,6 +2093,8 @@ fn every_animation_goes_through_the_motion_policy() {
         "artifact/mod.rs",
         // The chart's entrance: Workspace::motion, visualization::entering.
         "basecamp.rs",
+        // The characters of the Bots page, who live at a pace of their own: motion::enabled.
+        "bots/scene.rs",
         // The status chip's fade: motion::enabled, motion::FADE.
         "composer.rs",
         // The Compact shimmer, still without motion.

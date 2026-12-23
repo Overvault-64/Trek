@@ -7,7 +7,7 @@
 //! Tables of their own: an older Trek's database gains them empty, and an older Trek never reads
 //! them.
 
-use super::{Item, Store, lock};
+use super::{Item, Store, lock, whole};
 use anyhow::Result;
 use rusqlite::params;
 use std::collections::HashMap;
@@ -84,8 +84,7 @@ impl Store {
             let heads = st.query_map([thread], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
             })?;
-            for head in heads {
-                let (call, prompt) = head?;
+            for (call, prompt) in whole::<_, _, Vec<_>>(heads, "a sub-agent's prompt")? {
                 out.entry(call).or_default().prompt = prompt;
             }
             let mut st = c.prepare_cached(
@@ -98,8 +97,7 @@ impl Store {
                     r.get::<_, String>(2)?,
                 ))
             })?;
-            for row in rows {
-                let (call, n, data) = row?;
+            for (call, n, data) in whole::<_, _, Vec<_>>(rows, "a sub-agent's step")? {
                 if let Ok(item) = serde_json::from_str::<Item>(&data) {
                     out.entry(call).or_default().items.push((n as usize, item));
                 }

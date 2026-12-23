@@ -66,7 +66,10 @@ pub(crate) fn ruling(
 pub(crate) fn claude_call(tool: &str, input: &Value) -> Call {
     let text = |key: &str| input[key].as_str().unwrap_or_default().to_string();
     match tool {
-        "Bash" | "PowerShell" | "Monitor" => Call::command(tool, text("command")),
+        "Bash" | "PowerShell" | "Monitor" => Call {
+            about: Some(text("description")).filter(|d| !d.trim().is_empty()),
+            ..Call::command(tool, text("command"))
+        },
         "Edit" | "MultiEdit" | "Write" => Call::edit(tool, text("file_path")),
         "NotebookEdit" => Call::edit(tool, text("notebook_path")),
         "WebFetch" => Call::fetch(tool, text("url")),
@@ -79,26 +82,200 @@ pub(crate) fn claude_needs_person(tool: &str) -> bool {
     matches!(tool, "AskUserQuestion" | "ExitPlanMode")
 }
 
-/// A tool call an ACP agent asked about, as rules read it. A move touches two files.
-pub(crate) fn acp_calls(kind: &str, title: &str, detail: &str, tc: &Value) -> Vec<Call> {
-    let name = if title.is_empty() { kind } else { title };
-    match kind {
-        "execute" => vec![Call::command(name, detail)],
-        "edit" | "delete" | "move" => {
-            let paths: Vec<String> = tc["locations"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|l| l["path"].as_str().map(String::from))
-                .collect();
-            if paths.is_empty() {
-                vec![Call::edit(name, detail)]
-            } else {
-                paths.into_iter().map(|p| Call::edit(name, p)).collect()
+/// What an ACP agent's tool call acts on, from the fields that say so: never its title or a
+/// description, which are the agent's own words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Acts {
+    /// The command, whole. More than one: the ways it can be read, the first to be shown.
+    pub commands: Vec<String>,
+    /// The files it names.
+    pub paths: Vec<String>,
+    pub addresses: Vec<String>,
+}
+
+impl Acts {
+    pub(crate) fn of(tc: &Value) -> Acts {
+        let input = &tc["rawInput"];
+        let texts = |keys: &[&str]| -> Vec<String> {
+            keys.iter()
+                .filter_map(|k| input[*k].as_str().filter(|s| !s.trim().is_empty()))
+                .map(String::from)
+                .collect()
+        };
+        let mut paths: Vec<String> = tc["locations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l["path"].as_str().map(String::from))
+            .collect();
+        if paths.is_empty() {
+            paths = texts(&["path", "file_path", "filePath", "filepath"]);
+        }
+        Acts {
+            commands: commands_in(input),
+            paths,
+            addresses: texts(&["url", "uri"]),
+        }
+    }
+
+    /// These, and `earlier`'s where these say nothing: a question may leave out what the call it's
+    /// about already said (Kimi's does).
+    pub(crate) fn or(mut self, earlier: &Acts) -> Acts {
+        for (own, before) in [
+            (&mut self.commands, &earlier.commands),
+            (&mut self.paths, &earlier.paths),
+            (&mut self.addresses, &earlier.addresses),
+        ] {
+            if own.is_empty() {
+                own.clone_from(before);
             }
         }
-        "fetch" => vec![Call::fetch(name, detail)],
+        self
+    }
+}
+
+/// The command in a tool's raw input: a line, or a program with its arguments. None where it
+/// holds no command, or two that differ.
+fn commands_in(input: &Value) -> Vec<String> {
+    use trek_core::mcp::quote;
+    let read = |v: &Value| match v {
+        Value::String(s) if !s.trim().is_empty() => vec![s.clone()],
+        Value::Array(a) => {
+            let words: Option<Vec<&str>> = a.iter().map(Value::as_str).collect();
+            match words.unwrap_or_default().as_slice() {
+                [] => vec![],
+                [line] => vec![line.to_string()],
+                // Run as it is, or joined into a line for a shell: the agent doesn't say which.
+                words => {
+                    let argv = words.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ");
+                    let line = words.join(" ");
+                    let differ = argv != line;
+                    std::iter::once(argv)
+                        .chain(differ.then_some(line))
+                        .collect()
+                }
+            }
+        }
+        _ => vec![],
+    };
+    let (command, cmd) = (read(&input["command"]), read(&input["cmd"]));
+    let found = match (command.is_empty(), cmd.is_empty()) {
+        (false, false) if command != cmd => return vec![],
+        (false, _) => command,
+        _ => cmd,
+    };
+    match &input["args"] {
+        Value::Null => found,
+        Value::Array(a) if a.is_empty() => found,
+        // Arguments kept apart from their program.
+        Value::Array(a) => {
+            let args: Option<Vec<&str>> = a.iter().map(Value::as_str).collect();
+            match (found.as_slice(), args) {
+                ([program], Some(args)) if quote(program) == *program => {
+                    let mut argv = vec![program.as_str()];
+                    argv.extend(args);
+                    read(&serde_json::json!(argv))
+                }
+                _ => vec![],
+            }
+        }
+        _ => vec![],
+    }
+}
+
+/// Names agents give their own tools of each kind, as a title may have them (Kimi's `Bash`).
+const SHELL_TOOLS: &[&str] = &[
+    "bash",
+    "shell",
+    "terminal",
+    "powershell",
+    "execute",
+    "run_command",
+    "run_shell_command",
+    "run_terminal_command",
+];
+const EDIT_TOOLS: &[&str] = &[
+    "edit",
+    "write",
+    "multiedit",
+    "notebookedit",
+    "apply_patch",
+    "edit_file",
+    "write_file",
+    "replace",
+];
+const FETCH_TOOLS: &[&str] = &[
+    "webfetch",
+    "web_fetch",
+    "fetch",
+    "websearch",
+    "web_search",
+    "google_web_search",
+];
+
+/// The tool's name for an allow on it: the one the agent gives apart (`name`), else its title where
+/// that is one. A command's, an edit's or a fetch's title is more often a sentence or the command.
+pub(crate) fn acp_tool_name<'a>(kind: &'a str, name: &'a str, title: &'a str) -> &'a str {
+    let own = match kind {
+        _ if !name.is_empty() => return name,
+        "execute" => SHELL_TOOLS,
+        "edit" | "delete" | "move" => EDIT_TOOLS,
+        "fetch" => FETCH_TOOLS,
+        _ if title.is_empty() => return kind,
+        _ => return title,
+    };
+    if own.contains(&title.to_lowercase().as_str()) {
+        title
+    } else {
+        kind
+    }
+}
+
+/// A tool call an ACP agent asked about, as rules read it. A move touches two files. `said`: what
+/// it says of a command it doesn't send.
+pub(crate) fn acp_calls(kind: &str, name: &str, acts: &Acts, said: &str) -> Vec<Call> {
+    let each = |targets: &[String], call: fn(&str, String) -> Call| -> Vec<Call> {
+        match targets {
+            // It didn't say: a deny holds, no allow does.
+            [] => vec![call(name, String::new())],
+            targets => targets.iter().map(|t| call(name, t.clone())).collect(),
+        }
+    };
+    match kind {
+        "execute" if acts.commands.is_empty() => vec![Call {
+            described: true,
+            ..Call::command(name, said)
+        }],
+        "execute" => each(&acts.commands, Call::command),
+        "edit" | "delete" | "move" => each(&acts.paths, Call::edit),
+        "fetch" => each(&acts.addresses, Call::fetch),
         _ => vec![Call::tool(name)],
+    }
+}
+
+/// The rules on `calls`, and on the same calls under the `title` the agent gave them: a deny or an
+/// ask may be about either, an allow only about what they are.
+pub(crate) fn acp_ruling(
+    list: &[PermissionRule],
+    calls: &[Call],
+    title: &str,
+    cwd: &Path,
+    may_allow: bool,
+) -> Ruling {
+    let own = ruling(list, calls, cwd, may_allow);
+    if title.is_empty() || matches!(own, Ruling::Refuse { .. }) {
+        return own;
+    }
+    let titled: Vec<Call> = calls
+        .iter()
+        .map(|c| Call {
+            tool: title.to_string(),
+            ..c.clone()
+        })
+        .collect();
+    match ruling(list, &titled, cwd, false) {
+        said @ (Ruling::Refuse { .. } | Ruling::Ask) => said,
+        _ => own,
     }
 }
 
@@ -262,17 +439,25 @@ mod tests {
             direct_call("mcp", "github create"),
             Call::tool("mcp__github__create")
         );
-        let tc = json!({ "locations": [{ "path": "/a" }, { "path": "/b" }] });
+        let of = |kind: &str, name: &str, tc: Value| acp_calls(kind, name, &Acts::of(&tc), "");
         assert_eq!(
-            acp_calls("move", "Move", "/a", &tc),
-            vec![Call::edit("Move", "/a"), Call::edit("Move", "/b")]
+            of(
+                "move",
+                "move",
+                json!({ "locations": [{ "path": "/a" }, { "path": "/b" }] })
+            ),
+            vec![Call::edit("move", "/a"), Call::edit("move", "/b")]
         );
         assert_eq!(
-            acp_calls("execute", "Run", "ls", &json!({})),
-            vec![Call::command("Run", "ls")]
+            of(
+                "execute",
+                "bash",
+                json!({ "rawInput": { "command": "ls" } })
+            ),
+            vec![Call::command("bash", "ls")]
         );
         assert_eq!(
-            acp_calls("other", "mcp__x__y", "", &json!({})),
+            of("other", "mcp__x__y", json!({})),
             vec![Call::tool("mcp__x__y")]
         );
     }

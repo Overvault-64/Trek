@@ -7,6 +7,8 @@ use common::{Trek, open, run};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ClipboardEntry, TestAppContext, point, px};
 use std::path::{Path, PathBuf};
+use trek_app::picture_size::held;
+use trek_app::workspace::Route;
 use trek_core::RunState;
 use trek_core::store::Item;
 
@@ -434,5 +436,419 @@ fn a_pictures_corners_are_as_round_as_its_tiles() {
         trek.render(cx);
         let ix = trek.item_ix(cx, &id, |i| matches!(i, Item::User { .. }));
         rounded(corners_in(&trek, cx, ("user-img", ix * 100)), "message");
+    });
+}
+
+/// An answer says `text`; it's drawn once.
+async fn answer(trek: &Trek, cx: &mut TestAppContext, text: &str) {
+    let id = trek.send(cx, "show me");
+    trek.wait_done(cx, &id, RunState::Idle).await;
+    trek.update(cx, |ws, cx| {
+        let live = ws.live.get_mut(&id).unwrap();
+        live.items.push(Item::Assistant { text: text.into() });
+        live.revision += 1;
+        cx.notify();
+    });
+    trek.render(cx);
+}
+
+fn named(what: &str, path: impl std::fmt::Display) -> gpui_kit::SharedString {
+    format!("md-image-{what}{path}").into()
+}
+
+/// Whether `id` comes to be drawn with nothing asking for a frame: the disk is read on a thread
+/// of its own, so this waits in real time.
+fn comes(trek: &Trek, cx: &mut TestAppContext, id: &gpui_kit::SharedString) -> bool {
+    for _ in 0..400 {
+        cx.run_until_parked();
+        if trek.bounds(cx, id.clone()).is_some() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+/// A busy computer, iCloud or a network folder can take longer over a file than drawing waits.
+#[test]
+fn an_answers_picture_that_is_read_late_comes_by_itself() {
+    run(async |cx| {
+        let trek = open(cx);
+        let late = png(&trek, "late.png", 300, 200);
+        held::hold(&late);
+        answer(&trek, cx, "![The lamp](late.png)").await;
+        let said_it_cant = trek.bounds(cx, named("unshown-", "late.png")).is_some();
+        held::release(&late);
+        let id = named("", late.display());
+        let came = comes(&trek, cx, &id);
+        trek.render(cx);
+        let drawn_again = trek.bounds(cx, id).is_some();
+        assert!(
+            came,
+            "it never came (drawn again: {drawn_again}, said to be no picture: {said_it_cant})"
+        );
+        assert!(!said_it_cant, "it wasn't known yet");
+    });
+}
+
+#[test]
+fn every_picture_of_an_answer_comes_though_all_are_read_late() {
+    run(async |cx| {
+        let trek = open(cx);
+        // Tall enough for all of them to be on screen.
+        cx.simulate_window_resize(trek.window, gpui_kit::size(px(1280.), px(2600.)));
+        let late: Vec<PathBuf> = (0..5)
+            .map(|n| png(&trek, &format!("late {n}.png"), 90, 60))
+            .collect();
+        late.iter().for_each(|p| held::hold(p));
+        let text: String = (0..5)
+            .map(|n| format!("![Lamp {n}](late%20{n}.png)\n\n"))
+            .collect();
+        let began = std::time::Instant::now();
+        answer(&trek, cx, &text).await;
+        for path in &late {
+            assert!(
+                trek.bounds(cx, named("waiting-", path.display())).is_some(),
+                "a quiet tile for {path:?} after {:?}",
+                began.elapsed()
+            );
+        }
+        for path in late.iter().rev() {
+            held::release(path);
+            assert!(comes(&trek, cx, &named("", path.display())), "{path:?}");
+        }
+        for path in &late {
+            assert!(trek.bounds(cx, named("waiting-", path.display())).is_none());
+        }
+    });
+}
+
+/// A picture an agent names before it has written it, or while it does.
+#[test]
+fn a_picture_written_after_the_answer_comes_by_itself() {
+    run(async |cx| {
+        let trek = open(cx);
+        let path = trek.project.join("soon.png");
+        answer(&trek, cx, "![The lamp](soon.png)").await;
+        let none = named("unshown-", "soon.png");
+        assert!(trek.bounds(cx, none.clone()).is_some(), "not there yet");
+        // Half of it: its header says how big it is, and it can't be drawn.
+        let whole = trek.project.join("whole.png");
+        image::RgbImage::from_fn(300, 200, |x, y| {
+            image::Rgb([
+                (x * y % 251) as u8,
+                (x * 7 % 253) as u8,
+                (y * 13 % 255) as u8,
+            ])
+        })
+        .save(&whole)
+        .unwrap();
+        let bytes = std::fs::read(&whole).unwrap();
+        std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        let kept = |cx: &TestAppContext| cx.read(|cx| trek_app::pictures::kept(cx).small.0);
+        // A pause that grows is between one look and the next.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(trek.bounds(cx, none).is_some(), "it can't be drawn");
+        assert_eq!(kept(cx), 0);
+        std::fs::write(&path, &bytes).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(4));
+        assert!(comes(&trek, cx, &named("", path.display())));
+        assert!(
+            (0..400).any(|_| {
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                kept(cx) == 1
+            }),
+            "and it's drawn"
+        );
+    });
+}
+
+#[test]
+fn a_messages_tile_takes_its_pictures_shape_when_it_is_read_late() {
+    run(async |cx| {
+        let trek = open(cx);
+        let wide = png(&trek, "wide.png", 160, 100);
+        held::hold(&wide);
+        attach(&trek, cx, std::slice::from_ref(&wide));
+        let id = trek.send(cx, "what's wrong here?");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.thread_view(cx).update(cx, |v, cx| v.scroll_to_top(cx));
+        trek.render(cx);
+        let ix = trek.item_ix(cx, &id, |i| matches!(i, Item::User { .. }));
+        let width = |cx: &mut TestAppContext| {
+            trek.bounds(cx, ("user-img", ix * 100))
+                .expect("its tile")
+                .size
+                .width
+        };
+        assert_eq!(width(cx), px(120.), "a square until then");
+        held::release(&wide);
+        assert!(
+            (0..400).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                width(cx) == px(192.)
+            }),
+            "{:?}",
+            width(cx)
+        );
+    });
+}
+
+/// Somebody copies the file in by hand, or its disk comes late: long after the answer, when it's
+/// no longer looked for by itself.
+#[test]
+fn a_missing_picture_is_looked_for_again_when_trek_or_the_thread_is_opened() {
+    run(async |cx| {
+        let trek = open(cx);
+        answer(&trek, cx, "![One](one.png)\n\n![Two](two.png)").await;
+        let id = trek.thread_id(cx);
+        let missing = |cx: &mut TestAppContext, name: &str| {
+            trek.bounds(cx, named("unshown-", name)).is_some()
+        };
+        assert!(missing(cx, "one.png") && missing(cx, "two.png"));
+        for _ in 0..30 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(30));
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // From here on the clock stands still: nothing comes of a pause that ends.
+        let lately = std::time::Duration::from_millis(2_100);
+        std::thread::sleep(lately);
+        let one = png(&trek, "one.png", 90, 60);
+        assert!(missing(cx, "one.png"));
+        gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
+        trek.window(cx, |window, _| window.activate_window());
+        assert!(
+            comes(&trek, cx, &named("", one.display())),
+            "Trek came to the front"
+        );
+        assert!(missing(cx, "two.png"));
+        std::thread::sleep(lately);
+        let two = png(&trek, "two.png", 90, 60);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Draft { project: None }, cx));
+        trek.render(cx);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id), cx));
+        assert!(
+            comes(&trek, cx, &named("", two.display())),
+            "the thread was opened"
+        );
+    });
+}
+
+/// Reading on below pictures whose size comes only now, or at the end of the thread: what's on
+/// screen stays where it is, whatever the reader is doing.
+#[test]
+fn a_picture_that_comes_late_moves_nothing_that_is_being_read() {
+    run(async |cx| {
+        let trek = open(cx);
+        // Strips of pictures: far less tall than the tiles that stand in for them.
+        let names = [
+            "still", "flick1", "flick2", "flick3", "flick4", "drag", "last",
+        ];
+        let strips = names.map(|name| png(&trek, &format!("{name}.png"), 400, 40));
+        strips.iter().for_each(|p| held::hold(p));
+        let [still, flicks @ .., drag, last] = &strips;
+        let long = "It parses the flags, loads the settings and opens the window.\n\n".repeat(30);
+        let text = format!(
+            "{}{long}`src/marker.rs`\n\n{long}![](last.png)",
+            names[..6]
+                .iter()
+                .map(|name| format!("![]({name}.png)\n\n"))
+                .collect::<String>()
+        );
+        answer(&trek, cx, &text).await;
+        let marker = |cx: &mut TestAppContext| {
+            trek.bounds(cx, "path-src/marker.rs")
+                .map(|b| b.top().as_f32())
+        };
+        let wheel = |cx: &mut TestAppContext, by: f32| {
+            let wheel = gpui_kit::ScrollWheelEvent {
+                position: point(px(640.), px(400.)),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            };
+            trek.window(cx, |window, cx| {
+                _ = window.dispatch_event(gpui_kit::InputEvent::to_platform_input(wheel), cx)
+            });
+            trek.render(cx);
+        };
+        // Up until the marker is on screen, and the pictures aren't.
+        for _ in 0..200 {
+            if marker(cx).is_some_and(|top| top > 200.) {
+                break;
+            }
+            wheel(cx, 60.);
+        }
+        let at = marker(cx).expect("the marker came on screen");
+        let list = cx.read(|cx| trek.root.read(cx).thread_view.read(cx).list(cx));
+        let down = || list.logical_scroll_top().offset_in_item.as_f32();
+        // Its size comes while the reader does `what`.
+        let comes_during =
+            |cx: &mut TestAppContext, path: &Path, what: &mut dyn FnMut(&mut TestAppContext)| {
+                let before = trek_app::picture_size::news();
+                held::release(path);
+                for n in 0.. {
+                    assert!(n < 400, "{path:?} never came");
+                    what(cx);
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    cx.run_until_parked();
+                    if trek_app::picture_size::news() > before {
+                        break;
+                    }
+                }
+                what(cx);
+                trek.render(cx);
+            };
+        // 280 points less above, and nothing on screen moves.
+        let was = down();
+        comes_during(cx, still, &mut |_| {});
+        assert_eq!((marker(cx), down()), (Some(at), was - 280.));
+
+        // A flick goes on, by as much as the fingers do. (Several, as the disk may answer at any
+        // point of a frame.)
+        let mut moved = 0.;
+        for flick in flicks {
+            comes_during(cx, flick, &mut |cx| {
+                let by = if moved > 0. { -7. } else { 7. };
+                wheel(cx, by);
+                moved += by;
+                assert_eq!(marker(cx), Some(at + moved));
+            });
+        }
+        assert_eq!(down(), was - 5. * 280. - moved);
+        let at = at + moved;
+
+        // The scroll bar held where it is: all stays as it was until it's let go.
+        let was = down();
+        list.scrollbar_drag_started();
+        let bar = list.scroll_px_offset_for_scrollbar();
+        comes_during(cx, drag, &mut |cx| {
+            list.set_offset_from_scrollbar(bar);
+            trek.render(cx);
+            assert_eq!(marker(cx), Some(at));
+        });
+        assert_eq!(down(), was);
+        list.scrollbar_drag_ended();
+        trek.render(cx);
+        trek.render(cx);
+        assert_eq!((marker(cx), down()), (Some(at), was - 280.));
+
+        // At the end, it's the end that stays.
+        trek.click(cx, "jump-to-latest");
+        trek.render(cx);
+        let foot = |cx: &mut TestAppContext, what: &str| {
+            let picture = trek.bounds(cx, named(what, last.display()));
+            picture.expect("the last picture").bottom()
+        };
+        let was = foot(cx, "waiting-");
+        comes_during(cx, last, &mut |_| {});
+        assert_eq!(foot(cx, ""), was);
+        assert!(!trek.visible(cx, "jump-to-latest"));
+    });
+}
+
+/// A file an answer names before it's written: its chip is muted, and comes alive when the turn
+/// ends, when Trek comes to the front and when the thread is opened.
+#[test]
+fn a_path_named_before_its_file_is_written_is_looked_for_again() {
+    run(async |cx| {
+        let trek = open(cx);
+        // However lately it was found missing.
+        trek_app::system::lately::keep_for(std::time::Duration::from_secs(3600));
+        answer(&trek, cx, "`out/one.txt`\n\n`out/two.txt`\n\n`out/six.txt`").await;
+        let id = trek.thread_id(cx);
+        let turn = |cx: &mut TestAppContext, state: RunState| {
+            trek.update(cx, |ws, cx| {
+                let thread = ws.threads.iter_mut().find(|t| t.id == id);
+                thread.expect("the thread").run_state = state;
+                cx.notify();
+            });
+        };
+        turn(cx, RunState::Working);
+        let wide = |cx: &mut TestAppContext, name: &str| {
+            trek.render(cx);
+            let chip = gpui_kit::SharedString::from(format!("path-out/{name}"));
+            trek.bounds(cx, chip).expect("its chip").size.width
+        };
+        // Its file is written, which drawing alone doesn't notice. How wide its chip is muted.
+        let write = |cx: &mut TestAppContext, name: &str| {
+            let muted = wide(cx, name);
+            std::fs::create_dir_all(trek.project.join("out")).unwrap();
+            std::fs::write(trek.project.join("out").join(name), "words").unwrap();
+            assert_eq!(wide(cx, name), muted);
+            muted
+        };
+        // One that's there has a rim, and room for it: 5 points on either side.
+        let rim = px(8.);
+
+        let muted = write(cx, "one.txt");
+        turn(cx, RunState::Idle);
+        assert!(wide(cx, "one.txt") > muted + rim, "the turn ended");
+
+        let muted = write(cx, "two.txt");
+        gpui_kit::VisualTestContext::from_window(trek.window, cx).deactivate_window();
+        trek.window(cx, |window, _| window.activate_window());
+        assert!(wide(cx, "two.txt") > muted + rim, "Trek came to the front");
+
+        let muted = write(cx, "six.txt");
+        trek.update(cx, |ws, cx| ws.navigate(Route::Draft { project: None }, cx));
+        trek.render(cx);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        assert!(wide(cx, "six.txt") > muted + rim, "the thread was opened");
+    });
+}
+
+/// Files named on a disk that has gone away: the window waits for the first of them, briefly and
+/// once, and draws again only when the disk says something else than it did.
+#[test]
+fn a_disk_that_does_not_answer_holds_nothing_up() {
+    use trek_app::system::lately::held_up;
+    use trek_app::test_support::take_renders;
+    run(async |cx| {
+        let trek = open(cx);
+        let gone = ["a", "b", "c"].map(|name| format!("/trek-test/gone/disk/{name}.txt"));
+        let hold = || gone.iter().for_each(|p| held::hold(Path::new(p)));
+        let release = || gone.iter().for_each(|p| held::release(Path::new(p)));
+        hold();
+        let text = gone.each_ref().map(|p| format!("`{p}`\n\n")).concat();
+        answer(&trek, cx, &text).await;
+        let wide = |cx: &mut TestAppContext, path: &str| {
+            let chip = gpui_kit::SharedString::from(format!("path-{path}"));
+            trek.bounds(cx, chip).expect("its chip").size.width
+        };
+        let waiting = gone.each_ref().map(|p| wide(cx, p));
+        (0..5).for_each(|_| trek.render(cx));
+        // The first is being asked about, and each of the others is in line once.
+        assert_eq!(held_up(Path::new(&gone[0])), (1, 2));
+
+        // It answers: there are no such files, and the room kept for a rim goes.
+        let settle = |cx: &mut TestAppContext| {
+            for _ in 0..30 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                cx.run_until_parked();
+            }
+        };
+        release();
+        settle(cx);
+        for (path, waiting) in gone.iter().zip(waiting) {
+            assert!(wide(cx, path) < waiting - px(8.), "{path}");
+        }
+
+        // Asked again, it says the same.
+        hold();
+        trek.render(cx);
+        take_renders();
+        release();
+        settle(cx);
+        assert_eq!(held_up(Path::new(&gone[0])), (1, 0));
+        assert_eq!(take_renders().get("TrekWindow"), None);
     });
 }

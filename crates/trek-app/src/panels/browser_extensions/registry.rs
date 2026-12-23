@@ -34,15 +34,16 @@ fn file(dir: &Path) -> PathBuf {
     dir.join("extensions.json")
 }
 
-/// What's installed in `dir` (nothing when the list is missing or unreadable).
+/// What's installed in `dir`, as far as the list can be read.
 pub fn load(dir: &Path) -> Vec<Installed> {
-    std::fs::read_to_string(file(dir))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    trek_core::unread_file::read_list(&file(dir), None, "your browser extensions")
 }
 
 pub fn save(dir: &Path, all: &[Installed]) {
+    if let Err(e) = trek_core::unread_file::may_save(&file(dir)) {
+        tracing::warn!("the browser extensions aren't saved: {e}");
+        return;
+    }
     let _ = std::fs::create_dir_all(dir);
     let text = serde_json::to_string_pretty(all).unwrap_or_default();
     let tmp = file(dir).with_extension("json.tmp");

@@ -1970,6 +1970,10 @@ async fn call<H: RemoteHost>(
             host.git_status(target).await.map(ServerMessage::GitStatus)
         }
         ClientMessage::GitDiff(req) => host.git_diff(req).await.map(ServerMessage::GitDiff),
+        ClientMessage::TurnDiff(req) => host.turn_diff(req).await.map(ServerMessage::GitDiff),
+        ClientMessage::ToolOutput(req) => {
+            host.tool_output(req).await.map(ServerMessage::ToolOutput)
+        }
         ClientMessage::GitCommit(req) => host.git_commit(req).await.map(|()| ack(None)),
         ClientMessage::GitPush(target) => host.git_push(target).await.map(|()| ack(None)),
         ClientMessage::GitBranches(target) => host
@@ -2458,14 +2462,14 @@ fn transcript_message(
     }
 }
 
-/// The last `limit` items (those standing on their own: a turn's changed files go with the turn
-/// end they follow) and every open request; and whether any were left out.
+/// The last `limit` items (those standing on their own: a turn's changed files and answered
+/// requests go with the item they follow) and every open request; and whether any were left out.
 fn last_items(items: Vec<Item>, limit: Option<u32>) -> (Vec<Item>, bool) {
     let Some(limit) = limit else {
         return (items, false);
     };
     let (requests, mut rest): (Vec<Item>, Vec<Item>) =
-        items.into_iter().partition(|i| i.body.is_request());
+        items.into_iter().partition(|i| i.body.is_open_request());
     let mut kept = 0;
     let mut start = rest.len();
     for (ix, item) in rest.iter().enumerate().rev() {

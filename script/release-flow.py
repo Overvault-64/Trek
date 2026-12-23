@@ -60,7 +60,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIVE_JOBS = ('Live (macOS)', 'Live (Windows)', 'Live (Linux)')
 NEEDED_PLATFORMS = ('darwin-aarch64', 'windows-x86_64')
 VERIFY_CONTEXT = 'verify-trek'
-# The step of odd-texts.yml that tries the texts, and how long it has to have gone on for.
+# The step of odd-texts.yml that tries the texts, and how long it has to have gone on for. A run
+# from a chosen seed has " again" after it: it can fail a release, not pass one.
 ODD_TEXTS_STEP = 'Try texts'
 ODD_TEXTS_MINUTES = 10
 SENTRY = 'https://us.sentry.io/api/0/organizations/toby-dok/events/'
@@ -197,7 +198,8 @@ class Repo:
                 # Every attempt: one run again after a failure would hide it.
                 for job in self.api(f'repos/{self.slug}/actions/runs/{run["id"]}/jobs?filter=all&per_page=100')['jobs']:
                     for step in job.get('steps') or []:
-                        if step.get('name') != ODD_TEXTS_STEP or step.get('conclusion') not in ('success', 'failure'):
+                        ends = {ODD_TEXTS_STEP: ('success', 'failure'), ODD_TEXTS_STEP + ' again': ('failure',)}
+                        if step.get('conclusion') not in ends.get(step.get('name'), ()):
                             continue
                         minutes = 60 * (hours_since(step['started_at']) - hours_since(step['completed_at']))
                         what = ('failed' if step['conclusion'] == 'failure' else

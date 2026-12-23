@@ -127,7 +127,7 @@ fn remote_place(url: &str) -> String {
 }
 
 /// `text` cut to what a phone gets, at a line's end.
-fn capped(text: String) -> (String, bool) {
+pub(super) fn capped(text: String) -> (String, bool) {
     if text.len() <= MAX_DIFF {
         return (text, false);
     }

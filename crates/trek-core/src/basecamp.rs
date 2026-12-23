@@ -323,10 +323,10 @@ impl History {
                         at,
                         usize::try_from(i).ok().and_then(|i| k.m.get(i).cloned()),
                         TokenUsage {
-                            input,
-                            output,
-                            cache_read,
-                            cache_write,
+                            input: input.min(TokenUsage::MOST),
+                            output: output.min(TokenUsage::MOST),
+                            cache_read: cache_read.min(TokenUsage::MOST),
+                            cache_write: cache_write.min(TokenUsage::MOST),
                         },
                         cost,
                     )

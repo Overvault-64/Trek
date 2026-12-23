@@ -361,7 +361,7 @@ impl SettingsView {
         // that alone (`Workspace::set_predictions`).
         let source = ws.prediction_offer();
         let on = ws.predictions_on();
-        // The textarea's own next-word key takes a word: ⌥→ on a Mac, Ctrl+→ elsewhere (not the
+        // The textarea's own next-word key takes it too: ⌥→ on a Mac, Ctrl+→ elsewhere (not the
         // Alt that a Mac's ⌥ is written as there).
         let word = if crate::keys::is_mac() {
             crate::keys::localize("⌥→").into_owned()
@@ -636,6 +636,14 @@ impl SettingsView {
                             self.setter(|s, v| s.general.follow_up = v),
                             cx,
                         ),
+                        cx,
+                    ),
+                    Self::row(
+                        t!("settings-general-voice-send"),
+                        t!("settings-general-voice-send-note"),
+                        self.switch("voice-send", s.general.voice_send, |s, v| {
+                            s.general.voice_send = v
+                        }),
                         cx,
                     ),
                     self.prediction_row(cx),

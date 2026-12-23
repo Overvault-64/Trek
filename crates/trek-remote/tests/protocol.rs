@@ -529,6 +529,8 @@ fn every_item_state_round_trips() {
                 removed: Some(1),
                 watch: None,
                 sub_agent: None,
+                interrupted: false,
+                output_len: None,
             });
         }
     }
@@ -1612,7 +1614,7 @@ fn parity_requests_and_replies() {
         r#"{"type":"background_output","re":"5","thread_id":"t","task_id":"b1"}"#,
         r#"{"type":"icon","re":"7","agent":"acp:mistral-vibe","hash":"0f3a","png":"iVBORw0K","template":true}"#,
         r#"{"type":"ack","re":"2","text":"and open a PR"}"#,
-        r#"{"type":"welcome","re":"1","protocol":1,"host":{"id":"h","name":"Mac","version":"0.4.0"},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","card_actions","update_phone","media","limit_actions","context_card","turn_preview","consult","resume_interrupted","uploads","side_chat","sub_agent_view","failed_checks","rules","continue_on_account","compact_offer","switch_preview","diff_viewed","machine_files","secret_answer","bots","connections","phone_sign_in","study","server_answer","queue_send","long_pictures","agent_threads","agent_sign_in","bot_chats"]}"#,
+        r#"{"type":"welcome","re":"1","protocol":1,"host":{"id":"h","name":"Mac","version":"0.4.0"},"features":["search","sub_agents","snooze","mark_unread","delete","regenerate_title","use_reset","queue_action","attachment","background","icon","basecamp_v2","note_images","machines","note_files","card_actions","update_phone","media","limit_actions","context_card","turn_preview","consult","resume_interrupted","uploads","side_chat","sub_agent_view","failed_checks","rules","continue_on_account","compact_offer","switch_preview","diff_viewed","machine_files","secret_answer","bots","connections","phone_sign_in","study","server_answer","queue_send","long_pictures","agent_threads","agent_sign_in","bot_chats","turn_diff","tool_output"]}"#,
         r#"{"type":"usage","re":"9","providers":[{"agent":{"key":"codex","name":"Codex","logo":"codex"},"plan":"ChatGPT Pro","limits":[],
             "resets":[{"id":"rc-1","title":"Full reset (Weekly + 5 hr)","expires_at":1791030000000}]},
             {"agent":{"key":"acp:devin","name":"Devin"},"limits":[],"no_limits":true,"as_of":1791020000000,"today":"Today in Trek: 12K tokens"}],"picked":true}"#,
@@ -2810,4 +2812,85 @@ fn agent_threads_as_mobile_md_shows_them() {
     assert_eq!(req.from.label(), "an agent on another computer");
     assert_eq!(req.from.depth, 0);
     assert!(feature::ALL.contains(&feature::AGENT_THREADS));
+}
+
+/// A call cut off, and one whose output came as its end alone, say so in fields an older app or
+/// Trek skips: it goes on reading the first as failed. An older one's items say neither.
+#[test]
+fn a_tool_row_says_it_was_cut_off_and_how_long_its_output_is() {
+    let new = item_round_trip(
+        r#"{"id":"i4","seq":4,"at":null,"kind":"tool","call_id":"toolu_a","tool":"command","title":"Run command","detail":"cargo test","status":"failed","output":"ok","added":null,"removed":null,"interrupted":true,"output_len":7812}"#,
+    );
+    assert!(matches!(
+        new.body,
+        ItemBody::Tool {
+            status: ToolStatus::Failed,
+            interrupted: true,
+            output_len: Some(7812),
+            ..
+        }
+    ));
+    let old = item_round_trip(
+        r#"{"id":"i4","seq":4,"at":null,"kind":"tool","call_id":"toolu_a","tool":"command","title":"Run command","detail":"cargo test","status":"failed","output":"ok","added":null,"removed":null}"#,
+    );
+    assert!(matches!(
+        old.body,
+        ItemBody::Tool {
+            interrupted: false,
+            output_len: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_turns_diff_and_a_calls_output_are_asked_for_and_only_read() {
+    for line in [
+        r#"{"type":"turn_diff","id":"1","thread_id":"t","item_id":"c12","path":"src/a.rs"}"#,
+        r#"{"type":"tool_output","id":"2","thread_id":"t","call_id":"toolu_a"}"#,
+    ] {
+        let env = client_round_trip(line);
+        assert_eq!(env.msg.kind(), value(line)["type"].as_str().unwrap());
+        assert!(env.msg.is_query());
+    }
+    server_round_trip(
+        r#"{"type":"tool_output","re":"2","thread_id":"t","call_id":"toolu_a","output":"ok","total":7812}"#,
+    );
+}
+
+/// An answered request stays where it was asked: it goes with the item it follows, not with the
+/// open ones, and counts for nothing in a page's length.
+#[test]
+fn an_answered_request_is_part_of_the_page_it_was_asked_on() {
+    let line = |ix: usize| {
+        format!(
+            r#"{{"id":"i{ix}","seq":{ix},"at":null,"kind":"assistant","text":"a","streaming":false}}"#
+        )
+    };
+    let card = |id: &str, state: &str| {
+        format!(
+            r#"{{"id":"r{id}","seq":9,"at":null,"kind":"approval","request_id":"{id}","title":"Run command","detail":"ls","state":"{state}"}}"#
+        )
+    };
+    let items = [
+        line(0),
+        line(1),
+        card("a", "allowed"),
+        line(2),
+        line(3),
+        card("b", "pending"),
+    ];
+    let transcript = Transcript {
+        items: items
+            .iter()
+            .map(|i| serde_json::from_str(i).unwrap())
+            .collect(),
+        ..Default::default()
+    };
+    let ids = |p: TranscriptPage| p.items.into_iter().map(|i| i.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(transcript.page_before("i3", 2).unwrap()),
+        ["i1", "ra", "i2"]
+    );
+    assert_eq!(ids(transcript.page_before("i3", 1).unwrap()), ["i2"]);
 }

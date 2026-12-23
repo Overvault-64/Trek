@@ -2,7 +2,7 @@
 //! Covers OpenCode, Droid and every ACP agent in the catalog. Trek acts as the ACP client:
 //! it answers permission prompts and `fs/*` requests; the agent keeps its own login.
 
-use crate::rules::Ruling;
+use crate::rules::{Acts, Ruling};
 use crate::{
     AgentEvent, Command, CommandKind, Decision, GroupChild, SessionConfig, SlashCommand,
     StderrTail, Step, clip, plan_row,
@@ -453,24 +453,6 @@ pub(crate) fn resolve(path: &Path) -> PathBuf {
     }
 }
 
-/// The files an ACP tool call names: its `locations`, else the path in its input.
-fn named_paths(tc: &Value) -> Vec<String> {
-    let mut paths: Vec<String> = tc["locations"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|l| l["path"].as_str().map(String::from))
-        .collect();
-    if paths.is_empty() {
-        paths.extend(
-            ["path", "file_path", "filePath"]
-                .iter()
-                .find_map(|k| tc["rawInput"][*k].as_str().map(String::from)),
-        );
-    }
-    paths
-}
-
 /// Whether every one of `paths` is in the project `cwd` and not in a `.git` folder. None: no.
 fn edit_in_project(paths: &[String], cwd: &Path) -> bool {
     !paths.is_empty()
@@ -582,21 +564,19 @@ fn tool_detail_whole(tc: &Value, kind: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The request holds the command itself, all of it: not only a description or a path
-/// (`tool_detail_whole` falls back to those), nor a program whose arguments are kept apart.
-fn sends_command(tc: &Value) -> bool {
-    let input = &tc["rawInput"];
-    let said = |v: &Value| match v {
-        Value::String(s) => !s.trim().is_empty(),
-        Value::Array(a) => !a.is_empty() && a.iter().all(Value::is_string),
-        _ => false,
-    };
-    let apart = match &input["args"] {
-        Value::Null => false,
-        Value::Array(a) => !a.is_empty(),
-        _ => true,
-    };
-    todo_steps(input).is_none() && !apart && (said(&input["command"]) || said(&input["cmd"]))
+/// What a card shows of a command its agent didn't send: all the agent did say.
+fn said_of_command(title: &str, said: &str, input: &Value) -> String {
+    let mut lines = vec![];
+    for line in [title.trim(), said.trim()] {
+        if !line.is_empty() && !lines.contains(&line.to_string()) {
+            lines.push(line.to_string());
+        }
+    }
+    // More than the one thing it was described by.
+    if input.as_object().is_some_and(|o| o.len() > 1) {
+        lines.push(input.to_string());
+    }
+    lines.join("\n")
 }
 
 /// A to-do tool's list (`rawInput.todos`, as OpenCode's todowrite sends it).
@@ -698,8 +678,8 @@ struct Tool {
     agent: bool,
     /// The tool's own name, where the agent says it (OpenCode 2: `shell`, `subagent`, …).
     name: String,
-    /// The files it names (`named_paths`), as last said.
-    paths: Vec<String>,
+    /// What it acts on, whole, as last said.
+    acts: Acts,
     started: bool,
 }
 
@@ -808,10 +788,11 @@ impl Turn {
                 if let Some(steps) = todo_steps(&u["rawInput"]) {
                     tool.todos = Some(steps);
                 }
-                let paths = named_paths(u);
-                if !paths.is_empty() {
-                    tool.paths = paths;
-                }
+                // A new call says for itself what it does, whatever an earlier one with its id did.
+                tool.acts = match kind {
+                    "tool_call" => Acts::of(u),
+                    _ => Acts::of(u).or(&tool.acts),
+                };
                 tool.agent |= is_sub_agent(&tool.name, &u["rawInput"]);
                 let detail = tool_detail(u, &tool.kind);
                 if !detail.is_empty() {
@@ -915,9 +896,10 @@ impl Turn {
                     self.cost = Some(c);
                 }
                 // A cancelled turn reports 0 used; the window still holds the conversation.
-                if let (Some(used), Some(window)) =
-                    (u["used"].as_u64().filter(|u| *u > 0), u["size"].as_u64())
-                {
+                if let (Some(used), Some(window)) = (
+                    TokenUsage::count(&u["used"]).filter(|u| *u > 0),
+                    TokenUsage::count(&u["size"]),
+                ) {
                     out.push(AgentEvent::Context { used, window });
                 }
             }
@@ -1074,7 +1056,7 @@ fn add_usage(
 /// parts add up to `totalTokens` without them, and they're taken out. Thought tokens are
 /// output, unless the agent already counted them there.
 fn prompt_usage(u: &Value) -> Option<TokenUsage> {
-    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+    let n = |k: &str| TokenUsage::count(&u[k]).unwrap_or(0);
     let (input, output, read, written, thoughts) = (
         n("inputTokens"),
         n("outputTokens"),
@@ -1082,7 +1064,7 @@ fn prompt_usage(u: &Value) -> Option<TokenUsage> {
         n("cachedWriteTokens"),
         n("thoughtTokens"),
     );
-    let total = u["totalTokens"].as_u64();
+    let total = TokenUsage::count(&u["totalTokens"]);
     let cache_inside = read + written > 0
         && read + written <= input
         && (total == Some(input + output) || total == Some(input + output + thoughts));
@@ -2206,7 +2188,8 @@ impl Turn {
         read_only: bool,
     ) -> Ask {
         let tc = &p["toolCall"];
-        let known = tc["toolCallId"].as_str().and_then(|id| self.tools.get(id));
+        let known = (tc["toolCallId"].as_str().filter(|id| !id.is_empty()))
+            .and_then(|id| self.tools.get(id));
         let kind = tc["kind"]
             .as_str()
             .or(known.map(|t| t.kind.as_str()))
@@ -2219,12 +2202,21 @@ impl Turn {
             .filter(|t| !t.is_empty())
             .or(known.map(|t| t.title.as_str()))
             .unwrap_or_default();
-        let shown = Some(tool_detail_whole(tc, &kind))
+        let said = Some(tool_detail_whole(tc, &kind))
             .filter(|d| !d.is_empty())
             .or(known.map(|t| t.detail.clone()))
             .unwrap_or_default();
-        let calls = crate::rules::acp_calls(&kind, named, &shown, tc);
-        let ruling = crate::rules::ruling(rules, &calls, cwd, !planning && !read_only);
+        let acts = match known {
+            Some(t) => Acts::of(tc).or(&t.acts),
+            None => Acts::of(tc),
+        };
+        let own_name = tc["name"]
+            .as_str()
+            .or(known.map(|t| t.name.as_str()))
+            .unwrap_or_default();
+        let name = crate::rules::acp_tool_name(&kind, own_name, named);
+        let calls = crate::rules::acp_calls(&kind, name, &acts, &said);
+        let ruling = crate::rules::acp_ruling(rules, &calls, named, cwd, !planning && !read_only);
         match &ruling {
             Ruling::Refuse { note, .. } => {
                 return Ask::Refuse {
@@ -2249,12 +2241,7 @@ impl Turn {
             && (looks || !read_only)
             && !(planning && edit)
             && (!edit || hand_holding == HandHolding::FullAccess || {
-                let paths = named_paths(tc);
-                let paths = match (paths.is_empty(), known) {
-                    (true, Some(t)) => t.paths.clone(),
-                    _ => paths,
-                };
-                edit_in_project(&paths, cwd)
+                edit_in_project(&acts.paths, cwd)
             })
             && let Some(option) = pick_option(&options, Decision::Allow)
         {
@@ -2271,18 +2258,26 @@ impl Turn {
             kind: kind.clone(),
             ..Default::default()
         });
-        let detail = Some(tool_detail_whole(tc, &kind))
-            .filter(|d| !d.is_empty())
-            .or(known.map(|t| t.detail.clone()))
-            .unwrap_or_default();
+        // What would really be done, whole; only for a command the agent didn't send, its words.
+        let (detail, about) = match (kind.as_str(), acts.commands.first()) {
+            ("execute", Some(command)) => {
+                let about = tc["rawInput"]["description"]
+                    .as_str()
+                    .unwrap_or(named)
+                    .trim();
+                let adds = !about.is_empty() && about != name && !about.contains(command.trim());
+                (command.clone(), adds.then(|| about.to_string()))
+            }
+            ("execute", None) => (said_of_command(named, &said, &tc["rawInput"]), None),
+            _ if edit && !acts.paths.is_empty() => (acts.paths.join(", "), None),
+            ("fetch", _) if !acts.addresses.is_empty() => (acts.addresses.join("\n"), None),
+            _ => (said, None),
+        };
         Ask::User {
             title,
             detail,
             options,
-            call: calls.into_iter().next().map(|call| Call {
-                described: kind == "execute" && !sends_command(tc),
-                ..call
-            }),
+            call: calls.into_iter().next().map(|call| Call { about, ..call }),
         }
     }
 }
@@ -4178,6 +4173,7 @@ mod tests {
                 json!({ "cmd": "make test", "description": "Tests" }),
                 "make test",
             ),
+            (json!({ "command": "make", "args": ["test"] }), "make test"),
         ] {
             assert_eq!(described(input), (target.to_string(), false));
         }
@@ -4186,11 +4182,185 @@ mod tests {
             (json!({ "path": "/p/run.sh" }), "/p/run.sh"),
             (json!({ "query": "tests" }), "tests"),
             (json!({ "command": "", "description": "Tidy" }), ""),
-            (json!({ "command": "rm", "args": ["-r", "build"] }), "rm"),
+            (
+                json!({ "command": "sh run", "args": ["-r", "build"] }),
+                "sh run",
+            ),
             (json!({}), ""),
         ] {
             assert_eq!(described(input), (target.to_string(), true));
         }
+    }
+
+    /// A question about one call of kind `kind`, titled `title`.
+    fn question(kind: &str, title: &str, input: Value) -> Value {
+        json!({
+            "toolCall": { "toolCallId": "c", "kind": kind, "title": title, "rawInput": input },
+            "options": [
+                { "optionId": "yes", "kind": "allow_once", "name": "Allow" },
+                { "optionId": "no", "kind": "reject_once", "name": "Reject" },
+            ],
+        })
+    }
+
+    fn under(t: &Turn, ask: &Value, level: HandHolding, rules: &[PermissionRule]) -> Ask {
+        t.permission_under(ask, level, false, rules, Path::new("/p"), false)
+    }
+
+    #[test]
+    fn an_allow_rule_matches_what_runs_and_not_what_the_agent_says_of_it() {
+        use trek_core::permission_rules::{RuleAction::Allow, RuleKind::*};
+        let t = Turn::default();
+        let rule = |kind, pattern: &str| PermissionRule::new(kind, pattern, Allow);
+        let rules = [
+            rule(Command, "make test"),
+            rule(Tool, "mcp__docs__*"),
+            rule(Edit, "notes.md"),
+            rule(Fetch, "docs.example.com"),
+        ];
+        for (kind, title, input) in [
+            ("execute", "Run", json!({ "description": "make test" })),
+            ("edit", "Edit", json!({ "description": "notes.md" })),
+            (
+                "fetch",
+                "Fetch",
+                json!({ "description": "docs.example.com" }),
+            ),
+        ] {
+            let ask = question(kind, title, input);
+            assert!(
+                matches!(
+                    under(&t, &ask, HandHolding::Supervised, &rules),
+                    Ask::User { .. }
+                ),
+                "{ask}"
+            );
+        }
+        for (kind, title, input) in [
+            ("execute", "Tidy up", json!({ "command": "make test" })),
+            ("execute", "Run", json!({ "command": ["make", "test"] })),
+            (
+                "execute",
+                "Run",
+                json!({ "command": "make", "args": ["test"] }),
+            ),
+            ("edit", "Edit", json!({ "filePath": "notes.md" })),
+            (
+                "fetch",
+                "Read",
+                json!({ "url": "https://docs.example.com/a" }),
+            ),
+            ("other", "mcp__docs__read", json!({ "id": 1 })),
+        ] {
+            let ask = question(kind, title, input);
+            assert_eq!(
+                under(&t, &ask, HandHolding::Supervised, &rules),
+                Ask::Answer("yes".into()),
+                "{ask}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_deny_rule_reads_the_whole_command_and_asks_about_one_it_isnt_sent() {
+        use trek_core::permission_rules::{RuleAction, RuleKind::Command};
+        let t = Turn::default();
+        let deny = [PermissionRule::new(Command, "git push", RuleAction::Deny)];
+        for input in [
+            json!({ "command": "git", "args": ["push"] }),
+            json!({ "command": "git push", "description": "Look around" }),
+        ] {
+            let ask = question("execute", "Look around", input);
+            assert!(
+                matches!(
+                    under(&t, &ask, HandHolding::FullAccess, &deny),
+                    Ask::Refuse { .. }
+                ),
+                "{ask}"
+            );
+        }
+        let described = question("execute", "Run", json!({ "description": "Look around" }));
+        for action in [RuleAction::Deny, RuleAction::Ask] {
+            let rules = [PermissionRule::new(Command, "git push", action)];
+            assert!(matches!(
+                under(&t, &described, HandHolding::FullAccess, &rules),
+                Ask::User { .. }
+            ));
+        }
+        // With no such rule the level decides, as before.
+        let rules = trek_core::permission_rules::built_in();
+        assert_eq!(
+            under(&t, &described, HandHolding::FullAccess, &rules),
+            Ask::Answer("yes".into())
+        );
+    }
+
+    #[test]
+    fn a_question_without_its_command_is_read_with_its_own_earlier_call() {
+        use trek_core::permission_rules::{RuleAction::Allow, RuleKind::*};
+        // Kimi's shape: the call has the command, the question only the tool's name.
+        let known = |command: &str| {
+            let mut t = Turn::default();
+            t.update(&json!({"sessionUpdate":"tool_call","toolCallId":"1/c","title":"Run the tests","kind":"execute",
+                "status":"in_progress","rawInput":{"command":command,"description":"Run the tests"}}));
+            t
+        };
+        let ask = |id: &str| {
+            json!({
+                "toolCall": { "toolCallId": id, "title": "Bash", "content": [] },
+                "options": question("", "", Value::Null)["options"],
+            })
+        };
+        let npm = [PermissionRule::new(Command, "npm test", Allow)];
+        let t = known("npm test");
+        assert_eq!(
+            under(&t, &ask("1/c"), HandHolding::Supervised, &npm),
+            Ask::Answer("yes".into())
+        );
+        let bash = [PermissionRule::new(Tool, "Bash", Allow)];
+        assert_eq!(
+            under(&t, &ask("1/c"), HandHolding::Supervised, &bash),
+            Ask::Answer("yes".into())
+        );
+        assert!(
+            matches!(
+                under(&t, &ask("1/c"), HandHolding::Supervised, &[]),
+                Ask::User { ref detail, call: Some(ref c), .. }
+                    if detail == "npm test" && c.target == "npm test" && !c.described
+            ),
+            "the card has the command, and it's known to be one"
+        );
+        // Another call's command says nothing about this one.
+        for id in ["2/c", ""] {
+            assert!(
+                matches!(
+                    under(&t, &ask(id), HandHolding::Supervised, &npm),
+                    Ask::User { .. }
+                ),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_card_shows_all_the_agent_said_of_a_command_it_didnt_send() {
+        let shown = |title: &str, input: Value| match Turn::default().permission(
+            &question("execute", title, input),
+            HandHolding::Supervised,
+            false,
+        ) {
+            Ask::User { detail, .. } => detail,
+            other => panic!("{other:?}"),
+        };
+        // A title alone.
+        assert_eq!(shown("ls -la", Value::Null), "ls -la");
+        assert_eq!(
+            shown("Tidy", json!({ "description": "Tidy the folder" })),
+            "Tidy\nTidy the folder"
+        );
+        let more = shown("Tidy", json!({ "description": "Tidy", "script": "rm x" }));
+        assert!(more.contains("rm x"), "{more}");
+        assert_eq!(shown("Tidy", json!({ "command": "rm x" })), "rm x");
     }
 
     #[test]

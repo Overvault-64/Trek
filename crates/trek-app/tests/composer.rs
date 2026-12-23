@@ -2913,29 +2913,28 @@ fn a_pause_in_a_word_finishes_it_and_typing_through_keeps_it() {
     });
 }
 
-/// After a space, the next few words come only from the conversation (what's typed before them
-/// counts): where it has the last four words typed and a name, a path or a command after them,
-/// that and up to two more words.
+/// After a space no word is being typed, so nothing is offered: not even where the message has
+/// the same words earlier and goes on after them. The next word is finished once it's started.
 #[test]
-fn after_a_space_only_words_the_conversation_has_are_offered() {
+fn after_a_space_nothing_is_offered() {
     run(async |cx| {
         let trek = open(cx);
         let model = predicting(&trek, cx, finishing());
         trek.quiet_thread(cx);
-        trek.type_text(cx, "now run the zipp fast_tests ");
+        trek.type_text(cx, "now run the zipp fast_tests and now run the zipp ");
         settle(&trek, cx).await;
-        assert_eq!(prediction(&trek, cx), None, "nothing to go on");
-        trek.type_text(cx, "and now run the zipp ");
-        assert_eq!(predicted(&trek, cx).await, "fast_tests and");
-        // The model is asked for neither.
+        assert_eq!(prediction(&trek, cx), None);
+        trek.type_text(cx, "fas");
+        assert_eq!(predicted(&trek, cx).await, "t_tests");
+        // The message's own word: the model is asked for neither.
         assert!(model.asked().is_empty());
     });
 }
 
-/// The next-word key takes a prediction a word at a time; with none up, it moves the caret as
-/// it always did.
+/// The next-word key takes a prediction, as Tab does; with none up, it moves the caret as it
+/// always did.
 #[test]
-fn the_next_word_key_takes_a_prediction_word_by_word() {
+fn the_next_word_key_takes_a_prediction() {
     run(async |cx| {
         let trek = open(cx);
         predicting(&trek, cx, finishing());
@@ -2945,22 +2944,10 @@ fn the_next_word_key_takes_a_prediction_word_by_word() {
         } else {
             "ctrl-right"
         };
-        // Words typed earlier in the message, typed again: the ones after them come next.
-        let typed = "then show me the full_result in short, and then show me the ";
-        trek.type_text(cx, typed);
-        assert_eq!(predicted(&trek, cx).await, "full_result in short");
+        trek.type_text(cx, "then keep zipp");
+        assert_eq!(predicted(&trek, cx).await, "ing");
         trek.press(cx, next_word);
-        assert_eq!(trek.composer_text(cx), format!("{typed}full_result"));
-        assert_eq!(prediction(&trek, cx).as_deref(), Some(" in short"));
-        trek.press(cx, next_word);
-        assert_eq!(trek.composer_text(cx), format!("{typed}full_result in"));
-        assert_eq!(prediction(&trek, cx).as_deref(), Some(" short"));
-        // Tab takes what's left.
-        trek.press(cx, "tab");
-        assert_eq!(
-            trek.composer_text(cx),
-            format!("{typed}full_result in short")
-        );
+        assert_eq!(trek.composer_text(cx), "then keep zipping");
         assert_eq!(prediction(&trek, cx), None);
 
         // With no prediction the key is the caret's: from the start, past the first word.
@@ -2974,10 +2961,7 @@ fn the_next_word_key_takes_a_prediction_word_by_word() {
         assert_eq!(slash_completion(&trek, cx).2, 0);
         trek.press(cx, next_word);
         assert_eq!(slash_completion(&trek, cx).2, 4);
-        assert_eq!(
-            trek.composer_text(cx),
-            format!("{typed}full_result in short")
-        );
+        assert_eq!(trek.composer_text(cx), "then keep zipping");
     });
 }
 
@@ -3438,7 +3422,7 @@ fn settings_say_where_predictions_are_written_or_why_not() {
             ws.navigate(Route::Settings(SettingsPage::General), cx)
         });
         let off = said(&trek, cx);
-        assert!(off.contains("Tab takes it"), "{off}");
+        assert!(off.contains("Tab or "), "{off}");
         assert!(off.contains("none can yet"), "{off}");
         assert!(off.contains("Ollama, LM Studio or llama.cpp"), "{off}");
         for excuse in ["coming soon", "not included", "not yet available", "sorry"] {

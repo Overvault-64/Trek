@@ -117,10 +117,10 @@ final class ComposerState {
     }
 
     /// A message that didn't go comes back, ahead of anything typed since.
-    func restore(text: String, photos kept: [PickedPhoto]) {
+    func restore(text: String, photos kept: [PickedPhoto], between: String = "\n") {
         sent = nil
         let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        draft = typed.isEmpty ? text : text + "\n" + draft
+        if !text.isEmpty { draft = typed.isEmpty ? text : text + between + draft }
         photos = kept + photos
     }
 
@@ -1188,7 +1188,7 @@ struct BlockRow: View, nonisolated Equatable {
         case .subAgent(let call):
             SubAgentCallRow(call: call, threadID: threadID)
         case .changes(let changes):
-            ChangesCard(changes: changes, threadID: threadID, rootName: projectName,
+            ChangesCard(changes: changes, threadID: threadID, itemID: block.id, rootName: projectName,
                         folded: Binding(get: { folded }, set: { fold($0) }))
         case .card(let card):
             TranscriptCard(card: card, threadID: threadID)

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Trek
 
 /// A provider that answers from a script, and keeps what it was asked.
@@ -310,6 +311,157 @@ struct PhoneHostTests {
         #expect(texts == ["one", "Answer 1", "two", "Answer 2", "three", "Answer 3"], "the first answer wasn't cut off")
     }
 
+    /// The card over the composer: what waits is in the thread's row, and can be changed, taken
+    /// back or sent at once, as on a computer.
+    @Test func whatWaitsIsInTheRowAndCanBeChangedTakenBackOrSentNow() async throws {
+        let gate = GateProvider()
+        let h = Harness()
+        h.host.provider = { _ in gate }
+        h.host.send(.newThread(projectId: "", agent: agent.key, model: nil, text: "one", worktree: false,
+                               effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await h.until("writing") { h.rows.contains { $0.activity == "Writing" } }
+        let tid = try #require(h.rows.last?.id)
+        func waiting() -> [String]? { h.rows.last { $0.id == tid }?.queued?.map(\.text) }
+        func refused(_ id: String) -> Bool { h.heard.contains { if case .error(id, .conflict, _) = $0 { true } else { false } } }
+        let png = ImageUpload(mime: "image/png", data: Data([1, 2, 3]).base64EncodedString())
+        for text in ["two", "three", "four"] {
+            h.host.send(.send(threadId: tid, text: text, mode: .queue, images: text == "three" ? [png] : []), id: text)
+        }
+        try await h.until("all wait") { waiting() == ["two", "three", "four"] }
+        #expect(h.rows.last?.queued?.map(\.images) == [nil, 1, nil])
+        h.host.wake()
+        try await h.until("the list has them too") { h.snapshotRows.first?.queued?.count == 3 }
+
+        h.host.send(.queueAction(threadId: tid, index: 1, reset: false, text: "three", edit: "3"), id: "edit")
+        try await h.until("changed") { waiting() == ["two", "3", "four"] }
+        h.host.send(.queueAction(threadId: tid, index: 0, reset: false, text: "two", edit: nil), id: "take")
+        try await h.until("taken back") { waiting() == ["3", "four"] }
+        #expect(h.heard.contains { if case .ack("take", _, _, let text) = $0 { text == "two" } else { false } }, "its words go to the composer")
+        // The list moved on since the card was drawn: another message isn't taken in its place.
+        h.host.send(.queueAction(threadId: tid, index: 0, reset: false, text: "two", edit: nil), id: "late")
+        h.host.send(.queueSend(threadId: tid, index: 5, text: "four"), id: "none")
+        try await h.until("refused") { refused("late") && refused("none") }
+
+        h.host.send(.queueSend(threadId: tid, index: 1, text: "four"), id: "now")
+        try await h.until("four is asked") { gate.calls == 2 && waiting() == ["3"] }
+        gate.open.removeFirst()
+        gate.release()
+        try await h.until("the last is asked") { gate.calls == 3 && waiting() == nil }
+        gate.release()
+        try await h.until("idle") { h.rows.last { $0.id == tid }?.runState == .idle }
+        let asked = try await h.transcript(tid).compactMap { if case .user(let t, _, _) = $0.body { t } else { nil } }
+        #expect(asked == ["one", "four", "3"])
+    }
+
+    // MARK: What waited is never lost
+
+    /// A phone whose own thread "one" is being answered while "two", "three" (with a photo) and a
+    /// photo alone wait: the model over it, the thread, its folder and what it was asked.
+    private func waitingThread() async throws -> (model: AppModel, tid: String, root: URL, gate: GateProvider) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("waits-\(UUID().uuidString)/PhoneThreads")
+        let gate = GateProvider()
+        let model = phone(at: root, drafts: DraftStore(url: nil), gate)
+        let host = try #require(model.links.first?.backend)
+        host.send(.newThread(projectId: "", agent: agent.key, model: nil, text: "one", worktree: false,
+                             effort: nil, access: nil, plan: false, images: []), id: "new")
+        try await until("writing") { model.threads.first?.activity == "Writing" }
+        let tid = try #require(model.threads.first?.id)
+        let bare = String(tid.dropFirst("phone:".count))
+        let photo = try #require(PickedPhoto(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }).upload)
+        host.send(.send(threadId: bare, text: "two", mode: .queue, images: []), id: "2")
+        host.send(.send(threadId: bare, text: "three", mode: .queue, images: [photo]), id: "3")
+        host.send(.send(threadId: bare, text: PickedPhoto.caption(1), mode: .queue, images: [photo]), id: "4")
+        try await until("all wait") { model.threads.first?.queued?.count == 3 }
+        return (model, tid, root, gate)
+    }
+
+    private func phone(at root: URL, drafts: DraftStore, _ gate: GateProvider) -> AppModel {
+        let model = AppModel(drafts: drafts)
+        model.attachPhone {
+            let host = PhoneHost(store: PhoneStore(root: root))
+            host.provider = { _ in gate }
+            host.agents = { [agent] }
+            host.streamInterval = 0
+            return host
+        }
+        return model
+    }
+
+    private func until(_ what: String, _ ok: () -> Bool) async throws {
+        for _ in 0..<200 {
+            if ok() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("never: \(what)")
+    }
+
+    @Test func stopPutsWhatWaitedInTheComposerAheadOfWhatsTyped() async throws {
+        let (model, tid, _, gate) = try await waitingThread()
+        let composer = model.composer(tid)
+        composer.put("typed since")
+        model.interrupt(tid)
+        try await until("stopped") { model.threads.first?.runState == .idle }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(composer.draft == "two\n\nthree\n\ntyped since", "in order, and no words of Trek's for the photo alone")
+        #expect(composer.photos.count == 2)
+        #expect(model.drafts.text(tid) == composer.draft)
+        #expect(model.threads.first?.queued == nil && gate.calls == 1, "none of it was sent")
+    }
+
+    @Test func whatWaitedWhenTrekEndedIsInTheComposerAtTheNextStart() async throws {
+        let (_, tid, root, _) = try await waitingThread()
+        // Ended there and then: nothing is told to stop.
+        let kept = root.deletingLastPathComponent().appendingPathComponent("drafts.json")
+        let gate = GateProvider()
+        let next = phone(at: root, drafts: DraftStore(url: kept), gate)
+        try await until("listed") { next.threads.first?.id == tid }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(gate.calls == 0 && next.threads.first?.queued == nil, "it never goes by itself")
+        // Ended again before the thread was opened: still there.
+        let third = phone(at: root, drafts: DraftStore(url: kept), gate)
+        try await until("listed again") { third.threads.first?.id == tid }
+        #expect(third.composer(tid).draft == "two\n\nthree")
+        #expect(third.composer(tid).photos.count == 2)
+        // The composer has it, on disk too: it isn't added a second time.
+        let fourth = phone(at: root, drafts: DraftStore(url: kept), gate)
+        try await until("listed once more") { fourth.threads.first?.id == tid }
+        #expect(fourth.composer(tid).draft == "two\n\nthree" && gate.calls == 0)
+    }
+
+    @Test func aWaitingMessageTakenBackBringsItsPhotos() async throws {
+        let (model, tid, _, _) = try await waitingThread()
+        let composer = model.composer(tid)
+        var words: [String] = []
+        let three = try #require(model.threads.first?.queued?[1])
+        model.queueAction(tid, index: 1, three) { words.append($0) }
+        try await until("back") { words == ["three"] && composer.photos.count == 1 }
+        let alone = try #require(model.threads.first?.queued?[1])
+        model.queueAction(tid, index: 1, alone) { words.append($0) }
+        try await until("the photo alone") { composer.photos.count == 2 && model.threads.first?.queued?.map(\.text) == ["two"] }
+        #expect(words == ["three"], "no words of Trek's for the photo alone")
+    }
+
+    @Test func deletingTheThreadDeletesWhatWaited() async throws {
+        let (model, tid, root, gate) = try await waitingThread()
+        model.threadAction(tid, .delete(confirmed: true))
+        try await until("gone") { model.threads.isEmpty }
+        gate.release()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        #expect(model.drafts.text(tid) == nil && gate.calls == 1)
+    }
+
+    @Test func aThreadSavedBeforeWaitingMessagesWereKeptStillReads() throws {
+        let row = ThreadSummary(id: "p-1", title: "Old", project: nil, agent: agent.ref, model: nil, modelLabel: nil, runState: .idle, needs: nil,
+                                section: .inbox, unseen: false, pinned: false, branch: nil, worktree: false, activity: nil,
+                                workingSince: nil, updatedAt: 1, additions: 0, deletions: 0, effort: nil)
+        var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(PhoneThread(summary: row))) as? [String: Any])
+        json["waiting"] = nil
+        json["unsent"] = nil
+        let read = try JSONDecoder().decode(PhoneThread.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(read.summary.title == "Old" && read.waiting.isEmpty && read.unsent.isEmpty)
+    }
+
     @Test func aNewThreadKeepsItsEffortAndOnlyTheAgentAskedFor() async throws {
         let h = Harness()
         h.host.send(.newThread(projectId: "", agent: agent.key, model: nil, text: "hi", worktree: false,
@@ -446,7 +598,7 @@ struct PhoneHostTests {
 
     @Test func whatThePhoneCantDoIsntOffered() {
         // Its welcome lists only what it serves, so git, basecamp, uploads and the rest aren't drawn.
-        #expect(PhoneHost.features == ["delete", "limit_actions", "continue_on_account"])
+        #expect(PhoneHost.features == ["delete", "limit_actions", "continue_on_account", "queue_action", "queue_send"])
     }
 }
 

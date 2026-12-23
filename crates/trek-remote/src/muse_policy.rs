@@ -224,6 +224,21 @@ pub fn ruling<'a>(req: &'a HostRequest, facts: Facts) -> Ruling<'a> {
             } = req;
             thread(Tap, thread_id)
         }
+        HostRequest::TurnDiff { req, reply: _ } => {
+            let TurnDiffRequest {
+                thread_id,
+                item_id: _,
+                path: _,
+            } = req;
+            thread(Tap, thread_id)
+        }
+        HostRequest::ToolOutput { req, reply: _ } => {
+            let ToolOutputRequest {
+                thread_id,
+                call_id: _,
+            } = req;
+            thread(Tap, thread_id)
+        }
         HostRequest::SetViewed { req, reply: _ } => {
             let SetViewedRequest {
                 target,

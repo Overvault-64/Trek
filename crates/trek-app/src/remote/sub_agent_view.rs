@@ -4,13 +4,13 @@
 //! what its agent reported (`SubLog`), and is stopped or sent a message as its row on the Mac is
 //! (`Workspace::stop_sub_agent`, `Workspace::message_sub_agent`).
 
-use super::{agent_ref, clip_text, clip_text_to, instant_ms};
+use super::{agent_ref, clip_text, clip_text_to, instant_ms, thread_truth};
 use crate::thread_view::SubAgentRow;
 use crate::workspace::{LiveThread, TaskState, Workspace};
 use gpui_kit::Context;
 use trek_agents::SubAgentControl;
 use trek_core::orchestrate as orch;
-use trek_core::store::{Item, ToolStatus};
+use trek_core::store::Item;
 use trek_remote as tr;
 
 /// The sub-agent `item` of `thread` stands for, as its row on the Mac shows it; `None` for any
@@ -202,23 +202,21 @@ fn body(item: &Item, cwd: Option<&std::path::Path>) -> Option<tr::ItemBody> {
             status,
         } => {
             let op = crate::activity::op(title, detail, cwd);
+            let (status, interrupted) = thread_truth::status(*status);
+            let (output, output_len) = thread_truth::output(output);
             tr::ItemBody::Tool {
                 call_id: id.clone(),
                 tool: tr::ToolKind::from_title(title),
                 title: clip_text_to(if op.verb.is_empty() { title } else { &op.verb }, 1 << 10),
                 detail: clip_text_to(if op.text.is_empty() { detail } else { &op.text }, 16 << 10),
-                status: match status {
-                    ToolStatus::Running => tr::ToolStatus::Running,
-                    ToolStatus::Done => tr::ToolStatus::Done,
-                    // The iPhone app knows no "interrupted": it shows as failed there.
-                    ToolStatus::Failed | ToolStatus::Interrupted => tr::ToolStatus::Failed,
-                    ToolStatus::Denied => tr::ToolStatus::Denied,
-                },
-                output: tr::truncate_output(output).to_string(),
+                status,
+                output,
                 added: None,
                 removed: None,
                 watch: None,
                 sub_agent: None,
+                interrupted,
+                output_len,
             }
         }
         _ => return None,

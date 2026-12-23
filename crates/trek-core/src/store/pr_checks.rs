@@ -1,7 +1,7 @@
 //! The pull requests threads opened that Trek keeps an eye on, as the app saved them: a thread's
 //! transcript isn't read until it's opened, and its row has to say a check failed before that.
 
-use super::Store;
+use super::{Store, whole};
 use anyhow::Result;
 use rusqlite::params;
 
@@ -14,10 +14,8 @@ impl Store {
     pub fn pr_checks(&self) -> Result<Vec<(String, String, String)>> {
         self.with(|c| {
             let mut st = c.prepare("SELECT thread_id, url, data FROM pr_checks")?;
-            let rows = st
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok(rows)
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            whole(rows, "a pull request's checks")
         })
     }
 

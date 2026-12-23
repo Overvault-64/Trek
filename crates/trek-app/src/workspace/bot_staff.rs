@@ -172,13 +172,15 @@ impl Workspace {
         for t in cut {
             self.forget_interrupted(&t);
         }
-        // A bot removed while this wasn't looking has no work. One that waits for the owner does.
+        // A bot removed while this wasn't looking has no work. One that waits for the owner does, and
+        // so may one that isn't here because it can't be read.
+        let known = !self.bots.not_all_read;
         let gone: Vec<String> = self
             .staff()
             .members
             .iter()
             .map(|m| m.bot.clone())
-            .filter(|id| self.bot(id).is_none() && !self.seal_holds_bot(id))
+            .filter(|id| known && self.bot(id).is_none() && !self.seal_holds_bot(id))
             .collect();
         for id in gone {
             self.bots.staff.staff.drop_bot(&id, now_ms());

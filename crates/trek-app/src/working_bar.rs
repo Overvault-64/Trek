@@ -122,6 +122,8 @@ struct LiveRow {
     lines: Option<(u32, u32)>,
     running: bool,
     failed: bool,
+    /// It was stopped: `failed` too, with a quiet cross.
+    stopped: bool,
     /// A sub-agent's progress ("Reading src/routes.rs · 2 steps").
     activity: Option<String>,
 }
@@ -166,6 +168,7 @@ pub fn steps_group(
             lines: None,
             running: running && n + 1 == steps.len(),
             failed: false,
+            stopped: false,
             activity: None,
         })
         .collect();
@@ -272,6 +275,7 @@ impl Group {
                     lines: None,
                     running: s.running,
                     failed: s.failed,
+                    stopped: false,
                     activity: None,
                 })
                 .collect(),
@@ -332,6 +336,7 @@ fn group(ws: &Workspace, id: &str, tools: &[usize], headline: Option<&str>) -> O
                 .filter(|_| !status.fell_short()),
             running: *status == ToolStatus::Running,
             failed: status.fell_short(),
+            stopped: *status == ToolStatus::Interrupted,
             activity: task.map(|t| {
                 let steps = if t.tool_uses == 1 {
                     "1 step".to_string()
@@ -1096,11 +1101,11 @@ fn row(
         })
         .when_some(r.lines, |el, (a, d)| el.child(lines_chip(a, d, cx)))
         .when(r.failed, |el| {
-            el.child(
-                Icon::new(IconName::CircleX)
-                    .xsmall()
-                    .text_color(crate::palette::red(cx)),
-            )
+            let color = match r.stopped {
+                true => muted,
+                false => crate::palette::red(cx),
+            };
+            el.child(Icon::new(IconName::CircleX).xsmall().text_color(color))
         })
         .when_some(open, |el, o| {
             el.cursor_pointer()
@@ -1795,6 +1800,7 @@ mod tests {
             lines: None,
             running: false,
             failed: false,
+            stopped: false,
             activity: None,
         };
         let mut g = Group {

@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 // What's typed and not sent, and telling the Mac a thread being read has been seen.
 
@@ -13,9 +13,22 @@ extension AppModel {
         if let c = composers[tid] { return c }
         let c = ComposerState()
         if let kept = drafts.text(tid) { c.put(kept) }
+        if let link = link(for: tid), let phone = link.backend as? PhoneHost {
+            takeUnsent(tid, link.bare(tid), from: phone, into: c)
+        }
         c.onDraft = { [weak self] text in self?.draftChanged(tid, text) }
         composers[tid] = c
         return c
+    }
+
+    /// Messages that waited in one of this phone's own threads and won't go by themselves: in its
+    /// composer, ahead of what's there. On disk as its draft before the thread lets go of them.
+    func takeUnsent(_ tid: String, _ bare: String, from phone: PhoneHost, into c: ComposerState) {
+        phone.takeUnsent(bare) { text, pictures in
+            c.restore(text: text, photos: pictures.compactMap(UIImage.init(data:)).map(PickedPhoto.init(image:)), between: "\n\n")
+            drafts.set(tid, c.draft)
+            drafts.flush()
+        }
     }
 
     private func draftChanged(_ tid: String, _ text: String) {

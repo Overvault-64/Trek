@@ -7,8 +7,10 @@
 //! folders in path chips take the project's colour.
 
 use crate::fluent;
+use crate::picture_size::Known;
 use crate::scale::{radius, text};
 pub use crate::there::Place;
+use crate::there::Placeholder;
 use crate::ui::Tip as _;
 use gpui_kit::base::Easing;
 use gpui_kit::base::text::{TextView, TextViewMotion, TextViewStyle};
@@ -19,6 +21,7 @@ use gpui_kit::component::text::{
 };
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -481,12 +484,14 @@ struct PathChip {
     resolved: Option<PathBuf>,
     dir: bool,
     tip: String,
+    /// The disk hasn't said yet.
+    waiting: bool,
 }
 
 impl PathRef {
     /// Look up the path when drawing: the file can change without the answer changing.
     fn inspect(&self, is_dir: impl FnOnce(&Path) -> Result<bool, std::io::ErrorKind>) -> PathChip {
-        use std::io::ErrorKind::{NotADirectory, NotFound};
+        use std::io::ErrorKind::{NotADirectory, NotFound, WouldBlock};
 
         // Normalizing the separators in locate drops a trailing separator.
         let folder_only = path_part(&self.raw).ends_with(['/', '\\']);
@@ -495,27 +500,32 @@ impl PathRef {
                 resolved: None,
                 dir: folder_only,
                 tip: self.raw.clone(),
+                waiting: false,
             };
         };
         let mut shown = trek_core::paths::tildify(at);
         if folder_only && !shown.ends_with(std::path::MAIN_SEPARATOR) {
             shown.push(std::path::MAIN_SEPARATOR);
         }
-        let tip = match is_dir(at) {
+        let said = is_dir(at);
+        let tip = match said {
             Ok(dir) if dir || !folder_only => {
                 return PathChip {
                     resolved: Some(at.clone()),
                     dir,
                     tip: shown,
+                    waiting: false,
                 };
             }
             Ok(_) | Err(NotFound | NotADirectory) => format!("Not found: {shown}"),
+            Err(WouldBlock) => shown,
             Err(_) => format!("Unavailable: {shown}"),
         };
         PathChip {
             resolved: None,
             dir: folder_only,
             tip,
+            waiting: said == Err(WouldBlock),
         }
     }
 }
@@ -991,7 +1001,15 @@ impl MarkdownPlugin for PathChips {
         let theme = cx.theme();
         // `\` separates here too: a chip is only made of a `\` path where it does.
         let seps: &[char] = &['/', '\\'];
-        let PathChip { resolved, dir, tip } = data.inspect(crate::system::lately::is_dir);
+        let PathChip {
+            resolved,
+            dir,
+            tip,
+            waiting,
+        } = data.inspect(|path| {
+            let said = crate::system::lately::is_dir(path, cx);
+            said.unwrap_or(Err(std::io::ErrorKind::WouldBlock))
+        });
         // On another machine it isn't looked for: it's drawn as there, which it was when the
         // agent wrote it.
         let there = match &self.place {
@@ -1041,8 +1059,9 @@ impl MarkdownPlugin for PathChips {
             .id(id)
             .test_support()
             .h(height)
-            // Without a rim to pad from, a dead chip's name sits against the text after it.
-            .px(px(if real { 5. } else { 0. }))
+            // Without a rim to pad from, a dead chip's name sits against the text after it. One
+            // that may be real keeps the room for it.
+            .px(px(if real || waiting { 5. } else { 0. }))
             .gap(px(4.))
             .rounded(px(fluent::control(radius::CONTROL)))
             .border_1()
@@ -1098,12 +1117,14 @@ impl MarkdownPlugin for PathChips {
     }
 }
 
-/// An image an answer shows from disk (`![shot](out/shot.png)`), with its size in pixels.
+/// An image an answer shows from disk (`![shot](out/shot.png)`). Whether it's there and how big it
+/// is, is asked as it's drawn: neither may be known yet, and the answer is read only once.
 struct LocalImage {
     path: PathBuf,
+    /// The link as written.
+    link: String,
     /// The alt text, as written (empty when there's none).
     alt: String,
-    pixels: (u32, u32),
 }
 
 /// An image an answer shows from the disk of the machine its thread runs on.
@@ -1143,6 +1164,19 @@ enum AnswerImage {
     Unshown(Unshown),
     /// The markdown view's own: a `data:` picture, decoded from the text itself.
     Inline,
+}
+
+/// The picture on this disk that `url` names, by its name alone: the disk is asked only which of
+/// the two ways to read a `%` is there.
+fn picture_path(url: &str, cwd: Option<&Path>) -> Option<PathBuf> {
+    let named = |url: &str, exists: fn(&Path) -> bool| {
+        link_path_by(url, cwd, exists).filter(|p| crate::mentions::is_image(p))
+    };
+    let url = url.trim();
+    if !url.contains('%') {
+        return named(url, |_| true);
+    }
+    named(url, Path::exists).or_else(|| named(&crate::note_images::percent_decode(url), |_| true))
 }
 
 /// What an answer does with an image linked as `url` (`exists` and `showable` ask the disk).
@@ -1242,12 +1276,15 @@ impl MarkdownPlugin for LocalImages {
             Some(MarkdownNode::new("trek-image", data).text(image.alt.clone()))
         };
         let what = match &self.place {
-            Place::Here(cwd) => answer_image(
-                &image.url,
-                cwd.as_deref(),
-                Path::exists,
-                crate::image_preview::showable,
-            ),
+            Place::Here(cwd) => match picture_path(&image.url, cwd.as_deref()) {
+                Some(path) => AnswerImage::Local(path),
+                None => answer_image(
+                    &image.url,
+                    cwd.as_deref(),
+                    Path::exists,
+                    crate::image_preview::showable,
+                ),
+            },
             // A file of that machine's: fetched as it's drawn, never looked for here.
             Place::There(_) if crate::there::is_path(image.url.trim()) => {
                 let data = ThereImage {
@@ -1261,20 +1298,15 @@ impl MarkdownPlugin for LocalImages {
         match what {
             AnswerImage::Inline => None,
             AnswerImage::Unshown(why) => unshown(why),
-            AnswerImage::Local(path) => match crate::image_preview::pixels(&path) {
-                Some(pixels) => Some(
-                    MarkdownNode::new(
-                        "trek-image",
-                        LocalImage {
-                            path,
-                            alt: image.alt.to_string(),
-                            pixels,
-                        },
-                    )
-                    .text(image.alt.clone()),
-                ),
-                None => unshown(Unshown::Unreadable),
-            },
+            AnswerImage::Local(path) => {
+                crate::picture_size::expect(&path);
+                let data = LocalImage {
+                    path,
+                    link: image.url.to_string(),
+                    alt: image.alt.to_string(),
+                };
+                Some(MarkdownNode::new("trek-image", data).text(image.alt.clone()))
+            }
         }
     }
 
@@ -1282,23 +1314,202 @@ impl MarkdownPlugin for LocalImages {
         &self,
         node: &MarkdownNode,
         context: &InlineRenderContext,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<InlineElement> {
+        // scale: ok, in proportion to the answer's text
+        let size = context.font_size() * 0.88;
         if let Some(data) = node.data::<UnshownImage>() {
-            return Some(unshown_image(data, context, cx));
+            let el = unshown_image(&data.link, &data.alt, data.why, size, cx);
+            return Some(InlineElement::new(el));
         }
         if let (Some(data), Place::There(there)) = (node.data::<ThereImage>(), &self.place) {
-            // scale: ok, in proportion to the answer's text
-            let size = context.font_size() * 0.88;
-            let el =
-                crate::there::answer_picture(there, &data.link, &data.alt, self.within, size, cx);
+            let (link, alt) = (&data.link, &data.alt);
+            let el = crate::there::answer_picture(there, link, alt, self.within, size, window, cx);
             return Some(InlineElement::new(el));
         }
         let data = node.data::<LocalImage>()?;
-        let el = drawn_image(&data.path, &data.alt, data.pixels, self.within, cx);
+        let (path, link, alt) = (&data.path, &data.link, &data.alt);
+        let el = local_image(path, link, alt, self.within, size, window, cx);
         Some(InlineElement::new(el))
     }
+}
+
+/// The picture at `path`, linked as `link`: drawn once its size is known, its place left empty
+/// until then, or a placeholder saying why it isn't. `size`: a placeholder's text.
+pub(crate) fn local_image(
+    path: &Path,
+    link: &str,
+    alt: &str,
+    within: Option<Pixels>,
+    size: Pixels,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let known = crate::picture_size::known(path, cx);
+    let known = as_counted(path, window, cx).unwrap_or(known);
+    let note = |height| {
+        noted(Room {
+            path: path.to_path_buf(),
+            known,
+            height,
+            within,
+            size,
+        })
+    };
+    let why = match known {
+        Known::Picture(header) => {
+            return drawn_image(path, alt, header.pixels, within, cx).into_any_element();
+        }
+        Known::NotYet => {
+            let room = image_size((960, 640), within.map(f32::from));
+            let tile = waiting_image(path, alt, room, cx);
+            return tile.child(note(room.height)).into_any_element();
+        }
+        Known::NotAPicture => Unshown::Unreadable,
+        Known::Missing => Unshown::Missing,
+    };
+    // Not there yet, or cut short: it may be a picture later.
+    (div().relative())
+        .child(unshown_image(link, alt, why, size, cx))
+        .child(note(Placeholder::height(size)))
+        .into_any_element()
+}
+
+/// What stands for an answer's picture until it's known to be one, as it was last drawn.
+struct Room {
+    path: PathBuf,
+    known: Known,
+    /// How tall it is, without its margins.
+    height: Pixels,
+    within: Option<Pixels>,
+    /// A placeholder's text.
+    size: Pixels,
+}
+
+#[derive(Default)]
+struct Rooms {
+    /// Those of the frame on screen, by where they are.
+    drawn: HashMap<(i32, i32), (Bounds<Pixels>, Room)>,
+    /// What they are in the frame being drawn: what `grown` went by, as the disk may answer
+    /// before they're drawn.
+    now: HashMap<PathBuf, Known>,
+}
+
+/// Each window's.
+#[derive(Default)]
+struct AllRooms(HashMap<WindowId, Rooms>);
+
+impl Global for AllRooms {}
+
+/// Goes over what stands for a picture (which must be `relative`): notes where that is, for
+/// `grown`.
+fn noted(room: Room) -> impl IntoElement {
+    canvas(
+        move |at, window, cx| {
+            let id = window.window_handle().window_id();
+            let rooms = cx.default_global::<AllRooms>().0.entry(id).or_default();
+            // What isn't a thread's never asks for them.
+            if rooms.drawn.len() > 256 {
+                rooms.drawn.clear();
+            }
+            let corner = (at.left().as_f32() as i32, at.top().as_f32() as i32);
+            rooms.drawn.insert(corner, (at, room));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// What `grown` took the picture at `path` to be, for the frame being drawn.
+fn as_counted(path: &Path, window: &Window, cx: &App) -> Option<Known> {
+    let rooms = cx.try_global::<AllRooms>()?;
+    let rooms = rooms.0.get(&window.window_handle().window_id())?;
+    rooms.now.get(path).copied()
+}
+
+/// The frame that `grown` counted for is laid out.
+pub(crate) fn laid_out(window: &Window, cx: &mut App) {
+    if cx.try_global::<AllRooms>().is_some() {
+        let id = window.window_handle().window_id();
+        if let Some(rooms) = cx.global_mut::<AllRooms>().0.get_mut(&id) {
+            rooms.now.clear();
+        }
+    }
+}
+
+/// How much taller what's above the top of `view` is about to be, for the pictures there (or half
+/// there) whose size came since the last frame. Called once before each frame of what's in `view`:
+/// what isn't drawn in it is forgotten. While its scroll bar is `dragged`, the pictures on screen
+/// stay as they are: the bar's place stands for one in a thread as tall as it was.
+pub(crate) fn grown(view: Bounds<Pixels>, dragged: bool, window: &Window, cx: &mut App) -> Pixels {
+    let id = window.window_handle().window_id();
+    let Some(rooms) = (cx.try_global::<AllRooms>().is_some())
+        .then(|| cx.global_mut::<AllRooms>().0.get_mut(&id))
+        .flatten()
+    else {
+        return px(0.);
+    };
+    let (mut by, now) = (px(0.), &mut rooms.now);
+    rooms.drawn.retain(|_, (at, room)| {
+        if at.center().x < view.left() || at.center().x > view.right() {
+            return true;
+        }
+        let known = match dragged {
+            true => room.known,
+            false => crate::picture_size::so_far(&room.path),
+        };
+        now.insert(room.path.clone(), known);
+        if at.top() < view.top() && known != room.known {
+            by += match known {
+                Known::Picture(header) => {
+                    image_size(header.pixels, room.within.map(f32::from)).height
+                }
+                Known::NotYet => room.height,
+                Known::NotAPicture | Known::Missing => Placeholder::height(room.size),
+            } - room.height;
+        }
+        false
+    });
+    by
+}
+
+/// Where a picture will be, `room` big, while the disk hasn't said what it is: nothing to read,
+/// as it's mostly gone within a second.
+pub(crate) fn waiting_image(
+    path: &Path,
+    alt: &str,
+    room: Size<Pixels>,
+    cx: &App,
+) -> impl ParentElement + IntoElement + use<> {
+    let theme = cx.theme();
+    h_flex()
+        .id(SharedString::from(format!(
+            "md-image-waiting-{}",
+            path.display()
+        )))
+        .test_support()
+        .aria_label(match alt.trim() {
+            "" => "Image, loading".to_string(),
+            alt => format!("{alt}, loading"),
+        })
+        .relative()
+        .w(room.width)
+        .h(room.height)
+        .my(px(4.))
+        .justify_center()
+        .rounded(px(radius::BUTTON))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.foreground.opacity(0.03))
+        .child(
+            Icon::new(crate::assets::Lucide::Image)
+                .size(px(20.))
+                .text_color(theme.muted_foreground.opacity(0.6)),
+        )
 }
 
 /// An answer's image, `pixels` big, from the file at `path`: clicked, it opens in the preview.
@@ -1342,32 +1553,36 @@ pub(crate) fn drawn_image(
 
 /// A placeholder where an answer's image would be, saying why it isn't: its alt text and the
 /// site or file it names, the link in full as its tip.
-fn unshown_image(data: &UnshownImage, context: &InlineRenderContext, cx: &App) -> InlineElement {
-    let headline = match data.why {
+fn unshown_image(
+    link: &str,
+    alt: &str,
+    why: Unshown,
+    size: Pixels,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let headline = match why {
         Unshown::Web => "Web image not loaded",
         Unshown::Missing => "Image not found",
         Unshown::Unreadable => "Can't show this image here",
     };
-    let label = unshown_label(&data.link, data.why);
-    let name = match data.alt.trim() {
+    let label = unshown_label(link, why);
+    let name = match alt.trim() {
         "" => label,
         alt => format!("{alt} · {label}"),
     };
-    let link = data.link.clone();
-    let el = crate::there::Placeholder {
+    let link = link.to_string();
+    Placeholder {
         id: format!("md-image-unshown-{link}").into(),
         icon: crate::assets::Lucide::ImageOff,
         text: format!("{headline} · {name}"),
         tip: link.clone(),
-        // scale: ok, in proportion to the answer's text
-        size: context.font_size() * 0.88,
-        click: (data.why == Unshown::Web).then(|| {
+        size,
+        click: (why == Unshown::Web).then(|| {
             std::rc::Rc::new(move |_: &mut Window, cx: &mut App| cx.open_url(&link))
                 as std::rc::Rc<dyn Fn(&mut Window, &mut App)>
         }),
     }
-    .element(cx);
-    InlineElement::new(el)
+    .element(cx)
 }
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -2172,7 +2387,7 @@ mod tests {
 
     #[test]
     fn a_path_chip_follows_changes_on_disk_without_reparsing() {
-        use crate::system::lately::is_dir;
+        let is_dir = |p: &Path| p.metadata().map(|m| m.is_dir()).map_err(|e| e.kind());
         let path = std::env::temp_dir().join(format!("trek-md-chip-{}.txt", std::process::id()));
         let chip = PathRef {
             raw: path.display().to_string(),

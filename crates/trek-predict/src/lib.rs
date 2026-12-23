@@ -1,10 +1,9 @@
-//! The composer's prediction: grey text after the caret with the next few letters or words the
-//! user is about to write, shown only where it's likely right. The conversation's own words come
-//! first ([`from_conversation`]): the end of a word only one of its words starts with, or a
-//! name, a path or a command that followed the last few words typed. Else, in a word, a small
-//! model finishes that word. Nothing is offered for an empty prompt or after a space: replayed over real
-//! messages, a small model's guess at a next message or at the words after one was hardly ever
-//! right in full.
+//! The composer's prediction: grey text after the caret with the end of the word being typed,
+//! shown only where it's likely right. The conversation's own words come first
+//! ([`from_conversation`]): the end of the one word of it that starts as typed. Else a small
+//! model finishes the word. Nothing is offered for an empty prompt or after a space: replayed
+//! over real messages, a small model's guess at a next message or at the words after one was
+//! hardly ever right in full.
 //!
 //! What a model is asked is in [`ask`], and what's kept of its answer in [`suggestion`]; both are
 //! the same whichever model answers. The models: Apple's on-device one through a Swift helper
@@ -147,10 +146,10 @@ mod tests {
         assert_eq!(model.asked().len(), 1);
     }
 
-    /// What the conversation settles is offered without asking a model; what it doesn't, after
-    /// a space, isn't guessed at.
+    /// A word the conversation settles is finished without asking a model. After a space nothing
+    /// is offered, even where the conversation has those words and goes on after them.
     #[tokio::test]
-    async fn the_conversation_comes_first_and_nothing_is_guessed_after_a_space() {
+    async fn the_conversation_comes_first_and_nothing_is_offered_after_a_space() {
         let model = Scripted::new(|_| Some("unused".into()));
         let request = |typed: &str| Request {
             turns: vec![
@@ -171,7 +170,7 @@ mod tests {
         );
         assert_eq!(
             suggest(&model, &request("so the draft indicator is ")).await,
-            Ok(Some("draw_dot in the".into()))
+            Ok(None)
         );
         assert_eq!(suggest(&model, &request("and what about ")).await, Ok(None));
         assert_eq!(suggest(&model, &request("")).await, Ok(None));

@@ -2716,7 +2716,9 @@ impl Composer {
             let s = self.input.read(cx);
             (s.value().to_string(), s.cursor())
         };
-        self.voice.sends = self.editing.is_none() && self.queue_edit.is_none();
+        self.voice.sends = self.editing.is_none()
+            && self.queue_edit.is_none()
+            && self.workspace.read(cx).settings.general.voice_send;
         self.voice_step(
             voice::Event::Started {
                 live,
@@ -5425,7 +5427,7 @@ impl Render for Composer {
             Some((
                 t.worktree
                     .clone()
-                    .filter(|w| !preparing && crate::system::lately::worktree_missing(w))?,
+                    .filter(|w| !preparing && crate::system::lately::worktree_missing(w, cx))?,
                 t.id.clone(),
             ))
         });
@@ -5438,7 +5440,7 @@ impl Render for Composer {
         let crowded_repo = crowded
             .clone()
             .flatten()
-            .filter(|p| crate::system::lately::exists(&p.join(".git")));
+            .filter(|p| crate::system::lately::exists(&p.join(".git"), cx));
 
         // Model pill + menu, access pill + menu (`pickers`). Short labels (Consult, Plan) stay
         // until the card is side-bar narrow; the access level's long one goes first.
@@ -6681,6 +6683,7 @@ mod tests {
         );
         // A list still loading.
         assert_eq!(model_name(&[], "claude-opus-5-5-20261001"), "Opus 5.5");
+        assert_eq!(model_name(&[], "claude-haiku-5-5"), "Haiku 5.5");
         // Not Claude's: as it is.
         assert_eq!(model_name(&[], "big-pickle"), "big-pickle");
     }

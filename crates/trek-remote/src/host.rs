@@ -35,6 +35,7 @@ use crate::protocol::{
 use crate::protocol::{ContextCard, Media, MediaRequest, TurnPreview, TurnPreviewRequest};
 use crate::protocol::{SideChat, SideChatRequest, UploadPart, UploadProgress};
 use crate::protocol::{SubAgentActionRequest, SubAgentRequest, SubAgentView};
+use crate::protocol::{ToolOutput, ToolOutputRequest, TurnDiffRequest};
 use crate::staff::{StaffActionRequest, StaffInfo};
 
 pub type HostResult<T> = Result<T, HostError>;
@@ -203,6 +204,17 @@ pub trait RemoteHost: Send + Sync + 'static {
     fn git_diff(&self, req: GitDiffRequest) -> impl Future<Output = HostResult<GitDiff>> + Send {
         let _ = req;
         unsupported("show git")
+    }
+    fn turn_diff(&self, req: TurnDiffRequest) -> impl Future<Output = HostResult<GitDiff>> + Send {
+        let _ = req;
+        unsupported("show a turn's diff")
+    }
+    fn tool_output(
+        &self,
+        req: ToolOutputRequest,
+    ) -> impl Future<Output = HostResult<ToolOutput>> + Send {
+        let _ = req;
+        unsupported("send a tool's whole output")
     }
     fn git_commit(&self, req: GitCommitRequest) -> impl Future<Output = HostResult<()>> + Send {
         let _ = req;
@@ -769,6 +781,14 @@ pub enum HostRequest {
         req: GitDiffRequest,
         reply: Reply<GitDiff>,
     },
+    TurnDiff {
+        req: TurnDiffRequest,
+        reply: Reply<GitDiff>,
+    },
+    ToolOutput {
+        req: ToolOutputRequest,
+        reply: Reply<ToolOutput>,
+    },
     GitCommit {
         req: GitCommitRequest,
         reply: Reply<()>,
@@ -1167,6 +1187,16 @@ impl RemoteHost for ChannelHost {
 
     async fn git_diff(&self, req: GitDiffRequest) -> HostResult<GitDiff> {
         self.call(|reply| HostRequest::GitDiff { req, reply }).await
+    }
+
+    async fn turn_diff(&self, req: TurnDiffRequest) -> HostResult<GitDiff> {
+        self.call(|reply| HostRequest::TurnDiff { req, reply })
+            .await
+    }
+
+    async fn tool_output(&self, req: ToolOutputRequest) -> HostResult<ToolOutput> {
+        self.call(|reply| HostRequest::ToolOutput { req, reply })
+            .await
     }
 
     async fn git_commit(&self, req: GitCommitRequest) -> HostResult<()> {

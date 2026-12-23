@@ -9,7 +9,7 @@ mod common;
 use common::{Trek, mock, open, run, toasts};
 use gpui_kit::{AppContext as _, TestAppContext};
 use std::sync::{Mutex, MutexGuard};
-use trek_agents::{Command, Decision};
+use trek_agents::{AgentEvent, Command, Decision};
 use trek_app::ipc::Reply;
 use trek_app::workspace::split::Pane;
 use trek_app::workspace::{PendingPermission, Prefs, Route, Scope, WorkspaceEvent};
@@ -786,6 +786,118 @@ fn allow_for_session_is_once_where_a_rule_asks_every_time() {
             })
             .collect();
         assert_eq!(sent, [Decision::AllowForSession]);
+    });
+}
+
+/// A command its agent only described: the card says whose words they are, and a yes is for this
+/// once, here and from a phone.
+#[test]
+fn a_command_only_described_is_allowed_once_and_makes_no_rule() {
+    let _one = one_at_a_time();
+    run(async |cx| {
+        let trek = open(cx);
+        let id = quiet(&trek, cx).await;
+        no_rules(&trek, cx);
+        let session = fake_session(&trek, cx, &id);
+        let asks = |request: &str, described: bool| AgentEvent::PermissionRequest {
+            request_id: request.into(),
+            title: "Run command".into(),
+            detail: "Tidy the folder".into(),
+            prompt: None,
+            call: Some(Call {
+                described,
+                ..Call::command("bash", "Tidy the folder")
+            }),
+        };
+        trek.update(cx, |ws, cx| {
+            ws.settings.mobile.session_approvals = true;
+            ws.settings.mobile.phone_rules = true;
+            ws.save_settings(cx);
+            ws.start_test_remote();
+            ws.apply_events(&id, vec![asks("r1", true)], cx)
+        });
+        trek.render(cx);
+        assert!(trek.visible(cx, "deny"));
+        assert!(!trek.visible(cx, "allow-session"));
+        assert!(!trek.visible(cx, "always-allow"));
+        let says = trek.read(cx, |ws, _| ws.live[&id].permissions[0].detail.clone());
+        assert!(says.ends_with(" says: Tidy the folder"), "{says}");
+
+        // The phone's card, and what it's refused.
+        let t = ask(&trek, cx, transcript(&id, None)).unwrap();
+        assert!(
+            t.items.iter().any(|i| matches!(&i.body,
+                tr::ItemBody::Approval { request_id, detail, asked_by: Some(_), asked_by_trek: true, always_allow: None, .. }
+                    if request_id == "r1" && *detail == says)),
+            "{t:?}"
+        );
+        let answer = ask(&trek, cx, |reply| tr::HostRequest::Answer {
+            req: tr::AnswerRequest {
+                thread_id: id.clone(),
+                request_id: "r1".into(),
+                response: tr::AnswerResponse::Approval {
+                    decision: tr::Decision::AllowForSession,
+                    read: false,
+                },
+            },
+            reply,
+        });
+        assert_eq!(answer.unwrap_err().code, tr::ErrorCode::BadRequest);
+        let rule = ask(&trek, cx, |reply| tr::HostRequest::AlwaysAllow {
+            req: tr::AlwaysAllowRequest {
+                thread_id: id.clone(),
+                request_id: "r1".into(),
+                pattern: "Tidy the folder".into(),
+            },
+            reply,
+        });
+        assert_eq!(rule.unwrap_err().code, tr::ErrorCode::BadRequest);
+        assert!(trek.read(cx, |ws, _| ws.settings.permissions.rules.is_empty()));
+
+        trek.update(cx, |ws, cx| {
+            ws.respond(&id, "r1", Decision::AllowForSession, cx)
+        });
+        let sent: Vec<Decision> = std::iter::from_fn(|| session.try_recv().ok())
+            .filter_map(|c| match c {
+                Command::Respond { decision, .. } => Some(decision),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, [Decision::Allow]);
+
+        // The same words as a command it did send: its card offers both.
+        trek.update(cx, |ws, cx| {
+            ws.apply_events(&id, vec![asks("r2", false)], cx)
+        });
+        trek.render(cx);
+        assert!(trek.visible(cx, "allow-session") && trek.visible(cx, "always-allow"));
+        assert!(!trek.visible(cx, "permission-about"));
+    });
+}
+
+/// What an agent says a command is for is a line of its own, under the command.
+#[test]
+fn a_card_has_the_command_and_under_it_what_its_agent_says() {
+    let _one = one_at_a_time();
+    run(async |cx| {
+        let trek = open(cx);
+        let id = quiet(&trek, cx).await;
+        no_rules(&trek, cx);
+        let asks = AgentEvent::PermissionRequest {
+            request_id: "r1".into(),
+            title: "Run command".into(),
+            detail: "make test".into(),
+            prompt: None,
+            call: Some(Call {
+                about: Some("Run the tests".into()),
+                ..Call::command("bash", "make test")
+            }),
+        };
+        trek.update(cx, |ws, cx| ws.apply_events(&id, vec![asks], cx));
+        trek.render(cx);
+        assert!(trek.visible(cx, "permission-about"));
+        let detail = trek.read(cx, |ws, _| ws.live[&id].permissions[0].detail.clone());
+        assert_eq!(detail, "make test");
     });
 }
 
