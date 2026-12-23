@@ -58,7 +58,7 @@ struct BotChatScreen: View {
         if let bot {
             if !bot.isTrekOwn {
                 BotTalk(seat: seat, bot: bot, platform: feed.list?.platform(bot.platform),
-                        feed: model.botChatFeed(botId, on: link), composer: model.botComposer(botId, on: link))
+                        feed: model.botChatFeed(botId, on: link))
                     .id(botId)
             } else if let thread = started ?? bot.threadId.map({ link.qualified($0) }) {
                 ThreadView(threadID: thread, bot: seat)

@@ -15,6 +15,7 @@ struct BotPageSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var page: BotPage?
     /// Why the page couldn't be read.
     @State private var why: String?
@@ -82,6 +83,7 @@ struct BotPageSheet: View {
                 }
             }
         }
+        .presentationSizing(.page)
         .presentationDragIndicator(.visible)
         .presentationBackground(Trek.background)
         .task(id: botId) { ask() }
@@ -242,7 +244,7 @@ struct BotPageSheet: View {
             }
         }
         .padding(.horizontal, 4)
-        .padding(.top, 26)
+        .padding(.top, sizeClass == .regular ? 14 : 26)
     }
 
     static let shown = 3
@@ -284,7 +286,7 @@ struct BotPageSheet: View {
             }
             .padding(.horizontal, 16)
         }
-        .padding(.top, 22)
+        .padding(.top, sizeClass == .regular ? 12 : 22)
     }
 
     /// Opens its routine and its instructions, in full.
@@ -311,7 +313,9 @@ struct BotPageSheet: View {
     // MARK: What can be done here
 
     private func actions(_ bot: BotRow) -> some View {
-        VStack(spacing: 6) {
+        let across = sizeClass == .regular && !large
+        let layout = across ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 6))
+        return layout {
             let both = add != nil && bot.canPause == true
             let row = both && !large ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 10))
             row {

@@ -8,11 +8,12 @@ struct MessageNotes: View {
     var parts: MessageParts
     var threadID: String
     @Environment(AppModel.self) private var model
+    @Environment(\.isBotChat) private var botChat
 
     var body: some View {
-        if parts.consult != nil || parts.restate || parts.ask || !parts.context.isEmpty || parts.bot != nil {
+        if parts.consult != nil || parts.restate || parts.ask || !parts.context.isEmpty || (!botChat && parts.bot != nil) {
             VStack(alignment: .trailing, spacing: 5) {
-                if let bot = parts.bot {
+                if !botChat, let bot = parts.bot {
                     // The whole message is in the thread on the computer.
                     Text(bot.isEmpty ? "Sent with the bot’s instructions" : "Sent with \(bot)’s instructions")
                         .lineLimit(2)

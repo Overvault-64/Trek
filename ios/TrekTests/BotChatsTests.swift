@@ -229,6 +229,8 @@ struct BotChatsTests {
         #expect(parts.said == "What changed?\n\nNow: and since when?")
         // Any other message is as it was written.
         #expect(MessageParts.of("You are right.\n\nGo on.").bot == nil)
+        let prompt = "You are reviewing a draft.\n\nNow: tell me what changed."
+        #expect(MessageParts.of(prompt).said == prompt && MessageParts.of(prompt).bot == nil)
         #expect(MessageParts.of("Now: tell me").said == "Now: tell me")
         // A handover's words start the same way and have no ask to cut to.
         let handover = "You are taking this conversation over from another agent."
@@ -591,6 +593,26 @@ struct BotChatsTests {
         try answer(link, backend, #"{"type":"error","re":"x","code":"conflict","message":"Still paused."}"#)
         feed.take(try #require(feed.stuck.first), model)
         #expect(feed.undelivered.isEmpty && backend.kinds == ["bot_send", "bot_send"])
+    }
+
+    @Test func aLateRefusalAndADraftStayWithTheirRecipient() throws {
+        let (model, link, backend) = paired()
+        let feed = BotChatFeed(link: link, botId: "b7")
+        feed.ask(model)
+        let first = #"{"type":"bot_chat","bot_id":"b7","conversation":"first","messages":[]}"#
+        try answer(link, backend, first)
+        feed.send("For the first chat", name: "Research", model)
+        let request = try #require(backend.sent.last?.id)
+        model.botComposer("b7", on: link, conversation: "first").draft = "One more thing"
+        feed.open("second", model)
+        try answer(link, backend, #"{"type":"bot_chat","bot_id":"b7","conversation":"second","messages":[]}"#)
+        link.reply(request, try decode(#"{"type":"error","re":"x","code":"conflict","message":"Paused"}"#))
+        #expect(feed.undelivered.isEmpty && feed.chat.pending.isEmpty)
+        #expect(model.botComposer("b7", on: link, conversation: "second").draft.isEmpty)
+        feed.open("first", model)
+        try answer(link, backend, first)
+        #expect(feed.undelivered.map(\.text) == ["For the first chat"] && feed.chat.pending.isEmpty)
+        #expect(model.botComposer("b7", on: link, conversation: "first").draft == "One more thing")
     }
 
     /// The Mac's key for a chat is good until Trek quits there.

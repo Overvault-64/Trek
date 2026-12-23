@@ -95,15 +95,16 @@ extension AppModel {
     /// loses nothing that's on its way or didn't go.
     func botChatFeed(_ botId: String, on link: HostLink) -> BotChatFeed {
         let key = Self.botKey(botId, on: link)
-        if let feed = botChatFeeds[key] { return feed }
+        if let feed = botChatFeeds[key], feed.link === link { return feed }
         let feed = BotChatFeed(link: link, botId: botId)
         botChatFeeds[key] = feed
         return feed
     }
 
     /// What's being written to a bot that has no thread: kept like a thread's draft.
-    func botComposer(_ botId: String, on link: HostLink) -> ComposerState {
-        composer(Self.botKey(botId, on: link))
+    func botComposer(_ botId: String, on link: HostLink, conversation: String? = nil) -> ComposerState {
+        let key = Self.botKey(botId, on: link)
+        return composer(conversation.map { "\(key) chat \($0)" } ?? key)
     }
 
     private static func botKey(_ botId: String, on link: HostLink) -> String { "bot \(link.id) \(botId)" }

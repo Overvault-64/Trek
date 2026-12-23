@@ -96,9 +96,9 @@ nonisolated struct MessageParts: Equatable {
         var parts = MessageParts(said: text)
         var rest = Substring(text)
         // As the computer's Bots page reads it: after "You are …", what follows the first "Now: ".
-        if text.hasPrefix(botOpen), let now = text.range(of: botNow) {
-            let who = text.dropFirst(botOpen.count)
-            parts.bot = who.range(of: ", a bot the user set up in Trek").map { String(who[..<$0.lowerBound]) } ?? ""
+        if text.hasPrefix(botOpen), let now = text.range(of: botNow),
+           let marker = text[..<now.lowerBound].range(of: ", a bot the user set up in Trek.") {
+            parts.bot = String(text[..<marker.lowerBound].dropFirst(botOpen.count))
             rest = text[now.upperBound...]
         }
         // In the order the Mac takes them off: the consult, then the restate, then the side bar's.

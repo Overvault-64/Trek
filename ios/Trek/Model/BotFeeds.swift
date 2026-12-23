@@ -186,6 +186,15 @@ final class BotChatFeed {
     /// the chat, until they're sent again or put back in the box.
     private(set) var stuck: [BotUnsent] = []
 
+    // A bot can have several recipients. Keep only their local work while away, and
+    // fetch the messages afresh on return. A late refusal belongs to the original chat.
+    private struct Outbox {
+        var pending: [BotPending] = []
+        var stuck: [BotUnsent] = []
+        var taken: Set<String> = []
+    }
+    @ObservationIgnored private var away: [String: Outbox] = [:]
+
     /// What the computer took and that didn't go, and still wants the user.
     var unsent: [BotUnsent] { chat.unsent.filter { !taken.contains($0.id) } }
     /// Everything that didn't go, oldest first: each stays in the chat with a way to send it again.
@@ -237,13 +246,19 @@ final class BotChatFeed {
     private func heard(_ result: Result<BotChat, BotRefusal>, of conversation: String?, _ model: AppModel) {
         switch result {
         case .success(let page):
+            // A new chat can get its first key while its first message is still pending.
+            // Only replace that transcript when returning to a chat we already left.
+            let returning = page.conversation.flatMap { away[$0] } != nil
+            if chat.conversation != page.conversation, chat.conversation != nil || returning {
+                switchTo(page.conversation)
+            }
             chat.take(page)
             (loaded, failure) = (true, nil)
             taken.formIntersection(page.unsent.map(\.id))
             seen(model)
         case .failure(let no) where no.code == .notFound && conversation != nil:
             // The computer's key for a chat is good until Trek quits there: its standing one again.
-            chat.conversation = nil
+            switchTo(nil)
             again = true
         case .failure(let no) where no.code == .notFound:
             (gone, failure) = (true, no.message)
@@ -267,10 +282,19 @@ final class BotChatFeed {
     /// Another of the bot's conversations, by its key from `chat.conversations`.
     func open(_ conversation: String, _ model: AppModel) {
         guard conversation != chat.conversation else { return }
-        opened += 1
-        chat = BotTranscript(conversation: conversation, conversations: chat.conversations)
-        (loaded, failure, fetchingEarlier, seenUpTo) = (false, nil, false, nil)
+        switchTo(conversation)
         ask(model, after: true)
+    }
+
+    private func switchTo(_ conversation: String?) {
+        opened += 1
+        if let current = chat.conversation, !chat.pending.isEmpty || !stuck.isEmpty || !taken.isEmpty {
+            away[current] = Outbox(pending: chat.pending, stuck: stuck, taken: taken)
+        }
+        let local = conversation.flatMap { away.removeValue(forKey: $0) } ?? Outbox()
+        chat = BotTranscript(conversation: conversation, conversations: chat.conversations)
+        (chat.pending, stuck, taken) = (local.pending, local.stuck, local.taken)
+        (loaded, failure, fetchingEarlier, seenUpTo) = (false, nil, false, nil)
     }
 
     /// Sends `text` to the conversation on screen, with the user's own copy shown until the
@@ -278,6 +302,7 @@ final class BotChatFeed {
     /// with why, and `refused` hears why too.
     func send(_ text: String, name: String, _ model: AppModel, refused: @escaping (String) -> Void = { _ in }) {
         let at = RemoteCard.nowMs()
+        let conversation = chat.conversation
         let copy = chat.sending(text, at: at)
         let asked = opened
         model.sendToBot(botId, name: name, conversation: chat.conversation, text: text, on: link) { [weak self] result in
@@ -286,8 +311,14 @@ final class BotChatFeed {
             case .success:
                 if asked == opened { ask(model, after: true) }
             case .failure(let no):
+                let failed = BotUnsent(id: "here-\(UUID().uuidString)", text: text, why: no.message, at: at)
+                if let conversation, conversation != chat.conversation {
+                    away[conversation]?.pending.removeAll { $0.id == copy }
+                    away[conversation, default: Outbox()].stuck.append(failed)
+                    return
+                }
                 chat.drop(copy)
-                stuck.append(BotUnsent(id: "here-\(UUID().uuidString)", text: text, why: no.message, at: at))
+                stuck.append(failed)
                 refused(no.message)
                 // It may have gone all the same: the chat says so before it's sent twice.
                 if no.code.unsure, asked == opened { ask(model, after: true) }

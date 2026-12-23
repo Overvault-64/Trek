@@ -67,7 +67,7 @@ struct NewBotView: View {
                 .multilineTextAlignment(.center)
                 .submitLabel(.done)
                 .padding(.top, 6)
-            TextField("What it’s for, in a few words", text: $hire.role)
+            TextField("What it’s for, in a few words", text: $hire.role, axis: .vertical)
                 .font(.ui(.subheadline))
                 .foregroundStyle(Trek.muted)
                 .multilineTextAlignment(.center)
@@ -257,7 +257,7 @@ struct NewBotView: View {
         role = r
         hire.roleKey = r.key
         hire.name = r.name
-        hire.role = r.key == "own" ? "" : (r.name == r.title ? r.blurb : r.title)
+        hire.role = r.key == "own" ? "" : r.blurb
         hire.instructions = r.instructions ?? ""
         hire.pal = r.pal
         if hire.agent == nil { hire.agent = list.agents.first?.key }
@@ -267,6 +267,9 @@ struct NewBotView: View {
     private func send() {
         var hire = hire
         hire.name = name
+        // The Mac uses the role title for its suggested first questions. Keep it for
+        // unchanged starters, and send the description as written if the user edited it.
+        if let role, role.key != "own", hire.role == role.blurb { hire.role = role.title }
         hire.schedule = runs.text
         // What to do on a run goes only with a schedule.
         if runs.kind == .asked { hire.routine = "" }

@@ -79,7 +79,9 @@ struct BotTalk: View {
     var bot: BotRow
     var platform: BotPlatform?
     let feed: BotChatFeed
-    let composer: ComposerState
+    private var composer: ComposerState {
+        model.botComposer(bot.id, on: seat.link, conversation: feed.chat.conversation)
+    }
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
 
@@ -206,6 +208,7 @@ struct BotTalk: View {
                     Composer(text: $c.draft, mode: .constant(.steer), photos: .constant([]), files: .constant([]),
                              placeholder: with.map { "Reply to \($0)" } ?? "Message \(bot.name)", working: false, attaches: false,
                              focusRequest: composer.focusRequest, echoDropped: composer.echoDropped, send: send, stop: {})
+                        .id(feed.chat.conversation)
                 }
             }
             .padding(.horizontal, 14)
