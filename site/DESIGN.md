@@ -36,9 +36,9 @@ colors:
   app-muted-night: "#8A97B0"
 typography:
   hero:
-    fontSize: "clamp(36px, 4.7vw, 64px)"
+    fontSize: "clamp(26px, 8.2vw, 64px)"
     fontWeight: 600
-    lineHeight: 1.03
+    lineHeight: 1.1
   title:
     fontSize: "clamp(32px, 4vw, 48px)"
     fontWeight: 600
@@ -144,7 +144,7 @@ components:
 
 ## Overview
 
-Lead with the real desktop window. Centre the tagline in the system display face and place the system selector and download immediately below. Keep one quiet ground in Paper or Night. Use the masthead and footer for the mark. Ask the owner before removing any Don't.
+Centre the two-line headline above the system selector, download and real desktop window. The three agent icons beside “side by side” link to the supported agents. Use the same icons and tile colours there. Keep one quiet ground in Paper or Night. Use the masthead and footer for the mark. Ask the owner before removing any Don't.
 
 Use real 2x captures at their native logical size. Position keyboard-accessible controls over the matching pixels. Keep the capture visible without script and skip motion when requested. The four steps advance while the window is in view. Hover and keyboard focus pause it. With reduced motion the Inbox waits for a click.
 
@@ -154,7 +154,7 @@ Use the app’s Paper and Night tokens above. Keep text and links in ink. Use th
 
 ## Reading system
 
-Use the system face for headings and body, Bricolage Grotesque for the wordmark and JetBrains Mono
+Use the system face for reading pages and body text, Bricolage Grotesque for the wordmark and home page headings, and JetBrains Mono
 for code. Set text at 400. Use 600 for headings, row labels, current links and the few words a
 reader needs to find a control. A supporting sentence should read in regular ink. Reserve secondary
 ink for metadata, captions and navigation. Keep both inks at AA contrast on all three surfaces.
@@ -169,7 +169,7 @@ ink for metadata, captions and navigation. Keep both inks at AA contrast on all 
 
 ## Navigation
 
-The wordmark goes home. The header and phone menu list Compare, Docs and Support in that order.
+The wordmark goes home. The header and phone menu list Features, Compare, Docs and Support in that order.
 Keep Download visible beside them. Underline the current page and give it a heavier label.
 Compare includes the app rankings and alternatives. Docs covers Trek and the step-by-step
 Guides group at the end of the sidebar. Contact support follows the guides. Keep the original
@@ -231,7 +231,9 @@ is a hover. A link in focus has a 2 px `ink` ring with corners 6, as a row of th
 
 ## Motion
 
-The selected system slides into place and threads crossfade. Disable both for reduced motion.
+The selected system slides into place and threads crossfade. The demo uses four clickable dots
+and a caption. Advance every 2.8 seconds and hold the last frame for 4.4 seconds. On hover the
+icons spread apart and the phone captures straighten for reading. Skip motion for reduced motion.
 Keep every install route available with script off.
 
 ### Don't

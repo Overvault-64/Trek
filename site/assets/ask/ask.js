@@ -403,7 +403,6 @@
     const spots = all("[data-at]", screen);
     const dots = all("[data-go]", first);
     const says = all("[data-say]", first);
-    const act = first.querySelector(".first-do");
     const status = first.querySelector("[role=status]");
     const narrow = matchMedia("(max-width: 640px)");
     const last = shots.length - 1;
@@ -422,13 +421,9 @@
       for (const shot of shots) shot.setAttribute("aria-hidden", String(Number(shot.dataset.step) !== n));
       for (const spot of spots) spot.hidden = Number(spot.dataset.at) !== n;
       dots.forEach((dot, i) => {
-        dot.parentElement.classList.toggle("is-past", i < n);
         if (i === n) dot.setAttribute("aria-current", "step"); else dot.removeAttribute("aria-current");
       });
       for (const say of says) say.hidden = Number(say.dataset.say) !== n;
-      if (n === last && act === document.activeElement) dots[n].focus({preventScroll: true});
-      act.textContent = says[n].dataset.do;
-      act.disabled = n === last;
       play();
       if (said) status.textContent = says[n].textContent;
       // On a phone the thread's question can open under the edge of the screen.
@@ -443,10 +438,9 @@
     function play() {
       clearTimeout(arrive);
       if (!visible || document.hidden || pointing || motion.matches || first.matches(":focus-within")) return;
-      arrive = setTimeout(() => go((step + 1) % shots.length), step === last ? 7200 : 4600);
+      arrive = setTimeout(() => go((step + 1) % shots.length), step === last ? 4400 : 2800);
     }
     const next = () => go((step + 1) % shots.length, true);
-    act.addEventListener("click", next);
     for (const spot of spots) spot.addEventListener("click", next);
     for (const dot of dots) dot.addEventListener("click", () => go(Number(dot.dataset.go), true));
     first.addEventListener("pointerenter", e => { pointing = e.pointerType !== "touch"; play(); });

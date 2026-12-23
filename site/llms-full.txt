@@ -11,11 +11,9 @@ Updated: 2026-12-16
 
 # Run your coding agents side by side.
 
-Trek ADE is a free, open-source desktop app for Claude Code, Codex and more. A thread that needs you goes to the top.
+Trek is a free, open-source desktop app for Claude Code, Codex and more. Get every question and approval request in one inbox.
 
-Codex has fixed one bug. Three more threads are running.One thread has a question. It moved to the Inbox, at the top.Two versions work. Claude Code asks which one ships.You picked one. Claude Code shipped it, and the rest kept working.
-
-Open it
+Codex fixed a bug. Three threads are still running. A question from Claude Code lands in your Inbox. Both versions work. Which one should ship? Claude Code ships your pick. The other threads keep running.
 
 ## Supported agents
 

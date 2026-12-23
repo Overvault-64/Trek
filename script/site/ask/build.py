@@ -200,9 +200,9 @@ def card(n, cid=None):
 
 def mast(need, current=""):
     links = ""
-    for name in ("Compare", "Docs", "Support"):
+    for name in ("Features", "Compare", "Docs", "Support"):
         path = f"/{name.lower()}/"
-        here = ' aria-current="page"' if current == path else ''
+        here = ' aria-current="page"' if current.startswith(path) else ''
         links += f'<a href="{path}"{here}>{name}</a>'
     return f"""<header class="mast">
   <a class="lockup" href="/" aria-label="Trek, home">{MARK}<span>trek</span></a>

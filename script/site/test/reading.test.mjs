@@ -8,6 +8,19 @@ import { findChrome, openChrome } from './browser.mjs';
 
 const read = file => readFileSync(join(ROOT, file), 'utf8');
 
+test('the main menu leads with Features and the demo only needs its four step controls', () => {
+  const home = read('index.html');
+  const menu = home.match(/<nav id="site-nav".*?<\/nav>/s)[0];
+  assert.deepEqual([...menu.matchAll(/href="([^"]+)"/g)].map(m => m[1]),
+    ['/features/', '/compare/', '/docs/', '/support/']);
+  assert.match(read('features/browser/index.html'), /href="\/features\/" aria-current="page"/);
+  const rail = home.match(/<div class="first-rail">.*?<\/div>/s)[0];
+  assert.equal(rail.match(/<button /g).length, 4);
+  assert.deepEqual([...rail.matchAll(/data-go="(\d+)"/g)].map(m => m[1]), ['0', '1', '2', '3']);
+  assert.doesNotMatch(rail, /data-do=|first-do|Replay|Open it|Next|Answer/);
+  assert.match(read('llms-full.txt'), /# Run your coding agents side by side\./);
+});
+
 test('former lists and blog posts redirect directly to live pages', () => {
   const redirects = read('_redirects').split('\n').map(line => line.trim().split(/\s+/));
   for (const [old, target] of [['/blog', '/docs/'], ['/guides', '/docs/'],

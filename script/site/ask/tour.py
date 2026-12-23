@@ -29,10 +29,10 @@ FIRST = [
     ("job-answered", "phone-job-answered", 359, "The same thread after the answer. Claude Code ships Last numbers first and opens the pull request."),
 ]
 SAY = [
-    ("At work", "Codex has fixed one bug. Three more threads are running.", "Next"),
-    ("Needs you", "One thread has a question. It moved to the Inbox, at the top.", "Open it"),
-    ("Your call", "Two versions work. Claude Code asks which one ships.", "Answer"),
-    ("Done", "You picked one. Claude Code shipped it, and the rest kept working.", ""),
+    ("At work", "Codex fixed a bug. Three threads are still running."),
+    ("Needs you", "A question from Claude Code lands in your Inbox."),
+    ("Your call", "Both versions work. Which one should ship?"),
+    ("Done", "Claude Code ships your pick. The other threads keep running."),
 ]
 SPOTS = [
     (1, "Open Cut the dashboard’s load time from the Inbox", (7, 199, 258, 83), (7, 164, 258, 83, 272)),
@@ -59,13 +59,12 @@ def first():
         for at, label, box, phone in SPOTS)
     here = ' aria-current="step"'
     dots = "".join(f'<li><button type="button" data-go="{i}" aria-label="Step {i + 1} of {len(SAY)}, {name.lower()}"{here if i == 1 else ""}></button></li>'
-                   for i, (name, _, _) in enumerate(SAY))
-    says = "".join(f'<span data-say="{i}" data-do="{do}"{"" if i == 1 else " hidden"}>{text}</span>' for i, (_, text, do) in enumerate(SAY))
+                   for i, (name, _) in enumerate(SAY))
+    says = " ".join(f'<span data-say="{i}"{"" if i == 1 else " hidden"}>{text}</span>' for i, (_, text) in enumerate(SAY))
     return f'''<section class="first" id="first" aria-label="A thread that needs you" data-step="1">
       <div class="first-rail">
         <ol class="first-steps" aria-label="Steps">{dots}</ol>
         <p class="first-say">{says}</p>
-        <button type="button" class="first-do">{SAY[1][2]}</button>
         <span class="vh" role="status"></span>
       </div>
       <div class="first-stage"><div class="viewport"><div class="screen">{"".join(pictures)}{spots}</div></div></div>
@@ -275,17 +274,17 @@ def workspace():
 
 
 # The first screen's words. The closing band keeps "Every agent. One trail."
-HEADLINE = "Run your coding agents side by side."
-LEDE = "Trek ADE is a free, open-source desktop app for Claude Code, Codex and more. A thread that needs you goes to the top."
+LEDE = "Trek is a free, open-source desktop app for Claude Code, Codex and more. Get every question and approval request in one inbox."
 
 
 def home(rows, installer, sponsors_enabled, version=""):
     catalog = "".join(f'<h3>{row["name"]}</h3><ul>{row["items"]}</ul>' for row in rows if row["name"] != "Away from your desk")
-    logos = ''.join(f'<li>{mark(n)}{n}</li>' for n in NAMES)
+    logos = ''.join(f'<li><span class="agent-tile">{mark(n)}</span>{n}</li>' for n in NAMES)
+    trio = ''.join(f'<span class="agent-tile">{mark(n)}</span>' for n in ("Claude Code", "Codex", "Cursor"))
     faq = ''.join(f'<details><summary>{q}</summary><p>{a}</p></details>' for q,a in FAQ)
     return f'''<div class="summit">
     <section class="intro" id="top">
-      <h1>{HEADLINE}</h1>
+      <h1 aria-label="Run your coding agents side by side.">Run your coding agents <span class="together"><a class="agent-trio" href="#agents" aria-label="See supported agents">{trio}</a>side by side.</span></h1>
       <p>{LEDE}</p>
       {installer}
     </section>{first()}</div>

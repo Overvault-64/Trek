@@ -1,5 +1,5 @@
 /* Faces, the app's own colours, reset, and what a browser draws by itself.
-   Use system faces for display and reading, Bricolage for the mark and JetBrains Mono for code. */
+   Bricolage for the wordmark and home headings, system faces for reading, JetBrains Mono for code. */
 @font-face { font-family: "Bricolage Grotesque"; src: url("/assets/fonts/BricolageGrotesque.woff2?v=a79fdb52") format("woff2"); font-weight: 200 800; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url("/assets/fonts/JetBrainsMono-Regular.woff2?v=8a06596f") format("woff2"); font-weight: 400; font-display: swap; }
 
@@ -634,6 +634,11 @@ details.facts-all > ul { padding-bottom: 24px; }
 .mast, .mast nav { display: flex; align-items: center; }
 .mast { padding-block: 12px; justify-content: space-between; border-bottom: 1px solid var(--bd); font-size: var(--note); font-weight: 400; }
 .mast nav { gap: clamp(16px, 2.5vw, 36px); }
+@media (min-width: 641px) {
+  .mast { display: grid; grid-template-columns: 1fr auto 1fr; }
+  .mast .lockup { justify-self: start; }
+  .mast .primary { justify-self: end; }
+}
 .mast nav a { padding-block: 10px; }
 .mast nav a[aria-current] { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 .mast nav a:hover { text-decoration: underline; text-underline-offset: 4px; }
@@ -673,13 +678,25 @@ details.facts-all > ul { padding-bottom: 24px; }
 .route p, .questions details { color: var(--ink); font-size: var(--body); line-height: 1.6; }
 .route a { font-weight: 600; color: var(--ink); display: inline-block; padding-block: 12px; }
 .route a:hover { text-decoration: underline; text-underline-offset: 4px; }
-.roster { padding: clamp(42px,5vw,72px) 0; text-align: center; }
-.roster p { max-width: 56ch; margin: 20px auto 0; }
-.roster ul { display: grid; grid-template-columns: repeat(6,1fr); margin: 24px 0 16px; border-block: 1px solid var(--bd); }
-.roster li { display: grid; justify-items: center; gap: 16px; padding: 22px 4px; font-size: var(--body); font-weight: 600; }
-.roster li:nth-child(-n+6) { border-bottom: 1px solid var(--bd); }
-.roster .agent-mark { width: 38px; height: 38px; }
-.roster p:last-child { font-size: var(--note); }
+.roster { padding: var(--space) 0; text-align: center; }
+.roster p { max-width: 56ch; margin: 12px auto 0; }
+.roster ul { display: grid; grid-template-columns: repeat(6,1fr); row-gap: 24px; max-width: 840px; margin: 36px auto 28px; }
+.roster li { display: grid; justify-items: center; align-content: start; gap: 12px; font-size: var(--note); }
+.roster p:last-child { font-size: var(--note); color: var(--ink-2); }
+.agent-tile {
+  display: grid; place-items: center; width: 60px; aspect-ratio: 1; border-radius: 25%;
+  background: linear-gradient(#ffffff20, transparent 80%), var(--tile, var(--raised));
+  box-shadow: inset 0 1px 1px #ffffff40, inset 0 0 0 1px #171b2414, 0 1px 2px #131b3121, 0 6px 12px -5px rgb(var(--shade) / .25);
+}
+.agent-tile .agent-mark { width: 64%; height: 64%; }
+.agent-tile:has(.claude-code) { --tile: #ce6041; color: white; }
+.agent-tile:has(.codex) { --tile: #f9fafc; color: #171b24; }
+.agent-tile:has(.cursor) { --tile: #252938; color: white; }
+.agent-tile:has(.opencode, .grok) { --tile: #181921; color: white; }
+.agent-tile:has(.github-copilot, .qwen-code) { --tile: #6654ce; color: white; }
+.agent-tile:has(.kimi, .devin) { --tile: #2563c9; color: white; }
+.agent-tile:has(.goose, .pi) { --tile: #b9eadb; color: #113d39; }
+.agent-tile:has(.amp) { --tile: #ffcf72; color: #362616; }
 .questions { display: grid; grid-template-columns: 2fr 3fr; align-items: center; gap: 5%; padding: 56px 0; border-top: 1px solid var(--bd); }
 .questions { align-items: start; }
 .questions summary { padding: 18px 0; cursor: pointer; color: var(--ink); font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
@@ -693,18 +710,15 @@ details.facts-all > ul { padding-bottom: 24px; }
 .doc-head:has(.stage) h1 { align-self: end; }
 @media (max-width: 1000px) {
   .roster ul { grid-template-columns: repeat(4,1fr); }
-  .roster li:nth-child(-n+8) { border-bottom: 1px solid var(--bd); }
 }
 @media (max-width: 800px) {
   .questions, .doc-head:has(.stage) { grid-template-columns: 1fr; gap: 30px; }
   .questions { padding: 38px 0; }
   .doc-head .stage { grid-area: auto; }
   .roster ul { grid-template-columns: repeat(3,1fr); }
-  .roster li { font-size: var(--note); padding: 24px 0; }
-  .roster li:nth-child(-n+9) { border-bottom: 1px solid var(--bd); }
+  .roster .agent-tile { width: 48px; }
 }
 @media (max-width: 640px) {
-  .intro h1 { font-size: var(--title); }
   .doc-head:has(.stage) { gap: 18px; padding-bottom: 36px; }
   .doc:has(.stage) h1 { font-size: var(--section); }
   .doc:has(.stage) .doc-intro p { font-size: var(--body); }
@@ -712,10 +726,31 @@ details.facts-all > ul { padding-bottom: 24px; }
 
 /* Install and explore */
 body:has(.summit) { background: linear-gradient(var(--win) 140px,var(--surface) 690px,var(--win) 1300px) no-repeat; }
-.summit { padding-top: clamp(20px,1.8vw,26px); }
+.summit { padding-top: clamp(32px,4vw,64px); }
+.route h2, body:has(.summit) .close-h { font-family: var(--mark); letter-spacing: -.025em; }
 .intro { text-align: center; padding-inline: 16px; }
-.intro h1 { font: 600 clamp(36px, 4.7vw, 64px)/1.03 var(--display); letter-spacing: -.022em; }
-.intro > p { max-width: 1080px; margin: 12px auto 18px; font-size: var(--body); line-height: 1.45; text-wrap: balance; color: var(--ink-2); }
+.intro h1 { font: 600 clamp(26px, 8.2vw, 64px)/1.1 var(--mark); letter-spacing: -.028em; }
+.together { display: flex; align-items: center; justify-content: center; gap: .24em; margin-top: .06em; }
+.agent-trio { display: flex; border-radius: .22em; }
+.together .agent-tile { width: .88em; }
+.together .agent-tile + .agent-tile { margin-left: -.1em; }
+.together .agent-tile:first-child { transform: rotate(-7deg); }
+.together .agent-tile:last-child { transform: rotate(7deg); }
+.intro > p { max-width: 68ch; margin: 20px auto 24px; font-size: var(--body); line-height: 1.5; text-wrap: balance; color: var(--ink-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .agent-tile { transition: transform 280ms var(--spring); }
+  .together .agent-mark { animation: settle 480ms var(--spring) backwards; }
+  .together .codex { animation-delay: 70ms; }
+  .together .cursor { animation-delay: 140ms; }
+  @keyframes settle { from { transform: scale(.65); opacity: 0; } }
+  @media (hover: hover) {
+    .together a:hover .agent-tile:first-child { transform: translate(-16%, -6%) rotate(-12deg); }
+    .together a:hover .agent-tile:nth-child(2) { transform: translateY(-14%); }
+    .together a:hover .agent-tile:last-child { transform: translate(16%, -6%) rotate(12deg); }
+    .together a:active { scale: .97; }
+    .roster li:hover .agent-tile { transform: translateY(-6px) scale(1.16); }
+  }
+}
 /* The first screen's download is one plate, as wide as its four systems: the systems, the chosen
    system's button under them at the same width, and its file's details in a line under that.
    Without script there is no plate: every system's files are listed, their buttons in one column. */
@@ -821,29 +856,20 @@ html:not(.js) .views { display: none; }
 /* ---- the first screen's window: one thread, from at work to done, in four real captures ----
    The page is written on the step where the thread waits, so that is the picture without script and
    with reduced motion. With script and motion it opens a step earlier and the thread arrives. A ring
-   in ember marks the capture's own control that waits on the visitor; a press there, or on the key
-   beside the words, moves on. The looping sequence pauses during interaction. */
-.first { display: grid; justify-items: center; gap: 7px; margin-top: 14px; padding-inline: 3%; }
-.first-rail { display: flex; align-items: center; justify-content: center; gap: 6px 14px; min-height: 32px; font-size: var(--body); line-height: 1.35; }
-/* Every step's words share one place, as wide as the longest, and the key keeps its room: nothing
-   in the row moves when the step does. */
-.first-say { display: grid; justify-items: center; color: var(--ink); font-weight: 400; text-wrap: balance; }
+   in ember marks the capture's own control. It and the four dots work while the loop pauses. */
+.first { display: grid; justify-items: center; gap: 16px; margin-top: 28px; padding-inline: 5%; }
+.first-rail { display: grid; justify-items: center; gap: 4px; font-size: var(--body); line-height: 1.35; }
+/* The longest caption reserves its space so the window stays put as the steps change. */
+.first-say { display: grid; place-items: center; text-align: center; text-wrap: balance; }
 .first-say span { grid-area: 1 / 1; }
 .js .first-say [hidden] { display: block; visibility: hidden; }
-.first-steps, .first-steps li { display: flex; align-items: center; }
-.first-steps li + li::before { content: ""; width: 12px; height: 2px; border-radius: 1px; background: var(--bd-2); }
-.first-steps li.is-past + li::before { background: var(--ink-2); }
-.first-steps button { display: grid; place-items: center; width: 24px; height: 28px; }
-.first-steps button::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--bd-2); }
-.first-steps .is-past button::before { background: var(--ink-2); }
-.first-steps [aria-current]::before { background: var(--ember); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ember) 22%, transparent); }
-.first[data-step="0"] .first-steps [aria-current]::before { background: var(--work); box-shadow: 0 0 0 4px color-mix(in srgb, var(--work) 22%, transparent); }
-.first[data-step="3"] .first-steps [aria-current]::before { background: var(--done); box-shadow: 0 0 0 4px color-mix(in srgb, var(--done) 22%, transparent); }
-.first-do { height: 32px; min-width: 84px; padding: 0 12px; border-radius: 8px; background: var(--raised); box-shadow: 0 0 0 1px var(--bd-2), 0 1px 2px rgb(var(--shade) / 0.1); font: 600 var(--note)/1 var(--text); white-space: nowrap; }
-.first-do:disabled { visibility: hidden; }
-.first-do:active { transform: scale(0.97); }
-.first:is([data-step="1"], [data-step="2"]) .first-do { box-shadow: 0 0 0 2px var(--ember); }
-.first-steps button:focus-visible, .first-do:focus-visible { outline: 2px solid var(--work); outline-offset: 2px; }
+.first-steps { display: flex; }
+.first-steps button { display: grid; place-items: center; width: 32px; height: 28px; }
+.first-steps button::before { content: ""; width: 8px; height: 8px; border-radius: 8px; background: var(--ink-2); }
+.first-steps [aria-current]::before { width: 24px; background: var(--ember); }
+.first[data-step="0"] .first-steps [aria-current]::before { background: var(--work); }
+.first[data-step="3"] .first-steps [aria-current]::before { background: var(--done); }
+.first-steps button:focus-visible { outline: 2px solid var(--work); outline-offset: 2px; }
 /* As much of the window as the screen's height has room for, never smaller than reads well. */
 .first-stage { width: clamp(min(100%, 1080px), calc((100svh - 340px) * 2.1), min(100%, 1360px)); }
 .first .needs { border-radius: 9px; outline: 2px solid var(--ember); outline-offset: -1px; }
@@ -851,24 +877,21 @@ html:not(.js) .views { display: none; }
 .first .needs::after { content: ""; position: absolute; inset: -12px; }
 .first .screen .needs:hover { background: color-mix(in srgb, var(--ember) 10%, transparent); }
 .first .needs[hidden] { display: none; }
-html:not(.js) :is(.first-steps, .first-do) { display: none; }
-@media (hover: hover) { .first-do:hover { background: var(--surface); } }
+html:not(.js) .first-steps { display: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .first .screen picture { transition: opacity 300ms ease; }
+  .first .screen picture { transition: opacity 220ms ease; }
+  .first-steps button::before { transition: width 220ms var(--out), background-color 180ms ease; }
   .first .needs { animation: needs-you 1500ms var(--out) 3; }
   @keyframes needs-you { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ember) 50%, transparent); } to { box-shadow: 0 0 0 14px transparent; } }
   /* Until the script is ready the window rests a step earlier, where it will start. */
   .js .first:not(.is-live) picture[data-step="1"] { opacity: 0; }
   .js .first:not(.is-live) picture[data-step="0"] { opacity: 1; }
-  .js .first:not(.is-live) :is(.first-steps, .first-do, [data-say="1"]) { visibility: hidden; }
+  .js .first:not(.is-live) :is(.first-steps, [data-say="1"]) { visibility: hidden; }
   .js .first:not(.is-live) [data-say="0"] { visibility: visible; }
 }
-/* Narrower than the row: the steps and the key together on one line, the words under them. */
 @media (max-width: 860px) {
-  .first { margin-top: 18px; gap: 16px; padding-inline: 4%; }
-  .first-rail { flex-wrap: wrap; gap: 4px 14px; width: min(100%, 520px); min-height: 0; }
-  .first-steps { min-height: 32px; }
-  .first-say { order: 1; flex-basis: 100%; align-content: center; text-align: center; }
+  .first { margin-top: 16px; padding-inline: 4%; }
+  .first-say { align-content: center; }
 }
 /* A phone shows the sidebar at its real size, then the thread it opens, in one frame that widens. */
 @media (max-width: 640px) {
@@ -1026,6 +1049,12 @@ html:not(.js) .detail button { display: none; }
 .handsets picture { width: min(47.5%, 240px); }
 .handsets picture + picture { margin-top: 8%; }
 .handsets img { display: block; width: 100%; height: auto; }
+@media (prefers-reduced-motion: no-preference) and (hover:hover) {
+  .handsets picture { transition: transform 380ms var(--out); }
+  .handsets picture:first-child { transform: translateX(5%) rotate(-5deg); }
+  .handsets picture:last-child { transform: translateX(-5%) rotate(5deg); }
+  .handsets:hover picture { transform: none; }
+}
 .apple-credit { padding: 0 24px; font-size: var(--note); color: var(--ink-2); }
 .sponsorship h2 { font-size: var(--section); }
 .sponsorship p { max-width: 54ch; }
